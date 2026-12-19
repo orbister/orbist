@@ -40,7 +40,7 @@ class Scope(unittest.TestCase):
     def setUp(self):
         edges = {
             "desktop": ["headless"], "headless": ["engine"], "engine": ["fleet"],
-            "fleet": ["engine"], "sim": [], "xtask": [],
+            "fleet": ["engine"], "sim": [], "xtask": [], "policy": [], "routing": ["policy"],
         }
         self.metadata = {"workspace_root": "/repo", "packages": [
             {"name": name if name == "xtask" else "orbist-" + name,
@@ -71,7 +71,7 @@ class Scope(unittest.TestCase):
                 self.assertTrue(self.select(path, "README.md")["run_journeys"])
 
     def test_transitive_dependents_and_cycles(self):
-        self.assertEqual(self.select("crates/fleet/src/lib.rs"), self.select())
+        self.assertEqual(self.select("crates/fleet/src/lib.rs"), dict(self.select(), run_proofs=False))
         selected = self.select("crates/desktop/src/lib.rs")
         self.assertEqual(selected["suites"], ["app"])
         self.assertEqual(selected["platform"], [])
@@ -83,6 +83,14 @@ class Scope(unittest.TestCase):
         self.assertEqual(selected["suites"], ["core", "app"])
         self.assertEqual([job["suite"] for job in selected["platform"]], ["app", "app"])
         self.assertFalse(any(self.select("docs/development.md").values()))
+
+    def test_proofs_follow_the_verified_crates_and_xtask(self):
+        for path, expected in (("crates/policy/src/lib.rs", True), ("crates/routing/src/lib.rs", True),
+                               ("crates/xtask/src/proofs.rs", True), ("crates/sim/src/lib.rs", False),
+                               ("crates/desktop/src/lib.rs", False), ("docs/development.md", False)):
+            with self.subTest(path=path):
+                self.assertEqual(self.select(path)["run_proofs"], expected)
+        self.assertTrue(self.select()["run_proofs"])
 
     def test_shared_unknown_or_unavailable_inputs_run_everything(self):
         full = self.select()
@@ -107,7 +115,8 @@ class Scope(unittest.TestCase):
                 check = check.replace("${{ needs.scope.outputs." + key + " }}", str(value).lower())
             for job, key in {"scope": None, "lint": None, "linux": "run_linux", "platform": "run_platform",
                              "windows-desktop": "run_windows", "model-sweep": "run_model", "journeys": "run_journeys",
-                             "release-build": "run_release", "release-boundary": "run_release"}.items():
+                             "release-build": "run_release", "release-boundary": "run_release",
+                             "proofs": "run_proofs"}.items():
                 result = "success" if not key or flags[key] else "skipped"
                 check = check.replace("${{ needs." + job + ".result }}", result)
             subprocess.run(["bash", "-ec", check], check=True)

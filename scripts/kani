@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." || exit 1
+
+KANI_VERSION=0.68.0
+timeout=${KANI_HARNESS_TIMEOUT:-300s}
+jobs=${KANI_JOBS:-$(( $(nproc 2>/dev/null || echo 2) < 4 ? $(nproc 2>/dev/null || echo 2) : 4 ))}
+
+if (( $# == 1 )); then
+    case $1 in
+        --pinned)
+            printf '%s\n' "$KANI_VERSION"
+            exit 0
+            ;;
+        --setup)
+            cargo install --locked kani-verifier --version "$KANI_VERSION" || exit $?
+            exec cargo kani setup
+            ;;
+    esac
+fi
+
+installed=$(cargo kani --version 2>/dev/null)
+if [[ $installed != "cargo-kani $KANI_VERSION" ]]; then
+    printf 'Kani %s is required, found: %s\nRun scripts/kani --setup\n' "$KANI_VERSION" "${installed:-none}" >&2
+    exit 2
+fi
+
+cargo --locked xtask proofs || exit $?
+
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+{
+    cargo kani -p orbist-policy -p orbist-routing -j "$jobs" \
+        -Z unstable-options --harness-timeout "$timeout" --output-format terse "$@"
+    echo $? > "$tmp/status"
+} 2>&1 | tee "$tmp/log"
+status=$(<"$tmp/status")
+if [[ $status != 0 ]]; then
+    printf 'Kani failed (exit %s).\n' "$status" >&2
+    exit "$status"
+fi
+
+summary='Complete - ([0-9]+) successfully verified harnesses, ([0-9]+) failures, ([0-9]+) total'
+if ! [[ $(<"$tmp/log") =~ $summary ]] || (( BASH_REMATCH[3] == 0 )); then
+    printf 'Kani ran no harnesses.\n' >&2
+    exit 1
+fi
+if (( BASH_REMATCH[2] != 0 )); then
+    printf 'Kani reported failed harnesses.\n' >&2
+    exit 1
+fi
+
+unsatisfied=0
+while read -r satisfied total; do
+    if [[ $satisfied != "$total" ]]; then
+        unsatisfied=1
+    fi
+done < <(sed -nE 's/^ *\*\* ([0-9]+) of ([0-9]+) cover properties satisfied.*/\1 \2/p' "$tmp/log")
+if (( unsatisfied )); then
+    printf 'A kani::cover! property is unsatisfied: the proof is vacuous.\n' >&2
+    exit 1
+fi

@@ -1,0 +1,31 @@
+name: CI Kani
+description: Restore or install the pinned Kani verifier and its nightly toolchain.
+runs:
+  using: composite
+  steps:
+    - id: pin
+      shell: bash
+      run: echo "version=$(scripts/kani --pinned)" >> "$GITHUB_OUTPUT"
+    - id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        key: kani-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.version }}
+        path: |
+          ~/.kani
+          ~/.cargo/bin/cargo-kani
+          ~/.cargo/bin/kani
+          ~/.rustup/toolchains/nightly-*
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: scripts/kani --setup
+    - shell: bash
+      run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+      with:
+        key: kani-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.version }}
+        path: |
+          ~/.kani
+          ~/.cargo/bin/cargo-kani
+          ~/.cargo/bin/kani
+          ~/.rustup/toolchains/nightly-*

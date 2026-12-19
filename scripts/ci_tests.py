@@ -74,7 +74,7 @@ SUITES = {
         "orbist-system1": "lib:orbist_system1 i03_system1 n03_system1 n07_system1",
         "orbist-trace": "lib:orbist_trace closed_output events file",
         "xtask": """
-            bin:xtask n08_installers n08_mobile n08_pages n08_release r01_reuse r02_gates
+            bin:xtask n08_installers n08_mobile n08_pages n08_release r01_reuse r02_gates r02_proofs
         """,
     },
     "app": {
@@ -215,6 +215,7 @@ def selection(metadata, paths):
         "run_windows": "orbist-desktop" in affected,
         "run_model": "orbist-fleet" in affected,
         "run_release": bool(affected & {"orbist-desktop", "xtask"}),
+        "run_proofs": bool(affected & {"orbist-policy", "orbist-routing", "xtask"}),
         "run_journeys": journeys_required(metadata, paths),
     }
 

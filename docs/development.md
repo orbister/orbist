@@ -207,6 +207,12 @@ Only the `orbist` and `orbist-headless` binaries search the computer's `PATH`; a
 Tests use `Programs::confined`, which takes a folder inside the temporary directory and fails on any program that resolves outside it ([refusal tests](../crates/engine/tests/r01_drivers.rs)).
 There are no live-account agent tests.
 
+## Kani proofs
+
+`scripts/kani` runs [Kani](https://github.com/model-checking/kani) 0.68.0 formal proofs. Install it once with `scripts/kani --setup`. Use `scripts/kani --harness NAME` for a fast loop. Coverage is exactly `orbist-policy` and `orbist-routing`. Other crates are not covered. Proofs of collections use small bounds, so they establish the property up to those bounds only.
+
+`cargo --locked xtask proofs` is part of `scripts/check`. It requires each production function under `crates/{policy,routing}/src` to have a `#[kani::proof]` harness named for it in an inline `#[cfg(kani)] mod proofs` in the same file, which calls it and asserts. A harness with `kani::assume` also needs `kani::cover!`. There is no exemption mechanism. `scripts/kani` also fails on a failed or timed-out harness, no harnesses, or an unsatisfied cover. CI runs the `proofs` job, required through `check`, when policy, routing or xtask is affected, and caches Kani on main. See the [kani-proofs skill](../.agents/skills/kani-proofs/SKILL.md).
+
 ## Checks by [acceptance case](acceptance.md)
 
 Count a capability as covered only when at least one linked test drives the production implementation reachable from a fresh install through the desktop, mobile app or CLI. Label tests using recorded or fake adapters as supporting evidence only.

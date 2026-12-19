@@ -91,15 +91,18 @@ check_conflicts() {
 }
 
 check_skill_symlink() {
-    local link=.claude/skills/multidevice-test
-    if [[ ! -L $link ]]; then
-        printf 'Missing skill symlink: %s\n' "$link"
-        return 1
-    fi
-    if [[ ! -f $link/SKILL.md ]]; then
-        printf 'Skill symlink does not resolve to SKILL.md: %s\n' "$link"
-        return 1
-    fi
+    local skill link
+    for skill in multidevice-test kani-proofs; do
+        link=.claude/skills/$skill
+        if [[ ! -L $link ]]; then
+            printf 'Missing skill symlink: %s\n' "$link"
+            return 1
+        fi
+        if [[ ! -f $link/SKILL.md ]]; then
+            printf 'Skill symlink does not resolve to SKILL.md: %s\n' "$link"
+            return 1
+        fi
+    done
 }
 
 summary=()
@@ -142,6 +145,7 @@ run_check 'Release packaging' python3 scripts/package_test.py
 run_check 'Rust format' cargo fmt --all --check
 run_check 'Rust comments' cargo --locked xtask no-comments
 run_check 'Debug trace coverage' cargo --locked xtask trace-coverage
+run_check 'Kani proof coverage' cargo --locked xtask proofs
 run_check 'Scenario coverage' cargo --locked xtask scenarios --require-all --no-pending
 run_check 'Engine plan' cargo --locked xtask engine-plan
 run_check 'Visual verdicts' cargo --locked xtask verdicts
