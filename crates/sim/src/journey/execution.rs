@@ -40,8 +40,19 @@ impl Service {
             .any(|device| self.crashes.get(*device).is_some_and(|at| at == point))
     }
 
-    pub(super) fn done(&self, effect: &str) -> bool {
-        self.applied.iter().any(|(_, done)| done == effect)
+    pub(super) fn reconcile(
+        &self,
+        reachable: bool,
+        effect: &str,
+        receipt: &str,
+    ) -> (EffectOutcome, Option<String>) {
+        if !reachable {
+            (EffectOutcome::Uncertain, None)
+        } else if self.applied.iter().any(|(_, done)| done == effect) {
+            (EffectOutcome::ConfirmedSuccess, Some(receipt.to_owned()))
+        } else {
+            (EffectOutcome::ConfirmedNotApplied, None)
+        }
     }
 
     pub(crate) fn effects(&self, viewer: &str, home: &str) -> Vec<String> {
@@ -81,17 +92,10 @@ impl ExternalService for Caller<'_> {
     }
 
     fn reconcile(&mut self, effect: &str) -> (EffectOutcome, Option<String>) {
-        if !self.reachable {
-            (EffectOutcome::Uncertain, None)
-        } else if effect == INSTALL {
+        if self.reachable && effect == INSTALL {
             system(self.machine).reconcile(effect)
-        } else if self.service.applied.iter().any(|(_, done)| done == effect) {
-            (
-                EffectOutcome::ConfirmedSuccess,
-                Some("confirmed".to_owned()),
-            )
         } else {
-            (EffectOutcome::ConfirmedNotApplied, None)
+            self.service.reconcile(self.reachable, effect, "confirmed")
         }
     }
 }
@@ -233,5 +237,60 @@ impl World {
             .and_then(|machine| machine.installed(TOOLCHAIN))
             .into_iter()
             .collect()
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn service_reconcile__offline_then_reconnect() {
+        let applied: bool = kani::any();
+        let unrelated: bool = kani::any();
+        let mut service = Service::default();
+        if unrelated {
+            service.apply("w", "y");
+        }
+        if applied {
+            service.apply("a", "x");
+        }
+        assert!(matches!(
+            service.reconcile(false, "x", "r"),
+            (EffectOutcome::Uncertain, None)
+        ));
+        for _ in 0..2 {
+            let result = service.reconcile(true, "x", "r");
+            if applied {
+                assert!(matches!(result.0, EffectOutcome::ConfirmedSuccess));
+                assert_eq!(result.1.as_deref(), Some("r"));
+            } else {
+                assert!(matches!(result, (EffectOutcome::ConfirmedNotApplied, None)));
+            }
+        }
+        assert_eq!(
+            service.applied.len(),
+            usize::from(applied) + usize::from(unrelated)
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn service_effects__viewer_isolation() {
+        let mut service = Service::default();
+        let first: bool = kani::any();
+        let second: bool = kani::any();
+        service.apply(if first { "a" } else { "b" }, "x");
+        service.apply(if second { "a" } else { "b" }, "y");
+        let own = service.effects("a", "h");
+        assert_eq!(own.len(), usize::from(first) + usize::from(second));
+        if first {
+            assert_eq!(own.first().unwrap(), "x");
+        }
+        if second {
+            assert_eq!(own.last().unwrap(), "y");
+        }
+        assert_eq!(service.effects("h", "h"), ["x", "y"]);
     }
 }

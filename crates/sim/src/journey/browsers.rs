@@ -199,3 +199,23 @@ fn refused(outcome: &Result<(), BrowserError>) -> Result<(), Unsupported> {
         Err(_) => Err(FAILED),
     }
 }
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    #[kani::proof]
+    fn refused__unsafe_or_missing_evidence() {
+        let case = kani::any::<u8>();
+        let result = match case {
+            0 => Ok(()),
+            1 => Err(BrowserError::Refused(orbist_protocol::Refusal::OutOfScope)),
+            2 => Err(BrowserError::SignIn),
+            3 => Err(BrowserError::Unscrubbable),
+            _ => Err(BrowserError::Journal(
+                orbist_fleet::ReplicaError::Unreplicated,
+            )),
+        };
+        assert_eq!(refused(&result).is_ok(), case < 2);
+    }
+}
