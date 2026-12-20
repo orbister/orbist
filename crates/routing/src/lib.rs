@@ -21,6 +21,7 @@ pub struct Task<'a> {
     pub demand: Resources,
 }
 
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum WorkKind {
     #[default]
@@ -28,6 +29,7 @@ pub enum WorkKind {
     Build,
 }
 
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Priority {
     #[default]
@@ -37,6 +39,7 @@ pub enum Priority {
     },
 }
 
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 #[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub struct Resources {
     pub cpu_millicores: u64,
@@ -58,6 +61,7 @@ pub struct Worker<'a> {
     pub quality: u32,
 }
 
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 #[derive(Debug, Clone, Copy)]
 pub struct Slots {
     pub active: u32,
@@ -72,6 +76,7 @@ impl Slots {
     }
 }
 
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 #[allow(
     clippy::struct_excessive_bools,
     reason = "Machine conditions are independent"
@@ -131,6 +136,7 @@ impl Admission {
     };
 }
 
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 #[derive(Debug, Clone, Copy)]
 pub struct ResourceBudget {
     pub used: u64,
@@ -154,6 +160,7 @@ impl ResourceBudget {
     }
 }
 
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Connection {
     Local,
@@ -163,6 +170,7 @@ pub enum Connection {
     },
 }
 
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum HoldReason {
     NoWorkers,
@@ -715,5 +723,369 @@ mod tests {
             ..TASK
         };
         assert_eq!(select_machine(&pinned, &workers), Ok("alpha"));
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+
+    use super::*;
+
+    fn task(perm: bool) -> Task<'static> {
+        Task {
+            required_permissions: if perm { &["p"] } else { &[] },
+            config: "c",
+            pinned_machine: None,
+            kind: kani::any(),
+            priority: kani::any(),
+            demand: Resources::default(),
+        }
+    }
+
+    fn worker(has_perm: bool, config: u8) -> Worker<'static> {
+        Worker {
+            permissions: if has_perm { &["p"] } else { &[] },
+            config: match config % 3 {
+                0 => None,
+                1 => Some("c"),
+                _ => Some("other"),
+            },
+            trusted: kani::any(),
+            connection: kani::any(),
+            agent_slots: kani::any(),
+            build_slots: kani::any(),
+            admission: Admission {
+                paused: kani::any(),
+                battery_blocked: kani::any(),
+                thermal_blocked: kani::any(),
+                outside_schedule: kani::any(),
+                ..Admission::UNRESTRICTED
+            },
+            quality: kani::any(),
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn slots_compare_utilization__is_exact_and_antisymmetric() {
+        let a: Slots = kani::any();
+        let b: Slots = kani::any();
+        let left = u128::from(a.active) * u128::from(b.capacity);
+        let right = u128::from(b.active) * u128::from(a.capacity);
+        assert_eq!(a.compare_utilization(b), left.cmp(&right));
+        assert_eq!(a.compare_utilization(b), b.compare_utilization(a).reverse());
+        assert_eq!(a.compare_utilization(a), Ordering::Equal);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn slots_compare_utilization__emptier_machine_of_equal_size_sorts_first() {
+        let a: Slots = kani::any();
+        let b = Slots {
+            capacity: a.capacity,
+            ..kani::any()
+        };
+        kani::assume(a.capacity > 0 && a.capacity <= 4096);
+        kani::assume(a.active < b.active && b.active <= 4096);
+        kani::cover!(true);
+        assert_eq!(a.compare_utilization(b), Ordering::Less);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn admission_check__unrestricted_admits_any_foreground_or_opted_in_demand() {
+        let demand: Resources = kani::any();
+        let priority: Priority = kani::any();
+        kani::assume(!matches!(
+            priority,
+            Priority::Background { opted_in: false }
+        ));
+        kani::cover!(matches!(priority, Priority::Background { opted_in: true }));
+        assert_eq!(Admission::UNRESTRICTED.check(demand, priority), Ok(()));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn admission_check__a_paused_machine_admits_nothing() {
+        let mut admission: Admission = kani::any();
+        admission.paused = true;
+        assert_eq!(
+            admission.check(kani::any(), kani::any()),
+            Err(HoldReason::Paused)
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn admission_check__background_work_needs_opt_in_before_anything_but_pause() {
+        let mut admission: Admission = kani::any();
+        admission.paused = false;
+        let result = admission.check(kani::any(), Priority::Background { opted_in: false });
+        assert_eq!(result, Err(HoldReason::BackgroundNotOptedIn));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn admission_check__ok_implies_every_gate_is_open_and_demand_fits() {
+        let admission: Admission = kani::any();
+        let demand: Resources = kani::any();
+        let priority: Priority = kani::any();
+        if admission.check(demand, priority).is_ok() {
+            assert!(!admission.paused);
+            assert!(!admission.battery_blocked);
+            assert!(!admission.thermal_blocked);
+            assert!(!admission.outside_schedule);
+            assert!(!matches!(
+                priority,
+                Priority::Background { opted_in: false }
+            ));
+            let within = |b: ResourceBudget, d: u64| {
+                d <= b.headroom && u128::from(b.used) + u128::from(d) <= u128::from(b.limit)
+            };
+            assert!(within(admission.cpu, demand.cpu_millicores));
+            assert!(within(admission.ram, demand.ram_mib));
+            assert!(within(admission.disk, demand.disk_mib));
+            assert!(within(admission.network, demand.network_kbps));
+            assert!(within(admission.gpu, demand.gpu_milli_devices));
+            kani::cover!(true);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn admission_check__blocked_conditions_are_reported_in_priority_order() {
+        let mut admission = Admission::UNRESTRICTED;
+        admission.battery_blocked = kani::any();
+        admission.thermal_blocked = kani::any();
+        admission.outside_schedule = kani::any();
+        let result = admission.check(Resources::default(), Priority::Interactive);
+        if admission.battery_blocked {
+            assert_eq!(result, Err(HoldReason::Battery));
+        } else if admission.thermal_blocked {
+            assert_eq!(result, Err(HoldReason::Thermal));
+        } else if admission.outside_schedule {
+            assert_eq!(result, Err(HoldReason::OutsideSchedule));
+        } else {
+            assert_eq!(result, Ok(()));
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn resource_budget_fits__within_headroom_and_limit_without_overflow() {
+        let b: ResourceBudget = kani::any();
+        let demand: u64 = kani::any();
+        let expected =
+            demand <= b.headroom && u128::from(b.used) + u128::from(demand) <= u128::from(b.limit);
+        assert_eq!(b.fits(demand), expected);
+        kani::cover!(expected);
+        kani::cover!(!expected && demand <= b.headroom);
+        assert!(ResourceBudget::UNRESTRICTED.fits(demand));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn check_eligibility__an_untrusted_machine_is_never_eligible() {
+        let mut w = worker(kani::any(), kani::any());
+        w.trusted = false;
+        let t = task(kani::any());
+        assert_eq!(
+            super::check_eligibility(&t, &w).err(),
+            Some(HoldReason::Untrusted)
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn check_eligibility__a_missing_permission_is_never_eligible() {
+        let t = task(true);
+        let mut w = worker(false, 1);
+        w.trusted = true;
+        assert!(matches!(
+            super::check_eligibility(&t, &w),
+            Err(HoldReason::PermissionDenied)
+        ));
+        w.permissions = &["p"];
+        assert!(!matches!(
+            super::check_eligibility(&t, &w),
+            Err(HoldReason::PermissionDenied)
+        ));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn check_eligibility__only_the_matching_config_is_eligible() {
+        let t = task(false);
+        let mut w = worker(false, kani::any());
+        w.trusted = true;
+        let got = super::check_eligibility(&t, &w);
+        if w.config != Some("c") {
+            assert!(matches!(got, Err(HoldReason::IncompatibleConfig)));
+        }
+        if got.is_ok() {
+            assert_eq!(w.config, Some("c"));
+        }
+        kani::cover!(got.is_ok());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn check_eligibility__an_unreachable_remote_is_never_eligible() {
+        let t = task(false);
+        let mut w = worker(false, 1);
+        w.trusted = true;
+        let online: bool = kani::any();
+        let tailscale: bool = kani::any();
+        w.connection = Connection::Remote {
+            online,
+            tailscale_connected: tailscale,
+        };
+        let got = super::check_eligibility(&t, &w);
+        if !online {
+            assert!(matches!(got, Err(HoldReason::Offline)));
+        } else if !tailscale {
+            assert!(matches!(got, Err(HoldReason::TailscaleDisconnected)));
+        }
+        w.connection = Connection::Local;
+        let local = super::check_eligibility(&t, &w);
+        assert!(!matches!(
+            local,
+            Err(HoldReason::Offline | HoldReason::TailscaleDisconnected)
+        ));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn check_eligibility__ok_returns_the_slots_of_the_work_kind_with_room() {
+        let t = task(false);
+        let mut w = worker(false, 1);
+        w.trusted = true;
+        w.connection = Connection::Local;
+        if let Ok(slots) = super::check_eligibility(&t, &w) {
+            let own = match t.kind {
+                WorkKind::Agent => w.agent_slots,
+                WorkKind::Build => w.build_slots,
+            };
+            assert_eq!(slots.active, own.active);
+            assert_eq!(slots.capacity, own.capacity);
+            assert!(slots.active < slots.capacity);
+            if matches!(t.priority, Priority::Background { .. }) {
+                assert!(
+                    u64::from(slots.active) + u64::from(slots.interactive_reserve)
+                        < u64::from(slots.capacity)
+                );
+            }
+            assert!(w.admission.check(t.demand, t.priority).is_ok());
+            kani::cover!(matches!(t.priority, Priority::Background { .. }));
+            kani::cover!(matches!(t.priority, Priority::Interactive));
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn check_eligibility__full_slots_hold_and_the_reserve_only_binds_background() {
+        let mut t = task(false);
+        let mut w = worker(false, 1);
+        w.trusted = true;
+        w.connection = Connection::Local;
+        w.admission = Admission::UNRESTRICTED;
+        t.demand = Resources::default();
+        t.kind = WorkKind::Agent;
+        let slots = w.agent_slots;
+        t.priority = Priority::Interactive;
+        let interactive = super::check_eligibility(&t, &w);
+        assert_eq!(interactive.is_ok(), slots.active < slots.capacity);
+        if slots.active >= slots.capacity {
+            assert!(matches!(interactive, Err(HoldReason::AtCapacity)));
+        }
+        t.priority = Priority::Background { opted_in: true };
+        let background = super::check_eligibility(&t, &w);
+        if background.is_ok() {
+            assert!(interactive.is_ok());
+        }
+        if slots.active < slots.capacity && background.is_err() {
+            assert!(matches!(background, Err(HoldReason::InteractiveReserve)));
+            kani::cover!(true);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn rank__no_workers_means_no_workers_hold() {
+        let workers: BTreeMap<&str, Worker<'_>> = BTreeMap::new();
+        let t = task(kani::any());
+        assert_eq!(super::rank(&t, &workers), Err(HoldReason::NoWorkers));
+        let pinned = Task {
+            pinned_machine: Some("a"),
+            ..t
+        };
+        assert_eq!(super::rank(&pinned, &workers), Err(HoldReason::UnknownPin));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn rank__a_machine_is_listed_exactly_when_eligible() {
+        let t = task(kani::any());
+        let w = worker(kani::any(), kani::any());
+        let mut workers = BTreeMap::new();
+        workers.insert("a", w);
+        let eligible = super::check_eligibility(&t, &w);
+        let got = super::rank(&t, &workers);
+        match (&eligible, &got) {
+            (Ok(_), Ok(ids)) => assert_eq!(ids.len(), 1),
+            (Err(reason), Err(held)) => assert_eq!(reason, held),
+            _ => assert!(false),
+        }
+        std::mem::forget(got);
+        std::mem::forget(workers);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn rank__a_pin_names_only_that_machine() {
+        let t = Task {
+            pinned_machine: Some("a"),
+            ..task(kani::any())
+        };
+        let w = worker(kani::any(), kani::any());
+        let mut workers = BTreeMap::new();
+        workers.insert("a", w);
+        let by_pin = super::rank(&t, &workers);
+        assert_eq!(by_pin.is_ok(), super::check_eligibility(&t, &w).is_ok());
+        kani::cover!(by_pin.is_ok());
+        let wrong = Task {
+            pinned_machine: Some("b"),
+            ..t
+        };
+        assert_eq!(super::rank(&wrong, &workers), Err(HoldReason::UnknownPin));
+        std::mem::forget(by_pin);
+        std::mem::forget(workers);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn select_machine__picks_the_only_eligible_machine_and_reports_why_not() {
+        let t = task(kani::any());
+        let w = worker(kani::any(), kani::any());
+        let mut workers = BTreeMap::new();
+        workers.insert("a", w);
+        let picked = super::select_machine(&t, &workers);
+        match super::check_eligibility(&t, &w) {
+            Ok(_) => assert_eq!(picked, Ok("a")),
+            Err(reason) => assert_eq!(picked, Err(reason)),
+        }
+        std::mem::forget(workers);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn select_machine__no_machines_means_no_workers() {
+        let t = task(kani::any());
+        let empty: BTreeMap<&str, Worker<'_>> = BTreeMap::new();
+        assert_eq!(
+            super::select_machine(&t, &empty),
+            Err(HoldReason::NoWorkers)
+        );
     }
 }

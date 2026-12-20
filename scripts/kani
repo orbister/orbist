@@ -21,8 +21,9 @@ if (( $# == 1 )); then
 fi
 
 installed=$(cargo kani --version 2>/dev/null)
-if [[ $installed != "cargo-kani $KANI_VERSION" ]]; then
-    printf 'Kani %s is required, found: %s\nRun scripts/kani --setup\n' "$KANI_VERSION" "${installed:-none}" >&2
+version_line=${installed%%$'\n'*}
+if [[ $version_line != "Kani Rust Verifier $KANI_VERSION (cargo plugin)" ]]; then
+    printf 'Kani %s is required, found: %s\nRun scripts/kani --setup\n' "$KANI_VERSION" "${version_line:-none}" >&2
     exit 2
 fi
 
