@@ -4,9 +4,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use proc_macro2::{TokenStream, TokenTree};
 use syn::{
-    Attribute, Expr, ExprCall, ExprMethodCall, ImplItem, Item, Macro, Meta, Token, Type,
+    Attribute, Expr, ExprCall, ExprMethodCall, ImplItem, Item, Macro, Meta, Token, Type, UseTree,
     punctuated::Punctuated,
     visit::{self, Visit},
 };
@@ -15,7 +14,7 @@ const CRATES: [&str; 2] = ["crates/policy/src", "crates/routing/src"];
 
 struct Production {
     line: usize,
-    name: String,
+    method: bool,
     label: String,
     harness: String,
 }
@@ -23,17 +22,14 @@ struct Production {
 struct Harness {
     name: String,
     line: usize,
-    calls: BTreeSet<String>,
-    asserts: bool,
-    assumes: bool,
-    covers: bool,
+    facts: Facts,
 }
 
 #[derive(Default)]
 struct File {
     functions: Vec<Production>,
     harnesses: Vec<Harness>,
-    extra_modules: Vec<usize>,
+    errors: Vec<(usize, &'static str)>,
     proof_modules: usize,
 }
 
@@ -88,47 +84,73 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
+impl Harness {
+    fn target(&self, functions: &[Production]) -> Result<usize, &'static str> {
+        let base = functions
+            .iter()
+            .map(|function| function.harness.as_str())
+            .filter(|&name| {
+                self.name == name
+                    || self
+                        .name
+                        .strip_prefix(name)
+                        .and_then(|suffix| suffix.strip_prefix("__"))
+                        .is_some_and(|case| !case.is_empty())
+            })
+            .max_by_key(|name| name.len())
+            .ok_or("has no matching production function")?;
+        let mut calls = functions.iter().enumerate().filter(|(_, function)| {
+            function.harness == base && self.facts.calls(function, &self.name)
+        });
+        let (index, _) = calls
+            .next()
+            .ok_or("no matching harness calls its target directly")?;
+        if calls.next().is_some() {
+            return Err("ambiguous target, use distinct qualified calls");
+        }
+        Ok(index)
+    }
+}
+
 fn report(path: &str, file: &File) -> bool {
     let mut clean = true;
-    for line in &file.extra_modules {
-        eprintln!("{path}:{line}: more than one #[cfg(kani)] module in this file");
+    for (line, message) in &file.errors {
+        eprintln!("{path}:{line}: {message}");
         clean = false;
     }
+    let mut names = BTreeSet::new();
+    let mut covered = BTreeSet::new();
     for harness in &file.harnesses {
-        if harness.assumes && !harness.covers {
-            eprintln!(
-                "{path}:{}: harness `{}` uses kani::assume without kani::cover!",
-                harness.line, harness.name
-            );
-            clean = false;
-        }
-    }
-    for function in &file.functions {
-        let matching: Vec<_> = file
-            .harnesses
-            .iter()
-            .filter(|harness| {
-                harness.name == function.harness
-                    || harness.name.starts_with(&format!("{}__", function.harness))
-            })
-            .collect();
-        let reason = if matching.is_empty() {
-            "no harness"
-        } else if !matching
-            .iter()
-            .any(|harness| harness.calls.contains(&function.name))
-        {
-            "no matching harness calls it"
-        } else if !matching
-            .iter()
-            .any(|harness| harness.calls.contains(&function.name) && harness.asserts)
-        {
-            "the harness that calls it has no assertion"
+        let result = if names.insert(&harness.name) {
+            harness.target(&file.functions)
         } else {
-            continue;
+            Err("duplicate harness name")
+        };
+        let reason = match result {
+            Err(reason) => reason,
+            Ok(index) => {
+                covered.insert(index);
+                if !harness.facts.asserts {
+                    "has no assertion"
+                } else if harness.facts.assumes && !harness.facts.covers {
+                    "uses kani::assume without kani::cover!"
+                } else {
+                    continue;
+                }
+            }
         };
         eprintln!(
-            "{path}:{}: `{}`: {reason}; expected harness `{}` or `{}__<case>`",
+            "{path}:{}: harness `{}` {reason}",
+            harness.line, harness.name
+        );
+        clean = false;
+    }
+    for (index, function) in file.functions.iter().enumerate() {
+        if covered.contains(&index) {
+            continue;
+        }
+        eprintln!(
+            "{path}:{}: `{}`: no harness; expected harness `{}` or `{}__<case>`",
             function.line, function.label, function.harness, function.harness
         );
         clean = false;
@@ -141,21 +163,21 @@ fn read(path: &str, text: &str) -> Result<File, String> {
         .map_err(|error| format!("{path}: failed to parse Rust file: {error}"))?;
     let mut file = File::default();
     if !excluded(&ast.attrs) {
-        items(&ast.items, &mut file);
+        items(&ast.items, &mut file, "");
     }
     Ok(file)
 }
 
-fn items(list: &[Item], file: &mut File) {
+fn items(list: &[Item], file: &mut File, prefix: &str) {
     for item in list {
         match item {
             Item::Fn(function) if !excluded(&function.attrs) => {
                 let name = function.sig.ident.to_string();
                 file.functions.push(Production {
                     line: function.sig.ident.span().start().line,
-                    label: name.clone(),
-                    harness: name.clone(),
-                    name,
+                    label: format!("{prefix}{name}"),
+                    harness: name,
+                    method: false,
                 });
             }
             Item::Impl(imp) if !excluded(&imp.attrs) => {
@@ -167,25 +189,34 @@ fn items(list: &[Item], file: &mut File) {
                         let name = function.sig.ident.to_string();
                         file.functions.push(Production {
                             line: function.sig.ident.span().start().line,
-                            label: format!("{ty}::{name}"),
+                            label: format!("{prefix}{ty}::{name}"),
                             harness: format!("{}_{name}", snake(&ty)),
-                            name,
+                            method: true,
                         });
                     }
                 }
             }
             Item::Mod(module) if kani_cfg(&module.attrs) => {
+                let line = module.ident.span().start().line;
                 file.proof_modules += 1;
                 if file.proof_modules > 1 {
-                    file.extra_modules.push(module.ident.span().start().line);
+                    file.errors
+                        .push((line, "more than one #[cfg(kani)] module in this file"));
                 }
-                if let Some((_, content)) = &module.content {
-                    harnesses(content, file);
+                if module.ident != "proofs" || !enabled(&module.attrs, true) {
+                    file.errors.push((line, "expected #[cfg(kani)] mod proofs"));
+                } else if let Some((_, content)) = &module.content {
+                    if !content.iter().any(super_glob) {
+                        file.errors.push((line, "mod proofs requires use super::*"));
+                    }
+                    harnesses(content, file, prefix);
+                } else {
+                    file.errors.push((line, "mod proofs must be inline"));
                 }
             }
             Item::Mod(module) if !excluded(&module.attrs) => {
                 if let Some((_, content)) = &module.content {
-                    items(content, file);
+                    items(content, file, &format!("{prefix}{}::", module.ident));
                 }
             }
             _ => {}
@@ -193,27 +224,31 @@ fn items(list: &[Item], file: &mut File) {
     }
 }
 
-fn harnesses(list: &[Item], file: &mut File) {
+fn super_glob(item: &Item) -> bool {
+    matches!(item, Item::Use(import) if enabled(&import.attrs, true)
+        && matches!(&import.tree, UseTree::Path(path) if path.ident == "super" && matches!(*path.tree, UseTree::Glob(_))))
+}
+
+fn harnesses(list: &[Item], file: &mut File, prefix: &str) {
     for item in list {
-        match item {
-            Item::Fn(function) if proof(&function.attrs) => {
-                let mut facts = Facts::default();
-                facts.visit_block(&function.block);
-                file.harnesses.push(Harness {
-                    name: function.sig.ident.to_string(),
-                    line: function.sig.ident.span().start().line,
-                    calls: facts.calls,
-                    asserts: facts.asserts,
-                    assumes: facts.assumes,
-                    covers: facts.covers,
-                });
+        if let Item::Fn(function) = item
+            && proof(&function.attrs)
+        {
+            let line = function.sig.ident.span().start().line;
+            if !enabled(&function.attrs, true) {
+                file.errors.push((line, "proof disabled under cfg(kani)"));
+                continue;
             }
-            Item::Mod(module) => {
-                if let Some((_, content)) = &module.content {
-                    harnesses(content, file);
-                }
-            }
-            _ => {}
+            let mut facts = Facts {
+                prefix: prefix.to_owned(),
+                ..Facts::default()
+            };
+            facts.visit_block(&function.block);
+            file.harnesses.push(Harness {
+                name: function.sig.ident.to_string(),
+                line,
+                facts,
+            });
         }
     }
 }
@@ -256,13 +291,19 @@ fn snake(name: &str) -> String {
 }
 
 fn excluded(attrs: &[Attribute]) -> bool {
-    attrs.iter().any(|attr| {
+    !enabled(attrs, false)
+}
+
+fn enabled(attrs: &[Attribute], kani: bool) -> bool {
+    !attrs.iter().any(|attr| {
         attr.path()
             .segments
             .last()
             .is_some_and(|part| part.ident == "test")
             || attr.path().is_ident("cfg")
-                && attr.parse_args::<Meta>().is_ok_and(|meta| gated(&meta))
+                && attr
+                    .parse_args::<Meta>()
+                    .is_ok_and(|meta| !possible(&meta, kani, true))
     })
 }
 
@@ -271,99 +312,163 @@ fn kani_cfg(attrs: &[Attribute]) -> bool {
         attr.path().is_ident("cfg")
             && attr
                 .parse_args::<Meta>()
-                .is_ok_and(|meta| meta.path().is_ident("kani"))
+                .is_ok_and(|meta| matches!(meta, Meta::Path(path) if path.is_ident("kani")))
     })
 }
 
-fn gated(meta: &Meta) -> bool {
-    let Meta::List(list) = meta else {
-        return meta.path().is_ident("test") || meta.path().is_ident("kani");
+fn possible(meta: &Meta, kani: bool, expected: bool) -> bool {
+    if meta.path().is_ident("test") {
+        return !expected;
+    }
+    if meta.path().is_ident("kani") {
+        return kani == expected;
+    }
+    let Meta::List(list) = meta else { return true };
+    let Ok(args) = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated) else {
+        return true;
     };
-    list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
-        .is_ok_and(|nested| {
-            list.path.is_ident("all") && nested.iter().any(gated)
-                || list.path.is_ident("any") && nested.iter().all(gated)
-        })
+    if list.path.is_ident("not") {
+        args.iter().any(|arg| possible(arg, kani, !expected))
+    } else if list.path.is_ident("all") || list.path.is_ident("any") {
+        if list.path.is_ident("all") == expected {
+            args.iter().all(|arg| possible(arg, kani, expected))
+        } else {
+            args.iter().any(|arg| possible(arg, kani, expected))
+        }
+    } else {
+        true
+    }
 }
 
 fn proof(attrs: &[Attribute]) -> bool {
-    attrs.iter().any(|attr| {
-        let segments: Vec<_> = attr
-            .path()
-            .segments
-            .iter()
-            .map(|s| s.ident.to_string())
-            .collect();
-        segments == ["kani", "proof"]
-    })
+    attrs
+        .iter()
+        .any(|attr| matches!(&attr.meta, Meta::Path(path) if path_name(path) == "kani::proof"))
 }
 
 #[derive(Default)]
 struct Facts {
+    prefix: String,
+    methods: BTreeSet<String>,
     calls: BTreeSet<String>,
     asserts: bool,
     assumes: bool,
     covers: bool,
 }
 
-fn tail(path: &syn::Path) -> (Option<String>, String) {
-    let mut segments = path.segments.iter().rev();
-    let last = segments
-        .next()
-        .map_or_else(String::new, |segment| segment.ident.to_string());
-    (
-        segments.next().map(|segment| segment.ident.to_string()),
-        last,
-    )
+fn path_name(path: &syn::Path) -> String {
+    path.segments
+        .iter()
+        .map(|segment| segment.ident.to_string())
+        .collect::<Vec<_>>()
+        .join("::")
 }
 
-fn idents(tokens: TokenStream, out: &mut BTreeSet<String>) {
-    for token in tokens {
-        match token {
-            TokenTree::Ident(ident) => {
-                out.insert(ident.to_string());
-            }
-            TokenTree::Group(group) => idents(group.stream(), out),
-            _ => {}
+impl Facts {
+    fn calls(&self, function: &Production, harness: &str) -> bool {
+        if function.method
+            && let Some((_, method)) = function.label.rsplit_once("::")
+            && self.methods.contains(method)
+        {
+            return true;
         }
+        self.calls.iter().any(|call| {
+            if let Some(name) = call.strip_prefix("crate::") {
+                return name == function.label;
+            }
+            call != harness
+                && format!(
+                    "{}{}",
+                    self.prefix,
+                    call.strip_prefix("super::").unwrap_or(call)
+                ) == function.label
+        })
     }
 }
 
 impl<'ast> Visit<'ast> for Facts {
+    fn visit_item(&mut self, _: &'ast Item) {}
+
+    fn visit_stmt(&mut self, stmt: &'ast syn::Stmt) {
+        let attrs = match stmt {
+            syn::Stmt::Local(local) => &local.attrs,
+            syn::Stmt::Macro(mac) => &mac.attrs,
+            _ => return visit::visit_stmt(self, stmt),
+        };
+        if enabled(attrs, true) {
+            visit::visit_stmt(self, stmt);
+        }
+    }
+
+    fn visit_expr_macro(&mut self, expr: &'ast syn::ExprMacro) {
+        if enabled(&expr.attrs, true) {
+            self.visit_macro(&expr.mac);
+        }
+    }
+
     fn visit_expr_call(&mut self, call: &'ast ExprCall) {
+        if !enabled(&call.attrs, true) {
+            return;
+        }
         if let Expr::Path(path) = &*call.func {
-            let (parent, last) = tail(&path.path);
-            if parent.as_deref() == Some("kani") {
-                match last.as_str() {
-                    "assert" => self.asserts = true,
-                    "assume" => self.assumes = true,
-                    _ => {}
+            let name = path_name(&path.path);
+            match name.as_str() {
+                "kani::assert" => self.asserts = true,
+                "kani::assume" => self.assumes = true,
+                _ => {
+                    self.calls.insert(name);
                 }
             }
-            self.calls.insert(last);
         }
         visit::visit_expr_call(self, call);
     }
 
     fn visit_expr_method_call(&mut self, call: &'ast ExprMethodCall) {
-        self.calls.insert(call.method.to_string());
+        if !enabled(&call.attrs, true) {
+            return;
+        }
+        self.methods.insert(call.method.to_string());
         visit::visit_expr_method_call(self, call);
     }
 
     fn visit_macro(&mut self, mac: &'ast Macro) {
-        let (parent, last) = tail(&mac.path);
-        match last.as_str() {
+        let name = path_name(&mac.path);
+        let builtin = name
+            .strip_prefix("std::")
+            .or_else(|| name.strip_prefix("core::"))
+            .unwrap_or(&name);
+        match builtin {
             "assert" | "assert_eq" | "assert_ne" => self.asserts = true,
-            "cover" if parent.as_deref() == Some("kani") => self.covers = true,
-            _ => {}
-        }
-        match mac.parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated) {
-            Ok(args) => {
-                for arg in &args {
-                    self.visit_expr(arg);
+            "kani::cover" if name == builtin => self.covers = true,
+            "matches" => {
+                if let Ok((value, guard)) = mac.parse_body_with(matches_args) {
+                    self.visit_expr(&value);
+                    if let Some(guard) = guard {
+                        self.visit_expr(&guard);
+                    }
                 }
+                return;
             }
-            Err(_) => idents(mac.tokens.clone(), &mut self.calls),
+            "vec" => {}
+            _ => return,
+        }
+        if let Ok(args) = mac.parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated) {
+            for arg in &args {
+                self.visit_expr(arg);
+            }
         }
     }
+}
+
+fn matches_args(input: syn::parse::ParseStream<'_>) -> syn::Result<(Expr, Option<Expr>)> {
+    let value = input.parse()?;
+    input.parse::<Token![,]>()?;
+    syn::Pat::parse_multi_with_leading_vert(input)?;
+    let guard = if input.parse::<Option<Token![if]>>()?.is_some() {
+        Some(input.parse()?)
+    } else {
+        None
+    };
+    input.parse::<Option<Token![,]>>()?;
+    Ok((value, guard))
 }

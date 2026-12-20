@@ -55,7 +55,7 @@ fn require_an_assertion() {
 mod proofs {
     use super::*;
     #[kani::proof]
-    fn double() { let _ = double(kani::any()); }
+    fn double() { let _ = super::double(kani::any()); }
 }
 ",
     );
@@ -73,7 +73,7 @@ mod proofs {
     fn double() {
         let x: u8 = kani::any();
         kani::assume(x < 8);
-        assert_eq!(double(x), x);
+        assert_eq!(super::double(x), x);
     }
 }
 ",
@@ -116,4 +116,119 @@ mod proofs {
 fn fail_when_no_production_function_exists() {
     let dir = tree("#[cfg(test)]\nfn only() {}\n");
     assert!(proofs(dir.path(), false).contains("No production functions"));
+}
+
+fn fixture(body: &str) -> TempDir {
+    tree(&format!(
+        "fn target() -> bool {{ true }}
+        #[cfg(kani)] mod proofs {{ use super::*; {body} }}"
+    ))
+}
+
+#[test]
+fn require_inline_proofs_module_and_super_import() {
+    for module in [
+        "#[cfg(kani)] mod other { use super::*;",
+        "#[cfg(test)] #[cfg(kani)] mod proofs { use super::*;",
+        "#[cfg(any(test, kani))] mod proofs { use super::*;",
+        "#[cfg(kani)] mod proofs {",
+        "#[cfg(kani)] mod proofs { #[cfg(test)] use super::*;",
+    ] {
+        let dir = tree(&format!(
+            "fn target() -> bool {{ true }} {module}
+            #[kani::proof] fn target() {{ assert!(super::target()); }} }}"
+        ));
+        proofs(dir.path(), false);
+    }
+}
+
+#[test]
+fn reject_disabled_or_nested_harnesses() {
+    for attr in [
+        "#[test]",
+        "#[cfg(test)]",
+        "#[cfg(not(kani))]",
+        "#[cfg(all(kani, test))]",
+    ] {
+        let dir = fixture(&format!(
+            "{attr} #[kani::proof] fn target() {{ assert!(super::target()); }}"
+        ));
+        proofs(dir.path(), false);
+    }
+    proofs(
+        fixture("mod nested { #[kani::proof] fn target() { assert!(super::super::target()); } }")
+            .path(),
+        false,
+    );
+}
+
+#[test]
+fn require_direct_calls_in_executable_syntax() {
+    for body in [
+        "assert!(other::target());",
+        "assert!(obj.target());",
+        "assert!(target());",
+        "assert!(!stringify!(super::target()).is_empty());",
+        "opaque!(super::target() => true); assert!(true);",
+        "fn unused() { assert!(super::target()); }",
+        "#[cfg(test)] super::target(); assert!(true);",
+    ] {
+        let dir = fixture(&format!("#[kani::proof] fn target() {{ {body} }}"));
+        assert!(
+            proofs(dir.path(), false).contains("no matching harness calls"),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn validate_every_case_even_with_a_valid_sibling() {
+    for (case, reason) in [
+        (
+            "fn target__empty() { super::target(); }",
+            "has no assertion",
+        ),
+        (
+            "fn target__test() { super::target(); #[cfg(test)] assert!(true); }",
+            "has no assertion",
+        ),
+        (
+            "fn target__missing() { assert!(true); }",
+            "no matching harness calls",
+        ),
+        (
+            "fn target__ok() { assert!(super::target()); }",
+            "duplicate harness name",
+        ),
+        (
+            "fn target__() { assert!(super::target()); }",
+            "no matching production",
+        ),
+    ] {
+        let dir = fixture(&format!(
+            "#[kani::proof] fn target__ok() {{ assert!(super::target()); }} #[kani::proof] {case}"
+        ));
+        assert!(proofs(dir.path(), false).contains(reason), "{case}");
+    }
+}
+
+#[test]
+fn distinguish_same_named_functions_in_inline_modules() {
+    let source = |extra: &str| {
+        tree(&format!(
+            "
+        mod a {{ pub fn check() -> bool {{ true }} }}
+        mod b {{ pub fn check() -> bool {{ true }} }}
+        #[cfg(kani)] mod proofs {{
+            use super::*;
+            #[kani::proof] fn check__a() {{ assert!(matches!(a::check(), x if x)); }}
+            {extra}
+        }}"
+        ))
+    };
+    assert!(proofs(source("").path(), false).contains("b::check"));
+    proofs(
+        source("#[kani::proof] fn check__b() { kani::assert(super::b::check(), \"b\"); }").path(),
+        true,
+    );
 }
