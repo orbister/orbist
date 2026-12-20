@@ -53,8 +53,8 @@ pub fn eligible(account: &AccountState<'_>, request: AccountRequest, pinned: boo
 type RankKey<'a> = (
     u32,
     u64,
-    bool,
-    bool,
+    u8,
+    u8,
     u32,
     Reverse<u32>,
     u64,
@@ -67,8 +67,8 @@ fn rank_key<'a>(account: &AccountState<'a>) -> RankKey<'a> {
     (
         account.burn,
         account.resets_in,
-        !account.local_holder,
-        !account.warm,
+        u8::from(!account.local_holder),
+        u8::from(!account.warm),
         account.active,
         Reverse(account.priority),
         account.last_used,
@@ -84,17 +84,24 @@ pub fn rank_accounts<'a>(
     choice: Choice<'_>,
 ) -> Vec<&'a str> {
     orbist_trace::skip!("Orders eligible accounts without assigning one");
-    let mut fitting: Vec<&AccountState<'a>> = accounts
-        .iter()
-        .filter(|account| match choice {
-            Choice::Auto => eligible(account, request, false),
-            Choice::Pinned {
-                account: pinned, ..
-            } => account.id == pinned && eligible(account, request, true),
-        })
-        .collect();
-    fitting.sort_by_key(|account| rank_key(account));
-    fitting.into_iter().map(|account| account.id).collect()
+    let fitting = crate::ranked_by(
+        accounts,
+        |account| {
+            let matches = match choice {
+                Choice::Auto => eligible(account, request, false),
+                Choice::Pinned { account: pin, .. } => {
+                    account.id == pin && eligible(account, request, true)
+                }
+            };
+            matches.then_some(account)
+        },
+        |a, b| rank_key(a).cmp(&rank_key(b)),
+    );
+    let mut ids = Vec::with_capacity(fitting.len());
+    for account in fitting {
+        ids.push(account.id);
+    }
+    ids
 }
 
 #[must_use]
@@ -348,6 +355,33 @@ mod proofs {
     }
 
     #[kani::proof]
+    #[kani::unwind(3)]
+    fn rank_accounts__two_eligible_accounts_follow_the_total_order() {
+        let ready = |id| AccountState {
+            active: 0,
+            cap: 1,
+            barrier: None,
+            headroom: kani::any::<u32>().max(1),
+            ..account(id)
+        };
+        let pair = [ready("b"), ready("a")];
+        let request = AccountRequest {
+            interactive: true,
+            demand: 1,
+        };
+        let ranked = super::rank_accounts(&pair, request, Choice::Auto);
+        assert_eq!(ranked.len(), 2);
+        let first = super::rank_key(&pair[0])
+            .cmp(&super::rank_key(&pair[1]))
+            .is_lt();
+        assert_eq!(ranked[0], if first { "b" } else { "a" });
+        assert_eq!(ranked[1], if first { "a" } else { "b" });
+        kani::cover!(first);
+        kani::cover!(!first && pair[0].burn == pair[1].burn);
+        std::mem::forget(ranked);
+    }
+
+    #[kani::proof]
     #[kani::unwind(4)]
     fn widest_sibling__is_an_eligible_other_account_with_the_most_headroom() {
         let a = account("a");
@@ -357,14 +391,20 @@ mod proofs {
         let got = super::widest_sibling(&[a.clone(), b.clone()], request, exhausted);
         let ok = |s: &AccountState<'_>| s.id != exhausted && super::eligible(s, request, false);
         match got {
-            None => assert!(!ok(&a) && !ok(&b)),
+            None => {
+                assert!(!ok(&a) && !ok(&b));
+            }
             Some(id) => {
                 assert!(id != exhausted);
+                assert!(id == a.id || id == b.id);
                 let chosen = if id == "a" { &a } else { &b };
                 let other = if id == "a" { &b } else { &a };
                 assert!(ok(chosen));
                 if ok(other) {
                     assert!(chosen.headroom >= other.headroom);
+                    if chosen.headroom == other.headroom {
+                        assert_eq!(id, "a");
+                    }
                 }
             }
         }

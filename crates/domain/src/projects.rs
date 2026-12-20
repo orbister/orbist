@@ -1,13 +1,13 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ProjectId(pub u64);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RepositoryId(pub u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -24,9 +24,12 @@ pub struct ConversationId(pub String);
 impl NavigationTarget {
     #[must_use]
     pub fn conversation(self) -> ConversationId {
+        orbist_trace::skip!(
+            "Pure stable conversation key, without reading or logging project content"
+        );
         ConversationId(match self {
             Self::Global => "global".to_owned(),
-            Self::Project(project) => format!("project/{}", project.0),
+            Self::Project(project) => ["project/", &project.0.to_string()].concat(),
         })
     }
 }
@@ -64,7 +67,7 @@ pub enum NavigationError {
 
 #[derive(Debug)]
 pub struct ProjectNavigation {
-    projects: HashMap<ProjectId, Project>,
+    projects: BTreeMap<ProjectId, Project>,
     most_recent_first: Vec<NavigationTarget>,
     active: NavigationTarget,
 }
@@ -78,8 +81,9 @@ impl Default for ProjectNavigation {
 impl ProjectNavigation {
     #[must_use]
     pub fn new() -> Self {
+        orbist_trace::skip!("Initial tab state before any project has been opened");
         Self {
-            projects: HashMap::new(),
+            projects: BTreeMap::new(),
             most_recent_first: vec![NavigationTarget::Global],
             active: NavigationTarget::Global,
         }
@@ -92,10 +96,11 @@ impl ProjectNavigation {
         folder: impl Into<PathBuf>,
         repositories: Vec<GitRepository>,
     ) -> Result<(), NavigationError> {
-        if self.projects.contains_key(&id) {
+        orbist_trace::skip!("Builds local tab state from registered folders without logging paths");
+        let std::collections::btree_map::Entry::Vacant(slot) = self.projects.entry(id) else {
             return Err(NavigationError::DuplicateProject(id));
-        }
-        let mut repository_ids = HashSet::with_capacity(repositories.len());
+        };
+        let mut repository_ids = BTreeSet::new();
         for repository in &repositories {
             if !repository_ids.insert(repository.id) {
                 return Err(NavigationError::DuplicateRepository {
@@ -104,14 +109,11 @@ impl ProjectNavigation {
                 });
             }
         }
-        self.projects.insert(
+        slot.insert(Project {
             id,
-            Project {
-                id,
-                folder: folder.into(),
-                repositories,
-            },
-        );
+            folder: folder.into(),
+            repositories,
+        });
         self.most_recent_first.push(NavigationTarget::Project(id));
         Ok(())
     }
@@ -204,6 +206,24 @@ impl ProjectNavigation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exhausted_selection_cannot_reuse_a_git_target() {
+        let stored = GitSelection {
+            repository: Some(7),
+            revision: u64::MAX - 1,
+        };
+        let final_selection = stored.select(RepositoryId(7)).unwrap();
+        assert_ne!(
+            stored.target(ProjectId(3)),
+            final_selection.target(ProjectId(3))
+        );
+        assert_eq!(final_selection.select(RepositoryId(8)), None);
+        assert_eq!(final_selection.clear(), None);
+        let cleared = stored.clear().unwrap();
+        assert!(cleared.target(ProjectId(3)).is_none());
+        assert_eq!(cleared.select(RepositoryId(7)), None);
+    }
 
     #[test]
     fn project_contexts_are_independent_and_switch_in_mru_order() {
@@ -365,21 +385,21 @@ pub struct GitSelection {
 
 impl GitSelection {
     #[must_use]
-    pub fn select(self, repository: RepositoryId) -> Self {
+    pub fn select(self, repository: RepositoryId) -> Option<Self> {
         orbist_trace::skip!("Pure selection state transition; registry records the change");
-        Self {
+        Some(Self {
             repository: Some(repository.0),
-            revision: self.revision + 1,
-        }
+            revision: self.revision.checked_add(1)?,
+        })
     }
 
     #[must_use]
-    pub fn clear(self) -> Self {
+    pub fn clear(self) -> Option<Self> {
         orbist_trace::skip!("Pure selection reset; registry records the change");
-        Self {
+        Some(Self {
             repository: None,
-            revision: self.revision + 1,
-        }
+            revision: self.revision.checked_add(1)?,
+        })
     }
 
     #[must_use]
@@ -395,5 +415,373 @@ impl GitSelection {
             repository,
             revision: self.revision,
         })
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+
+    use super::*;
+    use NavigationTarget::{Global, Project as Tab};
+
+    fn tabs() -> ProjectNavigation {
+        let mut nav = ProjectNavigation::new();
+        nav.most_recent_first
+            .extend([Tab(ProjectId(2)), Tab(ProjectId(1))]);
+        nav
+    }
+
+    fn registered(git: bool) -> ProjectNavigation {
+        let mut nav = ProjectNavigation::new();
+        let repositories = if git {
+            vec![GitRepository {
+                id: RepositoryId(9),
+                folder: "r".into(),
+            }]
+        } else {
+            vec![]
+        };
+        nav.projects.insert(
+            ProjectId(1),
+            Project {
+                id: ProjectId(1),
+                folder: "p".into(),
+                repositories,
+            },
+        );
+        nav.most_recent_first.push(Tab(ProjectId(1)));
+        nav
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn navigation_target_conversation() {
+        let global = Global.conversation();
+        assert_eq!(global.0.len(), 6);
+        assert_eq!(&global.0.as_bytes()[..3], b"glo");
+        assert_eq!(&global.0.as_bytes()[3..], b"bal");
+        let id = u64::from(kani::any::<u8>() % 100);
+        let key = Tab(ProjectId(id)).conversation();
+        let bytes = key.0.as_bytes();
+        assert_eq!(bytes.len(), if id < 10 { 9 } else { 10 });
+        assert_eq!(&bytes[..3], b"pro");
+        assert_eq!(&bytes[3..6], b"jec");
+        assert_eq!(&bytes[6..8], b"t/");
+        if id >= 10 {
+            assert_eq!(bytes[8], b'0' + (id / 10) as u8);
+        }
+        assert_eq!(bytes[bytes.len() - 1], b'0' + (id % 10) as u8);
+        kani::cover!(id == 0);
+        kani::cover!(id == 42);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn project_navigation_default() {
+        let nav = ProjectNavigation::default();
+        assert_eq!(nav.active(), nav.pinned_tab());
+        assert_eq!(nav.mru(), [Global]);
+        assert!(nav.projects.is_empty());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn project_navigation_project() {
+        let nav = registered(false);
+        let id = ProjectId(kani::any());
+        let found = nav.project(id);
+        if id.0 == 1 {
+            assert_eq!(found.unwrap().id, id);
+        } else {
+            assert!(
+                matches!(found, Err(NavigationError::UnknownProject(project)) if project == id)
+            );
+        }
+        kani::cover!(found.is_ok());
+        kani::cover!(found.is_err());
+        std::mem::forget(nav);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn project_navigation_active() {
+        let mut nav = tabs();
+        let target = if kani::any() {
+            Tab(ProjectId(1))
+        } else {
+            Tab(ProjectId(2))
+        };
+        nav.activate(target);
+        assert_eq!(nav.active(), target);
+        assert_eq!(nav.mru()[0], target);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn project_navigation_pinned_tab() {
+        let mut nav = tabs();
+        let rank = kani::any();
+        let _ = nav.switch_to_mru(rank);
+        assert_eq!(nav.pinned_tab(), Global);
+        assert!(nav.mru().contains(&Global));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn project_navigation_mru() {
+        let mut nav = tabs();
+        nav.activate(Tab(ProjectId(1)));
+        nav.activate(Tab(ProjectId(2)));
+        assert_eq!(nav.mru(), [Tab(ProjectId(2)), Tab(ProjectId(1)), Global]);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn project_navigation_switch_to() {
+        let mut nav = registered(false);
+        let id = ProjectId(kani::any());
+        let result = nav.switch_to(Tab(id));
+        if id.0 == 1 {
+            assert_eq!(result, Ok(()));
+            assert_eq!(nav.active(), Tab(id));
+            assert_eq!(nav.mru(), [Tab(id), Global]);
+        } else {
+            assert_eq!(result, Err(NavigationError::UnknownProject(id)));
+            assert_eq!(nav.active(), Global);
+            assert_eq!(nav.mru(), [Global, Tab(ProjectId(1))]);
+        }
+        kani::cover!(result.is_ok());
+        kani::cover!(result.is_err());
+        std::mem::forget(nav);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn project_navigation_switch_to_mru() {
+        let mut nav = tabs();
+        let rank = kani::any();
+        let result = nav.switch_to_mru(rank);
+        let a = Tab(ProjectId(1));
+        let b = Tab(ProjectId(2));
+        let order = match rank {
+            1 => [b, Global, a],
+            2 => [a, Global, b],
+            _ => [Global, b, a],
+        };
+        assert_eq!(result.is_ok(), rank < 3);
+        if rank >= 3 {
+            assert_eq!(result, Err(NavigationError::InvalidMruPosition(rank)));
+        }
+        assert_eq!(nav.mru(), order);
+        assert_eq!(nav.active(), order[0]);
+        kani::cover!(rank == usize::MAX);
+        kani::cover!(rank == 2);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn project_navigation_notification_target() {
+        let nav = registered(false);
+        let id = ProjectId(kani::any());
+        let target = if kani::any() { Global } else { Tab(id) };
+        let result = nav.notification_target(NotificationTarget(target));
+        if target == Global || id.0 == 1 {
+            assert_eq!(result, Ok(target));
+        } else {
+            assert_eq!(result, Err(NavigationError::UnknownProject(id)));
+        }
+        assert_eq!(nav.active(), Global);
+        assert_eq!(nav.mru(), [Global, Tab(ProjectId(1))]);
+        std::mem::forget(nav);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn project_navigation_git_enabled() {
+        let git = kani::any();
+        let nav = registered(git);
+        assert_eq!(nav.git_enabled(ProjectId(1)), Ok(git));
+        assert_eq!(
+            nav.git_enabled(ProjectId(2)),
+            Err(NavigationError::UnknownProject(ProjectId(2)))
+        );
+        std::mem::forget(nav);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn project_navigation_repository_folder() {
+        let nav = registered(true);
+        let project = ProjectId(kani::any());
+        let repository = RepositoryId(kani::any());
+        let result = nav.repository_folder(project, repository);
+        if project.0 != 1 {
+            assert_eq!(result, Err(NavigationError::UnknownProject(project)));
+        } else if repository.0 != 9 {
+            assert_eq!(
+                result,
+                Err(NavigationError::UnknownRepository {
+                    project,
+                    repository
+                })
+            );
+        } else {
+            assert_eq!(result.unwrap().as_os_str(), "r");
+        }
+        kani::cover!(result.is_ok());
+        kani::cover!(matches!(
+            result,
+            Err(NavigationError::UnknownRepository { .. })
+        ));
+        std::mem::forget(nav);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn project_navigation_validate_target() {
+        let nav = ProjectNavigation::new();
+        assert_eq!(nav.validate_target(Global), Ok(()));
+        let id = ProjectId(kani::any());
+        assert_eq!(
+            nav.validate_target(Tab(id)),
+            Err(NavigationError::UnknownProject(id))
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn project_navigation_activate() {
+        let mut nav = tabs();
+        let a = Tab(ProjectId(1));
+        nav.activate(a);
+        nav.activate(a);
+        assert_eq!(nav.active(), a);
+        assert_eq!(nav.mru(), [a, Global, Tab(ProjectId(2))]);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn project_navigation_new() {
+        let nav = ProjectNavigation::new();
+        assert_eq!(nav.active(), Global);
+        assert_eq!(nav.mru(), [Global]);
+        assert!(nav.projects.is_empty());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn project_navigation_add_project__new_tab() {
+        let mut nav = ProjectNavigation::new();
+        let project = ProjectId(7);
+        nav.add_project(project, PathBuf::new(), Vec::new())
+            .unwrap();
+        assert_eq!(nav.active(), Global);
+        assert_eq!(nav.mru(), [Global, Tab(project)]);
+        assert_eq!(nav.project(project).unwrap().id, project);
+        std::mem::forget(nav);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn project_navigation_add_project__duplicate_project_leaves_mru_intact() {
+        let mut nav = registered(false);
+        let id = ProjectId(1);
+        assert_eq!(
+            nav.add_project(id, PathBuf::new(), Vec::new()),
+            Err(NavigationError::DuplicateProject(id))
+        );
+        assert_eq!(nav.mru().len(), 2);
+        assert_eq!(nav.mru()[0], Global);
+        assert_eq!(nav.mru()[1], Tab(id));
+        assert_eq!(nav.active(), Global);
+        assert_eq!(nav.projects.len(), 1);
+        std::mem::forget(nav);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn project_navigation_add_project__duplicate_repository_never_adds_the_project() {
+        let mut nav = ProjectNavigation::new();
+        let id = ProjectId(kani::any());
+        let repository = RepositoryId(kani::any());
+        let repo = || GitRepository {
+            id: repository,
+            folder: PathBuf::new(),
+        };
+        let result = nav.add_project(id, PathBuf::new(), vec![repo(), repo()]);
+        assert_eq!(
+            result,
+            Err(NavigationError::DuplicateRepository {
+                project: id,
+                repository
+            })
+        );
+        assert_eq!(nav.mru(), [Global]);
+        assert!(nav.projects.is_empty());
+        std::mem::forget(nav);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn git_selection_select() {
+        let stored = GitSelection {
+            repository: kani::any(),
+            revision: kani::any(),
+        };
+        let repo = RepositoryId(kani::any());
+        let selected = stored.select(repo);
+        assert_eq!(selected.is_none(), stored.revision == u64::MAX);
+        if let Some(next) = selected {
+            assert_eq!(next.repository(), Some(repo));
+            assert_eq!(next.revision, stored.revision + 1);
+            let project = ProjectId(kani::any());
+            assert_ne!(next.target(project), stored.target(project));
+        }
+        kani::cover!(stored.revision == u64::MAX);
+        kani::cover!(stored.repository == Some(repo.0) && selected.is_some());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn git_selection_clear() {
+        let stored = GitSelection {
+            repository: kani::any(),
+            revision: kani::any(),
+        };
+        let cleared = stored.clear();
+        assert_eq!(cleared.is_none(), stored.revision == u64::MAX);
+        if let Some(next) = cleared {
+            assert!(next.repository().is_none());
+            assert_eq!(next.revision, stored.revision + 1);
+            assert!(next.target(ProjectId(kani::any())).is_none());
+        }
+        kani::cover!(stored.revision == u64::MAX);
+        kani::cover!(stored.repository.is_some() && cleared.is_some());
+    }
+
+    #[kani::proof]
+    fn git_selection_repository() {
+        let stored = GitSelection {
+            repository: kani::any(),
+            revision: kani::any(),
+        };
+        assert_eq!(stored.repository().map(|id| id.0), stored.repository);
+    }
+
+    #[kani::proof]
+    fn git_selection_target() {
+        let stored = GitSelection {
+            repository: kani::any(),
+            revision: kani::any(),
+        };
+        let project = ProjectId(kani::any());
+        let target = stored.target(project);
+        assert_eq!(target.is_some(), stored.repository.is_some());
+        if let Some(t) = target {
+            assert_eq!(Some(t.repository), stored.repository);
+            assert_eq!(t.project, project);
+            assert_eq!(t.revision, stored.revision);
+        }
     }
 }

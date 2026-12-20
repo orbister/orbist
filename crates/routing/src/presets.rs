@@ -11,11 +11,12 @@ pub enum Preset {
 }
 
 impl Preset {
-    fn share_percent(self) -> u64 {
+    fn share(self, limit: u64) -> u64 {
+        orbist_trace::skip!("Per-resource budget calculation from the selected machine preset");
         match self {
-            Self::Dedicated => 100,
-            Self::Balanced => 75,
-            Self::Background => 50,
+            Self::Dedicated => limit,
+            Self::Balanced => limit - limit.div_ceil(4),
+            Self::Background => limit / 2,
             Self::Paused => 0,
         }
     }
@@ -66,8 +67,7 @@ fn budget(preset: Preset, dimension: Dimension) -> ResourceBudget {
     let limit = dimension
         .cap
         .map_or(dimension.total, |cap| cap.min(dimension.total));
-    let share = preset.share_percent();
-    let ceiling = limit / 100 * share + limit % 100 * share / 100;
+    let ceiling = preset.share(limit);
     ResourceBudget {
         used: dimension.used,
         limit,
@@ -160,13 +160,18 @@ mod proofs {
     use super::*;
 
     #[kani::proof]
-    fn preset_share_percent__never_exceeds_the_machine_and_ordered() {
-        let preset: Preset = kani::any();
-        assert!(preset.share_percent() <= 100);
-        assert_eq!(Preset::Paused.share_percent(), 0);
-        assert_eq!(Preset::Dedicated.share_percent(), 100);
-        assert!(Preset::Balanced.share_percent() > Preset::Background.share_percent());
-        assert!(Preset::Background.share_percent() > Preset::Paused.share_percent());
+    fn preset_share__exact_floor_of_machine_fraction() {
+        let limit: u64 = kani::any();
+        let balanced = u128::from(Preset::Balanced.share(limit));
+        let background = u128::from(Preset::Background.share(limit));
+        assert_eq!(Preset::Dedicated.share(limit), limit);
+        assert_eq!(Preset::Paused.share(limit), 0);
+        let n = u128::from(limit);
+        assert!(4 * balanced <= 3 * n && 3 * n < 4 * (balanced + 1));
+        assert!(2 * background <= n && n < 2 * (background + 1));
+        assert!(background <= balanced && balanced <= n);
+        assert!(Preset::Balanced.share(100) > Preset::Background.share(100));
+        assert!(Preset::Background.share(100) > Preset::Paused.share(100));
     }
 
     #[kani::proof]
@@ -234,7 +239,15 @@ mod proofs {
         if let Some(cap) = dimension.cap {
             assert!(result.limit <= cap);
         }
+        assert_eq!(
+            result.limit,
+            dimension.total.min(dimension.cap.unwrap_or(u64::MAX))
+        );
         assert_eq!(result.used, dimension.used);
+        assert_eq!(
+            result.headroom,
+            preset.share(result.limit).saturating_sub(dimension.used)
+        );
         assert!(result.headroom <= result.limit);
         assert!(result.headroom <= result.limit.saturating_sub(dimension.used));
     }
@@ -256,7 +269,9 @@ mod proofs {
         assert_eq!(result.thermal_blocked, reading.celsius > limits.max_celsius);
         assert_eq!(result.outside_schedule, !limits.open_at(reading.hour));
         match reading.battery_percent {
-            None => assert!(!result.battery_blocked),
+            None => {
+                assert!(!result.battery_blocked);
+            }
             Some(p) => assert_eq!(result.battery_blocked, p < limits.min_battery_percent),
         }
     }
@@ -266,10 +281,17 @@ mod proofs {
         let reading: Reading = kani::any();
         let limits: Limits = kani::any();
         let result = super::admission(&reading, &limits);
-        let want = |d: Dimension| super::budget(reading.preset, d);
-        assert_eq!(result.cpu.headroom, want(reading.cpu).headroom);
-        assert_eq!(result.ram.limit, want(reading.ram).limit);
-        assert_eq!(result.disk.used, reading.disk.used);
+        let check = |actual: ResourceBudget, dimension: Dimension| {
+            let expected = super::budget(reading.preset, dimension);
+            assert_eq!(actual.used, expected.used);
+            assert_eq!(actual.limit, expected.limit);
+            assert_eq!(actual.headroom, expected.headroom);
+        };
+        check(result.cpu, reading.cpu);
+        check(result.ram, reading.ram);
+        check(result.disk, reading.disk);
+        check(result.network, reading.network);
+        check(result.gpu, reading.gpu);
         assert!(result.network.headroom <= result.network.limit);
         assert!(result.gpu.limit <= reading.gpu.total);
     }

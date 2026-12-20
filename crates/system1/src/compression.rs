@@ -124,15 +124,199 @@ pub fn prune(tools: &[Tool], policy: &PrunePolicy) -> Vec<usize> {
     (0..tools.len()).filter(|&i| selected[i]).collect()
 }
 fn terms(text: &str) -> BTreeSet<String> {
-    text.to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|t| t.len() >= 3)
-        .map(str::to_owned)
-        .collect()
+    orbist_trace::skip!("Extracts distinct whole words without logging their contents");
+    let mut words = BTreeSet::new();
+    words.extend(
+        text.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|t| t.len() >= 3)
+            .map(str::to_owned),
+    );
+    words
 }
 #[must_use]
 pub fn relevance(context: &str, name: &str, description: &str) -> u32 {
+    orbist_trace::skip!("Only the number of matching terms contributes to the rank");
     let wanted = terms(context);
-    let offered = terms(&format!("{name} {description}"));
-    u32::try_from(wanted.intersection(&offered).count()).unwrap_or(u32::MAX)
+    let offered = terms(&[name, " ", description].concat());
+    u32::try_from(offered.iter().filter(|word| wanted.contains(*word)).count()).unwrap_or(u32::MAX)
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn plain__structured_and_binary_data_are_opaque() {
+        let ch: u8 = kani::any();
+        let bytes = [ch];
+        let accepted = super::plain(&bytes).is_some();
+        let allowed = matches!(ch, b'\t' | b'\n' | b'\r' | 27 | 32..=126)
+            && !matches!(ch, b'{' | b'[' | b'<');
+        assert_eq!(accepted, allowed);
+        kani::cover!(accepted && ch == 27);
+        kani::cover!(!accepted && ch == 255);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(9)]
+    fn normalized__case_and_ansi_do_not_mask_diagnostics() {
+        assert_eq!(super::normalized(" A "), "a");
+        assert_eq!(super::normalized("\x1b[31mA"), "a");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(13)]
+    fn diagnostic__warnings_failures_and_source_locations_are_mandatory() {
+        assert!(super::diagnostic("warn"));
+        assert!(super::diagnostic("fail"));
+        assert!(super::diagnostic("error"));
+        assert!(super::diagnostic("a:4"));
+        assert!(!super::diagnostic("ok"));
+    }
+
+    fn output(stdout: &[u8], stderr: &[u8]) -> Output {
+        Output {
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+            exit: kani::any(),
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn compress__opaque_stream_keeps_both_streams_and_exit() {
+        let original = output(&[0xff], b"e");
+        let result = super::compress(&original, kani::any(), None);
+        assert_eq!(result, original);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(9)]
+    fn compress__head_tail_and_diagnostics_survive_a_zero_target() {
+        let original = output(b"a\nwarn\nb", b"e");
+        let result = super::compress(&original, 0, None);
+        assert_eq!(result, original);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(13)]
+    fn compress__valid_spans_cannot_replace_mandatory_lines() {
+        let original = output(b"a\nx\nb", b"");
+        let keep = kani::any();
+        let spans = [if keep { 1..2 } else { 2..1 }];
+        let result = super::compress(&original, 0, Some(&spans));
+        assert_eq!(result.exit, original.exit);
+        assert!(result.stderr.is_empty());
+        assert_eq!(
+            result.stdout.as_slice(),
+            if keep { &b"a\nx\nb"[..] } else { &b"a\nb"[..] }
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn prune__called_tools_survive_over_budget() {
+        let tools = [
+            Tool {
+                name: "a".into(),
+                schema_bytes: kani::any(),
+                relevance: 0,
+            },
+            Tool {
+                name: "b".into(),
+                schema_bytes: kani::any(),
+                relevance: u32::MAX,
+            },
+        ];
+        let policy = PrunePolicy {
+            max_bytes: kani::any(),
+            required: vec![],
+            called: vec!["a".into()],
+        };
+        let result = super::prune(&tools, &policy);
+        assert_eq!(result[0], 0);
+        let room = policy.max_bytes.saturating_sub(tools[0].schema_bytes);
+        assert_eq!(result.contains(&1), tools[1].schema_bytes <= room);
+        kani::cover!(policy.max_bytes < tools[0].schema_bytes && result.len() == 1);
+        kani::cover!(result.len() == 2 && tools[1].schema_bytes > 0);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn prune__required_tools_survive_over_budget() {
+        let tools = [
+            Tool {
+                name: "a".into(),
+                schema_bytes: kani::any(),
+                relevance: 0,
+            },
+            Tool {
+                name: "b".into(),
+                schema_bytes: kani::any(),
+                relevance: u32::MAX,
+            },
+        ];
+        let policy = PrunePolicy {
+            max_bytes: kani::any(),
+            required: vec!["a".into()],
+            called: vec![],
+        };
+        let result = super::prune(&tools, &policy);
+        assert_eq!(result[0], 0);
+        let room = policy.max_bytes.saturating_sub(tools[0].schema_bytes);
+        assert_eq!(result.contains(&1), tools[1].schema_bytes <= room);
+        kani::cover!(policy.max_bytes < tools[0].schema_bytes && result.len() == 1);
+        kani::cover!(result.len() == 2 && tools[1].schema_bytes > 0);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn prune__higher_relevance_then_name_breaks_a_budget_tie() {
+        let tools = [
+            Tool {
+                name: "b".into(),
+                schema_bytes: 1,
+                relevance: kani::any(),
+            },
+            Tool {
+                name: "a".into(),
+                schema_bytes: 1,
+                relevance: kani::any(),
+            },
+        ];
+        let policy = PrunePolicy {
+            max_bytes: 1,
+            required: Vec::new(),
+            called: Vec::new(),
+        };
+        let result = super::prune(&tools, &policy);
+        assert_eq!(result.len(), 1);
+        assert_eq!(
+            result[0],
+            usize::from(tools[1].relevance >= tools[0].relevance)
+        );
+        kani::cover!(tools[0].relevance == tools[1].relevance);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn terms__only_whole_terms_of_at_least_three_bytes() {
+        let words = super::terms("ABC");
+        assert_eq!(words.len(), 1);
+        assert!(words.contains("abc"));
+        let short = super::terms("xy");
+        assert!(short.is_empty());
+        std::mem::forget((words, short));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn relevance__counts_only_shared_terms() {
+        assert_eq!(super::relevance("abc", "ABC", ""), 1);
+        assert_eq!(super::relevance("abc", "x", ""), 0);
+    }
 }

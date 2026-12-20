@@ -79,7 +79,10 @@ mod proofs {
                 resets_in: kani::any(),
             },
         ];
-        match super::plan(demand, &subs) {
+        let result = super::plan(demand, &subs);
+        kani::cover!(result.is_ok());
+        kani::cover!(result.is_err());
+        match result {
             Ok(chosen) => {
                 let ok = |s: &Subscription<'_>| {
                     s.account == chosen && matches!(s.quota, Quota::Fresh(left) if left >= demand)
@@ -88,6 +91,17 @@ mod proofs {
             }
             Err(shortage) => {
                 assert_eq!(shortage.demand, demand);
+                let confirmed = |s: &Subscription<'_>| match s.quota {
+                    Quota::Fresh(_) => s.resets_in,
+                    _ => None,
+                };
+                let soonest = match (confirmed(&subs[0]), confirmed(&subs[1])) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+                kani::cover!(soonest.is_some());
+                kani::cover!(soonest.is_none());
+                assert_eq!(shortage.resets_in, soonest);
                 for s in &subs {
                     assert!(!matches!(s.quota, Quota::Fresh(left) if left >= demand));
                 }
@@ -118,6 +132,32 @@ mod proofs {
         kani::cover!(true);
         assert_eq!(super::plan(demand, &[a, b]), Ok("a"));
         assert_eq!(super::plan(demand, &[b, a]), Ok("a"));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn plan__equal_resets_prefer_more_quota_then_account_id() {
+        let demand = u64::from(kani::any::<u8>());
+        let left = u64::from(kani::any::<u8>());
+        let right = u64::from(kani::any::<u8>());
+        kani::assume(left >= demand && right >= demand);
+        kani::cover!(left == right);
+        kani::cover!(left < right);
+        kani::cover!(left > right);
+        let resets_in = kani::any();
+        let a = Subscription {
+            account: "a",
+            quota: Quota::Fresh(left),
+            resets_in,
+        };
+        let b = Subscription {
+            account: "b",
+            quota: Quota::Fresh(right),
+            resets_in,
+        };
+        let expected = if left >= right { "a" } else { "b" };
+        assert_eq!(super::plan(demand, &[a, b]), Ok(expected));
+        assert_eq!(super::plan(demand, &[b, a]), Ok(expected));
     }
 
     #[kani::proof]

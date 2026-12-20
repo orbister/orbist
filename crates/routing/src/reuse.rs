@@ -29,35 +29,44 @@ pub struct Pick<'a> {
     pub reuse_session: bool,
 }
 
-fn rank(offer: &Offer<'_>) -> (Reverse<u32>, u32, Reverse<(bool, bool)>, u64) {
+fn rank(offer: &Offer<'_>) -> (Reverse<u32>, u32, Reverse<(u8, u8)>, u64) {
+    orbist_trace::skip!("Pure ranking of a session reuse opportunity");
     (
         Reverse(offer.quality),
         offer.expected_retries,
-        Reverse((offer.reusable(), offer.local_files)),
+        Reverse((u8::from(offer.reusable()), u8::from(offer.local_files))),
         offer.cost,
     )
 }
 
 #[must_use]
 pub fn leaders<'a>(offers: &[Offer<'a>]) -> Vec<Pick<'a>> {
+    orbist_trace::skip!("Builds the tied set before a placement is chosen");
     let Some(best) = offers.iter().map(rank).min() else {
         return Vec::new();
     };
-    let mut leading: Vec<Pick<'a>> = offers
-        .iter()
-        .filter(|offer| rank(offer) == best)
-        .map(|offer| Pick {
-            id: offer.id,
-            reuse_session: offer.reusable(),
-        })
-        .collect();
-    leading.sort_by_key(|pick| pick.id);
-    leading
+    crate::ranked_by(
+        offers,
+        |offer| {
+            (rank(offer) == best).then_some(Pick {
+                id: offer.id,
+                reuse_session: offer.reusable(),
+            })
+        },
+        |a, b| a.id.cmp(b.id),
+    )
 }
 
 #[must_use]
 pub fn prefer<'a>(offers: &[Offer<'a>]) -> Option<Pick<'a>> {
-    leaders(offers).into_iter().next()
+    orbist_trace::skip!("Pure best-offer comparison before session reuse");
+    offers
+        .iter()
+        .min_by_key(|offer| (rank(offer), offer.id))
+        .map(|offer| Pick {
+            id: offer.id,
+            reuse_session: offer.reusable(),
+        })
 }
 
 #[cfg(kani)]
@@ -149,13 +158,13 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(4)]
+    #[kani::unwind(3)]
     fn leaders__no_offers_no_leaders() {
         assert!(super::leaders(&[]).is_empty());
     }
 
     #[kani::proof]
-    #[kani::unwind(4)]
+    #[kani::unwind(3)]
     fn leaders__a_single_offer_leads_with_its_session_flag() {
         let o = offer("a");
         let got = super::leaders(&[o]);
@@ -171,7 +180,7 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(4)]
+    #[kani::unwind(3)]
     fn leaders__strictly_better_offer_leads_alone() {
         let a = Offer {
             quality: kani::any(),
@@ -190,7 +199,7 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(4)]
+    #[kani::unwind(3)]
     fn leaders__ties_are_listed_once_each_in_id_order() {
         let a = offer("b");
         let b = Offer { id: "a", ..a };
@@ -202,7 +211,7 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(4)]
+    #[kani::unwind(3)]
     fn prefer__none_without_offers_and_best_otherwise() {
         assert_eq!(super::prefer(&[]), None);
         let a = offer("a");
@@ -210,9 +219,12 @@ mod proofs {
             quality: kani::any(),
             ..offer("b")
         };
-        kani::assume(a.quality != b.quality);
-        kani::cover!(true);
-        let want = if a.quality > b.quality { "a" } else { "b" };
+        let want = if super::rank(&a).cmp(&super::rank(&b)).is_le() {
+            "a"
+        } else {
+            "b"
+        };
+        kani::cover!(super::rank(&a) == super::rank(&b));
         assert_eq!(super::prefer(&[a, b]).map(|p| p.id), Some(want));
     }
 }

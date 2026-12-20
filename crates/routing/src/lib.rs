@@ -71,6 +71,10 @@ pub struct Slots {
 
 impl Slots {
     fn compare_utilization(self, other: Self) -> Ordering {
+        orbist_trace::skip!("Pure slot utilization comparison during placement");
+        if self.capacity == other.capacity && self.capacity != 0 {
+            return self.active.cmp(&other.active);
+        }
         (u64::from(self.active) * u64::from(other.capacity))
             .cmp(&(u64::from(other.active) * u64::from(self.capacity)))
     }
@@ -194,34 +198,108 @@ pub enum HoldReason {
     InteractiveReserve,
 }
 
+struct Candidate<'a> {
+    id: &'a str,
+    quality: u32,
+    availability: u8,
+    slots: Slots,
+}
+
+impl Candidate<'_> {
+    fn compare(&self, other: &Self) -> Ordering {
+        orbist_trace::skip!("Pure comparison within a placement decision");
+        other
+            .quality
+            .cmp(&self.quality)
+            .then_with(|| other.availability.cmp(&self.availability))
+            .then_with(|| self.slots.compare_utilization(other.slots))
+            .then_with(|| self.id.cmp(other.id))
+    }
+}
+
+impl Worker<'_> {
+    fn slots(&self, kind: WorkKind) -> Slots {
+        orbist_trace::skip!("Read the slot pool for a placement decision");
+        match kind {
+            WorkKind::Agent => self.agent_slots,
+            WorkKind::Build => self.build_slots,
+        }
+    }
+}
+
 #[allow(clippy::missing_errors_doc)]
 pub fn rank<'id>(
     task: &Task<'_>,
     workers: &BTreeMap<&'id str, Worker<'_>>,
 ) -> Result<Vec<&'id str>, HoldReason> {
+    orbist_trace::skip!("Pure ranking, placement records the selected route");
+    rank_workers(task, workers.iter().map(|(&id, worker)| (id, worker)))
+}
+
+fn ranked_by<T, U>(
+    pool: impl IntoIterator<Item = T>,
+    eligible: impl FnMut(T) -> Option<U>,
+    compare: impl Fn(&U, &U) -> Ordering,
+) -> Vec<U> {
+    orbist_trace::skip!("Pure filtering and ordering shared by placements and login selection");
+    let mut candidates = pool.into_iter().filter_map(eligible);
+    if candidates.size_hint().1.is_some_and(|count| count <= 2) {
+        let Some(a) = candidates.next() else {
+            return Vec::new();
+        };
+        let Some(b) = candidates.next() else {
+            return vec![a];
+        };
+        return if compare(&a, &b).is_gt() {
+            vec![b, a]
+        } else {
+            vec![a, b]
+        };
+    }
+    let mut ordered: Vec<_> = candidates.collect();
+    ordered.sort_unstable_by(compare);
+    ordered
+}
+
+fn rank_workers<'id, 'a>(
+    task: &Task<'_>,
+    workers: impl IntoIterator<Item = (&'id str, &'a Worker<'a>)>,
+) -> Result<Vec<&'id str>, HoldReason> {
+    orbist_trace::skip!("Pure ranking, placement records the selected route");
     if let Some(pin) = task.pinned_machine {
-        let (&id, worker) = workers.get_key_value(pin).ok_or(HoldReason::UnknownPin)?;
+        let (id, worker) = workers
+            .into_iter()
+            .find(|(id, _)| *id == pin)
+            .ok_or(HoldReason::UnknownPin)?;
         check_eligibility(task, worker)?;
         return Ok(vec![id]);
     }
 
     let mut furthest_hold = HoldReason::NoWorkers;
-    let mut eligible = Vec::new();
-    for (&id, worker) in workers {
-        match check_eligibility(task, worker) {
-            Ok(slots) => eligible.push((id, worker.quality, slots)),
-            Err(reason) => furthest_hold = furthest_hold.max(reason),
-        }
-    }
+    let eligible = ranked_by(
+        workers,
+        |(id, worker)| match check_eligibility(task, worker) {
+            Ok(slots) => Some(Candidate {
+                id,
+                quality: worker.quality,
+                availability: 0,
+                slots,
+            }),
+            Err(reason) => {
+                furthest_hold = furthest_hold.max(reason);
+                None
+            }
+        },
+        Candidate::compare,
+    );
     if eligible.is_empty() {
         return Err(furthest_hold);
     }
-    eligible.sort_by(|(_, quality, slots), (_, other_quality, other_slots)| {
-        other_quality
-            .cmp(quality)
-            .then_with(|| slots.compare_utilization(*other_slots))
-    });
-    Ok(eligible.into_iter().map(|(id, _, _)| id).collect())
+    let mut ids = Vec::with_capacity(eligible.len());
+    for candidate in eligible {
+        ids.push(candidate.id);
+    }
+    Ok(ids)
 }
 
 #[allow(clippy::missing_errors_doc)]
@@ -229,7 +307,16 @@ pub fn select_machine<'id>(
     task: &Task<'_>,
     workers: &BTreeMap<&'id str, Worker<'_>>,
 ) -> Result<&'id str, HoldReason> {
-    rank(task, workers)?
+    orbist_trace::skip!("Pure selection, placement records the selected route");
+    select_worker(task, workers.iter().map(|(&id, worker)| (id, worker)))
+}
+
+fn select_worker<'id, 'a>(
+    task: &Task<'_>,
+    workers: impl IntoIterator<Item = (&'id str, &'a Worker<'a>)>,
+) -> Result<&'id str, HoldReason> {
+    orbist_trace::skip!("Pure selection from the placement ranking");
+    rank_workers(task, workers)?
         .into_iter()
         .next()
         .ok_or(HoldReason::NoWorkers)
@@ -261,10 +348,7 @@ fn check_eligibility(task: &Task<'_>, worker: &Worker<'_>) -> Result<Slots, Hold
 
     let admission = worker.admission;
     let demand = task.demand;
-    let slots = match task.kind {
-        WorkKind::Agent => worker.agent_slots,
-        WorkKind::Build => worker.build_slots,
-    };
+    let slots = worker.slots(task.kind);
     admission.check(demand, task.priority)?;
     if slots.active >= slots.capacity {
         Err(HoldReason::AtCapacity)
@@ -345,6 +429,7 @@ mod tests {
             ("charlie", quarter_full),
             ("bravo", READY),
         ]);
+        assert_eq!(rank(&TASK, &workers), Ok(vec!["charlie", "delta", "bravo"]));
         assert_eq!(select_machine(&TASK, &workers), Ok("charlie"));
     }
 
@@ -465,6 +550,7 @@ mod tests {
         ];
         for (worker, reason) in cases {
             let workers = BTreeMap::from([("alpha", worker)]);
+            assert_eq!(rank(&TASK, &workers), Err(reason));
             assert_eq!(select_machine(&TASK, &workers), Err(reason));
         }
     }
@@ -717,11 +803,13 @@ mod tests {
             ..READY
         };
         let workers = BTreeMap::from([("alpha", idle), ("bravo", preferred)]);
+        assert_eq!(rank(&TASK, &workers), Ok(vec!["bravo", "alpha"]));
         assert_eq!(select_machine(&TASK, &workers), Ok("bravo"));
         let pinned = Task {
             pinned_machine: Some("alpha"),
             ..TASK
         };
+        assert_eq!(rank(&pinned, &workers), Ok(vec!["alpha"]));
         assert_eq!(select_machine(&pinned, &workers), Ok("alpha"));
     }
 }
@@ -767,27 +855,79 @@ mod proofs {
     }
 
     #[kani::proof]
+    fn worker_slots__uses_requested_pool() {
+        let w = worker(kani::any(), kani::any());
+        let kind = kani::any();
+        let got = w.slots(kind);
+        let expected = if kind == WorkKind::Build {
+            w.build_slots
+        } else {
+            w.agent_slots
+        };
+        assert_eq!(got.active, expected.active);
+        assert_eq!(got.capacity, expected.capacity);
+        assert_eq!(got.interactive_reserve, expected.interactive_reserve);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    #[kani::solver(kissat)]
+    fn candidate_compare__quality_availability_utilization_then_id() {
+        let candidate = |id| Candidate {
+            id,
+            quality: kani::any(),
+            availability: kani::any(),
+            slots: kani::any(),
+        };
+        let a = candidate("a");
+        let b = candidate("b");
+        let load = a.slots.compare_utilization(b.slots);
+        let a_first = if a.quality != b.quality {
+            a.quality > b.quality
+        } else if a.availability != b.availability {
+            a.availability > b.availability
+        } else {
+            load != Ordering::Greater
+        };
+        let expected = if a_first {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        };
+        assert_eq!(a.compare(&b), expected);
+        assert_eq!(b.compare(&a), expected.reverse());
+        assert_eq!(a.compare(&a), Ordering::Equal);
+    }
+
+    #[kani::proof]
     #[kani::unwind(5)]
+    #[kani::solver(kissat)]
     fn slots_compare_utilization__is_exact_and_antisymmetric() {
         let a: Slots = kani::any();
         let b: Slots = kani::any();
         let left = u128::from(a.active) * u128::from(b.capacity);
         let right = u128::from(b.active) * u128::from(a.capacity);
-        assert_eq!(a.compare_utilization(b), left.cmp(&right));
+        let expected = if a.capacity > 0 && b.capacity == a.capacity {
+            u128::from(a.active).cmp(&u128::from(b.active))
+        } else {
+            left.cmp(&right)
+        };
+        assert_eq!(a.compare_utilization(b), expected);
         assert_eq!(a.compare_utilization(b), b.compare_utilization(a).reverse());
         assert_eq!(a.compare_utilization(a), Ordering::Equal);
     }
 
     #[kani::proof]
     #[kani::unwind(5)]
+    #[kani::solver(kissat)]
     fn slots_compare_utilization__emptier_machine_of_equal_size_sorts_first() {
         let a: Slots = kani::any();
         let b = Slots {
             capacity: a.capacity,
             ..kani::any()
         };
-        kani::assume(a.capacity > 0 && a.capacity <= 4096);
-        kani::assume(a.active < b.active && b.active <= 4096);
+        kani::assume(a.capacity > 0);
+        kani::assume(a.active < b.active);
         kani::cover!(true);
         assert_eq!(a.compare_utilization(b), Ordering::Less);
     }
@@ -1024,65 +1164,176 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(5)]
-    fn rank__a_machine_is_listed_exactly_when_eligible() {
+    #[kani::unwind(2)]
+    fn rank_workers__a_machine_is_listed_exactly_when_eligible() {
         let t = task(kani::any());
         let w = worker(kani::any(), kani::any());
-        let mut workers = BTreeMap::new();
-        workers.insert("a", w);
+        let workers = [("a", &w)];
         let eligible = super::check_eligibility(&t, &w);
-        let got = super::rank(&t, &workers);
+        let got = super::rank_workers(&t, workers);
+        kani::cover!(got.is_ok());
+        kani::cover!(got.is_err());
         match (&eligible, &got) {
-            (Ok(_), Ok(ids)) => assert_eq!(ids.len(), 1),
-            (Err(reason), Err(held)) => assert_eq!(reason, held),
-            _ => assert!(false),
+            (Ok(_), Ok(ids)) => {
+                assert_eq!(ids.len(), 1);
+                assert_eq!(ids[0], "a");
+            }
+            (Err(reason), Err(held)) => {
+                assert_eq!(reason, held);
+            }
+            _ => {
+                assert!(false);
+            }
         }
         std::mem::forget(got);
-        std::mem::forget(workers);
     }
 
     #[kani::proof]
-    #[kani::unwind(5)]
-    fn rank__a_pin_names_only_that_machine() {
+    #[kani::unwind(3)]
+    fn rank_workers__a_pin_names_only_that_machine() {
         let t = Task {
             pinned_machine: Some("a"),
             ..task(kani::any())
         };
         let w = worker(kani::any(), kani::any());
-        let mut workers = BTreeMap::new();
-        workers.insert("a", w);
-        let by_pin = super::rank(&t, &workers);
-        assert_eq!(by_pin.is_ok(), super::check_eligibility(&t, &w).is_ok());
+        let workers = [("a", &w)];
+        let by_pin = super::rank_workers(&t, workers);
+        assert_eq!(
+            by_pin.as_deref(),
+            super::check_eligibility(&t, &w)
+                .map(|_| &["a"][..])
+                .as_deref()
+        );
         kani::cover!(by_pin.is_ok());
+        kani::cover!(by_pin.is_err());
         let wrong = Task {
             pinned_machine: Some("b"),
             ..t
         };
-        assert_eq!(super::rank(&wrong, &workers), Err(HoldReason::UnknownPin));
+        assert_eq!(
+            super::rank_workers(&wrong, workers),
+            Err(HoldReason::UnknownPin)
+        );
         std::mem::forget(by_pin);
-        std::mem::forget(workers);
+    }
+
+    fn competitor() -> Worker<'static> {
+        let slots = Slots {
+            active: u32::from(kani::any::<u8>() % 4),
+            capacity: 4 + u32::from(kani::any::<u8>() % 4),
+            interactive_reserve: 0,
+        };
+        Worker {
+            trusted: true,
+            connection: Connection::Local,
+            agent_slots: slots,
+            build_slots: slots,
+            admission: Admission::UNRESTRICTED,
+            ..worker(false, 1)
+        }
     }
 
     #[kani::proof]
-    #[kani::unwind(5)]
-    fn select_machine__picks_the_only_eligible_machine_and_reports_why_not() {
+    #[kani::unwind(3)]
+    fn ranked_by__preserves_every_eligible_item_in_preference_order() {
+        let [x, y] = kani::any::<[Option<u32>; 2]>();
+        let result = super::ranked_by([x, y], |v| v, u32::cmp);
+        match (x, y) {
+            (None, None) => {
+                assert!(result.is_empty());
+            }
+            (Some(a), None) | (None, Some(a)) => {
+                assert_eq!(result.len(), 1);
+                assert_eq!(result[0], a);
+            }
+            (Some(a), Some(b)) => {
+                assert_eq!(result.len(), 2);
+                assert_eq!(result[0], a.min(b));
+                assert_eq!(result[1], a.max(b));
+            }
+        }
+        kani::cover!(x.is_some() && x == y);
+        kani::cover!(x.is_none() && y.is_some());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn rank_workers__pin_overrides_a_competitor() {
+        let t = Task {
+            priority: Priority::Interactive,
+            pinned_machine: Some("b"),
+            ..task(false)
+        };
+        let a = competitor();
+        let b = competitor();
+        let result = super::rank_workers(&t, [("a", &a), ("b", &b)]);
+        let ids = result.as_ref().unwrap();
+        assert_eq!(ids.len(), 1);
+        assert_eq!(ids[0], "b");
+        kani::cover!(a.quality > b.quality);
+        std::mem::forget(result);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn rank_workers__competing_workers_order() {
+        let t = Task {
+            priority: Priority::Interactive,
+            ..task(false)
+        };
+        let a = competitor();
+        let b = competitor();
+        let result = super::rank_workers(&t, [("a", &a), ("b", &b)]);
+        let ids = result.as_ref().unwrap();
+        let x = a.agent_slots;
+        let y = b.agent_slots;
+        assert_eq!(ids.len(), 2);
+        if a.quality > b.quality
+            || (a.quality == b.quality && x.active * y.capacity <= y.active * x.capacity)
+        {
+            assert_eq!(ids[0], "a");
+            assert_eq!(ids[1], "b");
+            kani::cover!(a.quality == b.quality && x.active * y.capacity == y.active * x.capacity);
+        } else {
+            assert_eq!(ids[0], "b");
+            assert_eq!(ids[1], "a");
+            kani::cover!(a.quality == b.quality);
+        }
+        std::mem::forget(result);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn select_worker__picks_the_only_eligible_machine_and_reports_why_not() {
         let t = task(kani::any());
         let w = worker(kani::any(), kani::any());
-        let mut workers = BTreeMap::new();
-        workers.insert("a", w);
-        let picked = super::select_machine(&t, &workers);
+        let workers = [("a", &w)];
+        let picked = super::select_worker(&t, workers);
+        kani::cover!(picked.is_ok());
+        kani::cover!(picked.is_err());
         match super::check_eligibility(&t, &w) {
-            Ok(_) => assert_eq!(picked, Ok("a")),
-            Err(reason) => assert_eq!(picked, Err(reason)),
+            Ok(_) => {
+                assert_eq!(picked, Ok("a"));
+            }
+            Err(reason) => {
+                assert_eq!(picked, Err(reason));
+            }
         }
-        std::mem::forget(workers);
     }
 
     #[kani::proof]
-    #[kani::unwind(5)]
+    #[kani::unwind(3)]
     fn select_machine__no_machines_means_no_workers() {
         let t = task(kani::any());
         let empty: BTreeMap<&str, Worker<'_>> = BTreeMap::new();
+        let pinned = Task {
+            pinned_machine: Some("a"),
+            ..t
+        };
+        assert_eq!(
+            super::select_machine(&pinned, &empty),
+            Err(HoldReason::UnknownPin)
+        );
         assert_eq!(
             super::select_machine(&t, &empty),
             Err(HoldReason::NoWorkers)
