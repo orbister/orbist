@@ -31,7 +31,7 @@ Closing the window leaves the service running and recording, and an ordinary lau
 
 Run `CHECK_BASE=origin/main cargo --locked xtask trace-coverage` to check a branch. Both `scripts/check --quick` and CI enforce the rule. Without `CHECK_BASE`, the check uses the common ancestor of `HEAD` and `origin/main`, or `HEAD` when the remote branch is unavailable.
 
-The check compares Rust function bodies under `crates/*/src`, including methods, default trait implementations and untracked files. Tests, simulations, the trace recorder and xtask are outside this check.
+The check compares Rust function bodies under `crates/*/src`, including methods, default trait implementations and untracked files. Tests, Kani-only code, simulations, the trace recorder and xtask are outside this check. Runtime functions called by proofs still require a trace decision.
 
 Use `orbist_trace::event!("run.queued", "task": task)` at the transition. Use the full path and a literal dotted event name. Record safe identifiers and outcomes. Exclude credentials, unsent text, environment values and raw tool or network payloads. The desktop bridge uses `orbist_trace::record` to forward existing events.
 
@@ -209,9 +209,23 @@ There are no live-account agent tests.
 
 ## Kani proofs
 
-`scripts/kani` runs [Kani](https://github.com/model-checking/kani) 0.68.0 formal proofs. Install it once with `scripts/kani --setup`. Use `scripts/kani --harness NAME` for a fast loop. Coverage is exactly `orbist-policy` and `orbist-routing`. Other crates are not covered. Proofs of collections use small bounds, so they establish the property up to those bounds only.
+Install the pinned [Kani verifier](https://github.com/model-checking/kani) with `scripts/kani --setup`. Use `heavy scripts/kani` on a shared host or `scripts/kani` elsewhere. The default is two solver jobs. Set `KANI_JOBS=1` on a low-memory machine. Use `scripts/kani --harness NAME` for one function or case.
 
-`cargo --locked xtask proofs` is part of `scripts/check`. It requires each production function under `crates/{policy,routing}/src` to have a `#[kani::proof]` harness named for it in an inline `#[cfg(kani)] mod proofs` in the same file, which calls it and asserts. A harness with `kani::assume` also needs `kani::cover!`. There is no exemption mechanism. `scripts/kani` also fails on a failed or timed-out harness, no harnesses, or an unsatisfied cover. CI runs the `proofs` job, required through `check`, when policy, routing or xtask is affected, and caches Kani on main. See the [kani-proofs skill](../.agents/skills/kani-proofs/SKILL.md).
+`scripts/check` runs `cargo --locked xtask proofs`. It checks the source structure without invoking a solver. `cargo --locked xtask proofs --list` prints the expected harness names. Every production function in scope needs a same-file harness under `#[cfg(kani)] mod proofs`. Each case must call its target and assert a property. Cases that assume a precondition must also cover a reachable example. See the [proof conventions](../.agents/skills/kani-proofs/SKILL.md).
+
+The required CI `check` job includes `proofs` for changes affecting the verified crates or xtask. [The runner](../scripts/kani) executes the harnesses with overflow, memory and unwinding checks enabled. A failed check, timeout, empty run, unsatisfied cover or missing result fails the job. An unfiltered run also reconciles the harness names with the source inventory.
+
+### Bounded verification by product case
+
+A passing harness establishes its assertions for all represented inputs under its assumptions and Kani's model of Rust. Read the input constructors and `#[kani::unwind]` by each assertion for exact bounds. A literal example covers that example alone. Changes to a contract should update the linked proofs and the corresponding tests. Keep [journey status](acceptance.md) separate.
+
+| Product case | Production decisions checked by Kani | Boundary |
+| --- | --- | --- |
+| [I06](product.md#i06), [N03](product.md#n03) | [Permission resolution](../crates/policy/src/lib.rs) checks deny precedence, missing rules, untrusted execution, preference order and ceilings. | Small capability names and up to two rules per level. Policy installation and remote enforcement require integration tests. |
+| [I06](product.md#i06), [R01](product.md#r01) | [Consent](../crates/policy/src/operation.rs) binds review to the operation and limits a grant to an Ask decision. | Bounded operation fields. The engine owns revocation, persistence and one-time consumption. |
+| [I03](product.md#i03), [N07](product.md#n07) | [Accounts](../crates/routing/src/accounts.rs), [routes](../crates/routing/src/routes.rs), [budgets](../crates/routing/src/budget.rs) and [forecasts](../crates/routing/src/forecast.rs) check eligibility, pins, reviewer independence, rotation, spending and fresh quota. | Bounded account and route pools, up to three history samples. Provider measurements, concurrent reservations and failover need [account journeys](edge-cases/n07.md). |
+| [N03](product.md#n03), [N07](product.md#n07) | [Admission and ranking](../crates/routing/src/lib.rs), [availability](../crates/routing/src/availability.rs) and [presets](../crates/routing/src/presets.rs) check permission, freshness, pause, reserve, schedule and resource constraints. | Sampled workers and observations. The checks take telemetry as input and assume the caller supplies the correct snapshot. |
+| [N07](product.md#n07), [R01](product.md#r01) | [Placement](../crates/routing/src/placement.rs), [reuse](../crates/routing/src/reuse.rs) and [judgment](../crates/routing/src/judgment.rs) check device requirements, quality, retries, session authorization and membership in the tie. | Representative task text and small candidate sets. No provider call or live cache is involved. |
 
 ## Checks by [acceptance case](acceptance.md)
 

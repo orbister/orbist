@@ -16,7 +16,7 @@ Kani 0.68.0 checks only `orbist-policy` and `orbist-routing`. Async, IO, UI and 
 - One `#[cfg(kani)] mod proofs { use super::*; ... }` per source file, in the file that owns the functions.
 - Every production function (free, inherent and trait impl, private and `const` included, at any inline module depth; not `#[test]` or `cfg(test)`) has a `#[kani::proof]` harness in its own file.
 - Free `foo`: harness `foo` or `foo__<case>`. Method `foo` on `BarBaz`: `bar_baz_foo` or `bar_baz_foo__<case>`.
-- That harness must call the function and contain `assert!`, `assert_eq!`, `assert_ne!` or `kani::assert`.
+- Each case must call the target directly and contain `assert!`, `assert_eq!`, `assert_ne!` or `kani::assert`.
 - A harness that uses `kani::assume` must also use `kani::cover!`, so a vacuous proof shows up.
 - No source comments (`cargo xtask no-comments`). Stable Clippy does not compile `cfg(kani)` code, so review proofs by hand.
 
@@ -25,7 +25,7 @@ Kani 0.68.0 checks only `orbist-policy` and `orbist-routing`. Async, IO, UI and 
 - `scripts/kani --setup` installs the pinned version (`cargo install --locked kani-verifier --version 0.68.0`, then `cargo kani setup`). The pin lives only in `scripts/kani`.
 - `scripts/kani` checks the pin (exit 2 if wrong), runs the static gate, then Kani on both crates with `-j`, a per-harness timeout and terse output. It fails on any failed or timed-out harness, zero harnesses, or an unsatisfied cover (Kani exits 0 for that case).
 - Fast loop: `scripts/kani --harness NAME`. Extra arguments go to `cargo kani`. Useful: `--exact`, `--default-unwind N`.
-- Run it as `heavy scripts/kani` on shared machines. CI runs the `proofs` job when policy, routing or xtask is affected; it is part of the required `check` job.
+- Run it as `heavy scripts/kani` on shared machines. Two solver jobs run by default. Use `KANI_JOBS=1` to reduce peak memory. Check the source inventory with `cargo --locked xtask proofs --list`. An unfiltered run fails if Kani misses or repeats a listed case. CI runs the `proofs` job when policy, routing or xtask is affected; it is part of the required `check` job.
 
 ## Writing a useful property
 
