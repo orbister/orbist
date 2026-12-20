@@ -40,7 +40,7 @@ inventory=$(cargo --locked xtask proofs --list "${group[@]}") || exit $?
 log=$(mktemp) || exit 1
 trap 'rm -f "$log"' EXIT
 cargo kani "${packages[@]}" -j "$jobs" \
-    -Z unstable-options --harness-timeout "$timeout" --output-format terse "$@" 2>&1 | tee "$log"
+    -Z async-lib -Z stubbing -Z unstable-options --harness-timeout "$timeout" --output-format terse "$@" 2>&1 | tee "$log"
 status=("${PIPESTATUS[@]}")
 if (( status[0] != 0 )); then
     printf 'Kani failed (exit %s).\n' "${status[0]}" >&2

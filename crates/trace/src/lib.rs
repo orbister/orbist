@@ -45,6 +45,7 @@ pub fn recording() -> bool {
 #[macro_export]
 macro_rules! event {
     ($name:expr $(, $($fields:tt)*)?) => {{
+        #[cfg(not(kani))]
         if $crate::enabled() {
             $crate::record($name, $crate::json!({
                 "site": concat!(file!(), ":", line!()),
