@@ -202,3 +202,40 @@ pub fn provision_host_package(
     host.install(name, version)?;
     Ok(ProvisionOutcome::Applied)
 }
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn is_single_name__one_normal_component_only() {
+        let ch = kani::any::<u8>() & 127;
+        let bytes = [ch];
+        let text = std::str::from_utf8(&bytes).unwrap();
+        assert_eq!(super::is_single_name(text), ch != b'.' && ch != b'/');
+        assert!(!super::is_single_name(".."));
+        assert!(!super::is_single_name("x/y"));
+        assert!(!super::is_single_name(""));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn validate_relative_path__reject_parent_absolute_and_empty() {
+        let i = kani::any::<u8>() % 6;
+        let path = match i {
+            0 => "",
+            1 => "/a",
+            2 => "../a",
+            3 => "a/..",
+            4 => ".",
+            _ => "a/b",
+        };
+        let result = super::validate_relative_path(Path::new(path));
+        assert_eq!(result.is_ok(), i == 5);
+        kani::cover!(result.is_ok());
+        kani::cover!(result.is_err() && i == 3);
+        std::mem::forget(result);
+    }
+}

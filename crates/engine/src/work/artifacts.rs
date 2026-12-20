@@ -614,3 +614,46 @@ pub fn share_file(
     let id = name.replace('/', "_");
     share(home, task, Artifact::File(&id), root, name, None, false)
 }
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn invalid_segment__no_embedded_separator_or_dot_traversal() {
+        let a = kani::any::<u8>() & 127;
+        let b = kani::any::<u8>() & 127;
+        let bytes = [a, b];
+        let segment = std::str::from_utf8(&bytes).unwrap();
+        assert_eq!(
+            super::invalid_segment(segment),
+            a == b'/' || b == b'/' || (a == b'.' && b == b'.')
+        );
+        assert_eq!(
+            super::invalid_segment(&segment[..1]),
+            matches!(a, b'.' | b'/')
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn artifact_key__proof_and_file_do_not_alias_and_reject_nested_ids() {
+        let t = TaskId("t".into());
+        let id = match kani::any::<u8>() % 4 {
+            0 => ".",
+            1 => "",
+            2 => "x/y",
+            _ => "p",
+        };
+        let file = Artifact::File(id).key(&t);
+        let proof = Artifact::Proof(id).key(&t);
+        assert_eq!(file.is_ok(), id == "p");
+        assert_eq!(proof.is_ok(), id == "p");
+        if let (Ok(a), Ok(b)) = (&file, &proof) {
+            assert_ne!(a, b);
+        }
+        kani::cover!(file.is_ok() && proof.is_ok());
+    }
+}

@@ -233,3 +233,117 @@ pub(crate) fn cache_summary(
         format!("cold, estimated extra {} tokens", previous.input)
     }))
 }
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    fn limits() -> Limits {
+        Limits {
+            silence: kani::any(),
+            no_progress: kani::any(),
+            wall_clock: kani::any(),
+            context: kani::any(),
+            commands: CommandLimits {
+                timeout: kani::any(),
+                max_rss: kani::any(),
+            },
+            large_input: kani::any(),
+            cache_ttl: BTreeMap::new(),
+        }
+    }
+
+    fn tighter(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+        match (a, b) {
+            (Some(x), Some(y)) => Some(x.min(y)),
+            _ => a.or(b),
+        }
+    }
+
+    #[kani::proof]
+    fn limits_default__established_wall_stall_and_silence_windows() {
+        let l = Limits::default();
+        assert_eq!(l.wall_clock, Some(7200));
+        assert_eq!(l.no_progress, 1800);
+        assert_eq!(l.silence, 600);
+        assert_eq!(l.large_input, 200000);
+        assert_eq!(l.context, None);
+        std::mem::forget(l);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn limits_tightened__requests_cannot_relax_trusted_limits() {
+        let trusted = limits();
+        let requested = limits();
+        let wall = tighter(trusted.wall_clock, requested.wall_clock);
+        let context = tighter(trusted.context, requested.context);
+        let silence = trusted.silence.min(requested.silence);
+        let progress = trusted.no_progress.min(requested.no_progress);
+        let timeout = trusted.commands.timeout.min(requested.commands.timeout);
+        let memory = trusted.commands.max_rss.min(requested.commands.max_rss);
+        let input = trusted.large_input;
+        let result = trusted.tightened(&requested);
+        assert_eq!(result.wall_clock, wall);
+        assert_eq!(result.context, context);
+        assert_eq!(result.commands.timeout, timeout);
+        assert_eq!(result.commands.max_rss, memory);
+        assert_eq!(result.silence, silence);
+        assert_eq!(result.no_progress, progress);
+        assert_eq!(result.large_input, input);
+        kani::cover!(requested.wall_clock == None && result.wall_clock == Some(0));
+        kani::cover!(result.context == Some(u64::MAX));
+        std::mem::forget((requested, result));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(22)]
+    fn limits_expiry__wall_then_silence_then_stall_with_early_warning() {
+        let limits = limits();
+        let elapsed = kani::any();
+        let silent = kani::any();
+        let idle = kani::any();
+        let warning = kani::any();
+        let hit = |age: u64, limit: u64| {
+            let threshold = if warning {
+                u128::from(limit) * 4 / 5
+            } else {
+                u128::from(limit)
+            };
+            u128::from(age) >= threshold
+        };
+        let expected = if limits.wall_clock.is_some_and(|wall| hit(elapsed, wall)) {
+            Some("TimedOut: wall clock")
+        } else if hit(silent, limits.silence) {
+            Some("TimedOut: silence")
+        } else if hit(idle, limits.no_progress) {
+            Some("Stalled: no progress")
+        } else {
+            None
+        };
+        let reason = limits.expiry(elapsed, silent, idle, warning);
+        assert_eq!(reason, expected);
+        kani::cover!(reason.is_none());
+        kani::cover!(warning && limits.wall_clock == Some(u64::MAX) && elapsed == u64::MAX);
+        std::mem::forget(limits);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn cache_warm__default_ttl_expires_at_five_minutes_and_clock_rollback_is_cold() {
+        let limits = Limits::default();
+        let last = kani::any();
+        let now = kani::any::<u64>();
+        let cache = Cache {
+            account: "a".into(),
+            provider: "p".into(),
+            last_turn_at: last,
+            input: kani::any(),
+        };
+        assert_eq!(cache.warm(&limits, now), now >= last && now - last < 300);
+        kani::cover!(now.checked_sub(last) == Some(300));
+        kani::cover!(now < last);
+        std::mem::forget(limits);
+    }
+}

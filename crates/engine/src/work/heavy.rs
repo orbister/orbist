@@ -607,3 +607,55 @@ mod tests {
         assert_eq!(parse_meminfo_mib(meminfo), 10000);
     }
 }
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn allowlist_matches__only_a_nonblank_exact_entry_can_run() {
+        let byte = kani::any::<u8>() & 127;
+        let candidate = [byte];
+        let command = std::str::from_utf8(&candidate).unwrap();
+        let list = ["a".to_owned(), "b".to_owned(), " ".to_owned()];
+        assert_eq!(
+            super::allowlist_matches(&list, command),
+            matches!(byte, b'a' | b'b')
+        );
+        assert!(!super::allowlist_matches(&list, "a;b"));
+        assert!(!super::allowlist_matches(&list, "a b"));
+        assert!(!super::allowlist_matches(&[], "a"));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(7)]
+    fn parse_load_percent__two_fractional_digits_and_at_least_one_core() {
+        let cpus = kani::any::<usize>();
+        let raw = [
+            b'0' + kani::any::<u8>() % 10,
+            b'.',
+            b'0' + kani::any::<u8>() % 10,
+            b'0' + kani::any::<u8>() % 10,
+        ];
+        let text = std::str::from_utf8(&raw).unwrap();
+        let percent = super::parse_load_percent(text, cpus);
+        let hundredths = usize::from(raw[0] - b'0') * 100
+            + usize::from(raw[2] - b'0') * 10
+            + usize::from(raw[3] - b'0');
+        assert_eq!(usize::from(percent), (hundredths / cpus.max(1)).min(100));
+        kani::cover!(cpus == 0 && percent == 100);
+        kani::cover!(cpus == 2 && percent == 91);
+    }
+
+    #[kani::proof]
+    fn service_actions__fsevents_is_mac_only() {
+        assert_eq!(
+            super::service_actions(Platform::MacOs),
+            &[ServiceAction::RestartFsevents]
+        );
+        assert!(super::service_actions(Platform::Linux).is_empty());
+        assert!(super::service_actions(Platform::Windows).is_empty());
+    }
+}

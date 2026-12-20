@@ -410,3 +410,74 @@ mod tests {
         );
     }
 }
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    #[kani::proof]
+    fn command_limits_default__bounded_grant() {
+        let limits = CommandLimits::default();
+        assert_eq!(limits.timeout, 1800);
+        assert_eq!(limits.max_rss, 8_589_934_592);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn command_limits_exceeded__timeout_is_inclusive_memory_is_strict() {
+        let limits = CommandLimits {
+            timeout: kani::any(),
+            max_rss: kani::any(),
+        };
+        let seconds = kani::any();
+        let peak = kani::any();
+        let exceeded = limits.exceeded(seconds, peak);
+        assert_eq!(
+            exceeded.is_none(),
+            seconds < limits.timeout && peak <= limits.max_rss
+        );
+        kani::cover!(seconds == limits.timeout && peak == limits.max_rss);
+        kani::cover!(seconds == 0 && peak == u64::MAX && exceeded.is_some());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn tree_rss__count_only_descendants_once_and_bound_recycled_pid_cycles() {
+        let a = kani::any::<u64>();
+        let b = kani::any::<u64>();
+        let c = kani::any::<u64>();
+        let child = kani::any();
+        let bytes = super::tree_rss(
+            1_u8,
+            [(1, a), (2, b), (3, c)].into_iter(),
+            |pid| match pid {
+                2 if child => Some(1),
+                2 => Some(3),
+                3 => Some(2),
+                _ => None,
+            },
+        );
+        let expected = if child {
+            (u128::from(a) + u128::from(b) + u128::from(c)).min(u128::from(u64::MAX))
+        } else {
+            u128::from(a)
+        };
+        assert_eq!(u128::from(bytes), expected);
+        kani::cover!(child && a == u64::MAX && b > 0);
+        kani::cover!(!child && b > 0);
+    }
+
+    #[kani::proof]
+    fn command_record_is_granted__explicit_grant_only() {
+        let grant = kani::any();
+        let record = CommandRecord {
+            granted: grant,
+            limit: kani::any(),
+            ..CommandRecord::default()
+        };
+        assert_eq!(record.is_granted(), grant);
+        assert!(!CommandRecord::default().is_granted());
+        std::mem::forget(record);
+    }
+}

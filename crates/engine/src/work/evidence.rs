@@ -106,13 +106,7 @@ pub fn finish_verified(home: &mut Coordinator, tasks: &[TaskId]) -> Result<Vec<T
     for task in tasks {
         orbist_trace::event!("task.verification_requested","task":task.0);
         let current = trail(home, task).map_err(|_| Refusal::StorageUnavailable)?;
-        if current.criteria.iter().any(|c| !c.trim().is_empty())
-            && (current
-                .checks
-                .last()
-                .is_some_and(|result| result == "passed")
-                || current.waived)
-        {
+        if current.verified() {
             finish_task(home, task, None)?;
             verified.push(task.clone());
         }
@@ -143,14 +137,76 @@ pub fn resume_point(
     task: &TaskId,
     present: Option<&str>,
 ) -> Result<Resume, ReplicaError> {
-    let trail = trail(home, task)?;
-    Ok(if trail.finished {
-        Resume::Nothing
-    } else if trail.intended.as_deref() != present {
-        Resume::Edit
-    } else if trail.checks.is_empty() {
-        Resume::Verify
-    } else {
-        Resume::Finish
-    })
+    orbist_trace::skip!("Resumes from saved evidence without repeating verified work");
+    Ok(trail(home, task)?.resume(present))
+}
+
+impl Trail {
+    fn verified(&self) -> bool {
+        orbist_trace::skip!(
+            "Requires a stated criterion and a passing final check or explicit waiver"
+        );
+        self.criteria.iter().any(|c| !c.trim().is_empty())
+            && (self.waived || self.checks.last().is_some_and(|result| result == "passed"))
+    }
+
+    fn resume(&self, present: Option<&str>) -> Resume {
+        orbist_trace::skip!("Selects the next step from the saved edit and check receipts");
+        if self.finished {
+            Resume::Nothing
+        } else if self.intended.as_deref() != present {
+            Resume::Edit
+        } else if self.checks.is_empty() {
+            Resume::Verify
+        } else {
+            Resume::Finish
+        }
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(7)]
+    fn trail_verified__last_check_or_waiver_needs_a_concrete_criterion() {
+        let stated = kani::any();
+        let passed = kani::any();
+        let waived = kani::any();
+        let trail = Trail {
+            criteria: vec![if stated { "c" } else { " " }.into()],
+            checks: vec![
+                "passed".into(),
+                if passed { "passed" } else { "failed" }.into(),
+            ],
+            waived,
+            ..Trail::default()
+        };
+        assert_eq!(trail.verified(), stated && (waived || passed));
+        kani::cover!(stated && !passed && !waived && !trail.verified());
+        kani::cover!(!stated && waived && !trail.verified());
+        std::mem::forget(trail);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn trail_resume__finished_edit_check_and_finish_are_distinct() {
+        let finished = kani::any();
+        let checked = kani::any();
+        let matches = kani::any();
+        let t = Trail {
+            finished,
+            intended: Some("x".into()),
+            checks: if checked { vec!["p".into()] } else { vec![] },
+            ..Trail::default()
+        };
+        let next = t.resume(if matches { Some("x") } else { Some("y") });
+        assert_eq!(next == Resume::Nothing, finished);
+        assert_eq!(next == Resume::Edit, !finished && !matches);
+        assert_eq!(next == Resume::Verify, !finished && matches && !checked);
+        assert_eq!(next == Resume::Finish, !finished && matches && checked);
+        std::mem::forget(t);
+    }
 }

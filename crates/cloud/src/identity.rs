@@ -110,3 +110,130 @@ impl Profile {
         }))
     }
 }
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case, dead_code)]
+    use super::*;
+    use std::cell::Cell;
+
+    fn nonce<const N: usize>() -> [u8; N] {
+        [0; N]
+    }
+
+    struct Client {
+        fault: u8,
+        expires: u64,
+        discovered: Cell<bool>,
+    }
+
+    impl OidcClient for Client {
+        fn authenticate(&self, issuer: Issuer, nonce: &[u8; 32]) -> Result<Claims, Reason> {
+            assert_eq!(issuer, Issuer::GitHub);
+            if self.fault == 1 {
+                return Err(Reason::Unavailable);
+            }
+            let mut nonce = *nonce;
+            if self.fault == 2 {
+                nonce[31] ^= 1;
+            }
+            Ok(Claims {
+                issuer: if self.fault == 3 {
+                    Issuer::Google
+                } else {
+                    issuer
+                },
+                audience: if self.fault == 4 { "b" } else { "a" }.into(),
+                subject: match self.fault {
+                    5 => " ",
+                    6 => "s\n",
+                    _ => "s",
+                }
+                .into(),
+                email: "m".into(),
+                login: Some("l".into()),
+                nonce,
+                expires: self.expires,
+            })
+        }
+
+        fn discover(&self, subject: &Subject) -> Result<Vec<Id>, Reason> {
+            assert_eq!(subject.issuer, Issuer::GitHub);
+            assert_eq!(subject.subject, "s");
+            self.discovered.set(true);
+            if self.fault == 7 {
+                return Err(Reason::Unavailable);
+            }
+            Ok(vec![Id::default()])
+        }
+    }
+
+    #[kani::proof]
+    fn profile_prompt__skip_is_respected_unless_needed() {
+        let skipped = kani::any();
+        let signed = kani::any();
+        let required = kani::any();
+        let profile = Profile {
+            skipped,
+            signed_in: if signed {
+                Some(Subject {
+                    issuer: Issuer::Google,
+                    subject: String::new(),
+                })
+            } else {
+                None
+            },
+        };
+        assert_eq!(profile.prompt(required), !signed && (!skipped || required));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    #[kani::stub(crate::envelope::random, nonce)]
+    fn profile_sign_in__skip_never_authenticates_or_discovers() {
+        let mut profile = Profile::default();
+        let client = Client {
+            fault: 1,
+            expires: 0,
+            discovered: Cell::new(false),
+        };
+        assert_eq!(
+            profile.sign_in(SignIn::Skip, &client, "a", kani::any()),
+            Ok(None)
+        );
+        assert!(!profile.prompt(false));
+        assert!(profile.prompt(true));
+        assert!(!client.discovered.get());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(33)]
+    #[kani::stub(crate::envelope::random, nonce)]
+    fn profile_sign_in__issuer_nonce_audience_subject_expiry_before_discovery() {
+        let mut profile = Profile::default();
+        let fault = kani::any::<u8>() % 8;
+        let now = kani::any();
+        let expires = kani::any();
+        let client = Client {
+            fault,
+            expires,
+            discovered: Cell::new(false),
+        };
+        let result = profile.sign_in(SignIn::Provider(Issuer::GitHub), &client, "a", now);
+        let discovered = matches!(fault, 0 | 7) && now < expires;
+        assert_eq!(client.discovered.get(), discovered);
+        assert_eq!(profile.signed_in.is_some(), fault == 0 && now < expires);
+        assert_eq!(result.is_ok(), profile.signed_in.is_some());
+        if let Ok(Some(view)) = &result {
+            assert_eq!(view.display_name, "l");
+            assert_eq!(view.subject.subject, "s");
+            assert_eq!(view.locked.len(), 1);
+        } else {
+            assert!(result.is_err());
+        }
+        kani::cover!(result.is_ok() && expires == u64::MAX);
+        kani::cover!(now == expires && fault == 0 && !discovered);
+        kani::cover!(discovered && result.is_err());
+        std::mem::forget((profile, result));
+    }
+}

@@ -268,3 +268,75 @@ mod tests {
         );
     }
 }
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    fn evidence() -> TurnEvidence {
+        TurnEvidence {
+            attempt: orbist_domain::tasks::AttemptId("a".into()),
+            objective: "o".into(),
+            acceptance: vec![],
+            completed: vec![],
+            tool_results: vec![],
+            provider_session: None,
+            artifacts: vec![],
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn reconstruct__permissions_and_provider_session_ownership() {
+        let mut state = evidence();
+        let mode = kani::any::<u8>() % 3;
+        state.provider_session = Some(
+            match mode {
+                0 => "p/s",
+                1 => "x/s",
+                _ => "p",
+            }
+            .into(),
+        );
+        let provider = Provider {
+            name: "p".into(),
+            supports_resume: kani::any(),
+            may_reconstruct: kani::any(),
+        };
+        let result = super::reconstruct(&state, &provider, &[]);
+        assert_eq!(result.is_some(), provider.may_reconstruct);
+        if let Some(c) = &result {
+            assert_eq!(c.exact_resume, provider.supports_resume && mode == 0);
+            assert_eq!(c.gaps.len(), usize::from(!c.exact_resume));
+            assert_eq!(c.facts.len(), 1);
+            assert_eq!(c.facts[0], "o");
+        }
+        kani::cover!(result.as_ref().is_some_and(|c| c.exact_resume));
+        kani::cover!(result.is_none() && provider.supports_resume);
+        std::mem::forget((result, state));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn reconstruct__a_missing_artifact_is_a_gap_not_a_fact() {
+        let mut state = evidence();
+        state.artifacts = vec!["a".into()];
+        let provider = Provider {
+            name: "p".into(),
+            supports_resume: false,
+            may_reconstruct: true,
+        };
+        let available = kani::any();
+        let artifacts = [String::from(if available { "a" } else { "b" })];
+        let context = super::reconstruct(&state, &provider, &artifacts).unwrap();
+        assert_eq!(context.facts.len(), 1 + usize::from(available));
+        assert_eq!(context.gaps.len(), 1 + usize::from(!available));
+        if available {
+            assert_eq!(context.facts[1], "a");
+        } else {
+            assert_eq!(context.gaps[0], "a");
+        }
+        std::mem::forget((context, state));
+    }
+}
