@@ -28,7 +28,9 @@ cargo() {
         'kani --version')
             printf 'Kani Rust Verifier %s (cargo plugin)\nCBMC 6.11.0\n' "$version"
             return "${version_status:-0}" ;;
-        '--locked xtask proofs') return "${static_status:-0}" ;;
+        '--locked xtask proofs --list')
+            printf '%s\n' "${inventory:-probe}"
+            return "${static_status:-0}" ;;
         'kani -p orbist-policy -p orbist-routing -j '*" --output-format terse${target:-}")
             printf '%s\n' "${fixture?}"
             return "${cargo_status:-0}" ;;
@@ -46,7 +48,10 @@ expect() {
     fi
 }
 expect 0 "$good"
-target=' --harness probe' expect 0 "$good" --harness probe
+inventory=$'probe\nextra' target=' --harness probe' expect 0 "$good" --harness probe
+inventory=$'probe\nextra' expect 1 "$good"
+expect 1 "${good/probe/other}"
+expect 0 "${good/probe/model::proofs::probe}"
 version=0.67.0 expect 2 "$good"
 version_status=3 expect 2 "$good"
 static_status=4 expect 4 "$good"
@@ -64,4 +69,6 @@ expect 1 "$good"$'\n'"$summary"
 expect 1 "${output/satisfied/satisfied (1 unreachable)}"
 expect 1 "${good/2 of 2/unknown}"
 block=${good%"$summary"}
-expect 0 "$block${block/Thread 0/Thread 1}Complete - 2 successfully verified harnesses, 0 failures, 2 total."
+pair="$block${block/Thread 0/Thread 1}Complete - 2 successfully verified harnesses, 0 failures, 2 total."
+inventory=$'probe\nextra' expect 1 "$pair"
+inventory=$'extra\nprobe' expect 0 "${pair/probe/extra}"

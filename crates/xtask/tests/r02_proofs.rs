@@ -126,6 +126,23 @@ fn fixture(body: &str) -> TempDir {
 }
 
 #[test]
+fn list_each_case_once_without_proof_helpers() {
+    let dir = fixture(
+        "fn helper() {}
+        #[kani::proof] fn target__one() { assert!(super::target()); }
+        #[kani::proof] fn target__two() { assert!(super::target()); }",
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .arg("--root")
+        .arg(dir.path())
+        .args(["proofs", "--list"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"target__one\ntarget__two\n");
+}
+
+#[test]
 fn require_inline_proofs_module_and_super_import() {
     for module in [
         "#[cfg(kani)] mod other { use super::*;",

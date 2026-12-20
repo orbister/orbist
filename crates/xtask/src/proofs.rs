@@ -33,9 +33,10 @@ struct File {
     proof_modules: usize,
 }
 
-pub(super) fn check(root: &Path) -> Result<bool, String> {
+pub(super) fn check(root: &Path, list: bool) -> Result<bool, String> {
     let mut clean = true;
     let mut functions = 0;
+    let mut harnesses = 0;
     for dir in CRATES {
         let mut paths = Vec::new();
         sources(&root.join(dir), &mut paths)?;
@@ -48,6 +49,12 @@ pub(super) fn check(root: &Path) -> Result<bool, String> {
                 .replace('\\', "/");
             let file = read(&shown, &super::read_text(&path)?)?;
             functions += file.functions.len();
+            harnesses += file.harnesses.len();
+            if list {
+                for harness in &file.harnesses {
+                    println!("{}", harness.name);
+                }
+            }
             clean &= report(&shown, &file);
         }
     }
@@ -57,7 +64,9 @@ pub(super) fn check(root: &Path) -> Result<bool, String> {
                 .to_owned(),
         );
     }
-    if !clean {
+    if clean {
+        eprintln!("Found {harnesses} Kani harnesses for {functions} production functions.");
+    } else {
         eprintln!(
             "fix: add a #[kani::proof] harness with the expected name in the same file's #[cfg(kani)] mod proofs; it must call the function and assert, and cover when it assumes"
         );
