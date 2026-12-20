@@ -63,6 +63,7 @@ type RankKey<'a> = (
 );
 
 fn rank_key<'a>(account: &AccountState<'a>) -> RankKey<'a> {
+    orbist_trace::skip!("Pure sort key recalculated for each account comparison");
     (
         account.burn,
         account.resets_in,
@@ -82,6 +83,7 @@ pub fn rank_accounts<'a>(
     request: AccountRequest,
     choice: Choice<'_>,
 ) -> Vec<&'a str> {
+    orbist_trace::skip!("Orders eligible accounts without assigning one");
     let mut fitting: Vec<&AccountState<'a>> = accounts
         .iter()
         .filter(|account| match choice {

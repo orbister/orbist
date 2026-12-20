@@ -91,6 +91,7 @@ pub fn execute<'a>(
     mode: Mode,
     upstream: Route<'a>,
 ) -> Option<Outcome<'a>> {
+    orbist_trace::skip!("In-memory route selection without provider dispatch");
     let outcome = match mode {
         Mode::Upstream => Outcome {
             executes: upstream,

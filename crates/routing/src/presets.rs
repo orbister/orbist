@@ -62,6 +62,7 @@ impl Limits {
 }
 
 fn budget(preset: Preset, dimension: Dimension) -> ResourceBudget {
+    orbist_trace::skip!("Pure headroom calculation repeated for each resource dimension");
     let limit = dimension
         .cap
         .map_or(dimension.total, |cap| cap.min(dimension.total));
