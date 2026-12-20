@@ -212,13 +212,10 @@ fn report(
             Err(reason) => reason,
             Ok(index) => {
                 covered.insert(index);
-                if !harness.facts.asserts {
-                    "has no assertion"
-                } else if harness.facts.assumes && !harness.facts.covers {
-                    "uses kani::assume without kani::cover!"
-                } else {
+                let Some(problem) = harness.facts.violation() else {
                     continue;
-                }
+                };
+                problem
             }
         };
         eprintln!(
@@ -496,6 +493,16 @@ fn path_name(path: &syn::Path) -> String {
 }
 
 impl Facts {
+    fn violation(&self) -> Option<&'static str> {
+        if !self.asserts {
+            Some("has no assertion")
+        } else if self.assumes && !self.covers {
+            Some("uses kani::assume without kani::cover!")
+        } else {
+            None
+        }
+    }
+
     fn calls(&self, function: &Production, harness: &str) -> bool {
         if function.method
             && let Some((_, method)) = function.label.rsplit_once("::")
@@ -508,11 +515,8 @@ impl Facts {
                 return name == function.label;
             }
             call != harness
-                && format!(
-                    "{}{}",
-                    self.prefix,
-                    call.strip_prefix("super::").unwrap_or(call)
-                ) == function.label
+                && function.label.strip_prefix(&self.prefix)
+                    == Some(call.strip_prefix("super::").unwrap_or(call))
         })
     }
 }
@@ -602,4 +606,77 @@ fn matches_args(input: syn::parse::ParseStream<'_>) -> syn::Result<(Expr, Option
     };
     input.parse::<Option<Token![,]>>()?;
     Ok((value, guard))
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn facts_violation__every_assumption_requires_cover_and_every_case_an_assertion() {
+        let facts = Facts {
+            asserts: kani::any(),
+            assumes: kani::any(),
+            covers: kani::any(),
+            ..Default::default()
+        };
+        let ok = facts.violation().is_none();
+        assert_eq!(ok, facts.asserts && (!facts.assumes || facts.covers));
+        kani::cover!(ok && facts.assumes);
+        kani::cover!(!ok && facts.assumes && facts.asserts);
+        std::mem::forget(facts);
+    }
+
+    fn function(name: &str) -> Production {
+        Production {
+            line: 1,
+            label: name.into(),
+            harness: name.into(),
+            method: false,
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn facts_calls__a_free_function_cannot_be_covered_by_calling_the_harness() {
+        let mut facts = Facts::default();
+        facts.calls.insert(String::from("f"));
+        let target = function("f");
+        assert!(!facts.calls(&target, "f"));
+        assert!(facts.calls(&target, "f__a"));
+        assert!(!facts.calls(&function("g"), "f__a"));
+        std::mem::forget(facts);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn harness_target__a_similar_name_without_a_direct_call_is_insufficient() {
+        let mut facts = Facts::default();
+        let correct_call = kani::any();
+        facts
+            .calls
+            .insert(if correct_call { "f".into() } else { "g".into() });
+        let harness = Harness {
+            name: "f__x".into(),
+            line: 2,
+            facts,
+        };
+        let functions = [function("f")];
+        let actual = harness.target(&functions);
+        assert_eq!(actual.is_ok(), correct_call);
+        if correct_call {
+            assert_eq!(actual.unwrap(), 0);
+        }
+        std::mem::forget((harness, functions));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(7)]
+    fn snake__method_prefixes_keep_acronyms_together() {
+        assert_eq!(super::snake("ABCd"), "ab_cd");
+        assert_eq!(super::snake("A1B"), "a1_b");
+    }
 }

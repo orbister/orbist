@@ -62,3 +62,20 @@ pub enum Refusal {
     #[error("the home holds an older authority generation")]
     StaleGeneration,
 }
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(32)]
+    fn skew_guidance__identifies_which_side_to_update() {
+        let major = kani::any();
+        let floor = if kani::any() { 15 } else { 16 };
+        let advice = super::skew_guidance(major, floor, 16);
+        assert_eq!(advice == "update the remote peer", major < floor);
+        assert_eq!(advice == "update Orbist on this computer", major > 16);
+    }
+}

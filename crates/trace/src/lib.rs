@@ -242,13 +242,14 @@ fn prepare_dir(dir: &Path) -> io::Result<()> {
 }
 
 fn is_trace_name(name: &OsStr) -> bool {
-    let Some(name) = name.to_str() else {
+    let Some(stem) = name.as_encoded_bytes().strip_suffix(b".jsonl") else {
         return false;
     };
-    let Some(stem) = name.strip_suffix(".jsonl") else {
-        return false;
-    };
-    stem.len() == 32 && stem.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    stem.len() == 32 && stem.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn expired(modified: SystemTime, cutoff: Option<SystemTime>) -> bool {
+    cutoff.is_some_and(|limit| modified < limit)
 }
 
 fn prune(dir: &Path, current: &OsStr) {
@@ -272,7 +273,7 @@ fn prune(dir: &Path, current: &OsStr) {
         let Ok(modified) = meta.modified() else {
             continue;
         };
-        if cutoff.is_some_and(|limit| modified < limit) {
+        if expired(modified, cutoff) {
             drop(fs::remove_file(&path));
             continue;
         }
@@ -357,6 +358,12 @@ struct Record<'a> {
     fields: &'a Value,
 }
 
+fn fits_event(remaining: u64, bytes: u64) -> bool {
+    remaining
+        .checked_sub(bytes)
+        .is_some_and(|left| left >= RESERVED)
+}
+
 impl Trace {
     fn record(&mut self, event: &str, fields: &Value) -> io::Result<()> {
         let mut line = serde_json::to_vec(&Record {
@@ -368,7 +375,7 @@ impl Trace {
             fields,
         })?;
         line.push(b'\n');
-        if ENABLED.load(Ordering::Relaxed) && line.len() as u64 + RESERVED > self.remaining {
+        if ENABLED.load(Ordering::Relaxed) && !fits_event(self.remaining, line.len() as u64) {
             ENABLED.store(false, Ordering::Relaxed);
             return self.record(
                 "trace.loss",
@@ -545,5 +552,65 @@ mod tests {
         File::create(&file)?;
         assert!(open("test", &file).is_err());
         Ok(())
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+
+    use super::*;
+
+    #[kani::proof]
+    fn fits_event__preserves_loss_and_exit_reserve_without_overflow() {
+        let remaining = kani::any();
+        let bytes = kani::any();
+        let fits = super::fits_event(remaining, bytes);
+        assert_eq!(fits, u128::from(bytes) + 1024 <= u128::from(remaining));
+        kani::cover!(fits && remaining == bytes + 1024);
+        kani::cover!(!fits && bytes == u64::MAX);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(39)]
+    fn is_trace_name__only_lowercase_hex_and_jsonl_may_be_pruned() {
+        use std::os::unix::ffi::OsStrExt;
+        let name: [u8; 38] = kani::any();
+        let lower_hex = name[..32]
+            .iter()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+        let accept = super::is_trace_name(OsStr::from_bytes(&name));
+        assert_eq!(accept, lower_hex && &name[32..] == b".jsonl");
+        assert!(!super::is_trace_name(OsStr::from_bytes(&name[1..])));
+        kani::cover!(name[15] == b'F' && &name[32..] == b".jsonl" && !accept);
+        kani::cover!(lower_hex && !accept);
+        kani::cover!(accept);
+    }
+
+    #[kani::proof]
+    fn expired__strictly_older_only_and_missing_cutoff_is_safe() {
+        let then = kani::any::<u32>();
+        let boundary = kani::any::<u32>();
+        let modified = UNIX_EPOCH + Duration::from_secs(then.into());
+        let cutoff = UNIX_EPOCH + Duration::from_secs(boundary.into());
+        assert!(!super::expired(modified, None));
+        assert_eq!(super::expired(modified, Some(cutoff)), then < boundary);
+        kani::cover!(then == boundary);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn enabled__default_without_recorder_or_subscribers_is_off() {
+        assert!(!super::enabled());
+    }
+
+    #[kani::proof]
+    fn recording__off_before_initialization() {
+        assert!(!super::recording());
+    }
+
+    #[kani::proof]
+    fn listening__no_subscribers_before_first_subscription() {
+        assert!(!super::listening());
     }
 }

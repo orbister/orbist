@@ -12,7 +12,7 @@ pub use corpus::{Corpus, DiagnosticEvent, EventKind};
 pub use records::{Change, Export, Record, Scope};
 use redb::{Database, ReadableDatabase};
 
-pub type Migration = fn(Vec<Record>) -> Result<Vec<Record>, String>;
+pub type Migration = migration::Step<Vec<Record>>;
 
 pub const CURRENT_SCHEMA: u64 = 1;
 
@@ -126,20 +126,16 @@ impl Store {
     }
 
     pub fn export(&self, scopes: &[Scope]) -> Result<Export, StoreError> {
+        orbist_trace::skip!("Reads private records from a single snapshot for the export caller");
         let transaction = self.database.begin_read().map_err(StoreError::database)?;
-        let mut records = Vec::new();
-        for scope in scopes {
-            records.extend(records::read(&transaction, *scope)?);
-        }
-        Ok(Export {
-            schema: migration::supported(self.migrations),
-            records,
+        export_scopes(scopes, self.migrations, |scope| {
+            records::read(&transaction, scope)
         })
     }
 
     pub fn import(&self, export: Export) -> Result<(), StoreError> {
-        let records = migration::upgrade(export.records, export.schema, self.migrations)?;
-        let changes: Vec<Change> = records.into_iter().map(Change::Put).collect();
+        orbist_trace::skip!("Applies a single private batch after schema validation");
+        let changes = import_changes(export, self.migrations)?;
         self.apply(&changes)
     }
 
@@ -149,18 +145,10 @@ impl Store {
         older_than: u64,
         confirmation: Confirmation<'_>,
     ) -> Result<usize, StoreError> {
-        if confirmation != Confirmation::Retain(scope, older_than) {
-            return Err(StoreError::Unconfirmed);
-        }
-        let expired: Vec<Change> = self
-            .records(scope)?
-            .into_iter()
-            .filter(|record| record.updated_at < older_than)
-            .map(|record| Change::Delete {
-                scope,
-                key: record.key,
-            })
-            .collect();
+        orbist_trace::skip!("The caller reports the committed retention count without record keys");
+        let expired = deletions(Confirmation::Retain(scope, older_than), confirmation, |s| {
+            self.keys_and_times(s)
+        })?;
         self.apply(&expired)?;
         Ok(expired.len())
     }
@@ -170,24 +158,76 @@ impl Store {
         scopes: &[Scope],
         confirmation: Confirmation<'_>,
     ) -> Result<(), StoreError> {
-        if confirmation != Confirmation::Reset(scopes) {
-            return Err(StoreError::Unconfirmed);
-        }
-        let mut changes = Vec::new();
-        for scope in scopes {
-            for record in self.records(*scope)? {
-                changes.push(Change::Delete {
-                    scope: *scope,
-                    key: record.key,
-                });
-            }
-        }
+        orbist_trace::skip!("The reset caller handles the outcome after the store commits");
+        let changes = deletions(Confirmation::Reset(scopes), confirmation, |s| {
+            self.keys_and_times(s)
+        })?;
         self.apply(&changes)
+    }
+
+    fn keys_and_times(
+        &self,
+        scope: Scope,
+    ) -> Result<impl Iterator<Item = (String, u64)>, StoreError> {
+        orbist_trace::skip!("The deletion preview needs only the record key and timestamp");
+        Ok(self
+            .records(scope)?
+            .into_iter()
+            .map(|r| (r.key, r.updated_at)))
     }
 }
 
+fn export_scopes(
+    scopes: &[Scope],
+    migrations: &[Migration],
+    mut read: impl FnMut(Scope) -> Result<Vec<Record>, StoreError>,
+) -> Result<Export, StoreError> {
+    orbist_trace::skip!("Collects scoped export contents without disclosing record data");
+    let mut records = Vec::new();
+    for &scope in scopes {
+        records.extend(read(scope)?);
+    }
+    Ok(Export {
+        schema: migration::supported(migrations),
+        records,
+    })
+}
+
+fn import_changes(export: Export, migrations: &[Migration]) -> Result<Vec<Change>, StoreError> {
+    orbist_trace::skip!("Prepares a private import batch before any write");
+    let records = migration::upgrade(export.records, export.schema, migrations)?;
+    Ok(records.into_iter().map(Change::Put).collect())
+}
+
+fn deletions<R: IntoIterator<Item = (String, u64)>>(
+    requested: Confirmation<'_>,
+    confirmed: Confirmation<'_>,
+    mut read: impl FnMut(Scope) -> Result<R, StoreError>,
+) -> Result<Vec<Change>, StoreError> {
+    orbist_trace::skip!("Validates the deletion preview before reading any record keys");
+    if requested != confirmed {
+        return Err(StoreError::Unconfirmed);
+    }
+    let (scopes, cutoff) = match &requested {
+        Confirmation::Missing => return Err(StoreError::Unconfirmed),
+        Confirmation::Reset(scopes) => (*scopes, None),
+        Confirmation::Retain(scope, time) => (std::slice::from_ref(scope), Some(*time)),
+    };
+    let mut changes = Vec::with_capacity(scopes.len());
+    for &scope in scopes {
+        for (key, updated_at) in read(scope)? {
+            if cutoff.is_none_or(|time| updated_at < time) {
+                changes.push(Change::Delete { scope, key });
+            }
+        }
+    }
+    Ok(changes)
+}
+
 fn sibling(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
+    orbist_trace::skip!("Derives a local staging or lock path without logging the database name");
+    let mut name = std::ffi::OsString::with_capacity(path.as_os_str().len() + 1 + suffix.len());
+    name.push(path);
     name.push(".");
     name.push(suffix);
     PathBuf::from(name)
@@ -216,6 +256,20 @@ fn remove_if_present(path: &Path) -> Result<(), StoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sibling_paths_preserve_existing_extensions() {
+        assert_eq!(
+            sibling(Path::new("a.b"), "migrating"),
+            Path::new("a.b.migrating")
+        );
+        assert_eq!(sibling(Path::new("a.b"), "lock"), Path::new("a.b.lock"));
+        assert_eq!(
+            sibling(Path::new("a"), "migrating"),
+            Path::new("a.migrating")
+        );
+        assert_eq!(sibling(Path::new("a"), "lock"), Path::new("a.lock"));
+    }
 
     #[test]
     fn a_closed_store_reopens_while_a_spawning_child_still_holds_its_descriptor() {
@@ -270,5 +324,211 @@ mod tests {
         );
         assert_eq!(store.records(Scope::Engine).unwrap().len(), 6);
         assert_eq!(store.records(Scope::Devices).unwrap().len(), 1);
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+
+    use super::*;
+
+    fn row(scope: Scope, key: &str, updated_at: u64) -> Record {
+        Record {
+            scope,
+            key: key.into(),
+            updated_at,
+            value: serde_json::Value::Null,
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn deletions__only_confirmed_scope_and_cutoff_can_read() {
+        let scopes: [Scope; 2] = kani::any();
+        let preview: [Scope; 2] = kani::any();
+        let cutoff = kani::any();
+        let original = kani::any();
+        let retain = kani::any();
+        let requested = if retain {
+            Confirmation::Retain(scopes[0], cutoff)
+        } else {
+            Confirmation::Reset(&scopes)
+        };
+        let (confirmed, expected) = match kani::any::<u8>() % 4 {
+            0 => (Confirmation::Missing, false),
+            1 => (
+                Confirmation::Retain(preview[0], original),
+                retain && preview[0] == scopes[0] && original == cutoff,
+            ),
+            2 => (Confirmation::Reset(&preview[..1]), false),
+            _ => (
+                Confirmation::Reset(&preview),
+                !retain && scopes[0] == preview[0] && scopes[1] == preview[1],
+            ),
+        };
+        let mut reads = 0;
+        let result = super::deletions(requested, confirmed, |scope| {
+            assert!(expected);
+            assert_eq!(scope, scopes[reads]);
+            reads += 1;
+            Ok(Vec::new())
+        });
+        assert_eq!(result.is_ok(), expected);
+        if expected {
+            assert_eq!(reads, if retain { 1 } else { 2 });
+        } else {
+            assert_eq!(reads, 0);
+            assert!(matches!(&result, Err(StoreError::Unconfirmed)));
+        }
+        kani::cover!(expected && retain);
+        kani::cover!(expected && !retain);
+        kani::cover!(retain && !expected && original != cutoff);
+        kani::cover!(!retain && !expected && scopes[1] != preview[1]);
+        std::mem::forget(result);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn deletions__retention_excludes_boundary_and_newer_records() {
+        let scope: Scope = kani::any();
+        let cutoff = kani::any();
+        let timestamp = kani::any();
+        let request = Confirmation::Retain(scope, cutoff);
+        let changes = super::deletions(request, request, |s| {
+            assert_eq!(s, scope);
+            Ok([("a".into(), timestamp), ("b".into(), cutoff)])
+        })
+        .unwrap();
+        if timestamp < cutoff {
+            assert!(
+                matches!(changes.as_slice(), [Change::Delete { scope: s, key }] if *s == scope && key == "a")
+            );
+        } else {
+            assert!(changes.is_empty());
+        }
+        kani::cover!(cutoff == 0);
+        kani::cover!(timestamp < cutoff);
+        kani::cover!(timestamp == u64::MAX);
+        std::mem::forget(changes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn deletions__reset_is_scoped() {
+        let scopes: [Scope; 2] = kani::any();
+        let request = Confirmation::Reset(&scopes);
+        let mut i = 0;
+        let changes = super::deletions(request, request, |s| {
+            assert_eq!(s, scopes[i]);
+            i += 1;
+            Ok([("k".into(), u64::MAX)])
+        })
+        .unwrap();
+        assert_eq!(i, 2);
+        assert_eq!(changes.len(), 2);
+        for n in 0..2 {
+            assert!(
+                matches!(&changes[n], Change::Delete { scope, key } if *scope == scopes[n] && key == "k")
+            );
+        }
+        kani::cover!(scopes[0] != scopes[1]);
+        std::mem::forget(changes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn deletions__a_failed_read_yields_no_batch() {
+        let scopes = [Scope::Engine, Scope::Engine];
+        let request = Confirmation::Reset(&scopes);
+        let mut i = 0;
+        let result = super::deletions(request, request, |_| {
+            i += 1;
+            if i == 2 {
+                return Err(StoreError::Locked);
+            }
+            Ok([(String::new(), kani::any())])
+        });
+        assert_eq!(i, 2);
+        assert!(matches!(&result, Err(StoreError::Locked)));
+        std::mem::forget(result);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn export_scopes__only_requested_rows_and_current_schema() {
+        let scopes: [Scope; 2] = kani::any();
+        let mut n = 0;
+        let export = super::export_scopes(&scopes, MIGRATIONS, |s| {
+            assert_eq!(s, scopes[n]);
+            n += 1;
+            Ok(vec![row(s, "k", n as u64)])
+        })
+        .unwrap();
+        assert_eq!(n, scopes.len());
+        assert_eq!(export.schema, CURRENT_SCHEMA);
+        assert_eq!(export.records.len(), n);
+        assert_eq!(export.records[0].scope, scopes[0]);
+        assert_eq!(export.records[1].scope, scopes[1]);
+        assert_eq!(export.records[0].updated_at, 1);
+        assert_eq!(export.records[1].updated_at, 2);
+        std::mem::forget(export);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn import_changes__preserve_record_identity() {
+        let scope = kani::any();
+        let updated_at = kani::any();
+        let export = Export {
+            schema: CURRENT_SCHEMA,
+            records: vec![row(scope, "a", updated_at)],
+        };
+        let result = super::import_changes(export, MIGRATIONS);
+        let changes = result.as_ref().unwrap();
+        assert!(
+            matches!(changes.as_slice(), [Change::Put(record)] if record.key == "a" && record.scope == scope && record.updated_at == updated_at && record.value.is_null())
+        );
+        std::mem::forget(result);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(1)]
+    fn import_changes__refuse_newer_before_building_a_batch() {
+        let schema = kani::any::<u64>().max(CURRENT_SCHEMA + 1);
+        let export = Export {
+            schema,
+            records: Vec::new(),
+        };
+        let result = super::import_changes(export, MIGRATIONS);
+        assert!(
+            matches!(&result,Err(StoreError::Newer { found,supported }) if *found == schema && *supported == CURRENT_SCHEMA)
+        );
+        kani::cover!(schema == u64::MAX);
+        std::mem::forget(result);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn sibling__staging_and_lock_are_distinct_from_live_data() {
+        let live = Path::new(if kani::any() { "a.b" } else { "a" });
+        let lock = super::sibling(live, "lock");
+        let staging = super::sibling(live, "migrating");
+        let base = live.as_os_str().as_encoded_bytes();
+        let work = staging.as_os_str().as_encoded_bytes();
+        let lease = lock.as_os_str().as_encoded_bytes();
+        assert_eq!(lease.len(), base.len() + 5);
+        assert_eq!(work.len(), base.len() + 10);
+        for (i, &byte) in base.iter().enumerate() {
+            assert_eq!(work[i], byte);
+            assert_eq!(lease[i], byte);
+        }
+        assert_eq!(lease[base.len()], b'.');
+        assert_eq!(work[base.len()], b'.');
+        assert_eq!(lease[base.len() + 1], b'l');
+        assert_eq!(work[base.len() + 1], b'm');
+        assert_ne!(lock.as_os_str(), staging.as_os_str());
+        assert_ne!(live.as_os_str(), staging.as_os_str());
+        assert_ne!(live.as_os_str(), lock.as_os_str());
     }
 }
