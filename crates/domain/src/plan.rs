@@ -44,6 +44,26 @@ pub struct Plan {
     nodes: BTreeMap<TaskId, Node>,
 }
 
+fn can_release(state: StepState, mut parents: impl Iterator<Item = Option<StepState>>) -> bool {
+    state == StepState::Waiting && parents.all(|s| s == Some(StepState::Succeeded))
+}
+
+fn should_block(state: StepState, mut parents: impl Iterator<Item = Option<StepState>>) -> bool {
+    state != StepState::Blocked
+        && parents.any(|s| matches!(s, Some(StepState::Failed | StepState::Blocked)))
+}
+
+impl Node {
+    fn same_inputs(&self, other: &Self) -> bool {
+        self.step.work == other.step.work && self.step.parents == other.step.parents
+    }
+
+    fn invalidate(&mut self, revision: u64) {
+        self.state = StepState::Waiting;
+        self.changed_at = revision;
+    }
+}
+
 impl Plan {
     pub fn new(steps: impl IntoIterator<Item = Step>) -> Result<Self, PlanError> {
         Ok(Self {
@@ -86,12 +106,10 @@ impl Plan {
             .nodes
             .iter()
             .filter(|(_, node)| {
-                node.state == StepState::Waiting
-                    && node
-                        .step
-                        .parents
-                        .iter()
-                        .all(|parent| self.state(parent) == Some(StepState::Succeeded))
+                can_release(
+                    node.state,
+                    node.step.parents.iter().map(|parent| self.state(parent)),
+                )
             })
             .map(|(id, _)| id.clone())
             .collect();
@@ -120,10 +138,7 @@ impl Plan {
         for (id, node) in &mut nodes {
             if let Some(old) = self.nodes.get(id) {
                 node.step.tags.extend(old.step.tags.iter().cloned());
-                if old.step.work == node.step.work
-                    && old.step.parents == node.step.parents
-                    && old.state != StepState::Blocked
-                {
+                if old.same_inputs(node) && old.state != StepState::Blocked {
                     node.state = old.state;
                     node.changed_at = old.changed_at;
                 }
@@ -156,13 +171,10 @@ impl Plan {
                 .nodes
                 .iter()
                 .filter(|(_, node)| {
-                    node.state != StepState::Blocked
-                        && node.step.parents.iter().any(|parent| {
-                            matches!(
-                                self.state(parent),
-                                Some(StepState::Failed | StepState::Blocked)
-                            )
-                        })
+                    should_block(
+                        node.state,
+                        node.step.parents.iter().map(|parent| self.state(parent)),
+                    )
                 })
                 .map(|(id, _)| id.clone())
                 .collect();
@@ -183,11 +195,7 @@ fn invalidate_descendants(
 ) {
     let mut stale: BTreeSet<TaskId> = new
         .iter()
-        .filter(|(id, node)| {
-            old.get(*id).is_none_or(|before| {
-                before.step.work != node.step.work || before.step.parents != node.step.parents
-            })
-        })
+        .filter(|(id, node)| old.get(*id).is_none_or(|before| !before.same_inputs(node)))
         .map(|(id, _)| id.clone())
         .collect();
     loop {
@@ -210,8 +218,7 @@ fn invalidate_descendants(
     }
     for (id, node) in new {
         if stale.contains(id) {
-            node.state = StepState::Waiting;
-            node.changed_at = revision;
+            node.invalidate(revision);
         } else if let Some(before) = old.get(id) {
             node.changed_at = before.changed_at;
         }
@@ -245,4 +252,253 @@ fn checked(steps: impl IntoIterator<Item = Step>) -> Result<BTreeMap<TaskId, Nod
         return Err(PlanError::Cycle);
     }
     Ok(nodes)
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+    use StepState::*;
+
+    fn id(s: &str) -> TaskId {
+        TaskId(s.into())
+    }
+
+    fn step(s: &str) -> Step {
+        Step {
+            id: id(s),
+            work: String::new(),
+            parents: BTreeSet::new(),
+            tags: BTreeSet::new(),
+        }
+    }
+
+    fn node(step: Step, state: StepState) -> Node {
+        Node {
+            step,
+            state,
+            changed_at: 1,
+        }
+    }
+
+    fn single(state: StepState) -> Plan {
+        let a = step("a");
+        let mut nodes = BTreeMap::new();
+        nodes.insert(id("a"), node(a, state));
+        Plan {
+            revision: kani::any(),
+            nodes,
+        }
+    }
+
+    fn state() -> StepState {
+        match kani::any::<u8>() {
+            0 => Waiting,
+            1 => Ready,
+            2 => Succeeded,
+            3 => Failed,
+            _ => Blocked,
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn plan_revision() {
+        let p = single(Waiting);
+        assert_eq!(p.revision(), p.revision);
+        std::mem::forget(p);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn plan_state() {
+        let s = state();
+        let p = single(s);
+        assert_eq!(p.state(&id("a")), Some(s));
+        assert_eq!(p.state(&id("b")), None);
+        std::mem::forget(p);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn plan_changed_at() {
+        let p = single(Ready);
+        assert_eq!(p.changed_at(&id("a")), Some(1));
+        assert_eq!(p.changed_at(&id("b")), None);
+        std::mem::forget(p);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn plan_step() {
+        let p = single(Waiting);
+        assert_eq!(p.step(&id("a")).unwrap().id, id("a"));
+        assert!(p.step(&id("b")).is_none());
+        std::mem::forget(p);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn plan_tags() {
+        let mut a = step("a");
+        a.tags.insert("t".into());
+        let mut nodes = BTreeMap::new();
+        nodes.insert(id("a"), node(a, Waiting));
+        let p = Plan { revision: 1, nodes };
+        assert!(p.tags(&id("a")).unwrap().contains("t"));
+        assert!(p.tags(&id("b")).is_none());
+        std::mem::forget(p);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn plan_ids() {
+        let p = single(Ready);
+        {
+            let mut ids = p.ids();
+            assert_eq!(ids.next(), Some(&id("a")));
+            assert!(ids.next().is_none());
+        }
+        std::mem::forget(p);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn plan_set() {
+        let mut p = single(Waiting);
+        let s = state();
+        p.set(&id("b"), s);
+        assert_eq!(p.state(&id("b")), None);
+        assert_eq!(p.state(&id("a")), Some(Waiting));
+        p.set(&id("a"), s);
+        assert_eq!(p.state(&id("a")), Some(s));
+        std::mem::forget(p);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn plan_settle() {
+        let before = state();
+        let mut p = single(before);
+        let outcome = if kani::any() { Succeeded } else { Failed };
+        let result = p.settle(&id("a"), outcome);
+        if before == Ready {
+            assert!(result.is_ok());
+            assert_eq!(p.state(&id("a")), Some(outcome));
+        } else {
+            assert_eq!(result, Err(PlanError::NotReady(id("a"))));
+            assert_eq!(p.state(&id("a")), Some(before));
+        }
+        std::mem::forget(p);
+    }
+
+    fn parent() -> Option<StepState> {
+        if kani::any() { Some(state()) } else { None }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn can_release() {
+        let current = state();
+        let parents = [parent(), parent()];
+        let ready = super::can_release(current, parents.into_iter());
+        assert_eq!(ready, current == Waiting && parents == [Some(Succeeded); 2]);
+        assert!(!super::can_release(Ready, parents.into_iter()));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn should_block() {
+        let current = state();
+        let parents = [parent(), parent()];
+        let block = super::should_block(current, parents.into_iter());
+        let failed = parents.contains(&Some(Failed)) || parents.contains(&Some(Blocked));
+        assert_eq!(block, current != Blocked && failed);
+        assert!(!super::should_block(Blocked, parents.into_iter()));
+    }
+
+    fn empty() -> Plan {
+        Plan {
+            revision: kani::any(),
+            nodes: BTreeMap::new(),
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn plan_fail() {
+        let mut p = empty();
+        assert_eq!(p.fail(&id("a")), Err(PlanError::NotReady(id("a"))));
+        assert!(p.nodes.is_empty());
+        std::mem::forget(p);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn plan_succeed() {
+        let mut p = empty();
+        assert_eq!(p.succeed(&id("a")), Err(PlanError::NotReady(id("a"))));
+        assert!(p.nodes.is_empty());
+        std::mem::forget(p);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn plan_release() {
+        let mut p = empty();
+        assert!(p.release().is_empty());
+        assert!(p.nodes.is_empty());
+        std::mem::forget(p);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn plan_block_descendants() {
+        let mut p = empty();
+        let revision = p.revision();
+        p.block_descendants();
+        assert_eq!(p.revision(), revision);
+        assert!(p.nodes.is_empty());
+        std::mem::forget(p);
+    }
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn invalidate_descendants() {
+        let old = single(Succeeded);
+        let mut new = BTreeMap::new();
+        super::invalidate_descendants(&old.nodes, &mut new, 2);
+        assert!(new.is_empty());
+        std::mem::forget(old);
+        std::mem::forget(new);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn node_same_inputs() {
+        let mut old = node(step("a"), Succeeded);
+        old.step.tags.insert("t".into());
+        let mut new = node(step("a"), Waiting);
+        let work_changed = kani::any();
+        let parent_added = kani::any();
+        if work_changed {
+            new.step.work = "x".into();
+        }
+        if parent_added {
+            new.step.parents.insert(id("b"));
+        }
+        assert_eq!(old.same_inputs(&new), !work_changed && !parent_added);
+        std::mem::forget(old);
+        std::mem::forget(new);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn node_invalidate() {
+        let mut n = node(step("a"), state());
+        let revision = kani::any();
+        n.invalidate(revision);
+        assert_eq!(n.state, Waiting);
+        assert_eq!(n.changed_at, revision);
+        assert_eq!(n.step.id, id("a"));
+        std::mem::forget(n);
+    }
 }
