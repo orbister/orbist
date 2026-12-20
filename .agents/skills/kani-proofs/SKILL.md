@@ -1,20 +1,22 @@
 ---
 name: kani-proofs
-description: Write, run, extend or debug Kani formal proofs for orbist-policy and orbist-routing. Use when changing those crates, adding a #[kani::proof] harness, when `cargo xtask proofs`, `scripts/kani` or the CI proofs job fails, or when a counterexample, unwinding assertion or harness timeout appears.
+description: Write, run, extend or debug bounded Kani proofs in Orbist's Linux core packages. Use when changing core decisions, adding a harness, investigating a counterexample or diagnosing a failure of cargo xtask proofs, scripts/kani or the CI proofs job.
 ---
 
 # Kani proofs
 
 ## Scope
 
-Kani 0.68.0 checks only `orbist-policy` and `orbist-routing`. Async, IO, UI and large-map crates are out of scope. Proofs are bounded: they cover every value of the symbolic inputs within the stated sizes and unwind limits, not larger inputs. Say "bounded" when you cite them.
+The [proof groups](../../../.config/kani.toml) partition the [Linux core suite](../../../scripts/ci_tests.py), including storage and networking. Use the [acceptance map](../../../docs/acceptance.md) and [product cases](../../../docs/development.md#bounded-verification-by-product-case) to choose properties. Say "bounded" when citing a result. Report the input model, assumptions, unwind limits and anything left to native tests.
+
+In packages with I/O, prove the actual decision or state transition with modeled inputs at the external boundary. Examples include a storage migration receiving a newer version or a route upgrade receiving a mismatched peer identity. Keep the native integration tests for effects and ordering. Never replace the decision under test with a model of its answer.
 
 ## Convention
 
-`cargo --locked xtask proofs` enforces this statically, with no exemptions:
+`cargo --locked xtask proofs` checks source structure.
 
 - One `#[cfg(kani)] mod proofs { use super::*; ... }` per source file, in the file that owns the functions.
-- Every production function (free, inherent and trait impl, private and `const` included, at any inline module depth; not `#[test]` or `cfg(test)`) has a `#[kani::proof]` harness in its own file.
+- A package marked `["*"]` requires a same-file `#[kani::proof]` harness for every production function, including private and `const` functions, methods and default trait bodies. Other entries name required production decisions as `path.rs:Type::method` or `path.rs:function`, relative to `src/`. Add each new decision to its package and the product map. Never remove an obligation to pass a check.
 - Free `foo`: harness `foo` or `foo__<case>`. Method `foo` on `BarBaz`: `bar_baz_foo` or `bar_baz_foo__<case>`.
 - Each case must call the target directly and contain `assert!`, `assert_eq!`, `assert_ne!` or `kani::assert`.
 - A harness that uses `kani::assume` must also use `kani::cover!`, so a vacuous proof shows up.
@@ -23,9 +25,10 @@ Kani 0.68.0 checks only `orbist-policy` and `orbist-routing`. Async, IO, UI and 
 ## Commands
 
 - `scripts/kani --setup` installs the pinned version (`cargo install --locked kani-verifier --version 0.68.0`, then `cargo kani setup`). The pin lives only in `scripts/kani`.
-- `scripts/kani` checks the pin (exit 2 if wrong), runs the static gate, then Kani on both crates with `-j`, a per-harness timeout and terse output. It fails on any failed or timed-out harness, zero harnesses, or an unsatisfied cover (Kani exits 0 for that case).
-- Fast loop: `scripts/kani --harness NAME`. Extra arguments go to `cargo kani`. Useful: `--exact`, `--default-unwind N`.
-- Run it as `heavy scripts/kani` on shared machines. Two solver jobs run by default. Use `KANI_JOBS=1` to reduce peak memory. Check the source inventory with `cargo --locked xtask proofs --list`. An unfiltered run fails if Kani misses or repeats a listed case. CI runs the `proofs` job when policy, routing or xtask is affected; it is part of the required `check` job.
+- `scripts/kani` checks the pin (exit 2 if wrong), validates the inventory and runs Kani on all core packages. Use Python 3.11 or newer to read the groups. A failed or timed-out case, empty run, inconsistent results or unsatisfied cover fails the runner. Kani alone can exit zero with an unsatisfied cover.
+- Focus on one group with `scripts/kani --group rules` or one case with `scripts/kani --group rules --harness budget_admit`. Extra arguments go to `cargo kani`. Use `--exact` with a fully qualified harness name.
+- On shared machines use `heavy scripts/kani`. Two solver jobs run by default. Use `KANI_JOBS=1` to reduce peak memory. List cases with `cargo --locked xtask proofs --list`. An unfiltered run fails if Kani misses or repeats a listed case. CI runs every group when Linux core is affected and requires success in `check`.
+- `cargo --locked xtask proofs --all-functions` audits every source function across these packages. It exits nonzero and prints each function without a direct harness, including adapters and helpers outside the required contracts. Calling a function indirectly does not give it a direct harness.
 
 ## Writing a useful property
 
@@ -35,7 +38,7 @@ State the contract, not the implementation. Good: a deny at any level always win
 
 - Small arrays and short vectors; set `#[kani::unwind(N)]` just above the longest loop (N = bound + 1).
 - Prefer symbolic scalars over symbolic strings.
-- `BTreeMap`: one entry, then `std::mem::forget` the map. Two entries timed out.
+- For expensive collection traversal, share one production iterator helper between the public API and bounded inputs. Check the wrapper too. Keep nonempty native tests against real collections. If a proof intentionally omits destructor behavior, make that boundary explicit.
 - Policy: two rules per level works.
 - Split a slow harness into `foo__<case>` harnesses rather than loosening the property.
 
@@ -49,7 +52,7 @@ State the contract, not the implementation. Good: a deny at any level always win
 
 ## What a proof does and does not show
 
-It shows the property holds for all inputs inside the bounds, under the assumptions, assuming the model of std is right. It says nothing about larger collections, concurrency, IO, or code outside the two crates. Tests and journeys still apply.
+It shows the property holds for all represented inputs under the stated assumptions and Kani's model of Rust. A concrete fixture establishes only its own case. Larger collections, interleavings, live I/O, platform behavior and unmodeled code still need tests and journeys.
 
 ## Never make it green by weakening
 

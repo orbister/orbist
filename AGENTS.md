@@ -5,7 +5,7 @@ Keep capability changes in the spec and [acceptance map](docs/acceptance.md) wit
 Follow [the GPUI design](design/gpui-redesign/design.md) for UI changes. Keep the interactive preview aligned with current behavior and preserve the imported canvas as a reference.
 Keep changes small and preserve existing product and saved-data behavior.
 Follow [debug trace coverage](docs/development.md#debug-trace-coverage) for runtime Rust changes.
-For `orbist-policy` and `orbist-routing`, use the [kani-proofs skill](.agents/skills/kani-proofs/SKILL.md) and `scripts/kani`.
+For [Linux core packages](.config/kani.toml), use the [kani-proofs skill](.agents/skills/kani-proofs/SKILL.md) and `scripts/kani`.
 
 Delegate implementation through SO when available.
 Load `use-so-mcp` before delegating and use `so-cli` for shell status and run inspection.
