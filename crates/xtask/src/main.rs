@@ -10,8 +10,9 @@ use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 
+#[cfg(not(kani))]
 use ra_ap_rustc_lexer::{FrontmatterAllowed, TokenKind, strip_shebang, tokenize};
 
 fn main() -> ExitCode {
@@ -38,6 +39,7 @@ fn run(args: &[OsString]) -> Result<bool, String> {
         .canonicalize()
         .map_err(|error| format!("Cannot resolve the workspace root: {error}"))?;
     match args {
+        #[cfg(not(kani))]
         [command] if command == "no-comments" => no_comments(&root),
         [command, flags @ ..] if command == "scenarios" => {
             let (require_all, no_pending) = scenario_flags(flags)?;
@@ -80,8 +82,9 @@ fn scenario_flags(flags: &[OsString]) -> Result<(bool, bool), String> {
     Ok((require_all, no_pending))
 }
 
+#[cfg(not(kani))]
 fn no_comments(root: &Path) -> Result<bool, String> {
-    let tracked = Command::new("git")
+    let tracked = std::process::Command::new("git")
         .args(["ls-files", "--deduplicate", "-z", "--", "*.rs"])
         .current_dir(root)
         .output()
@@ -130,6 +133,7 @@ fn read_text(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))
 }
 
+#[cfg(not(kani))]
 fn rust_tokens(source: &str) -> impl Iterator<Item = (TokenKind, &str)> {
     let source = source.trim_start_matches('\u{feff}');
     let source = &source[strip_shebang(source).unwrap_or(0)..];
@@ -141,6 +145,7 @@ fn rust_tokens(source: &str) -> impl Iterator<Item = (TokenKind, &str)> {
     })
 }
 
+#[cfg(not(kani))]
 fn is_comment(kind: TokenKind) -> bool {
     matches!(
         kind,
@@ -148,6 +153,7 @@ fn is_comment(kind: TokenKind) -> bool {
     )
 }
 
+#[cfg(not(kani))]
 fn comment_lines(source: &str) -> impl Iterator<Item = usize> {
     let mut line = 1;
     rust_tokens(source).filter_map(move |(kind, text)| {
