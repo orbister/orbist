@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+bash "$(dirname "$0")/kani-test"
 python3 -B "$(dirname "$0")/cloud/session_test.py"
 node --experimental-sqlite "$(dirname "$0")/cloud/relay_test.mjs"
 
