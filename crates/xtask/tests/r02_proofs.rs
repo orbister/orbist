@@ -6,6 +6,12 @@ use tempfile::TempDir;
 
 fn tree(source: &str) -> TempDir {
     let dir = TempDir::new().unwrap();
+    fs::create_dir(dir.path().join(".config")).unwrap();
+    fs::write(
+        dir.path().join(".config/kani.toml"),
+        "[rules]\norbist-policy = [\"*\"]\n",
+    )
+    .unwrap();
     let file = dir.path().join("crates/policy/src/lib.rs");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(file, source).unwrap();
@@ -248,4 +254,89 @@ fn distinguish_same_named_functions_in_inline_modules() {
         source("#[kani::proof] fn check__b() { kani::assert(super::b::check(), \"b\"); }").path(),
         true,
     );
+}
+
+#[test]
+fn report_default_trait_methods_but_not_required_signatures_or_test_modules() {
+    let dir = tree(
+        "trait Rule {
+            fn required(&self);
+            fn allowed(&self) -> bool { false }
+        }
+        #[cfg(test)] mod external;
+        #[cfg(test)] #[path = \"test_helpers.rs\"] mod unit;",
+    );
+    let src = dir.path().join("crates/policy/src");
+    fs::create_dir(src.join("external")).unwrap();
+    for file in ["external.rs", "external/helper.rs", "test_helpers.rs"] {
+        fs::write(src.join(file), "fn helper() {}").unwrap();
+    }
+    let log = proofs(dir.path(), false);
+    assert!(log.contains("Rule::allowed") && log.contains("rule_allowed"));
+    assert!(
+        !log.contains("Rule::required") && !log.contains("helper"),
+        "{log}"
+    );
+}
+
+#[test]
+fn require_named_targets_and_report_the_full_function_inventory() {
+    let dir = tree(
+        "fn decide() -> bool { true }
+        fn write() {}
+        #[cfg(kani)] mod proofs {
+            use super::*;
+            #[kani::proof] fn decide__allowed() { assert!(super::decide()); }
+        }",
+    );
+    let manifest = dir.path().join(".config/kani.toml");
+    fs::write(&manifest, "[rules]\norbist-policy = [\"lib.rs:decide\"]").unwrap();
+    assert!(proofs(dir.path(), true).contains("1/2 production functions"));
+    let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .arg("--root")
+        .arg(dir.path())
+        .args(["proofs", "--all-functions"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("`write`: no harness"));
+    for (target, error) in [
+        ("\"lib.rs:write\"", "`write`: no harness"),
+        ("\"lib.rs:missing\"", "unknown Kani target"),
+        ("\"*\", \"*\"", "duplicate Kani targets"),
+        ("", "empty or duplicate"),
+    ] {
+        fs::write(&manifest, format!("[rules]\norbist-policy = [{target}]")).unwrap();
+        assert!(proofs(dir.path(), false).contains(error));
+    }
+}
+
+#[test]
+fn scope_lists_to_the_requested_group_and_reject_empty_or_duplicate_packages() {
+    let dir = fixture("#[kani::proof] fn target() { assert!(super::target()); }");
+    let manifest = dir.path().join(".config/kani.toml");
+    for (group, error) in [
+        ("orbist-policy = [\"*\"]", "Duplicate Kani package"),
+        ("orbist-store = [\"*\"]", "No production functions"),
+        ("", "Empty Kani group"),
+    ] {
+        fs::write(
+            &manifest,
+            format!("[rules]\norbist-policy = [\"*\"]\n[other]\n{group}"),
+        )
+        .unwrap();
+        assert!(proofs(dir.path(), false).contains(error));
+    }
+    for (group, valid) in [("rules", true), ("missing", false)] {
+        let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .arg("--root")
+            .arg(dir.path())
+            .args(["proofs", "--list", group])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), valid);
+        if valid {
+            assert_eq!(out.stdout, b"target\n");
+        }
+    }
 }

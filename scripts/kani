@@ -27,11 +27,19 @@ if [[ $version_line != "Kani Rust Verifier $KANI_VERSION (cargo plugin)" ]]; the
     exit 2
 fi
 
-inventory=$(cargo --locked xtask proofs --list) || exit $?
+group=()
+if [[ ${1:-} == --group ]]; then
+    [[ -n ${2:-} ]] || { echo 'Expected --group NAME' >&2; exit 2; }
+    group=("$2")
+    shift 2
+fi
+selection=$(python3 -B scripts/ci_tests.py --proof-packages "${group[@]}") || exit $?
+mapfile -t packages <<< "$selection"
+inventory=$(cargo --locked xtask proofs --list "${group[@]}") || exit $?
 
 log=$(mktemp) || exit 1
 trap 'rm -f "$log"' EXIT
-cargo kani -p orbist-policy -p orbist-routing -j "$jobs" \
+cargo kani "${packages[@]}" -j "$jobs" \
     -Z unstable-options --harness-timeout "$timeout" --output-format terse "$@" 2>&1 | tee "$log"
 status=("${PIPESTATUS[@]}")
 if (( status[0] != 0 )); then

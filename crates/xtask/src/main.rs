@@ -53,12 +53,11 @@ fn run(args: &[OsString]) -> Result<bool, String> {
             release::check(&root, Some(Path::new(binary)))
         }
         [command] if command == "trace-coverage" => trace_coverage::check(&root),
-        [command] if command == "proofs" => proofs::check(&root, false),
-        [command, flag] if command == "proofs" && flag == "--list" => proofs::check(&root, true),
+        [command, args @ ..] if command == "proofs" => proofs::check(&root, args),
         [command] if command == "reuse" => reuse::check(&root, &root),
         [command, checkout] if command == "reuse" => reuse::check(&root, Path::new(checkout)),
         _ => Err(
-            "Usage: cargo xtask [--root checkout] no-comments | scenarios [--require-all] [--no-pending] | engine-plan | snapshot [STATE ...] | verdicts | release-boundary [--release-bin PATH] | trace-coverage | proofs [--list] | reuse [checkout]"
+            "Usage: cargo xtask [--root checkout] no-comments | scenarios [--require-all] [--no-pending] | engine-plan | snapshot [STATE ...] | verdicts | release-boundary [--release-bin PATH] | trace-coverage | proofs [--list [GROUP] | --all-functions] | reuse [checkout]"
                 .to_owned(),
         ),
     }

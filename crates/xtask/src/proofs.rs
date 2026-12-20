@@ -1,5 +1,6 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
     fs,
     path::{Path, PathBuf},
 };
@@ -10,7 +11,7 @@ use syn::{
     visit::{self, Visit},
 };
 
-const CRATES: [&str; 2] = ["crates/policy/src", "crates/routing/src"];
+type Groups = BTreeMap<String, BTreeMap<String, Vec<String>>>;
 
 struct Production {
     line: usize,
@@ -33,45 +34,111 @@ struct File {
     proof_modules: usize,
 }
 
-pub(super) fn check(root: &Path, list: bool) -> Result<bool, String> {
+pub(super) fn check(root: &Path, args: &[OsString]) -> Result<bool, String> {
+    let (list, all, selected) = match args {
+        [] => (false, false, None),
+        [flag] if flag == "--all-functions" => (false, true, None),
+        [flag] if flag == "--list" => (true, false, None),
+        [flag, name] if flag == "--list" => {
+            (true, false, Some(name.to_str().ok_or("Invalid group")?))
+        }
+        _ => return Err("Usage: cargo xtask proofs [--list [GROUP] | --all-functions]".into()),
+    };
+    let manifest = super::read_text(&root.join(".config/kani.toml"))?;
+    let groups: Groups =
+        toml::from_str(&manifest).map_err(|e| format!(".config/kani.toml: {e}"))?;
+    let mut packages = BTreeSet::new();
     let mut clean = true;
-    let mut functions = 0;
-    let mut harnesses = 0;
-    for dir in CRATES {
-        let mut paths = Vec::new();
-        sources(&root.join(dir), &mut paths)?;
-        paths.sort();
-        for path in paths {
-            let shown = path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            let file = read(&shown, &super::read_text(&path)?)?;
-            functions += file.functions.len();
-            harnesses += file.harnesses.len();
-            if list {
-                for harness in &file.harnesses {
-                    println!("{}", harness.name);
-                }
+    for (group, members) in groups {
+        if selected.is_some_and(|name| name != group) {
+            continue;
+        }
+        if members.is_empty() {
+            return Err(format!("Empty Kani group: {group}"));
+        }
+        for (package, targets) in members {
+            if !packages.insert(package.clone()) {
+                return Err(format!("Duplicate Kani package: {package}"));
             }
-            clean &= report(&shown, &file);
+            clean &= check_package(root, &package, &targets, list, all)?;
         }
     }
-    if functions == 0 {
+    if packages.is_empty() {
         return Err(
-            "No production functions found under crates/policy/src or crates/routing/src"
-                .to_owned(),
+            "No Kani packages selected. Check .config/kani.toml and the group name.".into(),
         );
     }
-    if clean {
-        eprintln!("Found {harnesses} Kani harnesses for {functions} production functions.");
-    } else {
+    if !clean {
         eprintln!(
             "fix: add a #[kani::proof] harness with the expected name in the same file's #[cfg(kani)] mod proofs; it must call the function and assert, and cover when it assumes"
         );
     }
     Ok(clean)
+}
+
+fn check_package(
+    root: &Path,
+    package: &str,
+    targets: &[String],
+    list: bool,
+    all: bool,
+) -> Result<bool, String> {
+    let slug = package.strip_prefix("orbist-").unwrap_or(package);
+    if slug.is_empty() || !slug.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') {
+        return Err(format!("Invalid Kani package: {package}"));
+    }
+    let dir = root.join("crates").join(slug).join("src");
+    let mut paths = Vec::new();
+    sources(&dir, &mut paths)?;
+    paths.sort();
+    let mut required: BTreeSet<_> = targets.iter().map(String::as_str).collect();
+    if required.is_empty() || required.len() != targets.len() {
+        return Err(format!("{package}: empty or duplicate Kani targets"));
+    }
+    let strict = required.remove("*") || all;
+    let mut clean = true;
+    let mut functions = 0;
+    let mut harnesses = 0;
+    let mut covered = 0;
+    let mut modules = BTreeMap::new();
+    let mut files = Vec::new();
+    for path in paths {
+        files.push((read(&path, &mut modules)?, path));
+    }
+    for (source, path) in files {
+        if path.ancestors().any(|p| modules.get(p) == Some(&false)) {
+            continue;
+        }
+        let file = path
+            .strip_prefix(&dir)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let shown = format!("crates/{slug}/src/{file}");
+        functions += source.functions.len();
+        harnesses += source.harnesses.len();
+        if list {
+            for harness in &source.harnesses {
+                println!("{}", harness.name);
+            }
+        }
+        let (ok, count) = report(&shown, &file, &source, strict, &mut required);
+        clean &= ok;
+        covered += count;
+    }
+    if functions == 0 {
+        return Err(format!(
+            "No production functions found under crates/{slug}/src"
+        ));
+    }
+    for missing in required {
+        eprintln!("{package}: unknown Kani target {missing}");
+        clean = false;
+    }
+    eprintln!(
+        "{package}: {harnesses} Kani harnesses, {covered}/{functions} production functions with a direct harness"
+    );
+    Ok(clean && harnesses > 0)
 }
 
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
@@ -121,7 +188,13 @@ impl Harness {
     }
 }
 
-fn report(path: &str, file: &File) -> bool {
+fn report(
+    path: &str,
+    relative: &str,
+    file: &File,
+    strict: bool,
+    required: &mut BTreeSet<&str>,
+) -> (bool, usize) {
     let mut clean = true;
     for (line, message) in &file.errors {
         eprintln!("{path}:{line}: {message}");
@@ -155,7 +228,8 @@ fn report(path: &str, file: &File) -> bool {
         clean = false;
     }
     for (index, function) in file.functions.iter().enumerate() {
-        if covered.contains(&index) {
+        let mandated = required.remove(format!("{relative}:{}", function.label).as_str());
+        if covered.contains(&index) || !(strict || mandated) {
             continue;
         }
         eprintln!(
@@ -164,17 +238,48 @@ fn report(path: &str, file: &File) -> bool {
         );
         clean = false;
     }
-    clean
+    (clean, covered.len())
 }
 
-fn read(path: &str, text: &str) -> Result<File, String> {
-    let ast = syn::parse_file(text)
-        .map_err(|error| format!("{path}: failed to parse Rust file: {error}"))?;
+fn read(path: &Path, modules: &mut BTreeMap<PathBuf, bool>) -> Result<File, String> {
+    let ast = syn::parse_file(&super::read_text(path)?)
+        .map_err(|error| format!("{}: failed to parse Rust file: {error}", path.display()))?;
     let mut file = File::default();
     if !excluded(&ast.attrs) {
+        for item in &ast.items {
+            if let Item::Mod(module) = item
+                && module.content.is_none()
+            {
+                let active = !excluded(&module.attrs);
+                for child in module_paths(path, module) {
+                    *modules.entry(child).or_default() |= active;
+                }
+            }
+        }
         items(&ast.items, &mut file, "");
     }
     Ok(file)
+}
+
+fn module_paths(source: &Path, module: &syn::ItemMod) -> Vec<PathBuf> {
+    for attr in &module.attrs {
+        if attr.path().is_ident("path")
+            && let Meta::NameValue(pair) = &attr.meta
+            && let Expr::Lit(expr) = &pair.value
+            && let syn::Lit::Str(path) = &expr.lit
+        {
+            return vec![source.with_file_name(path.value())];
+        }
+    }
+    let mut dir = source.with_extension("");
+    if matches!(
+        dir.file_name().and_then(|s| s.to_str()),
+        Some("lib" | "main" | "mod")
+    ) {
+        dir.pop();
+    }
+    let path = dir.join(module.ident.to_string());
+    vec![path.with_extension("rs"), path]
 }
 
 fn items(list: &[Item], file: &mut File, prefix: &str) {
@@ -200,6 +305,23 @@ fn items(list: &[Item], file: &mut File, prefix: &str) {
                             line: function.sig.ident.span().start().line,
                             label: format!("{prefix}{ty}::{name}"),
                             harness: format!("{}_{name}", snake(&ty)),
+                            method: true,
+                        });
+                    }
+                }
+            }
+            Item::Trait(item) if !excluded(&item.attrs) => {
+                let ty = &item.ident;
+                for member in &item.items {
+                    if let syn::TraitItem::Fn(function) = member
+                        && function.default.is_some()
+                        && !excluded(&function.attrs)
+                    {
+                        let name = &function.sig.ident;
+                        file.functions.push(Production {
+                            line: name.span().start().line,
+                            label: format!("{prefix}{ty}::{name}"),
+                            harness: format!("{}_{name}", snake(&ty.to_string())),
                             method: true,
                         });
                     }

@@ -1,0 +1,26 @@
+[rules]
+orbist-policy = ["*"]
+orbist-routing = ["*"]
+
+[planning]
+orbist-domain = ["*"]
+orbist-system1 = ["*"]
+
+[persistence]
+orbist-store = ["*"]
+orbist-protocol = ["*"]
+orbist-mobile = ["*"]
+orbist-trace = ["*"]
+xtask = ["*"]
+
+[connections]
+orbist-net = ["*"]
+orbist-remote = ["*"]
+orbist-cloud = ["*"]
+
+[coordination]
+orbist-fleet = ["*"]
+orbist-sim = ["*"]
+
+[execution]
+orbist-engine = ["*"]

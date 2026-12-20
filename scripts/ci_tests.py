@@ -115,11 +115,28 @@ def check(packages):
         raise SystemExit(f"Unassigned tests: {expected - assigned}; stale or duplicate: {assigned - expected}")
 
 
-def commands(suite, platform, live=None):
-    packages = SUITES[suite] if platform == "linux" else PLATFORM[platform][suite]
+def package_args(packages):
     selection = [arg for p in sorted(packages) for arg in ("-p", p)]
     if "orbist-cloud" in packages:
         selection.extend(["--features", "orbist-cloud/legacy-fixtures"])
+    return selection
+
+
+def proof_groups():
+    import tomllib
+
+    path = Path(__file__).resolve().parents[1] / ".config/kani.toml"
+    groups = tomllib.loads(path.read_text())
+    expected = Counter(SUITES["core"].keys())
+    assigned = Counter(package for group in groups.values() for package in group)
+    if assigned != expected or not all(groups.values()):
+        raise SystemExit(f"Missing Kani packages: {expected - assigned}; stale or duplicate: {assigned - expected}")
+    return groups
+
+
+def commands(suite, platform, live=None):
+    packages = SUITES[suite] if platform == "linux" else PLATFORM[platform][suite]
+    selection = package_args(packages)
 
     tests = ["cargo", "nextest", "run", "--locked", "--profile", "ci", *selection]
     if live:
@@ -215,13 +232,23 @@ def selection(metadata, paths):
         "run_windows": "orbist-desktop" in affected,
         "run_model": "orbist-fleet" in affected,
         "run_release": bool(affected & {"orbist-desktop", "xtask"}),
-        "run_proofs": bool(affected & {"orbist-policy", "orbist-routing", "xtask"}),
+        "run_proofs": "core" in suites,
+        "proof_groups": list(proof_groups()) if "core" in suites else [],
         "run_journeys": journeys_required(metadata, paths),
     }
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] in ([], ["--matrix"], ["--scope"]):
+    if sys.argv[1:2] == ["--proof-packages"]:
+        groups = proof_groups()
+        if len(sys.argv) == 2:
+            packages = SUITES["core"]
+        elif len(sys.argv) == 3 and sys.argv[2] in groups:
+            packages = groups[sys.argv[2]]
+        else:
+            raise SystemExit(f"Expected one of {sorted(groups)}")
+        print(*package_args(packages), sep="\n")
+    elif sys.argv[1:] in ([], ["--matrix"], ["--scope"]):
         metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"]))
         check(metadata["packages"])
         if len(sys.argv) > 1:

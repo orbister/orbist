@@ -42,6 +42,7 @@ jobs:
       run_journeys: ${{ steps.scope.outputs.run_journeys }}
       run_release: ${{ steps.scope.outputs.run_release }}
       run_proofs: ${{ steps.scope.outputs.run_proofs }}
+      proof_groups: ${{ steps.scope.outputs.proof_groups }}
     steps:
       - &prerequisites
         name: Check local runner tools
@@ -369,6 +370,10 @@ jobs:
     if: needs.scope.outputs.run_proofs == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.scope.outputs.proof_groups) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -377,13 +382,15 @@ jobs:
 
       - uses: ./.github/actions/ci-rust-cache
         with:
-          family: proofs
+          family: proofs-${{ matrix.group }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: ./.github/actions/ci-kani
 
       - name: Verify the proofs
-        run: scripts/kani
+        run: scripts/kani --group "$GROUP"
+        env:
+          GROUP: ${{ matrix.group }}
 
   check:
     needs: [scope, lint, linux, release-build, release-boundary, platform, windows-desktop, model-sweep, journeys, proofs]

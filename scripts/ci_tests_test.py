@@ -42,6 +42,8 @@ class Scope(unittest.TestCase):
             "desktop": ["headless"], "headless": ["engine"], "engine": ["fleet"],
             "fleet": ["engine"], "sim": [], "xtask": [], "policy": [], "routing": ["policy"],
         }
+        for name in ci_tests.SUITES["core"]:
+            edges.setdefault(name.removeprefix("orbist-"), [])
         self.metadata = {"workspace_root": "/repo", "packages": [
             {"name": name if name == "xtask" else "orbist-" + name,
              "manifest_path": f"/repo/crates/{name}/Cargo.toml",
@@ -71,7 +73,7 @@ class Scope(unittest.TestCase):
                 self.assertTrue(self.select(path, "README.md")["run_journeys"])
 
     def test_transitive_dependents_and_cycles(self):
-        self.assertEqual(self.select("crates/fleet/src/lib.rs"), dict(self.select(), run_proofs=False))
+        self.assertEqual(self.select("crates/fleet/src/lib.rs"), self.select())
         selected = self.select("crates/desktop/src/lib.rs")
         self.assertEqual(selected["suites"], ["app"])
         self.assertEqual(selected["platform"], [])
@@ -84,13 +86,24 @@ class Scope(unittest.TestCase):
         self.assertEqual([job["suite"] for job in selected["platform"]], ["app", "app"])
         self.assertFalse(any(self.select("docs/development.md").values()))
 
-    def test_proofs_follow_the_verified_crates_and_xtask(self):
-        for path, expected in (("crates/policy/src/lib.rs", True), ("crates/routing/src/lib.rs", True),
-                               ("crates/xtask/src/proofs.rs", True), ("crates/sim/src/lib.rs", False),
-                               ("crates/desktop/src/lib.rs", False), ("docs/development.md", False)):
-            with self.subTest(path=path):
-                self.assertEqual(self.select(path)["run_proofs"], expected)
-        self.assertTrue(self.select()["run_proofs"])
+    def test_proofs_follow_linux_core(self):
+        for package in ci_tests.SUITES["core"]:
+            with self.subTest(package=package):
+                selected = self.select(f"crates/{package.removeprefix('orbist-')}/src/lib.rs")
+                self.assertTrue(selected["run_proofs"])
+                self.assertCountEqual(selected["proof_groups"], ci_tests.proof_groups())
+        for path in ("crates/desktop/src/lib.rs", "docs/development.md"):
+            self.assertFalse(self.select(path)["run_proofs"])
+            self.assertEqual(self.select(path)["proof_groups"], [])
+
+    def test_kani_groups_cover_the_linux_core_inventory_exactly_once(self):
+        groups = ci_tests.proof_groups()
+        self.assertCountEqual([p for members in groups.values() for p in members], ci_tests.SUITES["core"])
+        for manifest in ("[one]\np = ['*']", "[one]\np = ['*']\nq = ['*']\n[two]\np = ['*']",
+                         "[one]\np = ['*']\nq = ['*']\napp = ['*']", "[one]\np = ['*']\nq = ['*']\n[two]"):
+            with patch.object(ci_tests, "SUITES", {"core": {"p": "", "q": ""}}), \
+                    patch.object(Path, "read_text", return_value=manifest), self.assertRaises(SystemExit):
+                ci_tests.proof_groups()
 
     def test_shared_unknown_or_unavailable_inputs_run_everything(self):
         full = self.select()

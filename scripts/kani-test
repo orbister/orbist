@@ -23,22 +23,24 @@ LOG
 good=${output/1 of 2/2 of 2}
 summary=${good##*$'\n'}
 version=0.68.0
+expected_packages=$(python3 -B "$(dirname "$runner")"/ci_tests.py --proof-packages)
+expected_packages=${expected_packages//$'\n'/ }
 cargo() {
     case $* in
         'kani --version')
             printf 'Kani Rust Verifier %s (cargo plugin)\nCBMC 6.11.0\n' "$version"
             return "${version_status:-0}" ;;
-        '--locked xtask proofs --list')
+        "--locked xtask proofs --list${group_arg:-}")
             printf '%s\n' "${inventory:-probe}"
             return "${static_status:-0}" ;;
-        'kani -p orbist-policy -p orbist-routing -j '*" --output-format terse${target:-}")
+        "kani $expected_packages -j "*' --output-format terse'"${target:-}")
             printf '%s\n' "${fixture?}"
             return "${cargo_status:-0}" ;;
         *) return 99 ;;
     esac
 }
 export -f cargo
-export version
+export version expected_packages
 expect() {
     local status=0 log
     log=$(fixture="$2" "$runner" "${@:3}" 2>&1) || status=$?
@@ -48,6 +50,10 @@ expect() {
     fi
 }
 expect 0 "$good"
+group_arg=' rules' expected_packages='-p orbist-policy -p orbist-routing' expect 0 "$good" --group rules
+group_arg=' connections' expected_packages='-p orbist-cloud -p orbist-net -p orbist-remote --features orbist-cloud/legacy-fixtures' expect 0 "$good" --group connections
+expect 2 "$good" --group
+expect 1 "$good" --group unknown
 inventory=$'probe\nextra' target=' --harness probe' expect 0 "$good" --harness probe
 inventory=$'probe\nextra' expect 1 "$good"
 expect 1 "${good/probe/other}"
