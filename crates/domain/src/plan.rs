@@ -29,6 +29,7 @@ pub enum PlanError {
     MissingParent(TaskId),
     Duplicate(TaskId),
     NotReady(TaskId),
+    RevisionExhausted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,20 +46,24 @@ pub struct Plan {
 }
 
 fn can_release(state: StepState, mut parents: impl Iterator<Item = Option<StepState>>) -> bool {
+    orbist_trace::skip!("Readiness is evaluated for each waiting step before dispatch");
     state == StepState::Waiting && parents.all(|s| s == Some(StepState::Succeeded))
 }
 
 fn should_block(state: StepState, mut parents: impl Iterator<Item = Option<StepState>>) -> bool {
+    orbist_trace::skip!("Dependency check during propagation of a failed step");
     state != StepState::Blocked
         && parents.any(|s| matches!(s, Some(StepState::Failed | StepState::Blocked)))
 }
 
 impl Node {
     fn same_inputs(&self, other: &Self) -> bool {
+        orbist_trace::skip!("Comparison of private step text and parent identifiers");
         self.step.work == other.step.work && self.step.parents == other.step.parents
     }
 
     fn invalidate(&mut self, revision: u64) {
+        orbist_trace::skip!("Intermediate state before the engine commits the revised plan");
         self.state = StepState::Waiting;
         self.changed_at = revision;
     }
@@ -102,6 +107,7 @@ impl Plan {
     }
 
     pub fn release(&mut self) -> Vec<TaskId> {
+        orbist_trace::skip!("Only the caller can commit readiness and dispatch work");
         let ready: Vec<TaskId> = self
             .nodes
             .iter()
@@ -134,6 +140,7 @@ impl Plan {
         &mut self,
         steps: impl IntoIterator<Item = Step>,
     ) -> Result<Vec<TaskId>, PlanError> {
+        orbist_trace::skip!("The engine records plan.revised after saving the crew");
         let mut nodes = checked(steps)?;
         for (id, node) in &mut nodes {
             if let Some(old) = self.nodes.get(id) {
@@ -144,7 +151,10 @@ impl Plan {
                 }
             }
         }
-        self.revision += 1;
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(PlanError::RevisionExhausted)?;
         invalidate_descendants(&self.nodes, &mut nodes, self.revision);
         self.nodes = nodes;
         self.block_descendants();
@@ -166,6 +176,7 @@ impl Plan {
     }
 
     fn block_descendants(&mut self) {
+        orbist_trace::skip!("Propagates one failure before the crew state is saved");
         loop {
             let blocked: Vec<TaskId> = self
                 .nodes
@@ -193,6 +204,7 @@ fn invalidate_descendants(
     new: &mut BTreeMap<TaskId, Node>,
     revision: u64,
 ) {
+    orbist_trace::skip!("Recomputes dependent step revisions before plan.revised");
     let mut stale: BTreeSet<TaskId> = new
         .iter()
         .filter(|(id, node)| old.get(*id).is_none_or(|before| !before.same_inputs(node)))
@@ -226,8 +238,11 @@ fn invalidate_descendants(
 }
 
 fn checked(steps: impl IntoIterator<Item = Step>) -> Result<BTreeMap<TaskId, Node>, PlanError> {
+    orbist_trace::skip!("Dependency validation precedes the engine's plan commit");
     let mut nodes = BTreeMap::new();
+    let mut has_edges = false;
     for step in steps {
+        has_edges |= !step.parents.is_empty();
         let id = step.id.clone();
         let node = Node {
             step,
@@ -237,6 +252,9 @@ fn checked(steps: impl IntoIterator<Item = Step>) -> Result<BTreeMap<TaskId, Nod
         if nodes.insert(id.clone(), node).is_some() {
             return Err(PlanError::Duplicate(id));
         }
+    }
+    if !has_edges {
+        return Ok(nodes);
     }
     let mut graph = DiGraphMap::<&str, ()>::new();
     for (id, node) in &nodes {
@@ -256,6 +274,8 @@ fn checked(steps: impl IntoIterator<Item = Step>) -> Result<BTreeMap<TaskId, Nod
 
 #[cfg(kani)]
 mod proofs {
+    #![allow(non_snake_case)]
+
     use super::*;
     use StepState::*;
 
@@ -421,6 +441,49 @@ mod proofs {
             revision: kani::any(),
             nodes: BTreeMap::new(),
         }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn checked__single_root() {
+        let nodes = super::checked(std::iter::once(step("a"))).unwrap();
+        assert_eq!(nodes.len(), 1);
+        let root = nodes.get(&id("a")).unwrap();
+        assert_eq!(root.step.id, id("a"));
+        assert_eq!(root.state, Waiting);
+        assert_eq!(root.changed_at, 1);
+        std::mem::forget(nodes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn plan_new__one_initial_revision() {
+        let name = if kani::any() { "a" } else { "b" };
+        let p = Plan::new(std::iter::once(step(name))).unwrap();
+        assert_eq!(p.revision(), 1);
+        assert_eq!(p.changed_at(&id(name)), Some(1));
+        assert_eq!(p.state(&id(name)), Some(Waiting));
+        assert_eq!(p.nodes.len(), 1);
+        std::mem::forget(p);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn plan_revise__advance_once_or_preserve_the_last_revision() {
+        let mut p = empty();
+        let before = p.revision();
+        let result = p.revise([]);
+        if before == u64::MAX {
+            assert_eq!(result, Err(PlanError::RevisionExhausted));
+            assert_eq!(p.revision(), before);
+        } else {
+            assert!(result.unwrap().is_empty());
+            assert_eq!(p.revision(), before + 1);
+        }
+        assert!(p.nodes.is_empty());
+        kani::cover!(before == u64::MAX);
+        kani::cover!(before == u64::MAX - 1);
+        std::mem::forget(p);
     }
 
     #[kani::proof]

@@ -30,6 +30,18 @@ fn diamond() -> Vec<Step> {
 }
 
 #[test]
+fn exhausted_revision_preserves_the_restored_plan() {
+    let mut restored = serde_json::to_value(Plan::new(diamond()).unwrap()).unwrap();
+    restored["revision"] = (u64::MAX - 1).into();
+    let mut plan: Plan = serde_json::from_value(restored).unwrap();
+    assert_eq!(plan.revise(diamond()).unwrap(), [id("root")]);
+    assert_eq!(plan.revision(), u64::MAX);
+    let before = plan.clone();
+    assert_eq!(plan.revise([]), Err(PlanError::RevisionExhausted));
+    assert_eq!(plan, before);
+}
+
+#[test]
 fn dependency_readiness() {
     let mut cyclic = diamond();
     cyclic[0].parents.insert(id("join"));
