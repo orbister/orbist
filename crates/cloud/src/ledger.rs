@@ -65,6 +65,33 @@ pub struct Usage {
     pub action: Action,
 }
 impl Usage {
+    fn check_month(&self, month: Month) -> Result<(), Reason> {
+        orbist_trace::skip!("Checks the month after webhook deduplication");
+        if let Some(reset) = self.reset {
+            if month.0 + 1 < reset.0 {
+                return Err(Reason::Stale);
+            }
+            if month.0 < reset.0 && self.used >= self.limit {
+                return Err(Reason::Full(Resource::Webhooks));
+            }
+        }
+        Ok(())
+    }
+    fn check_slots(&self) -> Result<(), Reason> {
+        orbist_trace::skip!("Checks distinct devices after membership insertion");
+        if self.used > self.limit {
+            return Err(Reason::Full(self.resource));
+        }
+        Ok(())
+    }
+    fn check_storage(&self, size: u64) -> Result<(), Reason> {
+        orbist_trace::skip!("Checks new copy size before the ledger transaction commits");
+        if size > self.limit - self.used {
+            return Err(Reason::Full(self.resource));
+        }
+        Ok(())
+    }
+
     pub(crate) fn empty(resource: Resource) -> Self {
         Self {
             resource,
@@ -127,6 +154,7 @@ impl Ledger {
         Ok(usage)
     }
     pub fn reserve(&self, resource: Resource, device: Id, workspace: Id) -> Result<(), Reason> {
+        orbist_trace::skip!("Applies quota within a single ledger transaction");
         if !Resource::SLOTS.contains(&resource) {
             return Err(Reason::Invalid);
         }
@@ -135,9 +163,7 @@ impl Ledger {
             "INSERT OR IGNORE INTO membership VALUES(?,?,?)",
             params![resource as u8, device.0, workspace.0],
         )?;
-        if self.usage(resource)?.used > resource.limit() {
-            return Err(Reason::Full(resource));
-        }
+        self.usage(resource)?.check_slots()?;
         Ok(tx.commit()?)
     }
     pub fn holds(&self, resource: Resource, device: Id, workspace: Id) -> Result<bool, Reason> {
@@ -161,6 +187,7 @@ impl Ledger {
             .optional()?)
     }
     pub fn publish(&self, id: Id, bytes: u64, overhead: u64) -> Result<(), Reason> {
+        orbist_trace::skip!("Applies quota within a single ledger transaction");
         let tx = self.lock()?;
         let full = Reason::Full(Resource::Storage);
         let size = bytes.checked_add(overhead).ok_or(full)?;
@@ -171,9 +198,7 @@ impl Ledger {
                 Err(Reason::Conflict)
             };
         }
-        if size > Resource::Storage.limit() - self.usage(Resource::Storage)?.used {
-            return Err(full);
-        }
+        self.usage(Resource::Storage)?.check_storage(size)?;
         tx.execute("INSERT INTO copies VALUES(?,?)", [id.0, size])?;
         Ok(tx.commit()?)
     }
@@ -203,6 +228,7 @@ impl Ledger {
         month: Month,
         payload: Option<&[u8]>,
     ) -> Result<bool, Reason> {
+        orbist_trace::skip!("Applies quota within a single ledger transaction");
         let tx = self.lock()?;
         let usage = self.usage(Resource::Webhooks)?;
         if tx.execute(
@@ -221,14 +247,7 @@ impl Ledger {
                 Err(Reason::Conflict)
             };
         }
-        if let Some(reset) = usage.reset {
-            if month.0 + 1 < reset.0 {
-                return Err(Reason::Stale);
-            }
-            if month.0 < reset.0 && usage.used >= usage.limit {
-                return Err(Reason::Full(Resource::Webhooks));
-            }
-        }
+        usage.check_month(month)?;
         tx.commit()?;
         Ok(true)
     }
@@ -277,5 +296,65 @@ impl Delivery {
                 .into_bytes()
                 .into(),
         })
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    #[kani::proof]
+    fn usage_check_slots__managed_slots_after_deduplication() {
+        let (resource, seats) = match kani::any::<u8>() {
+            0 => (Resource::Workspaces, 3),
+            1 => (Resource::Computers, 10),
+            _ => (Resource::Phones, 2),
+        };
+        let mut usage = Usage::empty(resource);
+        usage.used = kani::any();
+        let result = usage.check_slots();
+        assert_eq!(result.is_ok(), usage.used <= seats);
+        assert_eq!(usage.action, Action::List(resource));
+        kani::cover!(result.is_ok() && usage.used == seats);
+        kani::cover!(result == Err(Reason::Full(resource)) && usage.used == seats + 1);
+    }
+
+    #[kani::proof]
+    fn usage_check_storage__storage_cannot_wrap() {
+        let mut usage = Usage::empty(Resource::Storage);
+        usage.used = kani::any();
+        kani::assume(usage.used <= 100_000_000);
+        let size: u64 = kani::any();
+        let total = u128::from(usage.used) + u128::from(size);
+        let result = usage.check_storage(size);
+        assert_eq!(result.is_ok(), total <= 100_000_000);
+        assert_eq!(usage.action, Action::Prune);
+        kani::cover!(result.is_ok() && total == 100_000_000);
+        kani::cover!(
+            result == Err(Reason::Full(Resource::Storage)) && total > u128::from(u64::MAX)
+        );
+    }
+
+    #[kani::proof]
+    fn usage_check_month__stale_current_and_reset() {
+        let mut usage = Usage::empty(Resource::Webhooks);
+        let last = Month::new(kani::any(), kani::any());
+        let incoming = Month::new(kani::any(), kani::any());
+        kani::assume(last.is_ok() && incoming.is_ok());
+        let last = last.unwrap();
+        let incoming = incoming.unwrap();
+        usage.reset = Some(Month(last.raw() + 1));
+        usage.used = kani::any();
+        let result = usage.check_month(incoming);
+        assert_eq!(usage.action, Action::Wait);
+        if incoming.raw() < last.raw() {
+            assert_eq!(result, Err(Reason::Stale));
+        } else if incoming == last {
+            assert_eq!(result.is_ok(), usage.used < 1000);
+        } else {
+            assert!(result.is_ok());
+        }
+        kani::cover!(result == Err(Reason::Full(Resource::Webhooks)) && usage.used == 1000);
+        kani::cover!(result.is_ok() && usage.used == 1000 && incoming.raw() == last.raw() + 1);
     }
 }
