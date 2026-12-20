@@ -533,3 +533,74 @@ async fn explain_refusal<S: AsyncWrite + Unpin>(stream: &mut S) {
     };
     let _ignored = timeout(Duration::from_secs(1), sent).await;
 }
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case, dead_code)]
+    use super::*;
+
+    fn fingerprint(cert: &CertificateDer<'_>) -> Result<String, NetError> {
+        match cert.as_ref() {
+            [1] => Ok("a".into()),
+            [2] => Ok("b".into()),
+            _ => Err(NetError::DeviceKey(String::new())),
+        }
+    }
+
+    fn identity() -> PeerIdentity {
+        PeerIdentity {
+            node_key: NodeKey("n".into()),
+            tailnet_id: TailnetId("t".into()),
+            device_name: "d".into(),
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    #[kani::stub(super::fingerprint_of, fingerprint)]
+    fn roster_known__only_the_first_certificate_can_identify_a_trusted_peer() {
+        let roster = Roster::default();
+        let address = SocketAddr::from(([10, 0, 0, 1], 42));
+        roster.trust("a".into(), identity());
+        let code = kani::any::<u8>();
+        let first = [code];
+        let last = [1];
+        let certificates = [
+            CertificateDer::from(first.as_slice()),
+            CertificateDer::from(last.as_slice()),
+        ];
+        let peer = roster.known(Some(&certificates), address);
+        assert_eq!(peer.is_ok(), code == 1);
+        if let Ok(peer) = &peer {
+            assert_eq!(peer, &identity());
+        }
+        kani::cover!(code == 2 && peer.is_err());
+        kani::cover!(peer.is_ok());
+        std::mem::forget(roster);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    #[kani::stub(super::fingerprint_of, fingerprint)]
+    fn roster_known__missing_certificates_never_authorize() {
+        let roster = Roster::default();
+        let address = SocketAddr::from(([10, 0, 0, 1], 42));
+        let certs = if kani::any() { None } else { Some(&[][..]) };
+        assert!(matches!(roster.known(certs,address),Err(NetError::UnknownPeer(a)) if a==address));
+        std::mem::forget(roster);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    #[kani::stub(super::fingerprint_of, fingerprint)]
+    fn roster_forget__revocation_is_scoped_to_the_matching_peer() {
+        let roster = Roster::default();
+        let matched = kani::any();
+        let address = SocketAddr::from(([10, 0, 0, 1], 42));
+        roster.trust("a".into(), identity());
+        roster.forget(if matched { "a" } else { "b" });
+        let certs = [CertificateDer::from(&[1][..])];
+        assert_eq!(roster.known(Some(&certs), address).is_err(), matched);
+        std::mem::forget(roster);
+    }
+}

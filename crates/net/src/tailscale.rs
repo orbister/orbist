@@ -6,7 +6,7 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 
-use crate::{Connection, LocalApi, MAX_FRAME_BYTES, NetError, Transport};
+use crate::{Connection, LocalApi, NetError, Transport, frame_length};
 
 pub trait TailnetNode: Send + Sync {
     type Stream: AsyncRead + AsyncWrite + Unpin + Send;
@@ -153,10 +153,7 @@ impl<S: AsyncWrite + Unpin> FramedConnection<S> {
         orbist_trace::skip!(
             "FramedConnection < S >::send_frame is a deterministic or low-level step of the framed tailscale connection and its owning caller records the resulting state change"
         );
-        let length = u32::try_from(frame.len())
-            .ok()
-            .filter(|_| frame.len() <= MAX_FRAME_BYTES)
-            .ok_or(NetError::FrameTooLarge(frame.len()))?;
+        let length = frame_length(frame.len())?;
         self.stream.write_u32(length).await?;
         self.stream.write_all(frame).await?;
         Ok(self.stream.flush().await?)
@@ -170,9 +167,7 @@ impl<S: AsyncRead + Unpin> FramedConnection<S> {
         );
         let length = self.stream.read_u32().await.map_err(closed)?;
         let length = usize::try_from(length).unwrap_or(usize::MAX);
-        if length > MAX_FRAME_BYTES {
-            return Err(NetError::FrameTooLarge(length));
-        }
+        frame_length(length)?;
         let mut frame = vec![0; length];
         self.stream.read_exact(&mut frame).await.map_err(closed)?;
         Ok(frame)
@@ -204,5 +199,84 @@ fn closed(error: io::Error) -> NetError {
         NetError::Closed
     } else {
         NetError::Io(error)
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+
+    use super::*;
+
+    fn peer() -> PeerIdentity {
+        crate::embedded_identity("a", "b", Some("c")).unwrap()
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn framed_connection_send_frame__network_order_and_payload() {
+        let data: [u8; 2] = kani::any();
+        let mut tx = FramedConnection::new(peer(), Vec::<u8>::new());
+        let result = kani::block_on(tx.send_frame(&data));
+        assert!(result.is_ok());
+        assert_eq!(tx.stream.len(), 6);
+        assert_eq!(tx.stream[..4], [0, 0, 0, 2]);
+        assert_eq!(tx.stream[4..], data);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn framed_connection_receive_frame__reject_oversize_without_reading_body() {
+        let wire = [0, 16, 0, 1, kani::any::<u8>()];
+        let mut rx = FramedConnection::new(peer(), wire.as_slice());
+        let result = kani::block_on(rx.receive_frame());
+        assert!(matches!(result, Err(NetError::FrameTooLarge(1_048_577))));
+        assert_eq!(rx.stream, &wire[4..]);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn framed_connection_receive_frame__exact_body_leaves_next_frame_untouched() {
+        let first = kani::any();
+        let next = kani::any();
+        let wire = [0, 0, 0, 1, first, next];
+        let mut rx = FramedConnection::new(peer(), wire.as_slice());
+        let result = kani::block_on(rx.receive_frame()).unwrap();
+        assert_eq!(result, [first]);
+        assert_eq!(rx.stream, &[next]);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn framed_connection_receive_frame__empty_body() {
+        let wire = [0, 0, 0, 0, kani::any::<u8>()];
+        let mut rx = FramedConnection::new(peer(), wire.as_slice());
+        let result = kani::block_on(rx.receive_frame()).unwrap();
+        assert!(result.is_empty());
+        assert_eq!(rx.stream, &wire[4..]);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn framed_connection_receive_frame__truncation_is_closed() {
+        let wire = [0, 0, 0, 2, kani::any::<u8>()];
+        let mut rx = FramedConnection::new(peer(), wire.as_slice());
+        let result = kani::block_on(rx.receive_frame());
+        assert!(matches!(result, Err(NetError::Closed)));
+    }
+
+    #[kani::proof]
+    fn closed__only_unexpected_eof_is_closed() {
+        let eof = kani::any();
+        let kind = if eof {
+            io::ErrorKind::UnexpectedEof
+        } else {
+            io::ErrorKind::TimedOut
+        };
+        let cause = super::closed(kind.into());
+        assert_eq!(matches!(cause, NetError::Closed), eof);
+        if !eof {
+            assert!(matches!(&cause, NetError::Io(err) if err.kind() == kind));
+        }
     }
 }

@@ -881,6 +881,13 @@ struct RelayState {
     active: Vec<JoinHandle<()>>,
 }
 
+fn take_id(next: &mut u64) -> Option<u64> {
+    orbist_trace::skip!("Reserves one monotonic identifier for allocation or waiter cleanup");
+    let id = *next;
+    *next = id.checked_add(1)?;
+    Some(id)
+}
+
 impl RelayState {
     fn new() -> Self {
         orbist_trace::skip!(
@@ -898,15 +905,15 @@ impl RelayState {
         }
     }
 
-    fn insert_allocation(&mut self, host_pin: String, key: RelayKey) -> u64 {
+    fn insert_allocation(&mut self, host_pin: String, key: RelayKey) -> Result<u64, NetError> {
         orbist_trace::skip!(
             "RelayState::insert_allocation is a deterministic or low-level step of the relay protocol helper and its owning caller records the resulting state change"
         );
-        let id = self.next_allocation_id;
-        self.next_allocation_id += 1;
+        let id = take_id(&mut self.next_allocation_id)
+            .ok_or_else(|| NetError::Relay("relay allocation identifiers exhausted".into()))?;
         self.allocations
             .insert(id, Allocation { id, host_pin, key });
-        id
+        Ok(id)
     }
 
     fn keys_for_host(&self, host_pin: &str) -> Vec<(u64, RelayKey)> {
@@ -1067,7 +1074,7 @@ impl RelayServer {
                 return Err(NetError::Relay("invalid host pin".to_owned()));
             }
             let key = RelayKey::from_secret(&token)?;
-            initial.insert_allocation(host_pin, key);
+            initial.insert_allocation(host_pin, key)?;
         }
         let listener = TcpListener::bind(address).await?;
         let local_address = listener.local_addr()?;
@@ -1127,12 +1134,10 @@ impl RelayServer {
             return Err(NetError::Relay("invalid host pin".to_owned()));
         }
         let key = RelayKey::from_secret(token)?;
-        let id = self
-            .state
+        self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert_allocation(host_pin, key);
-        Ok(id)
+            .insert_allocation(host_pin, key)
     }
 
     pub fn revoke_allocation(&self, allocation_id: u64) -> bool {
@@ -1285,8 +1290,7 @@ fn register_waiting_host(
     if per_host >= MAX_WAITING_PER_HOST || guard.total_waiting_hosts() >= MAX_TOTAL_WAITING {
         return None;
     }
-    let slot_id = guard.next_slot_id;
-    guard.next_slot_id += 1;
+    let slot_id = take_id(&mut guard.next_slot_id)?;
     let tx = pair_tx?;
     guard
         .hosts
@@ -1449,8 +1453,9 @@ async fn handle_dial(
         if per_host >= MAX_WAITING_PER_HOST || guard.total_waiters() >= MAX_TOTAL_WAITING {
             return;
         }
-        let waiter_id = guard.next_waiter_id;
-        guard.next_waiter_id += 1;
+        let Some(waiter_id) = take_id(&mut guard.next_waiter_id) else {
+            return;
+        };
         let (tx, rx) = oneshot::channel();
         guard
             .waiters
@@ -1543,6 +1548,22 @@ async fn splice_streams(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exhausted_generation_cannot_replace_or_revoke_a_live_allocation() -> Result<(), NetError> {
+        let mut state = RelayState::new();
+        let key = RelayKey::from_bytes([7; 32]);
+        let first = state.insert_allocation("a".into(), key.clone())?;
+        state.next_allocation_id = u64::MAX - 1;
+        let last = state.insert_allocation("a".into(), key.clone())?;
+        assert_eq!(last, u64::MAX - 1);
+        assert!(state.insert_allocation("b".into(), key).is_err());
+        assert!(state.revoke_allocation(first));
+        assert!(!state.revoke_allocation(first));
+        assert_eq!(state.allocations.len(), 1);
+        assert!(state.allocations.contains_key(&last));
+        Ok(())
+    }
 
     #[tokio::test]
     async fn mutual_proof_succeeds_and_preserves_trailing_bytes() {
@@ -1696,5 +1717,132 @@ mod tests {
         let mut sent = Vec::new();
         server.read_to_end(&mut sent).await.ok();
         assert_eq!(sent, [] as [u8; 0]);
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    #[kani::proof]
+    fn take_id__fresh_generation_or_fail_closed_without_wrapping() {
+        let before = kani::any::<u64>();
+        let mut counter = before;
+        let id = super::take_id(&mut counter);
+        if before == u64::MAX {
+            assert!(id.is_none());
+            assert_eq!(counter, before);
+        } else {
+            assert_eq!(id, Some(before));
+            assert_eq!(counter, before + 1);
+        }
+        let next = super::take_id(&mut counter);
+        if let Some(new) = next {
+            assert!(new > before);
+        }
+        kani::cover!(id.is_some() && next.is_none());
+        kani::cover!(id.is_none());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn valid_pin__only_the_wire_alphabet_and_length() {
+        let ch = kani::any::<u8>() & 127;
+        let input = [ch];
+        let candidate = std::str::from_utf8(&input).unwrap();
+        assert_eq!(
+            super::valid_pin(candidate),
+            matches!(ch,b'a'..=b'z'|b'A'..=b'Z'|b'0'..=b'9'|b'-'|b'.'|b'_'|b':')
+        );
+        assert!(!super::valid_pin(""));
+        assert!(!super::valid_pin(
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn ascii__limit_lf_then_printable_body() {
+        let line: [u8; 2] = kani::any();
+        let cap = kani::any();
+        let result = super::ascii(&line, cap);
+        if cap < 2 {
+            assert_eq!(result, Err(RelayLineError::OverCap));
+        } else if line[1] != 10 {
+            assert_eq!(result, Err(RelayLineError::NoLf));
+        } else if line[0] < 32 || line[0] > 126 {
+            assert_eq!(result, Err(RelayLineError::NotAscii));
+        } else {
+            assert_eq!(result.unwrap().as_bytes(), &line[..1]);
+        }
+        kani::cover!(result.is_ok() && cap == 2);
+    }
+
+    #[kani::proof]
+    fn relay_role_as_str__wire_name_is_unambiguous() {
+        let serve = kani::any();
+        let role = if serve {
+            RelayRole::Serve
+        } else {
+            RelayRole::Dial
+        };
+        assert_eq!(role.as_str(), if serve { "serve" } else { "dial" });
+    }
+
+    #[kani::proof]
+    fn relay_role_parse__only_exact_lowercase_names() {
+        let role = if kani::any() {
+            RelayRole::Serve
+        } else {
+            RelayRole::Dial
+        };
+        assert_eq!(RelayRole::parse(role.as_str()), Some(role));
+        assert!(RelayRole::parse("DIAL").is_none());
+        assert!(RelayRole::parse("serve ").is_none());
+        assert!(RelayRole::parse("").is_none());
+    }
+
+    #[kani::proof]
+    fn relay_state_new__no_implicit_grants_or_pending_pairs() {
+        let state = RelayState::new();
+        assert!(state.allocations.is_empty());
+        assert!(state.waiters.is_empty());
+        assert!(state.hosts.is_empty());
+        assert!(state.active.is_empty());
+        assert_eq!(state.next_allocation_id, 1);
+        std::mem::forget(state);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn relay_state_insert_allocation__no_entry_at_exhaustion() {
+        let mut state = RelayState::new();
+        let start = kani::any();
+        state.next_allocation_id = start;
+        let result = state.insert_allocation("n".into(), RelayKey([7; 32]));
+        assert_eq!(result.is_ok(), start < u64::MAX);
+        assert_eq!(state.allocations.len(), usize::from(start < u64::MAX));
+        if start < u64::MAX {
+            assert_eq!(result.unwrap(), start);
+            assert_eq!(state.allocations[&start].id, start);
+        }
+        kani::cover!(start == u64::MAX && state.allocations.is_empty());
+        std::mem::forget(state);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn relay_state_revoke_allocation__stale_generation_preserves_the_live_entry() {
+        let mut state = RelayState::new();
+        let id = state
+            .insert_allocation("n".into(), RelayKey([1; 32]))
+            .unwrap();
+        let removed = kani::any();
+        assert_eq!(state.revoke_allocation(removed), id == removed);
+        assert_eq!(state.allocations.contains_key(&id), id != removed);
+        kani::cover!(id == removed);
+        kani::cover!(id != removed);
+        std::mem::forget(state);
     }
 }

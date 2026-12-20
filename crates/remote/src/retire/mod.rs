@@ -49,6 +49,7 @@ impl std::error::Error for Refusal {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum RetirementMode {
     #[default]
     WaitForActiveRuns,
@@ -58,6 +59,7 @@ pub enum RetirementMode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct RetirementOptions {
     #[serde(default)]
     pub mode: RetirementMode,
@@ -85,6 +87,7 @@ impl Default for RetirementOptions {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum RetirementStage {
     Drain,
     WaitRuns,
@@ -119,6 +122,7 @@ impl RetirementStage {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum StageStatus {
     Pending,
     Running,
@@ -149,6 +153,7 @@ pub struct StageReceipt {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum RetirementState {
     Planned,
     Running,
@@ -626,3 +631,241 @@ pub fn emergency_revoke(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    fn record(a: StageStatus, b: StageStatus) -> RetirementRecord {
+        RetirementRecord {
+            node_id: "n".into(),
+            name: None,
+            options: RetirementOptions::default(),
+            state: RetirementState::Running,
+            dry_run: false,
+            stages: vec![
+                receipt(RetirementStage::Drain, a),
+                receipt(RetirementStage::WaitRuns, b),
+            ],
+            preview: RetirementPreview::default(),
+            active_runs: Some(0),
+            wait_deadline_ms: None,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        }
+    }
+
+    fn pending(s: StageStatus) -> bool {
+        matches!(
+            s,
+            StageStatus::Pending
+                | StageStatus::Running
+                | StageStatus::Failed
+                | StageStatus::Waiting
+        )
+    }
+
+    #[kani::proof]
+    fn retirement_state_is_settled__running_and_waiting_require_follow_up() {
+        let state: RetirementState = kani::any();
+        assert_eq!(
+            state.is_settled(),
+            !matches!(state, RetirementState::Running | RetirementState::Waiting)
+        );
+    }
+
+    #[kani::proof]
+    fn retirement_preview_has_blockers__any_unresolved_dependency_blocks_removal() {
+        let [
+            active_runs,
+            undelivered_reports,
+            unique_edits,
+            account_leases,
+            schedules,
+            voter_roles,
+        ]: [u32; 6] = kani::any();
+        let preview = RetirementPreview {
+            active_runs,
+            undelivered_reports,
+            unique_edits,
+            account_leases,
+            schedules,
+            voter_roles,
+        };
+        assert_eq!(
+            preview.has_blockers(),
+            preview != RetirementPreview::default()
+        );
+        kani::cover!(!preview.has_blockers());
+        kani::cover!(undelivered_reports == u32::MAX && active_runs == 0);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn validate_options__wait_at_most_one_day() {
+        let options: RetirementOptions = kani::any();
+        let result = super::validate_options(&options);
+        assert_eq!(result.is_ok(), options.wait_timeout_secs <= 86_400);
+        kani::cover!(options.wait_timeout_secs == 86_400);
+        kani::cover!(options.wait_timeout_secs == u64::MAX);
+    }
+
+    #[kani::proof]
+    fn stage_enabled__only_explicit_options_may_revoke_or_forget() {
+        let options: RetirementOptions = kani::any();
+        assert!(super::stage_enabled(&options, RetirementStage::Drain));
+        assert!(super::stage_enabled(&options, RetirementStage::WaitRuns));
+        assert!(super::stage_enabled(
+            &options,
+            RetirementStage::ResolveDependencies
+        ));
+        assert_eq!(
+            super::stage_enabled(&options, RetirementStage::RevokeTrust),
+            options.revoke_trust
+        );
+        assert_eq!(
+            super::stage_enabled(&options, RetirementStage::ForgetMachine),
+            options.forget_machine
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn new_record__dry_runs_and_optional_stages() {
+        let options = kani::any();
+        let now = kani::any();
+        let dry = kani::any();
+        let preview = RetirementPreview {
+            active_runs: kani::any(),
+            ..RetirementPreview::default()
+        };
+        let r = super::new_record("n", None, options, preview, dry, now);
+        assert_eq!(
+            r.state,
+            if dry {
+                RetirementState::Planned
+            } else {
+                RetirementState::Running
+            }
+        );
+        assert_eq!(r.active_runs, Some(preview.active_runs));
+        assert_eq!(r.stages.len(), 5);
+        assert_eq!(r.updated_at_ms, now);
+        for (i, s) in r.stages.iter().enumerate() {
+            assert_eq!(s.stage, RetirementStage::ALL[i]);
+            assert_eq!(
+                s.status,
+                if stage_enabled(&options, s.stage) {
+                    StageStatus::Pending
+                } else {
+                    StageStatus::Skipped
+                }
+            );
+            assert_eq!(s.attempts, 0);
+        }
+        std::mem::forget(r);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn next_stage__first_unfinished_stage_in_order() {
+        let a = kani::any();
+        let b = kani::any();
+        let r = record(a, b);
+        let next = super::next_stage(&r);
+        if pending(a) {
+            assert_eq!(next, Some(RetirementStage::Drain));
+        } else if pending(b) {
+            assert_eq!(next, Some(RetirementStage::WaitRuns));
+        } else {
+            assert!(next.is_none());
+        }
+        std::mem::forget(r);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn derive_state__preview_abort_failure_wait_and_completion_precedence() {
+        let a = kani::any();
+        let b = kani::any();
+        let mut r = record(a, b);
+        r.state = kani::any();
+        r.dry_run = kani::any();
+        let actual = super::derive_state(&r);
+        use RetirementState as S;
+        use StageStatus as T;
+        let expected = match (r.dry_run, r.state, a, b) {
+            (true, ..) => S::Planned,
+            (_, S::Aborted, ..) => S::Aborted,
+            (_, _, T::Failed, _) | (_, _, _, T::Failed) => S::Failed,
+            (_, _, T::Waiting, _) | (_, _, _, T::Waiting) => S::Waiting,
+            (_, _, T::Done | T::Skipped, T::Done | T::Skipped) => S::Done,
+            _ => S::Running,
+        };
+        assert_eq!(actual, expected);
+        kani::cover!(actual == S::Failed && b == T::Waiting);
+        kani::cover!(actual == S::Done && a == T::Skipped);
+        std::mem::forget(r);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn resume__retry_failed_wait_without_replaying_completed_drain() {
+        let mut r = record(StageStatus::Done, StageStatus::Failed);
+        r.state = RetirementState::Failed;
+        r.wait_deadline_ms = Some(kani::any());
+        let options = r.options;
+        let now = kani::any();
+        assert!(super::resume(&mut r, &options, now).is_ok());
+        assert_eq!(r.stages[0].status, StageStatus::Done);
+        assert_eq!(r.stages[1].status, StageStatus::Pending);
+        assert_eq!(r.wait_deadline_ms, None);
+        assert_eq!(r.updated_at_ms, now);
+        assert_eq!(r.state, RetirementState::Running);
+        std::mem::forget(r);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn resume__changed_options_must_not_overwrite_the_saved_plan() {
+        let mut r = record(StageStatus::Done, StageStatus::Failed);
+        r.state = RetirementState::Failed;
+        let options = RetirementOptions {
+            revoke_trust: false,
+            ..r.options
+        };
+        let result = super::resume(&mut r, &options, kani::any());
+        assert!(result.is_err());
+        assert_eq!(r.stages[1].status, StageStatus::Failed);
+        assert!(r.options.revoke_trust);
+        assert_eq!(r.updated_at_ms, 0);
+        std::mem::forget(r);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn abort__report_active_stage_and_close_wait() {
+        let mut r = record(StageStatus::Running, StageStatus::Waiting);
+        let now = kani::any();
+        assert_eq!(
+            super::abort(&mut r, now).unwrap(),
+            Some(RetirementStage::Drain)
+        );
+        assert_eq!(r.state, RetirementState::Aborted);
+        assert_eq!(r.stages[1].status, StageStatus::Failed);
+        assert_eq!(r.stages[1].finished_at_ms, Some(now));
+        std::mem::forget(r);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn emergency_revoke__immediate_receipt_includes_identity_reason_and_time() {
+        let now = kani::any();
+        let receipt = super::emergency_revoke("n", "r", now);
+        assert!(receipt.immediate);
+        assert_eq!(receipt.node_id, "n");
+        assert_eq!(receipt.reason, "r");
+        assert_eq!(receipt.revoked_at_ms, now);
+    }
+}
