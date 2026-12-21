@@ -904,8 +904,6 @@ impl<T: Clone> Node<T> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(non_snake_case)]
-
     use super::*;
 
     fn pair(id: &str) -> Node<u8> {
@@ -919,7 +917,47 @@ mod tests {
     }
 
     #[test]
-    fn node_take_over__exhausted_generation() {
+    fn witnessed_campaign_counts_each_voter_once() {
+        for voter in ["a", "w"] {
+            let mut standby = pair("b");
+            standby.state.topology.witness = Some("w".into());
+            let mut peer = Node::<u8>::new(voter, standby.topology().clone());
+            let request = standby.campaign(u64::MAX - 1).unwrap();
+            let mut reply = peer.on_vote(&request);
+            reply.node = "b".into();
+            assert!(!standby.on_vote_reply(&reply).unwrap());
+            reply.node = voter.into();
+            assert!(standby.on_vote_reply(&reply).unwrap());
+            assert!(!standby.on_vote_reply(&reply).unwrap());
+            assert_eq!(standby.authority(), Some(u64::MAX));
+            assert_eq!(standby.position(), (u64::MAX, 1));
+            assert!(peer.authority().is_none());
+        }
+    }
+
+    #[test]
+    fn delayed_reply_keeps_replication_credit_for_handoff() {
+        let mut home = pair("a");
+        let mut standby = pair("b");
+        home.propose(1).unwrap();
+        let delayed = standby.on_append(home.append_for("b").unwrap());
+        home.propose(2).unwrap();
+        let latest = standby.on_append(home.append_for("b").unwrap());
+        home.on_append_reply(&latest).unwrap();
+        home.on_append_reply(&delayed).unwrap();
+        assert_eq!(home.commit(), 2);
+        assert_eq!(home.matched("b"), 2);
+        assert!(home.append_for("b").unwrap().is_empty());
+        let receipt = home.release("b").unwrap();
+        home.restart();
+        assert!(home.authority().is_none());
+        assert_eq!(standby.accept_handoff(&receipt), Ok(2));
+        assert!(standby.accept_handoff(&receipt).is_err());
+        assert_eq!(standby.position(), (2, 3));
+    }
+
+    #[test]
+    fn take_over_rejects_exhausted_generation() {
         let mut node = pair("b");
         node.state.promised = u64::MAX;
 
@@ -936,7 +974,7 @@ mod tests {
     }
 
     #[test]
-    fn node_release__exhausted_generation() {
+    fn release_rejects_exhausted_generation() {
         let mut node = pair("a");
         node.state.promised = u64::MAX;
 
@@ -950,7 +988,7 @@ mod tests {
     }
 
     #[test]
-    fn node_choose_self__exhausted_generation() {
+    fn choose_self_rejects_exhausted_generation() {
         let mut node = pair("a");
         node.state.promised = u64::MAX;
         node.observe_claim(u64::MAX, "b");
@@ -969,6 +1007,7 @@ mod proofs {
     #![allow(non_snake_case)]
 
     use super::*;
+    use std::mem::forget;
 
     fn pair(id: &str) -> Node<u8> {
         Node::new(
@@ -1113,6 +1152,7 @@ mod proofs {
         assert_eq!(node.authority(), Some(generation));
         assert_eq!(node.commit(), 0);
         assert_eq!(node.position(), (generation, 1));
+        forget(node);
     }
 
     #[kani::proof]
@@ -1132,6 +1172,7 @@ mod proofs {
         reply.generation = kani::any();
         assert!(!node.on_vote_reply(&reply).unwrap());
         assert!(node.authority().is_none());
+        forget(node);
     }
 
     #[kani::proof]
@@ -1151,8 +1192,7 @@ mod proofs {
     #[kani::unwind(3)]
     fn node_on_append_reply__copy_progress() {
         let mut node = witnessed("a");
-        node.push(Payload::Data(kani::any()));
-        node.push(Payload::Data(kani::any()));
+        node.log = vec![data(1, kani::any()), data(2, kani::any())];
         let first = 1;
         node.volatile.matched.insert("b".into(), first);
         node.state.commit = first;
@@ -1166,14 +1206,14 @@ mod proofs {
         node.on_append_reply(&reply).unwrap();
         assert_eq!(node.matched("b"), first.max(second));
         assert_eq!(node.commit(), first.max(second));
+        forget(node);
     }
 
     #[kani::proof]
     #[kani::unwind(3)]
     fn node_on_append_reply__copy_progress_already_committed() {
         let mut node = witnessed("a");
-        node.push(Payload::Data(kani::any()));
-        node.push(Payload::Data(kani::any()));
+        node.log = vec![data(1, kani::any()), data(2, kani::any())];
         let first = 2;
         node.volatile.matched.insert("b".into(), first);
         node.state.commit = first;
@@ -1187,6 +1227,7 @@ mod proofs {
         node.on_append_reply(&reply).unwrap();
         assert_eq!(node.matched("b"), first.max(second));
         assert_eq!(node.commit(), first.max(second));
+        forget(node);
     }
 
     #[kani::proof]
@@ -1425,10 +1466,36 @@ mod proofs {
         kani::cover!(result.is_ok());
         assert_eq!(result, Ok(generation));
         assert_eq!(new.authority(), Some(generation));
+        assert_eq!(new.state.leader, "b");
         assert_eq!(new.log[0].payload, Payload::Data(value));
         assert_eq!(new.position(), (generation, 2));
+        assert_eq!(new.log[1].payload, Payload::Barrier);
+        assert_eq!(new.log[1].writer, "b");
         assert_eq!(new.commit(), 0);
+        forget(new);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn node_accept_handoff__replayed_fence() {
+        let generation: u64 = kani::any();
+        kani::assume(generation > 1);
+        let mut new = pair("b");
+        new.state.promised = generation;
+        new.state.leading = true;
+        new.state.leader = "b".into();
+        new.log = vec![data(1, kani::any())];
+        new.push(Payload::Barrier);
+        let receipt = FenceReceipt {
+            node: "a".into(),
+            generation,
+            position: (1, 1),
+        };
+        kani::cover!(generation == u64::MAX);
         assert!(new.accept_handoff(&receipt).is_err());
+        assert_eq!(new.position(), (generation, 2));
+        assert_eq!(new.authority(), Some(generation));
+        forget(new);
     }
 
     #[kani::proof]
@@ -1443,6 +1510,7 @@ mod proofs {
         assert!(new.accept_handoff(&receipt).is_err());
         assert!(new.authority().is_none());
         assert!(new.log.is_empty());
+        forget(new);
     }
 
     fn returning(generation: u64, after_generation: u64) -> (Node<u8>, Append<u8>, u8, u8) {
@@ -1526,20 +1594,20 @@ mod proofs {
 
     #[kani::proof]
     #[kani::unwind(3)]
-    #[kani::solver(kissat)]
     fn node_append_for__witness_is_not_a_replica() {
         let mut node = witnessed("a");
-        node.push(Payload::Data(kani::any()));
-        assert!(node.append_for("w").is_none());
-        assert!(node.append_for("x").is_none());
+        node.log = vec![data(1, kani::any())];
+        let peer = if kani::any() { "w" } else { "x" };
+        assert!(node.append_for(peer).is_none());
         assert_eq!(node.commit(), 0);
+        forget(node);
     }
 
     #[kani::proof]
     #[kani::unwind(3)]
     fn node_append_for__data_sent_to_witness() {
         let mut node = witnessed("a");
-        node.push(Payload::Data(kani::any()));
+        node.log = vec![data(1, kani::any())];
         let mut witness = witnessed("w");
         let mut append = node.append_for("b").unwrap();
         append.generation = kani::any();
@@ -1548,6 +1616,8 @@ mod proofs {
         assert!(witness.log.is_empty());
         assert_eq!(witness.commit(), 0);
         assert_eq!(node.commit(), 0);
+        forget(witness);
+        forget(node);
     }
 
     #[kani::proof]
@@ -1773,6 +1843,7 @@ mod proofs {
         kani::cover!(node.authority() == Some(u64::MAX));
         assert_eq!(node.authority(), Some(generation));
         assert!(!node.on_vote_reply(&reply).unwrap());
+        forget(node);
     }
 
     #[kani::proof]
@@ -1792,13 +1863,14 @@ mod proofs {
         kani::cover!(reply.generation > 2);
         assert!(!node.on_vote_reply(&reply).unwrap());
         assert!(node.authority().is_none());
+        forget(node);
     }
 
     #[kani::proof]
     #[kani::unwind(3)]
     fn node_on_append_reply__copy_progress_stale() {
         let mut node = witnessed("a");
-        node.propose(kani::any()).unwrap();
+        node.log = vec![data(1, kani::any())];
         let generation = kani::any();
         kani::assume(generation != 1);
         let reply = AppendReply {
@@ -1811,5 +1883,6 @@ mod proofs {
         kani::cover!(generation == 0);
         assert_eq!(node.matched("b"), 0);
         assert_eq!(node.commit(), 0);
+        forget(node);
     }
 }
