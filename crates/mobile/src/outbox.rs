@@ -614,21 +614,25 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(4)]
-    fn action_valid__approval_and_schedule_require_visible_content() {
+    #[kani::unwind(3)]
+    fn action_valid__approval_requires_visible_content() {
         let text = sample();
-        let action = if kani::any() {
-            Action::Decision {
-                id: "i".into(),
-                revision: kani::any(),
-                reply: text.into(),
-            }
-        } else {
-            Action::Schedule {
-                id: "i".into(),
-                revision: kani::any(),
-                value: text.into(),
-            }
+        let action = Action::Decision {
+            id: "i".into(),
+            revision: kani::any(),
+            reply: text.into(),
+        };
+        assert_eq!(action.valid(), text == "x");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn action_valid__schedule_requires_visible_content() {
+        let text = sample();
+        let action = Action::Schedule {
+            id: "i".into(),
+            revision: kani::any(),
+            value: text.into(),
         };
         assert_eq!(action.valid(), text == "x");
     }
