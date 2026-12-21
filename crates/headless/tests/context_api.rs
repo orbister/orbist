@@ -9,8 +9,8 @@ use std::process::Command;
 
 use orbist_domain::projects::{GitTarget, NavigationTarget, ProjectId};
 use orbist_protocol::{
-    Capture, CardKind, Command as AskCommand, KnowledgeKind, LocalReply, LocalRequest, ProjectEdit,
-    RequestId, fleet,
+    Capture, CardKind, Command as AskCommand, CrewStatus, KnowledgeKind, LocalReply, LocalRequest,
+    ProjectEdit, RequestId, fleet,
 };
 use support::{Client, agent, coordinator, scratch};
 
@@ -40,7 +40,7 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
     let dir = scratch("context-api");
     let bin = agent(
         &dir,
-        "printf '{\"type\":\"result\",\"is_error\":false,\"session_id\":\"s1\",\"result\":\"ok\",\"usage\":{\"input_tokens\":1,\"output_tokens\":2}}\\n'\n",
+        "read line\nprintf '{\"type\":\"result\",\"is_error\":false,\"session_id\":\"s1\",\"result\":\"ok\",\"usage\":{\"input_tokens\":1,\"output_tokens\":2}}\\n'\n",
     );
     let state = dir.join("home");
     let repo_a = dir.join("apps").join("ios");
@@ -212,30 +212,19 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
         LocalReply::Done
     );
 
+    assert_eq!(
+        client.call(&LocalRequest::Fleet(fleet::Action::LivingSpec {
+            project: 1,
+            enabled: false,
+        })),
+        LocalReply::Done
+    );
     let custom_spec = repo_a.join("spec").join("overview.md");
     assert_eq!(
         client.call(&LocalRequest::SetSpecLocation {
             project: 1,
             path: "spec/overview.md".into(),
         }),
-        LocalReply::Done
-    );
-    assert_eq!(
-        client.call(&LocalRequest::PublishSpec {
-            project: 1,
-            update: "u-spec-1".into(),
-            base: String::new(),
-            content: "# Custom Spec\nUpdated content.\n".into(),
-        }),
-        LocalReply::Done
-    );
-    assert!(custom_spec.is_file());
-
-    assert_eq!(
-        client.call(&LocalRequest::Fleet(fleet::Action::LivingSpec {
-            project: 1,
-            enabled: false,
-        })),
         LocalReply::Done
     );
 
@@ -281,6 +270,31 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
             .iter()
             .any(|a| a.name == "shot.png" && a.missing)
     );
+
+    let mut watcher = Client::connect(&state);
+    watcher.send(&LocalRequest::Watch);
+    loop {
+        let view = watcher.view();
+        if let Some(run) = view
+            .runs
+            .iter()
+            .find(|run| run.task == proj_task && run.ended > 0)
+        {
+            assert_eq!(run.status, CrewStatus::Landed, "{run:?}");
+            break;
+        }
+    }
+    drop(watcher);
+    assert_eq!(
+        client.call(&LocalRequest::PublishSpec {
+            project: 1,
+            update: "u-spec-1".into(),
+            base: String::new(),
+            content: "# Custom Spec\nUpdated content.\n".into(),
+        }),
+        LocalReply::Done
+    );
+    assert!(custom_spec.is_file());
 
     let before_spec = fs::read_to_string(&custom_spec).unwrap();
     assert_eq!(
