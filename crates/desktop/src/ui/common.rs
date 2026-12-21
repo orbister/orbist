@@ -109,7 +109,7 @@ pub fn icon(name: &str, size: f32, color: gpui::Hsla) -> AnyElement {
     super::probe::icon(name);
     svg()
         .path(format!("icons/{name}.svg"))
-        .size(px(size))
+        .size(size_of(size))
         .flex_none()
         .text_color(color)
         .into_any_element()

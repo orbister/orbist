@@ -719,3 +719,38 @@ design = "Settings"
 file = "Set-AutomationRule.dc.html"
 width = 1280
 height = 940
+
+[[state]]
+name = "shell-named"
+width = 1440
+height = 900
+design = "The main screen"
+board = []
+
+[[state]]
+name = "shell-held"
+width = 1440
+height = 900
+design = "The main screen"
+board = []
+
+[[state]]
+name = "shell-compact"
+width = 1440
+height = 900
+design = "The main screen"
+board = []
+
+[[state]]
+name = "shell-panel-de"
+width = 1440
+height = 900
+design = "The main screen"
+board = []
+
+[[state]]
+name = "shell-large"
+width = 1440
+height = 900
+design = "The main screen"
+board = []

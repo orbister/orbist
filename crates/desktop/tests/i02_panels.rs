@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 mod common;
 
 use common::{click, open_settings, seen};
@@ -58,4 +59,67 @@ fn batches_can_open_and_hide(cx: &mut TestAppContext) {
     click(cx, "Back to the workspace");
     assert!(!seen(cx, "Batches"));
     assert!(!seen(cx, "Batches panel"));
+}
+
+#[gpui::test]
+fn independent_rails_follow_window_size_and_keep_the_conversation(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    use orbist_desktop::flows::Scale;
+    let (shell, cx) = common::open(cx, FixtureWorkspace::every_state());
+    for percent in [80, 100, 150] {
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.set_scale(Scale::Percent(percent), window, cx)
+            });
+        });
+        for (width, height) in [(1440., 900.), (960., 640.)] {
+            cx.simulate_resize(size(px(width), px(height)));
+            assert!(seen(cx, "Activity"));
+            let names = width >= 20. * f32::from(percent) / 100. * 57.;
+            for (name, selector) in [
+                ("Activity", "rail-name:activity"),
+                ("Tasks", "rail-name:crew"),
+                ("Knowledge", "rail-name:knowledge"),
+            ] {
+                let bounds = cx.debug_bounds(name).expect("rail entry");
+                assert!(
+                    bounds.left() >= px(0.)
+                        && bounds.right() <= px(width)
+                        && bounds.bottom() <= px(height),
+                    "{name}: {bounds:?}"
+                );
+                let label = cx.debug_bounds(selector);
+                assert_eq!(label.is_some(), names, "{name} {width} {percent}");
+                if let Some(text) = label {
+                    assert!(
+                        text.left() >= bounds.left()
+                            && text.right() <= bounds.right()
+                            && text.top() >= bounds.top()
+                            && text.bottom() <= bounds.bottom(),
+                        "{name}: {text:?} outside {bounds:?}"
+                    );
+                }
+            }
+        }
+    }
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.set_scale(Scale::Percent(100), window, cx)
+        });
+    });
+    assert!(seen(cx, "rail-name:activity"));
+    click(cx, "Collapse sidebar");
+    assert!(!seen(cx, "rail-name:activity"));
+    assert!(seen(cx, "Working: 1"));
+    click(cx, "Activity");
+    assert!(seen(cx, "Activity panel") && !seen(cx, "Tasks panel") && seen(cx, "Working: 1"));
+    click(cx, "Tasks");
+    assert!(seen(cx, "Tasks panel") && !seen(cx, "Activity panel") && seen(cx, "Working: 1"));
+    click(cx, "Collapse crew");
+    assert!(!seen(cx, "Working: 1") || seen(cx, "Expand crew"));
+    click(cx, "Tasks");
+    assert!(!seen(cx, "Tasks panel") && !seen(cx, "Working: 1"));
+    click(cx, "Expand sidebar");
+    assert!(seen(cx, "rail-name:activity") && seen(cx, "Expand crew"));
 }

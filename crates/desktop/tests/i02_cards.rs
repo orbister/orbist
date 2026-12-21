@@ -415,7 +415,7 @@ fn desktop_zoom(cx: &mut TestAppContext) {
             "{key}"
         );
         let rem = cx.update(|window, _| f32::from(window.rem_size()));
-        assert!((rem - 16.0 * f32::from(percent) / 100.0).abs() < 0.01);
+        assert!((rem - 20.0 * f32::from(percent) / 100.0).abs() < 0.01);
     }
 }
 
@@ -434,7 +434,7 @@ fn accessible_appearance(cx: &mut TestAppContext) {
         let merge = format!("Merge when checks pass, {}", keycap("enter"));
         assert_seen(cx, &[&merge, "Risk: Low", "Figure: rows"]);
         let rem = cx.update(|window, _| f32::from(window.rem_size()));
-        assert!((rem - 16.0 * f32::from(percent) / 100.0).abs() < 0.01);
+        assert!((rem - 20.0 * f32::from(percent) / 100.0).abs() < 0.01);
     }
 }
 
@@ -514,7 +514,7 @@ fn appearance_page_changes_size_and_motion(cx: &mut TestAppContext) {
     for percent in [80_u16, 150] {
         click(cx, &format!("Size: {percent}%"));
         let rem = cx.update(|window, _| f32::from(window.rem_size()));
-        assert!((rem - 16.0 * f32::from(percent) / 100.0).abs() < 0.01);
+        assert!((rem - 20.0 * f32::from(percent) / 100.0).abs() < 0.01);
         assert_seen(cx, &["Window wash: 40%", "Volume: 60%"]);
     }
     click(cx, "Reduce motion, off");

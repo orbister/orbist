@@ -6,6 +6,9 @@ use crate::sources::{Appearance, PanelEntry, default_panels};
 #[serde(default)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct Prefs {
+    #[serde(default)]
+    pub scaled_rem: bool,
+    pub collapsed_sides: [bool; 2],
     pub keymap: crate::keys::Keymap,
     pub first_run_done: bool,
     pub updates: crate::updates::Preferences,
@@ -35,6 +38,8 @@ impl Default for Prefs {
     fn default() -> Self {
         orbist_trace::skip!("Default local preferences contain no user actions");
         Self {
+            scaled_rem: true,
+            collapsed_sides: [false; 2],
             keymap: crate::keys::Keymap::default(),
             first_run_done: false,
             updates: crate::updates::Preferences::default(),
@@ -80,6 +85,16 @@ impl Default for Prefs {
 }
 
 impl Prefs {
+    pub fn upgrade_scale(&mut self) {
+        orbist_trace::skip!("Convert custom 16px zoom once without touching window bounds");
+        if !self.scaled_rem {
+            if self.appearance.scale != 100 {
+                self.appearance.scale = self.appearance.scale.clamp(80, 150) * 4 / 5;
+            }
+            self.scaled_rem = true;
+        }
+    }
+
     pub fn upgrade_panels(&mut self) {
         orbist_trace::skip!("Backfill newly introduced panels in older local preferences");
         if self.panel_version == 0 {
@@ -101,6 +116,24 @@ impl Prefs {
 #[cfg(test)]
 mod tests {
     use super::Prefs;
+
+    #[test]
+    fn custom_zoom_migrates_once() -> serde_json::Result<()> {
+        for (old, new) in [(80, 64), (90, 72), (100, 100), (125, 100), (150, 120)] {
+            let mut prefs = Prefs::default();
+            prefs.appearance.scale = old;
+            let mut saved = serde_json::to_value(prefs)?;
+            if let Some(map) = saved.as_object_mut() {
+                map.remove("scaled_rem");
+            }
+            let mut prefs: Prefs = serde_json::from_value(saved)?;
+            prefs.upgrade_scale();
+            let mut restarted: Prefs = serde_json::from_value(serde_json::to_value(prefs)?)?;
+            restarted.upgrade_scale();
+            assert_eq!(restarted.appearance.scale, new);
+        }
+        Ok(())
+    }
     use crate::keys::Command;
 
     #[test]

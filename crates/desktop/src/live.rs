@@ -191,6 +191,7 @@ impl Home {
             .transpose()
             .context("the saved desktop settings are unreadable")?
             .unwrap_or_default();
+        prefs.upgrade_scale();
         prefs.upgrade_panels();
         let link = Link::new(start, folder.join("outbox.json"))?;
         let coordinator = restore(&link)?;
@@ -1115,6 +1116,16 @@ impl Workspace for LiveWorkspace {
     fn keymap(&self) -> crate::keys::Keymap {
         orbist_trace::skip!("Reading private keyboard preferences");
         self.home.prefs.borrow().keymap.clone()
+    }
+
+    fn collapsed_sides(&self) -> [bool; 2] {
+        orbist_trace::skip!("Load independent rail preferences");
+        self.home.prefs.borrow().collapsed_sides
+    }
+
+    fn save_collapsed_sides(&self, sides: [bool; 2]) {
+        orbist_trace::skip!("Rail toggles trace the change before saving");
+        self.home.change(|prefs| prefs.collapsed_sides = sides);
     }
 
     fn save_keymap(&self, keymap: &crate::keys::Keymap) {

@@ -163,6 +163,7 @@ fn results(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> 
 }
 
 pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Window presentation only, shortcut and layout preferences stay local");
     let panel = control("search-panel", Role::Dialog, tr!("Search"))
         .w(px(640.0))
         .mt(px(96.0))

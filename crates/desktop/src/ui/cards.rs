@@ -628,6 +628,7 @@ fn tool(
 }
 
 fn tools(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Div {
+    orbist_trace::skip!("Window presentation only, shortcut and layout preferences stay local");
     let cap = |command| shell.keymap.keycap(command);
     let size = if shell.deck.maximized() {
         tr!("Smaller")
@@ -894,6 +895,7 @@ fn sheet(width: f32) -> gpui::Div {
 }
 
 fn close(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Window presentation only, shortcut and layout preferences stay local");
     button("close-card", shell.keymap.label(Command::Dismiss))
         .p(px(4.0))
         .child(icon("close", 14.0, theme::muted()))
@@ -903,6 +905,7 @@ fn close(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 fn pager(shell: &Shell, cards: &[Card], cx: &mut Context<Shell>) -> gpui::Div {
+    orbist_trace::skip!("Window presentation only, shortcut and layout preferences stay local");
     let position = shell.deck.position(cards);
     let total = shell.deck.visible(cards).len();
     let unseen = shell.deck.unseen(cards);

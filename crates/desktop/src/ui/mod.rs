@@ -234,6 +234,7 @@ pub struct Shell {
     results_scroll: ScrollHandle,
     deck: Deck,
     reply: Entity<InputState>,
+    pub(crate) collapsed_sides: [bool; 2],
     keymap: Keymap,
     hint_timer: Option<gpui::Task<()>>,
     pub(crate) revealed: gpui::Modifiers,
@@ -354,6 +355,7 @@ impl Shell {
             dictation: dictation::Dictation::new(window, cx),
             updates: updates::Updates::default(),
             views: Views::default(),
+            collapsed_sides: workspace.collapsed_sides(),
             keymap: workspace.keymap(),
             hint_timer: None,
             revealed: gpui::Modifiers::none(),
@@ -460,7 +462,7 @@ impl Shell {
         orbist_trace::skip!("Restoring saved appearance during shell initialization");
         self.apply_theme(window, cx);
         self.set_scale(
-            Scale::clamped(self.sources().appearance().scale),
+            Scale::Percent(self.sources().appearance().scale.clamp(64, 150)),
             window,
             cx,
         );
@@ -1503,6 +1505,7 @@ impl Shell {
             "Activity" => Panel::Activity,
             "Batches" => Panel::Batches,
             "Tasks" => Panel::Tasks,
+            "Knowledge" => Panel::Knowledge,
             _ => return,
         };
         let shown = self.sources().panel_visibility(name) == Visibility::Shown;
@@ -1553,8 +1556,9 @@ impl Shell {
     }
 
     pub fn set_scale(&mut self, scale: Scale, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Window presentation only, shortcut and layout preferences stay local");
         self.scale = scale;
-        let size = px(16.0 * scale.factor());
+        let size = px(20.0 * scale.factor());
         Theme::global_mut(cx).font_size = size;
         window.set_rem_size(size);
         cx.notify();
@@ -2373,7 +2377,7 @@ impl Shell {
         }
         self.sources().set_appearance(current.clone());
         self.apply_theme(window, cx);
-        self.set_scale(Scale::clamped(current.scale), window, cx);
+        self.set_scale(Scale::Percent(current.scale.clamp(64, 150)), window, cx);
         self.apply_card_size();
         self.refresh(window, cx);
         cx.notify();

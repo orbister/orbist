@@ -550,7 +550,6 @@ pub(super) fn command_icon(command: Command) -> &'static str {
     orbist_trace::skip!("Static icon lookup for shortcut rows");
     match command {
         Command::Talk => "mic",
-        Command::Abandon => "close",
         Command::ZoomIn => "plus",
         Command::ZoomOut => "type",
         Command::ResetZoom => "reset",
@@ -568,7 +567,7 @@ pub(super) fn command_icon(command: Command) -> &'static str {
         Command::Board => "board",
         Command::PreviousCrew => "crew-prev",
         Command::Settings => "general",
-        Command::Dismiss => "close",
+        Command::Abandon | Command::Dismiss => "close",
     }
 }
 

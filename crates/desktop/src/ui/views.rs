@@ -339,6 +339,7 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
     let (label, title, glyph) = match panel {
         Panel::Batches => (tr!("Batches panel"), tr!("Batches"), "batch"),
         Panel::Activity => (tr!("Activity panel"), tr!("Activity"), "activity"),
+        Panel::Knowledge => (tr!("Project knowledge"), tr!("Knowledge"), "knowledge"),
         Panel::Tasks => (tr!("Tasks panel"), tr!("Tasks"), "list"),
     };
     let chevron = button("collapse-panel", tr!("Collapse {title}", title = title))
@@ -416,6 +417,16 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
             for (name, shown, states) in TASK_GROUPS {
                 card = card.child(group(name, shown, states, &members, cx));
             }
+        }
+        Panel::Knowledge => {
+            card = card.child(
+                button("open-knowledge", tr!("Knowledge"))
+                    .child(tr!("Project knowledge"))
+                    .child(icon("arrow-up-right", 13.0, theme::muted()))
+                    .on_click(cx.listener(|shell, _, window, cx| {
+                        shell.show_stage(Stage::Knowledge, window, cx);
+                    })),
+            );
         }
         Panel::Activity => {
             card = activity_panel(shell, card);
