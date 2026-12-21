@@ -31,7 +31,7 @@ fn line(
                 .min_w(if is_duration {
                     size_of(260.0)
                 } else {
-                    px(150.0)
+                    size_of(150.0)
                 })
                 .flex()
                 .flex_col()
