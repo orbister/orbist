@@ -224,6 +224,8 @@ pub fn segmented(
     div()
         .flex()
         .flex_none()
+        .max_w_full()
+        .flex_wrap()
         .gap(px(2.0))
         .p(px(2.0))
         .rounded(px(8.0))

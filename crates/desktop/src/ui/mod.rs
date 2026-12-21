@@ -2533,8 +2533,18 @@ impl Shell {
                 let description = self.forms.skill_description.read(cx).value().to_string();
                 let body = self.forms.skill_body.read(cx).value().to_string();
                 let sample = self.forms.skill_sample.read(cx).value().to_string();
-                let preview =
+                let mut preview =
                     orbist_engine::work::preview_skill(&name, &description, &body, &sample);
+                let outcome = if preview.ok {
+                    tr!("Passed")
+                } else {
+                    tr!("Failed")
+                };
+                preview.summary = tr!(
+                    "{outcome} · {count} steps · No side effects ran",
+                    outcome = outcome,
+                    count = preview.steps.len()
+                );
                 let ok = preview.ok;
                 let failed_step = preview.errors.first().and_then(|e| e.step_index);
                 let summary = preview.summary.clone();

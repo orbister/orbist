@@ -143,13 +143,22 @@ fn readiness_section(
             .into_any_element(),
     ];
     for issue in readiness.issues {
+        let glyph = match issue.recovery_target {
+            "folder" => "folder",
+            "repository" => "repo",
+            "devices" => "monitor",
+            "accounts" => "user",
+            _ => "hash",
+        };
+        let message = crate::locale::shown(&issue.message);
+        let recovery = crate::locale::shown(&issue.recovery_label);
         rows.push(
-            row(format!("{}: {}", issue.message, issue.recovery_label))
-                .child(icon("alert", 15.0, theme::lava()))
-                .child(titled(issue.message, ""))
+            row(format!("{message}: {recovery}"))
+                .child(icon(glyph, 15.0, theme::lava()))
+                .child(titled(message, ""))
                 .child(outline(
-                    issue.recovery_label.clone(),
-                    issue.recovery_label,
+                    recovery,
+                    recovery,
                     Intent::ProjectRecovery(index, issue.recovery_target),
                     cx,
                 ))

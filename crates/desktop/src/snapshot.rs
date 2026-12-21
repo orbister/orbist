@@ -182,6 +182,22 @@ fn record_state(name: &str) -> State {
     state
 }
 
+fn preview_skill(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
+    orbist_trace::skip!("Prepares a static workflow preview for offscreen rendering");
+    shell.show_settings(SettingsTab::Runbooks, window, cx);
+    shell.run_setting(&Intent::NewSkill, window, cx);
+    shell.forms.skill_name.update(cx, |input, cx| {
+        input.set_value("Release verification", window, cx);
+    });
+    shell.forms.skill_body.update(cx, |input, cx| {
+        input.set_value("1. Read {{input}}\n2. git push origin main", window, cx);
+    });
+    shell.forms.skill_sample.update(cx, |input, cx| {
+        input.set_value("PR #42", window, cx);
+    });
+    shell.run_setting(&Intent::PreviewSkill, window, cx);
+}
+
 fn settings_state(name: &str) -> Option<State> {
     orbist_trace::skip!("Builds a static settings snapshot state");
     if name == "settings-appearance-light" {
@@ -211,34 +227,10 @@ fn settings_state(name: &str) -> Option<State> {
             prepare: Some(if long {
                 |shell, window, cx| {
                     crate::locale::choose("Deutsch");
-                    shell.show_settings(SettingsTab::Runbooks, window, cx);
-                    shell.run_setting(&Intent::NewSkill, window, cx);
-                    shell.forms.skill_name.update(cx, |input, cx| {
-                        input.set_value("Release verification", window, cx);
-                    });
-                    shell.forms.skill_body.update(cx, |input, cx| {
-                        input.set_value("1. Read {{input}}\n2. git push origin main", window, cx);
-                    });
-                    shell.forms.skill_sample.update(cx, |input, cx| {
-                        input.set_value("PR #42", window, cx);
-                    });
-                    shell.run_setting(&Intent::PreviewSkill, window, cx);
+                    preview_skill(shell, window, cx);
                 }
             } else {
-                |shell, window, cx| {
-                    shell.show_settings(SettingsTab::Runbooks, window, cx);
-                    shell.run_setting(&Intent::NewSkill, window, cx);
-                    shell.forms.skill_name.update(cx, |input, cx| {
-                        input.set_value("Release verification", window, cx);
-                    });
-                    shell.forms.skill_body.update(cx, |input, cx| {
-                        input.set_value("1. Read {{input}}\n2. git push origin main", window, cx);
-                    });
-                    shell.forms.skill_sample.update(cx, |input, cx| {
-                        input.set_value("PR #42", window, cx);
-                    });
-                    shell.run_setting(&Intent::PreviewSkill, window, cx);
-                }
+                preview_skill
             }),
             ..open(Overlay::Settings)
         });

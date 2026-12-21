@@ -3475,9 +3475,9 @@ impl RunbookSource for Home {
                 .and_then(|s| s.get("name"))
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_owned)
-                .ok_or_else(|| "Copied skill".to_owned()),
+                .ok_or_else(|| tr!("Unavailable").to_owned()),
             LocalReply::Refused { reason } => Err(reason),
-            _ => Ok(work::copy_skill_name(name)),
+            _ => Err(tr!("Unavailable").to_owned()),
         }
     }
 
@@ -3504,7 +3504,7 @@ impl RunbookSource for Home {
         })? {
             LocalReply::Done => Ok(()),
             LocalReply::Refused { reason } => Err(reason),
-            _ => Ok(()),
+            _ => Err(tr!("Unavailable").to_owned()),
         }
     }
 
@@ -3563,7 +3563,7 @@ impl RunbookSource for Home {
         })? {
             LocalReply::Done => Ok(()),
             LocalReply::Refused { reason } => Err(reason),
-            _ => Ok(()),
+            _ => Err(tr!("Unavailable").to_owned()),
         }
     }
 

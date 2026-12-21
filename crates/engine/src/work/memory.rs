@@ -278,6 +278,7 @@ pub fn enable_runbook(
 }
 
 pub fn applicable(home: &Coordinator, project: ProjectId) -> Result<Vec<String>, ReplicaError> {
+    orbist_trace::skip!("Read-only lookup of private lessons and migrated project guidance");
     let mut known: Vec<String> = journal::get(home, &lessons_key(project))?.unwrap_or_default();
     for (key, book) in journal::entries::<Runbook>(home, &runbook_prefix(project))? {
         let marker = format!("{}/{key}", super::skills::MIGRATED_RUNBOOKS_KEY);

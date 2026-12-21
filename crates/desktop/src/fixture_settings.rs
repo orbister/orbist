@@ -1795,7 +1795,7 @@ impl RunbookSource for FixtureSettings {
             return Err("No such skill".to_owned());
         };
         book.yours = true;
-        book.name = copy_name.clone();
+        book.name.clone_from(&copy_name);
         books.push(book);
         Ok(copy_name)
     }
@@ -1852,8 +1852,8 @@ impl RunbookSource for FixtureSettings {
         if let Some(existing) = books.iter_mut().find(|b| {
             b.yours && orbist_engine::work::runbook_to_skill_slug(&b.name) == validation.slug
         }) {
-            existing.name = trimmed.clone();
-            existing.hint = hint.clone();
+            existing.name.clone_from(&trimmed);
+            existing.hint.clone_from(&hint);
             existing.on = enabled;
         } else {
             books.push(Runbook {

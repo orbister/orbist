@@ -33,6 +33,7 @@ fn risk_color(risk: &str) -> gpui::Hsla {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn tile(skill: &SkillItem, highlighted: bool, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Renders available skill controls");
     let on = skill.on;
@@ -301,6 +302,7 @@ fn viewer_card(skill: &SkillItem, cx: &mut Context<Shell>) -> AnyElement {
     section(tr!("Skill preview"), content)
 }
 
+#[allow(clippy::too_many_lines)]
 fn editor_card(shell: &Shell, editor: &SkillEditor, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!(
         "Renders skill editor with validation and side-effect-free dry-run preview"
@@ -476,7 +478,8 @@ fn editor_card(shell: &Shell, editor: &SkillEditor, cx: &mut Context<Shell>) -> 
                 } else {
                     theme::lava()
                 };
-                let mut detail = format!("{} · {}", step.index + 1, step.risk);
+                let mut detail =
+                    format!("{} · {}", step.index + 1, crate::locale::shown(&step.risk));
                 if step.requires_approval {
                     detail.push_str(" · ");
                     detail.push_str(tr!("requires approval"));
@@ -542,7 +545,11 @@ fn editor_card(shell: &Shell, editor: &SkillEditor, cx: &mut Context<Shell>) -> 
     section(heading, content.into_any_element())
 }
 
-fn recent_results(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
+fn recent_results(
+    shell: &Shell,
+    skills: &[SkillItem],
+    cx: &mut Context<Shell>,
+) -> Option<AnyElement> {
     orbist_trace::skip!("Renders recent dry-run validation and preview results");
     let results = &shell.pages.skill.recent_results;
     if results.is_empty() {
@@ -557,14 +564,19 @@ fn recent_results(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> 
                 theme::lava()
             };
             let state = if res.ok { tr!("Passed") } else { tr!("Failed") };
+            let summary = res
+                .summary
+                .strip_prefix(state)
+                .and_then(|s| s.strip_prefix(" · "))
+                .unwrap_or(&res.summary);
             let detail = match res.failed_step {
                 Some(idx) => tr!(
                     "{state} · step {step} · {summary}",
                     state = state,
                     step = idx + 1,
-                    summary = res.summary
+                    summary = summary
                 ),
-                None => format!("{state} · {}", res.summary),
+                None => format!("{state} · {summary}"),
             };
             row(format!("{}: {detail}", res.name))
                 .min_h(px(36.0))
@@ -575,12 +587,19 @@ fn recent_results(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> 
                     color,
                 ))
                 .child(titled(res.name.clone(), detail))
-                .child(outline(
-                    tr!("{a0}: Edit", a0 = res.name),
-                    tr!("Open"),
-                    Intent::EditSkill(res.slug.clone()),
-                    cx,
-                ))
+                .children(
+                    skills
+                        .iter()
+                        .any(|s| s.slug == res.slug && s.scope != SkillScope::BuiltIn)
+                        .then(|| {
+                            outline(
+                                tr!("{a0}: Edit", a0 = res.name),
+                                tr!("Open"),
+                                Intent::EditSkill(res.slug.clone()),
+                                cx,
+                            )
+                        }),
+                )
                 .into_any_element()
         })
         .collect();
@@ -632,6 +651,7 @@ fn proposal(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     ))
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     orbist_trace::skip!(
         "Renders skills (merged runbooks), validation previews, suggestions, and learned preferences"
@@ -723,7 +743,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     if let Some(editor) = &shell.pages.skill.editing {
         body.push(editor_card(shell, editor, cx));
     }
-    body.extend(recent_results(shell, cx));
+    body.extend(recent_results(shell, &skills, cx));
     if highlight.is_some() {
         body.push(section(tr!("Yours"), grid(yours)));
         body.push(section(tr!("Built in"), grid(built_in)));

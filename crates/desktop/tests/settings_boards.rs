@@ -206,7 +206,7 @@ fn skills_view_copy_duplicate_new_edit_delete_and_dry_run_work_without_an_accoun
         &[
             "Retry preview",
             "Recent results",
-            "Deploy check: Failed · step 1 · Dry run failed: 1 issue(s) found. No side effects ran.",
+            "Deploy check: Failed · step 1 · 2 steps · No side effects ran",
         ],
     );
     click(cx, "Sample input for dry run");
@@ -216,11 +216,14 @@ fn skills_view_copy_duplicate_new_edit_delete_and_dry_run_work_without_an_accoun
         cx,
         &[
             "1: Read PR #42",
-            "Deploy check: Passed · Dry run passed: 2 steps (1 would require approval). No side effects ran.",
+            "Deploy check: Passed · 2 steps · No side effects ran",
         ],
     );
     assert!(!seen(cx, "Deploy check: Edit"));
-    assert!(common::containment_problems(cx, "skill preview").is_empty());
+    assert_eq!(
+        common::containment_problems(cx, "skill preview"),
+        Vec::<String>::new()
+    );
     click(cx, "Save skill");
     assert_seen(cx, &["Saved Deploy check"]);
     click(cx, "Delete skill");

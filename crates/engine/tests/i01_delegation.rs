@@ -358,7 +358,10 @@ fn migrated_skills_survive_restart_without_reviving_disabled_or_deleted_guidance
             .any(|s| s.name == active.slug)
     );
     work::toggle_skill(&mut second, project.0, &active.slug, false).unwrap();
-    assert!(work::applicable(&second, project).unwrap().is_empty());
+    assert_eq!(
+        work::applicable(&second, project).unwrap(),
+        Vec::<String>::new()
+    );
     work::delete_skill(&mut second, &data, 0, "my-delivery-judgment").unwrap();
     drop(second);
     let mut third = home(&path);

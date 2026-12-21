@@ -1108,8 +1108,7 @@ pub trait RunbookSource {
             .runbooks()
             .into_iter()
             .find(|b| orbist_engine::work::runbook_to_skill_slug(&b.name) == slug || b.name == slug)
-            .map(|b| b.name)
-            .unwrap_or_else(|| slug.to_owned());
+            .map_or_else(|| slug.to_owned(), |b| b.name);
         self.toggle_runbook(&name);
         Ok(())
     }
@@ -1545,7 +1544,7 @@ mod readiness_tests {
     fn project_readiness_reports_missing_resources_and_recovery_targets() {
         let ready = evaluate_project_readiness(true, 1, 2, 0, None, false, 1, false);
         assert!(ready.ok);
-        assert!(ready.issues.is_empty());
+        assert_eq!(ready.issues, Vec::new());
 
         let local_ready = evaluate_project_readiness(true, 0, 1, 0, None, false, 0, true);
         assert!(local_ready.ok);
