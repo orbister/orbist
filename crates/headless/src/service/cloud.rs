@@ -540,18 +540,6 @@ impl Runtime {
             if let Err(reason) = machine::settle_remote_maintenance(home, &node) {
                 orbist_trace::err!("Cannot settle remote maintenance for {}: {reason}", node.0);
             }
-            if let Some(status) = home.status(&node, home.now())
-                && status.liveness == orbist_fleet::Liveness::Online
-            {
-                drop(
-                    orbist_engine::desktop::fleet::config::record_worker_revision(
-                        home,
-                        &node,
-                        None,
-                        Some(status.last_seen.0),
-                    ),
-                );
-            }
         }
     }
 

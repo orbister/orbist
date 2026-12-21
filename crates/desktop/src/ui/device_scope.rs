@@ -14,6 +14,115 @@ use orbist_protocol::{
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SettingScope {
+    Shared,
+    Computer,
+    SharedWithOverride,
+}
+
+pub(super) struct ScopeEntry {
+    pub key: &'static str,
+    pub scope: SettingScope,
+}
+
+/// Single ADR 0019 registry mapping every setting key and scoped surface to
+/// exactly one scope (`Shared`, `Computer`, or `SharedWithOverride`).
+pub(super) const SETTING_SCOPES: &[ScopeEntry] = &[
+    ScopeEntry {
+        key: "Preset",
+        scope: SettingScope::Computer,
+    },
+    ScopeEntry {
+        key: "Cap",
+        scope: SettingScope::Computer,
+    },
+    ScopeEntry {
+        key: "Routing",
+        scope: SettingScope::SharedWithOverride,
+    },
+    ScopeEntry {
+        key: "Permission",
+        scope: SettingScope::SharedWithOverride,
+    },
+    ScopeEntry {
+        key: "Mcp",
+        scope: SettingScope::SharedWithOverride,
+    },
+    ScopeEntry {
+        key: "Diagnostics",
+        scope: SettingScope::Computer,
+    },
+    ScopeEntry {
+        key: "Reference",
+        scope: SettingScope::SharedWithOverride,
+    },
+    ScopeEntry {
+        key: "Appearance",
+        scope: SettingScope::Computer,
+    },
+    ScopeEntry {
+        key: "Keyboard",
+        scope: SettingScope::Computer,
+    },
+    ScopeEntry {
+        key: "Panels",
+        scope: SettingScope::Computer,
+    },
+    ScopeEntry {
+        key: "General",
+        scope: SettingScope::Shared,
+    },
+    ScopeEntry {
+        key: "Dictation",
+        scope: SettingScope::Computer,
+    },
+    ScopeEntry {
+        key: "Updates",
+        scope: SettingScope::Computer,
+    },
+    ScopeEntry {
+        key: "Projects",
+        scope: SettingScope::Shared,
+    },
+    ScopeEntry {
+        key: "Runbooks",
+        scope: SettingScope::Shared,
+    },
+    ScopeEntry {
+        key: "Automation",
+        scope: SettingScope::Shared,
+    },
+    ScopeEntry {
+        key: "Integrations",
+        scope: SettingScope::Shared,
+    },
+    ScopeEntry {
+        key: "Secrets",
+        scope: SettingScope::Computer,
+    },
+];
+
+pub(super) fn scope_of_setting(key: SettingKey) -> SettingScope {
+    orbist_trace::skip!("Read-only ADR 0019 scope registry lookup");
+    let name = format!("{key:?}");
+    SETTING_SCOPES
+        .iter()
+        .find(|entry| entry.key == name)
+        .map_or(SettingScope::Computer, |entry| entry.scope)
+}
+
+fn shared_default(key: SettingKey) -> Option<SettingValue> {
+    orbist_trace::skip!("Default value used to reset a SharedWithOverride row back to shared");
+    match key {
+        SettingKey::Routing => Some(SettingValue::Automatic),
+        SettingKey::Permission => Some(SettingValue::Inherit),
+        SettingKey::Mcp => Some(SettingValue::Configured),
+        SettingKey::Reference => Some(SettingValue::Automatic),
+        SettingKey::Preset | SettingKey::Cap | SettingKey::Diagnostics => None,
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Scope {
     node: Option<NodeKey>,
@@ -107,6 +216,15 @@ impl Shell {
         self.scope.error = None;
         self.scope.write_failed = false;
         self.read_device(cx);
+    }
+
+    pub(super) fn remote_only_unavailable(&self) -> bool {
+        orbist_trace::skip!("Checks whether the current page lacks remote editing support");
+        self.scope.node.is_some()
+            && matches!(
+                self.pages.tab,
+                SettingsTab::Models | SettingsTab::Limits | SettingsTab::Usage
+            )
     }
 
     pub(super) fn remote_scope(&self) -> bool {
@@ -223,6 +341,34 @@ impl Shell {
         cx.notify();
     }
 
+    fn reset_to_shared(&mut self, key: SettingKey, cx: &mut Context<Self>) {
+        orbist_trace::skip!("device_call traces the submitted reset edit");
+        if self.scope.busy {
+            return;
+        }
+        let Some(default) = shared_default(key) else {
+            return;
+        };
+        let Some(config) = self.scope.config.as_mut() else {
+            return;
+        };
+        let base_revision = config.desired;
+        config.desired += 1;
+        self.scope.view["settings"][format!("{key:?}")]["desired"] =
+            Value::String(format!("{default:?}"));
+        self.scope.error = None;
+        self.scope.write_failed = false;
+        self.device_call(
+            LocalRequest::SetDeviceSetting {
+                device: self.scope.node.clone(),
+                key,
+                value: default,
+                base_revision,
+            },
+            cx,
+        );
+    }
+
     fn toggle_device(&mut self, key: SettingKey, cx: &mut Context<Self>) {
         orbist_trace::skip!("device_call traces the submitted edit");
         if self.scope.busy {
@@ -278,7 +424,7 @@ fn next_value(key: SettingKey, current: &str, references: &Value) -> Option<Sett
 }
 
 pub(super) fn picker(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
-    orbist_trace::skip!("Render device status in the Settings title bar");
+    orbist_trace::skip!("Render compact computer picker on the On-<computer> group header");
     if title(shell).is_empty() {
         return None;
     }
@@ -291,84 +437,98 @@ pub(super) fn picker(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
     let online = selected.is_some_and(|d| d.online);
     let state = if online { "" } else { tr!("Offline") };
     Some(
-        button("device-scope", tr!("Device"))
-            .aria_label(if online {
-                tr!("Device: {label}", label = name)
-            } else {
-                tr!("Device: {label} · Offline", label = name)
-            })
-            .aria_expanded(shell.scope.menu)
-            .focusable()
-            .tab_stop(true)
-            .focus(|style| style.border_2().border_color(theme::accent()))
-            .on_action(cx.listener(|shell, _: &super::Open, _, cx| {
-                shell.scope.menu = !shell.scope.menu;
-                cx.stop_propagation();
-                cx.notify();
-            }))
-            .p(px(4.))
-            .child(dot(
-                if online {
-                    theme::accent()
-                } else {
-                    theme::muted()
-                },
-                7.,
-            ))
-            .child(tr!("{name}  {state} ▾", name = name, state = state))
-            .on_click(cx.listener(|shell, _, _, cx| {
-                shell.scope.menu = !shell.scope.menu;
-                cx.notify();
-            }))
+        div()
+            .relative()
+            .flex_none()
+            .child(
+                button("device-scope", tr!("Device"))
+                    .aria_label(if online {
+                        tr!("Device: {label}", label = name)
+                    } else {
+                        tr!("Device: {label} · Offline", label = name)
+                    })
+                    .aria_expanded(shell.scope.menu)
+                    .focusable()
+                    .tab_stop(true)
+                    .focus(|style| style.border_2().border_color(theme::accent()))
+                    .on_action(cx.listener(|shell, _: &super::Open, _, cx| {
+                        shell.scope.menu = !shell.scope.menu;
+                        cx.stop_propagation();
+                        cx.notify();
+                    }))
+                    .p(px(4.))
+                    .gap(px(6.))
+                    .child(dot(
+                        if online {
+                            theme::accent()
+                        } else {
+                            theme::muted()
+                        },
+                        7.,
+                    ))
+                    .child(if state.is_empty() {
+                        format!("{name} ▾")
+                    } else {
+                        tr!("{name}  {state} ▾", name = name, state = state)
+                    })
+                    .on_click(cx.listener(|shell, _, _, cx| {
+                        shell.scope.menu = !shell.scope.menu;
+                        cx.notify();
+                    })),
+            )
+            .children(shell.scope.menu.then(|| popover_menu(shell, cx)))
             .into_any_element(),
     )
 }
 
-pub(super) fn menu(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
-    orbist_trace::skip!("Render choices only for scoped pages");
-    if !shell.scope.menu || title(shell).is_empty() || shell.choices().len() < 2 {
-        return None;
-    }
-    Some(
-        div()
-            .absolute()
-            .top(px(40.0))
-            .right(px(16.0))
-            .flex()
-            .flex_col()
-            .items_start()
-            .p(px(8.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(theme::hairline())
-            .bg(theme::surface())
-            .children(shell.choices().into_iter().enumerate().map(|(index, d)| {
-                let label = if d.online {
-                    d.name
-                } else {
-                    tr!("{name} · Offline", name = d.name)
-                };
-                let node = d.node;
-                let action_node = node.clone();
-                button(
-                    ("choose-device", index),
-                    tr!("Device: {label}", label = label),
-                )
-                .p(px(6.))
-                .child(label)
-                .focusable()
-                .tab_stop(true)
-                .focus(|style| style.border_2().border_color(theme::accent()))
-                .on_action(cx.listener(move |shell, _: &super::Open, window, cx| {
-                    shell.select_scoped_device(action_node.clone(), window, cx);
-                    cx.stop_propagation();
-                }))
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.select_scoped_device(node.clone(), window, cx);
-                }))
+fn popover_menu(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render anchored keyboard-accessible device popover without shifting layout");
+    div()
+        .absolute()
+        .top(px(32.0))
+        .right(px(0.0))
+        .min_w(px(180.0))
+        .flex()
+        .flex_col()
+        .items_start()
+        .p(px(6.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(theme::hairline_strong())
+        .bg(theme::raised())
+        .children(shell.choices().into_iter().enumerate().map(|(index, d)| {
+            let label = if d.online {
+                d.name
+            } else {
+                tr!("{name} · Offline", name = d.name)
+            };
+            let node = d.node;
+            let action_node = node.clone();
+            button(
+                ("choose-device", index),
+                tr!("Device: {label}", label = label),
+            )
+            .w_full()
+            .justify_start()
+            .p(px(6.))
+            .child(label)
+            .focusable()
+            .tab_stop(true)
+            .focus(|style| style.border_2().border_color(theme::accent()))
+            .on_action(cx.listener(move |shell, _: &super::Open, window, cx| {
+                shell.select_scoped_device(action_node.clone(), window, cx);
+                cx.stop_propagation();
             }))
-            .into_any_element(),
-    )
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.select_scoped_device(node.clone(), window, cx);
+            }))
+        }))
+        .into_any_element()
+}
+
+pub(super) fn menu(_shell: &Shell, _cx: &mut Context<Shell>) -> Option<AnyElement> {
+    orbist_trace::skip!("Popover is anchored directly to the On-<computer> group header");
+    None
 }
 
 fn unavailable_page(body: gpui::Div, device: &Choice, cx: &mut Context<Shell>) -> AnyElement {
@@ -420,7 +580,9 @@ pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
         .gap(px(8.))
         .p(px(12.))
         .rounded(px(8.))
-        .bg(theme::hover());
+        .border_1()
+        .border_color(theme::hairline())
+        .bg(theme::surface());
     let Some(device) = choices.iter().find(|d| d.node == shell.scope.node) else {
         return Some(
             body.child(tr!("Device unavailable · no longer available"))
@@ -442,10 +604,24 @@ pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
         );
     };
     let name = &device.name;
-    if choices.len() > 1 || device.node.is_some() {
-        let label = tr!("Editing {name}", name = name);
-        body = body.child(control("editing-device", Role::Label, label.clone()).child(label));
-    }
+    let heading = if choices.len() < 2 {
+        tr!("On this computer").to_owned()
+    } else {
+        tr!("On {name}", name = name)
+    };
+    body = body.child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .child(
+                control("device-scope-heading", Role::Heading, heading.clone())
+                    .text_color(theme::muted())
+                    .child(heading),
+            )
+            .children(picker(shell, cx)),
+    );
     if let Some(message) = &shell.scope.error {
         let message = label_for(message);
         body = body
@@ -599,11 +775,19 @@ fn rows(shell: &Shell, device: &Choice, mut body: gpui::Div, cx: &mut Context<Sh
         );
         let id = ("device-row", key as usize);
         let current = row["desired"].as_str().unwrap_or(value);
+        let overridden = scope_of_setting(key) == SettingScope::SharedWithOverride
+            && (row["desired"].is_string()
+                || row["winner"]
+                    .as_str()
+                    .is_some_and(|w| w != "Default" && w != "default"));
+        let mut line = div().flex().items_center().justify_between().gap(px(8.));
         if next_value(key, current, &view["references"]).is_none() {
-            body = body.child(control(id, Role::Label, label).child(detail));
+            line = line.child(control(id, Role::Label, label).child(detail));
         } else {
-            body = body.child(
+            line = line.child(
                 button(id, label)
+                    .flex_1()
+                    .justify_start()
                     .p(px(6.))
                     .child(detail)
                     .focusable()
@@ -616,6 +800,25 @@ fn rows(shell: &Shell, device: &Choice, mut body: gpui::Div, cx: &mut Context<Sh
                     .on_click(cx.listener(move |shell, _, _, cx| shell.toggle_device(key, cx))),
             );
         }
+        if overridden
+            && shared_default(key).is_some_and(|def| format!("{def:?}") != current)
+        {
+            line = line.child(
+                button(("reset-shared", key as usize), tr!("Reset to shared"))
+                    .p(px(4.))
+                    .text_color(theme::muted())
+                    .child(tr!("Reset to shared"))
+                    .focusable()
+                    .tab_stop(true)
+                    .focus(|style| style.border_2().border_color(theme::accent()))
+                    .on_action(cx.listener(move |shell, _: &super::Open, _, cx| {
+                        shell.reset_to_shared(key, cx);
+                        cx.stop_propagation();
+                    }))
+                    .on_click(cx.listener(move |shell, _, _, cx| shell.reset_to_shared(key, cx))),
+            );
+        }
+        body = body.child(line);
     }
     if shell.pages.tab == SettingsTab::Secrets {
         return reference_list(body, view);
@@ -757,6 +960,34 @@ fn label_for(value: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::{SettingKey, SettingValue, Value, next_value};
+
+    #[test]
+    fn every_setting_key_has_exactly_one_registered_scope() {
+        use std::collections::BTreeSet;
+        let mut seen = BTreeSet::new();
+        for entry in super::SETTING_SCOPES {
+            assert!(
+                seen.insert(entry.key),
+                "duplicate scope entry for {}",
+                entry.key
+            );
+        }
+        for key in [
+            SettingKey::Routing,
+            SettingKey::Permission,
+            SettingKey::Mcp,
+            SettingKey::Diagnostics,
+            SettingKey::Reference,
+            SettingKey::Preset,
+            SettingKey::Cap,
+        ] {
+            let name = format!("{key:?}");
+            assert!(
+                seen.contains(name.as_str()),
+                "SettingKey::{name} missing from ADR 0019 scope registry"
+            );
+        }
+    }
 
     #[test]
     fn references_skip_absent_or_missing_credentials_and_wrap_to_automatic() {

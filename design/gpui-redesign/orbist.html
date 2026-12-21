@@ -1061,7 +1061,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       `<option value="${i}" ${i === selectedComputer ? "selected" : ""}>● ${d.name}${d.offline ? " · Offline" : ""}</option>`).join("");
     $("device-target").onchange = event => { selectedComputer = Number(event.target.value); renderSettings(); };
     const pending = target.applied !== target.revision ? ` · Pending rev ${target.revision} · applies when ${target.name} reconnects` : "";
-    $("device-banner").textContent = "Editing " + target.name + (target.offline ? " · Stale · last contact 15 min ago" : "") + pending;
+    $("device-banner").textContent = "On " + target.name + (target.offline ? " · Stale · last contact 15 min ago" : "") + pending;
     if (id === "observe") $("device-banner").append(" · " + [6020, 12940, 3850][selectedComputer] + " MiB free");
     if (id === "secrets") $("device-banner").append(selectedComputer ? " · system-codex available · system-claude and system-agy missing" : " · OpenRouter available · Grok and Kimi Code missing");
     for (const [key, first, second] of controls[id]) {

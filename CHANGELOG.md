@@ -27,6 +27,7 @@
 
 #### Fixes
 
+- **Show Devices scope per setting and verify receipts** — Settings keeps shared rows visible and places computer settings and overrides in an “On <computer>” group with an anchored header picker (no title-bar picker) and Reset to shared. Pending machine settings wait for an exact installation receipt before clearing, hold dependent tasks using structured needs, keep unapplied revisions visible for removed computers, and provision isolated directories when Standalone harness homes is enabled.
 - **Show composer placement labels** — The Device, Cloud · Claude and Cloud · Codex placement buttons above the composer now display their visible labels with the selected choice highlighted in the accent colour, wrap cleanly for longer translations and reveal the provider sandbox summary without overlapping crew badges or the composer.
 
 ### Devices

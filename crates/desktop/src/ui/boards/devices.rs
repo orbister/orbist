@@ -133,13 +133,13 @@ fn rollout_banner(device: &DeviceView) -> Option<AnyElement> {
     let version = orbist_engine::execution::release_version(version)?;
     let text = if failed {
         tr!(
-            "Version mismatch on {computer}. Update to {version} manually to resume work.",
+            "Device update · version mismatch on {computer}. Update to {version} manually to resume work.",
             computer = device.name,
             version = version
         )
     } else {
         tr!(
-            "Waiting for workers · {computer} needs to confirm {version}",
+            "Device update · waiting for {computer} to confirm {version}",
             computer = device.name,
             version = version
         )
@@ -671,7 +671,42 @@ fn yours(
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     orbist_trace::skip!("yours only builds view elements from current state and changes nothing");
-    let mut rows = vec![topology(&board.devices)];
+    let online_count = board
+        .devices
+        .iter()
+        .filter(|d| !d.phone && d.progress.is_none() && d.status != tr!("Offline"))
+        .count();
+    let offline_count = board
+        .devices
+        .iter()
+        .filter(|d| !d.phone && d.status == tr!("Offline"))
+        .count();
+    let summary = tr!(
+        "{online} online · {offline} offline",
+        online = online_count,
+        offline = offline_count
+    );
+    let mut rows = vec![
+        row(summary.clone())
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(dot(
+                        if online_count > 0 {
+                            theme::accent()
+                        } else {
+                            theme::muted()
+                        },
+                        7.0,
+                    ))
+                    .child(div().text_size(size_of(13.0)).child(summary)),
+            )
+            .into_any_element(),
+        topology(&board.devices),
+    ];
     rows.extend(
         board
             .devices

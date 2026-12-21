@@ -753,14 +753,24 @@ pub(super) fn place(
             record_blocker(&mut best_blocker, blocker_rank(reason), reason.as_str());
             continue;
         }
-        if let Some(pending_key) = config::pending_revision_for_task(home, &worker.id, &task)? {
-            pending_hold = Some(format!(
-                "Waiting for pending revision ({pending_key}) on {}.",
-                worker.name
-            ));
-            continue;
-        }
         if let Some(profile) = worker_candidate(home, worker, project, &repository, &mode)? {
+            let derived = config::task_needs_from_actions(&actions);
+            let deps = config::TaskSettingDeps {
+                harness: !profile.driver.is_empty(),
+                tools: derived
+                    .iter()
+                    .any(|k| matches!(k.as_str(), "MCP" | "Version" | "Skill")),
+                environment: derived.iter().any(|k| k == "Environment"),
+            };
+            if let Some(pending_key) =
+                config::pending_revision_for_task_with_deps(home, &worker.id, &task, deps)?
+            {
+                pending_hold = Some(format!(
+                    "Waiting for pending revision ({pending_key}) on {}.",
+                    worker.name
+                ));
+                continue;
+            }
             if leased_elsewhere(&holders, profile, worker) {
                 if pin.is_some() {
                     return hold(home, run, LEASE_HELD_ELSEWHERE);

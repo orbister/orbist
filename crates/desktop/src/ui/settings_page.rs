@@ -909,7 +909,6 @@ fn header(shell: &Shell, cx: &mut Context<Shell>) -> TitleBar {
             )
             .w_full()
             .child(div().flex_1())
-            .children(super::device_scope::picker(shell, cx))
             .child(div().text_size(size_of(13.0)).child(tr!("Settings")))
             .child(
                 button("close-settings", Command::Dismiss.accessible_label())
@@ -1235,7 +1234,7 @@ fn heading_of(head: Head, tab: SettingsTab, cx: &mut Context<Shell>) -> gpui::Di
 pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Settings render only reads current controls");
     let narrow = window.viewport_size().width < px(900.0);
-    let drawn = if shell.remote_scope() {
+    let drawn = if shell.remote_only_unavailable() {
         Some((Head::new(super::device_scope::title(shell), ""), Vec::new()))
     } else {
         boards::view(shell, &shell.pages, window, cx)
@@ -1274,8 +1273,8 @@ pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyE
             content.debug_selector(|| "settings-column".to_owned())
         })
         .child(heading_of(head, shell.pages.tab, cx))
-        .children(super::device_scope::banner(shell, cx))
-        .children(body);
+        .children(body)
+        .children(super::device_scope::banner(shell, cx));
     let dialog = (shell.pages.tab == SettingsTab::Devices)
         .then(|| boards::phone_dialog(shell, cx))
         .flatten();

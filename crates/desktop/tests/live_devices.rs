@@ -587,7 +587,7 @@ fn select_studio(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
     press(cx, "enter");
     common::tab_to(cx, "Device: studio");
     press(cx, "enter");
-    assert_seen(cx, &["Editing studio", "Sign in on studio"]);
+    assert_seen(cx, &["On studio", "Sign in on studio"]);
 }
 
 #[gpui::test]
@@ -604,7 +604,7 @@ fn picker_edits_only_the_selected_worker(cx: &mut TestAppContext) {
     show_settings(&shell, cx, SettingsTab::Intelligence);
     select_studio(&shell, cx);
     show_settings(&shell, cx, SettingsTab::Routing);
-    assert_seen(cx, &["Editing studio"]);
+    assert_seen(cx, &["On studio"]);
     let initial = [
         "Preset: Balanced",
         "Preset: Background",
@@ -681,7 +681,7 @@ fn picker_edits_only_the_selected_worker(cx: &mut TestAppContext) {
         assert!(!seen(cx, "Device"));
     }
     show_settings(&shell, cx, SettingsTab::Routing);
-    assert_seen(cx, &["Editing studio"]);
+    assert_seen(cx, &["On studio"]);
     click(cx, "Device");
     click(cx, "Device: studio");
     assert_seen(cx, &[&format!("Preset: {expected:?}")]);
@@ -700,10 +700,10 @@ fn panels_keep_local_controls_while_a_worker_is_selected(cx: &mut TestAppContext
     click(cx, "Device: studio");
     show_settings(&shell, cx, SettingsTab::Panels);
     assert!(!seen(cx, "Device"));
-    assert!(!seen(cx, "Editing studio"));
+    assert!(!seen(cx, "On studio"));
     assert_seen(cx, &["Reset to defaults: Reset"]);
     show_settings(&shell, cx, SettingsTab::Projects);
-    assert_seen(cx, &["Editing studio"]);
+    assert_seen(cx, &["On studio"]);
 }
 
 #[cfg(any(debug_assertions, feature = "alpha"))]
@@ -773,6 +773,7 @@ fn scoped_pages_change_worker_launch_and_show_its_receipt(cx: &mut TestAppContex
         assert!(!seen(cx, "Device"));
         if tab == SettingsTab::Routing {
             assert!(!seen(cx, &format!("Editing {local_name}")));
+            assert!(seen(cx, "On this computer"));
         }
         assert_eq!(seen(cx, before), key != SettingKey::Routing);
     }
@@ -783,11 +784,11 @@ fn scoped_pages_change_worker_launch_and_show_its_receipt(cx: &mut TestAppContex
     show_settings(&shell, cx, SettingsTab::Secrets);
     click(cx, "Device");
     click(cx, "Device: studio");
-    assert_seen(cx, &["Editing studio", "Credential reference: Automatic"]);
+    assert_seen(cx, &["On studio", "Credential reference: Automatic"]);
     assert!(!seen(cx, "Check again"));
     for (tab, before, _, _, _) in edits {
         show_settings(&shell, cx, tab);
-        assert_seen(cx, &["Device", "Editing studio", before]);
+        assert_seen(cx, &["Device", "On studio", before]);
         assert_eq!(
             seen(cx, "Sign in on studio"),
             tab == SettingsTab::Intelligence
@@ -1275,16 +1276,16 @@ fn live_n03_per_machine_effective_configuration_conflicts_and_revision_gating(
 
     served.settle();
     served.seed(|home| {
-        let studio = NodeKey("node-studio".to_owned());
-        let status = home.status(&studio, home.now()).expect("studio status");
         let config = home
             .lookup(
                 orbist_store::Scope::Engine,
                 "desktop/machine_config/node-studio",
             )
-            .expect("read studio configuration")
-            .expect("studio configuration");
-        assert_eq!(config.value["last_verified_ms"], status.last_seen.0);
+            .expect("read studio configuration");
+        assert!(
+            config.is_none_or(|c| c.value["last_verified_ms"].is_null()),
+            "heartbeat without a receipt must not mark machine settings verified"
+        );
     });
 
     for key in ["Permission", "MCP", "Routing"] {
@@ -1302,11 +1303,59 @@ fn live_n03_per_machine_effective_configuration_conflicts_and_revision_gating(
         .iter()
         .find(|s| s.key == "Environment")
         .expect("environment row");
-    assert_eq!(environment.value, "workspace-write");
+    assert!(
+        environment.pending,
+        "remote edit must remain pending until the exact receipt arrives"
+    );
+    assert!(
+        environment.value.contains("workspace-write"),
+        "clamped target value must appear in pending transition: {}",
+        environment.value
+    );
     assert!(
         environment.policy_limit.is_some(),
         "policy limit clamp must explain why value changed"
     );
+    let desired_rev_num: u64 = clamped
+        .desired_revision
+        .trim_start_matches("rev ")
+        .parse()
+        .expect("desired revision");
+    served.seed(move |home| {
+        let studio = NodeKey("node-studio".to_owned());
+        orbist_engine::desktop::fleet::config::record_worker_revision(home, &studio, None, Some(100))
+            .unwrap();
+        orbist_engine::desktop::fleet::config::record_worker_revision(
+            home,
+            &studio,
+            Some(&(desired_rev_num - 1).to_string()),
+            Some(101),
+        )
+        .unwrap();
+        let still_pending =
+            orbist_engine::desktop::fleet::config::machine_configuration(home, "studio").unwrap();
+        assert!(
+            still_pending
+                .pending_settings
+                .contains(&"Environment".to_owned())
+        );
+        orbist_engine::desktop::fleet::config::record_worker_revision(
+            home,
+            &studio,
+            Some(&desired_rev_num.to_string()),
+            Some(102),
+        )
+        .unwrap();
+        let applied =
+            orbist_engine::desktop::fleet::config::machine_configuration(home, "studio").unwrap();
+        assert!(!applied.pending_settings.contains(&"Environment".to_owned()));
+        let env_row = applied
+            .settings
+            .iter()
+            .find(|s| s.key == "Environment")
+            .unwrap();
+        assert_eq!(env_row.value, "workspace-write");
+    });
 
     let offline_node = NodeKey("node-offline-worker".to_owned());
     served.seed({
@@ -1371,6 +1420,27 @@ fn live_n03_per_machine_effective_configuration_conflicts_and_revision_gating(
         .set_standalone_homes("This computer", true)
         .expect("toggle standalone homes opt-in");
     assert!(toggled.standalone_homes);
+
+    let pending_revoke = served
+        .edit_machine_setting("offline-worker", "Environment", "custom-env")
+        .expect("queue edit on offline worker");
+    assert!(
+        pending_revoke
+            .pending_settings
+            .contains(&"Environment".to_owned())
+    );
+    served
+        .revoke_pairing("offline-worker")
+        .expect("revoke offline worker");
+    served.settle();
+    let retained = served.seed(|home| {
+        let all = orbist_engine::desktop::fleet::config::machine_configurations(home).unwrap();
+        all.into_iter().find(|cfg| cfg.machine == "offline-worker")
+    });
+    assert!(
+        retained.is_some_and(|cfg| cfg.pending_settings.contains(&"Environment".to_owned())),
+        "revoked worker must still show its unapplied pending revision"
+    );
 }
 
 fn studio_index(served: &Served) -> usize {

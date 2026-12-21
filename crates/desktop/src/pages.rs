@@ -219,6 +219,9 @@ pub enum Intent {
     Authorize,
     CancelPairing,
     Revoke,
+    PromptRemoveDevice(String),
+    ConfirmRemoveDevice(String),
+    CancelRemoveDevice,
     SetStandaloneHomes(String, bool),
     ResolveSettingConflict {
         node: String,
@@ -417,6 +420,7 @@ pub struct PageState {
     pub destructive: Option<DestructivePrompt>,
     pub usage: UsageView,
     pub rule: RuleView,
+    pub confirming_remove_device: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -449,6 +453,7 @@ impl PageState {
         self.tab = tab;
         self.settings_error = None;
         self.confirming_fsevents = false;
+        self.confirming_remove_device = None;
         self.media_form = None;
         self.rule = RuleView::default();
         self.cloud.open(tab, sources);
@@ -484,6 +489,7 @@ impl Default for PageState {
             destructive: None,
             usage: UsageView::default(),
             rule: RuleView::default(),
+            confirming_remove_device: None,
         }
     }
 }
@@ -724,6 +730,17 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             state.menu = Some(PHONE_DIALOG.to_owned());
         }
         Intent::RevokeInvites => sources.revoke_invites(),
+        Intent::PromptRemoveDevice(name) => {
+            state.confirming_remove_device = Some(name.clone());
+        }
+        Intent::CancelRemoveDevice => {
+            state.confirming_remove_device = None;
+        }
+        Intent::ConfirmRemoveDevice(name) => {
+            state.confirming_remove_device = None;
+            sources.device_action(name, DeviceAction::Remove);
+            state.open(SettingsTab::Devices, sources);
+        }
         Intent::Choose(profile) => pairing(sources, |enrollment| enrollment.request(*profile)),
         Intent::Authorize => {
             let board = sources.devices();

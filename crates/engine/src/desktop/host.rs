@@ -83,12 +83,26 @@ impl Setup<'_> {
         self.data.join("logins")
     }
 
-    fn native(&self, run: &Run, harness: Harness) -> Option<NativeLaunch> {
+    fn native(&self, run: &Run, harness: Harness, standalone: bool) -> Option<NativeLaunch> {
         orbist_trace::skip!("run.started records the harness without exposing login paths");
         if run.account == format!("system-{}", run.provider) {
             NativeLaunch::system(harness)
         } else {
-            native_launch(harness, &self.logins().join(&run.account))
+            let root = super::fleet::config::harness_home_root(
+                &self.logins(),
+                &run.account,
+                &format!("{harness:?}").to_ascii_lowercase(),
+                standalone,
+            );
+            if standalone {
+                let _ = std::fs::create_dir_all(&root);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    let _ = std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700));
+                }
+            }
+            native_launch(harness, &root)
         }
     }
 
@@ -145,8 +159,11 @@ impl Setup<'_> {
                 .map_err(|_| "Cannot prepare the Pi login")?;
             return Ok(execution::pi_launch(&provider, &root, Some(key)));
         }
+        let standalone =
+            super::fleet::config::standalone_homes(home, &home.identity().node_key)
+                .unwrap_or(false);
         let launch = installed
-            .then(|| self.native(run, harness))
+            .then(|| self.native(run, harness, standalone))
             .flatten()
             .map(|launch| launch.ask_before_tools(harness, ask_before_tools))
             .ok_or_else(|| format!("{} is not installed on this computer", run.provider))?;

@@ -1816,6 +1816,64 @@ pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Ve
     if !rows.is_empty() {
         body.push(section(tr!("History"), divided(rows)));
     }
+    let mut control_rows = vec![
+        row(tr!("Test connectivity"))
+            .child(titled(
+                tr!("Test connectivity"),
+                if device.status == tr!("Offline") {
+                    tr!("Offline")
+                } else {
+                    device.status.as_str()
+                },
+            ))
+            .child(outline(
+                tr!("Test connectivity"),
+                tr!("Test connectivity"),
+                Intent::Discover,
+                cx,
+            ))
+            .into_any_element(),
+    ];
+    if shell.pages.confirming_remove_device.as_deref() == Some(name.as_str()) {
+        control_rows.push(
+            row(tr!("Remove device?"))
+                .child(titled(
+                    tr!("Remove device?"),
+                    tr!("Reconnection will require pairing again."),
+                ))
+                .child(primary(
+                    tr!("Confirm"),
+                    Intent::ConfirmRemoveDevice(name.clone()),
+                    cx,
+                ))
+                .child(outline(
+                    tr!("Cancel"),
+                    tr!("Cancel"),
+                    Intent::CancelRemoveDevice,
+                    cx,
+                ))
+                .into_any_element(),
+        );
+    } else if id != Id::default() {
+        control_rows.push(
+            row(tr!("Remove"))
+                .child(titled(
+                    tr!("Remove"),
+                    tr!("Revokes this computer and stops placing work on it."),
+                ))
+                .child(
+                    outline(
+                        format!("{name}: {}", tr!("Remove")),
+                        tr!("Remove"),
+                        Intent::PromptRemoveDevice(name.clone()),
+                        cx,
+                    )
+                    .text_color(theme::lava()),
+                )
+                .into_any_element(),
+        );
+    }
+    body.push(section(tr!("Device controls"), divided(control_rows)));
     (head, body)
 }
 

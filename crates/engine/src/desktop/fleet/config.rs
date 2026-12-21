@@ -164,49 +164,190 @@ fn is_remote_offline(home: &Coordinator, node: &NodeKey) -> bool {
             .is_none_or(|status| status.liveness != Liveness::Online)
 }
 
+fn is_revoked(home: &Coordinator, node: &NodeKey) -> bool {
+    orbist_trace::skip!("Read-only check of whether a member has been revoked");
+    *node != home.identity().node_key
+        && home
+            .status(node, home.now())
+            .is_some_and(|status| status.liveness == Liveness::Revoked)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReceiptDecision {
+    Ignore,
+    Apply(u64),
+}
+
+#[must_use]
+pub const fn decide_receipt(
+    desired_rev: u64,
+    applied_rev: u64,
+    reported_rev: Option<u64>,
+    has_conflict: bool,
+    is_online: bool,
+    is_revoked: bool,
+) -> ReceiptDecision {
+    if !is_online || is_revoked || has_conflict {
+        return ReceiptDecision::Ignore;
+    }
+    let Some(rev) = reported_rev else {
+        return ReceiptDecision::Ignore;
+    };
+    if rev <= applied_rev || rev > desired_rev {
+        return ReceiptDecision::Ignore;
+    }
+    ReceiptDecision::Apply(rev)
+}
+
+#[must_use]
+pub const fn entry_matches_receipt(
+    entry_desired_rev: u64,
+    entry_applied_rev: u64,
+    machine_desired_rev: u64,
+    receipt_rev: u64,
+) -> bool {
+    if entry_applied_rev >= entry_desired_rev {
+        return false;
+    }
+    receipt_rev == entry_desired_rev
+        || (receipt_rev == machine_desired_rev && entry_desired_rev <= receipt_rev)
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TaskSettingDeps {
+    pub harness: bool,
+    pub tools: bool,
+    pub environment: bool,
+}
+
+#[must_use]
+pub fn task_needs_from_actions(actions: &[&str]) -> Vec<String> {
+    orbist_trace::skip!("Pure mapping from structured task actions to setting dependency keys");
+    let mut keys = Vec::new();
+    let mut push = |key: &str| {
+        if !keys.iter().any(|existing: &String| existing == key) {
+            keys.push(key.to_owned());
+        }
+    };
+    for action in actions {
+        let lower = action.to_ascii_lowercase();
+        if lower.contains("harness") || lower.contains("agent") {
+            push("Harness");
+        }
+        if lower.contains("mcp") {
+            push("MCP");
+        }
+        if lower.contains("tool") || lower.contains("version") {
+            push("Version");
+        }
+        if lower.contains("skill") {
+            push("Skill");
+        }
+        if lower.contains("env") {
+            push("Environment");
+        }
+    }
+    keys
+}
+
+#[must_use]
+pub fn task_setting_dependency(
+    pending_keys: &[String],
+    explicit_needs: &[String],
+    deps: TaskSettingDeps,
+) -> Option<String> {
+    orbist_trace::skip!("Pure check for whether a task depends on any pending machine setting");
+    for key in pending_keys {
+        if explicit_needs
+            .iter()
+            .any(|need| need.eq_ignore_ascii_case(key))
+        {
+            return Some(key.clone());
+        }
+        if (deps.harness && key.eq_ignore_ascii_case("Harness"))
+            || (deps.tools
+                && (key.eq_ignore_ascii_case("Version")
+                    || key.eq_ignore_ascii_case("MCP")
+                    || key.eq_ignore_ascii_case("Skill")))
+            || (deps.environment && key.eq_ignore_ascii_case("Environment"))
+        {
+            return Some(key.clone());
+        }
+    }
+    None
+}
+
+#[must_use]
+pub fn harness_home_root(
+    logins: &std::path::Path,
+    account: &str,
+    harness: &str,
+    standalone: bool,
+) -> std::path::PathBuf {
+    orbist_trace::skip!("Pure path selector for shared vs standalone harness homes");
+    if standalone {
+        logins.join(account).join("standalone").join(harness)
+    } else {
+        logins.join(account)
+    }
+}
+
+pub fn standalone_homes(home: &Coordinator, node: &NodeKey) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only lookup of standalone harness homes opt-in");
+    Ok(load_record(home, node)?.standalone_homes)
+}
+
+fn has_pending_or_conflict(record: &MachineConfigRecord) -> bool {
+    orbist_trace::skip!("Pure check for unapplied revisions or unresolved conflicts");
+    record.applied_rev < record.desired_rev
+        || record
+            .overrides
+            .values()
+            .any(|entry| entry.applied_rev < entry.desired_rev || entry.conflict.is_some())
+}
+
 pub fn record_worker_revision(
     home: &mut Coordinator,
     node: &NodeKey,
     applied_rev_hint: Option<&str>,
     verified_ms: Option<u64>,
 ) -> Result<(), ReplicaError> {
-    orbist_trace::event!("fleet.worker_revision_recorded", "node": node.0.clone());
     let mut record = load_record(home, node)?;
-    let mut changed = false;
-    if let Some(verified) = verified_ms
-        && record.last_verified_ms.is_none_or(|prev| verified > prev)
-    {
-        record.last_verified_ms = Some(verified);
-        changed = true;
-    }
-    if let Some(hint) = applied_rev_hint
-        && let Ok(parsed) = hint.trim().parse::<u64>()
-        && parsed > record.applied_rev
-        && parsed <= record.desired_rev
-    {
-        record.applied_rev = parsed;
-        changed = true;
-    }
+    let reported_rev = applied_rev_hint.and_then(|hint| hint.trim().parse::<u64>().ok());
     let has_conflict = record
         .overrides
         .values()
         .any(|entry| entry.conflict.is_some());
-    if !has_conflict && !is_remote_offline(home, node) {
-        for entry in record.overrides.values_mut() {
-            if entry.applied_rev < entry.desired_rev {
-                entry.applied_rev = entry.desired_rev;
-                entry.applied_value = Some(entry.value.clone());
-                changed = true;
-            }
-        }
-        if record.applied_rev < record.desired_rev {
-            record.applied_rev = record.desired_rev;
-            changed = true;
+    let decision = decide_receipt(
+        record.desired_rev,
+        record.applied_rev,
+        reported_rev,
+        has_conflict,
+        !is_remote_offline(home, node),
+        is_revoked(home, node),
+    );
+    let ReceiptDecision::Apply(rev) = decision else {
+        orbist_trace::skip!("Absent, stale, out-of-range, offline, conflicted, or revoked receipt ignored");
+        return Ok(());
+    };
+    orbist_trace::event!(
+        "fleet.worker_revision_recorded",
+        "node": node.0.clone(),
+        "applied_rev": rev
+    );
+    record.applied_rev = rev;
+    if let Some(verified) = verified_ms
+        && record.last_verified_ms.is_none_or(|prev| verified > prev)
+    {
+        record.last_verified_ms = Some(verified);
+    }
+    for entry in record.overrides.values_mut() {
+        if entry_matches_receipt(entry.desired_rev, entry.applied_rev, record.desired_rev, rev) {
+            entry.applied_rev = entry.desired_rev;
+            entry.applied_value = Some(entry.value.clone());
         }
     }
-    if changed {
-        save_record(home, node, &record)?;
-    }
+    save_record(home, node, &record)?;
     Ok(())
 }
 
@@ -265,7 +406,7 @@ pub fn edit_machine_setting(
         policy_limit,
         source,
         machine,
-        remote && offline,
+        remote,
         next_rev,
         now_ms,
     );
@@ -376,7 +517,8 @@ pub fn resolve_setting_conflict(
     record.desired_rev = record.desired_rev.saturating_add(1).max(2);
     entry.value.clone_from(&chosen);
     entry.desired_rev = record.desired_rev;
-    if !is_remote_offline(home, &node) {
+    let remote = node != home.identity().node_key;
+    if !remote {
         entry.applied_rev = record.desired_rev;
         entry.applied_value = Some(chosen);
         let any_pending = record
@@ -651,11 +793,11 @@ pub fn machine_configurations(
         if *node == home.identity().node_key {
             continue;
         }
-        if home
-            .status(node, home.now())
-            .is_some_and(|status| status.liveness == Liveness::Revoked)
-        {
-            continue;
+        if is_revoked(home, node) {
+            let record = load_record(home, node)?;
+            if !has_pending_or_conflict(&record) {
+                continue;
+            }
         }
         views.push(machine_configuration(home, &node.0)?);
     }
@@ -667,21 +809,121 @@ pub fn pending_revision_for_task(
     node: &NodeKey,
     task: &work::Task,
 ) -> Result<Option<String>, ReplicaError> {
+    orbist_trace::skip!("Delegates to structured dependency check without prompt matching");
+    pending_revision_for_task_with_deps(home, node, task, TaskSettingDeps::default())
+}
+
+pub fn pending_revision_for_task_with_deps(
+    home: &Coordinator,
+    node: &NodeKey,
+    task: &work::Task,
+    deps: TaskSettingDeps,
+) -> Result<Option<String>, ReplicaError> {
     orbist_trace::skip!("Checks whether a task depends on an unapplied setting on a target worker");
     let config = machine_configuration(home, &node.0)?;
     if config.pending_settings.is_empty() {
         return Ok(None);
     }
     let needs = task_needs(home, &task.id.0)?;
-    for key in &config.pending_settings {
-        if needs.iter().any(|need| need.eq_ignore_ascii_case(key))
-            || task
-                .input
-                .to_ascii_lowercase()
-                .contains(&format!("requires {}", key.to_ascii_lowercase()))
-        {
-            return Ok(Some(key.clone()));
-        }
+    Ok(task_setting_dependency(&config.pending_settings, &needs, deps))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn receipt_requires_exact_revision_and_ignores_absent_stale_future_offline_or_revoked() {
+        assert_eq!(
+            decide_receipt(3, 1, None, false, true, false),
+            ReceiptDecision::Ignore
+        );
+        assert_eq!(
+            decide_receipt(3, 2, Some(1), false, true, false),
+            ReceiptDecision::Ignore
+        );
+        assert_eq!(
+            decide_receipt(3, 2, Some(2), false, true, false),
+            ReceiptDecision::Ignore
+        );
+        assert_eq!(
+            decide_receipt(3, 1, Some(4), false, true, false),
+            ReceiptDecision::Ignore
+        );
+        assert_eq!(
+            decide_receipt(3, 1, Some(3), true, true, false),
+            ReceiptDecision::Ignore
+        );
+        assert_eq!(
+            decide_receipt(3, 1, Some(3), false, false, false),
+            ReceiptDecision::Ignore
+        );
+        assert_eq!(
+            decide_receipt(3, 1, Some(3), false, true, true),
+            ReceiptDecision::Ignore
+        );
+        assert_eq!(
+            decide_receipt(3, 1, Some(2), false, true, false),
+            ReceiptDecision::Apply(2)
+        );
+        assert!(!entry_matches_receipt(3, 1, 3, 2));
+        assert!(entry_matches_receipt(2, 1, 3, 2));
+        assert!(entry_matches_receipt(2, 1, 3, 3));
+        assert!(entry_matches_receipt(3, 1, 3, 3));
+        assert!(!entry_matches_receipt(3, 3, 3, 3));
     }
-    Ok(None)
+
+    #[test]
+    fn task_dependency_holds_without_prompt_keywords_and_lets_unrelated_continue() {
+        let pending = vec!["Environment".to_owned(), "Version".to_owned()];
+        assert_eq!(
+            task_setting_dependency(&pending, &[], TaskSettingDeps::default()),
+            None
+        );
+        assert_eq!(
+            task_setting_dependency(
+                &pending,
+                &[],
+                TaskSettingDeps {
+                    harness: true,
+                    tools: false,
+                    environment: false,
+                },
+            ),
+            None
+        );
+        assert_eq!(
+            task_setting_dependency(
+                &pending,
+                &[],
+                TaskSettingDeps {
+                    harness: false,
+                    tools: true,
+                    environment: false,
+                },
+            ),
+            Some("Version".to_owned())
+        );
+        assert_eq!(
+            task_setting_dependency(&pending, &["environment".to_owned()], TaskSettingDeps::default()),
+            Some("Environment".to_owned())
+        );
+        assert_eq!(
+            task_needs_from_actions(&["mcp.invoke", "env.read"]),
+            vec!["MCP".to_owned(), "Environment".to_owned()]
+        );
+    }
+
+    #[test]
+    fn standalone_harness_home_uses_isolated_subdirectory() {
+        let logins = std::path::Path::new("/data/logins");
+        assert_eq!(
+            harness_home_root(logins, "acct-1", "codex", false),
+            logins.join("acct-1")
+        );
+        assert_eq!(
+            harness_home_root(logins, "acct-1", "codex", true),
+            logins.join("acct-1").join("standalone").join("codex")
+        );
+    }
 }

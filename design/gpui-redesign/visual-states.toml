@@ -745,3 +745,25 @@ width = 1440
 height = 900
 props = {showKey=false}
 state = {sel=""}
+
+[[state]]
+name = "settings-devices-de"
+width = 1440
+height = 900
+design = "Settings Devices in German"
+
+[[state.board]]
+file = "Set-Devices.dc.html"
+width = 1440
+height = 900
+
+[[state]]
+name = "settings-devices-scale-150"
+width = 1440
+height = 900
+design = "Settings Devices at 150% scale"
+
+[[state.board]]
+file = "Set-Devices.dc.html"
+width = 1440
+height = 900

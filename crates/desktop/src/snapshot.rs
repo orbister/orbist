@@ -112,7 +112,10 @@ fn settings_tab(name: &str) -> Option<SettingsTab> {
         "settings-automation-rule" => SettingsTab::AutomationRule(0),
         "settings-integrations" => SettingsTab::Integrations,
         "settings-secrets" => SettingsTab::Secrets,
-        "settings-devices" | "settings-devices-long" => SettingsTab::Devices,
+        "settings-devices"
+        | "settings-devices-long"
+        | "settings-devices-de"
+        | "settings-devices-scale-150" => SettingsTab::Devices,
         "settings-personal-cloud" => SettingsTab::PersonalCloud,
         "settings-device-health" => SettingsTab::DeviceHealth(1),
         "settings-phone-detail" => SettingsTab::DeviceHealth(4),
@@ -231,6 +234,16 @@ fn settings_state(name: &str) -> Option<State> {
         }
         if name.ends_with("-long") {
             state.workspace = FixtureWorkspace::crowded();
+        }
+        if name == "settings-devices-de" {
+            let mut appearance = state.workspace.settings_data.appearance();
+            "Deutsch".clone_into(&mut appearance.language);
+            state.workspace.settings_data.set_appearance(appearance);
+        }
+        if name == "settings-devices-scale-150" {
+            state.prepare = Some(|shell, window, cx| {
+                shell.set_scale(crate::flows::Scale::Percent(150), window, cx);
+            });
         }
         return Some(state);
     }

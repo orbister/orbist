@@ -389,6 +389,15 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
             .child(titled(tr!("Bring your secrets over"), ""))
             .child(outline(tr!("Move"), tr!("Move"), move_intent, cx)),
     );
+    if shell.remote_scope() {
+        return (
+            Head::new(
+                tr!("Secrets"),
+                tr!("Keys and sign-ins, kept in the keyring and lent for one task."),
+            ),
+            Vec::new(),
+        );
+    }
     (
         Head::new(
             tr!("Secrets"),
