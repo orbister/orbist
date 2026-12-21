@@ -287,6 +287,7 @@ impl CleanupDialog {
             running: self.preview.running,
             pinned: self.preview.pinned,
             has_dependents: self.preview.has_dependents,
+            remote_assigned: self.preview.remote_worker.is_some(),
             remote_offline: self.preview.remote_offline,
             options: self.options,
         })
