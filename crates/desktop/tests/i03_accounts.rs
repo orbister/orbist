@@ -364,24 +364,37 @@ fn accounts_and_usage_contain_content_at_150_percent_and_long_locale(cx: &mut Te
             }
             assert_ne!(label, "Arbeit: All");
         }
+        problems.extend(common::containment_problems(
+            cx,
+            &format!("{tab:?}, Deutsch, 150%"),
+        ));
         if tab == SettingsTab::Usage {
+            cx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(9000.0)));
+            let wide = common::laid_out(cx);
+            let bounds = |text: &str| common::bounds_of(&wide, &format!("text:{text}"));
+            for (text, peer) in [
+                ("FM3K-112", "codex"),
+                ("Zurücksetzung", "Abhilfe"),
+                ("claude-sonnet-5-5", "composer-2"),
+            ] {
+                assert_eq!(
+                    bounds(text).size.height, bounds(peer).size.height,
+                    "{text} wrapped"
+                );
+            }
             for (text, maximum) in [
                 ("Zeit unbekannt", 32.0),
                 ("Orbist + 3 CLIs", 44.0),
                 ("1.3M Token · $2.46, geschätzt", 36.0),
                 ("2.1M Token · $6.34, geschätzt", 36.0),
             ] {
-                let line = common::bounds_of(&items, &format!("text:{text}"));
+                let line = bounds(text);
                 assert!(
                     line.size.height <= gpui::px(maximum),
                     "{text} wrapped: {line:?}"
                 );
             }
         }
-        problems.extend(common::containment_problems(
-            cx,
-            &format!("{tab:?}, Deutsch, 150%"),
-        ));
     }
     orbist_desktop::locale::choose("English");
     assert!(problems.is_empty(), "{problems:#?}");

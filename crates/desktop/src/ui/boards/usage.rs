@@ -625,7 +625,7 @@ fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<A
             .child(agent(&model.provider))
             .child(
                 mono(model.model.clone(), 12.5)
-                    .w(px(160.0))
+                    .w(size_of(160.0))
                     .flex_none()
                     .flex()
                     .justify_center(),
@@ -738,7 +738,7 @@ fn task_row(
         .child(mark(Cue::tone(task.tone), color, 7.0))
         .child(
             mono(task.key.clone(), 11.5)
-                .w(px(76.0))
+                .w(size_of(76.0))
                 .flex_none()
                 .text_color(theme::quiet()),
         )
@@ -751,7 +751,7 @@ fn task_row(
         )
         .child(
             mono(task.provider.to_lowercase(), 11.5)
-                .w(px(76.0))
+                .w(size_of(76.0))
                 .flex_none()
                 .text_color(theme::quiet()),
         )
@@ -898,8 +898,8 @@ fn shortage(shortage: &Shortage) -> AnyElement {
             .flex()
             .gap(px(10.0))
             .text_size(size_of(12.5))
-            .child(div().w(px(70.0)).text_color(theme::quiet()).child(name))
-            .child(value)
+            .child(div().w(size_of(112.0)).flex_none().text_color(theme::quiet()).child(name))
+            .child(div().flex_1().min_w(px(0.0)).child(value))
     });
     card()
         .p(px(12.0))
