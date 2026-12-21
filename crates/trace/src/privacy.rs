@@ -38,6 +38,7 @@ static SECRET: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
     )
 });
 
+#[derive(Clone, Copy)]
 enum Pattern {
     Key,
     Secret,
