@@ -42,6 +42,8 @@ macro_rules! quiet_reads {
             | Request::HeavyStatus
             | Request::DiscoverDevices
             | Request::MachineConfiguration { .. }
+            | Request::System1Providers
+            | Request::SimulateRoute { .. }
     };
 }
 
@@ -125,6 +127,8 @@ macro_rules! operation_only {
             | Request::CorrectInventory { .. }
             | Request::SetInventoryPush { .. }
             | Request::StoreCredential { .. }
+            | Request::SaveSystem1Token { .. }
+            | Request::SwitchHeldAccount { .. }
             | Request::PiKey { .. }
             | Request::CustomEndpoint { .. }
             | Request::CheckSecret { .. }

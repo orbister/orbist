@@ -15,6 +15,8 @@
 
 #### Features
 
+- **Configure Limits, Token optimization and Routing directly in Settings** — Limits & safeguards displays unset spending budgets without currency and lets you set, change or clear the threshold inline. Token optimization adds inline System 1 API key setup, a safe local connection check and a local before/after sample comparison. Routing shows Low, Medium and High levels even when unassigned, creates slots on first selection and simulates tasks locally with production routing rules (#292, #293, #294).
+- **Switch held pinned accounts from the card and inspect routing tiers** — Held account-pool cards now offer a one-click `Switch to <sibling>` action that moves and resumes the turn once across restart, and route explanations name the routing tier and reason (#274).
 - **Recover interrupted work** — Review runs that stopped unexpectedly and choose how to continue. Checkpoint restores are protected.
 
 ### Desktop

@@ -119,8 +119,17 @@ fn hold_cards(
             format!("Operation held. Consent {reason}."),
         );
     }
-    if execution::assignment(journal, &task.0)?.is_some_and(|assignment| assignment.held) {
-        add(CardKind::Attention, "pool", "Account pool on hold.".into());
+    if let Some(assignment) = execution::assignment(journal, &task.0)?
+        && assignment.held
+    {
+        let lead = match execution::switch_offer(&assignment) {
+            Some(sibling) => format!("Account pool on hold. Switch to {sibling}"),
+            None => match assignment.blocked.as_deref() {
+                Some(reason) => format!("Account pool on hold. {reason}."),
+                None => "Account pool on hold.".into(),
+            },
+        };
+        add(CardKind::Attention, "pool", lead);
     }
     if let Some(run) = run.filter(|r| {
         r.detail.starts_with("Parent unavailable") || r.detail.starts_with("Allowance ")

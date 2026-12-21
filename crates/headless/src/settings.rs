@@ -489,6 +489,24 @@ fn data_request(home: &mut Coordinator, data: &Path, request: &LocalRequest) -> 
                         .map_err(text)
                 }),
         )),
+        LocalRequest::SimulateRoute {
+            task_kind,
+            level,
+            stage,
+        } => Some(data_reply(
+            desktop::simulate_route(home, task_kind, level, stage)
+                .map_err(text)
+                .and_then(|sim| {
+                    serde_json::to_value(sim)
+                        .map(LocalReply::Output)
+                        .map_err(text)
+                }),
+        )),
+        LocalRequest::System1Providers => Some(data_reply(
+            serde_json::to_value(execution::provider::provider_statuses(data))
+                .map(LocalReply::Output)
+                .map_err(text),
+        )),
         _ => storage_request(home, data, request),
     }
 }
@@ -1306,6 +1324,10 @@ fn apply_service_settings(home: &mut Coordinator, data: &Path, request: LocalReq
     match request {
         LocalRequest::StoreCredential { name, value } => {
             crate::credentials::store(home, data, name, value.0)
+        }
+        LocalRequest::SaveSystem1Token { key_name, value } => {
+            execution::provider::store_token(data, &key_name, Some(value.0))
+                .map_err(|error| error.to_string())
         }
         LocalRequest::PiKey { provider, key } => {
             crate::credentials::pi_key(home, data, &provider, key.0)

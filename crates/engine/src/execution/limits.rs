@@ -13,6 +13,8 @@ pub struct Limits {
     pub commands: CommandLimits,
     pub cache_ttl: BTreeMap<String, u64>,
     pub large_input: u64,
+    #[serde(default)]
+    pub ask_above_micros: Option<u64>,
 }
 
 impl Default for Limits {
@@ -26,7 +28,95 @@ impl Default for Limits {
             commands: CommandLimits::default(),
             cache_ttl: BTreeMap::new(),
             large_input: 200_000,
+            ask_above_micros: None,
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BudgetStatus {
+    Unset,
+    Within,
+    Warn,
+    Hold,
+}
+
+#[must_use]
+pub fn check_budget(spent_micros: u64, limit_micros: Option<u64>) -> BudgetStatus {
+    orbist_trace::skip!("Pure budget threshold comparison with overflow-safe arithmetic");
+    let Some(limit) = limit_micros.filter(|limit| *limit > 0) else {
+        return BudgetStatus::Unset;
+    };
+    if spent_micros >= limit {
+        return BudgetStatus::Hold;
+    }
+    let warn_at = u128::from(limit).saturating_mul(4) / 5;
+    if u128::from(spent_micros) >= warn_at {
+        BudgetStatus::Warn
+    } else {
+        BudgetStatus::Within
+    }
+}
+
+pub fn parse_budget_usd(raw: &str) -> Result<Option<u64>, &'static str> {
+    orbist_trace::skip!("Pure USD budget string parser producing microdollars");
+    let trimmed = raw.trim().trim_start_matches('$').trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.starts_with('-') {
+        return Err("Enter a positive amount.");
+    }
+    let (whole_str, frac_str) = match trimmed.split_once('.') {
+        Some((w, f)) => {
+            if f.contains('.') {
+                return Err("Enter a valid dollar amount.");
+            }
+            (w, f)
+        }
+        None => (trimmed, ""),
+    };
+    if (whole_str.is_empty() && frac_str.is_empty())
+        || !whole_str.bytes().all(|b| b.is_ascii_digit())
+        || !frac_str.bytes().all(|b| b.is_ascii_digit())
+        || frac_str.len() > 6
+    {
+        return Err("Enter a valid dollar amount (up to 6 decimal places).");
+    }
+    let whole = if whole_str.is_empty() {
+        0_u64
+    } else {
+        whole_str
+            .parse::<u64>()
+            .map_err(|_| "Amount is too large.")?
+    };
+    let mut frac = 0_u64;
+    let mut scale = 100_000_u64;
+    for b in frac_str.bytes() {
+        frac = frac.saturating_add(u64::from(b - b'0').saturating_mul(scale));
+        scale /= 10;
+    }
+    let total = whole
+        .checked_mul(1_000_000)
+        .and_then(|base| base.checked_add(frac))
+        .ok_or("Amount is too large.")?;
+    if total == 0 {
+        return Err("Enter an amount greater than 0, or clear the limit.");
+    }
+    Ok(Some(total))
+}
+
+#[must_use]
+pub fn format_budget_usd(micros: u64) -> String {
+    orbist_trace::skip!("Pure microdollar formatter without currency symbol");
+    let whole = micros / 1_000_000;
+    let frac = micros % 1_000_000;
+    let sub = format!("{frac:06}");
+    let trimmed = sub.trim_end_matches('0');
+    if trimmed.len() <= 2 {
+        format!("{whole}.{:02}", frac / 10_000)
+    } else {
+        format!("{whole}.{trimmed}")
     }
 }
 
@@ -40,6 +130,11 @@ impl Limits {
         self.context = self.context.into_iter().chain(request.context).min();
         self.commands.timeout = self.commands.timeout.min(request.commands.timeout);
         self.commands.max_rss = self.commands.max_rss.min(request.commands.max_rss);
+        self.ask_above_micros = self
+            .ask_above_micros
+            .into_iter()
+            .chain(request.ask_above_micros)
+            .min();
         self
     }
 
@@ -232,4 +327,85 @@ pub(crate) fn cache_summary(
     } else {
         format!("cold, estimated extra {} tokens", previous.input)
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn budget_parse_format_and_thresholds() {
+        assert_eq!(parse_budget_usd(""), Ok(None));
+        assert_eq!(parse_budget_usd("   "), Ok(None));
+        assert_eq!(
+            parse_budget_usd("0"),
+            Err("Enter an amount greater than 0, or clear the limit.")
+        );
+        assert_eq!(parse_budget_usd("-5"), Err("Enter a positive amount."));
+        assert_eq!(
+            parse_budget_usd("abc"),
+            Err("Enter a valid dollar amount (up to 6 decimal places).")
+        );
+        assert_eq!(parse_budget_usd("5.00"), Ok(Some(5_000_000)));
+        assert_eq!(parse_budget_usd("$12.5"), Ok(Some(12_500_000)));
+        assert_eq!(parse_budget_usd("1234567.89"), Ok(Some(1_234_567_890_000)));
+        assert_eq!(format_budget_usd(5_000_000), "5.00");
+        assert_eq!(format_budget_usd(12_500_000), "12.50");
+        assert_eq!(format_budget_usd(1_234_567_890_000), "1234567.89");
+        assert_eq!(format_budget_usd(1_234_567), "1.234567");
+
+        assert_eq!(check_budget(100, None), BudgetStatus::Unset);
+        assert_eq!(check_budget(100, Some(0)), BudgetStatus::Unset);
+        assert_eq!(
+            check_budget(3_999_999, Some(5_000_000)),
+            BudgetStatus::Within
+        );
+        assert_eq!(check_budget(4_000_000, Some(5_000_000)), BudgetStatus::Warn);
+        assert_eq!(check_budget(4_999_999, Some(5_000_000)), BudgetStatus::Warn);
+        assert_eq!(check_budget(5_000_000, Some(5_000_000)), BudgetStatus::Hold);
+        assert_eq!(check_budget(u64::MAX, Some(u64::MAX)), BudgetStatus::Hold);
+        assert_eq!(
+            check_budget(u64::MAX - 1, Some(u64::MAX)),
+            BudgetStatus::Warn
+        );
+    }
+
+    #[test]
+    fn tighten_never_raises_budget_limit() {
+        let base = Limits {
+            ask_above_micros: Some(5_000_000),
+            ..Limits::default()
+        };
+        let looser = Limits {
+            ask_above_micros: Some(20_000_000),
+            ..Limits::default()
+        };
+        let tighter = Limits {
+            ask_above_micros: Some(2_000_000),
+            ..Limits::default()
+        };
+        assert_eq!(
+            base.clone().tightened(&looser).ask_above_micros,
+            Some(5_000_000)
+        );
+        assert_eq!(base.tightened(&tighter).ask_above_micros, Some(2_000_000));
+        let unset = Limits::default();
+        assert_eq!(unset.tightened(&tighter).ask_above_micros, Some(2_000_000));
+    }
+
+    #[test]
+    fn expiry_warns_at_eighty_percent_and_stops_at_limit() {
+        let limits = Limits::default();
+        assert_eq!(limits.expiry(0, 479, 0, true), None);
+        assert_eq!(limits.expiry(0, 480, 0, true), Some("TimedOut: silence"));
+        assert_eq!(limits.expiry(0, 600, 0, false), Some("TimedOut: silence"));
+        assert_eq!(
+            limits.expiry(0, 0, 1800, false),
+            Some("Stalled: no progress")
+        );
+        assert_eq!(
+            limits.expiry(7200, 0, 0, false),
+            Some("TimedOut: wall clock")
+        );
+    }
 }

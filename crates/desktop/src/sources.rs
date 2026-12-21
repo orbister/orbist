@@ -506,10 +506,37 @@ pub struct System1Usage {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct System1ProviderOption {
+    pub target: DecisionTarget,
+    pub label: String,
+    pub key_name: String,
+    pub token_present: bool,
+    pub valid: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RouteSimulationView {
+    pub rule: String,
+    pub level: String,
+    pub stage: String,
+    pub model: Option<String>,
+    pub account: Option<String>,
+    pub computer: Option<String>,
+    pub mode: String,
+    pub tier: String,
+    pub tier_reason: String,
+    pub allowance: String,
+    pub rejected: Vec<(String, String)>,
+    pub assumption: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelBoard {
     pub limits: orbist_engine::execution::limits::Limits,
     pub system1: Option<System1Snapshot>,
+    pub system1_providers: Vec<System1ProviderOption>,
     pub levels: Vec<Level>,
+    pub available_models: Vec<String>,
     pub decisions: String,
     pub decisions_uses: String,
     pub web_search: String,
@@ -521,7 +548,7 @@ pub struct ModelBoard {
     pub routing_mode: usize,
     pub compare: String,
     pub tasks: Vec<TaskRoute>,
-    pub ask_above: String,
+    pub ask_above: Option<String>,
     pub summarize: usize,
     pub reporting: bool,
     pub skills: String,
@@ -537,6 +564,9 @@ pub enum ModelSlot {
     Mate,
 }
 
+pub const LEVELS: [&str; 3] = ["Low", "Medium", "High"];
+pub const SIM_KINDS: [&str; 4] = ["Build", "Plan", "Research", "Review"];
+pub const SIM_STAGES: [&str; 3] = ["Plan", "Build", "Verify"];
 pub const ROUTING_MODES: [&str; 3] = ["Active", "Preview", "Upstream"];
 pub const REASONING: [&str; 3] = ["Low", "Medium", "High"];
 pub const SUMMARIZE: [&str; 2] = ["Automatic", "Each model's limit"];
@@ -563,6 +593,54 @@ pub trait ModelSource {
     fn models(&self) -> ModelBoard;
     fn set_routing_mode(&self, mode: usize);
     fn set_limits(&self, limits: &orbist_engine::execution::limits::Limits) -> Result<(), String>;
+    fn set_budget(&self, raw: &str) -> Result<(), String> {
+        orbist_trace::skip!("Parse and forward spending budget update to limits storage");
+        let parsed =
+            orbist_engine::execution::limits::parse_budget_usd(raw).map_err(str::to_owned)?;
+        let mut next = self.models().limits;
+        next.ask_above_micros = parsed;
+        self.set_limits(&next)
+    }
+    fn save_system1_token(&self, _key_name: &str, _token: &str) -> Result<(), String> {
+        orbist_trace::skip!("Default refusal for sources without a System 1 vault");
+        Err(tr!("System 1 vault is unavailable on this computer.").to_owned())
+    }
+    fn test_system1_local(&self) -> Result<String, String> {
+        orbist_trace::skip!("Safe local-only check without sending samples to paid services");
+        let board = self.models();
+        let ready = board.system1_providers.iter().any(|p| p.token_present);
+        if ready {
+            Ok(tr!("Key found locally. No sample was sent to any provider.").to_owned())
+        } else {
+            Ok(tr!("No eligible key saved yet. Local rules stay active.").to_owned())
+        }
+    }
+    fn simulate_route(
+        &self,
+        _task_kind: &str,
+        level: &str,
+        stage: &str,
+    ) -> Result<RouteSimulationView, String> {
+        orbist_trace::skip!("Default simulation stub for sources without a coordinator");
+        let (tier, tier_reason) = orbist_engine::execution::tier_explanation(level, false, None);
+        Ok(RouteSimulationView {
+            rule: tr!("No eligible route").to_owned(),
+            level: level.to_owned(),
+            stage: stage.to_owned(),
+            model: None,
+            account: None,
+            computer: None,
+            mode: ROUTING_MODES[0].to_owned(),
+            tier,
+            tier_reason,
+            allowance: tr!("Unknown").to_owned(),
+            rejected: Vec::new(),
+            assumption: tr!(
+                "Simulated locally using production routing rules; no work launched and zero tokens spent."
+            )
+            .to_owned(),
+        })
+    }
     fn set_model(&self, slot: ModelSlot, model: &str);
     fn set_reasoning(&self, slot: ModelSlot, reasoning: usize);
     fn set_summarize(&self, choice: usize);

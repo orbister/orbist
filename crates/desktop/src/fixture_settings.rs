@@ -998,12 +998,35 @@ fn models() -> ModelBoard {
             hooks: owned(&["Claude", "Codex", "OpenCode"]),
             outage: false,
         }),
+        system1_providers: vec![
+            crate::sources::System1ProviderOption {
+                target: Clef,
+                label: "Cloudflare Clef".to_owned(),
+                key_name: "cloudflare".to_owned(),
+                token_present: true,
+                valid: true,
+            },
+            crate::sources::System1ProviderOption {
+                target: Jev,
+                label: "OpenRouter TypeSafe Jev".to_owned(),
+                key_name: "openrouter".to_owned(),
+                token_present: false,
+                valid: true,
+            },
+        ],
         levels: vec![
             level("low", "claude-haiku-5-5", "gpt-5.5-mini", "Low"),
             level("medium", "claude-sonnet-5-5", "gpt-5.5", "Medium"),
             level("high", "gpt-5.5", "claude-sonnet-5-5", "High"),
-            level("premium", "claude-fable-5", "gpt-5.5", "High"),
         ],
+        available_models: owned(&[
+            "claude-haiku-5-5",
+            "claude-sonnet-5-5",
+            "claude-fable-5",
+            "gpt-5.5",
+            "gpt-5.5-mini",
+            "gemini-3-pro",
+        ]),
         decisions: "claude-haiku-5-5".to_owned(),
         decisions_uses: "10 uses, such as reviewing crew actions".to_owned(),
         web_search: "Built in".to_owned(),
@@ -1021,7 +1044,7 @@ fn models() -> ModelBoard {
             task("Research", "gpt-5.5", "High"),
             task("Review", "claude-fable-5", "High"),
         ],
-        ask_above: "5.00".to_owned(),
+        ask_above: Some("5.00".to_owned()),
         summarize: 0,
         reporting: true,
         skills: "research-notes (User), release-checklist (Project)".to_owned(),
@@ -1031,6 +1054,55 @@ fn models() -> ModelBoard {
             route("Waiting", "the work account resets in 2h 10m"),
             route("Allowance", "about 40% left, estimated"),
         ],
+    }
+}
+
+fn format_fixture_simulation(
+    task_kind: &str,
+    level: &str,
+    stage: &str,
+    mode_name: String,
+    outcome: Option<(&str, &str)>,
+) -> crate::sources::RouteSimulationView {
+    orbist_trace::skip!("Formats fixture route simulation output");
+    let (tier, tier_reason) = orbist_engine::execution::tier_explanation(level, false, None);
+    let assumption = tr!(
+        "Simulated locally using production routing rules; no work launched and zero tokens spent."
+    )
+    .to_owned();
+    if let Some((model, account)) = outcome {
+        crate::sources::RouteSimulationView {
+            rule: format!("{task_kind} · {level} · {stage}"),
+            level: level.to_owned(),
+            stage: stage.to_owned(),
+            model: (model != "unassigned").then(|| model.to_owned()),
+            account: Some(account.to_owned()),
+            computer: Some("studio-mac".to_owned()),
+            mode: mode_name,
+            tier,
+            tier_reason,
+            allowance: "Known (40%, estimated)".to_owned(),
+            rejected: vec![(
+                "personal".to_owned(),
+                "Policy forbids this project".to_owned(),
+            )],
+            assumption,
+        }
+    } else {
+        crate::sources::RouteSimulationView {
+            rule: tr!("No eligible route").to_owned(),
+            level: level.to_owned(),
+            stage: stage.to_owned(),
+            model: None,
+            account: None,
+            computer: None,
+            mode: mode_name,
+            tier,
+            tier_reason,
+            allowance: tr!("Unavailable").to_owned(),
+            rejected: vec![],
+            assumption,
+        }
     }
 }
 
@@ -1052,6 +1124,98 @@ impl ModelSource for FixtureSettings {
         orbist_trace::skip!("Update the interactive preview only");
         self.models.borrow_mut().limits.clone_from(limits);
         Ok(())
+    }
+    fn set_budget(&self, raw: &str) -> Result<(), String> {
+        orbist_trace::skip!("Update the preview spending threshold");
+        let parsed =
+            orbist_engine::execution::limits::parse_budget_usd(raw).map_err(str::to_owned)?;
+        let mut board = self.models.borrow_mut();
+        board.limits.ask_above_micros = parsed;
+        board.ask_above = parsed.map(orbist_engine::execution::limits::format_budget_usd);
+        Ok(())
+    }
+    fn simulate_route(
+        &self,
+        task_kind: &str,
+        level: &str,
+        stage: &str,
+    ) -> Result<crate::sources::RouteSimulationView, String> {
+        use orbist_routing::routes::{
+            self, Kind, Level, Mode, Rotation, Route, Rule, Stage, Table,
+        };
+        orbist_trace::skip!("Fixture route simulation using real routes::execute");
+        let board = self.models.borrow();
+        let chosen = board
+            .levels
+            .iter()
+            .find(|l| l.name.eq_ignore_ascii_case(level));
+        let model = chosen
+            .map(|l| l.preferred.as_str())
+            .filter(|m| !m.is_empty() && *m != "Unassigned")
+            .unwrap_or("unassigned");
+        let kind_v = if task_kind.eq_ignore_ascii_case("review") {
+            Kind::Review
+        } else {
+            Kind::Implementation
+        };
+        let level_v = match level.to_ascii_lowercase().as_str() {
+            "low" => Level::Low,
+            "medium" => Level::Medium,
+            _ => Level::High,
+        };
+        let stage_v = match stage.to_ascii_lowercase().as_str() {
+            "plan" => Stage::Plan,
+            "verify" => Stage::Verify,
+            _ => Stage::Build,
+        };
+        let mode_v = match board.routing_mode {
+            0 => Mode::Active,
+            1 => Mode::Preview,
+            _ => Mode::Upstream,
+        };
+        let table = Table {
+            rules: vec![Rule {
+                kind: kind_v,
+                level: Some(level_v),
+                stage: Some(stage_v),
+                pool: vec![Route {
+                    model,
+                    account: "work",
+                }],
+            }],
+            decision: Route {
+                model,
+                account: "work",
+            },
+        };
+        let req = routes::Job {
+            kind: kind_v,
+            level: level_v,
+            stage: stage_v,
+            author: None,
+        };
+        let outcome = routes::execute(
+            &table,
+            &mut Rotation::default(),
+            &req,
+            mode_v,
+            Route {
+                model,
+                account: "work",
+            },
+        );
+        let mode_name = crate::sources::ROUTING_MODES
+            .get(board.routing_mode)
+            .copied()
+            .unwrap_or("Active")
+            .to_owned();
+        Ok(format_fixture_simulation(
+            task_kind,
+            level,
+            stage,
+            mode_name,
+            outcome.map(|o| (o.executes.model, o.executes.account)),
+        ))
     }
     fn set_routing_mode(&self, mode: usize) {
         self.models.borrow_mut().routing_mode = mode;

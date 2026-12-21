@@ -402,15 +402,18 @@ pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
         return None;
     }
     let choices = shell.choices();
+    if shell.scope.node.is_none()
+        && matches!(
+            shell.pages.tab,
+            SettingsTab::Models | SettingsTab::Limits | SettingsTab::Usage
+        )
+    {
+        return None;
+    }
     if choices.len() < 2
         && shell.scope.node.is_none()
         && (shell.pages.tab == SettingsTab::Intelligence
-            || (shell.scope.error.is_none()
-                && (shell.scope.config.is_none()
-                    || matches!(
-                        shell.pages.tab,
-                        SettingsTab::Models | SettingsTab::Limits | SettingsTab::Usage
-                    ))))
+            || (shell.scope.error.is_none() && shell.scope.config.is_none()))
     {
         return None;
     }

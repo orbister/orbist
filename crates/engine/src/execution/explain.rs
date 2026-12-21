@@ -32,6 +32,29 @@ pub struct Decision {
     pub cache: Option<String>,
     pub certainty: String,
     pub waiting_for_quota: bool,
+    pub tier: Option<String>,
+    pub tier_reason: Option<String>,
+}
+
+#[must_use]
+pub fn tier_explanation(level: &str, system1: bool, family: Option<&str>) -> (String, String) {
+    orbist_trace::skip!("Pure formatting of routing tier and selection reason");
+    let tier = complexity(level);
+    let name = match tier {
+        Tier::Low => "low",
+        Tier::Medium => "medium",
+        Tier::High => "high",
+        Tier::Premium => "premium",
+    }
+    .to_owned();
+    let reason = match (system1, family) {
+        (true, Some(family)) => {
+            format!("complexity {level} and task family {family} via System 1")
+        }
+        (true, None) => format!("complexity {level} via System 1 tier routing"),
+        (false, _) => format!("task level {level} (System 1 tiers off)"),
+    };
+    (name, reason)
 }
 
 impl Decision {
@@ -46,6 +69,12 @@ impl Decision {
             self.certainty.clone(),
         ];
         orbist_trace::skip!("Read-only routing explanation");
+        if let Some(tier) = &self.tier {
+            fields.push(format!("tier:{tier}"));
+        }
+        if let Some(reason) = &self.tier_reason {
+            fields.push(format!("tier_reason:{reason}"));
+        }
         fields.extend(self.cache.clone());
         fields.extend(
             self.skipped
@@ -254,6 +283,7 @@ pub fn decide_route_at(
         return Ok(None);
     };
     let (certainty, waiting_for_quota) = certainty(journal, outcome.executes.account)?;
+    let (tier, tier_reason) = tier_explanation(&job.level, false, None);
     Ok(Some(Decision {
         cache,
         account: outcome.executes.account.to_owned(),
@@ -264,6 +294,8 @@ pub fn decide_route_at(
         skipped,
         certainty,
         waiting_for_quota,
+        tier: Some(tier),
+        tier_reason: Some(tier_reason),
     }))
 }
 
@@ -343,6 +375,7 @@ pub fn decide_route_with(
         return Ok(None);
     };
     let (certainty, waiting_for_quota) = certainty(journal, outcome.executes.account)?;
+    let (tier, tier_reason) = tier_explanation(&job.level, true, plan.family);
     Ok(Some(Decision {
         cache,
         account: outcome.executes.account.to_owned(),
@@ -353,5 +386,7 @@ pub fn decide_route_with(
         skipped,
         certainty,
         waiting_for_quota,
+        tier: Some(tier),
+        tier_reason: Some(tier_reason),
     }))
 }
