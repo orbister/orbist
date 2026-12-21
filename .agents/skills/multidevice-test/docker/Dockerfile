@@ -7,6 +7,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         bash \
         ca-certificates \
         curl \
+        dbus-daemon \
         gnupg \
         git \
         iproute2 \
@@ -42,6 +43,7 @@ RUN useradd -m -s /bin/bash orbist-test \
 COPY entrypoint.sh /usr/local/bin/orbist-container-entrypoint.sh
 RUN chmod 755 /usr/local/bin/orbist-container-entrypoint.sh
 
+ENV DBUS_SESSION_BUS_ADDRESS="unix:path=/home/orbist-test/.cache/session-bus"
 ENV PATH="/home/orbist-test/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 LABEL orbist-test="1"
