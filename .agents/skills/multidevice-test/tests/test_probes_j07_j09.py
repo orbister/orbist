@@ -169,6 +169,11 @@ class JourneyDefinitionsTest(unittest.TestCase):
     def test_j09_placeholders_and_captures_chain_cleanly(self) -> None:
         journeys = {j["id"]: j for j in load_journeys(SKILL_DIR / "journeys")}
         j09_def = journeys["J09"]
+        # Session bindings include the absolute workspace path across separate hosts.
+        members = {s["host"]: s["command"] for s in j09_def["steps"] if s.get("background")}
+        self.assertEqual(set(members), {"coordinator", "standby", "witness"})
+        roots = {cmd[cmd.index("discover:--state") + 1] for cmd in members.values()}
+        self.assertEqual(len(roots), 1)
         ports = allocate_journey_ports(8, 0)
         ctx = {
             "headless": "orbist-headless",
