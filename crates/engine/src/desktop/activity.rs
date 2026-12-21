@@ -385,7 +385,7 @@ pub fn diagnostic_events(
                 kind,
                 id,
                 at,
-            })
+            });
         };
         let conversation = task.target.conversation().0;
         let received = journal::get::<work::Turn>(home, &format!("turn/{conversation}/{id:020}"))?

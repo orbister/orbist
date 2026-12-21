@@ -17,3 +17,5 @@ Shift left: when a mistake reaches review, CI or a user, fix it and add the earl
 If it fails, report the failing check and use targeted diagnostics.
 Do not repeatedly run the full gate.
 Report ready PRs and CI blockers promptly. Merge only with explicit authorization and all required checks passing on the reviewed head. Never bypass checks.
+
+Before pushing Rust changes, check that multiline closures returning unit end their final statement with a semicolon. The quick gate skips Clippy’s `semicolon_if_nothing_returned` lint.
