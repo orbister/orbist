@@ -2090,3 +2090,6 @@ _version: 1
 "using quota faster than planned": "계획보다 빠른 할당량 소진"
 "in {time}": "{time} 후"
 "resets {time}": "{time} 초기화"
+"FM3K-118 and FM3K-120": "FM3K-118 및 FM3K-120"
+"Claude allowance, about 30 minutes early": "Claude 할당량이 약 30분 일찍 소진됨"
+"move to Codex or wait": "Codex로 전환하거나 대기"

@@ -2090,3 +2090,6 @@ _version: 1
 "using quota faster than planned": "consumo más rápido de lo previsto"
 "in {time}": "en {time}"
 "resets {time}": "se reinicia {time}"
+"FM3K-118 and FM3K-120": "FM3K-118 y FM3K-120"
+"Claude allowance, about 30 minutes early": "La cuota de Claude se agota unos 30 minutos antes"
+"move to Codex or wait": "Cambiar a Codex o esperar"

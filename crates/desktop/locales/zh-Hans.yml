@@ -2071,3 +2071,6 @@ _version: 1
 "using quota faster than planned": "额度消耗快于计划"
 "in {time}": "{time}后"
 "resets {time}": "{time}重置"
+"FM3K-118 and FM3K-120": "FM3K-118 和 FM3K-120"
+"Claude allowance, about 30 minutes early": "Claude 配额约提前 30 分钟用尽"
+"move to Codex or wait": "切换到 Codex 或等待"

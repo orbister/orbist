@@ -2090,3 +2090,6 @@ _version: 1
 "using quota faster than planned": "dùng hạn mức nhanh hơn dự kiến"
 "in {time}": "sau {time}"
 "resets {time}": "đặt lại {time}"
+"FM3K-118 and FM3K-120": "FM3K-118 và FM3K-120"
+"Claude allowance, about 30 minutes early": "Hết hạn mức Claude sớm khoảng 30 phút"
+"move to Codex or wait": "Chuyển sang Codex hoặc đợi"

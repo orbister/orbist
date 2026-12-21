@@ -1703,10 +1703,10 @@ impl UsageSource for FixtureSettings {
         );
         let shortages = if quotas.iter().any(|q| q.provider == "Claude") {
             vec![Shortage {
-                affected: "FM3K-118 and FM3K-120".to_owned(),
-                shortfall: "Claude allowance, about 30 minutes early".to_owned(),
+                affected: tr!("FM3K-118 and FM3K-120").to_owned(),
+                shortfall: tr!("Claude allowance, about 30 minutes early").to_owned(),
                 resets: None,
-                remedy: "move to Codex or wait".to_owned(),
+                remedy: tr!("move to Codex or wait").to_owned(),
             }]
         } else {
             Vec::new()

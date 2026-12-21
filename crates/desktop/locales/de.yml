@@ -2143,3 +2143,6 @@ _version: 1
 "using quota faster than planned": "Verbrauch schneller als geplant"
 "in {time}": "in {time}"
 "resets {time}": "Zurücksetzung {time}"
+"FM3K-118 and FM3K-120": "FM3K-118 und FM3K-120"
+"Claude allowance, about 30 minutes early": "Claude-Kontingent etwa 30 Minuten zu früh verbraucht"
+"move to Codex or wait": "Zu Codex wechseln oder warten"

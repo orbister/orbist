@@ -2090,3 +2090,6 @@ _version: 1
 "using quota faster than planned": "予定より早く枠を消費中"
 "in {time}": "{time}後"
 "resets {time}": "{time}にリセット"
+"FM3K-118 and FM3K-120": "FM3K-118 と FM3K-120"
+"Claude allowance, about 30 minutes early": "Claude の利用枠が約30分早く尽きます"
+"move to Codex or wait": "Codex に切り替えるか待機"

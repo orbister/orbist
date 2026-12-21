@@ -2141,3 +2141,6 @@ _version: 1
 "using quota faster than planned": "استهلاك الحصة أسرع من المخطط"
 "in {time}": "خلال {time}"
 "resets {time}": "تتجدد {time}"
+"FM3K-118 and FM3K-120": "FM3K-118 وFM3K-120"
+"Claude allowance, about 30 minutes early": "تنفد حصة Claude قبل نحو 30 دقيقة"
+"move to Codex or wait": "انتقل إلى Codex أو انتظر"

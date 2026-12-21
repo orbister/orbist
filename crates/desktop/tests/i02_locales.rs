@@ -206,6 +206,8 @@ fn account_and_usage_chrome_has_translations_in_every_locale() {
         "Claude usage polling",
         "Recheck",
         "Installed {version}",
+        "Claude allowance, about 30 minutes early",
+        "move to Codex or wait",
     ];
     for &(_, code) in orbist_desktop::locale::LOCALES {
         if code == "en" {

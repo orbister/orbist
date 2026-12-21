@@ -2090,3 +2090,6 @@ _version: 1
 "using quota faster than planned": "расход быстрее плана"
 "in {time}": "через {time}"
 "resets {time}": "сброс {time}"
+"FM3K-118 and FM3K-120": "FM3K-118 и FM3K-120"
+"Claude allowance, about 30 minutes early": "Лимит Claude исчерпан примерно на 30 минут раньше"
+"move to Codex or wait": "Переключиться на Codex или подождать"
