@@ -36,6 +36,7 @@ fn pill(text: &str) -> AnyElement {
 }
 
 fn entry(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Rule summary wraps to fit the available column");
     let on = rule.state() == "On";
     let when = if rule.state() == "Draft" && rule.name != "Morning review" {
         tr!("Draft").to_owned()
@@ -57,7 +58,6 @@ fn entry(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
     .size(px(24.0))
     .child(icon("chevron", 12.0, theme::quiet()));
     row(spoken)
-        .flex_nowrap()
         .child(tile(
             rule.icon,
             if on { theme::accent() } else { theme::quiet() },
@@ -65,6 +65,7 @@ fn entry(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
         .child(
             div()
                 .flex_1()
+                .min_w(px(150.0))
                 .text_size(size_of(14.0))
                 .text_color(if on { theme::text() } else { theme::muted() })
                 .child(rule.name.clone()),

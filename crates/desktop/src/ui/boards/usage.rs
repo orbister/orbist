@@ -517,6 +517,7 @@ fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<A
             let spoken = format!("{name}: {value}");
             control(SharedString::from(spoken.clone()), Role::Group, spoken)
                 .flex_1()
+                .min_w(size_of(110.0))
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
@@ -531,6 +532,7 @@ fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<A
             &tr!("{a0} details", a0 = model.model),
             card()
                 .flex_row()
+                .flex_wrap()
                 .p(px(16.0))
                 .gap(px(16.0))
                 .children(details)

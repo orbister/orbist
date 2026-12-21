@@ -366,15 +366,18 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     );
     let pair = div()
         .flex()
+        .flex_wrap()
         .gap(px(16.0))
         .child(
             div()
                 .flex_1()
+                .min_w(size_of(180.0))
                 .child(section(tr!("Protected secrets"), guarded)),
         )
         .child(
             div()
                 .flex_1()
+                .min_w(size_of(180.0))
                 .child(section(tr!("Signed-in sites"), signed)),
         )
         .into_any_element();

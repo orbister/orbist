@@ -17,6 +17,7 @@ fn line(
     orbist_trace::skip!("Renders one General row without mutating state");
     let mut row = div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(12.0))
         .min_h(px(52.0))
@@ -26,7 +27,7 @@ fn line(
         .child(
             div()
                 .flex_1()
-                .min_w_0()
+                .min_w(px(150.0))
                 .flex()
                 .flex_col()
                 .gap(px(3.0))

@@ -97,6 +97,9 @@ fn tile(runbook: &Runbook, cx: &mut Context<Shell>) -> AnyElement {
                         Intent::CopyRunbook(runbook.name.clone()),
                         cx,
                     )
+                    .max_w_full()
+                    .h_auto()
+                    .min_h(px(28.0))
                 }))
                 .children(badge),
         )

@@ -2723,7 +2723,7 @@ impl Shell {
                 self.deck.toggle_maximized();
                 cx.notify();
             }
-            Command::Talk | Command::Abandon => unreachable!("fixed recording controls"),
+            Command::Talk | Command::Abandon => unreachable!(),
             Command::Open => window.dispatch_action(Box::new(Open), cx),
             Command::Dismiss => self.dismiss(window, cx),
             Command::ZoomIn | Command::ZoomOut | Command::ResetZoom => {

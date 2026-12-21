@@ -198,6 +198,7 @@ pub fn segmented(
     picked: usize,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    orbist_trace::skip!("Wrap the displayed options without changing the selected preference");
     let parts: Vec<_> = options
         .into_iter()
         .enumerate()
@@ -205,7 +206,8 @@ pub fn segmented(
             let current = index == picked;
             act(format!("{prefix}: {name}"), intent, cx)
                 .aria_selected(current)
-                .h(px(26.0))
+                .min_h(px(26.0))
+                .max_w_full()
                 .px(px(10.0))
                 .text_size(size_of(12.0))
                 .bg(if current {
@@ -224,6 +226,8 @@ pub fn segmented(
     div()
         .flex()
         .flex_none()
+        .max_w_full()
+        .flex_wrap()
         .gap(px(2.0))
         .p(px(2.0))
         .rounded(px(8.0))
