@@ -597,6 +597,10 @@ fn remotes<T>(
     peers: &[Peer],
 ) -> Result<Vec<Remote<T>>, RunError> {
     orbist_trace::skip!("Build replication routes with an optional voting-only provider");
+    #[cfg(debug_assertions)]
+    let deadline = crate::status::beat_interval(REPLICATION_DEADLINE);
+    #[cfg(not(debug_assertions))]
+    let deadline = REPLICATION_DEADLINE;
     peers
         .iter()
         .map(|peer| {
@@ -605,7 +609,7 @@ fn remotes<T>(
                 Arc::clone(transport),
                 peer.name.clone(),
                 peer.address,
-                REPLICATION_DEADLINE,
+                deadline,
             );
             if peer.name == MANAGED_VOTER {
                 Ok(remote.voting_only(managed_voter(directory)?))
@@ -682,8 +686,12 @@ async fn beat<T: Transport + 'static>(
 ) {
     orbist_trace::skip!("Watchdog ticks trace quorum loss and replica transitions in fleet");
     let mut watch = Watchdog::default();
+    #[cfg(debug_assertions)]
+    let tick_delay = crate::status::beat_interval(HEARTBEAT_INTERVAL);
+    #[cfg(not(debug_assertions))]
+    let tick_delay = HEARTBEAT_INTERVAL;
     loop {
-        tokio::time::sleep(HEARTBEAT_INTERVAL).await;
+        tokio::time::sleep(tick_delay).await;
         let link = replica.clone();
         let (standbys_now, witness_now) = (standbys.clone(), witness.clone());
         let ticked = tokio::task::spawn_blocking(move || {

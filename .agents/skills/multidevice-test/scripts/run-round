@@ -57,6 +57,7 @@ from lib.journeys import (  # noqa: E402
     find_unresolved_placeholders,
     human_tiers,
     load_journeys,
+    probe_source,
     resolve_journey,
 )
 from lib.workspace import headless_package, snapshot_package  # noqa: E402
@@ -504,6 +505,11 @@ def _run_step(client, step, host_map, context, headless_commands, *, bg_procs=No
         result: dict[str, Any] = {"exit_code": None, "stdout": "", "stderr": reason}
     else:
         try:
+            # Keep source out of placeholder expansion and recorded command lines.
+            exec_argv = argv
+            if action == "exec" and argv[0].startswith("probe:"):
+                probe = argv[0].removeprefix("probe:")
+                exec_argv = ["python3", "-c", probe_source(probe), *argv[1:]]
             if action == "exec" and step.get("background"):
                 ready_timeout = int(step.get("ready_timeout_seconds", min(timeout, 30)))
                 patterns: list[str] = []
@@ -515,7 +521,7 @@ def _run_step(client, step, host_map, context, headless_commands, *, bg_procs=No
                 err_path = f"/tmp/orbist-bg-{tag}.err"
                 launcher_argv = [
                     "python3", "-c", _BG_LAUNCHER,
-                    json.dumps(argv),
+                    json.dumps(exec_argv),
                     json.dumps(patterns),
                     str(ready_timeout),
                     out_path,
@@ -525,6 +531,7 @@ def _run_step(client, step, host_map, context, headless_commands, *, bg_procs=No
                 pid, clean_out = _strip_bg_pid(str(result.get("stdout", "")))
                 result["stdout"] = clean_out
                 if pid is not None and bg_procs is not None:
+                    context[f"{role}_pid"] = str(pid)
                     bg_procs.append({
                         "host": host,
                         "pid": pid,
@@ -533,7 +540,7 @@ def _run_step(client, step, host_map, context, headless_commands, *, bg_procs=No
                         "err_path": err_path,
                     })
             elif action == "exec":
-                result = client.exec(host, argv, timeout=timeout)
+                result = client.exec(host, exec_argv, timeout=timeout)
             elif action == "netfault":
                 ttl = int(step.get("ttl", 600))
                 args = list(argv)

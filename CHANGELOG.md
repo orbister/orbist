@@ -81,6 +81,7 @@
 
 #### Improvements
 
+- **Verify multi-device recovery** — CI checks configuration, credential references, stale readings, task resumption, failover and checkpoint recovery. Enrollment tests wait for readiness and report timeouts.
 - **See why an update failed** — Orbist explains a failed check, restart or rollback and returns to the previous version if a new one is unhealthy. What’s changed stays available after you dismiss it.
 
 ### Routing
