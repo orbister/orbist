@@ -232,7 +232,9 @@ fn simulation_with_no_models_has_no_route() {
             level.preferred = "Unassigned".to_owned();
         }
     }
-    let result = workspace.settings_data.simulate_route("Build", "Medium", "Build")
+    let result = workspace
+        .settings_data
+        .simulate_route("Build", "Medium", "Build")
         .expect("simulation");
     assert_eq!(result.rule, "No eligible route");
     assert!(result.model.is_none());

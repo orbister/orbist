@@ -147,3 +147,25 @@ fn warm_only_until_ttl() -> Result<(), Box<dyn std::error::Error>> {
     );
     Ok(())
 }
+
+#[test]
+fn simulation_with_account_but_no_model_has_no_route() -> Result<(), Box<dyn std::error::Error>> {
+    use orbist_engine::execution::{Harness, Installed, Method, Scrubber, connect};
+    use secrecy::SecretString;
+
+    let mut home = home(&scratch("routing-no-model"));
+    let scrubber = Scrubber::new([SecretString::from("unused-secret".to_owned())])?;
+    connect(
+        &mut Journal(&mut home),
+        &mut Installed,
+        &scrubber,
+        Harness::Claude,
+        Method::Subscription,
+    )?;
+    let result = desktop::simulate_route(&mut home, "Build", "Medium", "Build")?;
+    assert_eq!(result.rule, "No eligible route");
+    assert!(result.model.is_none());
+    assert!(result.account.is_none());
+    assert!(result.computer.is_none());
+    Ok(())
+}
