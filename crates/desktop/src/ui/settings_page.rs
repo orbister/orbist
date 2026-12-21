@@ -1289,6 +1289,7 @@ pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyE
         .child(
             div()
                 .id("settings-scroll")
+                .track_scroll(&shell.settings_scroll)
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()

@@ -233,6 +233,7 @@ pub struct Shell {
     toolbar: top_bar::Toolbar,
     selected_result: usize,
     results_scroll: ScrollHandle,
+    settings_scroll: ScrollHandle,
     deck: Deck,
     reply: Entity<InputState>,
     keymap: Keymap,
@@ -362,6 +363,7 @@ impl Shell {
             toolbar: top_bar::Toolbar::new(cx),
             selected_result: 0,
             results_scroll: ScrollHandle::new(),
+            settings_scroll: ScrollHandle::new(),
             deck: Deck::default(),
             reply,
             recall: None,
@@ -2251,6 +2253,17 @@ impl Shell {
         self.pages.skill.recent_results.truncate(6);
     }
 
+    fn skill_unavailable(&mut self) {
+        orbist_trace::event!("desktop.skill_unavailable");
+        self.pages.skill.notice = Some(crate::pages::SkillNotice {
+            message: tr!("Unavailable").to_owned(),
+            is_error: true,
+            action_label: None,
+            action_slug: None,
+            open_editor: false,
+        });
+    }
+
     fn open_skill_editor(
         &mut self,
         slug: &str,
@@ -2264,7 +2277,8 @@ impl Shell {
             .into_iter()
             .find(|s| s.slug == slug || s.name == slug)
         else {
-            return false;
+            self.skill_unavailable();
+            return true;
         };
         let (name, description, body) = (skill.name, skill.description, skill.body);
         self.forms
@@ -2331,6 +2345,15 @@ impl Shell {
             Intent::ViewSkill(slug) => {
                 orbist_trace::event!("desktop.skill_viewed", "slug": slug);
                 self.pages.skill.editing = None;
+                if !self
+                    .sources()
+                    .skill_items()
+                    .iter()
+                    .any(|item| item.slug == *slug)
+                {
+                    self.skill_unavailable();
+                    return true;
+                }
                 self.pages.skill.viewing = Some(slug.clone());
                 self.pages.skill.highlight = Some(slug.clone());
                 true
@@ -2344,11 +2367,13 @@ impl Shell {
                 for field in [
                     &self.forms.skill_name,
                     &self.forms.skill_description,
-                    &self.forms.skill_body,
                     &self.forms.skill_sample,
                 ] {
                     field.update(cx, |input, cx| input.set_value("", window, cx));
                 }
+                self.forms.skill_body.update(cx, |input, cx| {
+                    input.set_value("", window, cx);
+                });
                 self.pages.skill.viewing = None;
                 self.pages.skill.last_validation = None;
                 self.pages.skill.last_preview = None;
@@ -2571,7 +2596,7 @@ impl Shell {
                         };
                         self.pages.skill.notice = Some(crate::pages::SkillNotice {
                             message,
-                            is_error: false,
+                            is_error: !opened,
                             action_label: None,
                             action_slug: None,
                             open_editor: false,
@@ -2668,6 +2693,11 @@ impl Shell {
             return;
         }
         if self.handle_skill_intent(intent, window, cx) {
+            if self.pages.tab == SettingsTab::Runbooks
+                && !matches!(intent, Intent::ToggleSkill(..) | Intent::SkillScope(_))
+            {
+                self.settings_scroll.set_offset(gpui::Point::default());
+            }
             cx.notify();
             return;
         }

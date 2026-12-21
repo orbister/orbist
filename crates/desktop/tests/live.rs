@@ -518,6 +518,62 @@ echo '{"id":2,"result":{"_meta":{"account":"taylor"},"tools":[{"name":"read"}]}}
 }
 
 #[test]
+fn offline_skill_changes_and_legacy_copies_survive_restart() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let first = home(folder.path());
+    first.seed(|engine| {
+        work::copy_runbook(engine, ProjectId(0), "Delivery judgment", ProjectId(0))
+            .expect("legacy personal copy");
+        work::enable_runbook(engine, ProjectId(0), "My Delivery judgment", false)
+            .expect("legacy toggle");
+    });
+    drop(first);
+
+    let upgraded = home(folder.path());
+    assert!(
+        upgraded
+            .skill_items()
+            .iter()
+            .any(|s| s.name == "My Delivery judgment" && !s.on && s.project == 0)
+    );
+    assert_eq!(
+        upgraded
+            .copy_runbook_result("Delivery judgment")
+            .expect_err("duplicate"),
+        "My Delivery judgment already exists"
+    );
+    let saved = upgraded
+        .save_skill(0, "Smoke check", "Verify", "Read notes", true)
+        .expect("new");
+    upgraded
+        .save_skill(0, "Smoke check", "Verify", "Read more notes", true)
+        .expect("edit");
+    drop(upgraded);
+
+    let reopened = home(folder.path());
+    assert!(
+        reopened
+            .skill_items()
+            .iter()
+            .any(|s| s.slug == saved.slug && s.body == "Read more notes")
+    );
+    reopened.delete_skill(0, &saved.slug).expect("delete");
+    drop(reopened);
+    let last = home(folder.path());
+    assert!(!last.skill_items().iter().any(|s| s.slug == saved.slug));
+}
+
+#[test]
+fn skills_folder_failure_reaches_the_desktop() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let first = home(folder.path());
+    let path = Path::new(&first.skills_folder()).to_owned();
+    fs::write(&path, "occupied").expect("block folder creation");
+    assert!(first.open_skills_folder().is_err());
+    assert_eq!(fs::read_to_string(&path).expect("preserved"), "occupied");
+}
+
+#[test]
 fn offline_skills_and_bundled_runbooks_are_live() {
     let folder = tempfile::tempdir().expect("temporary folder");
     let first = home(folder.path());

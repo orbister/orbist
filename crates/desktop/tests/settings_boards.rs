@@ -185,11 +185,21 @@ fn skills_view_copy_duplicate_new_edit_delete_and_dry_run_work_without_an_accoun
     assert_seen(cx, &["My Delivery judgment already exists", "Open"]);
     assert!(!seen(cx, "outside the granted device or role"));
 
+    click(cx, "Open");
+    assert_seen(cx, &["Skill preview", "My Delivery judgment: Edit"]);
+    click(cx, "Close viewer");
     click(cx, "New skill");
+    click(cx, "Save skill");
+    assert_seen(
+        cx,
+        &["Name is required; Add at least one step or instruction"],
+    );
     click(cx, "Skill name");
     type_into(cx, "Deploy check");
     click(cx, "Steps or instructions");
     type_into(cx, "1. Read {{input}}\n2. git push origin main");
+    click(cx, "Validate skill");
+    assert!(!seen(cx, "Deploy check: Edit"));
     click(cx, "Preview steps");
     assert_seen(
         cx,
@@ -209,6 +219,8 @@ fn skills_view_copy_duplicate_new_edit_delete_and_dry_run_work_without_an_accoun
             "Deploy check: Passed · Dry run passed: 2 steps (1 would require approval). No side effects ran.",
         ],
     );
+    assert!(!seen(cx, "Deploy check: Edit"));
+    assert!(common::containment_problems(cx, "skill preview").is_empty());
     click(cx, "Save skill");
     assert_seen(cx, &["Saved Deploy check"]);
     click(cx, "Delete skill");
@@ -238,7 +250,17 @@ fn projects_validate_readiness_and_isolate_drafts_across_switch(cx: &mut TestApp
     click(cx, "Back: Projects");
     click(cx, &format!("{second}: Open"));
     click(cx, "Name: Edit");
+    click(cx, "Name: Rename");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().projects()[1]
+            .project
+            .name
+            .clone()),
+        second
+    );
+    click(cx, "Name: Edit");
     click(cx, "Project name");
+    cx.simulate_keystrokes("ctrl-a");
     type_into(cx, "isolated");
     click(cx, "Name: Rename");
     assert_eq!(

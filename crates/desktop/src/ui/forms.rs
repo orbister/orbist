@@ -1,5 +1,5 @@
 use gpui::{AppContext, ClipboardItem, Context, Entity, Subscription, Window};
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState, TextareaState};
 
 use super::Shell;
 use crate::pages::{Intent, SettingsTab};
@@ -41,7 +41,7 @@ pub struct Forms {
     pub private_instructions: Entity<InputState>,
     pub skill_name: Entity<InputState>,
     pub skill_description: Entity<InputState>,
-    pub skill_body: Entity<InputState>,
+    pub skill_body: Entity<TextareaState>,
     pub skill_sample: Entity<InputState>,
 }
 
@@ -87,11 +87,12 @@ impl Forms {
             private_instructions: input(tr!("Private rules on this computer"), false),
             skill_name: input(tr!("Skill name"), false),
             skill_description: input(tr!("Short description"), false),
-            skill_body: input(
-                tr!("Steps or instructions (use {{input}} for sample data)"),
-                false,
-            ),
             skill_sample: input(tr!("Sample input for dry run"), false),
+            skill_body: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .rows(4)
+                    .placeholder(tr!("Steps or instructions (use {{input}} for sample data)"))
+            }),
         }
     }
 

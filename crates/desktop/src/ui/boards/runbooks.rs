@@ -307,13 +307,16 @@ fn editor_card(shell: &Shell, editor: &SkillEditor, cx: &mut Context<Shell>) -> 
     );
     let projects = shell.sources().projects();
     let mut scope_options = vec![(tr!("Personal").to_owned(), Intent::SkillScope(0))];
-    if let Some(current_project) = projects.first() {
+    for current_project in &projects {
         scope_options.push((
             current_project.project.name.clone(),
             Intent::SkillScope(current_project.id),
         ));
     }
-    let scope_idx = usize::from(editor.project != 0);
+    let scope_idx = projects
+        .iter()
+        .position(|project| project.id == editor.project)
+        .map_or(0, |index| index + 1);
     let mut actions = vec![
         outline(tr!("Save skill"), tr!("Save"), Intent::SaveSkill, cx)
             .border_color(theme::accent())
@@ -407,7 +410,7 @@ fn editor_card(shell: &Shell, editor: &SkillEditor, cx: &mut Context<Shell>) -> 
         )
         .child(field(tr!("Skill name"), &shell.forms.skill_name).w_full())
         .child(field(tr!("Short description"), &shell.forms.skill_description).w_full())
-        .child(field(tr!("Steps or instructions"), &shell.forms.skill_body).w_full().min_h(px(96.0)))
+        .child(super::control("skill-body", gpui::Role::Group, tr!("Steps or instructions")).w_full().child(gpui_component::input::Textarea::new(&shell.forms.skill_body)))
         .child(field(tr!("Sample input for dry run"), &shell.forms.skill_sample).w_full())
         .child(div().flex().flex_wrap().gap(px(8.0)).children(actions));
 
@@ -667,6 +670,14 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         .filter(|skill| skill.scope != SkillScope::BuiltIn)
         .map(|skill| tile(skill, highlight == Some(skill.slug.as_str()), cx))
         .collect();
+    if let Some(slug) = highlight
+        && let Some(index) = skills
+            .iter()
+            .filter(|skill| skill.scope != SkillScope::BuiltIn)
+            .position(|skill| skill.slug == slug)
+    {
+        yours.swap(0, index);
+    }
     yours.push(
         act(tr!("New skill"), Intent::NewSkill, cx)
             .flex_col()
@@ -713,8 +724,13 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         body.push(editor_card(shell, editor, cx));
     }
     body.extend(recent_results(shell, cx));
-    body.push(section(tr!("Built in"), grid(built_in)));
-    body.push(section(tr!("Yours"), grid(yours)));
+    if highlight.is_some() {
+        body.push(section(tr!("Yours"), grid(yours)));
+        body.push(section(tr!("Built in"), grid(built_in)));
+    } else {
+        body.push(section(tr!("Built in"), grid(built_in)));
+        body.push(section(tr!("Yours"), grid(yours)));
+    }
     body.push(section(tr!("Folder"), folder));
     body.extend(proposal(shell, cx));
     body.extend(live_suggestions(shell, cx));
