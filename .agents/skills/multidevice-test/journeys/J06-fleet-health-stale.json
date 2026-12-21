@@ -9,7 +9,7 @@
     "{headless} remote-key"
   ],
   "needs_human": false,
-  "timeout_seconds": 300,
+  "timeout_seconds": 420,
   "steps": [
     {
       "id": "coord-remote-key",
@@ -88,7 +88,10 @@
       "id": "worker-live-heartbeat",
       "action": "exec",
       "host": "worker",
-      "description": "Connect worker and emit live health telemetry to coordinator.",
+      "background": true,
+      "ready_regex": "enrolled",
+      "ready_timeout_seconds": 30,
+      "description": "Start worker daemon to enroll and emit ongoing live health heartbeats.",
       "command": [
         "{headless}",
         "worker",
@@ -105,12 +108,32 @@
         "discover:--pin",
         "{coordinator}={coord_fp}",
         "discover:--join",
-        "{pairing_token}",
-        "discover:--once"
+        "{pairing_token}"
       ],
       "expect": {
         "exit_code": 0,
         "stdout_contains": ["enrolled"]
+      },
+      "timeout_seconds": 60
+    },
+    {
+      "id": "verify-worker-live",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Verify coordinator reports worker as connected with advancing live heartbeat timestamp.",
+      "command": [
+        "probe:j06",
+        "live",
+        "/tmp/orbist-j06-{coordinator}-coord",
+        "{worker}",
+        "45"
+      ],
+      "capture": {
+        "live_contact_ms": "\"live_contact_ms\":\\s*(?P<live_contact_ms>[0-9]+)"
+      },
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["\"phase\": \"live\"", "\"health\": \"connected\""]
       },
       "timeout_seconds": 60
     },
@@ -124,12 +147,53 @@
       "ttl": 600
     },
     {
+      "id": "verify-worker-stale",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Verify coordinator transitions worker to unreachable with stale timestamp and failure reason.",
+      "command": [
+        "probe:j06",
+        "stale",
+        "/tmp/orbist-j06-{coordinator}-coord",
+        "{worker}",
+        "{live_contact_ms}",
+        "50"
+      ],
+      "capture": {
+        "stale_contact_ms": "\"stale_contact_ms\":\\s*(?P<stale_contact_ms>[0-9]+)"
+      },
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["\"phase\": \"stale\"", "\"health\": \"unreachable\""]
+      },
+      "timeout_seconds": 65
+    },
+    {
       "id": "restore-worker-network",
       "action": "netfault",
       "host": "worker",
       "peer": "coordinator",
       "description": "Clear partition so worker can return to live telemetry.",
       "args": ["clear"]
+    },
+    {
+      "id": "verify-worker-recovered",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Verify coordinator sees worker return to connected with a newer heartbeat than the stale reading.",
+      "command": [
+        "probe:j06",
+        "recovered",
+        "/tmp/orbist-j06-{coordinator}-coord",
+        "{worker}",
+        "{stale_contact_ms}",
+        "65"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["\"phase\": \"recovered\"", "\"health\": \"connected\""]
+      },
+      "timeout_seconds": 80
     },
     {
       "id": "collect-logs",

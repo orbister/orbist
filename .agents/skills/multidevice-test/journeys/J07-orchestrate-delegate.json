@@ -6,7 +6,7 @@
   "required_commands": [
     "{headless} coordinator",
     "{headless} worker",
-    "{headless} mcp",
+    "{headless} worker-configure",
     "{headless} remote-key"
   ],
   "needs_human": false,
@@ -51,13 +51,48 @@
       "timeout_seconds": 30
     },
     {
+      "id": "prepare-coord-fixture",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Create deterministic Git repo and empty local harness directory on coordinator.",
+      "command": [
+        "probe:j07",
+        "setup-coord",
+        "/tmp/orbist-j07-{coordinator}-repo",
+        "/tmp/orbist-j07-{coordinator}-coord-bin"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["REPO_READY="]
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "prepare-worker-fixture",
+      "action": "exec",
+      "host": "worker",
+      "description": "Create matching Git repo and fake claude harness on remote worker.",
+      "command": [
+        "probe:j07",
+        "setup-worker",
+        "/tmp/orbist-j07-{coordinator}-repo",
+        "/tmp/orbist-j07-{coordinator}-worker-bin",
+        "/tmp/orbist-j07-{coordinator}-marker"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["WORKER_FIXTURE_READY="]
+      },
+      "timeout_seconds": 30
+    },
+    {
       "id": "start-coordinator-with-offer",
       "action": "exec",
       "host": "coordinator",
       "background": true,
       "ready_regex": "listening ",
-      "ready_timeout_seconds": 20,
-      "description": "Start LAN coordinator with pinned worker offer.",
+      "ready_timeout_seconds": 25,
+      "description": "Start LAN coordinator with pinned worker offer and no local harnesses.",
       "command": [
         "{headless}",
         "coordinator",
@@ -74,7 +109,9 @@
         "discover:--offer",
         "{worker}=worker",
         "discover:--pin",
-        "{worker}={worker_fp}"
+        "{worker}={worker_fp}",
+        "--confine-programs",
+        "/tmp/orbist-j07-{coordinator}-coord-bin"
       ],
       "capture": {
         "pairing_token": "offer {worker} (?P<pairing_token>\\S+)"
@@ -86,10 +123,59 @@
       "timeout_seconds": 45
     },
     {
-      "id": "delegate-to-remote-worker",
+      "id": "add-project-on-coordinator",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Register the Git project on the coordinator via the local wire API.",
+      "command": [
+        "probe:j07",
+        "add-project",
+        "/tmp/orbist-j07-{coordinator}-coord",
+        "/tmp/orbist-j07-{coordinator}-repo"
+      ],
+      "capture": {
+        "project_id": "^PROJECT_ID=(?P<project_id>[0-9]+)$"
+      },
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["PROJECT_ID="]
+      },
+      "timeout_seconds": 45
+    },
+    {
+      "id": "configure-remote-worker",
       "action": "exec",
       "host": "worker",
-      "description": "Enroll remote worker to accept delegated tasks from coordinator.",
+      "description": "Approve the matching Git repository and fake claude driver on the remote worker.",
+      "command": [
+        "{headless}",
+        "worker-configure",
+        "discover:--state",
+        "/tmp/orbist-j07-{coordinator}-worker",
+        "discover:--folder",
+        "/tmp/orbist-j07-{coordinator}-repo",
+        "discover:--project",
+        "{project_id}",
+        "discover:--driver",
+        "claude",
+        "discover:--account",
+        "system-claude",
+        "discover:--grant",
+        "read"
+      ],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "start-remote-worker",
+      "action": "exec",
+      "host": "worker",
+      "background": true,
+      "ready_regex": "enrolled",
+      "ready_timeout_seconds": 30,
+      "description": "Enroll and run remote worker with the fake claude harness.",
       "command": [
         "{headless}",
         "worker",
@@ -107,27 +193,51 @@
         "{coordinator}={coord_fp}",
         "discover:--join",
         "{pairing_token}",
-        "discover:--once"
+        "--confine-programs",
+        "/tmp/orbist-j07-{coordinator}-worker-bin"
       ],
       "expect": {
         "exit_code": 0,
         "stdout_contains": ["enrolled"]
       },
-      "timeout_seconds": 90
+      "timeout_seconds": 60
     },
     {
-      "id": "start-coordinator-mcp",
+      "id": "delegate-interrupt-resume",
       "action": "exec",
       "host": "coordinator",
-      "description": "Verify MCP action server entrypoint documents --agent delegation flag.",
+      "description": "Delegate an ask to the remote worker, interrupt the running attempt, resume via Retry, and verify completion.",
       "command": [
-        "{headless}",
-        "mcp",
-        "discover:--help"
+        "probe:j07",
+        "delegate-interrupt-resume",
+        "/tmp/orbist-j07-{coordinator}-coord",
+        "{project_id}",
+        "{worker}"
       ],
       "expect": {
         "exit_code": 0,
-        "stdout_contains": ["--agent"]
+        "stdout_contains": [
+          "DELEGATED_WORKER={worker}",
+          "INTERRUPTED_ATTEMPT=",
+          "RESUMED_RESULT=delegated-resumed-ok",
+          "J07_OK"
+        ]
+      },
+      "timeout_seconds": 120
+    },
+    {
+      "id": "verify-worker-marker",
+      "action": "exec",
+      "host": "worker",
+      "description": "Confirm the fake harness actually executed on the remote worker host.",
+      "command": [
+        "probe:j07",
+        "verify-marker",
+        "/tmp/orbist-j07-{coordinator}-marker"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["MARKER_VERIFIED="]
       },
       "timeout_seconds": 30
     },
