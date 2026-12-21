@@ -288,7 +288,7 @@ fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .items_center()
         .gap(px(14.0))
         .pt(px(14.0));
-    let offered = shell.sources().panel_visibility(tr!("Crew")) != Visibility::Hidden;
+    let offered = offers(shell, "Crew");
     for (state, label) in groups.into_iter().filter(|_| offered) {
         let members: Vec<_> = crew.iter().filter(|crew| crew.state == state).collect();
         if members.is_empty() {

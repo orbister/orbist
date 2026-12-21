@@ -2050,3 +2050,6 @@ _version: 1
 "Enter a service name.": "Enter a service name."
 "This page is unavailable on {name}. Choose this computer to continue.": "This page is unavailable on {name}. Choose this computer to continue."
 "Loading device settings…": "Loading device settings…"
+
+"{title} · device verification": "{title} · device verification"
+"Ask your first mate…": "Ask your first mate…"

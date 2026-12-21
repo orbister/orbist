@@ -7,7 +7,6 @@ use gpui::{
     ParentElement, Role, StatefulInteractiveElement, Styled, WeakEntity, canvas, div, point, px,
     svg,
 };
-use gpui_component::input::Input;
 
 use super::common::{button, control, icon, keycap, mono, size_of};
 use super::draw::{Brush, tesseract};
@@ -248,6 +247,7 @@ fn needs_you_badge(key: &str, diameter: f32) -> AnyElement {
     .border_1()
     .border_color(theme::accent())
     .text_size(size_of(10.0))
+    .whitespace_nowrap()
     .text_color(theme::accent())
     .child(tr!("Needs you"))
     .into_any_element()
@@ -396,10 +396,42 @@ impl Transition for gpui::Stateful<gpui::Div> {
     }
 }
 
+const STAGE_GUTTER_X: f32 = 16.0;
+const PLACEMENT_TOP: f32 = 514.0;
+const COMPOSER_WIDTH: f32 = 680.0;
+const COMPOSER_HEIGHT: f32 = 48.0;
+const STAGE_PAD_BOTTOM: f32 = 12.0;
+
+fn asking_tether(from: (f32, f32), stage_height: f32) -> [super::draw::CubicSegment; 2] {
+    orbist_trace::skip!("Pure Bezier geometry for the orbit-to-composer tether");
+    let composer_left = (STAGE_WIDTH - COMPOSER_WIDTH) / 2.0;
+    let composer_mid_y = stage_height - STAGE_PAD_BOTTOM - COMPOSER_HEIGHT / 2.0;
+    [
+        (
+            (from.0, 492.0),
+            (STAGE_GUTTER_X, 476.0),
+            (STAGE_GUTTER_X, PLACEMENT_TOP),
+        ),
+        (
+            (STAGE_GUTTER_X, composer_mid_y - 4.0),
+            (STAGE_GUTTER_X + 4.0, composer_mid_y),
+            (composer_left, composer_mid_y),
+        ),
+    ]
+}
+
 fn layer(paint: impl FnOnce(gpui::Point<gpui::Pixels>, &mut gpui::Window) + 'static) -> AnyElement {
+    orbist_trace::skip!("Pure canvas wrapper delegating to layer_bounds");
+    layer_bounds(move |bounds, window| paint(bounds.origin, window))
+}
+
+fn layer_bounds(
+    paint: impl FnOnce(gpui::Bounds<gpui::Pixels>, &mut gpui::Window) + 'static,
+) -> AnyElement {
+    orbist_trace::skip!("Pure full-size canvas wrapper for orbit stage painting");
     canvas(
         |_, _, _| (),
-        move |bounds, (), window, _| paint(bounds.origin, window),
+        move |bounds, (), window, _| paint(bounds, window),
     )
     .absolute()
     .size_full()
@@ -455,16 +487,18 @@ fn scenery(scene: &Scene, elapsed: f32) -> Vec<AnyElement> {
             }),
         })
         .into_any_element();
-    let front = layer(move |origin, window| {
+    let front = layer_bounds(move |bounds, window| {
+        let origin = bounds.origin;
         let center = (RING.center_x, RING.center_y);
         let radius = (RING.radius_x, RING.radius_y);
         Brush::solid(origin, 1.0, theme::ring_front()).arc(center, radius, 0.0, PI, window);
-        if let Some((x, y)) = asking {
+        if let Some(from) = asking {
+            let height = f32::from(bounds.size.height);
             Brush {
                 dashes: &[3.0, 5.0],
                 ..Brush::solid(origin, 1.2, tint.opacity(0.8))
             }
-            .curve((x, y), (x, 515.0), (128.0, 500.0), (128.0, 562.0), window);
+            .curves(from, &asking_tether(from, height), window);
         }
     });
     let pods = |behind: bool| {
@@ -487,7 +521,8 @@ fn scenery(scene: &Scene, elapsed: f32) -> Vec<AnyElement> {
 }
 
 fn orbit_view(shell: &Shell, scene: Scene, cx: &mut Context<Shell>) -> AnyElement {
-    let base = div().absolute().size_full();
+    orbist_trace::skip!("Paint the orbit at its stage origin on each animation frame");
+    let base = div().absolute().top(px(0.)).left(px(0.)).size_full();
     let paused = shell.clock_paused();
     match shell.motion {
         Motion::Frozen(elapsed) => base.children(scenery(&scene, elapsed)).into_any_element(),
@@ -558,12 +593,11 @@ fn composer(
     super::probe::note("composer");
     div()
         .id("composer")
-        .absolute()
         .debug_selector(|| "composer".to_owned())
-        .left(px(100.0))
-        .top(px(560.0))
-        .min_w(px(560.0))
-        .h(px(48.0))
+        .relative()
+        .flex_none()
+        .min_w(px(COMPOSER_WIDTH))
+        .h(px(COMPOSER_HEIGHT))
         .child(
             canvas(
                 move |bounds, _, cx| {
@@ -587,13 +621,7 @@ fn composer(
         .pr(px(8.0))
         .children(replying)
         .children(waiting_pill)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(size_of(13.5))
-                .child(Input::new(&shell.composer).appearance(false)),
-        )
+        .child(shell.composer_input(cx))
         .child(shell.talk_control(cx))
         .child(shell.dictation.control(cx))
         .into_any_element()
@@ -812,14 +840,19 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .relative()
         .flex_none()
         .w(px(STAGE_WIDTH))
-        .h(px(STAGE_HEIGHT))
+        .min_h(px(STAGE_HEIGHT))
+        .flex()
+        .flex_col()
+        .items_center()
+        .pt(px(PLACEMENT_TOP))
+        .pb(px(STAGE_PAD_BOTTOM))
+        .gap(px(8.))
         .child(orbit_view(shell, scene, cx))
         .child(
             div()
-                .absolute()
-                .top(px(514.))
-                .left(px(100.))
-                .w(px(560.))
+                .flex_none()
+                .min_h(px(38.))
+                .w(px(COMPOSER_WIDTH))
                 .child(super::provider::placement(shell, cx)),
         )
         .child(composer(shell, asking, waiting, cx));
@@ -835,4 +868,52 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .children(pinned_notes_layer(&pinned_notes, cx))
         .children(chosen.map(|crew| summary(&crew, cx)))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::asking_tether;
+    use super::{COMPOSER_HEIGHT, COMPOSER_WIDTH, PLACEMENT_TOP, STAGE_PAD_BOTTOM, STAGE_WIDTH};
+
+    fn bezier(
+        p0: (f32, f32),
+        p1: (f32, f32),
+        p2: (f32, f32),
+        p3: (f32, f32),
+        t: f32,
+    ) -> (f32, f32) {
+        let u = 1.0 - t;
+        (
+            u.powi(3) * p0.0
+                + 3.0 * u.powi(2) * t * p1.0
+                + 3.0 * u * t.powi(2) * p2.0
+                + t.powi(3) * p3.0,
+            u.powi(3) * p0.1
+                + 3.0 * u.powi(2) * t * p1.1
+                + 3.0 * u * t.powi(2) * p2.1
+                + t.powi(3) * p3.1,
+        )
+    }
+
+    #[test]
+    fn asking_tether_clears_placement_and_meets_composer() {
+        let composer_left = (STAGE_WIDTH - COMPOSER_WIDTH) / 2.0;
+        let from = (300.0, 440.0);
+        for height in [620.0, 680.0, 740.0] {
+            let composer_mid_y = height - STAGE_PAD_BOTTOM - COMPOSER_HEIGHT / 2.0;
+            let segments = asking_tether(from, height);
+            let mut start = from;
+            for (c1, c2, end) in segments {
+                for step in 0_u16..=100 {
+                    let t = f32::from(step) / 100.0;
+                    let (x, y) = bezier(start, c1, c2, end, t);
+                    if y >= PLACEMENT_TOP && x > composer_left - 0.5 {
+                        assert!(end == (composer_left, composer_mid_y) && step == 100);
+                    }
+                }
+                start = end;
+            }
+            assert_eq!(start, (composer_left, composer_mid_y));
+        }
+    }
 }
