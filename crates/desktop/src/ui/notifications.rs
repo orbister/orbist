@@ -1332,7 +1332,7 @@ mod tests {
             for right in [400., 700., 1000., 1300.] {
                 let (top, bottom) = (640., 700.);
                 let Some(r) = stack_room(width, 900., Some((right, top, bottom))) else {
-                    panic!("no room");
+                    unreachable!();
                 };
                 let left = width - 24. - r.width;
                 let stack_top = 900. - r.bottom - r.height;
