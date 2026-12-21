@@ -782,6 +782,7 @@ fn open_skills_folder(data: &Path) -> Result<Value, String> {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> LocalReply {
     orbist_trace::skip!("Carries work request payloads that stay out of the trace");
     let done = match request {

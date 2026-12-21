@@ -3460,7 +3460,7 @@ impl RunbookSource for Home {
     fn copy_runbook(&self, name: &str) {
         orbist_trace::skip!("Copy is recorded by the coordinator");
         if let Err(err) = self.copy_runbook_result(name) {
-            report(Err(err), "copy skill");
+            report::<(), _>(Err(err), "copy skill");
         }
     }
 
