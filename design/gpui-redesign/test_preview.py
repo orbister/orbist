@@ -103,6 +103,23 @@ def secret_confirmation(page):
     expect(page.locator("#secret-status")).to_contain_text("Access ended")
 
 
+def usage_filters(page):
+    page.click("#open-settings")
+    page.click('[data-settings-page="usage"]')
+    results = page.locator("#usage-results")
+    expect(results).to_contain_text("494000 tokens")
+    account = page.locator('[data-filter="account"]')
+    account.select_option("Studio")
+    expect(results).to_contain_text("100000 tokens")
+    expect(results).not_to_contain_text("home-server")
+    expect(results).not_to_contain_text("claude-sonnet")
+    results.get_by_role("button", name="Review tests").click()
+    expect(results).to_contain_text("Contributing task")
+    page.click("#usage-back")
+    expect(account).to_have_value("Studio")
+    expect(results).to_contain_text("100000 tokens")
+
+
 def unavailable_remote_pages(page):
     page.click("#open-settings")
     page.click('[data-settings-page="intelligence"]')
@@ -443,7 +460,7 @@ def participation(page):
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=which("chromium"))
-        for journey in (settings_navigation, narrow_navigation_real_fonts, settings_search, keyboard_search, appearance_preview, automation_preview, secret_confirmation, unavailable_remote_pages, composer_placement, device_scope, updates, keyboard, legacy, managed_limits, configuration, preferences, move, stop, devices, approval, participation):
+        for journey in (settings_navigation, narrow_navigation_real_fonts, settings_search, keyboard_search, appearance_preview, automation_preview, secret_confirmation, usage_filters, unavailable_remote_pages, composer_placement, device_scope, updates, keyboard, legacy, managed_limits, configuration, preferences, move, stop, devices, approval, participation):
             errors = []
             page = start(browser, errors)
             try:

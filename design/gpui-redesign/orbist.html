@@ -950,20 +950,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ["Data", [["Signed-in sites", "Claude · Codex", "Keyring"], ["Reads in 14 days", "Access history", "Export · Delete"], ["Move from another tool", "Copy one named secret", "Move"]]]]],
     ["Connections", "devices", "Devices", "devices", "Where your first mates live and which devices reach them.", null],
     ["Records", "observe", "Observe", "pulse", "Health readings and diagnostic traces for this computer.", []],
-    ["Records", "usage", "Usage", "pulse", "What the crew spent, by day, work and model.", [
-      ["Cost provenance", [["Subscription usage", "Token volume", "18.4M tokens"], ["Reported API charges", "Provider reported", "$5.40"], ["Estimated API cost", "List-price estimate", "$36.70"]]],
-      ["Capacity & upcoming resets", [["Claude · Personal", "5-hour session 48% used · Weekly 62% used · Fable weekly 72% used", "Extra balance USD 12.40 / 50.00"], ["Codex · Work", "5-hour session 31% used · Weekly 51% used", "Extra balance 14.50 credits"], ["Antigravity · Personal", "Gemini weekly 74% used · Claude 5-hour 22% used", "active"]]],
-      ["Work", [["All", "Global and projects · Account · Model · Computer", "<details><summary>Wrapped</summary>orbist · 55% · 12.7M tokens</details>"]]],
-      ["Tokens per model", [["gpt-5.5-codex", "", "7.0M"], ["claude-sonnet-5-5", "", "5.7M"]]], ["Recent tasks", [["Fit routing on one row", "FM3K-112 · codex · Work · this computer", "307k · $1.84 estimated"], ["Review", "Claude · Personal · home-server", "$0.25 reported"]]]]]
+    ["Intelligence", "usage", "Usage & costs", "pulse", "What the crew spent, by day, work and model.", []]
   ];
   // Match the desktop sidebar while retaining existing page IDs for old links.
   const pageById = id => settingsPages.find(page => page[1] === id);
   pageById("intelligence")[0] = "Intelligence";
   pageById("intelligence")[2] = "Accounts";
   pageById("models")[2] = "Token optimization";
-  pageById("usage")[0] = "Intelligence";
-  pageById("usage")[2] = "Usage & costs";
-  pageById("usage")[5].unshift(["Recent usage", [["Today · UTC", "All work", "394k tokens · $0.98 estimated"], ["Last 7 days · UTC", "All work", "3.1M tokens · $7.72 estimated"]]]);
   pageById("appearance")[5] = pageById("appearance")[5].filter(([name]) => name !== "Theme");
   for (const id of ["general", "appearance", "keyboard", "panels"]) pageById(id)[0] = "Personal";
   for (const id of ["projects", "runbooks", "automation"]) pageById(id)[0] = "Workspace";
@@ -1106,6 +1099,43 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("settings-search-empty").hidden = shown > 0;
   }
   $("settings-search").addEventListener("input", filterSettingsPages);
+  function usagePreview(panel, row) {
+    const tasks = [
+      {account:"Work", model:"gpt-5.5-codex", project:"Orbist", computer:"this computer", name:"Fit routing on one row", tokens:307000, cost:184, today:true, capacity:"5-hour session 31% used · Weekly 51% used"},
+      {account:"Personal", model:"claude-sonnet-5-5", project:"Global", computer:"home-server", name:"Review", tokens:87000, cost:25, reported:true, capacity:"5-hour session 48% used · Weekly 62% used · Fable weekly 72% used"},
+      {account:"Studio", model:"gpt-5.5-codex", project:"Orbist", computer:"studio-mac", name:"Review tests", tokens:100000, cost:39, today:true, capacity:"5-hour session 12% used · Weekly 32% used"}
+    ];
+    const fields = ["account", "model", "project", "computer"];
+    const pane = $("settings-page");
+    pane.innerHTML = '<div class="list-row" style="flex-wrap:wrap">' + fields.map(key =>
+      `<label>${key[0].toUpperCase()+key.slice(1)} <select data-filter="${key}">${options(["All", ...new Set(tasks.map(t => t[key]))])}</select></label>`).join("") +
+      '</div><div id="usage-results"></div>';
+    const filters = [...pane.querySelectorAll("[data-filter]")];
+    const results = $("usage-results");
+    function update() {
+      const rows = tasks.filter(t => filters.every(f => f.value === "All" || t[f.dataset.filter] === f.value));
+      const sum = (key, include = () => true) => rows.filter(include).reduce((n,t) => n+t[key], 0);
+      const dollars = cents => "$"+(cents/100).toFixed(2);
+      results.innerHTML = rows.length ? panel("Recent usage",
+        row(["Today · UTC", "", sum("tokens", t => t.today)+" tokens"]) +
+        row(["Last 7 days · UTC", "", sum("tokens")+" tokens"])) +
+        panel("Cost provenance", row(["Subscription usage", "", sum("tokens", t => !t.reported)+" tokens"]) +
+        row(["Reported API charges", "", dollars(sum("cost", t => t.reported))]) +
+        row(["Estimated API cost", "", dollars(sum("cost", t => !t.reported))])) +
+        panel("Capacity & upcoming resets", rows.map(t => row([t.account, t.computer, t.capacity])).join("")) +
+        panel("Tokens per model", [...new Set(rows.map(t => t.model))].map(model => row([model, "", sum("tokens", t => t.model === model)])).join("")) +
+        panel("Recent tasks", rows.map((t,i) => row([`<button data-usage-task="${i}">${t.name}</button>`, t.project, t.tokens+" tokens"])).join("")) :
+        "No matching usage";
+      results.querySelectorAll("[data-usage-task]").forEach(button => button.onclick = () => {
+        const t = rows[button.dataset.usageTask];
+        results.innerHTML = '<button id="usage-back">Back</button>' + panel("Contributing task", row([t.name, fields.map(k => t[k]).join(" · "), t.tokens+" tokens"]));
+        $("usage-back").onclick = update;
+      });
+    }
+    filters.forEach(f => f.onchange = update);
+    update();
+  }
+
   function renderSettings() {
     const [group, id, title, , lede, sections] = settingsPages.find(page => page[1] === settingsPage);
     $("settings-pages").innerHTML = settingsPages.map(([name, key, label, glyph], index) =>
@@ -1142,6 +1172,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
     const panel = (heading, rows) => `<section class="settings-section"><header class="section-head"><h2>${heading}</h2></header><div class="panel list">${rows}</div></section>`;
     const row = ([label, hint, value]) => `<div class="list-row"><span class="grow">${label}${hint ? `<br><span class="small quiet">${hint}</span>` : ""}</span><span class="mono quiet">${value}</span></div>`;
+    if (id === "usage") return usagePreview(panel, row);
     const dictation = `
       <label class="list-row">Base URL <input value="https://api.openai.com/v1"></label>
       <label class="list-row">Model <input value="whisper-1"></label>
@@ -1170,7 +1201,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     if (id === "intelligence") html = panel("Add account", `
       <div class="list-row"><select id="login-method" aria-label="Account method"><option>Claude</option><option>Codex</option><option>Antigravity</option><option>Pi · OpenRouter</option><option>Pi · Grok</option><option>Pi · Kimi Code</option><option>Custom API</option></select>
       <button id="login-start">Add account</button><a href="https://github.com/orbister/orbist/issues/216">Cursor · No Orbist driver</a></div>
-      <div id="login-review" hidden><span id="login-prompt"></span><input id="login-base" aria-label="Base URL" placeholder="https://example.com/v1">
+      <div id="login-review" hidden><span id="login-prompt"></span><div id="custom-endpoint"><label>Base URL <input id="login-base" placeholder="https://example.com/v1"></label>
+      <label>API key <input type="password" id="login-key" autocomplete="off" placeholder="Sample only"></label>
+      <p>Leave the key blank to reuse the key saved for this exact URL.</p></div>
       <button id="login-confirm">Connect</button><button id="login-cancel">Cancel</button></div>
       <div class="list-row"><span class="grow" id="login-account">Claude · Personal</span><button id="account-menu" aria-label="Account menu">⋯</button></div>
       <div id="account-edit" hidden><select aria-label="Account setting" id="account-setting">${["Rename","Use on","Bind first mate","Bind crewmate","Share account","Model slot","Token price","Spending budget","Reserve for interactive","Concurrency cap","Cooldown","Pause","Resume","Disconnect"].map(name => `<option>${name}</option>`).join("")}</select>
@@ -1299,12 +1332,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         const method = $("login-method").value;
         $("login-method").disabled = true;
         $("login-review").hidden = false;
-        $("login-base").hidden = method !== "Custom API";
+        $("custom-endpoint").hidden = method !== "Custom API";
         $("login-prompt").textContent = method.startsWith("Pi") || method === "Custom API" ? "Review destination · Sample vault key ••••" : "Host sign-in · Open in browser · DEMO-1234";
       };
       $("login-cancel").onclick = () => {
         $("login-review").hidden = true;
         $("login-base").value = "";
+        $("login-key").value = "";
         $("login-method").disabled = false;
       };
       $("login-confirm").onclick = () => {
