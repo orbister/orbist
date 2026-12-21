@@ -195,10 +195,27 @@ fn appearance_or_general_state(name: &str) -> Option<State> {
         "settings-appearance-catppuccin-mocha" => (SettingsTab::Appearance, |shell, window, cx| {
             shell.run_setting(&Intent::Theme(4), window, cx);
         }),
-        "settings-appearance-builder" => (SettingsTab::Appearance, |shell, window, cx| {
-            shell.run_setting(&Intent::Theme(2), window, cx);
-            shell.run_setting(&Intent::OpenThemeBuilder(None), window, cx);
-        }),
+        "settings-appearance-builder" => {
+            let mut state = open(Overlay::Settings);
+            state.tab = Some(SettingsTab::Appearance);
+            let dir =
+                std::env::temp_dir().join(format!("orbist-snapshot-themes-{}", std::process::id()));
+            let seed = crate::themes::seed_from_palette(
+                "Harbor Slate",
+                crate::themes::TOKYO_NIGHT_PALETTE,
+            );
+            drop(crate::themes::save_theme(&dir, "Harbor Slate", &seed));
+            state.workspace.settings_data.set_themes_dir(dir);
+            state.prepare = Some(|shell, window, cx| {
+                shell.run_setting(&Intent::Theme(2), window, cx);
+                shell.run_setting(
+                    &Intent::OpenThemeBuilder(Some("harbor-slate".to_owned())),
+                    window,
+                    cx,
+                );
+            });
+            return Some(state);
+        }
         "settings-appearance-long" => {
             let mut state = open(Overlay::Settings);
             state.tab = Some(SettingsTab::Appearance);

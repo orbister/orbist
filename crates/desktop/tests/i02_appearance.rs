@@ -175,6 +175,10 @@ fn general_shows_confirmation_preference_and_groups_local_settings(cx: &mut Test
             "Dictation",
             "Updates",
             "Start over",
+            "Erases saved task attempts. Keeps settings, history and project folders.",
+            "Erases saved tasks, settings and history. Keeps project folders.",
+            "Erases local data, settings, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.",
+            "Erases local data, settings, credentials, autostart and the app, then quits. Keeps projects, checkouts and provider logins.",
         ],
     );
     let confirmations = cx
@@ -182,10 +186,11 @@ fn general_shows_confirmation_preference_and_groups_local_settings(cx: &mut Test
         .or_else(|| cx.debug_bounds("section-Confirmations"))
         .expect("Confirmations heading");
     let local_group = cx
-        .debug_bounds("general-computer-scope")
+        .debug_bounds("On this computer")
         .expect("On this computer heading");
     let dictation = cx
-        .debug_bounds("section-Dictation")
+        .debug_bounds("Dictation")
+        .or_else(|| cx.debug_bounds("section-Dictation"))
         .expect("Dictation heading");
     assert!(confirmations.origin.y < local_group.origin.y);
     assert!(local_group.origin.y < dictation.origin.y);
@@ -234,14 +239,20 @@ fn appearance_and_general_fit_long_locale_and_150_scale(cx: &mut TestAppContext)
     let general_column = cx.debug_bounds("settings-column").expect("general column");
     assert!(general_column.size.width > gpui::px(100.0));
 
-    let single_line_dictation = gpui::px(13.0 * 1.5 * 1.8);
+    let single_line_dictation = gpui::px(14.0 * 1.5 * 1.8);
     for index in 0..3 {
+        let row_sel: &'static str = Box::leak(format!("dictation-row-{index}").into_boxed_str());
         let label_sel: &'static str =
             Box::leak(format!("dictation-label-{index}").into_boxed_str());
         let input_sel: &'static str =
             Box::leak(format!("dictation-input-{index}").into_boxed_str());
+        let row = cx.debug_bounds(row_sel).expect(row_sel);
         let label = cx.debug_bounds(label_sel).expect(label_sel);
         let input = cx.debug_bounds(input_sel).expect(input_sel);
+        assert!(
+            row.size.height >= gpui::px(51.0),
+            "{row_sel} should follow the shared 52px settings row height: {row:?}"
+        );
         assert!(
             label.left() >= general_column.left() && input.right() <= general_column.right(),
             "{label_sel}/{input_sel} overflows settings column: label={label:?} input={input:?} column={general_column:?}"
@@ -255,6 +266,13 @@ fn appearance_and_general_fit_long_locale_and_150_scale(cx: &mut TestAppContext)
             "{label_sel} overlaps {input_sel}: label={label:?} input={input:?}"
         );
     }
+    let verify_row = cx
+        .debug_bounds("dictation-verify-row")
+        .expect("dictation-verify-row");
+    assert!(
+        verify_row.size.height >= gpui::px(51.0) && verify_row.right() <= general_column.right(),
+        "dictation-verify-row should follow shared row style and fit column: {verify_row:?} column={general_column:?}"
+    );
 
     let duration_label = cx
         .debug_bounds("working-files-duration-label")

@@ -500,6 +500,30 @@ fn preview_general() -> GeneralView {
     }
 }
 
+fn default_appearance() -> Appearance {
+    orbist_trace::skip!("Default fixture appearance values");
+    Appearance {
+        theme: 0,
+        custom_theme: None,
+        language: "English".to_owned(),
+        scale: 100,
+        reduced_motion: false,
+        wash: 40,
+        volume: 60,
+        crew_model_names: true,
+        side_by_side: true,
+        keep_maximized: false,
+        pause_when_away: true,
+        notice_sound: true,
+        card_size: 0,
+        group_crew: true,
+        app_font: 0,
+        reading_font: 0,
+        code_font: 0,
+        style: 0,
+    }
+}
+
 impl Default for FixtureSettings {
     fn default() -> Self {
         orbist_trace::skip!("Fixture defaults only");
@@ -510,26 +534,7 @@ impl Default for FixtureSettings {
         };
         Self {
             general: RefCell::new(preview_general()),
-            appearance: RefCell::new(Appearance {
-                theme: 0,
-                custom_theme: None,
-                language: "English".to_owned(),
-                scale: 100,
-                reduced_motion: false,
-                wash: 40,
-                volume: 60,
-                crew_model_names: true,
-                side_by_side: true,
-                keep_maximized: false,
-                pause_when_away: true,
-                notice_sound: true,
-                card_size: 0,
-                group_crew: true,
-                app_font: 0,
-                reading_font: 0,
-                code_font: 0,
-                style: 0,
-            }),
+            appearance: RefCell::new(default_appearance()),
             themes_dir: RefCell::new(None),
             voice: RefCell::new(Voice {
                 download: Download::Ready,

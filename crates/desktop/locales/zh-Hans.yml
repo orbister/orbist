@@ -2010,3 +2010,7 @@ _version: 1
 "Dark": "深色"
 "Light": "浅色"
 "Same as the app font": "与应用字体相同"
+"Erases saved task attempts. Keeps settings, history and project folders.": "清除已保存的任务尝试记录。保留设置、历史记录和项目文件夹。"
+"Erases saved tasks, settings and history. Keeps project folders.": "清除已保存的任务、设置和历史记录。保留项目文件夹。"
+"Erases local data, settings, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.": "清除本地数据、设置、Orbist 凭据和开机自启，然后退出。保留项目、检出目录和提供商登录状态。"
+"Erases local data, settings, credentials, autostart and the app, then quits. Keeps projects, checkouts and provider logins.": "清除本地数据、设置、凭据、开机自启和应用本身，然后退出。保留项目、检出目录和提供商登录状态。"

@@ -2029,3 +2029,7 @@ _version: 1
 "Dark": "Тёмная"
 "Light": "Светлая"
 "Same as the app font": "Как шрифт приложения"
+"Erases saved task attempts. Keeps settings, history and project folders.": "Удаляет сохранённые попытки задач. Сохраняет настройки, историю и папки проектов."
+"Erases saved tasks, settings and history. Keeps project folders.": "Удаляет сохранённые задачи, настройки и историю. Сохраняет папки проектов."
+"Erases local data, settings, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.": "Удаляет локальные данные, настройки, учётные данные Orbist и автозапуск, затем закрывается. Сохраняет проекты, копии репозиториев и входы провайдеров."
+"Erases local data, settings, credentials, autostart and the app, then quits. Keeps projects, checkouts and provider logins.": "Удаляет локальные данные, настройки, учётные данные, автозапуск и приложение, затем закрывается. Сохраняет проекты, копии репозиториев и входы провайдеров."

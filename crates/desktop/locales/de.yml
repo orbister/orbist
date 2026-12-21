@@ -2082,3 +2082,7 @@ _version: 1
 "Dark": "Dunkel"
 "Light": "Hell"
 "Same as the app font": "Wie die App-Schrift"
+"Erases saved task attempts. Keeps settings, history and project folders.": "Löscht gespeicherte Aufgabenversuche. Behält Einstellungen, Verlauf und Projektordner."
+"Erases saved tasks, settings and history. Keeps project folders.": "Löscht gespeicherte Aufgaben, Einstellungen und Verlauf. Behält Projektordner."
+"Erases local data, settings, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.": "Löscht lokale Daten, Einstellungen, Orbist-Zugangsdaten und Autostart und beendet dann. Behält Projekte, Checkouts und Anbieter-Anmeldungen."
+"Erases local data, settings, credentials, autostart and the app, then quits. Keeps projects, checkouts and provider logins.": "Löscht lokale Daten, Einstellungen, Zugangsdaten, Autostart und die App und beendet dann. Behält Projekte, Checkouts und Anbieter-Anmeldungen."

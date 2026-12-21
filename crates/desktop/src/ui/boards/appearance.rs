@@ -913,6 +913,59 @@ fn preview_sample_row() -> AnyElement {
         .into_any_element()
 }
 
+fn preview_actions(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    orbist_trace::skip!("Renders Preview header Undo and Restore defaults buttons");
+    let mut actions: Vec<AnyElement> = vec![
+        act(tr!("Restore defaults"), Intent::ResetAppearance, cx)
+            .min_w_0()
+            .max_w_full()
+            .min_h(px(30.0))
+            .px(px(12.0))
+            .py(px(4.0))
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(theme::hairline_strong())
+            .text_size(size_of(12.5))
+            .child(div().min_w_0().child(tr!("Restore defaults")))
+            .into_any_element(),
+    ];
+    if shell.appearance_undo.is_some() {
+        actions.insert(
+            0,
+            div()
+                .min_w_0()
+                .max_w_full()
+                .debug_selector(|| "undo-appearance".to_owned())
+                .child(
+                    button("undo-appearance", tr!("Undo appearance change"))
+                        .min_w_0()
+                        .max_w_full()
+                        .min_h(px(30.0))
+                        .px(px(12.0))
+                        .py(px(4.0))
+                        .rounded(px(10.0))
+                        .border_1()
+                        .border_color(theme::hairline_strong())
+                        .text_size(size_of(12.5))
+                        .text_color(theme::text())
+                        .child(div().min_w_0().child(tr!("Undo appearance change")))
+                        .focusable()
+                        .tab_stop(true)
+                        .focus(|style| style.border_2().border_color(theme::accent()))
+                        .on_action(cx.listener(|shell, _: &super::super::Open, window, cx| {
+                            shell.undo_appearance(window, cx);
+                            cx.stop_propagation();
+                        }))
+                        .on_click(cx.listener(|shell, _, window, cx| {
+                            shell.undo_appearance(window, cx);
+                        })),
+                )
+                .into_any_element(),
+        );
+    }
+    actions
+}
+
 fn appearance_preview(shell: &Shell, now: &Appearance, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Render representative controls using the current appearance");
     let theme_label = now
@@ -921,39 +974,7 @@ fn appearance_preview(shell: &Shell, now: &Appearance, cx: &mut Context<Shell>) 
         .and_then(|slug| shell.themes_catalog.find(slug).map(|c| c.name.as_str()))
         .or_else(|| THEMES.get(now.theme).map(|name| crate::locale::shown(name)))
         .unwrap_or_else(|| crate::locale::shown(THEMES[0]));
-    let mut actions: Vec<AnyElement> = vec![
-        outline(
-            tr!("Restore defaults"),
-            tr!("Restore defaults"),
-            Intent::ResetAppearance,
-            cx,
-        )
-        .into_any_element(),
-    ];
-    if shell.appearance_undo.is_some() {
-        actions.insert(
-            0,
-            button("undo-appearance", tr!("Undo appearance change"))
-                .flex_none()
-                .h(px(30.0))
-                .px(px(12.0))
-                .rounded(px(10.0))
-                .border_1()
-                .border_color(theme::hairline_strong())
-                .text_size(size_of(12.5))
-                .text_color(theme::text())
-                .child(tr!("Undo appearance change"))
-                .focusable()
-                .tab_stop(true)
-                .focus(|style| style.border_2().border_color(theme::accent()))
-                .on_action(cx.listener(|shell, _: &super::super::Open, window, cx| {
-                    shell.undo_appearance(window, cx);
-                    cx.stop_propagation();
-                }))
-                .on_click(cx.listener(|shell, _, window, cx| shell.undo_appearance(window, cx)))
-                .into_any_element(),
-        );
-    }
+    let actions = preview_actions(shell, cx);
     section(
         tr!("Preview"),
         super::card()
@@ -986,7 +1007,8 @@ fn appearance_preview(shell: &Shell, now: &Appearance, cx: &mut Context<Shell>) 
                     .child(
                         div()
                             .flex()
-                            .flex_none()
+                            .min_w_0()
+                            .max_w_full()
                             .flex_wrap()
                             .items_center()
                             .justify_end()

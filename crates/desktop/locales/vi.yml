@@ -2029,3 +2029,7 @@ _version: 1
 "Dark": "Tối"
 "Light": "Sáng"
 "Same as the app font": "Giống phông ứng dụng"
+"Erases saved task attempts. Keeps settings, history and project folders.": "Xóa các lượt chạy tác vụ đã lưu. Giữ cài đặt, lịch sử và thư mục dự án."
+"Erases saved tasks, settings and history. Keeps project folders.": "Xóa tác vụ đã lưu, cài đặt và lịch sử. Giữ thư mục dự án."
+"Erases local data, settings, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.": "Xóa dữ liệu cục bộ, cài đặt, thông tin đăng nhập Orbist và tự động khởi chạy rồi thoát. Giữ dự án, bản checkout và đăng nhập nhà cung cấp."
+"Erases local data, settings, credentials, autostart and the app, then quits. Keeps projects, checkouts and provider logins.": "Xóa dữ liệu cục bộ, cài đặt, thông tin đăng nhập, tự động khởi chạy và ứng dụng rồi thoát. Giữ dự án, bản checkout và đăng nhập nhà cung cấp."

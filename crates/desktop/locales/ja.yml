@@ -2029,3 +2029,7 @@ _version: 1
 "Dark": "ダーク"
 "Light": "ライト"
 "Same as the app font": "アプリフォントと同じ"
+"Erases saved task attempts. Keeps settings, history and project folders.": "保存されたタスクの試行履歴を削除します。設定、履歴、プロジェクトフォルダーは保持されます。"
+"Erases saved tasks, settings and history. Keeps project folders.": "保存されたタスク、設定、履歴を削除します。プロジェクトフォルダーは保持されます。"
+"Erases local data, settings, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.": "ローカルデータ、設定、Orbist の認証情報、自動起動を削除して終了します。プロジェクト、チェックアウト、プロバイダーのログインは保持されます。"
+"Erases local data, settings, credentials, autostart and the app, then quits. Keeps projects, checkouts and provider logins.": "ローカルデータ、設定、認証情報、自動起動、アプリを削除して終了します。プロジェクト、チェックアウト、プロバイダーのログインは保持されます。"

@@ -1084,7 +1084,10 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         SettingsRow {
             icon: "trash",
             label: tr!("Purge task data").to_owned(),
-            hint: None,
+            hint: Some(
+                tr!("Erases saved task attempts. Keeps settings, history and project folders.")
+                    .to_owned(),
+            ),
             keycap: None,
             control: Control::Button {
                 action: tr!("Purge").to_owned(),
@@ -1094,7 +1097,9 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         SettingsRow {
             icon: "drop",
             label: tr!("Delete all local data").to_owned(),
-            hint: None,
+            hint: Some(
+                tr!("Erases saved tasks, settings and history. Keeps project folders.").to_owned(),
+            ),
             keycap: None,
             control: Control::Button {
                 action: tr!("Delete").to_owned(),
@@ -1104,7 +1109,10 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         SettingsRow {
             icon: "reset",
             label: tr!("Reset this computer").to_owned(),
-            hint: None,
+            hint: Some(
+                tr!("Erases local data, settings, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.")
+                    .to_owned(),
+            ),
             keycap: None,
             control: Control::Button {
                 action: tr!("Reset Orbist…").to_owned(),
@@ -1114,7 +1122,10 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         SettingsRow {
             icon: "close",
             label: tr!("Remove the app").to_owned(),
-            hint: None,
+            hint: Some(
+                tr!("Erases local data, settings, credentials, autostart and the app, then quits. Keeps projects, checkouts and provider logins.")
+                    .to_owned(),
+            ),
             keycap: None,
             control: Control::Button {
                 action: tr!("Uninstall Orbist…").to_owned(),

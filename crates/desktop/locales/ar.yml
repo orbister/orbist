@@ -2080,3 +2080,7 @@ _version: 1
 "Dark": "داكن"
 "Light": "فاتح"
 "Same as the app font": "نفس خط التطبيق"
+"Erases saved task attempts. Keeps settings, history and project folders.": "يمسح محاولات المهام المحفوظة. يحتفظ بالإعدادات والسجل ومجلدات المشاريع."
+"Erases saved tasks, settings and history. Keeps project folders.": "يمسح المهام المحفوظة والإعدادات والسجل. يحتفظ بمجلدات المشاريع."
+"Erases local data, settings, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.": "يمسح البيانات المحلية والإعدادات وبيانات اعتماد Orbist والتشغيل التلقائي ثم يخرج. يحتفظ بالمشاريع والنسخ المستخرجة وتسجيلات دخول الموفّرين."
+"Erases local data, settings, credentials, autostart and the app, then quits. Keeps projects, checkouts and provider logins.": "يمسح البيانات المحلية والإعدادات وبيانات الاعتماد والتشغيل التلقائي والتطبيق ثم يخرج. يحتفظ بالمشاريع والنسخ المستخرجة وتسجيلات دخول الموفّرين."

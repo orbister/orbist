@@ -18,16 +18,21 @@ fn line(
     let is_duration = label == tr!("How long to keep working files");
     let mut row = div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(12.0))
         .min_h(px(52.0))
         .px(px(16.0))
-        .py(px(8.0))
+        .py(px(10.0))
         .child(icon(name, 16.0, theme::quiet()))
         .child(
             div()
                 .flex_1()
-                .min_w_0()
+                .min_w(if is_duration {
+                    size_of(260.0)
+                } else {
+                    px(150.0)
+                })
                 .flex()
                 .flex_col()
                 .gap(px(3.0))
@@ -133,10 +138,6 @@ fn working_files(view: &GeneralView, cx: &mut Context<Shell>) -> AnyElement {
                 ),
                 false,
                 vec![
-                    boards::label(format!("{how}, {}", days_label(view.keep_days)))
-                        .debug_selector(|| "working-files-duration-value".to_owned())
-                        .child(mono(days_label(view.keep_days), 12.0))
-                        .into_any_element(),
                     div()
                         .debug_selector(|| "working-files-duration-segmented".to_owned())
                         .child(boards::segmented(how, options, picked, cx))
