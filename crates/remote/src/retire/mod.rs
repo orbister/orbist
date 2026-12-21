@@ -317,7 +317,7 @@ pub fn validate_options(o: &RetirementOptions) -> Result<(), Refusal> {
     if o.wait_timeout_secs > MAX_RETIRE_WAIT_SECS {
         return Err(Refusal::new(
             "invalid_options",
-            format!("waitTimeoutSecs is at most {MAX_RETIRE_WAIT_SECS} (24 hours)."),
+            "waitTimeoutSecs is at most 86400 (24 hours).",
         ));
     }
     Ok(())

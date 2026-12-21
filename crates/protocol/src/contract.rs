@@ -278,7 +278,7 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(3)]
+    #[kani::unwind(13)]
     fn home_features_can_update__requires_connection_and_supported_change() {
         let major = kani::any();
         let connection = kani::any();
@@ -295,7 +295,7 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(3)]
+    #[kani::unwind(24)]
     fn home_features_hears_while_reading__legacy_views_need_named_change_or_newer_home() {
         let home_major = kani::any();
         let view_major = kani::any();

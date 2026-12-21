@@ -288,8 +288,8 @@ impl RunControl {
 const BRAIN_CHECK_MARGIN_MS: u64 = 5_000;
 
 #[derive(Debug)]
-pub struct BrainPermit {
-    until: Instant,
+pub struct BrainPermit<T = Instant> {
+    until: T,
     until_wall_ms: u64,
     fence: u64,
 }
@@ -305,19 +305,36 @@ pub fn permit_of(
     orbist_trace::skip!(
         "permit_of is a deterministic or low-level step of the run control bookkeeping and its owning caller records the resulting state change"
     );
+    permit_until(
+        live_fence,
+        expires_at_ms,
+        checked_at_ms,
+        |left| sent.checked_add(left),
+        sent_wall_ms,
+    )
+}
+
+fn permit_until<T>(
+    live_fence: Option<u64>,
+    expires_at_ms: u64,
+    checked_at_ms: u64,
+    deadline: impl FnOnce(Duration) -> Option<T>,
+    sent_wall_ms: u64,
+) -> Option<BrainPermit<T>> {
+    orbist_trace::skip!("Computes both deadlines before a run is admitted");
     let left = expires_at_ms
         .saturating_sub(checked_at_ms)
         .checked_sub(BRAIN_CHECK_MARGIN_MS)?;
     Some(BrainPermit {
-        until: sent.checked_add(Duration::from_millis(left))?,
+        until: deadline(Duration::from_millis(left))?,
         until_wall_ms: sent_wall_ms.checked_add(left)?,
         fence: live_fence?,
     })
 }
 
-impl BrainPermit {
+impl<T: Ord> BrainPermit<T> {
     #[must_use]
-    pub fn valid_at(&self, current_fence: Option<u64>, now: Instant, now_wall_ms: u64) -> bool {
+    pub fn valid_at(&self, current_fence: Option<u64>, now: T, now_wall_ms: u64) -> bool {
         orbist_trace::skip!(
             "BrainPermit::valid_at is a read-only or arithmetic helper for the run control bookkeeping; its caller records any transition"
         );
@@ -426,16 +443,16 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(5)]
     fn run_log_receive__scope_must_be_complete_and_exact() {
-        let mut row = report(1, Status::Started);
         let blank: bool = kani::any();
         let i = kani::any::<u8>() % 4;
-        let value = match i {
-            0 => &mut row.scope.origin,
-            1 => &mut row.scope.task,
-            2 => &mut row.scope.run,
-            _ => &mut row.scope.worker,
+        let value = if blank { " " } else { "x" };
+        let mut row = report(1, Status::Started);
+        row.scope = RunScope {
+            origin: if i == 0 { value } else { "o" }.into(),
+            task: if i == 1 { value } else { "t" }.into(),
+            run: if i == 2 { value } else { "r" }.into(),
+            worker: if i == 3 { value } else { "w" }.into(),
         };
-        *value = if blank { " ".into() } else { "x".into() };
         let mut log = RunLog::new(if blank { row.scope.clone() } else { scope() });
         assert_eq!(log.receive(row), Err(ReportError::WrongScope));
         assert!(log.reports().is_empty());
@@ -585,13 +602,18 @@ mod proofs {
     }
 
     #[kani::proof]
-    fn permit_of__needs_live_fence_margin_and_representable_wall_deadline() {
-        let sent = Instant::now();
+    fn permit_until__needs_fence_margin_and_representable_deadlines() {
+        let sent = if kani::any() {
+            Duration::MAX
+        } else {
+            Duration::ZERO
+        };
         let fence = kani::any::<Option<u64>>();
         let checked = kani::any::<u64>();
         let expiry = kani::any::<u64>();
         let wall = kani::any::<u64>();
-        let result = super::permit_of(fence, expiry, checked, sent, wall);
+        let result =
+            super::permit_until(fence, expiry, checked, |left| sent.checked_add(left), wall);
         let left = expiry
             .checked_sub(checked)
             .and_then(|n| n.checked_sub(5000));
@@ -611,7 +633,7 @@ mod proofs {
 
     #[kani::proof]
     fn brain_permit_valid_at__both_clocks_and_current_fence_are_required() {
-        let base = Instant::now();
+        let base = Duration::ZERO;
         let end = kani::any::<u32>();
         let offset = kani::any::<u32>();
         let permit = BrainPermit {

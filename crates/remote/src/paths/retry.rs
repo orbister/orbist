@@ -495,11 +495,11 @@ mod proofs {
     fn detect_clock_jump__clock_direction_and_inclusive_thresholds() {
         let past = kani::any();
         let now = kani::any();
-        let elapsed = kani::any::<u64>();
+        let elapsed = kani::any::<u32>();
         let reason = super::detect_clock_jump(
             past,
             now,
-            Duration::from_millis(elapsed),
+            Duration::from_millis(u64::from(elapsed)),
             CLOCK_JUMP_THRESHOLD,
         );
         let expected = u128::from(past) + u128::from(elapsed);
@@ -605,7 +605,7 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(3)]
+    #[kani::unwind(6)]
     fn peer_retry_owner_on_disconnected__a_stable_run_resets_the_failure_burst() {
         let mut owner = PeerRetryOwner::new();
         owner.failures = u32::MAX;

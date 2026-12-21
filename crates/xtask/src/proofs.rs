@@ -652,7 +652,7 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(2)]
+    #[kani::unwind(4)]
     fn harness_target__a_similar_name_without_a_direct_call_is_insufficient() {
         let mut facts = Facts::default();
         let correct_call = kani::any();
