@@ -191,6 +191,39 @@ fn every_translation_answers_an_english_key_with_the_same_placeholders() {
 }
 
 #[test]
+fn account_and_usage_chrome_has_translations_in_every_locale() {
+    let keys = [
+        "5-hour session",
+        "Weekly",
+        "{model} weekly",
+        "Quota plan",
+        "Claude 5-hour",
+        "Find a setting",
+        "All",
+        "Subscription",
+        "this computer",
+        "using quota faster than planned",
+        "Claude usage polling",
+        "Recheck",
+        "Installed {version}",
+    ];
+    for &(_, code) in orbist_desktop::locale::LOCALES {
+        if code == "en" {
+            continue;
+        }
+        let translations = locale(code);
+        for key in keys {
+            assert!(
+                translations
+                    .get(key)
+                    .is_some_and(|label| !label.trim().is_empty() && label != key),
+                "{code} missing translation for {key:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn only_trace_skip_reasons_escape_the_view_text_check() {
     let found = literals(
         "orbist_trace::skip!(\n    \"Render only; callers record changes\"\n);\ndiv().child(\"Tailscale is down\");",

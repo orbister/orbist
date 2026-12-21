@@ -3791,10 +3791,10 @@ impl IntelligenceSource for Home {
 
     fn cli_versions(&self) -> Vec<crate::sources::CliVersionRow> {
         orbist_trace::skip!("Read-only projection of per-host CLI version statuses");
-        let coordinator = self.coordinator();
+        let mut coordinator = self.coordinator();
         let local_name = coordinator.identity().device_name.clone();
         let remote = self.link.mirror().remote;
-        let Ok(rows) = desktop::cli_versions::cli_statuses(&coordinator) else {
+        let Ok(rows) = desktop::cli_versions::cli_statuses(&mut coordinator) else {
             return Vec::new();
         };
         rows.into_iter()

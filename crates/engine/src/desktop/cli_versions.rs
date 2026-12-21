@@ -1,6 +1,6 @@
 use orbist_fleet::{Coordinator, ReplicaError};
 
-use super::{Journal, RunState, host, members};
+use super::{Journal, RunState, host};
 use crate::{
     execution::{
         self, Harness, SignIn,
@@ -20,6 +20,7 @@ const TRACKED_HARNESSES: [Harness; 4] = [
 ];
 
 fn commit(home: &mut Coordinator, changes: &[orbist_store::Change]) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Caller emits the domain event for committed CLI version changes");
     home.commit_with(None, changes)
         .map_err(|_| ReplicaError::Unreplicated)
 }
@@ -54,7 +55,7 @@ fn sync_sign_in_version(
     let mut changes = Vec::new();
     for (key, mut sign_in) in journal::entries::<SignIn>(home, "sign-in/")? {
         if sign_in.harness == harness && sign_in.version != version {
-            sign_in.version = version.to_owned();
+            version.clone_into(&mut sign_in.version);
             changes.push(journal::put(key, &sign_in)?);
         }
     }
@@ -72,16 +73,19 @@ fn sync_sign_in_version(
     Ok(())
 }
 
-pub fn cli_statuses(home: &Coordinator) -> Result<Vec<HostCliStatus>, ReplicaError> {
+pub fn cli_statuses(home: &mut Coordinator) -> Result<Vec<HostCliStatus>, ReplicaError> {
     orbist_trace::skip!("Read-only projection of per-host CLI version records");
-    let local_name = home.identity().device_name.as_str();
-    let mut rows = list_cli_statuses(home)?;
-    let _known_members = members(home)?;
+    let mut rows = list_cli_statuses(&Journal(home))?;
     for row in &mut rows {
-        if row.host == local_name {
+        if row.host == home.identity().device_name {
             row.active_sessions = active_sessions_for(home, row.harness)?;
         }
-        row.broken_routes = check_routes(home, row.harness, row.installed.is_some(), row.login_ok)?;
+        row.broken_routes = check_routes(
+            &Journal(home),
+            row.harness,
+            row.installed.is_some(),
+            row.login_ok,
+        )?;
     }
     Ok(rows)
 }
@@ -91,6 +95,7 @@ pub fn check_cli_versions(
     ops: &impl CliHostOps,
     now: u64,
 ) -> Result<Vec<HostCliStatus>, ReplicaError> {
+    orbist_trace::skip!("probe_host_status and sync_sign_in_version record each host transition");
     let host_name = home.identity().device_name.clone();
     let mut rows = Vec::with_capacity(TRACKED_HARNESSES.len());
     for harness in TRACKED_HARNESSES {
@@ -119,6 +124,9 @@ pub fn update_cli_on_host(
     offline: bool,
     now: u64,
 ) -> Result<CliUpdateOutcome, ReplicaError> {
+    orbist_trace::skip!(
+        "update_harness_cli emits cli.updated, cli.update_blocked or cli.update_failed"
+    );
     let active = active_sessions_for(home, harness)?;
     let accounts = accounts_for(home, harness)?;
     let outcome = cli_versions::update_harness_cli(
@@ -148,6 +156,7 @@ pub fn recheck_cli_on_host(
     ops: &impl CliHostOps,
     now: u64,
 ) -> Result<HostCliStatus, ReplicaError> {
+    orbist_trace::skip!("recheck_harness_cli emits cli.rechecked");
     let active = active_sessions_for(home, harness)?;
     let accounts = accounts_for(home, harness)?;
     let status = cli_versions::recheck_harness_cli(

@@ -42,6 +42,7 @@ impl RealCliHost {
         transport: Arc<dyn QuotaTransport>,
         allow_network: bool,
     ) -> Self {
+        orbist_trace::skip!("Constructs a per-request CLI host adapter");
         Self {
             programs,
             transport,
@@ -51,6 +52,7 @@ impl RealCliHost {
     }
 
     fn snapshot(&self, harness: Harness, account: &str) -> Result<HarnessSnapshot, String> {
+        orbist_trace::skip!("Per-request snapshot cache avoiding duplicate probes");
         let key = (harness, account.to_owned());
         if let Some(cached) = self.snapshots.borrow().get(&key) {
             return cached.clone();
@@ -136,10 +138,12 @@ fn fetch_latest_version(url: &str) -> Option<String> {
 
 impl CliHostOps for RealCliHost {
     fn installed_version(&self, harness: Harness) -> Option<String> {
+        orbist_trace::skip!("Fresh CLI version probe; caller persists status transition");
         probe_harness_version_fresh(&self.programs, harness)
     }
 
     fn install_info(&self, harness: Harness) -> (CliInstallMethod, bool) {
+        orbist_trace::skip!("Read-only install path and writability inspection");
         let Some((program, _)) = driver_command(harness) else {
             return (CliInstallMethod::Unknown, false);
         };
@@ -153,6 +157,7 @@ impl CliHostOps for RealCliHost {
     }
 
     fn available_version(&self, harness: Harness, method: CliInstallMethod) -> Option<String> {
+        orbist_trace::skip!("Read-only published release lookup gated by allow_network");
         if !self.allow_network {
             return None;
         }
@@ -192,6 +197,7 @@ impl CliHostOps for RealCliHost {
     }
 
     fn check_login(&self, harness: Harness, account: &str) -> Result<bool, String> {
+        orbist_trace::skip!("Login status probe delegated to cached quota snapshot");
         if !self.allow_network {
             return Err("Network access is disabled in offline mode".into());
         }
@@ -203,6 +209,7 @@ impl CliHostOps for RealCliHost {
     }
 
     fn list_models(&self, harness: Harness) -> Result<Vec<Model>, String> {
+        orbist_trace::skip!("Model listing read from cached harness snapshots");
         let cached = self.snapshots.borrow();
         let mut models = Vec::new();
         for ((entry_harness, _), outcome) in cached.iter() {
@@ -224,6 +231,7 @@ impl CliHostOps for RealCliHost {
     }
 
     fn read_quota(&self, harness: Harness, account: &str) -> Result<HarnessSnapshot, String> {
+        orbist_trace::skip!("Quota reading returned from per-request snapshot cache");
         if !self.allow_network {
             return Err("Network access is disabled in offline mode".into());
         }
@@ -232,12 +240,14 @@ impl CliHostOps for RealCliHost {
 }
 
 fn refused(reason: impl ToString) -> LocalReply {
+    orbist_trace::skip!("Formats a refusal reply payload");
     LocalReply::Refused {
         reason: reason.to_string(),
     }
 }
 
-pub(crate) fn list(home: &Coordinator) -> LocalReply {
+pub(crate) fn list(home: &mut Coordinator) -> LocalReply {
+    orbist_trace::skip!("Read-only projection of per-host CLI versions");
     desktop::cli_versions::cli_statuses(home).map_or_else(refused, |statuses| {
         match serde_json::to_value(statuses) {
             Ok(value) => LocalReply::Output(value),
@@ -271,6 +281,9 @@ pub(crate) fn update(
     host: &str,
     harness: &str,
 ) -> LocalReply {
+    orbist_trace::skip!(
+        "update_cli_on_host emits cli.updated, cli.update_blocked or cli.update_failed"
+    );
     let Some(harness) = parse_harness_key(harness) else {
         return refused(format!("unknown harness: {harness}"));
     };

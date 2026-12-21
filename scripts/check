@@ -141,6 +141,7 @@ run_check 'Installer syntax' sh -n packaging/install/install.sh
 run_check 'Installer behaviour' python3 scripts/install_test.py
 run_check 'Release packaging' python3 scripts/package_test.py
 run_check 'Release matrix verifier' python3 -B -m unittest scripts/verify_release_matrix_test.py
+run_check 'CI test inventory' python3 scripts/ci_tests.py
 run_check 'Rust format' cargo fmt --all --check
 run_check 'Rust comments' cargo --locked xtask no-comments
 run_check 'Debug trace coverage' cargo --locked xtask trace-coverage

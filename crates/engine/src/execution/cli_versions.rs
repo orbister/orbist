@@ -545,7 +545,7 @@ fn record_recheck_quota(
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct StatusUpdate<'a> {
     previous: Option<&'a HostCliStatus>,
     host: &'a str,
@@ -700,6 +700,7 @@ fn record_stopped_update(
     journal: &mut impl Durable,
     stopped: StoppedUpdate<'_>,
 ) -> Result<HostCliStatus, ReplicaError> {
+    orbist_trace::skip!("Caller emits cli.update_blocked or cli.update_failed event");
     let broken_routes = check_routes(
         journal,
         stopped.request.harness,
@@ -836,6 +837,7 @@ pub fn probe_host_status(
     ops: &impl CliHostOps,
     now: u64,
 ) -> Result<HostCliStatus, ReplicaError> {
+    orbist_trace::skip!("save_cli_status emits cli.status_saved for the probed host");
     let previous = load_cli_status(journal, host, harness)?;
     let installed = ops
         .installed_version(harness)

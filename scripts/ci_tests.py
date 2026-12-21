@@ -32,7 +32,7 @@ SUITES = {
             lib:orbist_domain i01_delegation n05_failover split_task_key_oracle_replay
         """,
         "orbist-engine": """
-            lib:orbist_engine debug_trace desktop_api desktop_fleet i01_delegation i03_accounts
+            lib:orbist_engine cli_versions debug_trace desktop_api desktop_fleet i01_delegation i03_accounts
             i03_system1 i04_delivery i05_tools i06_adapters i06_consent i06_custody i06_gate
             i06_personal_cloud i06_system1 i08_compatibility i09_diagnostics n02_retirement n03_accounts
             n03_configuration n03_isolation n03_native n03_native_runtime n03_personal_cloud n03_shared
