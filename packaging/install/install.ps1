@@ -80,7 +80,8 @@ function Get-MissingVoiceDeps {
     $missing = @()
     foreach ($tool in 'ffmpeg', 'ffplay', 'whisper-cli') {
         if (!(Get-Command $tool -ErrorAction SilentlyContinue) -and
-            !(Test-Path -LiteralPath (Join-Path $bin "$tool.exe") -PathType Leaf)) {
+            !(Test-Path -LiteralPath (Join-Path $bin "$tool.exe") -PathType Leaf) -and
+            !(Test-Path -LiteralPath (Join-Path $Prefix "$tool.exe") -PathType Leaf)) {
             $missing += $tool
         }
     }

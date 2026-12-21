@@ -236,7 +236,8 @@ voice_deps_hint() {
             ids=$(sed -n 's/^ID=//p; s/^ID_LIKE=//p' < "$release_file" | tr "\"'\n\t" ' ')
             case " $ids " in
                 *" debian "*|*" ubuntu "*) ff_cmd="${priv}apt-get update && ${priv}apt-get install -y ffmpeg" ;;
-                *" fedora "*|*" rhel "*|*" centos "*) ff_cmd="${priv}dnf install -y ffmpeg" ;;
+                *" fedora "*) ff_cmd="${priv}dnf install -y ffmpeg-free" ;;
+                *" rhel "*|*" centos "*) ff_cmd="${priv}dnf install -y ffmpeg" ;;
                 *" alpine "*) ff_cmd="${priv}apk add ffmpeg" ;;
                 *" arch "*) ff_cmd="${priv}pacman -S --needed ffmpeg" ;;
             esac
@@ -254,7 +255,7 @@ voice_deps_hint() {
         if command -v brew >/dev/null 2>&1; then
             wh_cmd="brew install whisper-cpp"
         else
-            wh_cmd="git clone --depth 1 https://github.com/ggml-org/whisper.cpp && cmake -B whisper.cpp/build whisper.cpp && cmake --build whisper.cpp/build --target whisper-cli && install -Dm755 whisper.cpp/build/bin/whisper-cli \"$prefix/bin/whisper-cli\""
+            wh_cmd="git clone --depth 1 --branch v1.7.5 https://github.com/ggml-org/whisper.cpp && cmake -B whisper.cpp/build whisper.cpp -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON && cmake --build whisper.cpp/build --target whisper-cli && install -Dm755 whisper.cpp/build/bin/whisper-cli \"$prefix/bin/whisper-cli\""
         fi
         voice_hint="${voice_hint:+$voice_hint; }$wh_cmd"
     fi
@@ -307,7 +308,7 @@ provision_voice_deps() {
             run_priv apt-get update && run_priv apt-get install -y ffmpeg || true
         elif command -v dnf >/dev/null 2>&1; then
             echo 'Provisioning ffmpeg and ffplay...'
-            run_priv dnf install -y ffmpeg || true
+            run_priv dnf install -y ffmpeg-free || run_priv dnf install -y ffmpeg || true
         elif command -v apk >/dev/null 2>&1; then
             echo 'Provisioning ffmpeg and ffplay...'
             run_priv apk add ffmpeg || true
@@ -335,6 +336,19 @@ provision_voice_deps() {
         elif command -v pacman >/dev/null 2>&1 && pacman -Si whisper.cpp >/dev/null 2>&1; then
             echo 'Provisioning whisper-cli...'
             run_priv pacman -S --needed --noconfirm whisper.cpp || true
+        elif command -v git >/dev/null 2>&1 && command -v cmake >/dev/null 2>&1 &&
+            { command -v c++ >/dev/null 2>&1 || command -v g++ >/dev/null 2>&1 || command -v clang++ >/dev/null 2>&1; }; then
+            echo 'Provisioning whisper-cli from whisper.cpp source...'
+            wh_work=$(mktemp -d)
+            if git clone --depth 1 --branch v1.7.5 https://github.com/ggml-org/whisper.cpp "$wh_work/src" &&
+                cmake -B "$wh_work/build" "$wh_work/src" -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON &&
+                cmake --build "$wh_work/build" --target whisper-cli &&
+                [ -x "$wh_work/build/bin/whisper-cli" ]; then
+                mkdir -p "$prefix/bin"
+                cp "$wh_work/build/bin/whisper-cli" "$prefix/bin/whisper-cli"
+                chmod 755 "$prefix/bin/whisper-cli"
+            fi
+            rm -rf "$wh_work"
         fi
     fi
     hash -r 2>/dev/null || true
