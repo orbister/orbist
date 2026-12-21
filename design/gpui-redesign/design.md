@@ -116,7 +116,7 @@ Integrations names each service health state in text as well as with a status ma
 
 Appearance leads with a preview using the current theme, typography and scale. Undo restores the last visual setting without changing unrelated preferences.
 
-Secrets shows local availability beside each reference. Show affected use before replacement or revocation. Keep replacement entry masked and separate from the add form. Clear it on cancel, success or target change.
+Secrets shows local availability and expiry beside each reference. Say “Expiry unknown” when the store has no date. While locked, show metadata and Check again. Hide credential actions and entry forms. Keep Check and Copy hidden for unavailable references. Opening Replace focuses the masked input for keyboard use. Show affected use before replacement or revocation. Keep replacement entry masked and separate from the add form. Clear it on cancel, success or target change.
 
 Keyboard settings filter shortcut names and current bindings as the user types; a no-match state suggests another search. Test shortcuts reports the action for one keystroke without running it.
 

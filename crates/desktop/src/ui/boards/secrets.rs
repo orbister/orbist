@@ -196,8 +196,11 @@ fn replacement(
         )
 }
 
-fn secret(secret: &Secret, shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+fn secret(secret: &Secret, unlocked: bool, shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Render credential labels without values");
+    if !unlocked {
+        return reference(secret).into_any_element();
+    }
     let used = secret.use_note != UNUSED;
     let name = secret.name.clone();
     let menu = format!("end-secret:{name}");
@@ -416,13 +419,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         .secrets
         .iter()
         .filter(|entry| !entry.protected)
-        .map(|entry| {
-            if board.unlocked {
-                secret(entry, shell, cx)
-            } else {
-                reference(entry).into_any_element()
-            }
-        })
+        .map(|entry| secret(entry, board.unlocked, shell, cx))
         .collect();
     let protected = board
         .secrets
