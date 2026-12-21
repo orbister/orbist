@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="approval_card_title_with_task">Approuver sur %1$s : %2$s</string>
+    <string name="approval_card_title_no_task">Approuver sur %1$s</string>
+    <string name="approval_card_desktop_only">Les commandes ne peuvent être approuvées que sur l’ordinateur.</string>
+    <string name="approval_card_command_missing">Commande non fournie</string>
+    <string name="approval_card_risk_read_only">Lecture seule</string>
+    <string name="approval_card_risk_writes">Écrit des fichiers</string>
+    <string name="approval_card_risk_network">Utilise le réseau</string>
+    <string name="approval_card_risk_secrets">Lit des secrets</string>
+    <string name="approval_card_risk_unknown">Risque inconnu</string>
+    <string name="card_outcome_done">Terminé</string>
+    <string name="card_outcome_failed">Échoué</string>
+    <string name="card_time_just_now">À l’instant</string>
+    <string name="card_time_minutes_ago">il y a %1$d min</string>
+    <string name="card_time_hours_ago">il y a %1$d h</string>
+    <string name="card_time_days_ago">il y a %1$d j</string>
+</resources>

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="approval_card_title_with_task">Aprobar en %1$s: %2$s</string>
+    <string name="approval_card_title_no_task">Aprobar en %1$s</string>
+    <string name="approval_card_desktop_only">Los comandos solo se pueden aprobar en el ordenador.</string>
+    <string name="approval_card_command_missing">Comando no proporcionado</string>
+    <string name="approval_card_risk_read_only">Solo lectura</string>
+    <string name="approval_card_risk_writes">Escribe archivos</string>
+    <string name="approval_card_risk_network">Usa la red</string>
+    <string name="approval_card_risk_secrets">Lee secretos</string>
+    <string name="approval_card_risk_unknown">Riesgo desconocido</string>
+    <string name="card_outcome_done">Hecho</string>
+    <string name="card_outcome_failed">Falló</string>
+    <string name="card_time_just_now">Ahora mismo</string>
+    <string name="card_time_minutes_ago">hace %1$d min</string>
+    <string name="card_time_hours_ago">hace %1$d h</string>
+    <string name="card_time_days_ago">hace %1$d d</string>
+</resources>

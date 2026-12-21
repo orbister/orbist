@@ -146,6 +146,25 @@ public struct PhoneCard: Decodable, Identifiable, Sendable {
     public var isFirstmateOwn: Bool { author == "firstmate" && meta == "firstmate" }
     public var reviewTaskId: String? { value["reviewTaskId"].text }
     public var taskID: String? { value["taskId"].text }
+    public var taskKey: String? { value["taskKey"].text.flatMap { $0.isEmpty ? nil : $0 } }
+    public var taskTitle: String? { value["taskTitle"].text.flatMap { $0.isEmpty ? nil : $0 } }
+    public var projectID: String? { value["projectId"].text.flatMap { $0.isEmpty ? nil : $0 } }
+    public var cardKind: String? { value["cardKind"].text.flatMap { $0.isEmpty ? nil : $0 } }
+    public var outcome: String? { value["outcome"].text.flatMap { $0.isEmpty ? nil : $0 } }
+    /// Creation time in epoch milliseconds, or nil when missing, zero, negative, or non-finite.
+    public var createdAtMs: Double? {
+        guard let at = value["createdAt"].numeric, at.isFinite, at > 0 else { return nil }
+        return at
+    }
+    public var isApprovalOnlyOnComputer: Bool {
+        value["approvalOnlyOnComputer"].flag
+            || cardKind == "approval"
+            || (cardKind == nil && value["title"].text == "Approval")
+    }
+    public var approvalComputer: String? { value["computer"].text.flatMap { $0.isEmpty ? nil : $0 } }
+    public var approvalCommand: String? { value["command"].text.flatMap { $0.isEmpty ? nil : $0 } }
+    public var approvalRisk: String? { value["risk"].text.flatMap { $0.isEmpty ? nil : $0 } }
+    public var approvalFolder: String? { value["folder"].text.flatMap { $0.isEmpty ? nil : $0 } }
     public var awaiting: String? { value["awaiting"].text }
     public var sentBackAt: Double? { value["sentBackAt"].numeric }
     public var body: String { value["body"].text! }
@@ -176,7 +195,8 @@ public struct PhoneCard: Decodable, Identifiable, Sendable {
     /// INF-1670: the Mac's stuck alert is the host's, and names the first mate as the one who answers it; the Mac's
     /// own card for a crewmate's ask names that crewmate (`cardAnswerer` on the Mac).
     public var takesReplies: Bool {
-        value["replies"] != .bool(false)
+        !isApprovalOnlyOnComputer
+            && value["replies"] != .bool(false)
             && (author == "firstmate" || value["answeredBy"] == .string("firstmate")
                 || ((author == "crewmate" || value["answeredBy"] == .string("crewmate"))
                     && value["taskId"].text != nil))

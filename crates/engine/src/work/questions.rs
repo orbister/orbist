@@ -10,7 +10,7 @@ fn blocked_prefix(task: &str) -> String {
 
 pub fn block(home: &mut Coordinator, task: &str, question: &str) -> Result<(), PublishError> {
     let key = format!("{}{question}", blocked_prefix(task));
-    let change = journal::put(key, &question).map_err(|_| Refusal::StorageUnavailable)?;
+    let change = journal::timed_put(key, &question).map_err(|_| Refusal::StorageUnavailable)?;
     home.commit_with(None, &[change])?;
     let origin = home.identity().clone();
     publish(home, &origin, question)?;
@@ -20,6 +20,20 @@ pub fn block(home: &mut Coordinator, task: &str, question: &str) -> Result<(), P
 
 pub fn blocked(home: &Coordinator, task: &str) -> Result<Vec<String>, ReplicaError> {
     journal::list(home, &blocked_prefix(task))
+}
+
+pub fn blocked_entries(home: &Coordinator, task: &str) -> Result<Vec<(String, u64)>, ReplicaError> {
+    orbist_trace::skip!("Read-only lookup of open questions with their recorded timestamps");
+    let mut records =
+        home.records_with_prefix(orbist_store::Scope::Engine, &blocked_prefix(task))?;
+    records.sort_by(|left, right| left.key.cmp(&right.key));
+    records
+        .into_iter()
+        .map(|record| {
+            let text: String = serde_json::from_value(record.value)?;
+            Ok((text, record.updated_at))
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

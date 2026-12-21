@@ -60,6 +60,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -275,7 +276,7 @@ fun ConversationSheet(
                 }
             }
             if (cardsShown) {
-                CardsView(cards, focus, shown, openCard)
+                CardsView(session, cards, focus, shown, openCard)
             } else {
                 Everything(
                     session = session,
@@ -460,12 +461,15 @@ private fun Everything(
 
 @Composable
 private fun CardsView(
+    session: PhoneSession,
     cards: List<com.orbist.kit.PhoneCard>,
     focus: ProjectFocus,
     rounds: List<PhoneConversationRound>,
     openCard: (String) -> Unit,
 ) {
     val palette = LocalPalette.current
+    val context = LocalContext.current
+    val hostName = session.mac.collectAsState().value.name
     val waiting = PhoneConversation.waiting(cards, focus.focus, focus.board)
     val answered = PhoneConversation.answered(rounds, waiting.map { it.id }.toSet())
     Column(
@@ -479,8 +483,14 @@ private fun CardsView(
         }
         if (waiting.isNotEmpty()) Section(PhoneMessages.`shellConversationWaitingOnYou`(), "waiting") {
             for (card in waiting) {
-                Tile(card.id, card.title, PhoneConversation.presentation(card), null, openCard)
-                (card.value["createdAt"] as? JsonPrimitive)?.content?.toDoubleOrNull()?.let { Text(ConversationTime.whenAt(it), style = PhoneFonts.caption, color = palette.muted) }
+                val displayTitle = ApprovalCardStrings.title(context, card, hostName)
+                val a11y = ApprovalCardStrings.accessibilityLabel(context, card)
+                Tile(card.id, displayTitle, PhoneConversation.presentation(card), card.taskKey, openCard, accessibilityDescription = a11y)
+                card.createdAtMs?.let { atMs ->
+                    ConversationTime.whenAt(atMs.toDouble())?.let { formatted ->
+                        Text(formatted, style = PhoneFonts.caption, color = palette.muted)
+                    }
+                }
             }
         }
         if (answered.isNotEmpty()) Section(PhoneMessages.`shellConversationAnswered`(), "answered") {
@@ -488,7 +498,8 @@ private fun CardsView(
                 Tile(done.card.id, done.card.title, done.card.presentation, done.card.taskKey, openCard)
                 val act = if (done.round.kind == PhoneConversationRound.Kind.choice) PhoneMessages.`shellConversationYouChose`(`label` = done.round.you)
                 else PhoneMessages.`shellConversationYouReplied`(`words` = done.round.cue)
-                Text("$act · ${ConversationTime.whenAt(done.at)}", style = PhoneFonts.caption, color = palette.muted, maxLines = 2,
+                val meta = ConversationTime.whenAt(done.at)?.let { "$act · $it" } ?: act
+                Text(meta, style = PhoneFonts.caption, color = palette.muted, maxLines = 2,
                     overflow = TextOverflow.Ellipsis)
             }
         }
@@ -520,8 +531,13 @@ private object ConversationTime {
 
     fun sameDay(a: Double, b: Double): Boolean = date(a) == date(b)
 
-    /** The time alone today; the day and the time before. */
-    fun whenAt(at: Double): String = if (date(at) == LocalDate.now()) PhoneFormats.time(at) else "${day(at)} ${PhoneFormats.time(at)}"
+    /** The time alone today; the day and the time before; null for missing, zero, negative, or non-finite values. */
+    fun whenAt(at: Double): String? {
+        if (!at.isFinite() || at <= 0.0) return null
+        val target = date(at)
+        val today = LocalDate.now()
+        return if (target == today) PhoneFormats.time(at) else "${day(at)} ${PhoneFormats.time(at)}"
+    }
 }
 
 /** One round as the desktop draws it: a day mark where the day changes, the time where the minute changes, a card's
@@ -604,12 +620,24 @@ private val BUBBLE = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp, bottom
 
 /** A card the captain acted on, drawn small: its kind's chip, its title and its task's key; a press opens it on Home. */
 @Composable
-private fun Tile(id: String, title: String, presentation: String, taskKey: String?, open: (String) -> Unit) {
+private fun Tile(
+    id: String,
+    title: String,
+    presentation: String,
+    taskKey: String?,
+    open: (String) -> Unit,
+    accessibilityDescription: String? = null,
+) {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(PhoneTheme.controlRadius)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(shape).border(1.dp, palette.line, shape)
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).border(1.dp, palette.line, shape)
             .clickable(role = Role.Button) { open(id) }.padding(horizontal = PhoneTheme.space3, vertical = PhoneTheme.space2)
+            .then(
+                if (accessibilityDescription != null) Modifier.semantics(mergeDescendants = true) {
+                    contentDescription = accessibilityDescription
+                } else Modifier
+            )
             .testTag("conversation-tile-$id"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PhoneTheme.space2),
     ) {

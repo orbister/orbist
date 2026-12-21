@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="approval_card_title_with_task">اعتمد على %1$s: %2$s</string>
+    <string name="approval_card_title_no_task">اعتمد على %1$s</string>
+    <string name="approval_card_desktop_only">يمكن اعتماد الأوامر على الكمبيوتر فقط.</string>
+    <string name="approval_card_command_missing">لم يُقدَّم الأمر</string>
+    <string name="approval_card_risk_read_only">قراءة فقط</string>
+    <string name="approval_card_risk_writes">يكتب ملفات</string>
+    <string name="approval_card_risk_network">يستخدم الشبكة</string>
+    <string name="approval_card_risk_secrets">يقرأ الأسرار</string>
+    <string name="approval_card_risk_unknown">مستوى الخطر غير معروف</string>
+    <string name="card_outcome_done">تم</string>
+    <string name="card_outcome_failed">فشل</string>
+    <string name="card_time_just_now">الآن</string>
+    <string name="card_time_minutes_ago">قبل %1$d د</string>
+    <string name="card_time_hours_ago">قبل %1$d س</string>
+    <string name="card_time_days_ago">قبل %1$d ي</string>
+</resources>

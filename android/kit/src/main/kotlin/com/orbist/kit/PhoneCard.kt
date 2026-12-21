@@ -35,7 +35,25 @@ class PhoneCard private constructor(val value: JsonObject) {
     val isFirstmateOwn: Boolean get() = author == "firstmate" && meta == "firstmate"
     val body: String get() = value["body"].text!!
     val taskId: String? get() = value["taskId"].text
+    val taskKey: String? get() = value["taskKey"].text?.takeIf { it.isNotBlank() }
+    val taskTitle: String? get() = value["taskTitle"].text?.takeIf { it.isNotBlank() }
+    val projectId: String? get() = value["projectId"].text?.takeIf { it.isNotBlank() }
+    val cardKind: String? get() = value["cardKind"].text?.takeIf { it.isNotBlank() }
+    val outcome: String? get() = value["outcome"].text?.takeIf { it.isNotBlank() }
     val reviewTaskId: String? get() = value["reviewTaskId"].text
+    /** Creation time in epoch milliseconds, or null when missing, zero, negative, or non-finite. */
+    val createdAtMs: Long?
+        get() = value["createdAt"].numeric?.takeIf { it.isFinite() && it > 0.0 }?.toLong()
+    val isApprovalOnlyOnComputer: Boolean
+        get() = value["approvalOnlyOnComputer"].flag
+            || cardKind == "approval"
+            || (cardKind == null && value["title"].text == "Approval")
+    val approvalComputer: String? get() = value["computer"].text?.takeIf { it.isNotBlank() }
+    val approvalCommand: String? get() = value["command"].text?.takeIf { it.isNotEmpty() }
+    val approvalRisk: String? get() = value["risk"].text?.takeIf { it.isNotBlank() }
+    val approvalFolder: String? get() = value["folder"].text?.takeIf { it.isNotBlank() }
+    val takesReplies: Boolean
+        get() = value["replies"] != JsonPrimitive(false) && !isApprovalOnlyOnComputer
     val awaiting: String? get() = value["awaiting"].text
     val sentBackAt: Double? get() = value["sentBackAt"].numeric
     val offerId: String? get() = value["offerId"].text

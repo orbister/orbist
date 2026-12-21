@@ -157,6 +157,9 @@ pub(crate) fn read_with(
     for card in &mut view.cards {
         card.lead = desktop::scrubbed(&card.lead);
         card.update = desktop::scrubbed(&card.update);
+        if let Some(folder) = &mut card.folder {
+            *folder = desktop::scrubbed(folder);
+        }
     }
     let ready: HashMap<_, _> = snapshot
         .runs
@@ -191,6 +194,8 @@ fn push_mcp_cards(home: &mut Coordinator, approvals: &[Approval], cards: &mut Ve
             update: approval.id.clone(),
             risk: Some(approval.risk.clone()),
             command: Some(approval.command.clone()),
+            created_at: (approval.created_at > 0).then_some(approval.created_at),
+            folder: (!approval.folder().is_empty()).then(|| approval.folder().to_owned()),
         });
     }
 }
@@ -520,7 +525,9 @@ fn mate(
     let mut crew = Vec::new();
     for task in work::tasks(home, target)? {
         let key = task.id.0.clone();
-        let question = work::blocked(home, &key)?.into_iter().next();
+        let asked = work::blocked_entries(home, &key)?.into_iter().next();
+        let question = asked.as_ref().map(|(text, _)| text.clone());
+        let question_at = asked.map_or(0, |(_, at)| at);
         let approval = snapshot.approvals.iter().find(|found| found.task == key);
         let run = snapshot.runs.iter().find(|run| run.task == key);
         let plan_info = work::task_plan_info(home, &task.id)?;
@@ -560,7 +567,7 @@ fn mate(
             .map(|run| run.directory.to_string_lossy().into_owned());
         let cards = desktop::task_cards(home, &task.id, run)?;
         if let Some(question) = question {
-            push_question_card(home, view, &id, &key, question)?;
+            push_question_card(home, view, &id, &key, question, question_at)?;
         } else if let Some(approval) = approval {
             push_approval_card(view, &id, &key, approval);
         } else if matches!(status, CrewStatus::Landed | CrewStatus::Failed)
@@ -568,7 +575,14 @@ fn mate(
                 .iter()
                 .any(|card| card.id.starts_with("checkpoint/") || card.id.starts_with("effect/"))
         {
-            push_outcome_card(view, &id, &key, status, &note);
+            push_outcome_card(
+                view,
+                &id,
+                &key,
+                status,
+                &note,
+                run.map_or(0, |active| active.ended),
+            );
         }
         let note = criteria_note(home, &task, note)?;
         view.cards.extend(cards);
@@ -677,6 +691,7 @@ fn push_question_card(
     id: &str,
     key: &str,
     question: String,
+    asked_at: u64,
 ) -> Result<(), ReplicaError> {
     orbist_trace::skip!("Read-only question and notice projection");
     if work::notice_state(home, &question)? == Some(NoticeState::Open) {
@@ -694,6 +709,8 @@ fn push_question_card(
         update: question,
         risk: None,
         command: None,
+        created_at: (asked_at > 0).then_some(asked_at),
+        folder: None,
     });
     Ok(())
 }
@@ -713,10 +730,19 @@ fn push_approval_card(view: &mut LocalView, mate: &str, key: &str, approval: &Ap
         update: approval.id.clone(),
         risk: (!approval.risk.is_empty()).then(|| approval.risk.clone()),
         command: (!approval.command.is_empty()).then(|| approval.command.clone()),
+        created_at: (approval.created_at > 0).then_some(approval.created_at),
+        folder: (!approval.folder().is_empty()).then(|| approval.folder().to_owned()),
     });
 }
 
-fn push_outcome_card(view: &mut LocalView, mate: &str, key: &str, status: CrewStatus, note: &str) {
+fn push_outcome_card(
+    view: &mut LocalView,
+    mate: &str,
+    key: &str,
+    status: CrewStatus,
+    note: &str,
+    ended_s: u64,
+) {
     orbist_trace::skip!("Read-only outcome card projection during service refresh");
     let update = format!("{key}:{status:?}");
     if status == CrewStatus::Landed
@@ -739,6 +765,8 @@ fn push_outcome_card(view: &mut LocalView, mate: &str, key: &str, status: CrewSt
         update,
         risk: None,
         command: None,
+        created_at: (ended_s > 0).then_some(ended_s.saturating_mul(1000)),
+        folder: None,
     });
 }
 

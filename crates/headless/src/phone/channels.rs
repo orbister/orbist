@@ -243,14 +243,32 @@ pub(super) fn card_id(card: &CardView) -> String {
     }
 }
 
-fn card(row: &CardView) -> Value {
-    orbist_trace::skip!("Read-only escaped phone card projection");
-    let body = row
-        .lead
-        .replace('&', "&amp;")
+fn escape_html(text: &str) -> String {
+    orbist_trace::skip!("Pure HTML escaper for phone card body projection");
+    text.replace('&', "&amp;")
         .replace('<', "&lt;")
-        .replace('>', "&gt;");
-    let title = match row.kind {
+        .replace('>', "&gt;")
+}
+
+const fn card_kind_name(kind: CardKind) -> &'static str {
+    orbist_trace::skip!("Pure wire name for card kind");
+    match kind {
+        CardKind::Question => "question",
+        CardKind::Approval => "approval",
+        CardKind::Outcome => "outcome",
+        CardKind::Merge => "merge",
+        CardKind::Evidence => "evidence",
+        CardKind::Attention => "attention",
+        CardKind::Consent => "consent",
+        CardKind::WhatsNew => "whats_new",
+        CardKind::Drift => "drift",
+        CardKind::Unknown => "unknown",
+    }
+}
+
+const fn card_kind_label(kind: CardKind) -> &'static str {
+    orbist_trace::skip!("Pure fallback title label for card kind");
+    match kind {
         CardKind::Question => "Question",
         CardKind::Approval => "Approval",
         CardKind::Outcome => "Outcome",
@@ -261,8 +279,151 @@ fn card(row: &CardView) -> Value {
         CardKind::WhatsNew => "What’s New",
         CardKind::Drift => "Drift",
         CardKind::Unknown => "Note",
+    }
+}
+
+fn card_created_at(row: &CardView, task: Option<&PhoneTask>, meta: &Meta) -> u64 {
+    orbist_trace::skip!("Pure lookup of card creation timestamp in epoch milliseconds");
+    if let Some(ms) = row.created_at.filter(|&ms| ms > 0) {
+        return ms;
+    }
+    if let Some(ms) = meta.created_at.get(&row.task).copied().filter(|&ms| ms > 0) {
+        return ms;
+    }
+    task.map_or(0, |t| t.started)
+}
+
+fn card_title(
+    row: &CardView,
+    task_title: Option<&str>,
+    outcome_label: Option<&str>,
+    computer: &str,
+) -> String {
+    orbist_trace::skip!("Pure title formatter for phone cards");
+    let computer = computer.trim();
+    match row.kind {
+        CardKind::Approval => match (!computer.is_empty(), task_title) {
+            (true, Some(name)) => format!("Approve on {computer}: {name}"),
+            (true, None) => format!("Approve on {computer}"),
+            (false, Some(name)) => format!("Approve on the computer: {name}"),
+            (false, None) => "Approval".to_owned(),
+        },
+        CardKind::Outcome => match (task_title, outcome_label) {
+            (Some(name), Some(result)) => format!("{name} · {result}"),
+            (Some(name), None) => name.to_owned(),
+            (None, _) => "Outcome".to_owned(),
+        },
+        CardKind::WhatsNew | CardKind::Unknown => card_kind_label(row.kind).to_owned(),
+        CardKind::Question
+        | CardKind::Merge
+        | CardKind::Evidence
+        | CardKind::Attention
+        | CardKind::Consent
+        | CardKind::Drift => task_title
+            .unwrap_or_else(|| card_kind_label(row.kind))
+            .to_owned(),
+    }
+}
+
+fn risk_words(risk: &str) -> &'static str {
+    orbist_trace::skip!("Pure human label for approval risk class");
+    match risk {
+        "read-only" => "Reads only",
+        "writes" => "Writes files",
+        "network" => "Uses the network",
+        "secrets" => "Reads secrets",
+        _ => "Risk unknown",
+    }
+}
+
+fn card_body_html(row: &CardView, computer: &str) -> String {
+    orbist_trace::skip!("Pure HTML body formatter for phone cards");
+    let mut parts = vec![format!("<p>{}</p>", escape_html(&row.lead))];
+    if row.kind == CardKind::Approval {
+        let cmd = row
+            .command
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Command not provided");
+        let risk = row
+            .risk
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map_or("Risk unknown", risk_words);
+        parts.push(format!(
+            "<p><pre><code>{}</code></pre></p>",
+            escape_html(cmd)
+        ));
+        let mut details = vec![risk.to_owned()];
+        if !computer.trim().is_empty() {
+            details.push(computer.trim().to_owned());
+        }
+        if let Some(folder) = row.folder.as_deref().filter(|s| !s.is_empty()) {
+            details.push(folder.to_owned());
+        }
+        parts.push(format!("<p>{}</p>", escape_html(&details.join(" · "))));
+        parts.push("<p>Commands can only be approved on the computer.</p>".to_owned());
+    }
+    parts.join("")
+}
+
+fn card_json(row: &CardView, task: Option<&PhoneTask>, created_at: u64, computer: &str) -> Value {
+    orbist_trace::skip!("Read-only escaped phone card projection");
+    let computer = computer.trim();
+    let task_title = task
+        .map(|t| strip_phone_photos(&t.title).trim())
+        .filter(|s| !s.is_empty());
+    let (outcome_code, outcome_label) = match task.map(|t| t.status) {
+        Some(CrewStatus::Landed) => (Some("done"), Some("Done")),
+        Some(CrewStatus::Failed) => (Some("failed"), Some("Failed")),
+        _ => (None, None),
     };
-    json!({"id":card_id(row),"taskId":row.task,"author":"firstmate","title":title,"body":format!("<p>{body}</p>"),"createdAt":0,"actions":[]})
+    let mut obj = serde_json::Map::new();
+    obj.insert("id".into(), json!(card_id(row)));
+    obj.insert("taskId".into(), json!(row.task));
+    if let Some(task) = task {
+        obj.insert("taskKey".into(), json!(task_key(&task.project, &task.task)));
+        obj.insert("projectId".into(), json!(task.project));
+    }
+    if let Some(name) = task_title {
+        obj.insert("taskTitle".into(), json!(name));
+    }
+    obj.insert("cardKind".into(), json!(card_kind_name(row.kind)));
+    obj.insert("author".into(), json!("firstmate"));
+    obj.insert(
+        "title".into(),
+        json!(card_title(row, task_title, outcome_label, computer)),
+    );
+    obj.insert("body".into(), json!(card_body_html(row, computer)));
+    obj.insert("createdAt".into(), json!(created_at));
+    obj.insert("actions".into(), json!([]));
+    if row.kind == CardKind::Outcome
+        && let Some(code) = outcome_code
+    {
+        obj.insert("outcome".into(), json!(code));
+    }
+    if row.kind == CardKind::Approval {
+        obj.insert("replies".into(), json!(false));
+        obj.insert("approvalOnlyOnComputer".into(), json!(true));
+        if !computer.is_empty() {
+            obj.insert("computer".into(), json!(computer));
+        }
+        if let Some(cmd) = row.command.as_deref().filter(|s| !s.is_empty()) {
+            obj.insert("command".into(), json!(cmd));
+        }
+        if let Some(risk) = row.risk.as_deref().filter(|s| !s.is_empty()) {
+            obj.insert("risk".into(), json!(risk));
+        }
+        if let Some(folder) = row.folder.as_deref().filter(|s| !s.is_empty()) {
+            obj.insert("folder".into(), json!(folder));
+        }
+    }
+    Value::Object(obj)
+}
+
+#[cfg(test)]
+fn card(row: &CardView) -> Value {
+    card_json(row, None, row.created_at.unwrap_or(0), "")
 }
 
 enum ProjectScope<'a> {
@@ -637,7 +798,25 @@ fn read(
         | "inf:tasks:search"
         | "inf:tasks:crewmate"
         | "inf:tasks:crewmate:live" => read_task(home, view, channel, args)?,
-        "inf:cards:list" => Value::Array(view.cards.iter().map(card).collect()),
+        "inf:cards:list" => {
+            let meta = Meta::for_scope(home, view, None)?;
+            let tasks: HashMap<&str, &PhoneTask> = view
+                .tasks
+                .iter()
+                .map(|row| (row.task.as_str(), row))
+                .collect();
+            let computer = home.identity().device_name.as_str();
+            Value::Array(
+                view.cards
+                    .iter()
+                    .map(|row| {
+                        let task = tasks.get(row.task.as_str()).copied();
+                        let created_at = card_created_at(row, task, &meta);
+                        card_json(row, task, created_at, computer)
+                    })
+                    .collect(),
+            )
+        }
         "inf:cards:thread" => json!({"cardId": first, "messages": []}),
         "inf:cards:seen" | "inf:cards:seen-update" => json!({}),
         "inf:conversation:last-turn" | "inf:conversation:state" | "inf:conversation:thread" => {
@@ -667,7 +846,11 @@ fn read(
             )
         }
         "inf:app:first-run" => json!({"done": true, "gateOpen": false, "firstTurnAt": 1}),
-        "inf:computers:presence" => json!([{"id": host, "name": "Orbist", "inReach": true}]),
+        "inf:computers:presence" => {
+            let name = home.identity().device_name.as_str();
+            let display = if name.is_empty() { "Orbist" } else { name };
+            json!([{"id": host, "name": display, "inReach": true}])
+        }
         _ => return Ok(None),
     }))
 }
@@ -927,6 +1110,161 @@ mod tests {
         assert_eq!(note["title"], "Note");
         assert_eq!(note["body"], "<p>&lt;test&gt;</p>");
         assert_eq!(note["actions"], json!([]));
+        assert_eq!(note["cardKind"], "unknown");
+        assert_eq!(note["createdAt"], 0);
+    }
+
+    #[test]
+    fn card_json_projects_real_task_title_key_kind_time_and_approval_details() {
+        let task = PhoneTask {
+            task: "t42".to_owned(),
+            project: "project/7".to_owned(),
+            started: 1_735_000_000_000,
+            title: "Choose pairing scope".to_owned(),
+            status: CrewStatus::Asking,
+            note: String::new(),
+        };
+        let approval = CardView {
+            id: "t42/approval/0".to_owned(),
+            task: "t42".to_owned(),
+            kind: CardKind::Approval,
+            lead: "Run <dangerous> command".to_owned(),
+            update: "t42/approval/0".to_owned(),
+            risk: Some("network".to_owned()),
+            command: Some("curl https://example.com && echo <ok>".to_owned()),
+            created_at: Some(1_735_000_123_456),
+            folder: Some("/home/user/orbist".to_owned()),
+        };
+        let wire = card_json(&approval, Some(&task), 1_735_000_123_456, "Studio");
+        assert_eq!(wire["title"], "Approve on Studio: Choose pairing scope");
+        assert_eq!(wire["taskKey"], "p7-t42");
+        assert_eq!(wire["projectId"], "project/7");
+        assert_eq!(wire["taskTitle"], "Choose pairing scope");
+        assert_eq!(wire["cardKind"], "approval");
+        assert_eq!(wire["createdAt"], 1_735_000_123_456_u64);
+        assert_eq!(wire["replies"], false);
+        assert_eq!(wire["approvalOnlyOnComputer"], true);
+        assert_eq!(wire["computer"], "Studio");
+        assert_eq!(wire["command"], "curl https://example.com && echo <ok>");
+        assert_eq!(wire["risk"], "network");
+        assert_eq!(wire["folder"], "/home/user/orbist");
+        let body = wire["body"].as_str().unwrap();
+        assert!(body.contains("&lt;dangerous&gt;"));
+        assert!(body.contains("&lt;ok&gt;"));
+        assert!(body.contains("Uses the network · Studio · /home/user/orbist"));
+        assert!(body.contains("Commands can only be approved on the computer."));
+
+        let done_task = PhoneTask {
+            task: "t43".to_owned(),
+            project: "global".to_owned(),
+            started: 1_735_000_000_000,
+            title: "Restore tab history".to_owned(),
+            status: CrewStatus::Landed,
+            note: "All checks green".to_owned(),
+        };
+        let outcome = CardView {
+            id: "t43".to_owned(),
+            task: "t43".to_owned(),
+            kind: CardKind::Outcome,
+            lead: "All checks green".to_owned(),
+            update: "t43:Landed".to_owned(),
+            risk: None,
+            command: None,
+            created_at: Some(1_735_000_500_000),
+            folder: None,
+        };
+        let outcome_wire = card_json(&outcome, Some(&done_task), 1_735_000_500_000, "Studio");
+        assert_eq!(outcome_wire["title"], "Restore tab history · Done");
+        assert_eq!(outcome_wire["taskKey"], "global-t43");
+        assert_eq!(outcome_wire["cardKind"], "outcome");
+        assert_eq!(outcome_wire["outcome"], "done");
+        assert_eq!(outcome_wire["createdAt"], 1_735_000_500_000_u64);
+        assert!(outcome_wire.get("approvalOnlyOnComputer").is_none());
+    }
+
+    #[test]
+    fn card_created_at_falls_back_from_card_to_task_then_zero() {
+        let meta = Meta {
+            created_at: HashMap::from([("t1".to_owned(), 1_735_000_111_000)]),
+            full_text: HashMap::new(),
+            waiting_card: HashMap::new(),
+            task_project: HashMap::new(),
+        };
+        let task = PhoneTask {
+            task: "t1".to_owned(),
+            project: "global".to_owned(),
+            started: 1_735_000_222_000,
+            title: "Task".to_owned(),
+            status: CrewStatus::Asking,
+            note: String::new(),
+        };
+        let mut row = CardView {
+            id: "c1".to_owned(),
+            task: "t1".to_owned(),
+            kind: CardKind::Question,
+            lead: "Which?".to_owned(),
+            update: "u1".to_owned(),
+            risk: None,
+            command: None,
+            created_at: Some(1_735_000_333_000),
+            folder: None,
+        };
+        assert_eq!(card_created_at(&row, Some(&task), &meta), 1_735_000_333_000);
+        row.created_at = None;
+        assert_eq!(card_created_at(&row, Some(&task), &meta), 1_735_000_111_000);
+        let empty_meta = Meta {
+            created_at: HashMap::new(),
+            full_text: HashMap::new(),
+            waiting_card: HashMap::new(),
+            task_project: HashMap::new(),
+        };
+        assert_eq!(
+            card_created_at(&row, Some(&task), &empty_meta),
+            1_735_000_222_000
+        );
+        assert_eq!(card_created_at(&row, None, &empty_meta), 0);
+    }
+
+    #[test]
+    fn approval_card_write_refuses_as_desktop_only() {
+        let approval = CardView {
+            id: "t1/approval/0".to_owned(),
+            task: "t1".to_owned(),
+            kind: CardKind::Approval,
+            lead: "Run rm -rf".to_owned(),
+            update: "u1".to_owned(),
+            risk: Some("writes".to_owned()),
+            command: Some("rm -rf".to_owned()),
+            created_at: Some(1_735_000_000_000),
+            folder: Some("/work".to_owned()),
+        };
+        let cid = card_id(&approval);
+        let view = PhoneView {
+            projects: Vec::new(),
+            cards: vec![approval],
+            tasks: Vec::new(),
+            activity: Vec::new(),
+            moves: Vec::new(),
+            pinned_notes: Vec::new(),
+        };
+        assert_eq!(
+            write(
+                &view,
+                "inf:cards:reply",
+                &[json!(cid), json!("allow")],
+                "k1".into()
+            ),
+            Err("approvals are desktop-only".to_owned())
+        );
+        assert_eq!(
+            write(
+                &view,
+                "inf:cards:act",
+                &[json!(cid), json!("allow")],
+                "k2".into()
+            ),
+            Err("approvals are desktop-only".to_owned())
+        );
     }
 
     #[test]

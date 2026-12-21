@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="approval_card_title_with_task">在 %1$s 上核准：%2$s</string>
+    <string name="approval_card_title_no_task">在 %1$s 上核准</string>
+    <string name="approval_card_desktop_only">指令只能在電腦上核准。</string>
+    <string name="approval_card_command_missing">未提供指令</string>
+    <string name="approval_card_risk_read_only">僅讀取</string>
+    <string name="approval_card_risk_writes">寫入檔案</string>
+    <string name="approval_card_risk_network">使用網路</string>
+    <string name="approval_card_risk_secrets">讀取機密</string>
+    <string name="approval_card_risk_unknown">風險未知</string>
+    <string name="card_outcome_done">已完成</string>
+    <string name="card_outcome_failed">已失敗</string>
+    <string name="card_time_just_now">剛剛</string>
+    <string name="card_time_minutes_ago">%1$d分鐘前</string>
+    <string name="card_time_hours_ago">%1$d小時前</string>
+    <string name="card_time_days_ago">%1$d天前</string>
+</resources>

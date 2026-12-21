@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="approval_card_title_with_task">Подтвердить на %1$s: %2$s</string>
+    <string name="approval_card_title_no_task">Подтвердить на %1$s</string>
+    <string name="approval_card_desktop_only">Команды можно подтверждать только на компьютере.</string>
+    <string name="approval_card_command_missing">Команда не указана</string>
+    <string name="approval_card_risk_read_only">Только чтение</string>
+    <string name="approval_card_risk_writes">Записывает файлы</string>
+    <string name="approval_card_risk_network">Использует сеть</string>
+    <string name="approval_card_risk_secrets">Читает секреты</string>
+    <string name="approval_card_risk_unknown">Риск неизвестен</string>
+    <string name="card_outcome_done">Готово</string>
+    <string name="card_outcome_failed">Ошибка</string>
+    <string name="card_time_just_now">Только что</string>
+    <string name="card_time_minutes_ago">%1$d мин назад</string>
+    <string name="card_time_hours_ago">%1$d ч назад</string>
+    <string name="card_time_days_ago">%1$d дн назад</string>
+</resources>

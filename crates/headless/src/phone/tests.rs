@@ -1603,13 +1603,24 @@ async fn approvals_are_refused_and_asking_task_rejects_working_only_steer() -> a
         .as_array()
         .cloned()
         .unwrap();
-    let card_id = cards
+    let card = cards
         .iter()
-        .find(|c| c["taskId"] == task_id && c["title"] == "Approval")
-        .expect("approval card")["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+        .find(|c| c["taskId"] == task_id && c["cardKind"] == "approval")
+        .expect("approval card");
+    let card_id = card["id"].as_str().unwrap().to_owned();
+    assert_eq!(card["taskTitle"], "needs approval");
+    assert_eq!(card["taskKey"], format!("global-{task_id}"));
+    assert_eq!(card["projectId"], "global");
+    assert_eq!(card["replies"], false);
+    assert_eq!(card["approvalOnlyOnComputer"], true);
+    assert_eq!(card["command"], "Run rm -rf");
+    assert!(card["risk"].as_str().is_some_and(|r| !r.is_empty()));
+    assert!(card["createdAt"].as_u64().is_some_and(|at| at > 0));
+    let title = card["title"].as_str().unwrap();
+    assert!(
+        title.starts_with("Approve on ") && title.ends_with(": needs approval"),
+        "unexpected approval title: {title}"
+    );
 
     assert_eq!(
         invoke(&mut ws, 3, "inf:cards:reply", json!([card_id, "approve"])).await["ok"],

@@ -268,9 +268,16 @@ public enum PhoneConversation {
         }
     }
 
-    /// A card's kind as a round names it (`cardPresentation`): a note has no buttons, a host's card asks for attention.
+    /// A card's kind as a round names it (`cardPresentation`), using `cardKind` when the coordinator sends it.
     public static func presentation(_ card: PhoneCard) -> String {
-        card.actions.isEmpty ? "note" : card.author == "host" ? "attention" : "decision"
+        switch card.cardKind {
+        case "approval", "attention", "consent": return "attention"
+        case "question", "merge": return "decision"
+        case "outcome", "evidence", "whats_new", "drift", "unknown": return "note"
+        default:
+            if card.isApprovalOnlyOnComputer { return "attention" }
+            return card.actions.isEmpty ? "note" : card.author == "host" ? "attention" : "decision"
+        }
     }
 
     /// Cards waiting on the captain, newest first: every live card the computer shows, those put aside included; a card
@@ -279,15 +286,15 @@ public enum PhoneConversation {
     public static func waiting(_ cards: [PhoneCard], focus: String? = nil, board: PhoneBoard? = nil) -> [PhoneCard] {
         cards.filter { ($0.awaiting == nil || $0.sentBackAt != nil) && $0.value["ended"] == .null
             && !PhoneProjectFocus.holdsBack($0, focus: focus, board: board) }
-            .sorted { ($0.value["createdAt"].numeric ?? 0) > ($1.value["createdAt"].numeric ?? 0) }
+            .sorted { ($0.createdAtMs ?? 0) > ($1.createdAtMs ?? 0) }
     }
 
     /// Waiting cards with unanswered action-requiring cards (`decision` / `attention`) prioritized before `note` cards,
     /// preserving newest-first order within each group and respecting the active project focus.
     public static func prioritizedWaiting(_ cards: [PhoneCard], focus: String? = nil, board: PhoneBoard? = nil) -> [PhoneCard] {
         let filtered = waiting(cards, focus: focus, board: board)
-        let actionCards = filtered.filter { !$0.actions.isEmpty }
-        let noteCards = filtered.filter { $0.actions.isEmpty }
+        let actionCards = filtered.filter { !$0.actions.isEmpty || presentation($0) != "note" }
+        let noteCards = filtered.filter { $0.actions.isEmpty && presentation($0) == "note" }
         return actionCards + noteCards
     }
 

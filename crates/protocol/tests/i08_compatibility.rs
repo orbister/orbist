@@ -691,6 +691,8 @@ fn v0_1_0_decoder_reads_all_card_and_mate_variants() -> Result<(), Box<dyn std::
             update: "u".into(),
             risk: None,
             command: None,
+            created_at: Some(1_735_000_000_000),
+            folder: Some("/work/orbist".into()),
         })?;
         let old_card: V010CardView = serde_json::from_value(card_value.clone())?;
         let expected_outcome = !matches!(kind, CardKind::Question | CardKind::Approval);
@@ -698,8 +700,72 @@ fn v0_1_0_decoder_reads_all_card_and_mate_variants() -> Result<(), Box<dyn std::
             matches!(old_card.kind, V010CardKind::Outcome),
             expected_outcome
         );
-        assert_eq!(serde_json::from_value::<CardView>(card_value)?.kind, kind);
+        let decoded: CardView = serde_json::from_value(card_value)?;
+        assert_eq!(decoded.kind, kind);
+        assert_eq!(decoded.created_at, Some(1_735_000_000_000));
+        assert_eq!(decoded.folder.as_deref(), Some("/work/orbist"));
     }
+
+    // Newer decoder reading an older CardView without created_at/folder defaults both to None.
+    let legacy_card: CardView = serde_json::from_value(json!({
+        "id": "legacy-1",
+        "task": "t1",
+        "kind": "approval",
+        "lead": "Run git status",
+        "update": "u1"
+    }))?;
+    assert_eq!(legacy_card.kind, CardKind::Approval);
+    assert_eq!(legacy_card.created_at, None);
+    assert_eq!(legacy_card.folder, None);
+    assert_eq!(legacy_card.risk, None);
+    assert_eq!(legacy_card.command, None);
+
+    // Optional fields are omitted when None so wire payloads stay minimal for older peers.
+    let minimal = serde_json::to_value(legacy_card)?;
+    assert!(minimal.get("created_at").is_none());
+    assert!(minimal.get("folder").is_none());
+    assert!(minimal.get("risk").is_none());
+    assert!(minimal.get("command").is_none());
+
+    // Additive phone wire shape for inf:cards:list keeps all older required fields.
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct OldPhoneCard {
+        id: String,
+        task_id: String,
+        author: String,
+        title: String,
+        body: String,
+        created_at: u64,
+        actions: Vec<Value>,
+    }
+    let new_phone_wire = json!({
+        "id": "t1/approval/0-hash",
+        "taskId": "t1",
+        "taskKey": "global-t1",
+        "projectId": "global",
+        "taskTitle": "Choose pairing scope",
+        "cardKind": "approval",
+        "author": "firstmate",
+        "title": "Approve on Studio: Choose pairing scope",
+        "body": "<p>Run git status</p>",
+        "createdAt": 1_735_000_000_000_u64,
+        "actions": [],
+        "replies": false,
+        "approvalOnlyOnComputer": true,
+        "computer": "Studio",
+        "command": "git status",
+        "risk": "read-only",
+        "folder": "/work/orbist"
+    });
+    let old_phone: OldPhoneCard = serde_json::from_value(new_phone_wire)?;
+    assert_eq!(old_phone.id, "t1/approval/0-hash");
+    assert_eq!(old_phone.task_id, "t1");
+    assert_eq!(old_phone.author, "firstmate");
+    assert_eq!(old_phone.title, "Approve on Studio: Choose pairing scope");
+    assert!(old_phone.body.contains("git status"));
+    assert_eq!(old_phone.created_at, 1_735_000_000_000);
+    assert!(old_phone.actions.is_empty());
 
     let mate = MateView {
         id: "m".into(),

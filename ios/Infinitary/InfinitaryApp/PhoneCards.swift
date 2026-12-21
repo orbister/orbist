@@ -1499,8 +1499,10 @@ struct PhoneCardPane: View {
             if card.author == "firstmate", let meta = card.meta, meta != "firstmate" {
                 Text(meta).font(PhoneFont.caption).foregroundStyle(PhoneTheme.secondary)
             }
-            Text(card.title).font(verticalSize == .compact ? PhoneFont.headline : .custom("SpaceGrotesk-Light", size: 20, relativeTo: .title3).weight(.semibold))
+            Text(ApprovalCardStrings.title(card, sessionComputer: session.mac.name))
+                .font(verticalSize == .compact ? PhoneFont.headline : .custom("SpaceGrotesk-Light", size: 20, relativeTo: .title3).weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                .accessibilityLabel(ApprovalCardStrings.accessibilityLabel(card))
                 .accessibilityIdentifier("card-title")
             if let revised { Text(revised).font(PhoneFont.caption).foregroundStyle(PhoneTheme.secondary).accessibilityIdentifier("card-revised") }
             if let asked = card.asked {
@@ -1553,10 +1555,13 @@ struct PhoneCardPane: View {
             if card.isPast {
                 Text(ending).font(PhoneFont.caption).foregroundStyle(PhoneTheme.secondary).accessibilityIdentifier("past-ending")
             }
+            if card.isApprovalOnlyOnComputer && !card.isPast {
+                ApprovalOnlyBodyView(card: card, sessionComputer: session.mac.name)
+            } else {
             // INF-3149, the captain's direction C: what happens after the merge scrolls with the body. The Mac's
             // stepsWaitForMerge: a merge button, or the risk only a merge card carries, which it keeps once its buttons
             // go (the app merging on its own, a past card).
-            let merges = card.value["risk"] != .null || card.actions.contains { action in
+            let merges = card.value["risk"]["declared"] != .null || card.actions.contains { action in
                 let effect = action["effect"]
                 return effect["kind"].text == "merge" || effect["kind"].text == "request_merge"
                     || (effect["kind"].text == "settle" && effect["mode"].text == "merge")
@@ -1623,6 +1628,7 @@ struct PhoneCardPane: View {
                     }
                 }.buttonStyle(PhoneChoiceStyle(.primary)).accessibilityIdentifier("answer-done")
                     .disabled(host.changing || !session.canChange)
+            }
             }
         }
     }

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="approval_card_title_with_task">%1$s에서 승인: %2$s</string>
+    <string name="approval_card_title_no_task">%1$s에서 승인</string>
+    <string name="approval_card_desktop_only">명령은 컴퓨터에서만 승인할 수 있습니다.</string>
+    <string name="approval_card_command_missing">명령이 제공되지 않았습니다</string>
+    <string name="approval_card_risk_read_only">읽기 전용</string>
+    <string name="approval_card_risk_writes">파일 쓰기</string>
+    <string name="approval_card_risk_network">네트워크 사용</string>
+    <string name="approval_card_risk_secrets">시크릿 읽기</string>
+    <string name="approval_card_risk_unknown">위험도 알 수 없음</string>
+    <string name="card_outcome_done">완료</string>
+    <string name="card_outcome_failed">실패</string>
+    <string name="card_time_just_now">방금</string>
+    <string name="card_time_minutes_ago">%1$d분 전</string>
+    <string name="card_time_hours_ago">%1$d시간 전</string>
+    <string name="card_time_days_ago">%1$d일 전</string>
+</resources>

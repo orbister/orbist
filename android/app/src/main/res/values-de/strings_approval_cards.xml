@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="approval_card_title_with_task">Auf %1$s genehmigen: %2$s</string>
+    <string name="approval_card_title_no_task">Auf %1$s genehmigen</string>
+    <string name="approval_card_desktop_only">Befehle können nur auf dem Computer genehmigt werden.</string>
+    <string name="approval_card_command_missing">Befehl nicht angegeben</string>
+    <string name="approval_card_risk_read_only">Liest nur</string>
+    <string name="approval_card_risk_writes">Schreibt Dateien</string>
+    <string name="approval_card_risk_network">Nutzt das Netzwerk</string>
+    <string name="approval_card_risk_secrets">Liest Geheimnisse</string>
+    <string name="approval_card_risk_unknown">Risiko unbekannt</string>
+    <string name="card_outcome_done">Erledigt</string>
+    <string name="card_outcome_failed">Fehlgeschlagen</string>
+    <string name="card_time_just_now">Gerade eben</string>
+    <string name="card_time_minutes_ago">vor %1$d Min.</string>
+    <string name="card_time_hours_ago">vor %1$d Std.</string>
+    <string name="card_time_days_ago">vor %1$d T.</string>
+</resources>

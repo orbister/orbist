@@ -267,6 +267,8 @@ mod tests {
             update: lead.to_owned(),
             risk: None,
             command: None,
+            created_at: None,
+            folder: None,
         }
     }
 

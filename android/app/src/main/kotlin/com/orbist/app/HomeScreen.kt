@@ -568,7 +568,7 @@ private fun CardPage(
     var chatting by remember(card.id) { mutableStateOf(false) }
     val queued by drafts.notes.collectAsState()
     val notes = if (card.isPast) emptyList() else queued[card.id].orEmpty()
-    val takesReply = !card.isPast && (ask == null || chatting)
+    val takesReply = !card.isPast && card.takesReplies && (ask == null || chatting)
     val canAnnotate = takesReply && session.cardNotes && drawsBody
     val focusManager = LocalFocusManager.current
     var pointing by remember(card.lifecycleId, card.offerId) { mutableStateOf(false) }
@@ -840,8 +840,16 @@ private fun CardPage(
         Row(Modifier.fillMaxWidth().padding(start = PhoneTheme.space4, end = PhoneTheme.space2, top = PhoneTheme.space3), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f).padding(top = 6.dp)) {
                 if (card.isPast) PastMark()
-                card.value["taskKey"].text?.let { Text(it, style = PhoneFonts.micro, color = palette.secondary) }
-                Text(card.title, style = PhoneFonts.headline, color = palette.text, modifier = Modifier.testTag("card-title"))
+                card.taskKey?.let { Text(it, style = PhoneFonts.micro, color = palette.secondary) }
+                val cardContext = LocalContext.current
+                val cardTitle = remember(card, computer) { ApprovalCardStrings.title(cardContext, card, computer) }
+                val cardA11y = remember(card) { ApprovalCardStrings.accessibilityLabel(cardContext, card) }
+                Text(
+                    cardTitle,
+                    style = PhoneFonts.headline,
+                    color = palette.text,
+                    modifier = Modifier.testTag("card-title").semantics { contentDescription = cardA11y },
+                )
                 // A crewmate's card from an unsafe data reader: a link or request on it may be a stranger's.
                 if (card.value["unsafeData"].flag) {
                     Text(PhoneMessages.`cardReaderUnsafeData`(), style = PhoneFonts.caption, color = palette.secondary,
@@ -872,7 +880,9 @@ private fun CardPage(
         // A card past the cap holds its body's last height with no page, so the row keeps its place without a WebView.
         // A stopped body's notice takes its place, and Retry builds the body again from the drafts' fill.
         val bodyKey = listOf(card.offerId, card.lifecycleId, card.body, card.actions, card.isPast, card.value["changes"], dark, colorTheme, WebRenderer.generation)
-        if (!keepsBody) Box(Modifier.fillMaxWidth().height(bodyHeight).testTag("card-body-held"))
+        if (card.isApprovalOnlyOnComputer && !card.isPast) {
+            ApprovalOnlyBody(card, computer)
+        } else if (!keepsBody) Box(Modifier.fillMaxWidth().height(bodyHeight).testTag("card-body-held"))
         else if (stopped) CardStopped(saved = reading["of"].numeric != null, enabled = !busy) { reading = null; retries += 1 }
         else if (CardBody.supported) key(bodyKey) { AndroidView(
             modifier = Modifier.onPlaced { bodyTop[0] = it.positionInParent().y }

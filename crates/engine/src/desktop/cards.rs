@@ -148,6 +148,8 @@ pub fn task_cards(
             lead,
             risk: None,
             command: None,
+            created_at: None,
+            folder: None,
         });
     };
 
@@ -234,6 +236,8 @@ pub fn project_cards(
             update: cited,
             risk: None,
             command: None,
+            created_at: None,
+            folder: None,
         });
     }
     Ok(cards)
@@ -254,5 +258,7 @@ pub fn upgrade_card(upgrade: &Upgrade) -> CardView {
             .join("\n"),
         risk: None,
         command: None,
+        created_at: None,
+        folder: None,
     }
 }

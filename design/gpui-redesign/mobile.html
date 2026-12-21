@@ -504,22 +504,31 @@
       ],
       cards: [
         {
-          id: "c1", key: "ORB-24", project: "moonrise", home: "northstar", kind: "decision",
-          title: "Pick the photo for the garden club’s home page",
-          body: "The crew made the home page with two photos. Which one should lead it?",
-          choices: ["Use the vegetable beds", "Use the sunflowers"], chosen: null, time: "14:28"
+          id: "t24/approval/0", home: "northstar", project: "moonrise", projectId: "moonrise",
+          taskId: "t24", taskKey: "ORB-24", key: "ORB-24", taskTitle: "Choose pairing scope",
+          cardKind: "approval", kind: "attention", author: "firstmate",
+          title: "Approve on Northstar: Choose pairing scope",
+          body: "Inspect the pairing directory before changing scope.",
+          createdAt: 1735000080000, time: "14:28", actions: [], choices: [], chosen: null,
+          replies: false, approvalOnlyOnComputer: true, computer: "Northstar",
+          command: "ls -la ~/.orbist/pairing && git status --short",
+          risk: "read-only", folder: "~/work/orbist"
         },
         {
-          id: "c2", key: "ORB-27", project: "moonrise", home: "northstar", kind: "decision",
-          title: "Choose the font weight for task headers",
+          id: "t27-u1", home: "northstar", project: "moonrise", projectId: "moonrise",
+          taskId: "t27", taskKey: "ORB-27", key: "ORB-27", taskTitle: "Choose font weight for task headers",
+          cardKind: "question", kind: "decision", author: "firstmate",
+          title: "Choose font weight for task headers",
           body: "Your reply records a decision for the first mate.",
-          choices: ["Regular 400", "Medium 500"], chosen: null, time: "14:30"
+          createdAt: 1735000200000, time: "14:30", actions: [], choices: ["Regular 400", "Medium 500"], chosen: null
         },
         {
-          id: "c3", key: "SC-12", project: "starchart", home: "northstar", kind: "note",
-          title: "Exported 14 of 18 constellation paths",
-          body: "Paused cleanly at checkpoint 2.",
-          choices: [], chosen: "Note", time: "11:40"
+          id: "t12", home: "northstar", project: "starchart", projectId: "starchart",
+          taskId: "t12", taskKey: "SC-12", key: "SC-12", taskTitle: "Restore tab history",
+          cardKind: "outcome", outcome: "done", kind: "note", author: "firstmate",
+          title: "Restore tab history · Done",
+          body: "Exported 14 of 18 constellation paths. Paused cleanly at checkpoint 2.",
+          createdAt: 0, time: "", actions: [], choices: [], chosen: "Done"
         }
       ],
       rounds: [
@@ -658,8 +667,11 @@
   const copyDestLabel = (homeId, pid) => projectExists(homeId, pid) ? projectName(pid) : "All projects";
   const hasChange = (home, change) => Array.isArray(home?.welcomeChanges) && home.welcomeChanges.includes(change);
 
+  const cardKindWord = (c) => c.cardKind === "approval" || c.kind === "attention" ? "Attention" : c.cardKind === "question" || c.kind === "decision" ? "Decision" : "Note";
+  const riskWords = (r) => ({ "read-only": "Reads only", writes: "Writes files", network: "Uses the network", secrets: "Reads secrets" }[r] || "Risk unknown");
+  const cardTimeText = (c) => (typeof c.createdAt === "number" && Number.isFinite(c.createdAt) && c.createdAt > 0) ? (c.time || "") : "";
   const scopedCards = () => state.cards.filter(c => c.home === state.homeId && (!state.projectId || c.project === state.projectId));
-  const waitingCards = () => scopedCards().filter(c => c.kind === "decision" && !c.chosen);
+  const waitingCards = () => scopedCards().filter(c => (c.cardKind === "approval" || c.cardKind === "question" || c.kind === "decision") && !c.chosen);
   const scopedRounds = () => state.rounds.filter(r => r.home === state.homeId && r.page <= state.loadedPages && (!state.projectId || r.project === state.projectId));
   const allScopeRounds = () => state.rounds.filter(r => r.home === state.homeId && (!state.projectId || r.project === state.projectId));
   const scopedPending = () => state.pending.filter(p => p.home === state.homeId && (!state.projectId || p.project === state.projectId));
@@ -890,22 +902,30 @@
 
     if (card) {
       const choicesDisabled = conn !== "online";
+      const isApproval = card.approvalOnlyOnComputer || card.cardKind === "approval";
+      const when = cardTimeText(card);
+      const a11yLabel = [card.taskTitle || card.title, cardKindWord(card), when].filter(Boolean).join(", ");
       const choiceDisabledReason = conn === "untrusted"
         ? "Unavailable · coordinator identity unverified."
         : conn === "readonly"
           ? "Unavailable · you have read-only access."
           : "Unavailable offline · decisions require a live connection.";
-      html += `<article class="card" aria-label="Decision card">
+      const approvalDetail = isApproval ? `
+        <pre class="mono" style="margin:0;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);max-height:140px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:12px">${esc(card.command || "Command not provided")}</pre>
+        <div class="sec" style="font-size:12px;color:${(card.risk === "network" || card.risk === "secrets") ? "var(--warn)" : "var(--sec)"}">${esc(riskWords(card.risk))} · ${esc(card.computer || "computer")}${card.folder ? ` · ${esc(card.folder)}` : ""}</div>
+        <p class="sec" style="margin:0">Commands can only be approved on the computer.</p>
+      ` : `<p class="sec" style="margin:0">${esc(card.body)}</p>
+        <div class="choices">
+          ${card.choices.map((ch, i) => `<button class="choice ${i === card.choices.length - 1 ? "primary" : ""}" type="button" data-choose="${esc(card.id)}:${i}" ${choicesDisabled ? "disabled" : ""}>${esc(ch)}</button>`).join("")}
+        </div>
+        ${choicesDisabled ? `<div class="mono muted">${choiceDisabledReason}</div>` : ""}`;
+      html += `<article class="card" aria-label="${esc(a11yLabel)}">
         <div class="card-head">
           <h2 class="card-title">${esc(card.title)}</h2>
           <button class="min-btn" type="button" data-action="minimize" aria-label="Put card aside">—</button>
         </div>
-        <button class="chip-btn" type="button" data-open-task="${esc(card.key)}">Point at · ${esc(card.key)}</button>
-        <p class="sec" style="margin:0">${esc(card.body)}</p>
-        <div class="choices">
-          ${card.choices.map((ch, i) => `<button class="choice ${i === card.choices.length - 1 ? "primary" : ""}" type="button" data-choose="${esc(card.id)}:${i}" ${choicesDisabled ? "disabled" : ""}>${esc(ch)}</button>`).join("")}
-        </div>
-        ${choicesDisabled ? `<div class="mono muted">${choiceDisabledReason}</div>` : ""}
+        <button class="chip-btn" type="button" data-open-task="${esc(card.taskKey || card.key)}">${esc(card.taskKey || card.key)}${when ? ` · ${esc(when)}` : ""}</button>
+        ${approvalDetail}
       </article>
       <div class="pager">
         <button class="pager-btn" type="button" data-page="-1" aria-label="Previous card">‹</button>
@@ -1137,15 +1157,23 @@
       const answered = scopedCards().filter(c => c.kind !== "decision" || c.chosen);
       body.innerHTML = `<div class="sec" style="font-size:12px">Scoped to <strong>${esc(scopeName)}</strong>. Decisions open individually on Home.</div>
         <div class="sec-lbl">Waiting on you · ${waiting.length}</div>
-        ${waiting.map(c => `<button class="row-btn" style="border:1px solid var(--line);border-radius:12px;background:var(--surface)" type="button" data-jump="${esc(c.id)}">
-          <div><strong>${esc(c.title)}</strong><small>${esc(c.key)} · ${esc(projectName(c.project))} · Open on Home</small></div>
-          <span class="state-pill accent">Decision</span>
-        </button>`).join("") || `<div class="muted">No decisions waiting.</div>`}
+        ${waiting.map(c => {
+          const when = cardTimeText(c);
+          const kindLabel = cardKindWord(c);
+          const pillClass = c.cardKind === "approval" ? "warn" : "accent";
+          return `<button class="row-btn" style="border:1px solid var(--line);border-radius:12px;background:var(--surface)" type="button" data-jump="${esc(c.id)}" aria-label="${esc([c.taskTitle || c.title, kindLabel, when].filter(Boolean).join(", "))}">
+          <div><strong>${esc(c.title)}</strong><small>${esc(c.taskKey || c.key)} · ${esc(projectName(c.project))}${when ? ` · ${esc(when)}` : ""} · Open on Home</small></div>
+          <span class="state-pill ${pillClass}">${esc(kindLabel)}</span>
+        </button>`;
+        }).join("") || `<div class="muted">No decisions waiting.</div>`}
         <div class="sec-lbl">Answered · ${answered.length}</div>
-        ${answered.map(c => `<div class="row-btn" style="border:1px solid var(--line);border-radius:12px;background:var(--surface)">
-          <div><strong>${esc(c.title)}</strong><small>${esc(c.key)} · ${esc(projectName(c.project))} · ${c.kind === "note" ? "Note only" : `You chose: ${esc(c.chosen)}`}</small></div>
+        ${answered.map(c => {
+          const when = cardTimeText(c);
+          return `<div class="row-btn" style="border:1px solid var(--line);border-radius:12px;background:var(--surface)">
+          <div><strong>${esc(c.title)}</strong><small>${esc(c.taskKey || c.key)} · ${esc(projectName(c.project))}${when ? ` · ${esc(when)}` : ""} · ${c.kind === "note" ? "Note only" : `You chose: ${esc(c.chosen)}`}</small></div>
           <span class="state-pill">${c.kind === "note" ? "Note" : "Done"}</span>
-        </div>`).join("") || `<div class="muted">No answered cards in this scope.</div>`}`;
+        </div>`;
+        }).join("") || `<div class="muted">No answered cards in this scope.</div>`}`;
       body.querySelectorAll("[data-jump]").forEach(b => b.onclick = () => {
         const idx = waiting.findIndex(c => c.id === b.dataset.jump);
         if (idx >= 0) state.cardIndex = idx;
