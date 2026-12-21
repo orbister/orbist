@@ -58,6 +58,7 @@ called cargo --locked xtask no-comments
 called cargo --locked xtask trace-coverage
 called cargo --locked xtask proofs
 called cargo --locked xtask scenarios --require-all --no-pending
+called cargo --locked xtask wire-compat
 called cargo --locked xtask engine-plan
 called cargo --locked xtask verdicts
 called cargo --locked xtask reuse

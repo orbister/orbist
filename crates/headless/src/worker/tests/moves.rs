@@ -238,7 +238,7 @@ impl Journey {
 #[tokio::test]
 async fn transfer_refuses_gitlinks_lfs_and_folders_before_reassignment() -> TestResult {
     let temp = tempfile::tempdir()?;
-    let mut j = Journey::new(temp.path()).await?;
+    let mut j = Box::pin(Journey::new(temp.path())).await?;
     let src = j.source.workspace(&j.order.attempt)?;
     let git = |args: &[&str]| -> Result<String, Box<dyn Error>> {
         let out = Command::new("git").current_dir(&src).args(args).output()?;
@@ -302,7 +302,7 @@ async fn transfer_refuses_gitlinks_lfs_and_folders_before_reassignment() -> Test
 async fn transfer_first_mate_preview_excludes_ignored_files_and_expires_on_instructions()
 -> TestResult {
     let temp = tempfile::tempdir()?;
-    let mut j = Journey::new(temp.path()).await?;
+    let mut j = Box::pin(Journey::new(temp.path())).await?;
     let src = j.source.workspace(&j.order.attempt)?;
     fs::write(src.join(".gitignore"), "*.log\n")?;
     fs::write(src.join("secret.log"), "ignored")?;
@@ -339,7 +339,7 @@ async fn transfer_first_mate_preview_excludes_ignored_files_and_expires_on_instr
 #[tokio::test]
 async fn transfer_waits_for_children_even_after_a_stop_request() -> TestResult {
     let temp = tempfile::tempdir()?;
-    let mut j = Journey::new(temp.path()).await?;
+    let mut j = Box::pin(Journey::new(temp.path())).await?;
     let mut child = j.order.clone();
     child.attempt = attempt("dependent", "1");
     child.origin.clone_from(&j.order.attempt.task_id.0);
@@ -359,7 +359,7 @@ async fn transfer_waits_for_children_even_after_a_stop_request() -> TestResult {
 #[tokio::test]
 async fn transfer_refuses_a_busy_import_checkout() -> TestResult {
     let temp = tempfile::tempdir()?;
-    let mut j = Journey::new(temp.path()).await?;
+    let mut j = Box::pin(Journey::new(temp.path())).await?;
     j.preview()?;
     let card = j.export().await?;
     fleet::apply(&mut j.fleet.coordinator, &card.action, j.now)?;
@@ -378,7 +378,7 @@ async fn transfer_refuses_a_busy_import_checkout() -> TestResult {
 #[tokio::test]
 async fn transfer_rechecks_readiness_after_confirmation_restart() -> TestResult {
     let temp = tempfile::tempdir()?;
-    let mut j = Journey::new(temp.path()).await?;
+    let mut j = Box::pin(Journey::new(temp.path())).await?;
     j.preview()?;
     let card = j.export().await?;
     fleet::apply(&mut j.fleet.coordinator, &card.action, j.now)?;
@@ -477,7 +477,7 @@ async fn transfer_rechecks_readiness_after_confirmation_restart() -> TestResult 
 #[tokio::test]
 async fn transfer_preview_without_manifest_shows_a_blocked_card() -> TestResult {
     let temp = tempfile::tempdir()?;
-    let mut j = Journey::new(temp.path()).await?;
+    let mut j = Box::pin(Journey::new(temp.path())).await?;
     j.preview()?;
     let card = j.export().await?;
     assert!(!card.blocked, "{card:?}");

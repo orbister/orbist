@@ -63,7 +63,8 @@ impl Access {
         }
     }
 
-    pub(crate) fn admit(self, major: u16) -> Result<(), ProtocolError> {
+    pub fn admit(self, major: u16) -> Result<(), ProtocolError> {
+        orbist_trace::skip!("Pure protocol major version window check");
         let window = self.window();
         if window.contains(&major) {
             Ok(())
