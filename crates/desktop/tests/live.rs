@@ -3302,3 +3302,35 @@ fn replacement_requires_review_and_keeps_last_working_credential_on_failure() {
     assert!(!format!("{after:?}").contains("canary"));
     assert_eq!(before, after.secrets);
 }
+
+#[gpui::test]
+fn credential_fields_never_become_recovered_composer_drafts(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let first = home(folder.path());
+    let notes = project(folder.path(), &first, "notes");
+    first
+        .add_secret("DRAFT_TOKEN", "initial-canary")
+        .expect("add");
+    first.settle();
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    activate(&shell, cx, &notes);
+    type_into(cx, "resume this thought");
+    common::show_settings(&shell, cx, SettingsTab::Secrets);
+    click(cx, "Secret value");
+    type_into(cx, "add-canary");
+    click(cx, "DRAFT_TOKEN: Replace");
+    click(cx, "New value");
+    type_into(cx, "replacement-canary");
+    first.settle();
+    let resumed = LiveWorkspace::new(Rc::clone(&first))
+        .resume()
+        .expect("saved view");
+    assert!(resumed.drafts == [(notes, "resume this thought".to_owned())]);
+    let records = first
+        .export_data(&["engine".into()])
+        .expect("engine journal")
+        .to_string();
+    assert!(records.contains("DRAFT_TOKEN"));
+    assert!(!records.contains("canary"));
+}
