@@ -248,12 +248,10 @@ fn terminate_linux_tree(pid: u32) -> bool {
     for (&target, &started) in &tracked {
         if linux_pid_alive(target, started)
             && let Some(raw) = i32::try_from(target).ok().and_then(Pid::from_raw)
+            && let Err(error) = kill_process(raw, Signal::TERM)
+            && error != rustix::io::Errno::SRCH
         {
-            if let Err(error) = kill_process(raw, Signal::TERM)
-                && error != rustix::io::Errno::SRCH
-            {
-                orbist_trace::err!("cannot signal pid {target} with TERM: {error}");
-            }
+            orbist_trace::err!("cannot signal pid {target} with TERM: {error}");
         }
     }
     let term_deadline = Instant::now() + Duration::from_millis(500);
@@ -267,12 +265,10 @@ fn terminate_linux_tree(pid: u32) -> bool {
         for (&target, &started) in &tracked {
             if linux_pid_alive(target, started)
                 && let Some(raw) = i32::try_from(target).ok().and_then(Pid::from_raw)
+                && let Err(error) = kill_process(raw, Signal::KILL)
+                && error != rustix::io::Errno::SRCH
             {
-                if let Err(error) = kill_process(raw, Signal::KILL)
-                    && error != rustix::io::Errno::SRCH
-                {
-                    orbist_trace::err!("cannot signal pid {target} with KILL: {error}");
-                }
+                orbist_trace::err!("cannot signal pid {target} with KILL: {error}");
             }
         }
         let kill_deadline = Instant::now() + Duration::from_millis(300);
@@ -383,12 +379,10 @@ fn terminate_unix_tree(pid: u32) -> bool {
     for (&target, id) in &tracked {
         if is_still_alive(target, id)
             && let Some(raw) = i32::try_from(target).ok().and_then(Pid::from_raw)
+            && let Err(error) = kill_process(raw, Signal::TERM)
+            && error != rustix::io::Errno::SRCH
         {
-            if let Err(error) = kill_process(raw, Signal::TERM)
-                && error != rustix::io::Errno::SRCH
-            {
-                orbist_trace::err!("cannot signal pid {target} with TERM: {error}");
-            }
+            orbist_trace::err!("cannot signal pid {target} with TERM: {error}");
         }
     }
     let term_deadline = Instant::now() + Duration::from_millis(500);
@@ -399,12 +393,10 @@ fn terminate_unix_tree(pid: u32) -> bool {
         for (&target, id) in &tracked {
             if is_still_alive(target, id)
                 && let Some(raw) = i32::try_from(target).ok().and_then(Pid::from_raw)
+                && let Err(error) = kill_process(raw, Signal::KILL)
+                && error != rustix::io::Errno::SRCH
             {
-                if let Err(error) = kill_process(raw, Signal::KILL)
-                    && error != rustix::io::Errno::SRCH
-                {
-                    orbist_trace::err!("cannot signal pid {target} with KILL: {error}");
-                }
+                orbist_trace::err!("cannot signal pid {target} with KILL: {error}");
             }
         }
         let kill_deadline = Instant::now() + Duration::from_millis(300);
