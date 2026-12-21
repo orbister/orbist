@@ -118,7 +118,7 @@ Appearance leads with a preview using the current theme, typography, scale and d
 
 Secrets shows affected use and asks for confirmation before ending access.
 
-Keyboard settings filter shortcut names and current bindings as the user types; a no-match state suggests another search. Test shortcuts reports the action for one keystroke without running it.
+Keyboard settings filter shortcut names and current bindings as the user types; a no-match state suggests another search. Test shortcuts reports the action for one keystroke without running it. Name the conflicting action inline and require explicit reassignment. Talk and Abandon stay reserved.
 
 General shows the managed policy source and setting count only when policy applies. List Always grants with task and destination. Revoke changes the row to Ended. On a live execution prompt, Enter allows once. Deny is separate. Hide Always for this project for secrets and network requests. A changed MCP command requires fresh review.
 
@@ -135,7 +135,7 @@ Rare and risky rows sit last ("Start over"), and what an organization sets folds
 | General | Everyday (login, notifications and dock availability), Working files (Forever by default), Claude Code policy (read-only), Dictation, Updates and Start over. Keep **Delete all local data** for saved records. End with **Reset Orbist…** and **Uninstall Orbist…** using the same danger styling and inline scope, confirmation and Cancel controls. |
 | Appearance | Size as the real steps (80–150%), built-in and custom theme preview tiles derived from the active palette table, inline theme builder with live preview and contrast check, Undo and Restore defaults in the Preview card, window wash and volume as stepped bars. |
 | Keyboard | The [21 desktop commands](../../crates/desktop/src/keys.rs) appear under Talking, Cards, Tasks and Windows. The chosen row opens Record, Remove, Reset and a read-only Where it works label. Show that cross-app overlays are unavailable. Up and Down recall sent messages and return to the draft. |
-| Panels | A live miniature of the window above the two rail lists; a panel's state pill cycles Shown, Collapsed, Hidden. |
+| Panels | A live miniature of the window above the two rail lists; a panel's state pill cycles Shown, Collapsed, Hidden. Update the preview immediately on moves, visibility changes and local reset. Stack rail controls at narrow widths. |
 | Projects | One row per project with its delivery icon and waiting and working dots; Add project starts with a folder and goal. A folder can contain zero or more repositories. |
 | A project's page | Show instructions, specification location, quality, autonomy, an "Ask before tools" override (off by default so harnesses run autonomously under Orbist's I06 effect gate) and priority. Maintain the living spec by default with the **Maintain living spec** switch on [Set-ProjectPage](canvas/Set-ProjectPage.dc.html). Offer Auto or a pinned computer and explain holds. Keep folders without Git on this computer. Show delivery only for repositories. See [Project grants and deploy hold](canvas/Set-ProjectGrants.dc.html) for standing actions, manual merge overrides, batch controls and the editable project cap. |
 | Intelligence | Each row shows the sign-in method, masked key label, CLI version (unknown until probed), current holder, eligible computers, plan, quota bars with elapsed-window ticks when known, explicit unknown and stale states, last successful refresh and failures, `Use on`, `Reserve for interactive`, concurrency cap, cooldown and one ⋯ menu. Group rows by provider with a `Spread` / `One at a time` toggle and `Import existing sign-ins`. |
@@ -285,7 +285,7 @@ The desktop target is Rust and GPUI. These visual choices still need a decision 
 Each `.dc.html` file is one board in the canvas's Design Component format; `canvas.json` lays the boards out on seven pages (Overview, Settings, Panels, Stage views, Cards and notes, Personal cloud and devices · v1, Mobile).
 The files render inside the canvas editor, which serves the `support.js` they load; the canvas link above shows the original import. The new boards are static studies. Settings studies show the 760 px content column inside the existing Devices view.
 
-Interface text comes from `crates/desktop/locales` through `tr!`, keyed by the English wording; `tests/i02_locales.rs` fails on view text that bypasses it.
+Interface text comes from `crates/desktop/locales` through `tr!`, keyed by the English wording; `cargo xtask locales` fails on view text that bypasses it and on text left in English in another language.
 
 ## Mobile (iOS & Android)
 

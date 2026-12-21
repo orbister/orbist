@@ -8,6 +8,7 @@ publish = false
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 unused_must_use = "deny"
 
 [workspace.lints.clippy]
@@ -20,6 +21,9 @@ unimplemented = "deny"
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
 
 [profile.dev.package.stateright]
 opt-level = 3

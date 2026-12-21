@@ -91,6 +91,7 @@ jobs:
         run: |
           scripts/check-test
           python3 -B scripts/pr_cycle_test.py
+          python3 -B scripts/pr_body_test.py
           python3 -B scripts/ci_tests_test.py
 
       - uses: ./.github/actions/ci-tool
@@ -168,7 +169,7 @@ jobs:
   platform:
     needs: scope
     if: needs.scope.outputs.run_platform == 'true'
-    runs-on: ${{ matrix.os == 'macos-15' && 'macos-15' || 'windows-2025' }}
+    runs-on: ${{ matrix.os == 'macos-15' && ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.ORBIST_RUNNER_MACOS_ARM || 'macos-15') || 'windows-2025' }}
     timeout-minutes: 45
     strategy:
       fail-fast: false

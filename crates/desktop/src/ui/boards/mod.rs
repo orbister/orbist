@@ -72,7 +72,7 @@ pub fn view(
         SettingsTab::Devices => Some(devices::view(shell, state, window, cx)),
         SettingsTab::Projects => Some(projects::list(shell, state, cx)),
         SettingsTab::ProjectPage(index) => projects::page(shell, index, state, cx),
-        SettingsTab::Panels => Some(panels::view(shell, cx)),
+        SettingsTab::Panels => Some(panels::view(shell, window, cx)),
         #[cfg(any(debug_assertions, feature = "alpha"))]
         SettingsTab::Observe => observe::view(shell, state, cx),
         _ => None,
