@@ -111,11 +111,11 @@ Usage & costs leads with dated usage for today and the last seven UTC days, show
 
 Automation preview shows the next three scheduled occurrences in the configured time zone without running or saving the draft.
 
-Integrations names each service health state in text as well as with a status mark.
+Integrations names each service health state in text as well as with a status mark. Keep the account, target and recovery action together. A configured MCP command can still lack an executable on this computer.
 
 Appearance leads with a preview using the current theme, typography and scale. Undo restores the last visual setting without changing unrelated preferences.
 
-Secrets shows affected use and asks for confirmation before ending access.
+Secrets shows local availability beside each reference. Show affected use before replacement or revocation. Keep replacement entry masked and separate from the add form. Clear it on cancel, success or target change.
 
 Keyboard settings filter shortcut names and current bindings as the user types; a no-match state suggests another search. Test shortcuts reports the action for one keystroke without running it.
 

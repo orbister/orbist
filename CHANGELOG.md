@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Settings
+
+- Integrations distinguishes configured MCP commands from missing executables and offers connection checks and recovery.
+- Secrets shows local availability and asks for confirmation before replacing a credential. Adding a duplicate name no longer replaces the saved value.
+
 ### Diagnostics
 
 - Observe now exports recorded times and stable task IDs. Replay a corpus offline with `cargo run -p orbist-engine --example replay -- PATH/corpus.json`.
