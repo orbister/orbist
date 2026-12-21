@@ -786,6 +786,7 @@ file = "Set-Intelligence.dc.html"
 width = 1280
 height = 1200
 
+[[state]]
 name = "composer-placement-codex"
 width = 1440
 height = 900
