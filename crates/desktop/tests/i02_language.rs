@@ -1,9 +1,9 @@
 mod common;
 
-use common::{assert_seen, click, open_settings, press};
-use gpui::TestAppContext;
+use common::{assert_seen, bounds_of, click, laid_out, open, open_settings, press};
+use gpui::{TestAppContext, px};
 use orbist_desktop::fixture::FixtureWorkspace;
-use orbist_desktop::locale::{LOCALES, shown};
+use orbist_desktop::locale::{LOCALES, choose, shown};
 use orbist_desktop::pages::SettingsTab;
 
 #[gpui::test]
@@ -61,4 +61,38 @@ fn changing_the_language_translates_the_screen_and_comes_back(cx: &mut TestAppCo
     }
     orbist_desktop::locale::choose("English");
     assert!(problems.is_empty(), "{problems:#?}");
+
+    let (_shell, cx) = open(cx, FixtureWorkspace::every_state());
+    click(cx, "Cloud · Codex");
+    for &(language, _) in LOCALES {
+        choose(language);
+        let items = laid_out(cx);
+        let talk = bounds_of(&items, shown("Talk, Alt+M"));
+        let waiting = bounds_of(&items, shown("Needs you"));
+        for key in ["Device", "Cloud · Claude", "Cloud · Codex"] {
+            let label = shown(key);
+            let text = bounds_of(&items, &format!("text:{label}"));
+            assert!(
+                text.size.width > px(0.0) && text.size.height > px(0.0),
+                "expected visible placement label {label:?} in {language}"
+            );
+            assert!(
+                text.top() >= waiting.bottom(),
+                "placement label {label:?} ({text:?}) overlapped waiting badge ({waiting:?}) in {language}"
+            );
+            assert!(
+                text.bottom() <= talk.top(),
+                "placement label {label:?} ({text:?}) overlapped composer ({talk:?}) in {language}"
+            );
+        }
+        let checkout = bounds_of(
+            &items,
+            &format!("text:{}", shown("Uses configured GitHub checkout")),
+        );
+        assert!(
+            checkout.bottom() <= talk.top(),
+            "cloud details overlap composer in {language}"
+        );
+    }
+    choose("English");
 }

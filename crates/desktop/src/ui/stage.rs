@@ -246,6 +246,7 @@ fn needs_you_badge(key: &str, diameter: f32) -> AnyElement {
     .border_1()
     .border_color(theme::accent())
     .text_size(size_of(10.0))
+    .whitespace_nowrap()
     .text_color(theme::accent())
     .child(tr!("Needs you"))
     .into_any_element()
@@ -485,7 +486,8 @@ fn scenery(scene: &Scene, elapsed: f32) -> Vec<AnyElement> {
 }
 
 fn orbit_view(shell: &Shell, scene: Scene, cx: &mut Context<Shell>) -> AnyElement {
-    let base = div().absolute().size_full();
+    orbist_trace::skip!("Paint the orbit at its stage origin on each animation frame");
+    let base = div().absolute().top(px(0.)).left(px(0.)).size_full();
     let paused = shell.clock_paused();
     match shell.motion {
         Motion::Frozen(elapsed) => base.children(scenery(&scene, elapsed)).into_any_element(),
@@ -552,9 +554,7 @@ fn composer(
         .child(mark(provider, false, 14.0, theme::accent()))
     });
     div()
-        .absolute()
-        .left(px(100.0))
-        .top(px(560.0))
+        .flex_none()
         .w(px(560.0))
         .h(px(48.0))
         .rounded_full()
@@ -793,14 +793,20 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .relative()
         .flex_none()
         .w(px(STAGE_WIDTH))
-        .h(px(STAGE_HEIGHT))
+        .min_h(px(STAGE_HEIGHT))
+        .flex()
+        .flex_col()
+        .items_center()
+        .pt(px(514.))
+        .pb(px(12.))
+        .gap(px(8.))
         .child(orbit_view(shell, scene, cx))
         .child(
             div()
-                .absolute()
-                .top(px(514.))
-                .left(px(100.))
+                .flex_none()
+                .min_h(px(38.))
                 .w(px(560.))
+                .bg(theme::void())
                 .child(super::provider::placement(shell, cx)),
         )
         .child(composer(shell, asking, waiting, cx));

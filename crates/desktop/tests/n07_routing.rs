@@ -1,11 +1,14 @@
 mod common;
 
-use common::{assert_seen, assert_spoken, click, open_rows, open_settings};
-use gpui::TestAppContext;
+use common::{
+    assert_seen, assert_spoken, bounds_of, click, laid_out, open, open_rows, open_settings,
+};
+use gpui::{TestAppContext, px};
 use orbist_desktop::card::fact;
 use orbist_desktop::fixture::FixtureWorkspace;
 use orbist_desktop::flows::{Constraint, Placement, Workload};
 use orbist_desktop::pages::SettingsTab;
+use orbist_desktop::theme;
 
 #[gpui::test]
 fn present_machine_presets(cx: &mut TestAppContext) {
@@ -102,4 +105,58 @@ fn usage_warns_before_a_shortage(cx: &mut TestAppContext) {
             "Remedy: move to Codex or wait",
         ],
     );
+}
+
+#[gpui::test]
+fn composer_placement_buttons_show_visible_labels_and_sandbox_line(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx, FixtureWorkspace::every_state());
+    let items = laid_out(cx);
+    for label in ["Device", "Cloud · Claude", "Cloud · Codex"] {
+        let button_bounds = bounds_of(&items, label);
+        let text_bounds = bounds_of(&items, &format!("text:{label}"));
+        assert!(
+            text_bounds.size.width > px(0.0) && text_bounds.size.height > px(0.0),
+            "expected non-zero visible label bounds for {label:?}, got {text_bounds:?}"
+        );
+        assert!(
+            text_bounds.left() >= button_bounds.left()
+                && text_bounds.right() <= button_bounds.right()
+                && text_bounds.top() >= button_bounds.top()
+                && text_bounds.bottom() <= button_bounds.bottom(),
+            "visible text {text_bounds:?} should sit inside button {button_bounds:?} for {label:?}"
+        );
+    }
+    shell.read_with(cx, |shell, _| {
+        assert_eq!(shell.selected_cloud_provider(), None);
+        assert_eq!(shell.placement_choice_color(None), theme::accent());
+        assert_eq!(shell.placement_choice_color(Some("Claude")), theme::text());
+        assert_eq!(shell.placement_choice_color(Some("Codex")), theme::text());
+    });
+
+    click(cx, "Cloud · Codex");
+    shell.read_with(cx, |shell, _| {
+        assert_eq!(shell.selected_cloud_provider(), Some("Codex"));
+        assert_eq!(shell.placement_choice_color(Some("Codex")), theme::accent());
+        assert_eq!(shell.placement_choice_color(None), theme::text());
+        assert_eq!(shell.placement_choice_color(Some("Claude")), theme::text());
+    });
+    let items = laid_out(cx);
+    let sandbox = bounds_of(
+        &items,
+        "text:Codex cloud · provider sandbox · no Orbist hooks · device verification",
+    );
+    let checkout = bounds_of(&items, "text:Uses configured GitHub checkout");
+    let composer_talk = bounds_of(&items, "Talk, Alt+M");
+    assert!(sandbox.size.width > px(0.0) && sandbox.size.height > px(0.0));
+    assert!(checkout.size.width > px(0.0) && checkout.size.height > px(0.0));
+    assert!(
+        checkout.bottom() <= composer_talk.top(),
+        "placement sandbox/status {checkout:?} should stay above composer {composer_talk:?}"
+    );
+
+    click(cx, "Device");
+    shell.read_with(cx, |shell, _| {
+        assert_eq!(shell.selected_cloud_provider(), None);
+        assert_eq!(shell.placement_choice_color(None), theme::accent());
+    });
 }

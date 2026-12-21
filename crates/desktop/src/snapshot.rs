@@ -319,6 +319,13 @@ fn state(name: &str) -> anyhow::Result<State> {
             ..main_state()
         },
         "panel-tasks" => prepared(|shell, _, cx| shell.toggle_panel(Panel::Tasks, cx)),
+        "composer-placement-codex" => {
+            prepared(|shell, _, cx| shell.select_cloud_provider(Some("Codex"), cx))
+        }
+        "composer-placement-vi" => prepared(|shell, _, cx| {
+            crate::locale::choose("Tiếng Việt");
+            shell.select_cloud_provider(Some("Codex"), cx);
+        }),
         _ => bail!("unknown fixture state {name}"),
     })
 }

@@ -490,6 +490,29 @@ impl Shell {
     }
 
     #[must_use]
+    pub fn selected_cloud_provider(&self) -> Option<&'static str> {
+        orbist_trace::skip!("Reads selected cloud provider for the active mate");
+        self.provider.selected_for(self.session.active())
+    }
+
+    #[must_use]
+    pub fn placement_choice_color(&self, provider: Option<&'static str>) -> gpui::Hsla {
+        orbist_trace::skip!("Pure theme color lookup for composer placement buttons");
+        provider::choice_color(self.selected_cloud_provider(), provider)
+    }
+
+    #[cfg(feature = "snapshot")]
+    pub(crate) fn select_cloud_provider(
+        &mut self,
+        provider: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("Snapshot helper selects a composer placement choice");
+        self.provider.select(self.session.active(), provider);
+        cx.notify();
+    }
+
+    #[must_use]
     pub fn window_is_focused(&self, window: &Window) -> bool {
         orbist_trace::skip!("Reads whether the window root holds keyboard focus");
         self.root_focus.is_focused(window)

@@ -158,6 +158,23 @@ def updates(page):
             expect(page.get_by_text("Update history", exact=True)).to_be_visible()
 
 
+def composer_placement(page):
+    bar = page.locator("#composer-placement")
+    for label in ("Device", "Cloud · Claude", "Cloud · Codex"):
+        expect(bar.get_by_role("button", name=label, exact=True)).to_be_visible()
+    expect(bar.get_by_role("button", name="Device", exact=True)).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#placement-sandbox")).to_be_hidden()
+    bar.get_by_role("button", name="Cloud · Codex", exact=True).click()
+    expect(bar.get_by_role("button", name="Cloud · Codex", exact=True)).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#placement-sandbox")).to_be_visible()
+    expect(page.locator("#placement-sandbox")).to_contain_text(
+        "Codex cloud · provider sandbox · no Orbist hooks · device verification"
+    )
+    expect(page.locator("#placement-sandbox")).to_contain_text("Uses configured GitHub checkout")
+    bar.get_by_role("button", name="Device", exact=True).click()
+    expect(page.locator("#placement-sandbox")).to_be_hidden()
+
+
 def keyboard(page):
     page.fill("#composer", "Recall a sent task")
     page.press("#composer", "Enter")
@@ -412,7 +429,7 @@ def participation(page):
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=which("chromium"))
-        for journey in (settings_navigation, narrow_navigation_real_fonts, settings_search, keyboard_search, appearance_preview, automation_preview, secret_confirmation, unavailable_remote_pages, device_scope, updates, keyboard, legacy, managed_limits, configuration, preferences, move, stop, devices, approval, participation):
+        for journey in (settings_navigation, narrow_navigation_real_fonts, settings_search, keyboard_search, appearance_preview, automation_preview, secret_confirmation, unavailable_remote_pages, composer_placement, device_scope, updates, keyboard, legacy, managed_limits, configuration, preferences, move, stop, devices, approval, participation):
             errors = []
             page = start(browser, errors)
             try:
