@@ -24,6 +24,9 @@ pub enum Participation {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    TestConnection {
+        worker: NodeKey,
+    },
     Learning {
         enabled: bool,
     },
@@ -289,8 +292,18 @@ pub struct StandbyView {
     pub contested: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProbeState {
+    Testing,
+    Connected,
+    Offline,
+    Unsupported,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct View {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub probes: std::collections::BTreeMap<NodeKey, ProbeState>,
     pub learning: bool,
     pub projects: Vec<Project>,
     pub workers: Vec<Worker>,

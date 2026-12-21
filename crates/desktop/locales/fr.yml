@@ -2009,3 +2009,6 @@ _version: 1
 "Device update · waiting for {computer} to confirm {version}": "Mise à jour d'appareil · en attente de confirmation de {version} par {computer}"
 "Choose which computer to authorize first.": "Choisissez d'abord l'ordinateur à autoriser."
 "Selected computer is no longer available — refresh and choose again.": "L'ordinateur sélectionné n'est plus disponible — actualisez et choisissez à nouveau."
+" · shared {value}": " · partagé {value}"
+"Leave": "Quitter"
+"Updating {percent}%": "Mise à jour {percent}%"

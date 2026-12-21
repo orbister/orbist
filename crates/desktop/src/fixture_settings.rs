@@ -754,7 +754,11 @@ fn preview_retirement_proposal(
     orbist_trace::skip!(
         "preview_retirement_proposal only builds view elements from current state and changes nothing"
     );
-    let name = view.workers.iter().find(|w| w.id == *worker)?.name.clone();
+    let name = view
+        .workers
+        .iter()
+        .find(|w| w.id == *worker)
+        .map_or_else(|| worker.0.clone(), |w| w.name.clone());
     view.proposals.retain(|p| p.id != worker.0);
     view.proposals.push(fleet::Proposal {
         id: worker.0.clone(),
@@ -836,6 +840,10 @@ impl DeviceSource for FixtureSettings {
             FleetAction::PreviewMove { attempt, worker } => {
                 preview_move(&mut view, attempt, worker).ok_or_else(refused)?;
             }
+            FleetAction::TestConnection { worker } => {
+                view.probes
+                    .insert(worker.clone(), fleet::ProbeState::Connected);
+            }
             FleetAction::PreviewRetirement { worker } => {
                 preview_retirement_proposal(&mut view, worker).ok_or_else(refused)?;
             }
@@ -845,7 +853,10 @@ impl DeviceSource for FixtureSettings {
             FleetAction::EmergencyRevoke { worker, .. } => {
                 view.proposals.retain(|p| p.id != worker.0);
                 view.workers.retain(|w| w.id != *worker);
-                self.device_action(&worker.0, DeviceAction::Remove);
+                self.devices
+                    .borrow_mut()
+                    .devices
+                    .retain(|d| d.name != worker.0);
             }
             FleetAction::Cancel { id } | FleetAction::ReviewHost { id, allow: false } => {
                 view.proposals.retain(|p| p.id != *id);
@@ -861,7 +872,10 @@ impl DeviceSource for FixtureSettings {
                 view.proposals.remove(index);
                 if let FleetAction::Retire { worker } = action {
                     view.workers.retain(|w| w.id != *worker);
-                    self.device_action(&worker.0, DeviceAction::Remove);
+                    self.devices
+                        .borrow_mut()
+                        .devices
+                        .retain(|d| d.name != worker.0);
                 }
             }
         }
@@ -904,7 +918,45 @@ impl DeviceSource for FixtureSettings {
     }
 
     fn devices(&self) -> DeviceBoard {
-        self.devices.borrow().clone()
+        orbist_trace::skip!("Resolve fixture display text in the current preview language");
+        let mut board = self.devices.borrow().clone();
+        for (mate, (project, action)) in board.mates.iter_mut().zip([
+            ("Studio", tr!("Leave")),
+            ("Home", tr!("Take over")),
+            ("Travel", tr!("Switch")),
+        ]) {
+            mate.name = tr!("{a0} first mate", a0 = project);
+            mate.action = action.to_owned();
+            if mate.here {
+                mate.computer = tr!("this computer").into();
+            }
+        }
+        for device in &mut board.devices {
+            for account in &mut device.accounts {
+                if let Some((provider, profile)) = account.split_once(" · ") {
+                    let translated = match profile {
+                        "Personal" => tr!("Personal"),
+                        "Work" => tr!("Work"),
+                        _ => continue,
+                    };
+                    *account = format!("{provider} · {translated}");
+                }
+            }
+            if device.status == "Up to date" {
+                device.status = tr!("Up to date").into();
+            } else if device.progress == Some(42) {
+                device.status = tr!("Updating {percent}%", percent = 42);
+            } else if device.name == "laptop" {
+                device.status = tr!("Offline").into();
+            }
+            if device.phone {
+                device.role = tr!("Phone").into();
+                device.address = tr!("Connected").into();
+            } else if device.name == "octo-desktop" {
+                device.role = tr!("this computer").into();
+            }
+        }
+        board
     }
     fn set_preset(&self, preset: Workload) {
         self.devices.borrow_mut().placement.choose(preset);
@@ -916,7 +968,9 @@ impl DeviceSource for FixtureSettings {
         orbist_trace::skip!("Fixture device action mutates in-memory preview state only");
         let mut board = self.devices.borrow_mut();
         match action {
-            DeviceAction::Remove => board.devices.retain(|device| device.name != name),
+            DeviceAction::RemovePhone => board
+                .devices
+                .retain(|device| !device.phone || device.name != name),
             DeviceAction::Update | DeviceAction::Restart => {
                 for device in &mut board.devices {
                     if device.name == name {

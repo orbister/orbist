@@ -1450,6 +1450,15 @@ async fn follow_orders<T: Transport>(
         return;
     };
     match order.action {
+        DeviceControl::Probe => device.report_control(order.id, None),
+        DeviceControl::Machine { values } => {
+            let revision = order.id & !orbist_protocol::control::MACHINE_BIT;
+            let installed = worker.is_some()
+                && orbist_engine::desktop::install_machine_revision(directory, revision, &values)
+                    .is_ok();
+            orbist_trace::event!("worker.machine_install", "revision": revision, "installed": installed);
+            device.report_control(order.id, (!installed).then(|| "Install failed".into()));
+        }
         DeviceControl::Configure { values } => {
             let revision = order.id & !orbist_protocol::control::CONFIG_BIT;
             let result = values

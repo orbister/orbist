@@ -2060,3 +2060,6 @@ _version: 1
 "Device update · waiting for {computer} to confirm {version}": "تحديث الجهاز · بانتظار تأكيد {computer} للإصدار {version}"
 "Choose which computer to authorize first.": "اختر الكمبيوتر الذي تريد تخويله أولًا."
 "Selected computer is no longer available — refresh and choose again.": "الكمبيوتر المحدد لم يعد متاحًا — حدّث القائمة واختر مرة أخرى."
+" · shared {value}": " · مشترك {value}"
+"Leave": "مغادرة"
+"Updating {percent}%": "جارٍ التحديث {percent}%"

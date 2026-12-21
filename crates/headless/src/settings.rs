@@ -623,7 +623,9 @@ fn device_request(
                 config_view(home, data, &node)
             }))
         }
-        LocalRequest::ApplySetting { name, .. } if name.starts_with("device.") => {
+        LocalRequest::ApplySetting { name, .. }
+            if name.starts_with("device.") || name == "machine.overrides" =>
+        {
             orbist_trace::event!("device.setting_refused");
             output(Err("unsupported setting".into()))
         }
@@ -1884,6 +1886,13 @@ fn config_view(home: &Coordinator, data: &Path, node: &NodeKey) -> Result<Value,
     orbist_trace::skip!("Read-only effective device configuration");
     let config = home.device_settings(node).map_err(text)?;
     let mut resolved = serde_json::Map::new();
+    let shared = if node == &home.identity().node_key {
+        orbist_protocol::control::Values::new()
+    } else {
+        home.device_settings(&home.identity().node_key)
+            .map_err(text)?
+            .installed
+    };
     for (key, row) in desktop::machine::device_layers(home, node).map_err(text)? {
         let desired = config
             .values
@@ -1910,6 +1919,6 @@ fn config_view(home: &Coordinator, data: &Path, node: &NodeKey) -> Result<Value,
     let free_mib = history.samples.last().map(|r| r.sample.pressure.free_mib);
     let references = references(home, data, node)?;
     Ok(
-        json!({"target":node,"references":references,"free_mib":free_mib,"settings":resolved,"revision":config,"last_contact_ms":last,"sign_in":sign_in}),
+        json!({"target":node,"shared":shared,"references":references,"free_mib":free_mib,"settings":resolved,"revision":config,"last_contact_ms":last,"sign_in":sign_in}),
     )
 }

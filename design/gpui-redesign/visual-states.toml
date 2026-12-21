@@ -789,3 +789,47 @@ design = "Settings Devices at 150% scale"
 file = "Set-Devices.dc.html"
 width = 1440
 height = 900
+
+[[state]]
+name = "settings-device-scope"
+width = 1440
+height = 1000
+design = "Settings Devices · scope"
+
+[[state.board]]
+file = "Set-Secrets.dc.html"
+width = 1440
+height = 1000
+
+[[state]]
+name = "settings-device-picker"
+width = 1440
+height = 1000
+design = "Settings Devices · picker"
+
+[[state.board]]
+file = "Set-Secrets.dc.html"
+width = 1440
+height = 1000
+
+[[state]]
+name = "settings-device-connectivity"
+width = 1440
+height = 1000
+design = "Settings Devices · connectivity"
+
+[[state.board]]
+file = "Set-DeviceHealth.dc.html"
+width = 1440
+height = 1000
+
+[[state]]
+name = "settings-device-removal"
+width = 1440
+height = 1000
+design = "Settings Devices · removal"
+
+[[state.board]]
+file = "Set-DeviceHealth.dc.html"
+width = 1440
+height = 1000

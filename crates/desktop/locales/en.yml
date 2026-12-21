@@ -2063,3 +2063,6 @@ _version: 1
 "Device update · waiting for {computer} to confirm {version}": "Device update · waiting for {computer} to confirm {version}"
 "Choose which computer to authorize first.": "Choose which computer to authorize first."
 "Selected computer is no longer available — refresh and choose again.": "Selected computer is no longer available — refresh and choose again."
+" · shared {value}": " · shared {value}"
+"Leave": "Leave"
+"Updating {percent}%": "Updating {percent}%"

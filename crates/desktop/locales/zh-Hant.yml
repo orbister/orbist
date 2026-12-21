@@ -1990,3 +1990,6 @@ _version: 1
 "Device update · waiting for {computer} to confirm {version}": "裝置更新 · 等待 {computer} 確認 {version}"
 "Choose which computer to authorize first.": "請先選擇要授權的電腦。"
 "Selected computer is no longer available — refresh and choose again.": "所選電腦已無法使用 — 請重新整理後再次選擇。"
+" · shared {value}": " · 共用 {value}"
+"Leave": "離開"
+"Updating {percent}%": "正在更新 {percent}%"

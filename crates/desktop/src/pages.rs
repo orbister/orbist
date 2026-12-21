@@ -247,6 +247,7 @@ pub enum Intent {
     RoutingMode(usize),
     RunLimits(Box<orbist_engine::execution::limits::Limits>),
     Menu(String),
+    ToggleDeviceDetails,
     Model(ModelSlot, String),
     Reasoning(ModelSlot, usize),
     Summarize(usize),
@@ -420,6 +421,7 @@ pub struct PageState {
     pub destructive: Option<DestructivePrompt>,
     pub usage: UsageView,
     pub rule: RuleView,
+    pub showing_device_details: bool,
     pub confirming_remove_device: Option<String>,
 }
 
@@ -489,6 +491,7 @@ impl Default for PageState {
             destructive: None,
             usage: UsageView::default(),
             rule: RuleView::default(),
+            showing_device_details: false,
             confirming_remove_device: None,
         }
     }
@@ -730,16 +733,52 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             state.menu = Some(PHONE_DIALOG.to_owned());
         }
         Intent::RevokeInvites => sources.revoke_invites(),
-        Intent::PromptRemoveDevice(name) => {
-            state.confirming_remove_device = Some(name.clone());
+        Intent::ToggleDeviceDetails => state.showing_device_details = !state.showing_device_details,
+        Intent::PromptRemoveDevice(key) => {
+            let devices = sources.devices().devices;
+            if let Some(index) = devices
+                .iter()
+                .position(|d| d.node.as_ref().map_or(&d.name, |n| &n.0) == key)
+            {
+                state.open(SettingsTab::DeviceHealth(index), sources);
+                if !devices[index].phone {
+                    state.settings_error = sources
+                        .fleet_action(&orbist_protocol::fleet::Action::PreviewRetirement {
+                            worker: orbist_protocol::NodeKey(key.clone()),
+                        })
+                        .err();
+                }
+                if state.settings_error.is_none() {
+                    state.confirming_remove_device = Some(key.clone());
+                }
+            }
         }
         Intent::CancelRemoveDevice => {
-            state.confirming_remove_device = None;
+            if let Some(key) = state.confirming_remove_device.take()
+                && sources.fleet().proposals.iter().any(|p| p.id == key)
+            {
+                state.settings_error = sources
+                    .fleet_action(&orbist_protocol::fleet::Action::Cancel { id: key })
+                    .err();
+            }
         }
-        Intent::ConfirmRemoveDevice(name) => {
-            state.confirming_remove_device = None;
-            sources.device_action(name, DeviceAction::Remove);
-            state.open(SettingsTab::Devices, sources);
+        Intent::ConfirmRemoveDevice(key) => {
+            if state.confirming_remove_device.as_ref() == Some(key)
+                && let SettingsTab::DeviceHealth(index) = state.tab
+                && let Some(d) = sources.devices().devices.get(index)
+                && d.node.as_ref().map_or(&d.name, |n| &n.0) == key
+            {
+                if d.phone {
+                    sources.device_action(&d.name, DeviceAction::RemovePhone);
+                } else if let Some(proposal) = sources.fleet().proposals.iter().find(|p| !p.blocked && matches!(&p.action, orbist_protocol::fleet::Action::Retire {worker} if worker.0 == *key)) {
+                    state.settings_error = sources.fleet_action(&proposal.action).err();
+                } else {
+                    return Effect::None;
+                }
+                if state.settings_error.is_none() {
+                    state.open(SettingsTab::Devices, sources);
+                }
+            }
         }
         Intent::Choose(profile) => pairing(sources, |enrollment| enrollment.request(*profile)),
         Intent::Authorize => {

@@ -531,3 +531,39 @@ fn german_keyboard_help_and_search_fit_at_large_scale(cx: &mut TestAppContext) {
     );
     assert!(search.is_some_and(|bounds| bounds.size.width >= px(270.0)));
 }
+
+#[gpui::test]
+fn removal_from_each_device_menu_and_detail_requires_review(cx: &mut TestAppContext) {
+    for (name, detail, confirm) in [
+        ("studio-mac", "Health and history", "Confirm retirement"),
+        ("iPhone", "Phone details", "Confirm"),
+    ] {
+        for entry in ["More", detail] {
+            let (_shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Devices);
+            click(cx, &format!("{name}: {entry}"));
+            click(cx, &format!("{name}: Remove"));
+            assert_seen(cx, &["Review removal"]);
+            let button = format!("{name}: {confirm}");
+            assert_seen(cx, &[&button]);
+            click(cx, &format!("{name}: Cancel"));
+            assert_seen(cx, &[&format!("{name}: Remove")]);
+            click(cx, &format!("{name}: Remove"));
+            click(cx, &button);
+            assert!(!seen(cx, &format!("{name}: More")));
+        }
+    }
+}
+
+#[gpui::test]
+fn health_actions_follow_confirmed_drain_and_connectivity(cx: &mut TestAppContext) {
+    let (_shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::DeviceHealth(1));
+    assert!(!seen(cx, "Resume"));
+    click(cx, "Drain");
+    click(cx, "Confirm");
+    assert!(!seen(cx, "Drain"));
+    click(cx, "Resume");
+    click(cx, "Confirm");
+    assert!(seen(cx, "Drain"));
+    click(cx, "Test connectivity");
+    assert!(seen(cx, "studio-mac · Connected"));
+}

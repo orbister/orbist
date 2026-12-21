@@ -359,6 +359,8 @@ pub enum Action {
     Sleep,
     Reclaim(Id),
     LimitConcurrency(u32),
+    Drain,
+    Resume,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -374,6 +376,8 @@ pub struct Decision {
 }
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HealthView {
+    #[serde(default)]
+    pub drained: bool,
     pub device: Id,
     pub last_contact: Option<u64>,
     pub stale: bool,

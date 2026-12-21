@@ -1402,3 +1402,84 @@ fn a_new_process_is_identified_by_its_full_command_line() {
         &wrong[..wrong.len().min(6)]
     );
 }
+
+#[tokio::test]
+async fn placement_holds_only_declared_dependencies_until_one_exact_receipt() -> TestResult {
+    use desktop::fleet::config::*;
+    let dir = tempfile::tempdir()?;
+    let network = MemoryNetwork::new();
+    let home = network.bind(identity("desk"), address(1));
+    let worker = network.bind(identity("box"), address(2));
+    let node = worker.local_identity().node_key.clone();
+    let mut device = Device::new(DeviceKey::generate()?, Role::Worker);
+    let mut coord = Coordinator::restore(
+        home.local_identity().clone(),
+        home.local_address(),
+        Store::open(&dir.path().join("db"))?,
+    )?;
+    let (project, repo) = register_git_project(&mut coord, &dir.path().join("repo"))?;
+    device.accept_offer(coord.issue_offer("box", Role::Worker, LATER)?);
+    let poll = poll_with(vec![profile_for(project.0, &repo)], 3, 5000, None);
+    let _ = poll_worker(&mut coord, &home, &mut device, &worker, &poll, 5000).await?;
+    edit_machine_setting(&mut coord, &node.0, "Harness", "codex", 5000)?;
+    edit_machine_setting(&mut coord, &node.0, "Environment", "workspace-write", 5000)?;
+    let plain = submit_task(&mut coord, project, "ordinary", "Review this")?;
+    let dependent = submit_task(&mut coord, project, "needs", "Review this")?;
+    set_task_needs(&mut coord, &dependent.0, &["Harness".into()])?;
+    let get_task = |coord: &Coordinator, task: &TaskId| desktop::task_of(coord, &task.0);
+    let ordinary = get_task(&coord, &plain)?.ok_or("missing task")?;
+    assert_eq!(pending_revision_for_task(&coord, &node, &ordinary)?, None);
+    let waiting = get_task(&coord, &dependent)?.ok_or("missing task")?;
+    assert_eq!(
+        pending_revision_for_task(&coord, &node, &waiting)?.as_deref(),
+        Some("Harness")
+    );
+    for task in [&plain, &dependent] {
+        desktop::queue_run(&mut coord, &task.0)?;
+    }
+    let programs = Programs::none();
+    let prepare =
+        |coord: &mut Coordinator| desktop::prepare_runs(coord, setup_empty(dir.path(), &programs));
+    let count = |coord: &Coordinator, task: &TaskId| {
+        coord
+            .assignments()
+            .filter(|(id, _)| &id.task_id == task)
+            .count()
+    };
+    for (sender, receipt) in [
+        (&node, None),
+        (&node, Some("2")),
+        (&NodeKey("other".into()), Some("3")),
+        (&node, Some("4")),
+    ] {
+        record_worker_revision(&mut coord, sender, receipt, Some(5100))?;
+        assert_eq!(
+            machine_configuration(&coord, &node.0)?.applied_revision,
+            "rev 1"
+        );
+        prepare(&mut coord)?;
+        assert_eq!(count(&coord, &plain), 1);
+        assert_eq!(count(&coord, &dependent), 0);
+        assert!(
+            run_detail(&coord, &dependent)?
+                .1
+                .contains("pending revision (Harness)")
+        );
+    }
+    work::grant(&mut coord, &ordinary.target.conversation().0, "env.read")?;
+    assert_eq!(
+        pending_revision_for_task(&coord, &node, &ordinary)?.as_deref(),
+        Some("Environment")
+    );
+    for receipt in ["3", "3", "1", "2"] {
+        record_worker_revision(&mut coord, &node, Some(receipt), Some(5200))?;
+        prepare(&mut coord)?;
+        assert_eq!(count(&coord, &dependent), 1);
+        assert_eq!(pending_revision_for_task(&coord, &node, &waiting)?, None);
+        assert_eq!(
+            machine_configuration(&coord, &node.0)?.applied_revision,
+            "rev 3"
+        );
+    }
+    Ok(())
+}

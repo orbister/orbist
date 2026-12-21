@@ -240,7 +240,7 @@ pub enum DeviceAction {
     MoveHome,
     AppointStandby,
     AppointWitness,
-    Remove,
+    RemovePhone,
 }
 
 #[derive(Clone, Debug)]

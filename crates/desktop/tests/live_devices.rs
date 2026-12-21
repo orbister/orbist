@@ -1905,3 +1905,33 @@ fn panels_persist_across_restart_and_stay_local_with_remote_selected(cx: &mut Te
         );
     }
 }
+
+#[gpui::test]
+fn reset_to_shared_uses_the_installed_coordinator_value(cx: &mut TestAppContext) {
+    use orbist_protocol::control::{SettingKey, SettingValue};
+    let folder = tempfile::tempdir().unwrap();
+    let served = Served::new(folder.path(), Programs::none());
+    let (shell, cx) = window(cx, &served);
+    press(cx, "enter");
+    let (_, peer, _, _) = enroll(&served);
+    let worker = peer.local_identity().node_key.clone();
+    let selected = worker.clone();
+    served.seed(move |home| {
+        let local = home.identity().node_key.clone();
+        let shared = home
+            .edit_device(&local, SettingKey::Permission, SettingValue::Ask, 0)
+            .unwrap();
+        home.settle_local_settings(shared.desired, None).unwrap();
+        home.edit_device(&selected, SettingKey::Permission, SettingValue::Inherit, 0)
+            .unwrap();
+    });
+    show_settings(&shell, cx, SettingsTab::Intelligence);
+    select_studio(&shell, cx);
+    show_settings(&shell, cx, SettingsTab::Projects);
+    click(cx, "Reset to shared");
+    served.seed(move |home| {
+        let edited = home.device_settings(&worker).unwrap();
+        assert_eq!(edited.values[&SettingKey::Permission], SettingValue::Ask);
+        assert_eq!(edited.desired, 2);
+    });
+}

@@ -83,28 +83,12 @@ impl Setup<'_> {
         self.data.join("logins")
     }
 
-    fn native(&self, run: &Run, harness: Harness, standalone: bool) -> Option<NativeLaunch> {
+    fn native(&self, run: &Run, harness: Harness) -> Option<NativeLaunch> {
         orbist_trace::skip!("run.started records the harness without exposing login paths");
         if run.account == format!("system-{}", run.provider) {
             NativeLaunch::system(harness)
         } else {
-            let root = super::fleet::config::harness_home_root(
-                &self.logins(),
-                &run.account,
-                &format!("{harness:?}").to_ascii_lowercase(),
-                standalone,
-            );
-            if standalone {
-                drop(std::fs::create_dir_all(&root));
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt as _;
-                    drop(std::fs::set_permissions(
-                        &root,
-                        std::fs::Permissions::from_mode(0o700),
-                    ));
-                }
-            }
+            let root = self.logins().join(&run.account);
             native_launch(harness, &root)
         }
     }
@@ -165,7 +149,7 @@ impl Setup<'_> {
         let standalone = super::fleet::config::standalone_homes(home, &home.identity().node_key)
             .unwrap_or(false);
         let launch = installed
-            .then(|| self.native(run, harness, standalone))
+            .then(|| self.native(run, harness))
             .flatten()
             .map(|launch| launch.ask_before_tools(harness, ask_before_tools))
             .ok_or_else(|| format!("{} is not installed on this computer", run.provider))?;
@@ -187,6 +171,15 @@ impl Setup<'_> {
                 },
             };
             crate::setup::inherited::prepare(self.data, &target, &target.profile)?;
+            if standalone {
+                let root = super::fleet::config::harness_home_root(
+                    &self.logins(),
+                    &run.account,
+                    &target.profile,
+                    true,
+                );
+                crate::setup::inherited::prepare_standalone(self.data, &target, &root)?;
+            }
         }
         launch.restrict_mcp(harness, disabled)
     }

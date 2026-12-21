@@ -2009,3 +2009,6 @@ _version: 1
 "Device update · waiting for {computer} to confirm {version}": "Cập nhật thiết bị · đang chờ {computer} xác nhận {version}"
 "Choose which computer to authorize first.": "Hãy chọn máy tính cần ủy quyền trước."
 "Selected computer is no longer available — refresh and choose again.": "Máy tính đã chọn không còn khả dụng — hãy làm mới và chọn lại."
+" · shared {value}": " · dùng chung {value}"
+"Leave": "Rời khỏi"
+"Updating {percent}%": "Đang cập nhật {percent}%"

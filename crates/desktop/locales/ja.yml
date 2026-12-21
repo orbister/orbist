@@ -2009,3 +2009,6 @@ _version: 1
 "Device update · waiting for {computer} to confirm {version}": "デバイス更新 · {computer} の {version} 確認待ち"
 "Choose which computer to authorize first.": "先に承認するコンピューターを選択してください。"
 "Selected computer is no longer available — refresh and choose again.": "選択したコンピューターは利用できなくなりました — 更新して選び直してください。"
+" · shared {value}": " · 共有 {value}"
+"Leave": "退出"
+"Updating {percent}%": "更新中 {percent}%"

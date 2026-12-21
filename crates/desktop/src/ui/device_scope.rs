@@ -16,108 +16,28 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SettingScope {
-    Shared,
     Computer,
     SharedWithOverride,
 }
 
-pub(super) struct ScopeEntry {
-    pub key: &'static str,
-    pub scope: SettingScope,
-}
-
-pub(super) const SETTING_SCOPES: &[ScopeEntry] = &[
-    ScopeEntry {
-        key: "Preset",
-        scope: SettingScope::Computer,
-    },
-    ScopeEntry {
-        key: "Cap",
-        scope: SettingScope::Computer,
-    },
-    ScopeEntry {
-        key: "Routing",
-        scope: SettingScope::SharedWithOverride,
-    },
-    ScopeEntry {
-        key: "Permission",
-        scope: SettingScope::SharedWithOverride,
-    },
-    ScopeEntry {
-        key: "Mcp",
-        scope: SettingScope::SharedWithOverride,
-    },
-    ScopeEntry {
-        key: "Diagnostics",
-        scope: SettingScope::Computer,
-    },
-    ScopeEntry {
-        key: "Reference",
-        scope: SettingScope::SharedWithOverride,
-    },
-    ScopeEntry {
-        key: "Appearance",
-        scope: SettingScope::Computer,
-    },
-    ScopeEntry {
-        key: "Keyboard",
-        scope: SettingScope::Computer,
-    },
-    ScopeEntry {
-        key: "Panels",
-        scope: SettingScope::Computer,
-    },
-    ScopeEntry {
-        key: "General",
-        scope: SettingScope::Shared,
-    },
-    ScopeEntry {
-        key: "Dictation",
-        scope: SettingScope::Computer,
-    },
-    ScopeEntry {
-        key: "Updates",
-        scope: SettingScope::Computer,
-    },
-    ScopeEntry {
-        key: "Projects",
-        scope: SettingScope::Shared,
-    },
-    ScopeEntry {
-        key: "Runbooks",
-        scope: SettingScope::Shared,
-    },
-    ScopeEntry {
-        key: "Automation",
-        scope: SettingScope::Shared,
-    },
-    ScopeEntry {
-        key: "Integrations",
-        scope: SettingScope::Shared,
-    },
-    ScopeEntry {
-        key: "Secrets",
-        scope: SettingScope::Computer,
-    },
-];
-
-pub(super) fn scope_of_setting(key: SettingKey) -> SettingScope {
-    orbist_trace::skip!("Read-only ADR 0019 scope registry lookup");
-    let name = format!("{key:?}");
-    SETTING_SCOPES
-        .iter()
-        .find(|entry| entry.key == name)
-        .map_or(SettingScope::Computer, |entry| entry.scope)
-}
-
-fn shared_default(key: SettingKey) -> Option<SettingValue> {
-    orbist_trace::skip!("Default value used to reset a SharedWithOverride row back to shared");
+fn scope_of_setting(key: SettingKey) -> SettingScope {
+    orbist_trace::skip!("Every typed setting must declare its ADR 0019 scope");
     match key {
-        SettingKey::Routing | SettingKey::Reference => Some(SettingValue::Automatic),
-        SettingKey::Permission => Some(SettingValue::Inherit),
-        SettingKey::Mcp => Some(SettingValue::Configured),
-        SettingKey::Preset | SettingKey::Cap | SettingKey::Diagnostics => None,
+        SettingKey::Routing | SettingKey::Reference | SettingKey::Permission | SettingKey::Mcp => {
+            SettingScope::SharedWithOverride
+        }
+        SettingKey::Preset | SettingKey::Cap | SettingKey::Diagnostics => SettingScope::Computer,
     }
+}
+
+fn shared_value(view: &Value, key: SettingKey) -> Option<SettingValue> {
+    orbist_trace::skip!("Read the shared value resolved by the coordinator");
+    if scope_of_setting(key) != SettingScope::SharedWithOverride {
+        return None;
+    }
+    let shared: orbist_protocol::control::Values =
+        serde_json::from_value(view["shared"].clone()).ok()?;
+    shared.get(&key).or_else(|| key.choices().first()).copied()
 }
 
 #[derive(Default)]
@@ -168,6 +88,31 @@ struct Choice {
 }
 
 impl Shell {
+    #[cfg(feature = "snapshot")]
+    pub(crate) fn preview_device_scope(&mut self, menu: bool) {
+        orbist_trace::skip!("Populate the read-only snapshot with an installed reference override");
+        self.scope = Scope {
+            node: Some(NodeKey("studio-mac".into())),
+            menu,
+            checked: Some(Instant::now()),
+            config: Some(DeviceSettings {
+                desired: 2,
+                applied: 2,
+                ..DeviceSettings::default()
+            }),
+            view: serde_json::json!({
+                "settings": { format!("{:?}", SettingKey::Reference): {
+                    "value": format!("{:?}", SettingValue::SystemCodex),
+                    "winner": tr!("Device"),
+                    "desired": format!("{:?}", SettingValue::SystemCodex),
+                }},
+                "shared": {},
+                "references": {format!("{:?}", SettingValue::SystemCodex): true, format!("{:?}", SettingValue::SystemClaude): true}
+            }),
+            ..Scope::default()
+        };
+    }
+
     pub(super) fn clear_scoped_secrets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::skip!("Clear credential drafts without recording their contents");
         for field in [
@@ -343,7 +288,7 @@ impl Shell {
         if self.scope.busy {
             return;
         }
-        let Some(default) = shared_default(key) else {
+        let Some(default) = shared_value(&self.scope.view, key) else {
             return;
         };
         let Some(config) = self.scope.config.as_mut() else {
@@ -482,52 +427,34 @@ fn popover_menu(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!(
         "Render anchored keyboard-accessible device popover without shifting layout"
     );
-    div()
-        .absolute()
-        .top(px(32.0))
-        .right(px(0.0))
-        .min_w(px(180.0))
-        .flex()
-        .flex_col()
-        .items_start()
-        .p(px(6.0))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(theme::hairline_strong())
-        .bg(theme::raised())
-        .children(shell.choices().into_iter().enumerate().map(|(index, d)| {
-            let label = if d.online {
-                d.name
-            } else {
-                tr!("{name} · Offline", name = d.name)
-            };
-            let node = d.node;
-            let action_node = node.clone();
-            button(
-                ("choose-device", index),
-                tr!("Device: {label}", label = label),
-            )
-            .w_full()
-            .justify_start()
-            .p(px(6.))
-            .child(label)
-            .focusable()
-            .tab_stop(true)
-            .focus(|style| style.border_2().border_color(theme::accent()))
-            .on_action(cx.listener(move |shell, _: &super::Open, window, cx| {
-                shell.select_scoped_device(action_node.clone(), window, cx);
-                cx.stop_propagation();
-            }))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.select_scoped_device(node.clone(), window, cx);
-            }))
+    super::boards::popup(shell.choices().into_iter().enumerate().map(|(index, d)| {
+        let label = if d.online {
+            d.name
+        } else {
+            tr!("{name} · Offline", name = d.name)
+        };
+        let node = d.node;
+        let action_node = node.clone();
+        button(
+            ("choose-device", index),
+            tr!("Device: {label}", label = label),
+        )
+        .w_full()
+        .justify_start()
+        .p(px(6.))
+        .child(label)
+        .focusable()
+        .tab_stop(true)
+        .focus(|style| style.border_2().border_color(theme::accent()))
+        .on_action(cx.listener(move |shell, _: &super::Open, window, cx| {
+            shell.select_scoped_device(action_node.clone(), window, cx);
+            cx.stop_propagation();
+        }))
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            shell.select_scoped_device(node.clone(), window, cx);
         }))
         .into_any_element()
-}
-
-pub(super) fn menu(_shell: &Shell, _cx: &mut Context<Shell>) -> Option<AnyElement> {
-    orbist_trace::skip!("Popover is anchored directly to the On-<computer> group header");
-    None
+    }))
 }
 
 fn unavailable_page(body: gpui::Div, device: &Choice, cx: &mut Context<Shell>) -> AnyElement {
@@ -764,7 +691,7 @@ fn setting_row(key: SettingKey, view: &Value, cx: &mut Context<Shell>) -> AnyEle
             setting_label(key, value)
         }
     );
-    let detail = tr!(
+    let mut detail = tr!(
         "{label} · {source}{limit}{desired}",
         label = label,
         source = label_for(source),
@@ -773,11 +700,14 @@ fn setting_row(key: SettingKey, view: &Value, cx: &mut Context<Shell>) -> AnyEle
     );
     let id = ("device-row", key as usize);
     let current = row["desired"].as_str().unwrap_or(value);
-    let overridden = scope_of_setting(key) == SettingScope::SharedWithOverride
-        && (row["desired"].is_string()
-            || row["winner"]
-                .as_str()
-                .is_some_and(|w| w != "Default" && w != "default"));
+    let shared = shared_value(view, key)
+        .filter(|shared| row["desired"].is_string() && format!("{shared:?}") != current);
+    if let Some(shared) = shared {
+        detail.push_str(&tr!(
+            " · shared {value}",
+            value = setting_label(key, &format!("{shared:?}"))
+        ));
+    }
     let mut line = div().flex().items_center().justify_between().gap(px(8.));
     if next_value(key, current, &view["references"]).is_none() {
         line = line.child(control(id, Role::Label, label).child(detail));
@@ -798,7 +728,7 @@ fn setting_row(key: SettingKey, view: &Value, cx: &mut Context<Shell>) -> AnyEle
                 .on_click(cx.listener(move |shell, _, _, cx| shell.toggle_device(key, cx))),
         );
     }
-    if overridden && shared_default(key).is_some_and(|def| format!("{def:?}") != current) {
+    if shared.is_some() {
         line = line.child(
             button(("reset-shared", key as usize), tr!("Reset to shared"))
                 .p(px(4.))
@@ -966,31 +896,16 @@ mod tests {
     use super::{SettingKey, SettingValue, Value, next_value};
 
     #[test]
-    fn every_setting_key_has_exactly_one_registered_scope() {
-        use std::collections::BTreeSet;
-        let mut seen = BTreeSet::new();
-        for entry in super::SETTING_SCOPES {
-            assert!(
-                seen.insert(entry.key),
-                "duplicate scope entry for {}",
-                entry.key
-            );
-        }
-        for key in [
-            SettingKey::Routing,
-            SettingKey::Permission,
-            SettingKey::Mcp,
-            SettingKey::Diagnostics,
-            SettingKey::Reference,
-            SettingKey::Preset,
-            SettingKey::Cap,
-        ] {
-            let name = format!("{key:?}");
-            assert!(
-                seen.contains(name.as_str()),
-                "SettingKey::{name} missing from ADR 0019 scope registry"
-            );
-        }
+    fn shared_values_come_from_the_selected_row() {
+        let view = serde_json::json!({"shared": orbist_protocol::control::Values::from([
+            (SettingKey::Permission, SettingValue::Ask),
+            (SettingKey::Cap, SettingValue::Two),
+        ])});
+        assert_eq!(
+            super::shared_value(&view, SettingKey::Permission),
+            Some(SettingValue::Ask)
+        );
+        assert_eq!(super::shared_value(&view, SettingKey::Cap), None);
     }
 
     #[test]

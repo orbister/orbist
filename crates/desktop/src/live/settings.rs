@@ -1981,16 +1981,17 @@ impl DeviceSource for Home {
                     );
                 }
             }
-            DeviceAction::Remove => {
-                let phone = self
+            DeviceAction::RemovePhone => {
+                if let Some((_, phone)) = self
                     .paired_phones()
                     .into_iter()
-                    .find(|(label, _)| label == name);
-                let request = match phone {
-                    Some((_, phone)) => LocalRequest::RemovePhone { device: phone.pin },
-                    None => LocalRequest::Revoke { node },
-                };
-                report(self.send(&request), "remove the device");
+                    .find(|(label, _)| label == name)
+                {
+                    report(
+                        self.send(&LocalRequest::RemovePhone { device: phone.pin }),
+                        "remove the phone",
+                    );
+                }
             }
             DeviceAction::Update => {
                 if matched.is_some_and(|device| !device.control_supported) {

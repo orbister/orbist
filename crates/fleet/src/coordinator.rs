@@ -22,6 +22,10 @@ use crate::{
 };
 
 use orbist_protocol::workload::{Event, Order};
+use orbist_protocol::{
+    control::{PROBE, PROBE_BIT},
+    fleet::ProbeState,
+};
 
 mod dispatch;
 pub mod enrollment;
@@ -96,6 +100,7 @@ pub struct Coordinator {
     profiles: BTreeMap<NodeKey, WorkerProfile>,
     discovered: Vec<DiscoveredDevice>,
     pending_health: Vec<(NodeKey, HealthReport)>,
+    probes: BTreeMap<NodeKey, (u64, ProbeState)>,
 }
 
 fn infer_route(address: Option<SocketAddr>) -> String {
@@ -138,6 +143,7 @@ impl Coordinator {
             profiles: BTreeMap::new(),
             discovered: Vec::new(),
             pending_health: Vec::new(),
+            probes: BTreeMap::new(),
         }
     }
 
@@ -296,8 +302,23 @@ impl Coordinator {
                 outcome,
             } => {
                 self.check_session(session)?;
-                self.settle_control(&session.peer.node_key, id, failure, outcome)
-                    .map_err(unavailable)?;
+                let node = &session.peer.node_key;
+                if id >> 61 == 1 {
+                    if self.probe_state(node, now.0) == Some(ProbeState::Testing)
+                        && let Some((started, state)) = self.probes.get_mut(node)
+                        && id == (*started | PROBE_BIT)
+                    {
+                        *state = if failure.is_none() {
+                            ProbeState::Connected
+                        } else {
+                            ProbeState::Offline
+                        };
+                        orbist_trace::event!("fleet.probe_completed", "node": node.0.as_str(), "ok":failure.is_none());
+                    }
+                } else {
+                    self.settle_control(node, id, failure, outcome)
+                        .map_err(unavailable)?;
+                }
                 Ok(self.next_for(session))
             }
             Message::DriversFound { drivers } => {
@@ -1248,6 +1269,35 @@ impl Coordinator {
             .cloned()
     }
 
+    pub fn test_connection(&mut self, node: &NodeKey, now: u64) -> Result<(), String> {
+        let status = self
+            .status(node, Timestamp(now))
+            .ok_or("Device unavailable")?;
+        let state = if status.liveness != Liveness::Online {
+            ProbeState::Offline
+        } else if !self.capabilities(node).contains(PROBE) {
+            ProbeState::Unsupported
+        } else {
+            ProbeState::Testing
+        };
+        orbist_trace::event!("fleet.probe_started", "node":node.0.as_str());
+        self.probes.insert(node.clone(), (now, state));
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn probe_state(&self, node: &NodeKey, now: u64) -> Option<ProbeState> {
+        orbist_trace::skip!("Read the selected peer's last connection test result");
+        let &(started, state) = self.probes.get(node)?;
+        Some(
+            if state == ProbeState::Testing && now.saturating_sub(started) >= 15_000 {
+                ProbeState::Offline
+            } else {
+                state
+            },
+        )
+    }
+
     fn next_for(&mut self, session: &mut Session) -> Message {
         orbist_trace::skip!("Frequent poll step that selects the next outgoing message");
         if !session.reconcile.is_empty() {
@@ -1260,6 +1310,14 @@ impl Coordinator {
             return Message::AssignmentWithdrawn { attempt };
         }
         let node = &session.peer.node_key;
+        if session.capabilities.contains(PROBE)
+            && self.probe_state(node, self.now().0) == Some(ProbeState::Testing)
+        {
+            return Message::Control(orbist_protocol::ControlOrder {
+                id: PROBE_BIT | self.probes[node].0,
+                action: orbist_protocol::DeviceControl::Probe,
+            });
+        }
         if let Ok(config) = self.device_settings(node)
             && config.pending()
             && !config.failed
@@ -1273,6 +1331,17 @@ impl Coordinator {
                     values: config.values,
                 },
             });
+        }
+        if self
+            .members
+            .get(node)
+            .is_some_and(|member| member.role.runs_work() && !member.revoked)
+            && session
+                .capabilities
+                .contains(orbist_protocol::control::MACHINE_SETTINGS)
+            && let Some(order) = crate::machine::pending(self, node)
+        {
+            return Message::Control(order);
         }
         let matched = !self.awaits_update(node);
         let pending = self

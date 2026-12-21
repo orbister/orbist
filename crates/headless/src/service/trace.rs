@@ -236,6 +236,8 @@ fn maintain_action(action: &Action) -> &'static str {
         Action::Sleep => "sleep",
         Action::Wake => "wake",
         Action::LimitConcurrency(_) => "limit_concurrency",
+        Action::Drain => "drain",
+        Action::Resume => "resume",
         Action::Reclaim(_) => "reclaim",
     }
 }

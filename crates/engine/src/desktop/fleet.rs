@@ -693,23 +693,10 @@ fn worker_pending_hold(
     worker_id: &NodeKey,
     worker_name: &str,
     task: &work::Task,
-    profile: &orbist_protocol::workload::Profile,
-    actions: &[&str],
 ) -> Result<Option<String>, ReplicaError> {
-    orbist_trace::skip!("Read-only check for pending settings that hold this worker candidate");
-    let derived = config::task_needs_from_actions(actions);
-    let deps = config::TaskSettingDeps {
-        harness: !profile.driver.is_empty(),
-        tools: derived
-            .iter()
-            .any(|k| matches!(k.as_str(), "MCP" | "Version" | "Skill")),
-        environment: derived.iter().any(|k| k == "Environment"),
-    };
-    Ok(
-        config::pending_revision_for_task_with_deps(home, worker_id, task, deps)?.map(
-            |pending_key| format!("Waiting for pending revision ({pending_key}) on {worker_name}."),
-        ),
-    )
+    orbist_trace::skip!("Checks the selected worker against this task's declared settings");
+    Ok(config::pending_revision_for_task(home, worker_id, task)?
+        .map(|key| format!("Waiting for pending revision ({key}) on {worker_name}.")))
 }
 
 pub(super) fn place(
@@ -778,9 +765,7 @@ pub(super) fn place(
             continue;
         }
         if let Some(profile) = worker_candidate(home, worker, project, &repository, &mode)? {
-            if let Some(reason) =
-                worker_pending_hold(home, &worker.id, &worker.name, &task, profile, &actions)?
-            {
+            if let Some(reason) = worker_pending_hold(home, &worker.id, &worker.name, &task)? {
                 pending_hold = Some(reason);
                 continue;
             }
@@ -1053,6 +1038,7 @@ pub fn apply(home: &mut Coordinator, action: &fleet::Action, now_ms: u64) -> Res
         }
         fleet::Action::Stop { attempt } => stop(home, attempt, false),
         fleet::Action::StopTree { attempt } => stop(home, attempt, true),
+        fleet::Action::TestConnection { worker } => home.test_connection(worker, now_ms),
         fleet::Action::PreviewRetirement { worker } => {
             if home.status(worker, Timestamp(now_ms)).is_none() {
                 return Err("Machine is not enrolled.".into());
@@ -1136,7 +1122,9 @@ fn device_control(
             fleet::DeviceControlView::RestartFailed { reason }
         }
         (
-            DeviceControl::Configure { .. }
+            DeviceControl::Probe
+            | DeviceControl::Configure { .. }
+            | DeviceControl::Machine { .. }
             | DeviceControl::SignInCodex
             | DeviceControl::Reclaim { .. }
             | DeviceControl::LimitConcurrency { .. },
@@ -1300,6 +1288,13 @@ pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
             home.identity().device_name.clone(),
         )),
         devices: device_views(home, now)?,
+        probes: home
+            .member_nodes()
+            .filter_map(|node| {
+                home.probe_state(node, now)
+                    .map(|state| (node.clone(), state))
+            })
+            .collect(),
         standby: home.standby_status(),
         home_move: home_move_view(home)?,
         successor: (!redirect.is_empty()).then_some(redirect),

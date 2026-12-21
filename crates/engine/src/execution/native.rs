@@ -427,9 +427,24 @@ impl NativeLaunch {
         orbist_trace::skip!("Apply verified worker policy before issuing tool grants");
         let ask = installed_setting(data, SettingKey::Permission)? == Some(SettingValue::Ask);
         let disabled = installed_setting(data, SettingKey::Mcp)? == Some(SettingValue::Disabled);
-        let launch = self
+        let mut launch = self
             .ask_before_tools(harness, ask)
             .restrict_mcp(harness, disabled)?;
+        let settings = crate::desktop::installed_machine_settings(data)?;
+        if harness == Harness::Codex
+            && let Some(mode) = settings
+                .get("Environment")
+                .filter(|mode| matches!(mode.as_str(), "workspace-write" | "read-only"))
+        {
+            strip_pair(
+                &mut launch.arguments,
+                "-c",
+                "sandbox_mode=\"danger-full-access\"",
+            );
+            launch
+                .arguments
+                .extend(["-c".into(), format!("sandbox_mode=\"{mode}\"")]);
+        }
         Ok((launch, ask))
     }
 

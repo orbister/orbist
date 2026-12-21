@@ -11,8 +11,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub(super) use storage::validate;
-use storage::{digest, directory, metadata, object, parent, regular, verified};
+use storage::{digest, metadata, object, parent, regular, verified};
+pub(super) use storage::{directory, validate};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Snapshot {

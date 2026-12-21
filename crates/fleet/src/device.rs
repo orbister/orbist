@@ -366,6 +366,8 @@ impl Device {
                     if matches!(
                         order.action,
                         orbist_protocol::DeviceControl::Configure { .. }
+                            | orbist_protocol::DeviceControl::Machine { .. }
+                            | orbist_protocol::DeviceControl::Probe
                     ) && let Some((id, failure, outcome)) = reported.take()
                     {
                         self.send(

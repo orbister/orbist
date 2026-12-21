@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 
+use orbist_fleet::machine::config_key;
+pub use orbist_fleet::machine::{MachineConfigRecord, SettingRecord, record_worker_revision};
 use orbist_fleet::{Coordinator, Liveness, ReplicaError};
 use orbist_protocol::{
     NodeKey,
     cloud::Profile,
     fleet::{EffectiveSettingView, MachineConfigurationView, SettingConflictView},
 };
-use serde::{Deserialize, Serialize};
 
 use crate::{journal, work};
 
@@ -21,40 +22,6 @@ pub const SETTING_KEYS: [&str; 9] = [
     "Permission",
     "Routing",
 ];
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SettingRecord {
-    pub value: String,
-    #[serde(default)]
-    pub applied_value: Option<String>,
-    pub source: String,
-    pub target: String,
-    pub desired_rev: u64,
-    pub applied_rev: u64,
-    #[serde(default)]
-    pub policy_limit: Option<String>,
-    #[serde(default)]
-    pub conflict: Option<SettingConflictView>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct MachineConfigRecord {
-    #[serde(default)]
-    pub desired_rev: u64,
-    #[serde(default)]
-    pub applied_rev: u64,
-    #[serde(default)]
-    pub last_verified_ms: Option<u64>,
-    #[serde(default)]
-    pub standalone_homes: bool,
-    #[serde(default)]
-    pub overrides: BTreeMap<String, SettingRecord>,
-}
-
-fn config_key(node: &NodeKey) -> String {
-    orbist_trace::skip!("Pure journal key formatter for machine configuration");
-    format!("desktop/machine_config/{}", node.0)
-}
 
 fn profile_key(node: &NodeKey) -> String {
     orbist_trace::skip!("Pure journal key formatter for machine access profile");
@@ -102,6 +69,7 @@ fn load_record(home: &Coordinator, node: &NodeKey) -> Result<MachineConfigRecord
             applied_rev: 1,
             last_verified_ms: None,
             standalone_homes: false,
+            failed_revision: None,
             overrides: BTreeMap::new(),
         }),
     )
@@ -172,111 +140,25 @@ fn is_revoked(home: &Coordinator, node: &NodeKey) -> bool {
             .is_some_and(|status| status.liveness == Liveness::Revoked)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReceiptDecision {
-    Ignore,
-    Apply(u64),
-}
-
-#[must_use]
-pub fn decide_receipt(
-    desired_rev: u64,
-    applied_rev: u64,
-    reported_rev: Option<u64>,
-    has_conflict: bool,
-    is_online: bool,
-    is_revoked: bool,
-) -> ReceiptDecision {
-    orbist_trace::skip!("Pure receipt admission check; caller records accepted advances");
-    if !is_online || is_revoked || has_conflict {
-        return ReceiptDecision::Ignore;
-    }
-    let Some(rev) = reported_rev else {
-        return ReceiptDecision::Ignore;
-    };
-    if rev <= applied_rev || rev > desired_rev {
-        return ReceiptDecision::Ignore;
-    }
-    ReceiptDecision::Apply(rev)
-}
-
-#[must_use]
-pub fn entry_matches_receipt(
-    entry_desired_rev: u64,
-    entry_applied_rev: u64,
-    machine_desired_rev: u64,
-    receipt_rev: u64,
-) -> bool {
-    orbist_trace::skip!("Pure check matching an override revision against a receipt");
-    if entry_applied_rev >= entry_desired_rev {
-        return false;
-    }
-    receipt_rev == entry_desired_rev
-        || (receipt_rev == machine_desired_rev && entry_desired_rev <= receipt_rev)
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct TaskSettingDeps {
-    pub harness: bool,
-    pub tools: bool,
-    pub environment: bool,
-}
-
 #[must_use]
 pub fn task_needs_from_actions(actions: &[&str]) -> Vec<String> {
-    orbist_trace::skip!("Pure mapping from structured task actions to setting dependency keys");
-    let mut keys = Vec::new();
-    let mut push = |key: &str| {
-        if !keys.iter().any(|existing: &String| existing == key) {
-            keys.push(key.to_owned());
-        }
-    };
-    for action in actions {
-        let lower = action.to_ascii_lowercase();
-        if lower.contains("harness") || lower.contains("agent") {
-            push("Harness");
-        }
-        if lower.contains("mcp") {
-            push("MCP");
-        }
-        if lower.contains("tool") || lower.contains("version") {
-            push("Version");
-        }
-        if lower.contains("skill") {
-            push("Skill");
-        }
-        if lower.contains("env") {
-            push("Environment");
-        }
-    }
-    keys
-}
-
-#[must_use]
-pub fn task_setting_dependency(
-    pending_keys: &[String],
-    explicit_needs: &[String],
-    deps: TaskSettingDeps,
-) -> Option<String> {
-    orbist_trace::skip!("Pure check for whether a task depends on any pending machine setting");
-    for key in pending_keys {
-        if explicit_needs
-            .iter()
-            .any(|need| need.eq_ignore_ascii_case(key))
-        {
-            return Some(key.clone());
-        }
-        if (deps.harness && key.eq_ignore_ascii_case("Harness"))
-            || (deps.tools
-                && (key.eq_ignore_ascii_case("Version")
-                    || key.eq_ignore_ascii_case("MCP")
-                    || key.eq_ignore_ascii_case("Skill")))
-            || (deps.environment && key.eq_ignore_ascii_case("Environment"))
-        {
-            return Some(key.clone());
-        }
-    }
-    None
+    orbist_trace::skip!("Only declared action identifiers establish requirements");
+    actions
+        .iter()
+        .filter_map(|action| {
+            Some(
+                match *action {
+                    "agent.run" | "harness.run" => "Harness",
+                    "mcp.invoke" => "MCP",
+                    "tool.run" | "tool.version" | "shell.run" => "Version",
+                    "skill.use" => "Skill",
+                    "env.read" | "env.write" => "Environment",
+                    _ => return None,
+                }
+                .to_owned(),
+            )
+        })
+        .collect()
 }
 
 #[must_use]
@@ -306,58 +188,6 @@ fn has_pending_or_conflict(record: &MachineConfigRecord) -> bool {
             .overrides
             .values()
             .any(|entry| entry.applied_rev < entry.desired_rev || entry.conflict.is_some())
-}
-
-pub fn record_worker_revision(
-    home: &mut Coordinator,
-    node: &NodeKey,
-    applied_rev_hint: Option<&str>,
-    verified_ms: Option<u64>,
-) -> Result<(), ReplicaError> {
-    let mut record = load_record(home, node)?;
-    let reported_rev = applied_rev_hint.and_then(|hint| hint.trim().parse::<u64>().ok());
-    let has_conflict = record
-        .overrides
-        .values()
-        .any(|entry| entry.conflict.is_some());
-    let decision = decide_receipt(
-        record.desired_rev,
-        record.applied_rev,
-        reported_rev,
-        has_conflict,
-        !is_remote_offline(home, node),
-        is_revoked(home, node),
-    );
-    let ReceiptDecision::Apply(rev) = decision else {
-        orbist_trace::skip!(
-            "Absent, stale, out-of-range, offline, conflicted, or revoked receipt ignored"
-        );
-        return Ok(());
-    };
-    orbist_trace::event!(
-        "fleet.worker_revision_recorded",
-        "node": node.0.clone(),
-        "applied_rev": rev
-    );
-    record.applied_rev = rev;
-    if let Some(verified) = verified_ms
-        && record.last_verified_ms.is_none_or(|prev| verified > prev)
-    {
-        record.last_verified_ms = Some(verified);
-    }
-    for entry in record.overrides.values_mut() {
-        if entry_matches_receipt(
-            entry.desired_rev,
-            entry.applied_rev,
-            record.desired_rev,
-            rev,
-        ) {
-            entry.applied_rev = entry.desired_rev;
-            entry.applied_value = Some(entry.value.clone());
-        }
-    }
-    save_record(home, node, &record)?;
-    Ok(())
 }
 
 fn device_key(key: &str) -> bool {
@@ -397,6 +227,14 @@ pub fn edit_machine_setting(
         }
     });
     let (value, policy_limit) = enforce_policy_limit(key, raw_value)?;
+    if node != home.identity().node_key
+        && !orbist_protocol::control::valid_machine_values(&BTreeMap::from([(
+            key.to_owned(),
+            value.clone(),
+        )]))
+    {
+        return Err("Unsupported machine setting".into());
+    }
     let mut record = load_record(home, &node).map_err(super::text)?;
     let machine = machine_label(home, &node);
     let remote = node != home.identity().node_key;
@@ -818,32 +656,27 @@ pub fn pending_revision_for_task(
     node: &NodeKey,
     task: &work::Task,
 ) -> Result<Option<String>, ReplicaError> {
-    orbist_trace::skip!("Delegates to structured dependency check without prompt matching");
-    pending_revision_for_task_with_deps(home, node, task, TaskSettingDeps::default())
-}
-
-pub fn pending_revision_for_task_with_deps(
-    home: &Coordinator,
-    node: &NodeKey,
-    task: &work::Task,
-    deps: TaskSettingDeps,
-) -> Result<Option<String>, ReplicaError> {
-    orbist_trace::skip!("Checks whether a task depends on an unapplied setting on a target worker");
-    let config = machine_configuration(home, &node.0)?;
-    if config.pending_settings.is_empty() {
+    orbist_trace::skip!("Checks explicit dependencies against unapplied settings on a worker");
+    let mut needs = task_needs(home, &task.id.0)?;
+    let grants = super::effective_grants(home, task)?;
+    let actions = grants
+        .iter()
+        .flat_map(|grant| grant.split('+'))
+        .collect::<Vec<_>>();
+    needs.extend(task_needs_from_actions(&actions));
+    if needs.is_empty() {
         return Ok(None);
     }
-    let needs = task_needs(home, &task.id.0)?;
-    Ok(task_setting_dependency(
-        &config.pending_settings,
-        &needs,
-        deps,
-    ))
+    Ok(machine_configuration(home, &node.0)?
+        .pending_settings
+        .into_iter()
+        .find(|key| needs.iter().any(|need| need.eq_ignore_ascii_case(key))))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use orbist_fleet::machine::{ReceiptDecision, decide_receipt, entry_matches_receipt};
 
     #[test]
     fn receipt_requires_exact_revision_and_ignores_absent_stale_future_offline_or_revoked() {
@@ -877,10 +710,10 @@ mod tests {
         );
         assert_eq!(
             decide_receipt(3, 1, Some(2), false, true, false),
-            ReceiptDecision::Apply(2)
+            ReceiptDecision::Ignore
         );
         assert!(!entry_matches_receipt(3, 1, 3, 2));
-        assert!(entry_matches_receipt(2, 1, 3, 2));
+        assert!(!entry_matches_receipt(2, 1, 3, 2));
         assert!(entry_matches_receipt(2, 1, 3, 3));
         assert!(entry_matches_receipt(3, 1, 3, 3));
         assert!(!entry_matches_receipt(3, 3, 3, 3));
@@ -888,42 +721,9 @@ mod tests {
 
     #[test]
     fn task_dependency_holds_without_prompt_keywords_and_lets_unrelated_continue() {
-        let pending = vec!["Environment".to_owned(), "Version".to_owned()];
-        assert_eq!(
-            task_setting_dependency(&pending, &[], TaskSettingDeps::default()),
-            None
-        );
-        assert_eq!(
-            task_setting_dependency(
-                &pending,
-                &[],
-                TaskSettingDeps {
-                    harness: true,
-                    tools: false,
-                    environment: false,
-                },
-            ),
-            None
-        );
-        assert_eq!(
-            task_setting_dependency(
-                &pending,
-                &[],
-                TaskSettingDeps {
-                    harness: false,
-                    tools: true,
-                    environment: false,
-                },
-            ),
-            Some("Version".to_owned())
-        );
-        assert_eq!(
-            task_setting_dependency(
-                &pending,
-                &["environment".to_owned()],
-                TaskSettingDeps::default()
-            ),
-            Some("Environment".to_owned())
+        assert!(
+            task_needs_from_actions(&["environmental.audit", "reagent", "toolbox", "skillset"])
+                .is_empty()
         );
         assert_eq!(
             task_needs_from_actions(&["mcp.invoke", "env.read"]),

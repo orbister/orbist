@@ -2009,3 +2009,6 @@ _version: 1
 "Device update · waiting for {computer} to confirm {version}": "Обновление устройства · ожидание подтверждения {version} от {computer}"
 "Choose which computer to authorize first.": "Сначала выберите компьютер для авторизации."
 "Selected computer is no longer available — refresh and choose again.": "Выбранный компьютер больше недоступен — обновите список и выберите снова."
+" · shared {value}": " · общее {value}"
+"Leave": "Выйти"
+"Updating {percent}%": "Обновление {percent}%"

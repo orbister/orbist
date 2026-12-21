@@ -1318,6 +1318,17 @@ pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyE
         SettingsTab::PersonalCloud | SettingsTab::DeviceHealth(_) => 16.0,
         _ => 28.0,
     };
+    let mut body = body;
+    if let Some(group) = super::device_scope::banner(shell, cx) {
+        if matches!(
+            shell.pages.tab,
+            SettingsTab::Secrets | SettingsTab::Models | SettingsTab::Usage | SettingsTab::Limits
+        ) {
+            body.insert(0, group);
+        } else {
+            body.push(group);
+        }
+    }
     let content = div()
         .flex()
         .flex_col()
@@ -1331,8 +1342,7 @@ pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyE
             content.debug_selector(|| "settings-column".to_owned())
         })
         .child(heading_of(head, shell.pages.tab, cx))
-        .children(body)
-        .children(super::device_scope::banner(shell, cx));
+        .children(body);
     let dialog = (shell.pages.tab == SettingsTab::Devices)
         .then(|| boards::phone_dialog(shell, cx))
         .flatten();
@@ -1358,7 +1368,6 @@ pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyE
                 .child(navigation(shell, &title, narrow, cx))
                 .child(content),
         )
-        .children(super::device_scope::menu(shell, cx))
         .children(dialog)
         .into_any_element()
 }
