@@ -141,7 +141,17 @@ def cmd_submit_and_wait_checkpoint(state_dir: str, timeout: float = DEFAULT_TIME
             if run.get("task") == task_id:
                 rec = run.get("recovery")
                 if isinstance(rec, dict) and rec.get("confirmed_at") is not None:
-                    return True
+                    reply = wire_call(state_dir, {"type": "records", "body": {"scope": "checkpoints"}})
+                    if reply["type"] != "records":
+                        raise RuntimeError("checkpoint records unavailable")
+                    for row in reply["body"]["records"]:
+                        if row["key"] == task_id:
+                            point = row["value"]
+                            return (
+                                point["captured_at"] == rec["confirmed_at"]
+                                and point["evidence"].get("provider_session") == "j09-session"
+                                and "checkpoint-artifact.txt" in point["files"]
+                            )
         return False
 
     view = _poll_view(
@@ -201,6 +211,8 @@ def cmd_verify_failover_and_recovery(
         if view.get("fleet", {}).get("authority") is None:
             return False
         for run in view.get("runs", []):
+            if run.get("task") == task_id and run.get("status") == "failed":
+                raise RuntimeError(f"standby failed to recover {task_id}: {run['detail']}")
             if run.get("task") == task_id and run.get("status") == "landed":
                 rec = run.get("recovery")
                 return isinstance(rec, dict) and rec.get("confirmed_at") is not None

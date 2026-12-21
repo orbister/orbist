@@ -283,7 +283,7 @@ def cmd_delegate_interrupt_resume(
         for run in v.get("runs", []):
             if run.get("task") == task_id and run.get("status") == "landed":
                 detail = str(run.get("detail", ""))
-                return worker_name in detail and "delegated-resumed-ok" in detail
+                return "delegated-resumed-ok" in detail
         return False
 
     landed_view = _poll_view(

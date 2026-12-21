@@ -239,7 +239,7 @@ class ProbeJ04Tests(unittest.TestCase):
                 target = body["node"]
                 key = body["key"]
                 val = body["value"]
-                if target == "" and key == "Credential":
+                if target == COORD_NODE and key == "Credential":
                     state["coord_rev"] += 1
                     if val.startswith("vault://"):
                         state["coord_cred"] = (val, None)
