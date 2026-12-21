@@ -108,7 +108,10 @@ fn marker(pid: u32) -> Option<bool> {
         return Some(false);
     }
     let groups = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
-    if groups.split('/').any(|part| part.starts_with("orbist-run-")) {
+    if groups
+        .split('/')
+        .any(|part| part.starts_with("orbist-run-"))
+    {
         return Some(true);
     }
     match std::fs::read(format!("/proc/{pid}/environ")) {

@@ -220,24 +220,37 @@ fn asked(state: &Path) -> String {
 
 #[test]
 fn a_launched_claude_agent_reaches_the_actions_from_its_config() {
+    if let Some(folder) = std::env::var_os("ORBIST_MCP_TEST") {
+        let dir = Path::new(&folder);
+        let config: Value = serde_json::from_str(&written(&dir.join("mcp.json"))).unwrap();
+        let server = &config["mcpServers"]["orbist"];
+        let arguments: Vec<String> = serde_json::from_value(server["args"].clone()).unwrap();
+        let mut actions = Actions::launch(server["command"].as_str().unwrap(), &arguments);
+        let status = said(&actions.call("task_status", &json!({})));
+        let task = &status["task"];
+        let sent = said(&actions.call("crew_steer", &json!({"task":task,"message":"shorter"})));
+        assert_eq!(sent["task"], *task);
+        let created = said(&actions.call(
+            "task_create",
+            &json!({"text":"test","criteria":"tests pass"}),
+        ));
+        assert_ne!(created["task"], *task);
+        fs::write(dir.join("managed-task"), format!("{task}\n")).unwrap();
+        return;
+    }
     let dir = scratch("launch-claude");
-    let config = dir.join("mcp.json");
     let body = format!(
-        "previous=\nfor argument in \"$@\"; do\n[ \"$previous\" = --mcp-config ] && printf '%s\\n' \"$argument\" > '{}'\nprevious=$argument\ndone\n{HOLDS}",
-        config.display()
+        "previous=\nfor argument in \"$@\"; do\n[ \"$previous\" = --mcp-config ] && printf '%s\\n' \"$argument\" > '{}'/mcp.json\nprevious=$argument\ndone\nORBIST_MCP_TEST='{}' '{}' --exact a_launched_claude_agent_reaches_the_actions_from_its_config </dev/null >/dev/null\n{HOLDS}",
+        dir.display(),
+        dir.display(),
+        std::env::current_exe().unwrap().display()
     );
     let bin = agent(&dir, &body);
     let state = dir.join("home");
     let (_home, _) = coordinator(&state, &bin, &[]);
     let task = asked(&state);
-
-    let config: Value = serde_json::from_str(&written(&config)).unwrap();
-    let server = &config["mcpServers"]["orbist"];
-    let arguments: Vec<String> = serde_json::from_value(server["args"].clone()).unwrap();
-    let mut actions = Actions::launch(server["command"].as_str().unwrap(), &arguments);
-
-    let status = said(&actions.call("task_status", &json!({})));
-    assert_eq!(status["task"], task);
+    let reported: String = serde_json::from_str(&written(&dir.join("managed-task"))).unwrap();
+    assert_eq!(reported, task);
 }
 
 #[test]
