@@ -690,7 +690,8 @@ fn leased_elsewhere(
 
 fn worker_pending_hold(
     home: &Coordinator,
-    worker: &Worker,
+    worker_id: &NodeKey,
+    worker_name: &str,
     task: &work::Task,
     profile: &orbist_protocol::workload::Profile,
     actions: &[&str],
@@ -705,13 +706,8 @@ fn worker_pending_hold(
         environment: derived.iter().any(|k| k == "Environment"),
     };
     Ok(
-        config::pending_revision_for_task_with_deps(home, &worker.id, task, deps)?.map(
-            |pending_key| {
-                format!(
-                    "Waiting for pending revision ({pending_key}) on {}.",
-                    worker.name
-                )
-            },
+        config::pending_revision_for_task_with_deps(home, worker_id, task, deps)?.map(
+            |pending_key| format!("Waiting for pending revision ({pending_key}) on {worker_name}."),
         ),
     )
 }
@@ -782,7 +778,9 @@ pub(super) fn place(
             continue;
         }
         if let Some(profile) = worker_candidate(home, worker, project, &repository, &mode)? {
-            if let Some(reason) = worker_pending_hold(home, worker, &task, profile, &actions)? {
+            if let Some(reason) =
+                worker_pending_hold(home, &worker.id, &worker.name, &task, profile, &actions)?
+            {
                 pending_hold = Some(reason);
                 continue;
             }
