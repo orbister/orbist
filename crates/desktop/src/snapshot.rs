@@ -326,7 +326,7 @@ fn state(name: &str) -> anyhow::Result<State> {
         "composer-placement-vi" => {
             let state = prepared(|shell, _, cx| shell.select_cloud_provider(Some("Codex"), cx));
             let mut appearance = state.workspace.settings_data.appearance();
-            appearance.language = "Tiếng Việt".to_owned();
+            "Tiếng Việt".clone_into(&mut appearance.language);
             state.workspace.settings_data.set_appearance(appearance);
             state
         }

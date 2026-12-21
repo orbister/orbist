@@ -394,13 +394,14 @@ impl Transition for gpui::Stateful<gpui::Div> {
     }
 }
 
-const STAGE_GUTTER_X: f32 = 72.0;
+const STAGE_GUTTER_X: f32 = 16.0;
 const PLACEMENT_TOP: f32 = 514.0;
-const COMPOSER_WIDTH: f32 = 560.0;
+const COMPOSER_WIDTH: f32 = 680.0;
 const COMPOSER_HEIGHT: f32 = 48.0;
 const STAGE_PAD_BOTTOM: f32 = 12.0;
 
-fn asking_tether(from: (f32, f32), stage_height: f32) -> [((f32, f32), (f32, f32), (f32, f32)); 2] {
+fn asking_tether(from: (f32, f32), stage_height: f32) -> [super::draw::CubicSegment; 2] {
+    orbist_trace::skip!("Pure Bezier geometry for the orbit-to-composer tether");
     let composer_left = (STAGE_WIDTH - COMPOSER_WIDTH) / 2.0;
     let composer_mid_y = stage_height - STAGE_PAD_BOTTOM - COMPOSER_HEIGHT / 2.0;
     [
@@ -418,16 +419,21 @@ fn asking_tether(from: (f32, f32), stage_height: f32) -> [((f32, f32), (f32, f32
 }
 
 fn layer(paint: impl FnOnce(gpui::Point<gpui::Pixels>, &mut gpui::Window) + 'static) -> AnyElement {
+    orbist_trace::skip!("Pure canvas wrapper delegating to layer_bounds");
     layer_bounds(move |bounds, window| paint(bounds.origin, window))
 }
 
 fn layer_bounds(
     paint: impl FnOnce(gpui::Bounds<gpui::Pixels>, &mut gpui::Window) + 'static,
 ) -> AnyElement {
-    canvas(|_, _, _| (), move |bounds, (), window, _| paint(bounds, window))
-        .absolute()
-        .size_full()
-        .into_any_element()
+    orbist_trace::skip!("Pure full-size canvas wrapper for orbit stage painting");
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| paint(bounds, window),
+    )
+    .absolute()
+    .size_full()
+    .into_any_element()
 }
 
 fn scenery(scene: &Scene, elapsed: f32) -> Vec<AnyElement> {
@@ -846,10 +852,16 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::{COMPOSER_HEIGHT, COMPOSER_WIDTH, PLACEMENT_TOP, STAGE_PAD_BOTTOM, STAGE_WIDTH};
     use super::asking_tether;
+    use super::{COMPOSER_HEIGHT, COMPOSER_WIDTH, PLACEMENT_TOP, STAGE_PAD_BOTTOM, STAGE_WIDTH};
 
-    fn bezier(p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), p3: (f32, f32), t: f32) -> (f32, f32) {
+    fn bezier(
+        p0: (f32, f32),
+        p1: (f32, f32),
+        p2: (f32, f32),
+        p3: (f32, f32),
+        t: f32,
+    ) -> (f32, f32) {
         let u = 1.0 - t;
         (
             u.powi(3) * p0.0

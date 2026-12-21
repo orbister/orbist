@@ -508,6 +508,7 @@ impl Shell {
                     .top(px(0.))
                     .left(px(0.))
                     .size_full()
+                    .px(px(10.))
                     .flex()
                     .items_center()
                     .overflow_hidden()
@@ -523,9 +524,11 @@ impl Shell {
                             .child(hint),
                     )
             }))
-            .child(Input::new(&self.composer).appearance(false).aria_label(tr!(
-                "give your first mate a task, or press Alt+M to talk"
-            )))
+            .child(
+                Input::new(&self.composer)
+                    .appearance(false)
+                    .aria_label(tr!("give your first mate a task, or press Alt+M to talk")),
+            )
     }
 
     #[must_use]

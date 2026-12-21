@@ -3,6 +3,8 @@ use std::f32::consts::{PI, TAU};
 use gpui::{Hsla, PathBuilder, Pixels, Point, Window, point, px};
 
 #[derive(Clone, Copy)]
+pub type CubicSegment = ((f32, f32), (f32, f32), (f32, f32));
+
 pub struct Brush<'a> {
     pub origin: Point<Pixels>,
     pub width: f32,
@@ -106,15 +108,12 @@ impl Brush<'_> {
         to: (f32, f32),
         window: &mut Window,
     ) {
+        orbist_trace::skip!("Pure canvas Bezier stroke helper");
         self.curves(from, &[(control_a, control_b, to)], window);
     }
 
-    pub fn curves(
-        self,
-        from: (f32, f32),
-        segments: &[((f32, f32), (f32, f32), (f32, f32))],
-        window: &mut Window,
-    ) {
+    pub fn curves(self, from: (f32, f32), segments: &[CubicSegment], window: &mut Window) {
+        orbist_trace::skip!("Pure canvas multi-segment Bezier stroke helper");
         let mut builder = self.stroke();
         builder.move_to(self.at(from.0, from.1));
         for &(control_a, control_b, to) in segments {

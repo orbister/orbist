@@ -86,7 +86,11 @@ pub(super) fn placement(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         ("placement-claude", tr!("Cloud · Claude"), Some("Claude")),
         ("placement-codex", tr!("Cloud · Codex"), Some("Codex")),
     ];
-    for selector in ["composer-placement", "placement-advice", "placement-choices"] {
+    for selector in [
+        "composer-placement",
+        "placement-advice",
+        "placement-choices",
+    ] {
         super::probe::note(selector);
     }
     let row = div()
@@ -116,7 +120,7 @@ pub(super) fn placement(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     div()
         .debug_selector(|| "composer-placement".to_owned())
         .w_full()
-        .max_w(px(560.))
+        .max_w(px(680.))
         .flex()
         .flex_col()
         .items_center()
@@ -146,17 +150,15 @@ pub(super) fn placement(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 tr!("{provider} cloud", provider = provider)
             };
             let verification = tr!("{title} · device verification", title = title);
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .children([verification, boundary.to_owned(), status].map(|line| {
+            div().flex().flex_col().items_center().children(
+                [verification, boundary.to_owned(), status].map(|line| {
                     div()
                         .when_some(super::probe::text(&line), |el, selector| {
                             el.debug_selector(move || selector)
                         })
                         .child(line)
-                }))
+                }),
+            )
         }))
         .into_any_element()
 }
