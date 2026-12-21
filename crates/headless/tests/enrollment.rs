@@ -282,7 +282,10 @@ fn a_worker_keeps_its_session_on_the_standby_that_takes_over() {
 
     drop(home);
     let [spare, third] = followers;
-    assert!(generation(&spare, "leading") > 1);
+    let taken = generation(&spare, "leading");
+    assert!(taken > 1);
+    let returned = start_home();
+    assert!(generation(&returned, "following") >= taken);
     spare.line_starting("listening ");
     for _ in 0..2 {
         assert_eq!(spare.line_starting("session box: "), "ok");
