@@ -740,7 +740,6 @@ fn card_and_phone_wire_fields_stay_additive() -> Result<(), Box<dyn std::error::
         actions: Vec<Value>,
     }
 
-    // Newer decoder reading an older CardView without created_at/folder defaults both to None.
     let legacy_card: CardView = serde_json::from_value(json!({
         "id": "legacy-1",
         "task": "t1",
@@ -754,14 +753,12 @@ fn card_and_phone_wire_fields_stay_additive() -> Result<(), Box<dyn std::error::
     assert_eq!(legacy_card.risk, None);
     assert_eq!(legacy_card.command, None);
 
-    // Optional fields are omitted when None so wire payloads stay minimal for older peers.
     let minimal = serde_json::to_value(legacy_card)?;
     assert!(minimal.get("created_at").is_none());
     assert!(minimal.get("folder").is_none());
     assert!(minimal.get("risk").is_none());
     assert!(minimal.get("command").is_none());
 
-    // Additive phone wire shape for inf:cards:list keeps all older required fields.
     let new_phone_wire = json!({
         "id": "t1/approval/0-hash",
         "taskId": "t1",

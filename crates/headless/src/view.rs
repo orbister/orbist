@@ -154,13 +154,7 @@ pub(crate) fn read_with(
             });
         }
     }
-    for card in &mut view.cards {
-        card.lead = desktop::scrubbed(&card.lead);
-        card.update = desktop::scrubbed(&card.update);
-        if let Some(folder) = &mut card.folder {
-            *folder = desktop::scrubbed(folder);
-        }
-    }
+    scrub_cards(&mut view.cards);
     let ready: HashMap<_, _> = snapshot
         .runs
         .iter()
@@ -175,6 +169,17 @@ pub(crate) fn read_with(
         }
     });
     Ok(view)
+}
+
+fn scrub_cards(cards: &mut [CardView]) {
+    orbist_trace::skip!("Read-only redaction of projected card text and folder");
+    for card in cards {
+        card.lead = desktop::scrubbed(&card.lead);
+        card.update = desktop::scrubbed(&card.update);
+        if let Some(folder) = &mut card.folder {
+            *folder = desktop::scrubbed(folder);
+        }
+    }
 }
 
 fn push_mcp_cards(home: &mut Coordinator, approvals: &[Approval], cards: &mut Vec<CardView>) {
@@ -527,7 +532,6 @@ fn mate(
         let key = task.id.0.clone();
         let asked = work::blocked_entries(home, &key)?.into_iter().next();
         let question = asked.as_ref().map(|(text, _)| text.clone());
-        let question_at = asked.map_or(0, |(_, at)| at);
         let approval = snapshot.approvals.iter().find(|found| found.task == key);
         let run = snapshot.runs.iter().find(|run| run.task == key);
         let plan_info = work::task_plan_info(home, &task.id)?;
@@ -566,24 +570,18 @@ fn mate(
             .filter(|run| !run.directory.as_os_str().is_empty())
             .map(|run| run.directory.to_string_lossy().into_owned());
         let cards = desktop::task_cards(home, &task.id, run)?;
-        if let Some(question) = question {
-            push_question_card(home, view, &id, &key, question, question_at)?;
-        } else if let Some(approval) = approval {
-            push_approval_card(view, &id, &key, approval);
-        } else if matches!(status, CrewStatus::Landed | CrewStatus::Failed)
-            && !cards
-                .iter()
-                .any(|card| card.id.starts_with("checkpoint/") || card.id.starts_with("effect/"))
-        {
-            push_outcome_card(
-                view,
-                &id,
-                &key,
-                status,
-                &note,
-                run.map_or(0, |active| active.ended),
-            );
-        }
+        push_task_card(
+            home,
+            view,
+            &id,
+            &key,
+            status,
+            &note,
+            asked,
+            approval,
+            run.map_or(0, |active| active.ended),
+            &cards,
+        )?;
         let note = criteria_note(home, &task, note)?;
         view.cards.extend(cards);
         let trace = task_trace(home, &task, project)?;
@@ -683,6 +681,34 @@ fn mate_context(
         work::private_instructions(home, proj.id)?.unwrap_or_default(),
         spec_rel,
     ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_task_card(
+    home: &Coordinator,
+    view: &mut LocalView,
+    mate: &str,
+    key: &str,
+    status: CrewStatus,
+    note: &str,
+    asked: Option<(String, u64)>,
+    approval: Option<&Approval>,
+    ended_s: u64,
+    cards: &[CardView],
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Read-only dispatch of a task's primary card projection");
+    if let Some((question, asked_at)) = asked {
+        push_question_card(home, view, mate, key, question, asked_at)?;
+    } else if let Some(approval) = approval {
+        push_approval_card(view, mate, key, approval);
+    } else if matches!(status, CrewStatus::Landed | CrewStatus::Failed)
+        && !cards
+            .iter()
+            .any(|card| card.id.starts_with("checkpoint/") || card.id.starts_with("effect/"))
+    {
+        push_outcome_card(view, mate, key, status, note, ended_s);
+    }
+    Ok(())
 }
 
 fn push_question_card(

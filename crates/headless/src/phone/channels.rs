@@ -732,6 +732,27 @@ fn read_task(
     }
 }
 
+fn read_cards(home: &Coordinator, view: &PhoneView) -> Result<Value, String> {
+    orbist_trace::skip!("Read-only phone card list projection");
+    let meta = Meta::for_scope(home, view, None)?;
+    let tasks: HashMap<&str, &PhoneTask> = view
+        .tasks
+        .iter()
+        .map(|row| (row.task.as_str(), row))
+        .collect();
+    let computer = home.identity().device_name.as_str();
+    Ok(Value::Array(
+        view.cards
+            .iter()
+            .map(|row| {
+                let task = tasks.get(row.task.as_str()).copied();
+                let created_at = card_created_at(row, task, &meta);
+                card_json(row, task, created_at, computer)
+            })
+            .collect(),
+    ))
+}
+
 fn read(
     home: &Coordinator,
     view: &PhoneView,
@@ -798,25 +819,7 @@ fn read(
         | "inf:tasks:search"
         | "inf:tasks:crewmate"
         | "inf:tasks:crewmate:live" => read_task(home, view, channel, args)?,
-        "inf:cards:list" => {
-            let meta = Meta::for_scope(home, view, None)?;
-            let tasks: HashMap<&str, &PhoneTask> = view
-                .tasks
-                .iter()
-                .map(|row| (row.task.as_str(), row))
-                .collect();
-            let computer = home.identity().device_name.as_str();
-            Value::Array(
-                view.cards
-                    .iter()
-                    .map(|row| {
-                        let task = tasks.get(row.task.as_str()).copied();
-                        let created_at = card_created_at(row, task, &meta);
-                        card_json(row, task, created_at, computer)
-                    })
-                    .collect(),
-            )
-        }
+        "inf:cards:list" => read_cards(home, view)?,
         "inf:cards:thread" => json!({"cardId": first, "messages": []}),
         "inf:cards:seen" | "inf:cards:seen-update" => json!({}),
         "inf:conversation:last-turn" | "inf:conversation:state" | "inf:conversation:thread" => {
