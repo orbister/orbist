@@ -706,6 +706,40 @@ fn v0_1_0_decoder_reads_all_card_and_mate_variants() -> Result<(), Box<dyn std::
         assert_eq!(decoded.folder.as_deref(), Some("/work/orbist"));
     }
 
+    let mate = MateView {
+        id: "m".into(),
+        target: NavigationTarget::Global,
+        name: "Orbist".into(),
+        login_mode: "oauth".into(),
+        draft: None,
+        history: Vec::new(),
+        crew: Vec::new(),
+        recalled: Vec::new(),
+        shared_instructions: String::new(),
+        private_instructions: String::new(),
+        spec_path: String::new(),
+    };
+    let mate_old: V010MateView = serde_json::from_value(serde_json::to_value(mate)?)?;
+    assert!(mate_old.crew.is_empty());
+    Ok(())
+}
+
+#[test]
+fn card_and_phone_wire_fields_stay_additive() -> Result<(), Box<dyn std::error::Error>> {
+    use orbist_protocol::{CardKind, CardView};
+
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct OldPhoneCard {
+        id: String,
+        task_id: String,
+        author: String,
+        title: String,
+        body: String,
+        created_at: u64,
+        actions: Vec<Value>,
+    }
+
     // Newer decoder reading an older CardView without created_at/folder defaults both to None.
     let legacy_card: CardView = serde_json::from_value(json!({
         "id": "legacy-1",
@@ -728,17 +762,6 @@ fn v0_1_0_decoder_reads_all_card_and_mate_variants() -> Result<(), Box<dyn std::
     assert!(minimal.get("command").is_none());
 
     // Additive phone wire shape for inf:cards:list keeps all older required fields.
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct OldPhoneCard {
-        id: String,
-        task_id: String,
-        author: String,
-        title: String,
-        body: String,
-        created_at: u64,
-        actions: Vec<Value>,
-    }
     let new_phone_wire = json!({
         "id": "t1/approval/0-hash",
         "taskId": "t1",
@@ -765,22 +788,6 @@ fn v0_1_0_decoder_reads_all_card_and_mate_variants() -> Result<(), Box<dyn std::
     assert_eq!(old_phone.title, "Approve on Studio: Choose pairing scope");
     assert!(old_phone.body.contains("git status"));
     assert_eq!(old_phone.created_at, 1_735_000_000_000);
-    assert!(old_phone.actions.is_empty());
-
-    let mate = MateView {
-        id: "m".into(),
-        target: NavigationTarget::Global,
-        name: "Orbist".into(),
-        login_mode: "oauth".into(),
-        draft: None,
-        history: Vec::new(),
-        crew: Vec::new(),
-        recalled: Vec::new(),
-        shared_instructions: String::new(),
-        private_instructions: String::new(),
-        spec_path: String::new(),
-    };
-    let mate_old: V010MateView = serde_json::from_value(serde_json::to_value(mate)?)?;
-    assert!(mate_old.crew.is_empty());
+    assert_eq!(old_phone.actions, [] as [Value; 0]);
     Ok(())
 }
