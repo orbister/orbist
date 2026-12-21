@@ -27,7 +27,9 @@ use orbist_routing::{
 use orbist_store::Change;
 use serde::{Deserialize, Serialize};
 
-use super::{Journal, Run, RunState, Turn, host, projects, records};
+use super::{
+    Journal, PinnedTargetState, RulePlacement, Run, RunState, Turn, host, projects, records,
+};
 use crate::{
     execution, journal,
     personal_cloud::{
@@ -497,6 +499,147 @@ pub(super) fn parent_hold(
     Ok(None)
 }
 
+/// Node key, display name, driver and account approved for this Git project.
+pub type RuleAgent = (String, String, String, String);
+
+pub fn rule_agents(home: &Coordinator, project: u64) -> Result<Vec<RuleAgent>, ReplicaError> {
+    orbist_trace::skip!("Read-only list of paired profiles for the rule editor");
+    let id = ProjectId(project);
+    let Some(folder) = project_folder(home, id)? else {
+        return Ok(Vec::new());
+    };
+    let Ok(repo) = work::repository_identity(&folder) else {
+        return Ok(Vec::new());
+    };
+    if work::local_folder(home, id)? || !work::project_enabled(home, id)? {
+        return Ok(Vec::new());
+    }
+    let mut agents = Vec::new();
+    for (node, profiles, _, _) in home.worker_profiles() {
+        for profile in profiles {
+            if profile.project == project && profile.repository == repo {
+                agents.push((
+                    node.0.clone(),
+                    home.member_name(node).unwrap_or(&node.0).to_owned(),
+                    profile.driver.clone(),
+                    profile.account.clone(),
+                ));
+            }
+        }
+    }
+    Ok(agents)
+}
+
+fn rule_profile<'a>(
+    home: &'a Coordinator,
+    worker: &fleet::Worker,
+    project: ProjectId,
+    repository: &str,
+    pin: &RulePlacement,
+    now: u64,
+) -> Result<Result<&'a Profile, PinnedTargetState>, ReplicaError> {
+    orbist_trace::skip!("Read only the worker's approved profiles, leases, scope and quota");
+    let RulePlacement::Pinned {
+        harness,
+        account,
+        model,
+        ..
+    } = pin
+    else {
+        return Ok(Err(PinnedTargetState::Unavailable));
+    };
+    let mut reason = PinnedTargetState::Unavailable;
+    let profiles = home
+        .worker_profiles()
+        .filter(|(node, _, _, _)| *node == &worker.id)
+        .flat_map(|(_, profiles, _, _)| profiles);
+    for profile in profiles {
+        if profile.project != project.0 || profile.repository != repository
+            || profile.driver != *harness || account.as_ref().is_some_and(|id| *id != profile.account)
+            // A worker profile currently advertises no model guarantee.
+            || model.is_some()
+        {
+            continue;
+        }
+        let id = &profile.account;
+        let preview = execution::account_preview(home, id)?;
+        if execution::lease(&preview, id)?
+            .is_some_and(|lease| lease.holder != worker.id.0 && lease.holder != worker.name)
+            || journal::get::<Vec<String>>(home, &format!("use-on/{id}"))?
+                .is_some_and(|allowed| !allowed.contains(&project.0.to_string()))
+        {
+            continue;
+        }
+        if execution::available(&preview, id, harness, now / 1000)?
+            && !matches!(
+                execution::allowance(&preview, id)?,
+                execution::Allowance::Fresh(0) | execution::Allowance::Stale(_)
+            )
+        {
+            return Ok(Ok(profile));
+        }
+        reason = PinnedTargetState::OutOfQuota;
+    }
+    Ok(Err(reason))
+}
+
+pub(super) fn rule_target(
+    home: &Coordinator,
+    node: &NodeKey,
+    rule: &super::Rule,
+    now: u64,
+) -> Result<PinnedTargetState, ReplicaError> {
+    use PinnedTargetState as State;
+    orbist_trace::skip!("Read-only worker admission shared by simulation and scheduled dispatch");
+    let Some(status) = home.status(node, Timestamp(now)) else {
+        return Ok(State::Removed);
+    };
+    if status.liveness == Liveness::Revoked {
+        return Ok(State::Removed);
+    }
+    if participation(home, node)? == Participation::Paused
+        || execution::check_destination(home, node).is_err()
+    {
+        return Ok(State::Paused);
+    }
+    if super::machine::rule_blocked(home, node)? {
+        return Ok(State::Workload);
+    }
+    if status.liveness == Liveness::Offline {
+        return Ok(State::Offline);
+    }
+    let Some(worker) = workers(home, now)?.into_iter().find(|w| w.id == *node) else {
+        return Ok(State::Unavailable);
+    };
+    if worker.reason.is_some() {
+        return Ok(if worker.free_slots == 0 {
+            State::Workload
+        } else {
+            State::Unavailable
+        });
+    }
+    let Some(project) = rule.project.map(ProjectId) else {
+        return Ok(State::Unavailable);
+    };
+    let Some(folder) = project_folder(home, project)? else {
+        return Ok(State::Unavailable);
+    };
+    let Ok(repository) = work::repository_identity(&folder) else {
+        return Ok(State::Unavailable);
+    };
+    if !work::project_enabled(home, project)? || work::local_folder(home, project)? {
+        return Ok(State::Unavailable);
+    }
+    if let Err(reason) = rule_profile(home, &worker, project, &repository, &rule.placement, now)? {
+        return Ok(reason);
+    }
+    Ok(if worker.mode == Participation::ExplicitOnly {
+        State::ExplicitOnly
+    } else {
+        State::Ready
+    })
+}
+
 fn worker_candidate<'a>(
     home: &'a Coordinator,
     worker: &fleet::Worker,
@@ -706,33 +849,42 @@ pub(super) fn place(
     let Some(task) = super::task_of(home, &run.task)? else {
         return Ok(false);
     };
-    let NavigationTarget::Project(project) = task.target else {
-        return Ok(false);
-    };
     let rule_pin = journal::get::<super::RulePlacement>(
         home,
         &format!("desktop/rule-placement/{}", run.task),
     )?;
-    let choice = match rule_pin {
-        Some(super::RulePlacement::Pinned { device, .. }) => {
-            Placement::Worker(orbist_protocol::NodeKey(device))
-        }
-        _ => placement(home, project)?,
+    let pinned_rule = rule_pin
+        .as_ref()
+        .filter(|pin| matches!(pin, RulePlacement::Pinned { .. }));
+    let NavigationTarget::Project(project) = task.target else {
+        return if pinned_rule.is_some() {
+            hold(home, run, "A pinned worker requires a Git project.")
+        } else {
+            Ok(false)
+        };
+    };
+    let choice = match &rule_pin {
+        Some(RulePlacement::Pinned { device, .. }) => Placement::Worker(NodeKey(device.clone())),
+        Some(RulePlacement::Auto) => Placement::Auto,
+        None => placement(home, project)?,
+    };
+    let pin = match &choice {
+        Placement::Worker(node) => Some(node),
+        _ => None,
     };
     let required =
         journal::get::<Vec<String>>(home, &format!("desktop/rule-actions/{}", run.task))?
             .unwrap_or_default();
     let actions = required.iter().map(String::as_str).collect::<Vec<_>>();
-    if !super::runner::supported(home, Some(project.0), &actions)? {
+    if !super::runner::supported_on(home, &actions, pin) {
         return hold(home, run, "This automation requires an unavailable action.");
     }
     if matches!(choice, Placement::Here) || work::local_folder(home, project)? {
+        if pinned_rule.is_some() {
+            return hold(home, run, "A pinned worker requires a Git project.");
+        }
         return Ok(false);
     }
-    let pin = match &choice {
-        Placement::Worker(node) => Some(node),
-        _ => None,
-    };
     if pin.is_none() && (local_ready || home.worker_profiles().next().is_none()) {
         return Ok(false);
     }
@@ -774,7 +926,15 @@ pub(super) fn place(
             ));
             continue;
         }
-        if let Some(profile) = worker_candidate(home, worker, project, &repository, &mode)? {
+        let candidate = if let Some(rule) = pinned_rule {
+            let Ok(profile) = rule_profile(home, worker, project, &repository, rule, now)? else {
+                return hold(home, run, "Waiting for the pinned agent or account.");
+            };
+            Some(profile)
+        } else {
+            worker_candidate(home, worker, project, &repository, &mode)?
+        };
+        if let Some(profile) = candidate {
             if leased_elsewhere(&holders, profile, worker) {
                 if pin.is_some() {
                     return hold(home, run, LEASE_HELD_ELSEWHERE);
