@@ -8,6 +8,7 @@ fn default_true() -> bool {
     true
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)]
 fn is_true(value: &bool) -> bool {
     orbist_trace::skip!("Serde skip-serializing helper for additive device control flags");
     *value
@@ -17,11 +18,19 @@ fn is_true(value: &bool) -> bool {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum DeviceControl {
     Restart,
-    Configure { values: Values },
+    Configure {
+        values: Values,
+    },
     SignInCodex,
-    Update { version: String },
-    Reclaim { target: u64 },
-    LimitConcurrency { limit: u32 },
+    Update {
+        version: String,
+    },
+    Reclaim {
+        target: u64,
+    },
+    LimitConcurrency {
+        limit: u32,
+    },
     CleanSession {
         task: String,
         #[serde(default = "default_true", skip_serializing_if = "is_true")]

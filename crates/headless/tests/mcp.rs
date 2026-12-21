@@ -488,27 +488,23 @@ printf '{"type":"result","is_error":true,"session_id":"s-mcp-fail","result":"fai
 
     let mut actions = Actions::start(&state, &target);
 
-    // Invalid boolean string must be rejected strictly instead of coerced to false
     let bad_bool = actions.call(
         "task_clean",
         &json!({ "task": target, "stop_process": "yes" }),
     );
     assert_eq!(bad_bool["isError"], true);
 
-    // Missing confirmation must be refused before asking the human
     let refused = actions.call(
         "task_clean",
         &json!({ "task": target, "delete_history": true }),
     );
     assert_eq!(refused["isError"], true);
 
-    // Ordinary cleanup (stop/forget/close, history kept) succeeds
     let cleaned = said(&actions.call("task_clean", &json!({ "task": target })));
     assert_eq!(cleaned["closed"], json!(true));
     assert_eq!(cleaned["session_forgotten"], json!(true));
     assert_eq!(cleaned["history_deleted"], json!(false));
 
-    // Destructive history deletion cannot be self-approved by MCP agent: it waits for human approval bound to target
     actions.post(
         "tools/call",
         &json!({
@@ -530,7 +526,6 @@ printf '{"type":"result","is_error":true,"session_id":"s-mcp-fail","result":"fai
                 .is_some_and(|cmd| cmd.contains(&target)),
         "approval must be bound to target task {target}: {approval:?}"
     );
-    // Deny first -> history stays intact
     assert_eq!(
         client.call(&LocalRequest::Approve {
             lifetime: orbist_protocol::local::ApprovalLifetime::Once,
@@ -549,7 +544,6 @@ printf '{"type":"result","is_error":true,"session_id":"s-mcp-fail","result":"fai
             .any(|text| text.contains("mcp failed task"))
     );
 
-    // Ask again and approve once -> target history is deleted while sibling history is preserved
     actions.post(
         "tools/call",
         &json!({

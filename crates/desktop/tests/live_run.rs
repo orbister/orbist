@@ -110,7 +110,7 @@ fn an_ask_launches_the_native_agent_and_shows_what_it_did() {
             .iter()
             .any(|card| card.lead.contains("Awaiting review"))
     );
-    assert_eq!(landed.tool_budget("t1"), Some((9, 9, false)));
+    assert_eq!(landed.tool_budget("t1"), Some((10, 10, false)));
     let copy = folder.path().join("home/copies/t1/notes.txt");
     assert_eq!(
         fs::read_to_string(copy).expect("the agent wrote here"),
@@ -126,7 +126,7 @@ fn the_record_of_a_launched_task_shows_its_tool_budget(cx: &mut TestAppContext) 
     assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "write the notes"));
     home.settle();
     let landed = settled(&home);
-    common::assert_seen(record(cx, landed), &["Tools: 9 of 9"]);
+    common::assert_seen(record(cx, landed), &["Tools: 10 of 10"]);
 }
 
 fn record(cx: &mut TestAppContext, workspace: LiveWorkspace) -> &mut gpui::VisualTestContext {

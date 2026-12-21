@@ -564,10 +564,9 @@ impl Worker {
         processes: &mut impl orbist_fleet::Processes,
     ) -> io::Result<orbist_fleet::Cleanup> {
         let has_active = self.active.keys().any(|id| id.task_id.0 == task)
-            || self
-                .runs
-                .values()
-                .any(|entry| entry.attempt.task_id.0 == task && entry.lifecycle != Lifecycle::Finished);
+            || self.runs.values().any(|entry| {
+                entry.attempt.task_id.0 == task && entry.lifecycle != Lifecycle::Finished
+            });
         if has_active {
             return Err(io::Error::other(
                 "task is still running on worker; stop it before cleaning up its session",
@@ -575,7 +574,8 @@ impl Worker {
         }
         if let Some(target_attempt) = attempt
             && self.runs.values().any(|entry| {
-                entry.attempt.task_id.0 == task && entry.attempt.attempt_id.0.as_str() > target_attempt
+                entry.attempt.task_id.0 == task
+                    && entry.attempt.attempt_id.0.as_str() > target_attempt
             })
         {
             return Err(io::Error::other(
@@ -593,7 +593,9 @@ impl Worker {
         if forget_session {
             for entry in self.runs.values_mut() {
                 let matches_attempt = attempt.is_none_or(|a| entry.attempt.attempt_id.0 == a);
-                if entry.attempt.task_id.0 == task && matches_attempt && entry.session.take().is_some()
+                if entry.attempt.task_id.0 == task
+                    && matches_attempt
+                    && entry.session.take().is_some()
                 {
                     cleared = true;
                 }
@@ -1323,14 +1325,12 @@ mod clean_tests {
         let mut procs = FakeProcs::default();
         procs.running.insert(8801, id.clone());
 
-        // Stop-only stops process and preserves resume session
         let stop_only = worker
             .clean_session("t-1", true, false, Some("att-1"), &mut procs)
             .unwrap();
         assert_eq!(stop_only.terminated, vec![8801]);
         assert_eq!(worker.runs[&key1].session.as_deref(), Some("sess-1"));
 
-        // Forget-only clears resume session without touching processes
         register_job(
             &mut worker.pools,
             &Job {
@@ -1348,7 +1348,6 @@ mod clean_tests {
         assert!(procs.running.contains_key(&8802));
         assert!(worker.runs[&key1].session.is_none());
 
-        // Newer attempt blocks stale cleanup order
         let newer = entry("t-1", "att-2", Some("sess-2"), Lifecycle::Finished);
         let key2 = newer.attempt.clone();
         worker.runs.insert(key2.clone(), newer);
@@ -1356,9 +1355,12 @@ mod clean_tests {
         assert!(stale.is_err());
         assert_eq!(worker.runs[&key2].session.as_deref(), Some("sess-2"));
 
-        // Running attempt is refused
         let running = entry("t-2", "att-1", Some("sess-run"), Lifecycle::Running);
         worker.runs.insert(running.attempt.clone(), running);
-        assert!(worker.clean_session("t-2", true, true, None, &mut procs).is_err());
+        assert!(
+            worker
+                .clean_session("t-2", true, true, None, &mut procs)
+                .is_err()
+        );
     }
 }

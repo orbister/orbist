@@ -285,6 +285,7 @@ pub struct Action {
 
 #[must_use]
 pub fn glyph(label: &str) -> Option<&'static str> {
+    orbist_trace::skip!("Pure action-label to icon-name lookup");
     match label {
         "Run in Terminal" => Some("terminal"),
         "Open settings" => Some("general"),

@@ -1,9 +1,4 @@
-use std::{
-    env,
-    ffi::OsString,
-    path::PathBuf,
-    process::ExitCode,
-};
+use std::{env, ffi::OsString, path::PathBuf, process::ExitCode};
 
 use orbist_protocol::{LocalReply, LocalRequest, SessionCleanupOptions};
 
@@ -268,10 +263,16 @@ mod tests {
             vec!["clean", "task-1", "extra"],
         ] {
             let args: Vec<OsString> = invalid.into_iter().map(OsString::from).collect();
-            assert!(parse_clean_args(&args).is_err(), "expected error for {args:?}");
+            assert!(
+                parse_clean_args(&args).is_err(),
+                "expected error for {args:?}"
+            );
         }
 
-        let help: Vec<OsString> = ["clean", "--help"].into_iter().map(OsString::from).collect();
+        let help: Vec<OsString> = ["clean", "--help"]
+            .into_iter()
+            .map(OsString::from)
+            .collect();
         assert_eq!(parse_clean_args(&help), Err(USAGE.to_owned()));
     }
 }

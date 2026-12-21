@@ -253,9 +253,7 @@ fn terminate_linux_tree(pid: u32) -> bool {
         }
     }
     let term_deadline = Instant::now() + Duration::from_millis(500);
-    while Instant::now() < term_deadline
-        && tracked.iter().any(|(&p, &s)| linux_pid_alive(p, s))
-    {
+    while Instant::now() < term_deadline && tracked.iter().any(|(&p, &s)| linux_pid_alive(p, s)) {
         std::thread::sleep(Duration::from_millis(10));
     }
     for (p, s) in linux_owned_tree(pid) {
@@ -270,8 +268,7 @@ fn terminate_linux_tree(pid: u32) -> bool {
             }
         }
         let kill_deadline = Instant::now() + Duration::from_millis(300);
-        while Instant::now() < kill_deadline
-            && tracked.iter().any(|(&p, &s)| linux_pid_alive(p, s))
+        while Instant::now() < kill_deadline && tracked.iter().any(|(&p, &s)| linux_pid_alive(p, s))
         {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -383,9 +380,7 @@ fn terminate_unix_tree(pid: u32) -> bool {
         }
     }
     let term_deadline = Instant::now() + Duration::from_millis(500);
-    while Instant::now() < term_deadline
-        && tracked.iter().any(|(&p, id)| is_still_alive(p, id))
-    {
+    while Instant::now() < term_deadline && tracked.iter().any(|(&p, id)| is_still_alive(p, id)) {
         std::thread::sleep(Duration::from_millis(10));
     }
     if tracked.iter().any(|(&p, id)| is_still_alive(p, id)) {
@@ -397,8 +392,7 @@ fn terminate_unix_tree(pid: u32) -> bool {
             }
         }
         let kill_deadline = Instant::now() + Duration::from_millis(300);
-        while Instant::now() < kill_deadline
-            && tracked.iter().any(|(&p, id)| is_still_alive(p, id))
+        while Instant::now() < kill_deadline && tracked.iter().any(|(&p, id)| is_still_alive(p, id))
         {
             std::thread::sleep(Duration::from_millis(10));
         }

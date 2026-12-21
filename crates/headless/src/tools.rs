@@ -1224,7 +1224,7 @@ mod tests {
         tools.push("docs.search".to_owned());
         execution::set_toolset(&mut Journal(&mut home), &task, &Toolset { tools, limit: 8 })?;
 
-        let held = "10 tools exceed the limit of 8";
+        let held = "11 tools exceed the limit of 8";
         assert_eq!(offered(&mut home, &task), Err(held.to_owned()));
         assert_eq!(
             act(&mut home, &task, TOOL_DISCOVER, json!({})),

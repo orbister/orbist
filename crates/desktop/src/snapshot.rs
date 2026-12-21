@@ -72,6 +72,7 @@ fn preview_deletion(shell: &mut Shell, window: &mut Window, cx: &mut Context<She
 }
 
 fn card_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Selects a static card snapshot fixture without network access");
     Some(match name {
         "stack-open" => open(Overlay::Cards),
         "cards-list" => State {
@@ -97,24 +98,24 @@ fn card_state(name: &str) -> Option<State> {
                 shell.act(1, window, cx);
             }),
         ),
-        "session-cleanup-delete"
-        | "session-cleanup-delete-de"
-        | "session-cleanup-delete-150" => cards(
-            vec![cases::turn_failed()],
-            Some(if name.ends_with("-de") {
-                |shell, window, cx| {
-                    crate::locale::choose("Deutsch");
-                    preview_deletion(shell, window, cx);
-                }
-            } else if name.ends_with("-150") {
-                |shell, window, cx| {
-                    shell.set_scale(crate::flows::Scale::clamped(150), window, cx);
-                    preview_deletion(shell, window, cx);
-                }
-            } else {
-                preview_deletion
-            }),
-        ),
+        "session-cleanup-delete" | "session-cleanup-delete-de" | "session-cleanup-delete-150" => {
+            cards(
+                vec![cases::turn_failed()],
+                Some(if name.ends_with("-de") {
+                    |shell, window, cx| {
+                        crate::locale::choose("Deutsch");
+                        preview_deletion(shell, window, cx);
+                    }
+                } else if name.ends_with("-150") {
+                    |shell, window, cx| {
+                        shell.set_scale(crate::flows::Scale::clamped(150), window, cx);
+                        preview_deletion(shell, window, cx);
+                    }
+                } else {
+                    preview_deletion
+                }),
+            )
+        }
         "card-attention-stalled" => cards(vec![cases::stalled()], None),
         "card-action" => cards(vec![cases::required_action(), cases::consent()], None),
         "card-merge" => cards(vec![cases::merge()], None),

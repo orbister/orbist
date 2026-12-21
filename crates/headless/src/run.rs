@@ -1226,11 +1226,9 @@ async fn coordinate_heartbeat<T: Transport>(
         .map(|(node, ..)| node.clone())
         .collect();
     for worker in online_workers {
-        if let Err(error) = orbist_engine::work::dispatch_pending_remote_cleanups(
-            coordinator,
-            &worker,
-            current.0,
-        ) {
+        if let Err(error) =
+            orbist_engine::work::dispatch_pending_remote_cleanups(coordinator, &worker, current.0)
+        {
             orbist_trace::err!(
                 "cannot dispatch pending session cleanup for {}: {error}",
                 worker.0

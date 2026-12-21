@@ -855,26 +855,22 @@ fn task_cleanup_context(
     now: u64,
 ) -> Result<(bool, Option<String>, Option<String>, bool), String> {
     orbist_trace::skip!("Read-only lookup of run state and worker liveness for session cleanup");
-    let running = desktop::runs(home)
-        .map_err(text)?
-        .into_iter()
-        .any(|run| {
-            run.task == task
-                && matches!(
-                    run.state,
-                    desktop::RunState::Waiting
-                        | desktop::RunState::Working
-                        | desktop::RunState::WaitingOnUser
-                )
-        });
+    let running = desktop::runs(home).map_err(text)?.into_iter().any(|run| {
+        run.task == task
+            && matches!(
+                run.state,
+                desktop::RunState::Waiting
+                    | desktop::RunState::Working
+                    | desktop::RunState::WaitingOnUser
+            )
+    });
     let local_node = &home.identity().node_key;
     let latest_assignment = home
         .assignments()
         .filter(|(id, _)| id.task_id.0 == task)
         .max_by(|(left, _), (right, _)| left.attempt_id.0.cmp(&right.attempt_id.0));
     let remote = latest_assignment.and_then(|(id, assignment)| {
-        (assignment.node != *local_node)
-            .then(|| (assignment.node.clone(), id.attempt_id.0.clone()))
+        (assignment.node != *local_node).then(|| (assignment.node.clone(), id.attempt_id.0.clone()))
     });
     let (worker_name, attempt_id, remote_offline) = match remote {
         Some((node, attempt)) => {
@@ -989,9 +985,7 @@ pub(crate) fn clean_session(
         });
         let _ = home.commit_with(None, &[change]);
     }
-    if !remote_offline
-        && let Some(worker) = outcome.queued_remote.as_ref()
-    {
+    if !remote_offline && let Some(worker) = outcome.queued_remote.as_ref() {
         drop(work::dispatch_pending_remote_cleanups(
             home,
             &NodeKey(worker.clone()),

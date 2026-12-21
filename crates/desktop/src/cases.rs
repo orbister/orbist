@@ -100,6 +100,7 @@ pub fn stalled() -> Card {
 
 #[must_use]
 pub fn turn_failed() -> Card {
+    orbist_trace::skip!("Static fixture card for a failed turn");
     Card::new(
         "turn-failed",
         Chip::Attention,

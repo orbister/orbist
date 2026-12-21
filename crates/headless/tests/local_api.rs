@@ -769,7 +769,6 @@ printf '{{"type":"result","is_error":true,"session_id":"s-fail","result":"failed
             .any(|text| text.contains("failed cleanup target"))
     );
 
-    // Retry after cleanup starts a fresh provider session (no --resume s-fail)
     let before_retry = std::fs::read_to_string(&seen_args).unwrap_or_default();
     let before_lines = before_retry.lines().count();
     assert_eq!(
@@ -782,9 +781,9 @@ printf '{{"type":"result","is_error":true,"session_id":"s-fail","result":"failed
         std::fs::read_to_string(&seen_args)
             .map(|text| text.lines().count() > before_lines)
             .unwrap_or(false)
-            && v.runs
-                .iter()
-                .all(|r| r.task != failed_task || matches!(r.status, CrewStatus::Landed | CrewStatus::Failed))
+            && v.runs.iter().all(|r| {
+                r.task != failed_task || matches!(r.status, CrewStatus::Landed | CrewStatus::Failed)
+            })
     });
     let after_retry = std::fs::read_to_string(&seen_args).unwrap_or_default();
     let retry_line = after_retry.lines().last().unwrap_or_default();
@@ -793,7 +792,6 @@ printf '{{"type":"result","is_error":true,"session_id":"s-fail","result":"failed
         "retry after session cleanup must start a fresh session, got args: {retry_line}"
     );
 
-    // Idempotent local replay with request_id returns cached outcome
     let first_idempotent = client.call(&LocalRequest::CleanSession {
         task: failed_task.clone(),
         options: orbist_protocol::SessionCleanupOptions::default(),

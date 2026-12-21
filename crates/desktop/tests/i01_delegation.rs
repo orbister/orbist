@@ -184,7 +184,7 @@ fn task_record_session_cleanup_keeps_open_tasks_and_reports_unresolved_stops(
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             shell.show_stage(Stage::Record("ORB-25".to_owned()), window, cx);
-        })
+        });
     });
     click(cx, "Clean up session…");
     click(cx, "Remove from stage and lists");
@@ -231,7 +231,7 @@ fn session_cleanup_blocks_failed_previews_and_ineligible_tasks(cx: &mut TestAppC
                 window,
                 cx,
             );
-        })
+        });
     });
     click(cx, "Clean up session…");
     assert!(shell.read_with(cx, |shell, _| !shell.cleanup_dialog_open()

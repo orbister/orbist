@@ -526,7 +526,9 @@ pub fn dispatch_pending_remote_cleanups(
                 ControlState::Failed(_) => {}
             }
         } else if matches!(controlled.state, ControlState::Waiting | ControlState::Sent) {
-            orbist_trace::skip!("Another device control order is already in flight for this worker");
+            orbist_trace::skip!(
+                "Another device control order is already in flight for this worker"
+            );
             return Ok(settled);
         }
     }

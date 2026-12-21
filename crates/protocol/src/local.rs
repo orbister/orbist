@@ -1218,6 +1218,7 @@ fn default_true() -> bool {
     true
 }
 
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionCleanupOptions {
     #[serde(default = "default_true")]
@@ -1234,6 +1235,7 @@ pub struct SessionCleanupOptions {
 
 impl Default for SessionCleanupOptions {
     fn default() -> Self {
+        orbist_trace::skip!("Pure default constructor for SessionCleanupOptions");
         Self {
             stop_process: true,
             forget_session: true,

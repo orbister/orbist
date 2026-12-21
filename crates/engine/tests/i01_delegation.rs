@@ -661,10 +661,19 @@ fn session_cleanup_stops_registered_process_forgets_session_closes_and_deletes_h
     assert!(outcome.session_forgotten);
     assert!(outcome.closed);
     assert!(!outcome.history_deleted);
-    assert!(agent_session(&Journal(&mut coord), &first.0).unwrap().is_none());
+    assert!(
+        agent_session(&Journal(&mut coord), &first.0)
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(work::generation(&coord, &first).unwrap(), 1);
     assert!(work::is_closed(&coord, &first).unwrap());
-    assert!(work::history(&coord, target).unwrap().iter().any(|t| t.task == first));
+    assert!(
+        work::history(&coord, target)
+            .unwrap()
+            .iter()
+            .any(|t| t.task == first)
+    );
 
     assert!(
         work::clean_task_session(
@@ -739,8 +748,18 @@ fn session_cleanup_stops_registered_process_forgets_session_closes_and_deletes_h
     .unwrap();
     assert!(deleted.history_deleted);
     assert!(deleted.deleted_records > 0);
-    assert!(!work::history(&coord, target).unwrap().iter().any(|t| t.task == first));
-    assert!(work::history(&coord, target).unwrap().iter().any(|t| t.task == keep));
+    assert!(
+        !work::history(&coord, target)
+            .unwrap()
+            .iter()
+            .any(|t| t.task == first)
+    );
+    assert!(
+        work::history(&coord, target)
+            .unwrap()
+            .iter()
+            .any(|t| t.task == keep)
+    );
 
     let remote_task = work::submit(&mut coord, "captain", &make_ask("c3", "remote failed"))
         .unwrap()
@@ -986,12 +1005,25 @@ fn session_cleanup_remote_dispatch_exact_keys_and_fresh_retry() {
     assert!(cleaned.closed);
     assert!(cleaned.session_forgotten);
     assert!(work::is_closed(&coord, &task_a).unwrap());
-    assert!(work::history(&coord, target).unwrap().iter().any(|t| t.task == task_a));
-    assert!(agent_session(&Journal(&mut coord), &task_a.0).unwrap().is_none());
+    assert!(
+        work::history(&coord, target)
+            .unwrap()
+            .iter()
+            .any(|t| t.task == task_a)
+    );
+    assert!(
+        agent_session(&Journal(&mut coord), &task_a.0)
+            .unwrap()
+            .is_none()
+    );
 
     desktop::queue_run(&mut coord, &task_a.0).unwrap();
     assert!(!work::is_closed(&coord, &task_a).unwrap());
-    assert!(agent_session(&Journal(&mut coord), &task_a.0).unwrap().is_none());
+    assert!(
+        agent_session(&Journal(&mut coord), &task_a.0)
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(work::generation(&coord, &task_a).unwrap(), 1);
 
     let worker = NodeKey("worker-remote-1".into());
@@ -1056,7 +1088,7 @@ fn session_cleanup_remote_dispatch_exact_keys_and_fresh_retry() {
 
 #[test]
 fn session_cleanup_preserves_unresolved_jobs_on_unsupported_identity_and_protects_pinned_notes_and_checkpoints()
-{
+ {
     use orbist_engine::desktop::{self, Journal};
     use orbist_fleet::{Identity, Job, Processes, register_job};
     use orbist_protocol::SessionCleanupOptions;
@@ -1136,7 +1168,6 @@ fn session_cleanup_preserves_unresolved_jobs_on_unsupported_identity_and_protect
         "unresolved job record must be preserved when host identity is unsupported"
     );
 
-    // Pinned canvas note must block deletion via is_pinned_for_cleanup
     let note = orbist_protocol::PinnedNoteView {
         id: "note-cp".into(),
         task: task_cp.0.clone(),
@@ -1149,11 +1180,9 @@ fn session_cleanup_preserves_unresolved_jobs_on_unsupported_identity_and_protect
     };
     desktop::pin_note(&mut coord, &note).unwrap();
     assert!(work::is_pinned_for_cleanup(&coord, &task_cp).unwrap());
-    let preview_pinned =
-        work::preview_task_deletion(&coord, &task_cp, false, None, false).unwrap();
+    let preview_pinned = work::preview_task_deletion(&coord, &task_cp, false, None, false).unwrap();
     assert!(preview_pinned.pinned);
 
-    // Unpin note, add Scope::Checkpoints records, verify preview & deletion remove only task_cp
     desktop::unpin_note(&mut coord, &note.id).unwrap();
     assert!(!work::is_pinned_for_cleanup(&coord, &task_cp).unwrap());
     coord

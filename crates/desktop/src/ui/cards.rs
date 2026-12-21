@@ -552,6 +552,7 @@ fn action_button(
 }
 
 fn footer(shell: &Shell, card: &Card, inert: bool, cx: &mut Context<Shell>) -> gpui::Div {
+    orbist_trace::skip!("Renders card action buttons; handlers record actions");
     let mut actions = card
         .actions
         .iter()

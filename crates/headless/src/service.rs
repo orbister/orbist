@@ -1194,10 +1194,8 @@ impl Service {
             Ok(Ruled::Waiting(approval)) => {
                 let target_task = parsed.task;
                 let options = parsed.options;
-                self.waiting
-                    .entry(approval.id)
-                    .or_default()
-                    .push(Box::new(move |home, allowed| {
+                self.waiting.entry(approval.id).or_default().push(Box::new(
+                    move |home, allowed| {
                         let answered = if allowed {
                             settings::clean_session(home, &target_task, options, None)
                                 .map_or_else(|error| refused(&error), LocalReply::Output)
@@ -1205,7 +1203,8 @@ impl Service {
                             refused(&"History deletion was denied by the user.")
                         };
                         reply.send(answered).ok();
-                    }));
+                    },
+                ));
                 self.advance(home);
             }
             Ok(Ruled::Allowed) => {
