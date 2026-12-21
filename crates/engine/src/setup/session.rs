@@ -690,6 +690,23 @@ fn read_existing_if_safe(workspace: &Path, relative: &Path) -> Result<Option<Vec
     }
 }
 
+#[test]
+fn setup_consent_is_specific_to_the_granted_step_and_kind() {
+    let kinds = [
+        ConsentKind::Destructive,
+        ConsentKind::SystemPrivilege,
+        ConsentKind::NewTrust,
+    ];
+    for granted in kinds {
+        let mut grants = SetupGrants::local_only();
+        grants.grant_consent("a", granted);
+        for requested in kinds {
+            assert_eq!(grants.has_consent("a", requested), requested == granted);
+            assert!(!grants.has_consent("b", requested));
+        }
+    }
+}
+
 #[cfg(kani)]
 mod proofs {
     #![allow(non_snake_case)]
@@ -706,11 +723,13 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(2)]
     fn setup_grants_has_consent__requires_matching_step_and_kind() {
-        let mut grants = SetupGrants::local_only();
         let kind = kani::any();
         let requested = kani::any();
         let same = kani::any();
-        grants.grant_consent("a", kind);
+        let grants = SetupGrants {
+            allow_local_workspace: true,
+            consented_steps: BTreeMap::from([("a".into(), BTreeSet::from([kind]))]),
+        };
         assert_eq!(
             grants.has_consent(if same { "a" } else { "b" }, requested),
             same && kind == requested
