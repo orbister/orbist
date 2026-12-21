@@ -104,9 +104,10 @@ fn settings_tab(name: &str) -> Option<SettingsTab> {
         "settings-panels" => SettingsTab::Panels,
         "settings-projects" => SettingsTab::Projects,
         "settings-project-page" => SettingsTab::ProjectPage(2),
-        "settings-intelligence" | "settings-intelligence-long" | "settings-intelligence-150" => {
-            SettingsTab::Intelligence
-        }
+        "settings-custom-api"
+        | "settings-intelligence"
+        | "settings-intelligence-long"
+        | "settings-intelligence-150" => SettingsTab::Intelligence,
         "settings-models" | "settings-models-system1" => SettingsTab::Models,
         "settings-usage"
         | "settings-usage-savings"
@@ -239,6 +240,14 @@ fn settings_state(name: &str) -> Option<State> {
                 state.workspace = FixtureWorkspace::sample();
             }
             _ => {}
+        }
+        if name == "settings-custom-api" {
+            state.workspace = FixtureWorkspace::sample();
+            state.prepare = Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Intelligence, window, cx);
+                shell.run_setting(&Intent::CustomEndpoint(None), window, cx);
+            });
+            state.tab = None;
         }
         if name == "settings-usage-drill" {
             state.workspace = FixtureWorkspace::sample();
