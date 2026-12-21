@@ -135,10 +135,12 @@ pub fn click(cx: &mut VisualTestContext, label: &str) {
     let height = cx.update(|window, _| window.viewport_size().height);
     if at.y >= height && cx.debug_bounds("settings-column").is_some() {
         let middle = height / 2.0;
-        cx.simulate_scroll(
-            gpui::point(at.x, middle),
-            gpui::point(gpui::px(0.0), middle - at.y),
-        );
+        cx.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(at.x, middle),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), middle - at.y)),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
         cx.run_until_parked();
         at = center_of(cx, label);
         assert!(at.y < height, "{label} is below the Settings viewport");

@@ -445,16 +445,14 @@ fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<A
         .iter()
         .enumerate()
         .map(|(index, model)| {
-            let value = model.amount.shown(view.dollars).to_owned();
+            let amount = &model.amount;
+            let value = amount.shown(view.dollars).to_owned();
             let spoken_value = if view.dollars {
-                dollar_label(&model.amount)
+                dollar_label(amount)
             } else {
                 value.clone()
             };
-            let tag = view
-                .dollars
-                .then(|| cost_tag(model.amount.cost_kind))
-                .flatten();
+            let tag = view.dollars.then(|| cost_tag(amount.cost_kind)).flatten();
             act(
                 format!("{}: {spoken_value}", model.model),
                 Intent::UsageModel(index),
