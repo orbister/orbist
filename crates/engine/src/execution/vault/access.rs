@@ -239,6 +239,9 @@ mod tests {
                 });
                 if matches!(fault, Fault::Interrupted) {
                     assert!(result.is_err());
+                    assert_eq!(ring.secrets.lock().unwrap().len(), 2);
+                    open().device.protect_output().unwrap();
+                    assert_eq!(ring.secrets.lock().unwrap().len(), 1);
                 } else {
                     assert!(result.unwrap().is_err());
                 }
@@ -297,8 +300,38 @@ mod tests {
             "original"
         );
         let online = DeviceVault::with_keyring(data.path(), Box::new(ring.clone()));
-        online.remove("key").unwrap();
+        online.protect_output().unwrap();
         assert!(ring.secrets.lock().unwrap().is_empty());
+        assert_eq!(
+            online.load("key").unwrap().unwrap().expose_secret(),
+            "original"
+        );
+        offline().remove("key").unwrap();
         assert!(online.load("key").unwrap().is_none());
+    }
+
+    #[test]
+    fn startup_retries_inactive_cleanup_and_switches_remove_the_previous_slot() {
+        use secrecy::ExposeSecret;
+        let data = tempfile::tempdir().unwrap();
+        let ring = Arc::new(Memory::default());
+        let open = || DeviceVault::with_keyring(data.path(), Box::new(ring.clone()));
+        let faulty =
+            DeviceVault::with_keyring(data.path(), Box::new(Faulty(ring.clone(), Fault::Cleanup)));
+        open().store("key", &"first".into()).unwrap();
+        faulty.store("key", &"second".into()).unwrap();
+        faulty.protect_output().unwrap();
+        assert_eq!(ring.secrets.lock().unwrap().len(), 2);
+        open().protect_output().unwrap();
+        assert_eq!(ring.secrets.lock().unwrap().len(), 1);
+        assert_eq!(
+            open().load("key").unwrap().unwrap().expose_secret(),
+            "second"
+        );
+        for next in ["third", "fourth"] {
+            open().store("key", &next.into()).unwrap();
+            assert_eq!(ring.secrets.lock().unwrap().len(), 1);
+            assert_eq!(open().load("key").unwrap().unwrap().expose_secret(), next);
+        }
     }
 }

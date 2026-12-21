@@ -111,6 +111,18 @@ impl Store {
         Ok(Some(bytes))
     }
 
+    pub(super) fn synced(&self) -> bool {
+        orbist_trace::skip!("The vault records deferred cleanup after a sync failure");
+        #[cfg(unix)]
+        {
+            self.dir.sync_all().is_ok()
+        }
+        #[cfg(not(unix))]
+        {
+            true
+        }
+    }
+
     pub(super) fn write(&self, name: &str, bytes: &[u8]) -> Result<(), VaultError> {
         orbist_trace::skip!("Vault metadata is private to the device");
         self.commit(name, bytes)?
@@ -143,7 +155,7 @@ impl Store {
             self.remove(&temp)?;
             return Err(unavailable(err));
         }
-        Ok(self.dir.sync_all().is_ok())
+        Ok(self.synced())
     }
 
     #[cfg(not(unix))]

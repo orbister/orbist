@@ -1852,6 +1852,15 @@ fn revocation_refuses_protected_and_changed_uses_before_touching_the_vault() {
         let reply = call(&mut home, &mut service, request);
         assert_eq!(matches!(reply, Reply::Done), permitted);
         assert_ne!(vault.contains(name).unwrap(), permitted);
+        if !permitted {
+            use secrecy::ExposeSecret;
+            assert!(
+                vault
+                    .load(name)
+                    .unwrap()
+                    .is_some_and(|value| value.expose_secret() == "protected-canary")
+            );
+        }
         let listed = orbist_engine::desktop::secrets(&home).unwrap();
         assert_ne!(listed.iter().any(|s| s.name == name), permitted);
     }

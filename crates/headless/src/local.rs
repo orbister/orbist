@@ -265,24 +265,46 @@ async fn shutdown_waits_for_the_socket_write() -> io::Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn legacy_remove_secret_gets_a_refusal_without_revoking_access() -> io::Result<()> {
-    orbist_trace::skip!("Local credential consent regression test");
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn legacy_remove_secret_only_revokes_unused_unprotected_credentials() -> io::Result<()> {
+    use orbist_engine::execution::{TaskVault, Vault};
+    use secrecy::ExposeSecret;
     let folder = tempfile::tempdir()?;
     let (mut home, mut service) = crate::service::tests::open(folder.path());
-    crate::credentials::metadata(&mut home, "TOKEN".into(), String::new(), false).unwrap();
+    let vault = TaskVault::new(folder.path(), "Settings");
+    vault.store("TOKEN", &"legacy-canary".into()).unwrap();
     let (mut client, server) = tokio::io::duplex(1024);
     let (calls, mut received) = mpsc::channel(1);
     tokio::spawn(serve(server, calls, None));
     let legacy = serde_json::json!({"type":"remove_secret","body":{"name":"TOKEN"}});
-    write(&mut client, &legacy).await?;
-    let (request, reply, _, _) = received.recv().await.expect("legacy frame was dropped");
-    service.handle(&mut home, request, reply);
-    let response: LocalReply = read(&mut client).await?;
-    assert!(matches!(response, LocalReply::Refused { reason } if reason.contains("affected uses")));
-    assert_eq!(
-        orbist_engine::desktop::secrets(&home).unwrap()[0].name,
-        "TOKEN"
-    );
+    for (protected, usage, refusal) in [
+        (false, "deploy task", Some("in use")),
+        (true, "not in use", Some("protected")),
+        (false, "not in use", None),
+    ] {
+        crate::credentials::metadata(&mut home, "TOKEN".into(), usage.into(), protected).unwrap();
+        write(&mut client, &legacy).await?;
+        let (request, reply, _, _) = received.recv().await.expect("legacy frame was dropped");
+        service.handle(&mut home, request, reply);
+        let response: LocalReply = read(&mut client).await?;
+        if let Some(status) = refusal {
+            assert!(matches!(response, LocalReply::Refused { reason }
+                if reason.contains(status) && reason.contains(usage) && reason.contains("updated client")));
+            assert!(
+                vault
+                    .load("TOKEN")
+                    .unwrap()
+                    .is_some_and(|v| v.expose_secret() == "legacy-canary")
+            );
+        } else {
+            assert_eq!(response, LocalReply::Done);
+            assert!(!vault.contains("TOKEN").unwrap());
+        }
+        assert_eq!(
+            orbist_engine::desktop::secrets(&home).unwrap().is_empty(),
+            refusal.is_none()
+        );
+    }
     Ok(())
 }
