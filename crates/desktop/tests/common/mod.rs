@@ -138,6 +138,7 @@ pub fn click(cx: &mut VisualTestContext, label: &str) {
         cx.simulate_event(gpui::ScrollEvent {
             position: gpui::point(at.x, middle),
             delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), middle - at.y)),
+            modifiers: gpui::Modifiers::default(),
             touch_phase: gpui::TouchPhase::Moved,
             source: gpui::ScrollSource::Pointer,
         });
