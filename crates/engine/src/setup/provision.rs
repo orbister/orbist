@@ -208,6 +208,27 @@ pub fn provision_host_package(
     Ok(ProvisionOutcome::Applied)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_paths_reject_every_escape_shape() {
+        for path in ["", "/a", ".", "..", "../a", "a/..", "a/../b"] {
+            assert!(
+                matches!(
+                    validate_relative_path(Path::new(path)),
+                    Err(SetupError::PathEscape(_))
+                ),
+                "{path}"
+            );
+        }
+        for path in ["a", "a/b", "a/b/c"] {
+            assert!(validate_relative_path(Path::new(path)).is_ok(), "{path}");
+        }
+    }
+}
+
 #[cfg(kani)]
 mod proofs {
     #![allow(non_snake_case)]
@@ -239,13 +260,18 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(5)]
+    #[kani::unwind(3)]
     fn validate_relative_path__reject_parent() {
-        let nested = kani::any();
-        let path = if nested { "a/.." } else { "../a" };
-        let result = super::validate_relative_path(Path::new(path));
+        let result = super::validate_relative_path(Path::new(".."));
         assert!(matches!(result, Err(SetupError::PathEscape(_))));
-        kani::cover!(result.is_err() && nested);
+        std::mem::forget(result);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn validate_relative_path__reject_parent_after_name() {
+        let result = super::validate_relative_path(Path::new("a/.."));
+        assert!(matches!(result, Err(SetupError::PathEscape(_))));
         std::mem::forget(result);
     }
 
