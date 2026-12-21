@@ -1558,6 +1558,7 @@ fn keyboard_preferences_survive_restart(cx: &mut TestAppContext) {
     assert_seen(cx, &["Expand sidebar", "Expand crew"]);
     click(cx, "Expand sidebar");
     click(cx, "Expand crew");
+    assert!(common::composer_focused(&shell, cx));
     type_into(cx, "draft");
     press(cx, "up");
     assert_eq!(shell.read_with(cx, Shell::composer_text), "remember this");

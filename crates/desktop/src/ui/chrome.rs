@@ -212,10 +212,11 @@ fn side_toggle(shell: &Shell, right: bool, cx: &mut Context<Shell>) -> AnyElemen
         .size(size_of(28.0))
         .child(icon(glyph, 14.0, theme::muted()))
         .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(label).build(window, cx))
-        .on_click(cx.listener(move |shell, _, _, cx| {
+        .on_click(cx.listener(move |shell, _, window, cx| {
             shell.collapsed_sides[index] = !collapsed;
             shell.workspace.save_collapsed_sides(shell.collapsed_sides);
             orbist_trace::event!("desktop.rail_toggled","right":right,"collapsed":!collapsed);
+            shell.sync_focus(window, cx);
             cx.notify();
         }))
         .into_any_element()

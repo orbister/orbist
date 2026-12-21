@@ -69,7 +69,7 @@ fn independent_rails_follow_window_size_and_keep_the_conversation(cx: &mut TestA
     for percent in [80, 100, 150] {
         cx.update(|window, cx| {
             shell.update(cx, |shell, cx| {
-                shell.set_scale(Scale::Percent(percent), window, cx)
+                shell.set_scale(Scale::Percent(percent), window, cx);
             });
         });
         for (width, height) in [(1440., 900.), (960., 640.)] {
@@ -120,7 +120,7 @@ fn independent_rails_follow_window_size_and_keep_the_conversation(cx: &mut TestA
     cx.simulate_resize(size(px(1440.), px(900.)));
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
-            shell.set_scale(Scale::Percent(100), window, cx)
+            shell.set_scale(Scale::Percent(100), window, cx);
         });
     });
     assert!(seen(cx, "rail-name:activity"));
