@@ -1162,29 +1162,36 @@ fn exact(rule: &Rule, state: &PageState) -> AnyElement {
         .into_any_element()
 }
 
-fn actions(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
+fn actions(index: usize, rule: &Rule, all_paused: bool, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Render rule pause and approval controls");
-    let pause = if rule.paused {
-        tr!("Resume")
+    let transition = if rule.can_turn_on() {
+        Some(
+            act(tr!("Turn on"), Intent::TurnOn(index), cx)
+                .h(px(34.0))
+                .px(px(16.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(theme::accent())
+                .bg(theme::accent_fill())
+                .text_size(size_of(13.0))
+                .child(tr!("Turn on…"))
+                .child(keycap(if cfg!(target_os = "macos") {
+                    "⌘⏎"
+                } else {
+                    tr!("Ctrl ⏎")
+                }))
+                .into_any_element(),
+        )
+    } else if all_paused {
+        None
     } else {
-        tr!("Pause")
+        let label = if rule.paused {
+            tr!("Resume")
+        } else {
+            tr!("Pause")
+        };
+        Some(outline(label, label, Intent::PauseRule(index, !rule.paused), cx).into_any_element())
     };
-    let turn_on = (rule.state() != "On" && !rule.paused).then(|| {
-        act(tr!("Turn on"), Intent::TurnOn(index), cx)
-            .h(px(34.0))
-            .px(px(16.0))
-            .rounded(px(10.0))
-            .border_1()
-            .border_color(theme::accent())
-            .bg(theme::accent_fill())
-            .text_size(size_of(13.0))
-            .child(tr!("Turn on…"))
-            .child(keycap(if cfg!(target_os = "macos") {
-                "⌘⏎"
-            } else {
-                tr!("Ctrl ⏎")
-            }))
-    });
     div()
         .flex()
         .flex_wrap()
@@ -1207,13 +1214,7 @@ fn actions(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
             Intent::SaveRule(index),
             cx,
         ))
-        .children(turn_on)
-        .child(outline(
-            pause,
-            pause,
-            Intent::PauseRule(index, !rule.paused),
-            cx,
-        ))
+        .children(transition)
         .child(div().flex_1())
         .child(
             outline(tr!("Delete"), tr!("Delete"), Intent::DeleteRule(index), cx)
@@ -1310,7 +1311,7 @@ pub fn rule(
             if let Some(sim) = &state.rule.simulation {
                 body.push(simulation_card(sim));
             }
-            body.push(actions(index, &rule, cx));
+            body.push(actions(index, &rule, shell.sources().all_paused(), cx));
         }
     }
     Some((head, body))

@@ -243,6 +243,40 @@ fn automation_rule_is_an_editable_form(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn automation_offers_only_the_transition_for_its_state(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(
+        cx,
+        FixtureWorkspace::every_state(),
+        SettingsTab::AutomationRule(0),
+    );
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
+    let check = |cx: &mut gpui::VisualTestContext, state: &str, action: Option<&str>| {
+        assert_seen(cx, &[&format!("State: {state}")]);
+        for label in ["Turn on", "Pause", "Resume"] {
+            assert_eq!(seen(cx, label), action == Some(label), "{state}: {label}");
+        }
+    };
+    check(cx, "Draft", Some("Turn on"));
+    click(cx, "Turn on");
+    check(cx, "On", Some("Pause"));
+    click(cx, "Pause");
+    check(cx, "Paused", Some("Resume"));
+    click(cx, "Resume");
+    check(cx, "On", Some("Pause"));
+    shell.update(cx, |shell, cx| {
+        shell.sources().pause_all();
+        cx.notify();
+    });
+    check(cx, "Paused", None);
+    shell.update(cx, |shell, cx| {
+        shell.sources().resume_all();
+        shell.sources().edit_rule(0, "Review the release");
+        cx.notify();
+    });
+    check(cx, "Changed, approve again", Some("Turn on"));
+}
+
+#[gpui::test]
 fn new_automation_opens_unsaved_draft_and_confirms_discard(cx: &mut TestAppContext) {
     let (shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Automation);
     cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));

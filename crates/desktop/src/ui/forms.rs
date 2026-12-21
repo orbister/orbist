@@ -322,11 +322,14 @@ impl Shell {
                 Some(Intent::Store(*index, draft))
             }
             Intent::TurnOn(index) => {
+                let rule = self.sources().rules().into_iter().nth(*index)?;
+                if !rule.can_turn_on() {
+                    return None;
+                }
                 let (draft, dirty) = self.rule_draft(*index, cx)?;
                 if dirty {
                     return Some(Intent::Store(*index, draft));
                 }
-                let rule = self.sources().rules().into_iter().nth(*index)?;
                 Some(Intent::Approve(*index, rule.declared()))
             }
             _ => None,

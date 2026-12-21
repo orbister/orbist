@@ -1183,7 +1183,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <label>Agent <select name="agent"><option>Codex</option></select></label>
         <label><input type="checkbox" name="fallback"> Fall back to Auto if unavailable</label></fieldset>
       <button type="button" id="rule-back">Back</button><button type="button" id="rule-simulate">Simulate</button>
-      <button id="rule-save">Save draft</button><p role="status" id="rule-result"></p></form>`;
+      <button id="rule-save">Save draft</button><button type="button" id="rule-transition" hidden>Turn on</button><p role="status" id="rule-result"></p></form>`;
     if (id === "automation") html += panel("Schedule preview", `<div class="list-row"><span class="grow">Example · every day at 08:30 · UTC</span><button id="automation-preview" type="button">Preview</button></div><p id="automation-preview-result" role="status">Sample only · No work will run.</p>`);
     if (id === "secrets") html = panel("Secrets", `
       <div class="list-row"><span class="grow">EXAMPLE_KEY · Available · used by a sample task</span><button id="secret-end">End access</button></div>
@@ -1257,13 +1257,25 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
     if (id === "automation") {
       const form = $("rule-editor"), fields = form.elements, result = $("rule-result");
-      let dirty = false, saved = false;
+      const transition = $("rule-transition");
+      let dirty = false, saved = "";
+      const showRule = state => {
+        saved = fields.namedItem("title").value + " · " + state + " · " + target();
+        result.textContent = saved;
+        transition.textContent = state === "On" ? "Pause" : state === "Paused" ? "Resume" : "Turn on";
+        transition.hidden = false;
+      };
       $("rule-new").onclick = () => {
         form.hidden = false;
         $("rule-new").disabled = true;
         fields.namedItem("title").focus();
       };
-      form.oninput = () => { dirty = true; result.textContent = ""; };
+      form.oninput = () => {
+        dirty = true;
+        transition.hidden = true;
+        $("rule-save").disabled = false;
+        result.textContent = "";
+      };
       fields.auto.onchange = () => { form.querySelector("fieldset").hidden = fields.auto.checked; };
       fields.computer.onchange = () => {
         fields.agent.replaceChildren(new Option(fields.computer.value === "studio" ? "Codex" : "Claude"));
@@ -1274,19 +1286,23 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       };
       form.onsubmit = event => {
         event.preventDefault();
-        if (saved) return;
-        saved = true;
+        if (saved && !dirty) return;
         dirty = false;
         $("rule-save").disabled = true;
-        result.textContent = fields.namedItem("title").value + " · Draft · " + target();
+        showRule("Draft");
+      };
+      transition.onclick = () => {
+        if (transition.textContent === "Turn on" && !confirm("When " + fields.when.value + ", " + fields.action.value)) return;
+        showRule(transition.textContent === "Pause" ? "Paused" : "On");
       };
       $("rule-back").onclick = () => {
         if (dirty && !confirm("Discard draft?")) return;
-        if (saved) $("rule-new").closest(".list-row").after(Object.assign(document.createElement("p"), {textContent: result.textContent}));
+        if (saved) $("rule-new").closest(".list-row").after(Object.assign(document.createElement("p"), {textContent: saved}));
         form.reset();
-        form.hidden = form.querySelector("fieldset").hidden = true;
+        form.hidden = form.querySelector("fieldset").hidden = transition.hidden = true;
         fields.computer.onchange();
-        saved = dirty = $("rule-new").disabled = $("rule-save").disabled = false;
+        saved = "";
+        dirty = $("rule-new").disabled = $("rule-save").disabled = false;
         result.textContent = "";
         $("rule-new").focus();
       };

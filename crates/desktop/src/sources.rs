@@ -1022,12 +1022,19 @@ impl Rule {
 
     #[must_use]
     pub fn state(&self) -> &'static str {
+        orbist_trace::skip!("Approval determines whether a pause applies");
         match &self.approved {
-            _ if self.paused => "Paused",
-            Some(text) if *text == self.declared() => "On",
-            Some(_) => Self::CHANGED,
             None => "Draft",
+            Some(text) if *text != self.declared() => Self::CHANGED,
+            Some(_) if self.paused => "Paused",
+            Some(_) => "On",
         }
+    }
+
+    #[must_use]
+    pub(crate) fn can_turn_on(&self) -> bool {
+        orbist_trace::skip!("Only drafts and changed rules need exact-text approval");
+        matches!(self.state(), "Draft" | Self::CHANGED)
     }
 
     #[must_use]
