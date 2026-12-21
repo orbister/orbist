@@ -640,24 +640,6 @@ fn tools(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Div {
         .justify_between()
         .gap(px(6.0))
         .child(tool(
-            "find-in-card",
-            tr!("Find in this card"),
-            tr!("Find"),
-            "search",
-            cap(Command::FindInCard),
-            cx,
-            |shell, _, cx| shell.set_notice(Some(tr!("Find in this card").to_owned()), cx),
-        ))
-        .child(tool(
-            "point-at",
-            tr!("Point at a part"),
-            tr!("Point at"),
-            "pin",
-            cap(Command::PointAt),
-            cx,
-            |shell, _, cx| shell.set_notice(Some(tr!("Point at a part").to_owned()), cx),
-        ))
-        .child(tool(
             "maximize",
             size,
             size,

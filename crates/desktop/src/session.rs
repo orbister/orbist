@@ -292,10 +292,13 @@ impl Session {
         }
     }
 
-    pub fn end_switch(&mut self) {
+    pub fn end_switch(&mut self) -> bool {
+        orbist_trace::skip!("Focus restoration only follows a first-mate cycle");
         if self.cycle.take().is_some() {
             self.promote();
+            return true;
         }
+        false
     }
 
     fn show(&mut self, id: &str) {

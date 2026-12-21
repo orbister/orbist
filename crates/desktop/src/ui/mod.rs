@@ -2630,6 +2630,7 @@ impl Shell {
                 } else {
                     let command = Command::ALL
                         .into_iter()
+                        .chain([Command::Talk, Command::Abandon])
                         .find(|&command| self.keymap.matches(command, &stroke));
                     orbist_trace::event!("desktop.shortcut_test", "matched": command.is_some());
                     self.key_test_result = Some(command.map_or_else(
@@ -2710,12 +2711,7 @@ impl Shell {
                 self.deck.toggle_maximized();
                 cx.notify();
             }
-            Command::FindInCard | Command::PointAt => {
-                if self.session.overlay() != Some(&Overlay::Cards) {
-                    return;
-                }
-                self.set_notice(Some(command.name().to_owned()), cx);
-            }
+            Command::Talk | Command::Abandon => unreachable!("fixed recording controls"),
             Command::Open => window.dispatch_action(Box::new(Open), cx),
             Command::Dismiss => self.dismiss(window, cx),
             Command::ZoomIn | Command::ZoomOut | Command::ResetZoom => {
@@ -2818,9 +2814,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        orbist_trace::skip!("Releasing Shift during steering leaves focus and draft text private");
-        if !event.modifiers.modified() && !self.steering.focus_handle(cx).is_focused(window) {
-            self.session.end_switch();
+        orbist_trace::skip!("Unrelated modifier releases must preserve the focused input");
+        if !event.modifiers.modified() && self.session.end_switch() {
             self.remember_view();
             self.sync_focus(window, cx);
         }

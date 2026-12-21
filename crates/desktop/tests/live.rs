@@ -1530,6 +1530,13 @@ fn keyboard_preferences_survive_restart(cx: &mut TestAppContext) {
                 );
             });
         });
+        assert_seen(
+            cx,
+            &[
+                &format!("Search, {}", orbist_desktop::keys::keycap_for("alt-y")),
+                "Task board, unbound",
+            ],
+        );
         first.settle();
         drop(shell);
         cx.update(|window, _| window.remove_window());
@@ -1538,6 +1545,13 @@ fn keyboard_preferences_survive_restart(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let again = home(folder.path());
     let (shell, cx) = window(cx, &again);
+    assert_seen(
+        cx,
+        &[
+            &format!("Search, {}", orbist_desktop::keys::keycap_for("alt-y")),
+            "Task board, unbound",
+        ],
+    );
     type_into(cx, "draft");
     press(cx, "up");
     assert_eq!(shell.read_with(cx, Shell::composer_text), "remember this");

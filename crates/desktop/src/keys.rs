@@ -15,8 +15,8 @@ pub enum Command {
     PutAside,
     PutAllAside,
     Maximize,
-    FindInCard,
-    PointAt,
+    Talk,
+    Abandon,
     MainMessage,
     ZoomIn,
     ZoomOut,
@@ -26,7 +26,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 19] = [
         Self::Search,
         Self::Cards,
         Self::Board,
@@ -40,8 +40,6 @@ impl Command {
         Self::PutAside,
         Self::PutAllAside,
         Self::Maximize,
-        Self::FindInCard,
-        Self::PointAt,
         Self::MainMessage,
         Self::ZoomIn,
         Self::ZoomOut,
@@ -54,6 +52,8 @@ impl Command {
     pub fn name(self) -> &'static str {
         orbist_trace::skip!("Static command label lookup");
         match self {
+            Self::Talk => tr!("Talk"),
+            Self::Abandon => tr!("Abandon"),
             Self::Search => tr!("Search"),
             Self::Cards => tr!("Open cards"),
             Self::Board => tr!("Task board"),
@@ -67,8 +67,6 @@ impl Command {
             Self::PutAside => tr!("Put card aside"),
             Self::PutAllAside => tr!("Put every card aside"),
             Self::Maximize => tr!("Maximize the card"),
-            Self::FindInCard => tr!("Find in this card"),
-            Self::PointAt => tr!("Point at a part"),
             Self::MainMessage => tr!("Main message"),
             Self::ZoomIn => tr!("Zoom in"),
             Self::ZoomOut => tr!("Zoom out"),
@@ -84,6 +82,8 @@ impl Command {
         let mac = cfg!(target_os = "macos");
         let pick = |cmd, ctrl| if mac { cmd } else { ctrl };
         match self {
+            Self::Talk => "alt-m",
+            Self::Abandon => "alt-b",
             Self::Search => pick("cmd-k", "ctrl-k"),
             Self::Cards => pick("cmd-j", "ctrl-j"),
             Self::Board => pick("cmd-b", "ctrl-b"),
@@ -97,8 +97,6 @@ impl Command {
             Self::PutAside => pick("cmd-shift-x", "ctrl-shift-x"),
             Self::PutAllAside => pick("cmd-alt-x", "ctrl-alt-x"),
             Self::Maximize => pick("cmd-shift-e", "ctrl-shift-e"),
-            Self::FindInCard => pick("cmd-f", "ctrl-f"),
-            Self::PointAt => pick("cmd-shift-a", "ctrl-shift-a"),
             Self::MainMessage => pick("cmd-l", "ctrl-l"),
             Self::ZoomIn => pick("cmd-=", "ctrl-="),
             Self::ZoomOut => pick("cmd--", "ctrl--"),
@@ -230,6 +228,12 @@ impl Keymap {
             .map_or_else(|| tr!("unbound").to_owned(), |stroke| keycap_for(&stroke))
     }
 
+    #[must_use]
+    pub fn label(&self, command: Command) -> String {
+        orbist_trace::skip!("Accessible labels use the private effective shortcut");
+        labelled(command.name(), &self.keycap(command))
+    }
+
     pub(crate) fn matches(&self, command: Command, stroke: &str) -> bool {
         orbist_trace::skip!("Pure shortcut lookup without recording typed keys");
         let default = command.default_keystroke();
@@ -246,12 +250,17 @@ impl Keymap {
                 ))
     }
 
+    pub fn conflict(&self, command: Command, keystroke: &str) -> Option<Command> {
+        orbist_trace::skip!("Check private chords without dispatching any action");
+        [Command::Talk, Command::Abandon]
+            .into_iter()
+            .chain(Command::ALL)
+            .find(|other| *other != command && self.matches(*other, keystroke))
+    }
+
     pub fn record(&mut self, command: Command, keystroke: &str) -> Result<(), Command> {
         orbist_trace::skip!("Shortcut collision check and assignment exclude user input");
-        if let Some(other) = Command::ALL
-            .into_iter()
-            .find(|other| *other != command && self.matches(*other, keystroke))
-        {
+        if let Some(other) = self.conflict(command, keystroke) {
             return Err(other);
         }
         if keystroke == command.default_keystroke() {

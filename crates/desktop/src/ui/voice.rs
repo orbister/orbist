@@ -197,18 +197,11 @@ impl Shell {
             self.composer
                 .update(cx, |input, cx| input.set_value(draft.clone(), window, cx));
         }
-        match capture {
-            Capture::FailedTranscription { .. } => {
-                self.workspace.capture(
-                    self.session.active(),
-                    Capture::FailedTranscription { partial: draft },
-                );
-            }
-            Capture::Silence => {
-                self.workspace
-                    .capture(self.session.active(), Capture::Silence);
-            }
-            _ => {}
+        if matches!(capture, Capture::FailedTranscription { .. }) {
+            self.workspace.capture(
+                self.session.active(),
+                Capture::FailedTranscription { partial: draft },
+            );
         }
         self.set_notice(Some(notice.to_owned()), cx);
         self.composer.focus_handle(cx).focus(window, cx);

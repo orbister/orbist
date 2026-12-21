@@ -522,8 +522,6 @@ const KEY_GROUPS: [(&str, &[Command]); 4] = [
             Command::PutAside,
             Command::PutAllAside,
             Command::Maximize,
-            Command::FindInCard,
-            Command::PointAt,
             Command::Open,
         ],
     ),
@@ -551,6 +549,8 @@ const KEY_GROUPS: [(&str, &[Command]); 4] = [
 pub(super) fn command_icon(command: Command) -> &'static str {
     orbist_trace::skip!("Static icon lookup for shortcut rows");
     match command {
+        Command::Talk => "mic",
+        Command::Abandon => "close",
         Command::ZoomIn => "plus",
         Command::ZoomOut => "type",
         Command::ResetZoom => "reset",
@@ -564,8 +564,6 @@ pub(super) fn command_icon(command: Command) -> &'static str {
         Command::PutAside => "inbox",
         Command::PutAllAside => "layers",
         Command::Maximize => "max",
-        Command::FindInCard => "scope",
-        Command::PointAt => "pointer",
         Command::Open => "enter",
         Command::Board => "board",
         Command::PreviousCrew => "crew-prev",

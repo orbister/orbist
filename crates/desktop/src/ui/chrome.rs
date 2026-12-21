@@ -38,7 +38,10 @@ fn tabs(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
             };
             button(
                 gpui::SharedString::from(format!("tab-{}", mate.id)),
-                labelled(&tr!("{a0} first mate", a0 = mate.name), &switch.keycap()),
+                labelled(
+                    &tr!("{a0} first mate", a0 = mate.name),
+                    &shell.keymap.keycap(switch),
+                ),
             )
             .role(Role::Tab)
             .aria_selected(active)
@@ -115,9 +118,9 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .child(shell.toolbar.button(Menu::Motion, cx))
         .child(shell.toolbar.button(Menu::Keys, cx))
         .child(
-            tool("search", Command::Search.accessible_label(), "search")
+            tool("search", shell.keymap.label(Command::Search), "search")
                 .px(px(8.0))
-                .child(keycap(Command::Search.keycap()))
+                .child(keycap(shell.keymap.keycap(Command::Search)))
                 .on_click(open(Overlay::Search, cx)),
         )
         .child(
@@ -134,7 +137,7 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         )
         .child({
             let count = shell.cards().len();
-            tool("cards", Command::Cards.accessible_label(), "doc")
+            tool("cards", shell.keymap.label(Command::Cards), "doc")
                 .px(px(8.0))
                 .children((count > 0).then(|| {
                     control(
@@ -148,13 +151,13 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                     .bg(theme::accent().opacity(0.18))
                     .child(mono(count.to_string(), 10.5).text_color(theme::accent()))
                 }))
-                .child(keycap(Command::Cards.keycap()))
+                .child(keycap(shell.keymap.keycap(Command::Cards)))
                 .on_click(open(Overlay::Cards, cx))
         })
         .child(
-            tool("settings", Command::Settings.accessible_label(), "sliders")
+            tool("settings", shell.keymap.label(Command::Settings), "sliders")
                 .px(px(8.0))
-                .child(keycap(Command::Settings.keycap()))
+                .child(keycap(shell.keymap.keycap(Command::Settings)))
                 .on_click(open(Overlay::Settings, cx)),
         );
     TitleBar::new()
@@ -178,9 +181,9 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                     control(
                         "switch-hint",
                         Role::Group,
-                        Command::SwitchFirstMate.accessible_label(),
+                        shell.keymap.label(Command::SwitchFirstMate),
                     )
-                    .child(keycap(Command::SwitchFirstMate.keycap())),
+                    .child(keycap(shell.keymap.keycap(Command::SwitchFirstMate))),
                 ),
         )
         .child(tool_row.pr(px(8.0)))

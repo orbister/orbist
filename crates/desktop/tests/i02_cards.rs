@@ -723,3 +723,18 @@ fn keyboard_boards_list_desktop_commands() {
         }
     }
 }
+
+#[test]
+fn recording_reserves_voice_and_only_offers_implemented_commands() {
+    let mut map = Keymap::default();
+    for (key, owner) in [("alt-m", Command::Talk), ("alt-b", Command::Abandon)] {
+        assert_eq!(map.record(Command::Search, key), Err(owner));
+        assert!(!map.changed(Command::Search));
+    }
+    for command in Command::ALL {
+        assert!(!matches!(
+            command.name(),
+            "Find in this card" | "Point at a part"
+        ));
+    }
+}
