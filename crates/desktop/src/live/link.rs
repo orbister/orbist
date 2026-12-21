@@ -1552,6 +1552,7 @@ impl Link {
     }
 
     pub(super) fn request(&self, request: LocalRequest) -> Result<LocalReply, String> {
+        orbist_trace::skip!("The service traces each command without its private request payload");
         if self.mirror().state != State::Connected {
             return Err(tr!("The Orbist service is not connected").to_owned());
         }

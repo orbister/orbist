@@ -3778,16 +3778,12 @@ impl AutomationSource for Home {
         let Some(id) = self.kept_rules().into_iter().nth(rule).map(|r| r.id) else {
             return Err("No such rule".to_owned());
         };
-        match self.link.request(LocalRequest::EditRule {
+        self.link.request(LocalRequest::EditRule {
             rule: id,
             edit: RuleEdit::RetryRun(occurrence.to_owned()),
-        })? {
-            LocalReply::Refused { reason } => Err(reason),
-            _ => {
-                self.settle();
-                Ok(())
-            }
-        }
+        })?;
+        self.settle();
+        Ok(())
     }
     fn rule_history_entries(&self, rule: usize) -> Vec<crate::sources::RuleHistoryEntry> {
         orbist_trace::skip!("Read-only history projection with occurrence IDs and failure status");
