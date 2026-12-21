@@ -46,7 +46,7 @@ use orbist_protocol::cloud::SignInChoice;
 use crate::card::{Card, Hotkey};
 use crate::deck::{Answer, CardSize, CardView, Deck};
 use crate::flows::{Event, Inbox, Scale};
-use crate::keys::{Command, Keymap, keycap_for, primary_keystroke};
+use crate::keys::{Command, Keymap, primary_keystroke, reserved_action};
 use crate::model::{Notice, PodSize, Workspace, fresh_notices};
 use crate::pages::{self, Effect, Intent, PageState, SettingsTab};
 use crate::search::{SearchEntry, search};
@@ -253,7 +253,7 @@ pub struct Shell {
     key_test_mode: bool,
     key_test_result: Option<String>,
     appearance_undo: Option<(Intent, crate::sources::Appearance)>,
-    collision: Option<String>,
+    collision: Option<(Command, String, Option<Command>)>,
     scale: Scale,
     inbox: Inbox,
     notice: Option<String>,
@@ -1825,14 +1825,12 @@ impl Shell {
     ) -> Result<(), Command> {
         orbist_trace::skip!("Recorded keys and conflicts are private preferences");
         self.recording = None;
+        self.key_test_mode = false;
+        self.key_test_result = None;
         let outcome = self.keymap.record(command, keystroke);
-        self.collision = outcome.err().map(|other| {
-            tr!(
-                "{a0} already runs {a1}",
-                a0 = keycap_for(keystroke),
-                a1 = other.name()
-            )
-        });
+        self.collision = outcome
+            .err()
+            .map(|other| (command, keystroke.to_owned(), Some(other)));
         if outcome.is_ok() {
             self.workspace.save_keymap(&self.keymap);
         }
@@ -1840,10 +1838,27 @@ impl Shell {
         outcome
     }
 
+    fn reassign_key(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Confirm a private binding transfer in a single preference write");
+        let Some((command, stroke, Some(owner))) = &self.collision else {
+            return;
+        };
+        let mut updated = self.keymap.clone();
+        updated.remove(*owner);
+        if updated.record(*command, stroke).is_ok() {
+            self.keymap = updated;
+            self.workspace.save_keymap(&self.keymap);
+            self.collision = None;
+            cx.notify();
+        }
+    }
+
     pub fn remove_key(&mut self, command: Command, _: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::skip!("Save removal without exposing private shortcuts");
         self.recording = None;
         self.collision = None;
+        self.key_test_mode = false;
+        self.key_test_result = None;
         self.keymap.remove(command);
         self.workspace.save_keymap(&self.keymap);
         cx.notify();
@@ -1890,7 +1905,9 @@ impl Shell {
         if self.session.overlay() != Some(&Overlay::Settings) {
             self.open_overlay(Overlay::Settings, window, cx);
         }
+        self.recording = None;
         self.key_test_mode = false;
+        self.key_test_result = None;
         self.pages.open(tab, self.workspace.sources());
         self.refresh_device(cx);
         self.check_configuration(&Intent::Open(tab), cx);
@@ -2305,7 +2322,10 @@ impl Shell {
             self.appearance_undo = Some((intent.clone(), self.sources().appearance()));
         }
         if matches!(intent, Intent::Open(_)) {
+            self.recording = None;
             self.key_test_mode = false;
+            self.key_test_result = None;
+            self.collision = None;
         }
         if let Intent::MediaForm(kind) = intent {
             if kind.is_none()
@@ -2430,6 +2450,9 @@ impl Shell {
             self.sync_focus(window, cx);
         }
         self.restyle(intent, window, cx);
+        if matches!(intent, Intent::NextLanguage) {
+            self.forms.translate_placeholders(window, cx);
+        }
         if matches!(intent, Intent::Open(_)) {
             self.fill_forms(window, cx);
         }
@@ -2440,6 +2463,7 @@ impl Shell {
     fn start_key_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::event!("desktop.shortcut_test_started");
         self.recording = None;
+        self.collision = None;
         self.key_test_mode = true;
         self.key_test_result = Some(tr!("Press a shortcut to see its action.").to_owned());
         self.root_focus.focus(window, cx);
@@ -2752,13 +2776,18 @@ impl Shell {
                 if event.keystroke.is_modifier_key() {
                     self.key_test_mode = true;
                 } else {
-                    let command = Command::ALL
-                        .into_iter()
-                        .find(|&command| self.keymap.matches(command, &stroke));
-                    orbist_trace::event!("desktop.shortcut_test", "matched": command.is_some());
-                    self.key_test_result = Some(command.map_or_else(
+                    let action = reserved_action(&stroke)
+                        .map(crate::locale::shown)
+                        .or_else(|| {
+                            Command::ALL
+                                .into_iter()
+                                .find(|&command| self.keymap.matches(command, &stroke))
+                                .map(Command::name)
+                        });
+                    orbist_trace::event!("desktop.shortcut_test", "matched": action.is_some());
+                    self.key_test_result = Some(action.map_or_else(
                         || tr!("No action assigned").to_owned(),
-                        |command| tr!("Would run: {name}", name = command.name()),
+                        |name| tr!("Would run: {name}", name = name),
                     ));
                     cx.notify();
                 }
@@ -2768,7 +2797,13 @@ impl Shell {
         if let Some(command) = self.recording {
             cx.stop_propagation();
             if !event.keystroke.is_modifier_key() {
-                let _collision_is_shown = self.record_key(command, &stroke, window, cx);
+                if reserved_action(&stroke).is_some() {
+                    self.recording = None;
+                    self.collision = Some((command, stroke, None));
+                    cx.notify();
+                } else {
+                    let _collision_is_shown = self.record_key(command, &stroke, window, cx);
+                }
             }
             return;
         }
@@ -2784,9 +2819,17 @@ impl Shell {
         if self.navigate_input(&stroke, window, cx) {
             return;
         }
+        let keymap = if self.session.overlay() == Some(&Overlay::Settings)
+            && self.pages.tab == SettingsTab::Keyboard
+            && crate::keys::editor_navigation(&stroke)
+        {
+            &Keymap::default()
+        } else {
+            &self.keymap
+        };
         let Some(command) = Command::ALL
             .into_iter()
-            .find(|&command| self.keymap.matches(command, &stroke))
+            .find(|&command| keymap.matches(command, &stroke))
         else {
             return;
         };
@@ -2794,7 +2837,7 @@ impl Shell {
             .context_stack
             .iter()
             .any(|context| context.contains("Input"))
-            && !self.keymap.while_typing(command)
+            && !keymap.while_typing(command)
         {
             return;
         }

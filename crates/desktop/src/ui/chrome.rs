@@ -1,5 +1,5 @@
 use gpui::{
-    AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, Role,
+    AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Role,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 use gpui_component::TitleBar;
@@ -263,6 +263,8 @@ fn rail_button(
     )
 }
 
+pub(super) const RAIL_WIDTH: f32 = 56.0;
+
 fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Pure right rail rendering of crew grouped by state");
     let crew = shell
@@ -277,8 +279,11 @@ fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         (CrewState::Blocked, tr!("Blocked")),
         (CrewState::Landed, tr!("Landed")),
     ];
+    super::probe::note("crew-rail");
     let mut rail = div()
-        .w(px(56.0))
+        .id("crew-rail")
+        .debug_selector(|| "crew-rail".to_owned())
+        .w(px(RAIL_WIDTH))
         .h_full()
         .flex_none()
         .border_l_1()

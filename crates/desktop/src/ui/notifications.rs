@@ -112,6 +112,8 @@ fn remaining(budget: Duration, started: Option<Instant>, now: Instant) -> Durati
 
 const STACK_BOTTOM: f32 = 68.;
 const STACK_GAP: f32 = 12.;
+/// The stack ends beside the crew rail, whose buttons mirror every pod.
+const STACK_RIGHT: f32 = super::chrome::RAIL_WIDTH + STACK_GAP;
 
 struct Room {
     width: f32,
@@ -122,7 +124,7 @@ struct Room {
 fn stack_room(width: f32, height: f32, composer: Option<(f32, f32, f32)>) -> Option<Room> {
     orbist_trace::skip!("Pure geometry that keeps toasts clear of the composer");
     let (right, top, bottom) = composer?;
-    let beside = width - 24. - (right + STACK_GAP);
+    let beside = width - STACK_RIGHT - (right + STACK_GAP);
     if beside >= 200. {
         return Some(Room {
             width: beside.min(360.),
@@ -130,7 +132,7 @@ fn stack_room(width: f32, height: f32, composer: Option<(f32, f32, f32)>) -> Opt
             bottom: STACK_BOTTOM,
         });
     }
-    let narrow = (width - 48.).clamp(0., 360.);
+    let narrow = (width - STACK_RIGHT - 24.).clamp(0., 360.);
     let below = height - bottom - STACK_GAP - STACK_BOTTOM;
     if below >= 120. {
         return Some(Room {
@@ -318,7 +320,7 @@ impl Feed {
     fn observe(&mut self, source: Source, text: String, severity: Severity, topic: Topic) {
         let pinned = matches!(source, Source::Service(_) | Source::Unsent(_));
         let target = match &source {
-            Source::Service(device) if !device.trim().is_empty() => Some(device_label(device)),
+            Source::Service(device) if !device.trim().is_empty() => Some(device.clone()),
             _ => None,
         };
         if source != Source::Message
@@ -601,7 +603,7 @@ impl Shell {
             .aria_label(tr!("Notifications (Alt+T)"))
             .aria_keyshortcuts(keycap_for("alt-t"))
             .absolute()
-            .right(px(24.))
+            .right(px(STACK_RIGHT))
             .bottom(px(bottom))
             .w(width)
             .max_h(height)
@@ -652,7 +654,7 @@ impl Shell {
         .map_or_else(
             || {
                 (
-                    px(360.).min(view.width - px(48.)),
+                    px(360.).min(view.width - px(STACK_RIGHT + 24.)),
                     view.height - px(94.),
                     STACK_BOTTOM,
                 )
@@ -715,7 +717,7 @@ impl Shell {
         let actions = live.map_or_default(|t| self.recovery_actions(t, cx));
         let when = r.time.strftime(tr!("%F %R UTC"));
         let title = match &r.target {
-            Some(target) => format!("{severity} · {topic} · {target}"),
+            Some(target) => format!("{severity} · {topic} · {}", device_label(target)),
             None => format!("{severity} · {topic}"),
         };
         let status = if r.unread { tr!("Unread") } else { tr!("Read") };
@@ -1286,6 +1288,35 @@ mod tests {
     }
 
     #[test]
+    fn notification_same_error_from_two_machines_keeps_two_named_pinned_receipts() {
+        let mut feed = Feed::default();
+        for machine in ["studio", "this computer"] {
+            for _ in 0..3 {
+                feed.observe(
+                    Source::Service(machine.into()),
+                    "tailscale is logged out".into(),
+                    Severity::Error,
+                    Topic::Service,
+                );
+            }
+        }
+        assert_eq!(feed.entries.len(), 2);
+        let targets: Vec<_> = feed.history.iter().map(|h| h.target.as_deref()).collect();
+        assert_eq!(targets, [Some("studio"), Some("this computer")]);
+        assert!(feed.history.iter().all(|h| h.pinned && h.repeats == 1));
+        for t in &mut feed.entries {
+            t.present = t.source == Source::Service("this computer".into());
+        }
+        feed.finish();
+        let pinned: Vec<_> = feed.history.iter().map(|h| h.pinned).collect();
+        assert_eq!(
+            pinned,
+            [false, true],
+            "resolving one machine keeps the other"
+        );
+    }
+
+    #[test]
     fn notification_burst_promotes_without_charging_queued_time() {
         let mut feed = Feed::default();
         for n in 0..10 {
@@ -1334,7 +1365,7 @@ mod tests {
                 let Some(r) = stack_room(width, 900., Some((right, top, bottom))) else {
                     unreachable!();
                 };
-                let left = width - 24. - r.width;
+                let left = width - STACK_RIGHT - r.width;
                 let stack_top = 900. - r.bottom - r.height;
                 let stack_bottom = 900. - r.bottom;
                 assert!(

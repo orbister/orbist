@@ -354,6 +354,74 @@ fn test_shortcut_does_not_execute_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn keyboard_only_reassign_and_recover(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Keyboard);
+    let activate = |cx: &mut VisualTestContext, label: &str| {
+        common::tab_to(cx, label);
+        press(cx, "enter");
+    };
+    activate(cx, &format!("Open cards: {}", keycap("j")));
+    activate(cx, "Record, Open cards");
+    press(cx, &primary_key("k"));
+    assert_seen(cx, &[&format!("{} already runs Search", keycap("k"))]);
+    shell.read_with(cx, |shell, _| {
+        assert_eq!(shell.keymap(), &Keymap::default());
+    });
+    activate(cx, "Reassign to Open cards");
+    assert_seen(
+        cx,
+        &["Search: unbound", &format!("Open cards: {}", keycap("k"))],
+    );
+    activate(cx, "Reset, Open cards");
+    activate(cx, "Search: unbound");
+    activate(cx, "Reset, Search");
+    shell.read_with(cx, |shell, _| {
+        assert_eq!(shell.keymap(), &Keymap::default());
+    });
+    press(cx, "escape");
+    assert_eq!(overlay(&shell, cx), None);
+}
+
+#[gpui::test]
+fn shortcut_editor_survives_removing_open(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Keyboard);
+    common::tab_to(cx, &format!("Open: {}", Command::Open.keycap()));
+    press(cx, "enter");
+    common::tab_to(cx, "Remove, Open");
+    press(cx, "enter");
+    assert_seen(cx, &["Open: unbound"]);
+    common::tab_to(cx, "Reset, Open");
+    press(cx, "enter");
+    shell.read_with(cx, |shell, _| {
+        assert_eq!(shell.keymap(), &Keymap::default());
+    });
+}
+
+#[gpui::test]
+fn shortcut_preview_consumes_destructive_and_reserved_keys(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Keyboard);
+    let aside = shell.read_with(cx, |shell, _| shell.deck().aside());
+    click(cx, "Test shortcuts");
+    press(cx, Command::PutAllAside.default_keystroke());
+    assert_seen(cx, &["Would run: Put every card aside"]);
+    assert_eq!(shell.read_with(cx, |shell, _| shell.deck().aside()), aside);
+    for (stroke, name) in [("alt-m", "Talk to your first mate"), ("alt-b", "Abandon")] {
+        click(cx, "Test shortcuts");
+        press(cx, stroke);
+        assert_seen(cx, &[&format!("Would run: {name}")]);
+        click(cx, "Record, Search");
+        press(cx, stroke);
+        let cap = orbist_desktop::keys::keycap_for(stroke);
+        assert_seen(cx, &[&format!("{cap} already runs {name}")]);
+        assert!(!seen(cx, "Reassign to Search"));
+        shell.read_with(cx, |shell, _| {
+            assert_eq!(shell.keymap(), &Keymap::default());
+        });
+    }
+    assert_eq!(overlay(&shell, cx), Some(Overlay::Settings));
+}
+
+#[gpui::test]
 fn overlay_availability(cx: &mut TestAppContext) {
     let (_, settings) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Keyboard);
     assert_seen(

@@ -19,6 +19,9 @@
 
 ### Desktop
 
+- Keyboard settings name shortcut conflicts and let you reassign a key or test it safely. Panels previews changes on this computer and adapts to narrow windows.
+- Settings search, automation tabs, draft status, conditions and weekday labels follow the selected language.
+
 #### Features
 
 - **Review missed notifications** — Press Alt+T to focus the stack or open the title-bar bell for recent events. Closing a notification keeps unsent work and service recovery available.
