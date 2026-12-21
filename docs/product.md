@@ -15,7 +15,7 @@ When goals compete, prioritize execution quality, minimal interruption, a simple
 **Inherited** cases require [Infinitary](https://github.com/infinitary-labs/infinitary-apps) UX parity except for the explicit Orbist changes below. Preserve existing defaults, access boundaries, failure paths, supported saved data and phone workflows elsewhere.
 Preserve development-only and platform-limited behavior with its existing availability.
 For each slice, compare the normal entry point, recorded state transitions, refusals and recovery with Infinitary.
-Record Orbist journey results under the corresponding case ID in the [acceptance map](acceptance.md).
+Record Orbist journey results under the corresponding case ID in the [acceptance map](acceptance.md). [Container journeys](acceptance.md#ci-journeys) must demonstrate the named outcome across processes. [Enrollment tests](../crates/headless/tests/enrollment.rs) wait for observable readiness within a bounded deadline.
 
 **New** cases cover the desktop, first mates, project context, and fleet operation and recovery.
 The [GPUI redesign](../design/gpui-redesign/design.md) owns the desktop's visual and interaction design.

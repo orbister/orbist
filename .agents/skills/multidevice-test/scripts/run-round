@@ -504,6 +504,14 @@ def _run_step(client, step, host_map, context, headless_commands, *, bg_procs=No
         result: dict[str, Any] = {"exit_code": None, "stdout": "", "stderr": reason}
     else:
         try:
+            # Keep source out of placeholder expansion and recorded command lines.
+            exec_argv = argv
+            if action == "exec" and argv[0].startswith("probe:"):
+                probe = argv[0].removeprefix("probe:")
+                if not re.fullmatch(r"j[0-9]{2}", probe):
+                    raise ValueError(f"Invalid journey probe: {probe}")
+                source = (SCRIPT_DIR / "probes" / f"{probe}.py").read_text(encoding="utf-8")
+                exec_argv = ["python3", "-c", source, *argv[1:]]
             if action == "exec" and step.get("background"):
                 ready_timeout = int(step.get("ready_timeout_seconds", min(timeout, 30)))
                 patterns: list[str] = []
@@ -515,7 +523,7 @@ def _run_step(client, step, host_map, context, headless_commands, *, bg_procs=No
                 err_path = f"/tmp/orbist-bg-{tag}.err"
                 launcher_argv = [
                     "python3", "-c", _BG_LAUNCHER,
-                    json.dumps(argv),
+                    json.dumps(exec_argv),
                     json.dumps(patterns),
                     str(ready_timeout),
                     out_path,
@@ -533,7 +541,7 @@ def _run_step(client, step, host_map, context, headless_commands, *, bg_procs=No
                         "err_path": err_path,
                     })
             elif action == "exec":
-                result = client.exec(host, argv, timeout=timeout)
+                result = client.exec(host, exec_argv, timeout=timeout)
             elif action == "netfault":
                 ttl = int(step.get("ttl", 600))
                 args = list(argv)
