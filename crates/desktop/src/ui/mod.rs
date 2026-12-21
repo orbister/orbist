@@ -235,6 +235,8 @@ pub struct Shell {
     deck: Deck,
     reply: Entity<InputState>,
     keymap: Keymap,
+    hint_timer: Option<gpui::Task<()>>,
+    pub(crate) revealed: gpui::Modifiers,
     recall: Option<(usize, String)>,
     scope: device_scope::Scope,
     pages: PageState,
@@ -336,6 +338,11 @@ impl Shell {
                     shortcut(event, window, cx);
                 }
             }),
+            cx.observe_window_activation(window, |shell, window, cx| {
+                if !window.is_window_active() {
+                    shell.hide_hints(cx);
+                }
+            }),
             cx.observe_window_appearance(window, Shell::apply_theme),
             cx.subscribe_in(&reply, window, Self::reply_event),
             cx.subscribe_in(&composer, window, Self::composer_event),
@@ -348,6 +355,8 @@ impl Shell {
             updates: updates::Updates::default(),
             views: Views::default(),
             keymap: workspace.keymap(),
+            hint_timer: None,
+            revealed: gpui::Modifiers::none(),
             workspace,
             session,
             motion,
@@ -2610,6 +2619,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         orbist_trace::skip!("Shortcut dispatch must not record input or recalled text");
+        if !event.keystroke.is_modifier_key() {
+            self.hide_hints(cx);
+        }
         if !event
             .context_stack
             .iter()
@@ -2808,6 +2820,15 @@ impl Shell {
         cx.notify();
     }
 
+    fn hide_hints(&mut self, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Transient shortcut badges never log keyboard input");
+        self.hint_timer = None;
+        if self.revealed.modified() {
+            self.revealed = gpui::Modifiers::none();
+            cx.notify();
+        }
+    }
+
     fn modifiers_changed(
         &mut self,
         event: &ModifiersChangedEvent,
@@ -2815,7 +2836,20 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         orbist_trace::skip!("Unrelated modifier releases must preserve the focused input");
-        if !event.modifiers.modified() && self.session.end_switch() {
+        self.hide_hints(cx);
+        let held = event.modifiers;
+        if held.modified() && !held.function {
+            self.hint_timer = Some(cx.spawn(async move |shell, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(300))
+                    .await;
+                let _ = shell.update(cx, |shell, cx| {
+                    shell.revealed = held;
+                    cx.notify();
+                });
+            }));
+        }
+        if !held.modified() && self.session.end_switch() {
             self.remember_view();
             self.sync_focus(window, cx);
         }
@@ -2880,6 +2914,7 @@ impl Render for Shell {
         if cx.reduce_motion() {
             self.changes.clear();
         }
+        let _hints = common::hint_scope(self.revealed);
         let body = if let Some(recovery) = self.workspace.store_recovery() {
             views::store_recovery(self, &recovery, cx)
         } else if self.session.in_first_run() {

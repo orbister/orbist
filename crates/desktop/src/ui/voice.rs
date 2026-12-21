@@ -78,6 +78,7 @@ impl Shell {
             controls = controls.child(tr!("Recording")).child(
                 button("abandon", tr!("Abandon recording, Alt+B"))
                     .child(tr!("Abandon"))
+                    .child(keycap(crate::keys::keycap_for("alt-b")))
                     .on_click(cx.listener(|shell, _, _, cx| shell.abandon(cx))),
             );
         }
@@ -90,7 +91,7 @@ impl Shell {
                 .child(icon("mic", 16., theme::muted()))
         };
         controls
-            .child(keycap(tr!("Alt M").to_owned()))
+            .child(keycap(crate::keys::keycap_for("alt-m")))
             .child(
                 toggle.on_click(cx.listener(|shell, _, window, cx| shell.toggle_talk(window, cx))),
             )

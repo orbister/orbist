@@ -695,7 +695,7 @@ fn key_row(shell: &Shell, command: Command, cx: &mut Context<Shell>) -> gpui::Di
             .changed(command)
             .then(|| dot(theme::accent(), 5.0)),
     )
-    .child(keycap(cap))
+    .child(super::common::full_keycap(cap))
     .on_click(cx.listener(move |shell, _, _, cx| {
         shell.recording = None;
         shell.views.key_row = command;
@@ -910,7 +910,7 @@ fn header(shell: &Shell, cx: &mut Context<Shell>) -> TitleBar {
             .children(super::device_scope::picker(shell, cx))
             .child(div().text_size(size_of(13.0)).child(tr!("Settings")))
             .child(
-                button("close-settings", Command::Dismiss.accessible_label())
+                button("close-settings", shell.keymap.label(Command::Dismiss))
                     .focusable()
                     .tab_stop(true)
                     .focus(|style| style.border_2().border_color(theme::accent()))
@@ -919,7 +919,8 @@ fn header(shell: &Shell, cx: &mut Context<Shell>) -> TitleBar {
                         cx.stop_propagation();
                     }))
                     .p(px(4.0))
-                    .child(keycap(Command::Dismiss.keycap()))
+                    .child(icon("close", 14.0, theme::muted()))
+                    .child(keycap(shell.keymap.keycap(Command::Dismiss)))
                     .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
             ),
     )

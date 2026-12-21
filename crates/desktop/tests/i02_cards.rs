@@ -738,3 +738,73 @@ fn recording_reserves_voice_and_only_offers_implemented_commands() {
         ));
     }
 }
+
+#[gpui::test]
+fn held_shortcuts_are_delayed_exact_and_follow_remaps(cx: &mut TestAppContext) {
+    use gpui::Modifiers;
+    use std::time::Duration;
+    let (shell, cx) = open(cx, FixtureWorkspace::sample());
+    let primary = Modifiers {
+        control: !cfg!(target_os = "macos"),
+        platform: cfg!(target_os = "macos"),
+        ..Modifiers::none()
+    };
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            assert!(
+                shell
+                    .record_key(Command::Search, "alt-y", window, cx)
+                    .is_ok()
+            );
+            shell.remove_key(Command::Cards, window, cx);
+            assert!(
+                shell
+                    .record_key(Command::Board, &primary_key("shift-u"), window, cx)
+                    .is_ok()
+            );
+        });
+    });
+    assert!(!seen(cx, "badge:Y"));
+    for (held, key) in [
+        (Modifiers::alt(), "Y"),
+        (primary, ","),
+        (
+            Modifiers {
+                shift: true,
+                ..primary
+            },
+            "U",
+        ),
+    ] {
+        cx.simulate_modifiers_change(held);
+        cx.run_until_parked();
+        let badge = format!("badge:{key}");
+        assert!(!seen(cx, &badge));
+        cx.executor().advance_clock(Duration::from_millis(320));
+        cx.run_until_parked();
+        assert!(seen(cx, &badge), "{badge}");
+        for other in ["Y", ",", "U", "J", "K"] {
+            if key != other {
+                assert!(!seen(cx, &format!("badge:{other}")));
+            }
+        }
+        cx.simulate_modifiers_change(Modifiers::none());
+        assert!(!seen(cx, &badge));
+        assert!(composer_focused(&shell, cx));
+    }
+    assert_eq!(shell.read_with(cx, Shell::composer_text), "");
+}
+
+#[gpui::test]
+fn shift_release_keeps_settings_input(cx: &mut TestAppContext) {
+    let (_, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Keyboard);
+    click(cx, "Search keys");
+    type_into(cx, "task ");
+    cx.simulate_modifiers_change(gpui::Modifiers::shift());
+    type_into(cx, "B");
+    cx.simulate_modifiers_change(gpui::Modifiers::none());
+    type_into(cx, "oard");
+    assert_seen(cx, &[&format!("Task board: {}", keycap("b"))]);
+    type_into(cx, "QQ");
+    assert!(!seen(cx, &format!("Task board: {}", keycap("b"))));
+}

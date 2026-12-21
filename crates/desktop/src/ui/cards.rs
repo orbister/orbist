@@ -893,10 +893,11 @@ fn sheet(width: f32) -> gpui::Div {
         .gap(px(10.0))
 }
 
-fn close(cx: &mut Context<Shell>) -> AnyElement {
-    button("close-card", Command::Dismiss.accessible_label())
+fn close(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    button("close-card", shell.keymap.label(Command::Dismiss))
         .p(px(4.0))
-        .child(keycap(Command::Dismiss.keycap()))
+        .child(icon("close", 14.0, theme::muted()))
+        .child(keycap(shell.keymap.keycap(Command::Dismiss)))
         .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)))
         .into_any_element()
 }
@@ -909,7 +910,7 @@ fn pager(shell: &Shell, cards: &[Card], cx: &mut Context<Shell>) -> gpui::Div {
         |id: &'static str, name: &str, glyph: &str, delta: isize, cx: &mut Context<Shell>| {
             button(id, labelled(name, glyph))
                 .p(px(4.0))
-                .child(keycap(glyph.to_owned()))
+                .child(glyph.to_owned())
                 .on_click(
                     cx.listener(move |shell, _, window, cx| shell.turn_card(delta, window, cx)),
                 )
@@ -1201,7 +1202,7 @@ pub fn stack(shell: &Shell, viewport: Size<Pixels>, cx: &mut Context<Shell>) -> 
                 .items_center()
                 .gap(px(4.0))
                 .children(trailing)
-                .child(close(cx)),
+                .child(close(shell, cx)),
         );
     let content = match current {
         Some(card) => match view {
@@ -1403,11 +1404,11 @@ pub fn detail(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
                 )
                 .children(steps)
                 .child(mono(facts.join(" · "), 12.0).text_color(theme::quiet()))
-                .child(div().flex().justify_end().child(close(cx)))
+                .child(div().flex().justify_end().child(close(shell, cx)))
         }
         None => sheet(560.0)
             .child(tr!("This task is no longer here."))
-            .child(close(cx)),
+            .child(close(shell, cx)),
     };
     let dialog = control(
         SharedString::from("task-detail"),

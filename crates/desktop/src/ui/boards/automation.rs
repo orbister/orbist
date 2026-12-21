@@ -580,11 +580,9 @@ fn actions(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
             .bg(theme::accent_fill())
             .text_size(size_of(13.0))
             .child(tr!("Turn on…"))
-            .child(keycap(if cfg!(target_os = "macos") {
-                "⌘⏎"
-            } else {
-                tr!("Ctrl ⏎")
-            }))
+            .child(keycap(crate::keys::keycap_for(
+                &crate::keys::primary_keystroke("enter"),
+            )))
     });
     div()
         .flex()

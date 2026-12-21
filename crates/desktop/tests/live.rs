@@ -2280,6 +2280,7 @@ fn recorded_ask_survives_restart(cx: &mut TestAppContext) {
             ),
             (Capture::Spoken("the notes".into()), false),
         ] {
+            let silent = matches!(capture, Capture::Silence);
             cx.update(|_, cx| {
                 shell.update(cx, |shell, cx| {
                     shell.begin_recording(Ok(Box::new(TestRecording(capture))), cx);
@@ -2296,6 +2297,16 @@ fn recorded_ask_survives_restart(cx: &mut TestAppContext) {
                 },
             );
             first.settle();
+            if silent {
+                tick(&shell, cx, &first);
+                assert_eq!(shell.read_with(cx, Shell::composer_text), "");
+                assert_eq!(
+                    shell
+                        .read_with(cx, |shell, _| shell.notice().map(str::to_owned))
+                        .as_deref(),
+                    Some("No speech detected. Retry Talk or type your ask.")
+                );
+            }
             assert_eq!(asks(&first, NavigationTarget::Global), Vec::<String>::new());
         }
         assert_eq!(shell.read_with(cx, Shell::composer_text), "check the notes");

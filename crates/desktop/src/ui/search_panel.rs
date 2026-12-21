@@ -63,7 +63,7 @@ fn split_keys(keys: &str) -> gpui::Div {
     div().flex().gap(px(3.0)).children(
         keys.split('+')
             .filter(|key| !key.is_empty())
-            .map(|key| keycap(key.to_owned())),
+            .map(|key| super::common::full_keycap(key.to_owned())),
     )
 }
 
@@ -191,9 +191,10 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                         .child(Input::new(&shell.query).appearance(false)),
                 )
                 .child(
-                    button("close-search", Command::Dismiss.accessible_label())
+                    button("close-search", shell.keymap.label(Command::Dismiss))
                         .p(px(4.0))
-                        .child(keycap(Command::Dismiss.keycap()))
+                        .child(icon("close", 14.0, theme::muted()))
+                        .child(keycap(shell.keymap.keycap(Command::Dismiss)))
                         .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
                 ),
         )

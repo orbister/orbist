@@ -250,11 +250,18 @@ impl Keymap {
                 ))
     }
 
+    #[must_use]
     pub fn conflict(&self, command: Command, keystroke: &str) -> Option<Command> {
         orbist_trace::skip!("Check private chords without dispatching any action");
-        [Command::Talk, Command::Abandon]
+        if reserved_action(keystroke).is_some() {
+            return Some(if keystroke == "alt-m" {
+                Command::Talk
+            } else {
+                Command::Abandon
+            });
+        }
+        Command::ALL
             .into_iter()
-            .chain(Command::ALL)
             .find(|other| *other != command && self.matches(*other, keystroke))
     }
 
@@ -282,5 +289,27 @@ impl Keymap {
     #[must_use]
     pub fn changed(&self, command: Command) -> bool {
         self.changes.contains_key(&command)
+    }
+}
+
+pub(crate) fn reserved_action(stroke: &str) -> Option<&'static str> {
+    orbist_trace::skip!("Static voice bindings, no shortcut logging");
+    match stroke {
+        "alt-m" => Some("Talk to your first mate"),
+        "alt-b" => Some("Abandon"),
+        _ => None,
+    }
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn only_voice_shortcuts_are_reserved() {
+    orbist_trace::skip!("Bounded shortcut proof does not process user input");
+    let key: u8 = kani::any();
+    kani::assume(key.is_ascii_lowercase());
+    let mut stroke = *b"alt-a";
+    stroke[4] = key;
+    if let Ok(text) = std::str::from_utf8(&stroke) {
+        assert_eq!(reserved_action(text).is_some(), matches!(key, b'm' | b'b'));
     }
 }
