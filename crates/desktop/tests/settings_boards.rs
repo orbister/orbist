@@ -227,8 +227,11 @@ fn skills_view_copy_duplicate_new_edit_delete_and_dry_run_work_without_an_accoun
     click(cx, "Save skill");
     assert_seen(cx, &["Saved Deploy check"]);
     click(cx, "Delete skill");
+    assert_seen(cx, &["Keep skill"]);
+    assert!(!seen(cx, "Save skill"));
     click(cx, "Confirm delete skill");
     assert_seen(cx, &["Skill deleted"]);
+    assert!(!seen(cx, "Deploy check: View"));
 
     click(cx, "Open folder");
     assert_seen(cx, &["Folder ready: ~/.local/state/orbist/skills"]);

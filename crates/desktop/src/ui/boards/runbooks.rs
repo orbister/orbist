@@ -356,6 +356,7 @@ fn editor_card(shell: &Shell, editor: &SkillEditor, cx: &mut Context<Shell>) -> 
         && let Some(slug) = editor.original_slug.clone()
     {
         if editor.confirm_delete {
+            actions.clear();
             actions.push(
                 outline(
                     tr!("Confirm delete skill"),
