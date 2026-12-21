@@ -33,6 +33,7 @@ pub(crate) struct RealCliHost {
     programs: Programs,
     transport: Arc<dyn QuotaTransport>,
     allow_network: bool,
+    allow_claude_usage: bool,
     snapshots: RefCell<HashMap<(Harness, String), Result<HarnessSnapshot, String>>>,
 }
 
@@ -41,12 +42,14 @@ impl RealCliHost {
         programs: Programs,
         transport: Arc<dyn QuotaTransport>,
         allow_network: bool,
+        allow_claude_usage: bool,
     ) -> Self {
         orbist_trace::skip!("Constructs a per-request CLI host adapter");
         Self {
             programs,
             transport,
             allow_network,
+            allow_claude_usage,
             snapshots: RefCell::new(HashMap::new()),
         }
     }
@@ -57,7 +60,12 @@ impl RealCliHost {
         if let Some(cached) = self.snapshots.borrow().get(&key) {
             return cached.clone();
         }
-        let outcome = self.transport.read_snapshot(harness, account, true);
+        let outcome = self.transport.read_snapshot_with_options(
+            harness,
+            account,
+            true,
+            self.allow_claude_usage,
+        );
         self.snapshots.borrow_mut().insert(key, outcome.clone());
         outcome
     }
@@ -265,7 +273,7 @@ pub(crate) fn check(service: &Service, home: &mut Coordinator) -> LocalReply {
         );
         return refused("Network access is disabled in offline mode");
     }
-    let ops = service.cli_host();
+    let ops = service.cli_host(home);
     let now = super::view::millis();
     desktop::cli_versions::check_cli_versions(home, &ops, now).map_or_else(refused, |statuses| {
         match serde_json::to_value(statuses) {
@@ -292,7 +300,7 @@ pub(crate) fn update(
     if host != local_name {
         return refused("Update this CLI directly on its own computer");
     }
-    let ops = service.cli_host();
+    let ops = service.cli_host(home);
     let now = super::view::millis();
     desktop::cli_versions::update_cli_on_host(home, host, harness, &ops, offline, now).map_or_else(
         refused,
@@ -327,7 +335,7 @@ pub(crate) fn recheck(
     if host != local_name {
         return refused("Recheck this CLI directly on its own computer");
     }
-    let ops = service.cli_host();
+    let ops = service.cli_host(home);
     let now = super::view::millis();
     desktop::cli_versions::recheck_cli_on_host(home, host, harness, &ops, now).map_or_else(
         refused,
@@ -395,7 +403,7 @@ mod tests {
                 }],
             }),
         });
-        let ops = RealCliHost::new(programs, transport, true);
+        let ops = RealCliHost::new(programs, transport, true, true);
 
         assert_eq!(
             ops.installed_version(Harness::Claude).as_deref(),
@@ -427,7 +435,7 @@ mod tests {
         let transport = Arc::new(FakeTransport {
             result: Err("401 unauthorized".into()),
         });
-        let ops = RealCliHost::new(programs, transport, false);
+        let ops = RealCliHost::new(programs, transport, false, false);
         assert_eq!(
             ops.available_version(Harness::Claude, CliInstallMethod::Direct),
             None

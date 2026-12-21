@@ -21,6 +21,7 @@
 
 #### Features
 
+- **Manage provider accounts in Settings** — Refresh one account, inspect models, reconnect a login, configure Claude polling and review CLI updates by computer.
 - **See independent quota windows on Accounts and Usage** — Claude session, weekly, Fable weekly and other model windows, Codex duration-classified pools and credits, and Antigravity Gemini/Claude buckets now stay separate from parsing through persistence and display, with extra usage and credit balances kept separate from percentages.
 - **Filter Usage & costs and drill into contributing tasks** — Usage & costs now separates subscription usage, reported API charges and estimates, shares capacity windows with Accounts, applies account, model, project and computer filters to every figure and list, and lets you inspect a contributing task and return with filters preserved.
 - **Import an existing agent-home** — Preview files, profiles, tools and exclusions in Settings → Projects before copying to a new folder.

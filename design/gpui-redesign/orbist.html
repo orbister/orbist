@@ -932,9 +932,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ["Your projects", [["orbist", "~/work/orbist · 1 repo", "Pull request"], ["fieldnotes", "~/notes · no repo", "Folder"]]], ["Add project", [["Find a repo, clone a URL or pick a folder", "", "Add"], ["Migrate a Firstmate setup", "Register an existing folder", "Add"], ["Task key", "Card prefix", "ORB"], ["New projects go in", "Relative paths", "~/work"]]]]],
     ["Work", "intelligence", "Intelligence", "pulse", "Your AI subscriptions, by computer.", [
       ["Accounts", [
-        ["Claude · Personal", "Subscription · CLI 2.1 · Held by laptop · Use on laptop, studio", "5-hour session 48% used · Weekly 62% used · Fable weekly 72% used · Extra balance USD 12.40 / 50.00"],
-        ["Codex · Work", "Key •••• · CLI unknown · Held by studio · Use on studio", "5-hour session 31% used · Weekly 51% used · Extra balance 14.50 credits"],
-        ["Antigravity · Personal", "Subscription · CLI 2 · Use on laptop", "Gemini weekly 74% used · Claude 5-hour 22% used"],
+        ["Claude · Personal", "Subscription · CLI 2.1 · Held by laptop · Use on laptop, studio", "5-hour session 48% used · resets in 3h 10m · Weekly 62% used · Fable weekly 72% used · Extra balance USD 12.40 / 50.00"],
+        ["Codex · Work", "Saved · Key •••• · CLI unknown · Held by studio · Use on studio", "5-hour session 31% used · Weekly 51% used · Extra balance 14.50 credits"],
+        ["Antigravity · Personal", "OAuth personal · CLI 2 · Use on laptop", "Gemini weekly 74% used · Claude 5-hour 22% used"],
         ["Claude placement", "Concurrent crew", "<select aria-label='Claude placement'><option>Spread</option><option>One at a time</option></select>"],
         ["<span id='quota-time'>As of 09:40</span>", "Last confirmed reading", "<button id='quota-refresh'>Refresh</button>"]]],
       ["First mate", [["Model", "Which model does what, and when to ask you", "Claude"]]], ["Limits", [["Spend limit", "", "None"]]]]],
@@ -1204,10 +1204,18 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <div id="login-review" hidden><span id="login-prompt"></span><div id="custom-endpoint"><label>Base URL <input id="login-base" placeholder="https://example.com/v1"></label>
       <label>API key <input type="password" id="login-key" autocomplete="off" placeholder="Sample only"></label>
       <p>Leave the key blank to reuse the key saved for this exact URL.</p></div>
-      <button id="login-confirm">Connect</button><button id="login-cancel">Cancel</button></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px"><button id="login-cancel">Cancel</button><button id="login-confirm">Connect</button></div></div>
       <div class="list-row"><span class="grow" id="login-account">Claude · Personal</span><button id="account-menu" aria-label="Account menu">⋯</button></div>
-      <div id="account-edit" hidden><select aria-label="Account setting" id="account-setting">${["Rename","Use on","Bind first mate","Bind crewmate","Share account","Model slot","Token price","Spending budget","Reserve for interactive","Concurrency cap","Cooldown","Pause","Resume","Disconnect"].map(name => `<option>${name}</option>`).join("")}</select>
-      <input id="account-value" aria-label="Setting value"><button id="account-save">Save</button><button id="account-cancel">Cancel</button></div>
+      <div id="account-edit" hidden>
+      <button id="account-refresh">Refresh account</button><button id="account-reconnect">Reconnect</button>
+      <details><summary>Inspect models</summary>claude-sonnet-5-5 · claude-opus-4-6</details>
+      <details><summary>Advanced</summary><select aria-label="Account setting" id="account-setting">${["Rename","Use on","Bind first mate","Bind crewmate","Share account","Model slot","Token price","Spending budget","Reserve for interactive","Concurrency cap","Cooldown","Pause","Resume","Disconnect"].map(name => `<option>${name}</option>`).join("")}</select>
+      <input id="account-value" aria-label="Setting value"><button id="account-save">Save</button><button id="account-cancel">Cancel</button></details></div>
+      <label><input type="checkbox" checked> Claude usage polling</label>
+      <select aria-label="Polling interval"><option>1m</option><option selected>5m</option><option>15m</option><option>30m</option></select>
+      <details><summary>CLI versions</summary>
+      <p>laptop · Claude 2.0.0 · Available 2.1.0 · Finish active sessions to update</p>
+      <p>studio-mac · Codex 0.142.0 · Available 0.143.0 · Homebrew · <code>brew upgrade --cask codex</code></p></details>
       <div role="status" id="account-status">Preview only · Never enter a real key</div>`) + html;
     if (id === "automation") html += panel("Schedule preview", `<div class="list-row"><span class="grow">Example · every day at 08:30 · UTC</span><button id="automation-preview" type="button">Preview</button></div><p id="automation-preview-result" role="status">Sample only · No work will run.</p>`);
     if (id === "secrets") html = panel("Secrets", `
@@ -1346,14 +1354,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         $("login-cancel").click();
         $("account-status").textContent = "Connected · Preview only";
       };
-      $("account-menu").onclick = () => { $("account-edit").hidden = false; };
+      $("account-menu").onclick = () => { $("account-edit").hidden = !$("account-edit").hidden; };
+      $("account-refresh").onclick = () => { $("account-status").textContent = "Refreshed " + $("login-account").textContent; };
+      $("account-reconnect").onclick = () => { $("login-start").click(); };
       $("account-cancel").onclick = () => { $("account-edit").hidden = true; $("account-value").value = ""; };
       $("account-save").onclick = () => {
         const setting = $("account-setting").value;
         const value = $("account-value").value;
         if (setting === "Rename") $("login-account").textContent = value;
         if (setting === "Disconnect") $("login-account").textContent = "Disconnected";
-        $("account-status").textContent = setting + " · " + value;
+        $("account-status").textContent = setting + " saved";
         $("account-cancel").click();
       };
     }

@@ -683,12 +683,14 @@ impl Service {
         self.cloud.network_gate.allows_network()
     }
 
-    pub(crate) fn cli_host(&self) -> crate::cli_versions::RealCliHost {
+    pub(crate) fn cli_host(&self, home: &mut Coordinator) -> crate::cli_versions::RealCliHost {
         orbist_trace::skip!("Constructs a per-request CLI version host adapter");
         crate::cli_versions::RealCliHost::new(
             self.programs.clone(),
             Arc::clone(&self.quota_transport),
             self.cloud.network_gate.allows_network(),
+            execution::claude_polling_policy(&desktop::Journal(home))
+                .is_ok_and(|policy| policy.enabled),
         )
     }
 
@@ -755,10 +757,10 @@ impl Service {
             true,
             allow_claude_usage,
         );
-        let failure = outcome.as_ref().err().cloned();
+        let failed = outcome.is_err();
         apply_quota_results(home, vec![(harness, account, outcome)], view::millis());
-        if let Some(reason) = failure {
-            refused(&reason)
+        if failed {
+            refused(&"Account refresh failed")
         } else {
             LocalReply::Done
         }
@@ -2805,6 +2807,17 @@ done
             Some(vec!["claude-1-model".to_owned()])
         );
 
+        transport.calls.lock().unwrap().clear();
+        let host = service.cli_host(&mut home);
+        let _ = execution::cli_versions::CliHostOps::check_login(
+            &host,
+            execution::Harness::Claude,
+            "claude-1",
+        );
+        assert_eq!(
+            transport.calls.lock().unwrap().clone(),
+            vec![(execution::Harness::Claude, "claude-1".into(), true, false)]
+        );
         let current_cloud = service.cloud.read(&mut home).unwrap();
         let offline = LocalRequest::SetNetworkMode(orbist_protocol::cloud::Change::new(
             &current_cloud,
