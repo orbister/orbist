@@ -1159,16 +1159,20 @@ pub fn record(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
             .py(px(10.0))
             .border_t_1()
             .border_color(theme::hairline())
-            .child(
-                button("drop-task", tr!("Drop task"))
+            .child({
+                let task = crew.key.clone();
+                button("clean-session", tr!("Clean up session…"))
                     .h(px(30.0))
                     .text_size(size_of(12.5))
                     .px(px(12.0))
                     .border_1()
                     .border_color(theme::hairline())
                     .child(icon("trash", 13.0, theme::muted()))
-                    .child(tr!("Drop task")),
-            )
+                    .child(tr!("Clean up session…"))
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        shell.open_cleanup_dialog(task.clone(), cx);
+                    }))
+            })
             .child(
                 div()
                     .flex_1()

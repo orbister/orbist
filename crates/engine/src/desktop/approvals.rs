@@ -327,7 +327,13 @@ pub fn decide(
 ) -> Result<bool, ReplicaError> {
     let lifetime = match lifetime {
         ApprovalLifetime::Once => Lifetime::Once,
-        ApprovalLifetime::AlwaysV1 if matches!(approval.risk.as_str(), "secrets" | "network") => {
+        ApprovalLifetime::AlwaysV1
+            if matches!(approval.risk.as_str(), "secrets" | "network")
+                || approval
+                    .operation
+                    .action
+                    .starts_with("agent/task_clean/delete_history/") =>
+        {
             Lifetime::Once
         }
         ApprovalLifetime::AlwaysV1 => Lifetime::Always,

@@ -683,3 +683,164 @@ fn pinned_task_survives_retention_and_scrubbed_export_reopens() {
     assert!(view.mates[0].history[0].contains("[masked]"));
     assert!(!view.mates[0].history[0].contains("retain-secret"));
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn failed_session_cleanup_via_local_api_and_cli() {
+    let dir = scratch("session-clean");
+    let seen_args = dir.join("seen-args.log");
+    let bin = agent(
+        &dir,
+        &format!(
+            r#"printf '%s\n' "$*" >> "{}"
+read line
+printf '{{"type":"result","is_error":true,"session_id":"s-fail","result":"failed"}}\n'
+"#,
+            seen_args.display()
+        ),
+    );
+    let state = dir.join("home");
+    let (_home, _) = coordinator(&state, &bin, &[]);
+    let mut client = Client::connect(&state);
+    let failed_task = match client.call(&LocalRequest::Submit(Command::Ask {
+        request: RequestId("clean-1".into()),
+        target: NavigationTarget::Global,
+        capture: Capture::Typed("failed cleanup target".into()),
+    })) {
+        LocalReply::Accepted { task } => task,
+        other => panic!("expected accepted task, got {other:?}"),
+    };
+    let kept_task = match client.call(&LocalRequest::Submit(Command::Ask {
+        request: RequestId("clean-2".into()),
+        target: NavigationTarget::Global,
+        capture: Capture::Typed("keep sibling task".into()),
+    })) {
+        LocalReply::Accepted { task } => task,
+        other => panic!("expected accepted task, got {other:?}"),
+    };
+    client.until(|v| {
+        v.runs
+            .iter()
+            .filter(|r| matches!(r.status, CrewStatus::Landed | CrewStatus::Failed))
+            .count()
+            >= 2
+    });
+
+    let preview_cli = std::process::Command::new(env!("CARGO_BIN_EXE_orbist-headless"))
+        .args([
+            "task",
+            "clean",
+            &failed_task,
+            "--state",
+            state.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!preview_cli.status.success());
+
+    let clean_cli = std::process::Command::new(env!("CARGO_BIN_EXE_orbist-headless"))
+        .args([
+            "task",
+            "clean",
+            &failed_task,
+            "--state",
+            state.to_str().unwrap(),
+            "--yes",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        clean_cli.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&clean_cli.stderr)
+    );
+
+    let view = client.view_after(&LocalRequest::View);
+    let row = view.mates[0]
+        .crew
+        .iter()
+        .find(|c| c.task == failed_task)
+        .unwrap();
+    assert!(row.closed);
+    assert!(!view.cards.iter().any(|card| card.task == failed_task));
+    assert!(
+        view.mates[0]
+            .history
+            .iter()
+            .any(|text| text.contains("failed cleanup target"))
+    );
+
+    let before_retry = std::fs::read_to_string(&seen_args).unwrap_or_default();
+    let before_lines = before_retry.lines().count();
+    assert_eq!(
+        client.call(&LocalRequest::Retry {
+            task: failed_task.clone(),
+        }),
+        LocalReply::Done
+    );
+    client.until(|v| {
+        std::fs::read_to_string(&seen_args).is_ok_and(|text| text.lines().count() > before_lines)
+            && v.runs.iter().all(|r| {
+                r.task != failed_task || matches!(r.status, CrewStatus::Landed | CrewStatus::Failed)
+            })
+    });
+    let after_retry = std::fs::read_to_string(&seen_args).unwrap_or_default();
+    let retry_line = after_retry.lines().last().unwrap_or_default();
+    assert!(
+        !retry_line.contains("--resume") && !retry_line.contains("s-fail"),
+        "retry after session cleanup must start a fresh session, got args: {retry_line}"
+    );
+
+    let first_idempotent = client.call(&LocalRequest::CleanSession {
+        task: failed_task.clone(),
+        options: orbist_protocol::SessionCleanupOptions::default(),
+        request_id: Some("idem-1".into()),
+    });
+    let second_idempotent = client.call(&LocalRequest::CleanSession {
+        task: failed_task.clone(),
+        options: orbist_protocol::SessionCleanupOptions::default(),
+        request_id: Some("idem-1".into()),
+    });
+    assert_eq!(first_idempotent, second_idempotent);
+
+    assert!(matches!(
+        client.call(&LocalRequest::CleanSession {
+            task: failed_task.clone(),
+            options: orbist_protocol::SessionCleanupOptions {
+                delete_history: true,
+                delete_history_confirmed: false,
+                ..orbist_protocol::SessionCleanupOptions::default()
+            },
+            request_id: None,
+        }),
+        LocalReply::Refused { .. }
+    ));
+
+    let LocalReply::Output(deleted) = client.call(&LocalRequest::CleanSession {
+        task: failed_task.clone(),
+        options: orbist_protocol::SessionCleanupOptions {
+            delete_history: true,
+            delete_history_confirmed: true,
+            ..orbist_protocol::SessionCleanupOptions::default()
+        },
+        request_id: None,
+    }) else {
+        panic!("expected history deletion output");
+    };
+    assert_eq!(deleted["history_deleted"], serde_json::json!(true));
+
+    let after = client.view_after(&LocalRequest::View);
+    assert!(
+        !after.mates[0]
+            .history
+            .iter()
+            .any(|text| text.contains("failed cleanup target"))
+    );
+    assert!(
+        after.mates[0]
+            .history
+            .iter()
+            .any(|text| text.contains("keep sibling task"))
+    );
+    assert!(after.mates[0].crew.iter().any(|c| c.task == kept_task));
+}

@@ -31,6 +31,7 @@ pub use service::cloud::{
 pub use standalone::dispatch;
 mod state;
 pub mod system1;
+mod task_cli;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 mod tools;
@@ -115,6 +116,9 @@ pub fn start_with_cloud(
     } else {
         service_prefix
     };
+    if arguments.get(1).is_some_and(|arg| arg == "task") {
+        return crate::task_cli::run(&arguments[2..], None);
+    }
     if let Some(code) = dispatch(&arguments, None) {
         return code;
     }

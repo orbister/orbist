@@ -42,7 +42,18 @@ pub fn pin_task(home: &mut Coordinator, task: &TaskId) -> Result<(), Refusal> {
 }
 
 pub fn close_task(home: &mut Coordinator, task: &TaskId, at: u64) -> Result<(), Refusal> {
+    orbist_trace::event!("work.task_closed", "task": task.0.clone());
     mark(home, closed_key(task), &at)
+}
+
+pub fn reopen_task(home: &mut Coordinator, task: &TaskId) -> Result<(), Refusal> {
+    orbist_trace::event!("work.task_reopened", "task": task.0.clone());
+    home.commit_with(None, &[journal::delete(closed_key(task))])
+}
+
+pub fn is_closed(home: &Coordinator, task: &TaskId) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only closed-task lookup");
+    Ok(journal::get::<u64>(home, &closed_key(task))?.is_some())
 }
 
 pub fn mark_delivered(home: &mut Coordinator, task: &TaskId, at: u64) -> Result<(), Refusal> {
@@ -68,8 +79,11 @@ fn expired(home: &Coordinator, task: &TaskId, cutoff: u64) -> Result<bool, Repli
     Ok(closed.is_some_and(|at| at < cutoff) && !pinned && blocked(home, &task.0)?.is_empty())
 }
 
-fn removals(home: &Coordinator, task: &TaskId) -> Result<Vec<Change>, ReplicaError> {
-    orbist_trace::skip!("Pure removal list builder; the retention caller records the removal");
+pub(super) fn task_history_keys(
+    home: &Coordinator,
+    task: &TaskId,
+) -> Result<Vec<String>, ReplicaError> {
+    orbist_trace::skip!("Pure removal key collector; the caller records the deletion");
     let owned = [
         format!("inbox/{}/", task.0),
         format!("mail/{}/", task.0),
@@ -95,7 +109,15 @@ fn removals(home: &Coordinator, task: &TaskId) -> Result<Vec<Change>, ReplicaErr
             keys.push(key);
         }
     }
-    Ok(keys.into_iter().map(journal::delete).collect())
+    Ok(keys)
+}
+
+fn removals(home: &Coordinator, task: &TaskId) -> Result<Vec<Change>, ReplicaError> {
+    orbist_trace::skip!("Pure removal list builder; the retention caller records the removal");
+    Ok(task_history_keys(home, task)?
+        .into_iter()
+        .map(journal::delete)
+        .collect())
 }
 
 pub fn retain_tasks(home: &mut Coordinator, cutoff: u64) -> Result<Vec<TaskId>, ReplicaError> {

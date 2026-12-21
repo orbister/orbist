@@ -3,15 +3,43 @@ use serde::{Deserialize, Serialize};
 pub const DEVICE_RESTART: &str = "device-restart";
 pub const DEVICE_CONTROL: &str = "device-control";
 
+fn default_true() -> bool {
+    orbist_trace::skip!("Serde default helper for additive device control flags");
+    true
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_true(value: &bool) -> bool {
+    orbist_trace::skip!("Serde skip-serializing helper for additive device control flags");
+    *value
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum DeviceControl {
     Restart,
-    Configure { values: Values },
+    Configure {
+        values: Values,
+    },
     SignInCodex,
-    Update { version: String },
-    Reclaim { target: u64 },
-    LimitConcurrency { limit: u32 },
+    Update {
+        version: String,
+    },
+    Reclaim {
+        target: u64,
+    },
+    LimitConcurrency {
+        limit: u32,
+    },
+    CleanSession {
+        task: String,
+        #[serde(default = "default_true", skip_serializing_if = "is_true")]
+        stop_process: bool,
+        #[serde(default = "default_true", skip_serializing_if = "is_true")]
+        forget_session: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
