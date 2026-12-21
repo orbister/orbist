@@ -801,6 +801,8 @@ width = 1440
 height = 900
 props = {showKey=false}
 state = {sel=""}
+
+[[state]]
 name = "settings-schedule-preview"
 width = 1280
 height = 1080
