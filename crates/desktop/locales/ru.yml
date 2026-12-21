@@ -107,7 +107,6 @@ _version: 1
 "Approve": "Одобрить"
 "Approve a Git project and provider on the worker.": "Одобрите проект Git и провайдера на компьютере-исполнителе."
 "Approve on a trusted device or unlock your recovery kit first.": "Сначала подтвердите на доверенном устройстве или разблокируйте комплект восстановления."
-"Ask…": "Спросить…"
 "Ask about this": "Спросить об этом"
 "Ask before a task spends more than": "Спрашивать, когда расходы задачи превысят"
 "Ask before spending more than ${a0}": "Спрашивать перед тратами свыше {a0} $"
@@ -1975,3 +1974,6 @@ _version: 1
 "Workspace": "Рабочее пространство"
 "Test shortcuts": "Проверить сочетания"
 "Undo appearance change": "Отменить изменение оформления"
+
+"{title} · device verification": "{title} · проверка устройства"
+"Ask your first mate…": "Попросите старпома…"

@@ -107,7 +107,6 @@ _version: 1
 "Approve": "Freigeben"
 "Approve a Git project and provider on the worker.": "Genehmige ein Git-Projekt und einen Anbieter auf dem Worker."
 "Approve on a trusted device or unlock your recovery kit first.": "Bestätige zuerst auf einem vertrauenswürdigen Gerät oder entsperre dein Wiederherstellungskit."
-"Ask…": "Fragen…"
 "Ask about this": "Danach fragen"
 "Ask before a task spends more than": "Fragen, bevor eine Aufgabe mehr ausgibt als"
 "Ask before spending more than ${a0}": "Vor Ausgaben über {a0} $ nachfragen"
@@ -2028,3 +2027,6 @@ _version: 1
 "Enter a service name.": "Dienstnamen eingeben."
 "This page is unavailable on {name}. Choose this computer to continue.": "Diese Seite ist auf {name} nicht verfügbar. Diesen Computer auswählen, um fortzufahren."
 "Loading device settings…": "Geräteeinstellungen werden geladen…"
+
+"{title} · device verification": "{title} · Geräteprüfung"
+"Ask your first mate…": "Frag deinen ersten Offizier…"

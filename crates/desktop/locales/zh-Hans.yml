@@ -101,7 +101,6 @@ _version: 1
 "Approve": "批准"
 "Approve a Git project and provider on the worker.": "在工作机上批准 Git 项目和提供商。"
 "Approve on a trusted device or unlock your recovery kit first.": "请先在受信任的设备上批准或解锁恢复包。"
-"Ask…": "提问…"
 "Ask about this": "就此提问"
 "Ask before a task spends more than": "任务花费超过此金额前先询问"
 "Ask before spending more than ${a0}": "花费超过 ${a0} 前询问"
@@ -1956,3 +1955,6 @@ _version: 1
 "Workspace": "工作区"
 "Test shortcuts": "测试快捷键"
 "Undo appearance change": "撤销外观更改"
+
+"{title} · device verification": "{title} · 设备验证"
+"Ask your first mate…": "向大副提问…"

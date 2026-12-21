@@ -880,7 +880,6 @@ _version: 1
 "Approval: Approve": "Aprobación: Aprobar"
 "Approval: Dismiss": "Aprobación: Descartar"
 "Approve": "Aprobar"
-"Ask…": "Pregunta…"
 "Ask about this": "Preguntar sobre esto"
 "Ask before a task spends more than": "Preguntar antes de que una tarea gaste más de"
 "Ask before spending more than ${a0}": "Preguntar antes de gastar más de ${a0}"
@@ -1975,3 +1974,6 @@ _version: 1
 "Workspace": "Espacio de trabajo"
 "Test shortcuts": "Probar atajos"
 "Undo appearance change": "Deshacer cambio de apariencia"
+
+"{title} · device verification": "{title} · verificación local"
+"Ask your first mate…": "Pídele ayuda a tu primer oficial…"

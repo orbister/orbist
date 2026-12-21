@@ -754,3 +754,29 @@ width = 1440
 height = 900
 design = "The main screen"
 board = []
+
+[[state]]
+name = "composer-placement-codex"
+width = 1440
+height = 900
+design = "Visible composer placement labels and Codex sandbox"
+
+[[state.board]]
+file = "Main.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "composer-placement-vi"
+width = 1440
+height = 900
+design = "Visible composer placement labels in Vietnamese"
+
+[[state.board]]
+file = "Main.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}

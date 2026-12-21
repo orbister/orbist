@@ -110,7 +110,6 @@ _version: 1
 "Approve": "Approve"
 "Approve a Git project and provider on the worker.": "Approve a Git project and provider on the worker."
 "Approve on a trusted device or unlock your recovery kit first.": "Approve on a trusted device or unlock your recovery kit first."
-"Ask…": "Ask…"
 "Ask about this": "Ask about this"
 "Ask before a task spends more than": "Ask before a task spends more than"
 "Ask before spending more than ${a0}": "Ask before spending more than ${a0}"
@@ -2029,3 +2028,6 @@ _version: 1
 "Enter a service name.": "Enter a service name."
 "This page is unavailable on {name}. Choose this computer to continue.": "This page is unavailable on {name}. Choose this computer to continue."
 "Loading device settings…": "Loading device settings…"
+
+"{title} · device verification": "{title} · device verification"
+"Ask your first mate…": "Ask your first mate…"

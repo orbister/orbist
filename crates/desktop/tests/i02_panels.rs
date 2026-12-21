@@ -76,7 +76,7 @@ fn independent_rails_follow_window_size_and_keep_the_conversation(cx: &mut TestA
             cx.simulate_resize(size(px(width), px(height)));
             assert!(seen(cx, "Activity"));
             let composer = cx.debug_bounds("stage-composer").expect("composer");
-            let input = cx.debug_bounds("stage-input").expect("input");
+            let input = cx.debug_bounds("composer-input").expect("input");
             assert!(
                 composer.left() >= px(0.)
                     && composer.right() <= px(width)

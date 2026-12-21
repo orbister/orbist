@@ -107,7 +107,6 @@ _version: 1
 "Approve": "Aprovar"
 "Approve a Git project and provider on the worker.": "Aprove um projeto Git e um provedor no computador executor."
 "Approve on a trusted device or unlock your recovery kit first.": "Primeiro, aprove em um dispositivo confiável ou desbloqueie o kit de recuperação."
-"Ask…": "Perguntar…"
 "Ask about this": "Perguntar sobre isto"
 "Ask before a task spends more than": "Perguntar antes que uma tarefa gaste mais de"
 "Ask before spending more than ${a0}": "Perguntar antes de gastar mais de US$ {a0}"
@@ -1975,3 +1974,6 @@ _version: 1
 "Workspace": "Espaço de trabalho"
 "Test shortcuts": "Testar atalhos"
 "Undo appearance change": "Desfazer alteração de aparência"
+
+"{title} · device verification": "{title} · verificação do dispositivo"
+"Ask your first mate…": "Peça ao seu imediato…"

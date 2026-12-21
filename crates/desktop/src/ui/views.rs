@@ -2,7 +2,6 @@ use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Role,
     StatefulInteractiveElement, Styled, canvas, div, px,
 };
-use gpui_component::input::Input;
 
 use super::common::mark;
 use super::common::{button, control, dot, heading, heading_in, icon, keycap, mono, size_of};
@@ -185,11 +184,7 @@ fn greeting_composer(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .items_center()
         .gap(px(10.0))
         .child(icon("brand", 18.0, theme::accent()))
-        .child(
-            div()
-                .flex_1()
-                .child(Input::new(&shell.composer).appearance(false)),
-        )
+        .child(shell.composer_input(cx))
         .child(shell.talk_control(cx))
         .child(shell.dictation.control(cx))
         .into_any_element()
