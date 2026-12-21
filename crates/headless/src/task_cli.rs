@@ -233,4 +233,45 @@ mod tests {
         assert!(parsed.options.delete_history);
         assert!(parsed.options.delete_history_confirmed);
     }
+
+    #[test]
+    fn parses_keep_flags_state_and_rejects_invalid_invocations() {
+        let keep_all: Vec<OsString> = [
+            "clean",
+            "task-9",
+            "--state",
+            "/tmp/orbist-state",
+            "--keep-process",
+            "--keep-session",
+            "--keep-open",
+            "-y",
+        ]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+        let parsed = parse_clean_args(&keep_all).unwrap();
+        assert_eq!(parsed.task, "task-9");
+        assert_eq!(parsed.state, Some(PathBuf::from("/tmp/orbist-state")));
+        assert!(parsed.yes);
+        assert!(!parsed.options.stop_process);
+        assert!(!parsed.options.forget_session);
+        assert!(!parsed.options.close_task);
+        assert!(!parsed.options.delete_history);
+        assert!(!parsed.options.delete_history_confirmed);
+
+        for invalid in [
+            vec![],
+            vec!["other", "task-1"],
+            vec!["clean"],
+            vec!["clean", "task-1", "--state"],
+            vec!["clean", "task-1", "--bogus"],
+            vec!["clean", "task-1", "extra"],
+        ] {
+            let args: Vec<OsString> = invalid.into_iter().map(OsString::from).collect();
+            assert!(parse_clean_args(&args).is_err(), "expected error for {args:?}");
+        }
+
+        let help: Vec<OsString> = ["clean", "--help"].into_iter().map(OsString::from).collect();
+        assert_eq!(parse_clean_args(&help), Err(USAGE.to_owned()));
+    }
 }

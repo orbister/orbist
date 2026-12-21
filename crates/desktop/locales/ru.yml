@@ -1977,7 +1977,7 @@ _version: 1
 "Close the task while keeping it in history": "Закрыть задачу, сохранив её в истории"
 "Delete transcript and history": "Удалить стенограмму и историю"
 "Permanently delete transcript, turns and history on every synced peer": "Безвозвратно удалить стенограмму, ходы и историю на всех синхронизированных узлах"
-"Permanently deletes {records} records ({turns} turns, {messages} messages, {checkpoints} checkpoints) across every synced peer.": "Безвозвратно удаляет {records} записей ({turns} ходов, {messages} сообщений, {checkpoints} контрольных точек) на всех синхронизированных узлах."
+"Permanent deletion on every synced peer · Records {records} · Turns {turns} · Messages {messages} · Checkpoints {checkpoints}": "Безвозвратное удаление на всех синхронизированных устройствах · Записи {records} · Ходы {turns} · Сообщения {messages} · Контрольные точки {checkpoints}"
 "Confirm permanent deletion of transcript and history": "Подтвердить безвозвратное удаление стенограммы и истории"
 "Task is still running. Stop it before cleaning up its session.": "Задача ещё выполняется. Остановите её перед очисткой сеанса."
 "Task is pinned. Unpin it before deleting its transcript and history.": "Задача закреплена. Открепите её перед удалением стенограммы и истории."
@@ -1987,3 +1987,4 @@ _version: 1
 "Session cleaned up": "Сеанс очищен"
 "Session cleaned up; remote process stop queued for reconnect": "Сеанс очищен; остановка удалённого процесса поставлена в очередь до переподключения"
 "Session cleaned up and history deleted": "Сеанс очищен, история удалена"
+"Could not stop processes {pids}. Check them on the worker.": "Не удалось остановить процессы {pids}. Проверьте их на рабочем компьютере."

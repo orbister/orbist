@@ -555,6 +555,45 @@ impl Worker {
         Ok(())
     }
 
+    pub(crate) fn clean_session(
+        &mut self,
+        task: &str,
+        processes: &mut impl orbist_fleet::Processes,
+    ) -> io::Result<orbist_fleet::Cleanup> {
+        let scope = orbist_engine::work::task_job_scope(task);
+        let cleanup = orbist_fleet::cleanup_jobs(&mut self.pools, processes, &scope)
+            .map_err(io::Error::other)?;
+        let mut cleared = false;
+        for entry in self.runs.values_mut() {
+            if entry.attempt.task_id.0 == task && entry.session.take().is_some() {
+                cleared = true;
+            }
+        }
+        if cleared {
+            self.save()?;
+        }
+        orbist_trace::event!(
+            "worker.session_cleaned",
+            "task": task,
+            "terminated": cleanup.terminated.len(),
+            "unresolved": cleanup.unresolved.len(),
+        );
+        Ok(cleanup)
+    }
+
+    fn register_task_job(&mut self, task: &str, pid: u32) {
+        use orbist_fleet::Processes as _;
+        orbist_trace::skip!("Registers spawned worker process identity for exact scoped cleanup");
+        if let Some(identity) = orbist_engine::desktop::HostProcesses.identity(pid) {
+            let job = orbist_fleet::Job {
+                pid,
+                identity,
+                scope: orbist_engine::work::task_job_scope(task),
+            };
+            drop(orbist_fleet::register_job(&mut self.pools, &job));
+        }
+    }
+
     fn start_process(
         &mut self,
         device: &mut Device,
@@ -580,6 +619,7 @@ impl Worker {
                 }
             };
 
+        self.register_task_job(&order.attempt.task_id.0, pid);
         let thread_id = format!("pid-{pid}");
         let run_id = if order.attempt.attempt_id.0.is_empty() {
             format!("run-{pid}")
@@ -740,6 +780,7 @@ impl Worker {
         else {
             return Ok(Some(RESUME_FAILED));
         };
+        self.register_task_job(&attempt.task_id.0, pid);
         if let Some(entry) = self.runs.get_mut(attempt) {
             drop(entry.control.record(
                 Status::Progress,

@@ -1977,7 +1977,7 @@ _version: 1
 "Close the task while keeping it in history": "Đóng tác vụ nhưng vẫn giữ trong lịch sử"
 "Delete transcript and history": "Xóa bản ghi và lịch sử"
 "Permanently delete transcript, turns and history on every synced peer": "Xóa vĩnh viễn bản ghi, các lượt và lịch sử trên mọi thiết bị đồng bộ"
-"Permanently deletes {records} records ({turns} turns, {messages} messages, {checkpoints} checkpoints) across every synced peer.": "Xóa vĩnh viễn {records} bản ghi ({turns} lượt, {messages} tin nhắn, {checkpoints} điểm kiểm tra) trên mọi thiết bị đồng bộ."
+"Permanent deletion on every synced peer · Records {records} · Turns {turns} · Messages {messages} · Checkpoints {checkpoints}": "Xóa vĩnh viễn trên mọi thiết bị đã đồng bộ · Bản ghi {records} · Lượt {turns} · Tin nhắn {messages} · Điểm kiểm tra {checkpoints}"
 "Confirm permanent deletion of transcript and history": "Xác nhận xóa vĩnh viễn bản ghi và lịch sử"
 "Task is still running. Stop it before cleaning up its session.": "Tác vụ vẫn đang chạy. Hãy dừng nó trước khi dọn dẹp phiên."
 "Task is pinned. Unpin it before deleting its transcript and history.": "Tác vụ đang được ghim. Hãy bỏ ghim trước khi xóa bản ghi và lịch sử."
@@ -1987,3 +1987,4 @@ _version: 1
 "Session cleaned up": "Đã dọn dẹp phiên"
 "Session cleaned up; remote process stop queued for reconnect": "Đã dọn dẹp phiên; lệnh dừng tiến trình từ xa đã xếp hàng chờ kết nối lại"
 "Session cleaned up and history deleted": "Đã dọn dẹp phiên và xóa lịch sử"
+"Could not stop processes {pids}. Check them on the worker.": "Không thể dừng các tiến trình {pids}. Hãy kiểm tra trên máy thực thi."

@@ -333,34 +333,9 @@ pub struct Unsent {
     pub words: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
-pub struct SessionCleanupPreview {
-    pub task: String,
-    pub turns: usize,
-    pub desktop_turns: usize,
-    pub inbox_messages: usize,
-    pub checkpoints: usize,
-    pub records: usize,
-    pub pinned: bool,
-    pub has_dependents: bool,
-    pub running: bool,
-    #[serde(default)]
-    pub remote_worker: Option<String>,
-    pub remote_offline: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
-pub struct SessionCleanupResult {
-    pub task: String,
-    pub stopped_pids: Vec<u32>,
-    pub unresolved_pids: Vec<u32>,
-    #[serde(default)]
-    pub queued_remote: Option<String>,
-    pub session_forgotten: bool,
-    pub closed: bool,
-    pub history_deleted: bool,
-    pub deleted_records: usize,
-}
+pub use orbist_engine::work::{
+    SessionCleanupOutcome as SessionCleanupResult, TaskDeletionPreview as SessionCleanupPreview,
+};
 
 pub trait Workspace {
     fn navigation(&self) -> Option<&orbist_engine::desktop::Navigation> {
@@ -522,7 +497,11 @@ pub trait Workspace {
             records: 8,
             pinned: false,
             has_dependents: false,
-            running: false,
+            running: self
+                .first_mates()
+                .iter()
+                .flat_map(|mate| &mate.crew)
+                .any(|crew| crew.key == task && crew.state == CrewState::Working),
             remote_worker: None,
             remote_offline: false,
         })
@@ -535,7 +514,9 @@ pub trait Workspace {
     ) -> Result<SessionCleanupResult, String> {
         orbist_trace::skip!("Fixture session cleanup result");
         if options.delete_history && !options.delete_history_confirmed {
-            return Err("Confirm deleting the transcript and history before proceeding.".to_owned());
+            return Err(
+                "Confirm deleting the transcript and history before proceeding.".to_owned(),
+            );
         }
         Ok(SessionCleanupResult {
             task: task.to_owned(),

@@ -1216,23 +1216,25 @@ async fn coordinate_heartbeat<T: Transport>(
     if let Err(error) = orbist_engine::desktop::resume_pools(coordinator, current.0 / 1000) {
         orbist_trace::err!("cannot resume held account turns: {error}");
     }
-    let online_workers: Vec<String> = coordinator
+    let online_workers: Vec<orbist_protocol::NodeKey> = coordinator
         .worker_profiles()
         .filter(|(node, ..)| {
             coordinator
                 .status(node, current)
                 .is_some_and(|status| status.liveness == orbist_fleet::Liveness::Online)
         })
-        .map(|(node, ..)| node.0.clone())
+        .map(|(node, ..)| node.clone())
         .collect();
     for worker in online_workers {
-        if let Err(error) = orbist_engine::work::apply_pending_remote_cleanups(
+        if let Err(error) = orbist_engine::work::dispatch_pending_remote_cleanups(
             coordinator,
             &worker,
-            &mut orbist_engine::desktop::HostProcesses,
             current.0,
         ) {
-            orbist_trace::err!("cannot apply pending session cleanup for {worker}: {error}");
+            orbist_trace::err!(
+                "cannot dispatch pending session cleanup for {}: {error}",
+                worker.0
+            );
         }
     }
     if let Some(updater) = &agents.updater
@@ -1528,6 +1530,30 @@ async fn follow_orders<T: Transport>(
             device.report_control_outcome(order.id, None, Some(format!("limit:{limit}")));
             if let Err(error) = device.sync(transport).await {
                 orbist_trace::err!("cannot report concurrency limit: {error}");
+            }
+        }
+        DeviceControl::CleanSession { task } => {
+            orbist_trace::event!("worker.control_clean_session", "task": task.as_str());
+            match worker {
+                Some(worker) => match worker.clean_session(&task, &mut orbist_engine::desktop::HostProcesses) {
+                    Ok(cleanup) => {
+                        let outcome = format!(
+                            "cleaned:{}:{}",
+                            cleanup.terminated.len(),
+                            cleanup.unresolved.len()
+                        );
+                        device.report_control_outcome(order.id, None, Some(outcome));
+                    }
+                    Err(error) => {
+                        device.report_control(order.id, Some(error.to_string()));
+                    }
+                },
+                None => {
+                    device.report_control(order.id, Some("worker unavailable".to_owned()));
+                }
+            }
+            if let Err(error) = device.sync(transport).await {
+                orbist_trace::err!("cannot report session cleanup outcome: {error}");
             }
         }
     }

@@ -1975,7 +1975,7 @@ _version: 1
 "Close the task while keeping it in history": "إغلاق المهمة مع إبقائها في السجل"
 "Delete transcript and history": "حذف النص والسجل"
 "Permanently delete transcript, turns and history on every synced peer": "حذف النص والأدوار والسجل نهائياً على كل نظير متزامن"
-"Permanently deletes {records} records ({turns} turns, {messages} messages, {checkpoints} checkpoints) across every synced peer.": "يحذف نهائياً {records} سجلات ({turns} أدوار، {messages} رسائل، {checkpoints} نقاط تحقق) عبر كل نظير متزامن."
+"Permanent deletion on every synced peer · Records {records} · Turns {turns} · Messages {messages} · Checkpoints {checkpoints}": "حذف نهائي على كل جهاز متزامن · السجلات {records} · الأدوار {turns} · الرسائل {messages} · نقاط التحقق {checkpoints}"
 "Confirm permanent deletion of transcript and history": "تأكيد الحذف النهائي للنص والسجل"
 "Task is still running. Stop it before cleaning up its session.": "المهمة لا تزال قيد التشغيل. أوقفها قبل تنظيف جلستها."
 "Task is pinned. Unpin it before deleting its transcript and history.": "المهمة مثبتة. أزل التثبيت قبل حذف النص والسجل."
@@ -1985,3 +1985,4 @@ _version: 1
 "Session cleaned up": "تم تنظيف الجلسة"
 "Session cleaned up; remote process stop queued for reconnect": "تم تنظيف الجلسة؛ أُدرج إيقاف العملية البعيدة في الانتظار لإعادة الاتصال"
 "Session cleaned up and history deleted": "تم تنظيف الجلسة وحذف السجل"
+"Could not stop processes {pids}. Check them on the worker.": "تعذّر إيقاف العمليات {pids}. تحقّق منها على جهاز التنفيذ."

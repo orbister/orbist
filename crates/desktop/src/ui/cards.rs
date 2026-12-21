@@ -544,7 +544,7 @@ fn action_button(
         })
         .text_color(if inert { theme::quiet() } else { theme::text() })
         .text_size(size_of(13.0))
-        .children(glyph(&name).map(|glyph| icon(glyph, 14.0, theme::text())))
+        .children(glyph(&action.label).map(|glyph| icon(glyph, 14.0, theme::text())))
         .child(name)
         .children(cap.map(keycap))
         .on_click(cx.listener(move |shell, _, window, cx| shell.act(index, window, cx)))
@@ -591,7 +591,12 @@ fn footer(shell: &Shell, card: &Card, inert: bool, cx: &mut Context<Shell>) -> g
             Figure::Prototype { .. } | Figure::Tradeoff { .. }
         );
     let leading = if spread {
-        let fix = actions.split_off(actions.len().saturating_sub(1));
+        let count = if card.actions.iter().any(|a| a.label == "Clean up session…") {
+            2
+        } else {
+            1
+        };
+        let fix = actions.split_off(actions.len().saturating_sub(count));
         std::mem::replace(&mut actions, fix)
     } else {
         Vec::new()
@@ -1483,6 +1488,9 @@ fn cleanup_row(
         theme::clear()
     };
     button(id, title)
+        .role(Role::CheckBox)
+        .aria_toggled(checked.into())
+        .aria_description(hint.to_owned())
         .w_full()
         .p(px(10.0))
         .border_1()
@@ -1538,11 +1546,7 @@ fn cleanup_row(
         .into_any_element()
 }
 
-pub fn cleanup_dialog(
-    _shell: &Shell,
-    dialog: &super::CleanupDialog,
-    cx: &mut Context<Shell>,
-) -> AnyElement {
+pub fn cleanup_dialog(dialog: &super::CleanupDialog, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Renders the session cleanup confirmation sheet");
     let opts = dialog.options;
     let preview = &dialog.preview;
@@ -1592,9 +1596,7 @@ pub fn cleanup_dialog(
                 .text_size(size_of(16.0))
                 .child(tr!("Clean up session")),
         )
-        .child(
-            mono(format!("{} · {}", dialog.task, dialog.title), 12.0).text_color(theme::muted()),
-        )
+        .child(mono(dialog.title.clone(), 12.0).text_color(theme::muted()))
         .child(cleanup_row(
             "cleanup-stop-process",
             opts.stop_process,
@@ -1634,7 +1636,7 @@ pub fn cleanup_dialog(
 
     if opts.delete_history {
         let summary = tr!(
-            "Permanently deletes {records} records ({turns} turns, {messages} messages, {checkpoints} checkpoints) across every synced peer.",
+            "Permanent deletion on every synced peer · Records {records} · Turns {turns} · Messages {messages} · Checkpoints {checkpoints}",
             records = preview.records,
             turns = preview.turns + preview.desktop_turns,
             messages = preview.inbox_messages,
@@ -1670,8 +1672,7 @@ pub fn cleanup_dialog(
             theme::accent()
         };
         body = body.child(
-            div()
-                .id(("cleanup-warning", index))
+            control(("cleanup-warning", index), Role::Status, text.clone())
                 .p(px(8.0))
                 .rounded(px(6.0))
                 .border_1()
@@ -1717,18 +1718,29 @@ pub fn cleanup_dialog(
                     })
                     .text_size(size_of(13.0))
                     .child(confirm_label)
-                    .on_click(cx.listener(|shell, _, window, cx| {
-                        shell.confirm_cleanup_dialog(window, cx);
-                    })),
+                    .when(!dialog.can_confirm(), |button| {
+                        button.opacity(0.5).cursor_default()
+                    })
+                    .when(dialog.can_confirm(), |button| {
+                        button.on_click(cx.listener(|shell, _, window, cx| {
+                            shell.confirm_cleanup_dialog(window, cx);
+                        }))
+                    }),
             ),
     );
 
     let wrapper = control(
-        SharedString::from("session-cleanup-dialog"),
+        "session-cleanup-dialog",
         Role::Dialog,
-        tr!("Clean up session"),
+        tr!("Clean up session…"),
     )
-    .mt(px(90.0))
-    .child(body);
-    scrim().child(wrapper).into_any_element()
+    .max_h(relative(1.0))
+    .overflow_y_scroll()
+    .child(body.flex_none());
+    scrim()
+        .occlude()
+        .items_center()
+        .p(px(16.0))
+        .child(wrapper)
+        .into_any_element()
 }

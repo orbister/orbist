@@ -1384,7 +1384,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("page-input").value = page.text;
     $("page-input").oninput = event => { page.text = event.target.value; };
   }
-  function openCleanSession(key) {
+  function openCleanSession(key, back = () => openTask(key)) {
     const item = task(key);
     if (!item) return;
     const running = item.state === "working";
@@ -1395,23 +1395,45 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <label class="row"><input type="checkbox" id="clean-close" checked><span><strong>Remove from stage and lists</strong> — Close the task while keeping it in history</span></label>
       <label class="row"><input type="checkbox" id="clean-del"><span><strong>Delete transcript and history</strong> — Permanently delete transcript, turns and history on every synced peer</span></label>
       <div id="clean-del-confirm-box" class="stack" hidden>
-        <p class="muted small">Permanently deletes 8 records (5 turns, 1 message, 1 checkpoint) across every synced peer.</p>
+        <p class="muted small">Permanent deletion on every synced peer · Records 8 · Turns 5 · Messages 1 · Checkpoints 1</p>
         <label class="row"><input type="checkbox" id="clean-del-confirm"><span>Confirm permanent deletion of transcript and history</span></label>
       </div>
       ${running ? '<p class="muted small" id="clean-refusal">Task is still running. Stop it before cleaning up its session.</p>' : '<output id="clean-status" class="muted small"></output>'}
       <div class="row"><button class="button" type="button" id="clean-cancel">Cancel</button><button class="button primary" type="button" id="clean-confirm" ${running ? "disabled" : ""}>Clean up session</button></div>
     </div>`, { label: "Clean up session" });
-    $("clean-del").onchange = event => {
-      $("clean-del-confirm-box").hidden = !event.target.checked;
-      $("clean-confirm").textContent = event.target.checked ? "Delete and clean up" : "Clean up session";
+    const update = () => {
+      const deleting = $("clean-del").checked;
+      $("clean-del-confirm-box").hidden = !deleting;
+      if (!deleting) $("clean-del-confirm").checked = false;
+      $("clean-confirm").textContent = deleting ? "Delete and clean up" : "Clean up session";
+      $("clean-confirm").disabled = running || (deleting ? !$("clean-del-confirm").checked :
+        !["clean-proc", "clean-sess", "clean-close"].some(id => $(id).checked));
     };
-    $("clean-cancel").onclick = () => openTask(key);
+    for (const id of ["clean-proc", "clean-sess", "clean-close", "clean-del", "clean-del-confirm"]) $(id).onchange = update;
+    update();
+    $("clean-cancel").onclick = back;
     $("clean-confirm").onclick = () => {
-      if ($("clean-del").checked && !$("clean-del-confirm").checked) {
-        $("clean-status").textContent = "Confirm deleting the transcript and history before proceeding.";
-        return;
+      if ($("clean-confirm").disabled) return;
+      const deleting = $("clean-del").checked;
+      if ($("clean-sess").checked) {
+        state.forgotten ||= {};
+        state.forgotten[key] = true;
       }
-      $("clean-status").textContent = $("clean-del").checked ? "Session cleaned up and history deleted" : "Session cleaned up";
+      if (deleting || $("clean-close").checked) {
+        const owner = state.projects.find(p => p.crew.includes(key) || p.requests?.some(r => r.key === key));
+        owner.crew = owner.crew.filter(id => id !== key);
+        owner.requests = (owner.requests || []).filter(r => r.key !== key);
+        if (deleting) {
+          delete state.runs[key];
+          owner.history = owner.history.filter(([who]) => who !== key);
+        } else {
+          owner.history.push([key, item.name + " · " + item.note]);
+        }
+      }
+      save();
+      renderStage();
+      overlay.close();
+      announce(deleting ? "Session cleaned up and history deleted" : "Session cleaned up", true);
     };
   }
   function openTask(key) {
@@ -1541,8 +1563,24 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   document.querySelectorAll(".quota-switch").forEach(button => button.addEventListener("click", () => openAccounts(button.dataset.provider)));
   function openCards() {
     const summary = state.active === "global" ? (state.summary || []).map(line=>`<article class="list-row">${escape(line)}</article>`).join("") : "";
-    const rows = summary + setupRow() + openCardKeys().map(taskRow).join("");
+    const rows = summary + setupRow() + openCardKeys().map(key => {
+      if (task(key).state !== "failed") return taskRow(key);
+      return `<article class="stack">${taskRow(key)}<div class="row wrap">
+        <button class="button primary" data-retry="${key}">Retry</button>
+        <button class="button" data-clean="${key}">Clean up session…</button>
+        <button class="button" data-aside="${key}">Not now</button>
+      </div></article>`;
+    }).join("");
     modal("Cards", rows ? '<div class="list">' + rows + "</div>" : '<p class="muted">No decisions or results to review.</p>', { label: project().name, kind: "cards" });
+    overlay.querySelectorAll("[data-clean]").forEach(button => button.onclick = () => openCleanSession(button.dataset.clean, openCards));
+    overlay.querySelectorAll("[data-aside]").forEach(button => button.onclick = () => putAside([button.dataset.aside]));
+    overlay.querySelectorAll("[data-retry]").forEach(button => button.onclick = () => {
+      const key = button.dataset.retry;
+      state.runs[key] = {worker: "studio", sequence: 1, attempts: [state.forgotten?.[key] ? "New session" : "Retry"]};
+      save();
+      renderStage();
+      openTask(key);
+    });
   }
   function openCardKeys() {
     return orderedCrew().filter(key => ["waiting", "landed", "failed"].includes(task(key).state) && !(state.aside || []).includes(key));

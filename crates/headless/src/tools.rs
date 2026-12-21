@@ -201,7 +201,6 @@ fn is_builtin(tool: &str) -> bool {
     orbist_trace::skip!("is_builtin is a pure read over its arguments and records nothing");
     ORBIST_ACTIONS.contains(&tool)
         || tool == "system1_requery"
-        || tool == "task_clean"
         || tool == TOOL_DISCOVER
         || tool == TOOL_SCHEMA
 }
@@ -291,9 +290,7 @@ pub(crate) fn offered(home: &mut Coordinator, agent: &str) -> Result<Vec<String>
         .tools
         .iter()
         .filter(|tool| {
-            ORBIST_ACTIONS.contains(&tool.as_str())
-                || tool.as_str() == "system1_requery"
-                || tool.as_str() == "task_clean"
+            ORBIST_ACTIONS.contains(&tool.as_str()) || tool.as_str() == "system1_requery"
         })
         .cloned()
         .collect();

@@ -1958,7 +1958,7 @@ _version: 1
 "Close the task while keeping it in history": "关闭任务但保留在历史记录中"
 "Delete transcript and history": "删除记录和历史"
 "Permanently delete transcript, turns and history on every synced peer": "在所有同步设备上永久删除记录、轮次和历史"
-"Permanently deletes {records} records ({turns} turns, {messages} messages, {checkpoints} checkpoints) across every synced peer.": "将在所有同步设备上永久删除 {records} 条记录（{turns} 轮、{messages} 条消息、{checkpoints} 个检查点）。"
+"Permanent deletion on every synced peer · Records {records} · Turns {turns} · Messages {messages} · Checkpoints {checkpoints}": "在所有同步设备上永久删除 · 记录 {records} · 轮次 {turns} · 消息 {messages} · 检查点 {checkpoints}"
 "Confirm permanent deletion of transcript and history": "确认永久删除记录和历史"
 "Task is still running. Stop it before cleaning up its session.": "任务仍在运行。请先停止任务再清理其会话。"
 "Task is pinned. Unpin it before deleting its transcript and history.": "任务已固定。请先取消固定再删除其记录和历史。"
@@ -1968,3 +1968,4 @@ _version: 1
 "Session cleaned up": "会话已清理"
 "Session cleaned up; remote process stop queued for reconnect": "会话已清理；远程进程停止已排队等待重连"
 "Session cleaned up and history deleted": "会话已清理且历史已删除"
+"Could not stop processes {pids}. Check them on the worker.": "无法停止进程 {pids}。请在执行计算机上检查。"

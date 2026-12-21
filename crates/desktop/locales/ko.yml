@@ -1977,7 +1977,7 @@ _version: 1
 "Close the task while keeping it in history": "기록은 유지한 채 작업을 닫습니다"
 "Delete transcript and history": "대화 기록 및 이력 삭제"
 "Permanently delete transcript, turns and history on every synced peer": "동기화된 모든 피어에서 대화 기록, 턴 및 이력을 영구 삭제합니다"
-"Permanently deletes {records} records ({turns} turns, {messages} messages, {checkpoints} checkpoints) across every synced peer.": "동기화된 모든 피어에서 {records}개 레코드({turns}턴, {messages}개 메시지, {checkpoints}개 체크포인트)를 영구 삭제합니다."
+"Permanent deletion on every synced peer · Records {records} · Turns {turns} · Messages {messages} · Checkpoints {checkpoints}": "동기화된 모든 기기에서 영구 삭제 · 기록 {records} · 턴 {turns} · 메시지 {messages} · 체크포인트 {checkpoints}"
 "Confirm permanent deletion of transcript and history": "대화 기록 및 이력의 영구 삭제 확인"
 "Task is still running. Stop it before cleaning up its session.": "작업이 아직 실행 중입니다. 세션을 정리하기 전에 먼저 중지하세요."
 "Task is pinned. Unpin it before deleting its transcript and history.": "작업이 고정되어 있습니다. 대화 기록과 이력을 삭제하기 전에 고정을 해제하세요."
@@ -1987,3 +1987,4 @@ _version: 1
 "Session cleaned up": "세션이 정리되었습니다"
 "Session cleaned up; remote process stop queued for reconnect": "세션이 정리되었습니다. 원격 프로세스 중지가 재연결을 위해 대기열에 추가되었습니다"
 "Session cleaned up and history deleted": "세션이 정리되고 이력이 삭제되었습니다"
+"Could not stop processes {pids}. Check them on the worker.": "프로세스 {pids}을(를) 중지할 수 없습니다. 작업 컴퓨터에서 확인하세요."

@@ -1977,7 +1977,7 @@ _version: 1
 "Close the task while keeping it in history": "履歴に残したままタスクを閉じます"
 "Delete transcript and history": "トランスクリプトと履歴を削除"
 "Permanently delete transcript, turns and history on every synced peer": "同期されたすべてのピアからトランスクリプト、ターン、履歴を完全に削除します"
-"Permanently deletes {records} records ({turns} turns, {messages} messages, {checkpoints} checkpoints) across every synced peer.": "同期されたすべてのピアから {records} 件のレコード（{turns} ターン、{messages} メッセージ、{checkpoints} チェックポイント）を完全に削除します。"
+"Permanent deletion on every synced peer · Records {records} · Turns {turns} · Messages {messages} · Checkpoints {checkpoints}": "すべての同期端末で完全に削除 · レコード {records} · ターン {turns} · メッセージ {messages} · チェックポイント {checkpoints}"
 "Confirm permanent deletion of transcript and history": "トランスクリプトと履歴の完全削除を確認"
 "Task is still running. Stop it before cleaning up its session.": "タスクはまだ実行中です。セッションをクリーンアップする前に停止してください。"
 "Task is pinned. Unpin it before deleting its transcript and history.": "タスクはピン留めされています。トランスクリプトと履歴を削除する前にピン留めを解除してください。"
@@ -1987,3 +1987,4 @@ _version: 1
 "Session cleaned up": "セッションをクリーンアップしました"
 "Session cleaned up; remote process stop queued for reconnect": "セッションをクリーンアップしました。リモートプロセスの停止は再接続時に実行されます"
 "Session cleaned up and history deleted": "セッションをクリーンアップし、履歴を削除しました"
+"Could not stop processes {pids}. Check them on the worker.": "プロセス {pids} を停止できませんでした。実行マシンで確認してください。"

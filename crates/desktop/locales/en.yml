@@ -1977,7 +1977,7 @@ _version: 1
 "Close the task while keeping it in history": "Close the task while keeping it in history"
 "Delete transcript and history": "Delete transcript and history"
 "Permanently delete transcript, turns and history on every synced peer": "Permanently delete transcript, turns and history on every synced peer"
-"Permanently deletes {records} records ({turns} turns, {messages} messages, {checkpoints} checkpoints) across every synced peer.": "Permanently deletes {records} records ({turns} turns, {messages} messages, {checkpoints} checkpoints) across every synced peer."
+"Permanent deletion on every synced peer · Records {records} · Turns {turns} · Messages {messages} · Checkpoints {checkpoints}": "Permanent deletion on every synced peer · Records {records} · Turns {turns} · Messages {messages} · Checkpoints {checkpoints}"
 "Confirm permanent deletion of transcript and history": "Confirm permanent deletion of transcript and history"
 "Task is still running. Stop it before cleaning up its session.": "Task is still running. Stop it before cleaning up its session."
 "Task is pinned. Unpin it before deleting its transcript and history.": "Task is pinned. Unpin it before deleting its transcript and history."
@@ -1987,3 +1987,4 @@ _version: 1
 "Session cleaned up": "Session cleaned up"
 "Session cleaned up; remote process stop queued for reconnect": "Session cleaned up; remote process stop queued for reconnect"
 "Session cleaned up and history deleted": "Session cleaned up and history deleted"
+"Could not stop processes {pids}. Check them on the worker.": "Could not stop processes {pids}. Check them on the worker."

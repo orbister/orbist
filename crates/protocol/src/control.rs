@@ -12,6 +12,7 @@ pub enum DeviceControl {
     Update { version: String },
     Reclaim { target: u64 },
     LimitConcurrency { limit: u32 },
+    CleanSession { task: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

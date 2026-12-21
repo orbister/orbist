@@ -50,6 +50,7 @@ pub(crate) enum Report {
     Webhook(webhook::Delivery),
     Review(TaskId, u64, Sender<Result<(), Refusal>>),
     Authorize(String, Sender<Result<(), orbist_protocol::Refusal>>),
+    Started(String, u32, Option<orbist_fleet::Identity>),
     Session(String, String),
     Observation(String, execution::limits::Observation),
     Ask(String, Ask, Sender<bool>),
@@ -75,6 +76,7 @@ impl Report {
             }
             Self::Observation(..)
             | Self::Webhook(_)
+            | Self::Started(..)
             | Self::Session(..)
             | Self::SignIn
             | Self::Quota(..) => Ok(()),
@@ -542,20 +544,31 @@ impl Service {
                 reports: self.reports.clone(),
             };
             thread::spawn(move || {
-                let outcome = desktop::drive_checked(&order, &reporter, || {
-                    let (answer, decision) = channel();
-                    let request = Report::Authorize(reporter.task.clone(), answer);
-                    let denied = || {
-                        std::io::Error::new(
-                            std::io::ErrorKind::PermissionDenied,
-                            orbist_protocol::Refusal::Revoked,
-                        )
-                    };
-                    reporter.reports.send(request).map_err(|_| denied())?;
-                    decision.recv().map_err(|_| denied())?.map_err(|reason| {
-                        std::io::Error::new(std::io::ErrorKind::PermissionDenied, reason)
-                    })
-                });
+                use orbist_fleet::Processes as _;
+                let started_reports = reporter.reports.clone();
+                let started_task = reporter.task.clone();
+                let outcome = desktop::drive_registered(
+                    &order,
+                    &reporter,
+                    || {
+                        let (answer, decision) = channel();
+                        let request = Report::Authorize(reporter.task.clone(), answer);
+                        let denied = || {
+                            std::io::Error::new(
+                                std::io::ErrorKind::PermissionDenied,
+                                orbist_protocol::Refusal::Revoked,
+                            )
+                        };
+                        reporter.reports.send(request).map_err(|_| denied())?;
+                        decision.recv().map_err(|_| denied())?.map_err(|reason| {
+                            std::io::Error::new(std::io::ErrorKind::PermissionDenied, reason)
+                        })
+                    },
+                    move |pid| {
+                        let identity = desktop::HostProcesses.identity(pid);
+                        drop(started_reports.send(Report::Started(started_task, pid, identity)));
+                    },
+                );
                 drop(reporter.reports.send(Report::Done(
                     reporter.task.clone(),
                     order.stop_switch(),
@@ -838,6 +851,20 @@ impl Service {
                 self.take_quota(home, started, results);
                 Ok(())
             }
+            Report::Started(task, pid, identity) => {
+                if let Some(identity) = identity {
+                    orbist_fleet::register_job(
+                        &mut desktop::Journal(home),
+                        &orbist_fleet::Job {
+                            pid,
+                            identity,
+                            scope: work::task_job_scope(&task),
+                        },
+                    )
+                } else {
+                    Ok(())
+                }
+            }
             Report::Observation(task, event) => desktop::observation(home, &task, &event),
             Report::Session(task, session) => {
                 self.recovery.invalidate_active();
@@ -884,6 +911,11 @@ impl Service {
                 }
                 self.interrupt_approvals(&task);
                 self.stops.remove(&task);
+                drop(orbist_fleet::cleanup_jobs(
+                    &mut desktop::Journal(home),
+                    &mut desktop::HostProcesses,
+                    &work::task_job_scope(&task),
+                ));
                 self.capture(home);
                 desktop::settle_run(home, self.setup(), &task, outcome)
                     .and_then(|()| delivery::stage(home, &task))

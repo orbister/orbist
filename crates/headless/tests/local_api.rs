@@ -686,7 +686,13 @@ fn pinned_task_survives_retention_and_scrubbed_export_reopens() {
 
 #[test]
 fn failed_session_cleanup_via_local_api_and_cli() {
-    let (_guard, dir, bin) = bench("session-clean");
+    let dir = scratch("session-clean");
+    let bin = agent(
+        &dir,
+        r#"read line
+printf '{"type":"result","is_error":true,"session_id":"s-fail","result":"failed"}\n'
+"#,
+    );
     let state = dir.join("home");
     let (_home, _) = coordinator(&state, &bin, &[]);
     let mut client = Client::connect(&state);

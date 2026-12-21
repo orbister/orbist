@@ -25,6 +25,7 @@ pub fn crew_card(crew: &Crewmate) -> Card {
             .action(primary("Choose"))
             .action(secondary("Not now", Hotkey::Primary("shift-m"))),
         CrewState::Failed => card
+            .task(&crew.key)
             .steps(
                 "What happened",
                 vec![
@@ -105,6 +106,7 @@ pub fn turn_failed() -> Card {
         "The turn failed",
         "FM3K-118 · codex · 6m",
     )
+    .task("FM3K-118")
     .lead("Nothing was lost. The task keeps its place.")
     .figure(Figure::Log {
         lines: [

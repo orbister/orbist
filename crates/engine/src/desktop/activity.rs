@@ -155,11 +155,12 @@ impl Processes for HostProcesses {
         #[cfg(unix)]
         {
             use rustix::process::{Pid, Signal, getpgid, kill_process, kill_process_group};
+            let own_pgid = getpgid(None).ok();
             i32::try_from(pid)
                 .ok()
                 .and_then(Pid::from_raw)
                 .is_some_and(|target| {
-                    if getpgid(Some(target)) == Ok(target) {
+                    if getpgid(Some(target)) == Ok(target) && own_pgid != Some(target) {
                         kill_process_group(target, Signal::TERM).is_ok()
                             || kill_process(target, Signal::TERM).is_ok()
                     } else {

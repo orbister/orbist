@@ -1977,7 +1977,7 @@ _version: 1
 "Close the task while keeping it in history": "Fermer la tâche tout en la conservant dans l'historique"
 "Delete transcript and history": "Supprimer la transcription et l'historique"
 "Permanently delete transcript, turns and history on every synced peer": "Supprimer définitivement la transcription, les tours et l'historique sur chaque pair synchronisé"
-"Permanently deletes {records} records ({turns} turns, {messages} messages, {checkpoints} checkpoints) across every synced peer.": "Supprime définitivement {records} enregistrements ({turns} tours, {messages} messages, {checkpoints} points de contrôle) sur chaque pair synchronisé."
+"Permanent deletion on every synced peer · Records {records} · Turns {turns} · Messages {messages} · Checkpoints {checkpoints}": "Suppression définitive sur tous les appareils synchronisés · Entrées {records} · Tours {turns} · Messages {messages} · Points de contrôle {checkpoints}"
 "Confirm permanent deletion of transcript and history": "Confirmer la suppression définitive de la transcription et de l'historique"
 "Task is still running. Stop it before cleaning up its session.": "La tâche est encore en cours. Arrêtez-la avant de nettoyer sa session."
 "Task is pinned. Unpin it before deleting its transcript and history.": "La tâche est épinglée. Désépinglez-la avant de supprimer sa transcription et son historique."
@@ -1987,3 +1987,4 @@ _version: 1
 "Session cleaned up": "Session nettoyée"
 "Session cleaned up; remote process stop queued for reconnect": "Session nettoyée ; l'arrêt du processus distant est en attente de reconnexion"
 "Session cleaned up and history deleted": "Session nettoyée et historique supprimé"
+"Could not stop processes {pids}. Check them on the worker.": "Impossible d’arrêter les processus {pids}. Vérifiez-les sur la machine de travail."

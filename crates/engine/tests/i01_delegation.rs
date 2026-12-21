@@ -780,3 +780,253 @@ fn session_cleanup_stops_registered_process_forgets_session_closes_and_deletes_h
         work::apply_pending_remote_cleanups(&mut coord, "worker-offline", &mut procs, 60).unwrap();
     assert!(applied_twice.is_empty());
 }
+
+#[cfg(unix)]
+#[test]
+fn session_cleanup_terminates_only_exact_registered_process_tree() {
+    use orbist_engine::desktop::{HostProcesses, Journal};
+    use orbist_fleet::{Job, Processes as _, register_job};
+    use orbist_protocol::SessionCleanupOptions;
+    use std::os::unix::process::CommandExt as _;
+    use std::process::{Command as OsCommand, Stdio};
+    use std::time::{Duration, Instant};
+
+    let mut coord = home(&scratch("cleanup-proc-tree"));
+    let target = NavigationTarget::Global;
+    let task = work::submit(
+        &mut coord,
+        "captain",
+        &Command::Ask {
+            request: RequestId("pt-1".into()),
+            target,
+            capture: Capture::Typed("process tree cleanup".into()),
+        },
+    )
+    .unwrap()
+    .unwrap()
+    .task;
+
+    let mut leader = OsCommand::new("sh")
+        .args(["-c", "sleep 60 & echo $!; wait"])
+        .process_group(0)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut sibling = OsCommand::new("sleep")
+        .arg("60")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+
+    let mut child_pid_text = String::new();
+    {
+        use std::io::{BufRead, BufReader};
+        let mut reader = BufReader::new(leader.stdout.take().unwrap());
+        reader.read_line(&mut child_pid_text).unwrap();
+    }
+    let child_pid: u32 = child_pid_text.trim().parse().unwrap();
+    let leader_pid = leader.id();
+    let sibling_pid = sibling.id();
+
+    let identity = HostProcesses.identity(leader_pid).unwrap();
+    register_job(
+        &mut Journal(&mut coord),
+        &Job {
+            pid: leader_pid,
+            identity,
+            scope: work::task_job_scope(&task.0),
+        },
+    )
+    .unwrap();
+
+    let outcome = work::clean_task_session(
+        &mut coord,
+        &task,
+        work::SessionCleanupInput {
+            running: false,
+            pinned: false,
+            has_dependents: false,
+            remote_offline: false,
+            options: SessionCleanupOptions::default(),
+        },
+        None,
+        "req-tree",
+        10,
+        &mut HostProcesses,
+    )
+    .unwrap();
+    assert_eq!(outcome.stopped_pids, vec![leader_pid]);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if leader.try_wait().unwrap().is_some() && HostProcesses.identity(child_pid).is_none() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "expected registered process group leader and child to exit"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+
+    assert!(
+        sibling.try_wait().unwrap().is_none(),
+        "unrelated sibling process must remain running"
+    );
+    assert!(HostProcesses.identity(sibling_pid).is_some());
+    let _ = sibling.kill();
+    let _ = sibling.wait();
+}
+
+#[test]
+fn session_cleanup_remote_dispatch_exact_keys_and_fresh_retry() {
+    use orbist_engine::desktop::{self, Journal};
+    use orbist_engine::execution::{AgentSession, agent_session, keep_session};
+    use orbist_fleet::{Identity, Job, Processes, register_job};
+    use orbist_protocol::{DeviceControl, NodeKey, SessionCleanupOptions};
+    use std::collections::BTreeMap;
+
+    #[derive(Default)]
+    struct FakeProcesses {
+        running: BTreeMap<u32, Identity>,
+        killed: Vec<u32>,
+    }
+
+    impl Processes for FakeProcesses {
+        fn identity(&self, pid: u32) -> Option<Identity> {
+            self.running.get(&pid).cloned()
+        }
+        fn terminate(&mut self, pid: u32) -> bool {
+            self.killed.push(pid);
+            self.running.remove(&pid).is_some()
+        }
+    }
+
+    let mut coord = home(&scratch("cleanup-remote-exact"));
+    let target = NavigationTarget::Global;
+    let make_ask = |req: &str, text: &str| Command::Ask {
+        request: RequestId(req.into()),
+        target,
+        capture: Capture::Typed(text.into()),
+    };
+    let task_a = work::submit(&mut coord, "captain", &make_ask("r1", "task a"))
+        .unwrap()
+        .unwrap()
+        .task;
+    let task_b = work::submit(&mut coord, "captain", &make_ask("r2", "task b"))
+        .unwrap()
+        .unwrap()
+        .task;
+
+    keep_session(
+        &mut Journal(&mut coord),
+        &task_a.0,
+        &AgentSession {
+            account: "claude".into(),
+            mode: "Auto".into(),
+            session: "sess-a".into(),
+            confirmed: Some("sess-a".into()),
+            ..AgentSession::default()
+        },
+    )
+    .unwrap();
+
+    let mut procs = FakeProcesses::default();
+    let bad_id = work::clean_task_session(
+        &mut coord,
+        &TaskId("bad/id".into()),
+        work::SessionCleanupInput {
+            running: false,
+            pinned: false,
+            has_dependents: false,
+            remote_offline: false,
+            options: SessionCleanupOptions::default(),
+        },
+        None,
+        "req-bad",
+        1,
+        &mut procs,
+    );
+    assert!(bad_id.is_err());
+
+    let cleaned = work::clean_task_session(
+        &mut coord,
+        &task_a,
+        work::SessionCleanupInput {
+            running: false,
+            pinned: false,
+            has_dependents: false,
+            remote_offline: false,
+            options: SessionCleanupOptions::default(),
+        },
+        None,
+        "req-fresh",
+        10,
+        &mut procs,
+    )
+    .unwrap();
+    assert!(cleaned.closed);
+    assert!(cleaned.session_forgotten);
+    assert!(work::is_closed(&coord, &task_a).unwrap());
+    assert!(work::history(&coord, target).unwrap().iter().any(|t| t.task == task_a));
+    assert!(agent_session(&Journal(&mut coord), &task_a.0).unwrap().is_none());
+
+    desktop::queue_run(&mut coord, &task_a.0).unwrap();
+    assert!(!work::is_closed(&coord, &task_a).unwrap());
+    assert!(agent_session(&Journal(&mut coord), &task_a.0).unwrap().is_none());
+    assert_eq!(work::generation(&coord, &task_a).unwrap(), 1);
+
+    let worker = NodeKey("worker-remote-1".into());
+    let local_id = Identity {
+        started: 777,
+        command: "local-unrelated".into(),
+    };
+    register_job(
+        &mut Journal(&mut coord),
+        &Job {
+            pid: 7777,
+            identity: local_id.clone(),
+            scope: work::task_job_scope(&task_b.0),
+        },
+    )
+    .unwrap();
+    procs.running.insert(7777, local_id);
+
+    let queued = work::clean_task_session(
+        &mut coord,
+        &task_b,
+        work::SessionCleanupInput {
+            running: false,
+            pinned: false,
+            has_dependents: false,
+            remote_offline: true,
+            options: SessionCleanupOptions::default(),
+        },
+        Some(&worker.0),
+        "req-remote-once",
+        20,
+        &mut procs,
+    )
+    .unwrap();
+    assert_eq!(queued.queued_remote.as_deref(), Some("worker-remote-1"));
+    assert!(
+        procs.killed.is_empty(),
+        "remote cleanup must never terminate local processes on coordinator"
+    );
+
+    let settled_before = work::dispatch_pending_remote_cleanups(&mut coord, &worker, 30).unwrap();
+    assert!(settled_before.is_empty());
+    let ordered = coord.control(&worker).unwrap().unwrap();
+    assert_eq!(
+        ordered.order.action,
+        DeviceControl::CleanSession {
+            task: task_b.0.clone()
+        }
+    );
+    assert_eq!(ordered.state, orbist_fleet::ControlState::Waiting);
+
+    let preview_missing =
+        work::preview_task_deletion(&coord, &TaskId("nonexistent".into()), false, None, false)
+            .unwrap();
+    assert_eq!(preview_missing.records, 0);
+}

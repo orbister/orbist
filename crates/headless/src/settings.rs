@@ -923,6 +923,15 @@ pub(crate) fn clean_session(
         now,
         &mut desktop::HostProcesses,
     )?;
+    if !remote_offline
+        && let Some(worker) = outcome.queued_remote.as_ref()
+    {
+        drop(work::dispatch_pending_remote_cleanups(
+            home,
+            &NodeKey(worker.clone()),
+            now,
+        ));
+    }
     orbist_trace::event!(
         "settings.session_cleaned",
         "task": task,

@@ -2,8 +2,9 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use orbist_domain::tasks::TaskId;
-use orbist_fleet::{Cleanup, Coordinator, Identity, Job, Processes, ReplicaError};
-use orbist_protocol::SessionCleanupOptions;
+use orbist_fleet::{Cleanup, ControlState, Coordinator, Identity, Job, Processes, ReplicaError};
+use orbist_protocol::{DeviceControl, NodeKey, SessionCleanupOptions};
+use orbist_store::Scope;
 use serde::{Deserialize, Serialize};
 
 use super::{blocked, crew::has_plan_dependents, is_pinned, retention};
@@ -162,6 +163,8 @@ pub struct PendingRemoteCleanup {
     pub stop_process: bool,
     pub created_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control_order_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub applied_at: Option<u64>,
 }
 
@@ -201,14 +204,29 @@ pub fn has_dependents(home: &Coordinator, task: &TaskId) -> Result<bool, Replica
     Ok(!blocked(home, &task.0)?.is_empty() || has_plan_dependents(home, task)?)
 }
 
+fn valid_task_id(task: &str) -> bool {
+    orbist_trace::skip!("Pure task-id segment validator for exact journal key boundaries");
+    !task.is_empty() && !task.contains('/')
+}
+
 fn all_task_history_keys(
     home: &Coordinator,
     task: &TaskId,
 ) -> Result<Vec<String>, ReplicaError> {
     orbist_trace::skip!("Collects all replicated keys owned by a single task");
+    if !valid_task_id(&task.0) {
+        return Ok(Vec::new());
+    }
+    let existing: BTreeSet<String> = home
+        .records(Scope::Engine)?
+        .into_iter()
+        .map(|record| record.key)
+        .collect();
     let mut keys = BTreeSet::new();
     for key in retention::task_history_keys(home, task)? {
-        keys.insert(key);
+        if existing.contains(&key) {
+            keys.insert(key);
+        }
     }
     let exact = [
         format!("desktop/run/{}", task.0),
@@ -222,15 +240,20 @@ fn all_task_history_keys(
         format!("inbox-cursor/{}", task.0),
         format!("evidence/{}", task.0),
         format!("criteria/{}", task.0),
+        format!("checkpoint/{}", task.0),
+        format!("retry-limit/{}", task.0),
+        format!("route-job/{}", task.0),
+        format!("long-job/{}", task.0),
     ];
     for key in exact {
-        keys.insert(key);
+        if existing.contains(&key) {
+            keys.insert(key);
+        }
     }
     let prefixes = [
         format!("desktop/turn/{}/", task.0),
         format!("desktop/rewound/{}/", task.0),
         format!("checkpoint/{}/", task.0),
-        format!("job/{}/", task_job_scope(&task.0)),
     ];
     for prefix in prefixes {
         for key in journal::keys(home, &prefix)? {
@@ -282,9 +305,11 @@ pub fn preview_task_deletion(
                 || k.starts_with(&format!("mail/{}/", task.0))
         })
         .count();
+    let checkpoint_exact = format!("checkpoint/{}", task.0);
+    let checkpoint_prefix = format!("checkpoint/{}/", task.0);
     let checkpoints = keys
         .iter()
-        .filter(|k| k.starts_with(&format!("checkpoint/{}/", task.0)))
+        .filter(|k| *k == &checkpoint_exact || k.starts_with(&checkpoint_prefix))
         .count();
     let pinned = is_pinned(home, task)?;
     let has_dependents = has_dependents(home, task)?;
@@ -306,12 +331,16 @@ pub fn preview_task_deletion(
 pub fn forget_task_session(home: &mut Coordinator, task: &TaskId) -> Result<bool, ReplicaError> {
     let session_key = format!("agent-session/{}", task.0);
     let restart_key = format!("desktop/restart/{}", task.0);
+    let restore_key = format!("desktop/restore/{}", task.0);
+    let lag_key = format!("desktop/checkpoint-lag/{}", task.0);
     let had_session = journal::get::<serde_json::Value>(home, &session_key)?.is_some()
         || journal::get::<serde_json::Value>(home, &restart_key)?.is_some();
     let next_generation = super::generation(home, task)? + 1;
     let mut changes = vec![
         journal::delete(session_key),
         journal::delete(restart_key),
+        journal::delete(restore_key),
+        journal::delete(lag_key),
         journal::put(format!("generation/{}", task.0), &next_generation)?,
     ];
     for key in journal::keys(home, &format!("mail/{}/", task.0))? {
@@ -319,6 +348,7 @@ pub fn forget_task_session(home: &mut Coordinator, task: &TaskId) -> Result<bool
     }
     home.commit_with(None, &changes)
         .map_err(|_| ReplicaError::Unreplicated)?;
+    super::turns::expire_session(&mut crate::desktop::Journal(home), task)?;
     orbist_trace::event!(
         "session.forgotten",
         "task": task.0.clone(),
@@ -376,6 +406,71 @@ pub fn pending_remote_session_cleanups(
         .collect())
 }
 
+pub fn dispatch_pending_remote_cleanups(
+    home: &mut Coordinator,
+    worker: &NodeKey,
+    now: u64,
+) -> Result<Vec<String>, ReplicaError> {
+    let mut settled = Vec::new();
+    let control = home.control(worker)?;
+    if let Some(controlled) = &control {
+        if let DeviceControl::CleanSession { task } = &controlled.order.action {
+            match &controlled.state {
+                ControlState::Done => {
+                    let key = pending_remote_key(&worker.0, task);
+                    if let Some(mut item) = journal::get::<PendingRemoteCleanup>(home, &key)?
+                        && item.applied_at.is_none()
+                        && (item.control_order_id == Some(controlled.order.id)
+                            || item.control_order_id.is_none())
+                    {
+                        item.applied_at = Some(now);
+                        let change = journal::put(key, &item)?;
+                        home.commit_with(None, &[change])
+                            .map_err(|_| ReplicaError::Unreplicated)?;
+                        settled.push(task.clone());
+                    }
+                }
+                ControlState::Waiting | ControlState::Sent => {
+                    orbist_trace::skip!("A remote session cleanup order is already in flight");
+                    return Ok(settled);
+                }
+                ControlState::Failed(_) => {}
+            }
+        } else if matches!(controlled.state, ControlState::Waiting | ControlState::Sent) {
+            orbist_trace::skip!("Another device control order is already in flight for this worker");
+            return Ok(settled);
+        }
+    }
+
+    let pending = pending_remote_session_cleanups(home, &worker.0)?;
+    let mut dispatched = false;
+    if let Some(mut next) = pending.into_iter().find(|item| item.stop_process) {
+        let order_id = home.order_control(
+            worker,
+            DeviceControl::CleanSession {
+                task: next.task.clone(),
+            },
+        )?;
+        next.control_order_id = Some(order_id);
+        let change = journal::put(pending_remote_key(&next.worker, &next.task), &next)?;
+        home.commit_with(None, &[change])
+            .map_err(|_| ReplicaError::Unreplicated)?;
+        dispatched = true;
+    }
+
+    if !settled.is_empty() || dispatched {
+        orbist_trace::event!(
+            "session.cleanup_remote_dispatched",
+            "worker": worker.0.as_str(),
+            "settled": settled.len(),
+            "dispatched": dispatched,
+        );
+    } else {
+        orbist_trace::skip!("No pending remote session cleanups to dispatch or settle");
+    }
+    Ok(settled)
+}
+
 pub fn apply_pending_remote_cleanups(
     home: &mut Coordinator,
     worker: &str,
@@ -430,21 +525,15 @@ pub fn clean_task_session(
     now: u64,
     processes: &mut impl Processes,
 ) -> Result<SessionCleanupOutcome, String> {
+    if !valid_task_id(&task.0) {
+        return Err("Invalid task ID.".to_owned());
+    }
     let plan = plan_session_cleanup(input).map_err(|refusal| refusal.to_string())?;
     let mut stopped_pids = Vec::new();
     let mut unresolved_pids = Vec::new();
     let mut queued_remote = None;
 
-    if plan.stop_local_process {
-        let cleanup = orbist_fleet::cleanup_jobs(
-            &mut crate::desktop::Journal(home),
-            processes,
-            &task_job_scope(&task.0),
-        )
-        .map_err(|error| error.to_string())?;
-        stopped_pids = cleanup.terminated;
-        unresolved_pids = cleanup.unresolved;
-    } else if plan.queue_remote_stop {
+    if plan.queue_remote_stop || (plan.stop_local_process && remote_worker.is_some()) {
         let worker = remote_worker.unwrap_or("remote").to_owned();
         let entry = PendingRemoteCleanup {
             task: task.0.clone(),
@@ -456,10 +545,20 @@ pub fn clean_task_session(
             },
             stop_process: true,
             created_at: now,
+            control_order_id: None,
             applied_at: None,
         };
         queue_remote_session_cleanup(home, &entry).map_err(|error| error.to_string())?;
         queued_remote = Some(worker);
+    } else if plan.stop_local_process {
+        let cleanup = orbist_fleet::cleanup_jobs(
+            &mut crate::desktop::Journal(home),
+            processes,
+            &task_job_scope(&task.0),
+        )
+        .map_err(|error| error.to_string())?;
+        stopped_pids = cleanup.terminated;
+        unresolved_pids = cleanup.unresolved;
     }
 
     let mut session_forgotten = false;
@@ -653,6 +752,7 @@ mod tests {
             request_id: "req-1".into(),
             stop_process: true,
             created_at: 100,
+            control_order_id: None,
             applied_at: None,
         };
         assert_eq!(

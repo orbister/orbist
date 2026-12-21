@@ -753,5 +753,18 @@ fn session_cleanup_and_closed_crew_view_are_additive() -> serde_json::Result<()>
             request_id: None,
         }
     );
+
+    let control = orbist_protocol::DeviceControl::CleanSession {
+        task: "task-1".into(),
+    };
+    let encoded_control = serde_json::to_value(&control)?;
+    assert_eq!(
+        encoded_control,
+        json!({ "clean_session": { "task": "task-1" } })
+    );
+    assert_eq!(
+        serde_json::from_value::<orbist_protocol::DeviceControl>(encoded_control)?,
+        control
+    );
     Ok(())
 }

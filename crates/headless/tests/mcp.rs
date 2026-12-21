@@ -141,6 +141,7 @@ fn an_agent_uses_the_declared_actions_over_stdio() {
             "task_create",
             "task_status",
             "task_assign",
+            "task_clean",
             "crew_launch",
             "crew_steer",
             "approval_request",
@@ -449,11 +450,19 @@ fn check_missing_criteria(actions: &mut Actions) {
 
 #[test]
 fn mcp_task_clean_cleans_session_and_requires_confirmation_for_history_deletion() {
-    let dir = tempfile::tempdir().unwrap();
-    let state = dir.path().join("home");
-    let _home = coordinator(&state);
+    use orbist_protocol::CrewStatus;
+
+    let dir = scratch("mcp-clean");
+    let bin = agent(
+        &dir,
+        r#"read line
+printf '{"type":"result","is_error":true,"session_id":"s-mcp-fail","result":"failed"}\n'
+"#,
+    );
+    let state = dir.join("home");
+    let (_home, _) = coordinator(&state, &bin, &[]);
     let mut client = Client::connect(&state);
-    let target = match client.call(&LocalRequest::Submit(Command::Ask {
+    let target = match client.call(&LocalRequest::Submit(Intent::Ask {
         request: RequestId("mcp-clean-1".into()),
         target: NavigationTarget::Global,
         capture: Capture::Typed("mcp failed task".into()),
@@ -467,7 +476,7 @@ fn mcp_task_clean_cleans_session_and_requires_confirmation_for_history_deletion(
             .any(|r| r.task == target && matches!(r.status, CrewStatus::Landed | CrewStatus::Failed))
     });
 
-    let mut actions = Actions::start(&state, "global");
+    let mut actions = Actions::start(&state, &target);
     let refused = actions.call(
         "task_clean",
         &json!({ "task": target, "delete_history": "true" }),
