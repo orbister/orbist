@@ -403,6 +403,7 @@ fn account_menu(shell: &Shell, provider: Provider, cx: &mut Context<Shell>) -> O
 }
 
 pub fn status_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Pure status bar rendering of already-recorded state");
     let branch = shell
         .workspace
         .first_mate(shell.session.active())
