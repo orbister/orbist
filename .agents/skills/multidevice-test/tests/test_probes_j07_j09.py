@@ -361,7 +361,7 @@ class ProbeJ07Tests(unittest.TestCase):
                             {
                                 "task": "t1",
                                 "status": "landed",
-                                "detail": "Completed · c3  delegated-resumed-ok",
+                                "detail": "Completed · node-c3  delegated-resumed-ok",
                             }
                         )
                     return {
@@ -485,6 +485,10 @@ class ProbeJ09Tests(unittest.TestCase):
             coord_views = {"count": 0}
 
             def coord_handler(req: dict[str, Any]) -> dict[str, Any]:
+                if req["type"] == "records":
+                    point = {"captured_at": 1700000100, "files": {"checkpoint-artifact.txt": "hash"},
+                             "evidence": {"provider_session": "j09-session" if coord_views["count"] > 2 else None}}
+                    return {"type": "records", "body": {"records": [{"key": "t1", "value": point}]}}
                 if req["type"] == "submit":
                     return {"type": "accepted", "body": {"task": "t1"}}
                 if req["type"] == "view":
@@ -548,6 +552,7 @@ class ProbeJ09Tests(unittest.TestCase):
                 buf = io.StringIO()
                 with contextlib.redirect_stdout(buf):
                     self.assertEqual(j09.cmd_submit_and_wait_checkpoint(str(coord_state), timeout=5.0), 0)
+                    self.assertGreater(coord_views["count"], 2)
                 self.assertIn("TASK_ID=t1", buf.getvalue())
                 self.assertIn("CONFIRMED_AT=1700000100", buf.getvalue())
 

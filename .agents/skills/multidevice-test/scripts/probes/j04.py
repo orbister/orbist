@@ -139,7 +139,7 @@ def _run_coord(state_dir: Path, worker_name: str, canary: str) -> dict[str, Any]
             sock_path,
             {
                 "type": "edit_machine_setting",
-                "body": {"node": "", "key": "Credential", "value": canary},
+                "body": {"node": coord_cfg["node"], "key": "Credential", "value": canary},
             },
         ),
         "machine_configuration",
@@ -160,7 +160,7 @@ def _run_coord(state_dir: Path, worker_name: str, canary: str) -> dict[str, Any]
             sock_path,
             {
                 "type": "edit_machine_setting",
-                "body": {"node": "", "key": "Credential", "value": vault_ref},
+                "body": {"node": coord_cfg["node"], "key": "Credential", "value": vault_ref},
             },
         ),
         "machine_configuration",
