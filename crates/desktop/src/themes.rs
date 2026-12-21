@@ -250,6 +250,16 @@ pub fn contrast_report(seed: &ThemeSeed) -> Result<ContrastReport, String> {
     })
 }
 
+struct DerivedTokens {
+    hover: u32,
+    quiet: u32,
+    idle: u32,
+    track: u32,
+    core: u32,
+    ember: u32,
+    violet: u32,
+}
+
 fn derive_optional_tokens(
     seed: &ThemeSeed,
     void: u32,
@@ -258,7 +268,7 @@ fn derive_optional_tokens(
     text: u32,
     muted: u32,
     accent: u32,
-) -> Result<(u32, u32, u32, u32, u32, u32, u32), String> {
+) -> Result<DerivedTokens, String> {
     orbist_trace::skip!("Derives optional contrast-safe tokens from theme seed base colors");
     let light = seed.light;
     let toward_text = if light { 0x0000_0000 } else { 0x00ff_ffff };
@@ -310,7 +320,15 @@ fn derive_optional_tokens(
         let base = if light { 0x006a_4cc0 } else { 0x00b9_9cff };
         mix_rgb(base, accent, 0.15)
     };
-    Ok((hover, quiet, idle, track, core, ember, violet))
+    Ok(DerivedTokens {
+        hover,
+        quiet,
+        idle,
+        track,
+        core,
+        ember,
+        violet,
+    })
 }
 
 pub fn derive_palette(seed: &ThemeSeed) -> Result<Palette, String> {
@@ -326,8 +344,15 @@ pub fn derive_palette(seed: &ThemeSeed) -> Result<Palette, String> {
     let hairline_rgb = hairline >> 8;
     let hairline_alpha = (hairline & 0xff) as u8;
     let light = seed.light;
-    let (hover, quiet, idle, track, core, ember, violet) =
-        derive_optional_tokens(seed, void, surface, raised, text, muted, accent)?;
+    let DerivedTokens {
+        hover,
+        quiet,
+        idle,
+        track,
+        core,
+        ember,
+        violet,
+    } = derive_optional_tokens(seed, void, surface, raised, text, muted, accent)?;
 
     let hairline_strong = with_alpha(hairline_rgb, hairline_alpha.saturating_add(0x22).min(0xc0));
     let hairline_faint = with_alpha(hairline_rgb, hairline_alpha.saturating_sub(0x0a).max(0x14));
