@@ -247,7 +247,10 @@ pub enum HookResult {
 
 mod compression;
 pub use compression::{compress, prune, relevance};
-use std::collections::BTreeSet;
+#[cfg(not(kani))]
+use std::collections::BTreeSet as SelectionSet;
+#[cfg(kani)]
+use std::vec::Vec as SelectionSet;
 
 impl Default for Config {
     fn default() -> Self {
@@ -506,21 +509,23 @@ pub fn select<'a>(
         return vec![];
     }
     let prompt = prompt.to_lowercase();
-    let mut terms = BTreeSet::new();
+    let mut terms = SelectionSet::new();
     terms.extend(prompt.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-'));
     let mut ranked: Vec<_> = bank
         .skills
         .iter()
         .filter(|s| approved.is_none_or(|ids| ids.contains(&s.id)))
         .filter_map(|s| {
-            let mut matches = BTreeSet::new();
+            let mut matches = SelectionSet::new();
             matches.extend(
                 s.keywords
                     .iter()
                     .chain([&s.category])
                     .map(|v| v.to_lowercase())
-                    .filter(|v| terms.contains(v.as_str())),
+                    .filter(|v| terms.contains(&v.as_str())),
             );
+            #[cfg(kani)]
+            assert!(matches.len() <= 1);
             let score = matches.len();
             (score > 0).then_some((std::cmp::Reverse(score), s))
         })
