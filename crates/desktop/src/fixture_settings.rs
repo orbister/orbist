@@ -1160,28 +1160,6 @@ fn date(ago: u16) -> String {
     }
 }
 
-fn daily(days: u16) -> Vec<Day> {
-    (0..days)
-        .rev()
-        .map(|ago| {
-            let share = u8::try_from(30 + (u32::from(ago) * 37 + 25) % 70).unwrap_or(50);
-            let tokens = if ago == 0 {
-                394
-            } else {
-                u32::from(share) * 7 + 2
-            };
-            Day {
-                date: date(ago),
-                amount: amount(
-                    &format!("{tokens}k"),
-                    &format!("${}.{:02}", tokens / 400, tokens % 100),
-                ),
-                share,
-            }
-        })
-        .collect()
-}
-
 fn model_spend(
     model: &str,
     provider: &str,
@@ -1641,16 +1619,6 @@ impl UsageSource for FixtureSettings {
         let board_accounts = intelligence().accounts;
         let (filter_accounts, filter_models, filter_computers) =
             fixture_filter_options(&all_tasks, &board_accounts);
-        if filter.is_unfiltered() {
-            return unfiltered_fixture_usage(
-                days,
-                board_accounts,
-                all_tasks,
-                filter_accounts,
-                filter_models,
-                filter_computers,
-            );
-        }
         let chosen_work = (filter.work > 0)
             .then(|| WORKS.get(filter.work).copied())
             .flatten();
@@ -1723,19 +1691,10 @@ impl UsageSource for FixtureSettings {
         } else {
             Vec::new()
         };
-        let filtered_savings = if period.is_empty() {
-            Vec::new()
-        } else {
+        let filtered_savings = if filter.is_unfiltered() {
             savings(days)
-                .into_iter()
-                .filter(|row| {
-                    row.hooks.is_empty()
-                        || row
-                            .hooks
-                            .iter()
-                            .any(|hook| period.iter().any(|t| t.task.provider == *hook))
-                })
-                .collect()
+        } else {
+            Vec::new()
         };
         UsageBoard {
             today: (!today_tasks.is_empty()).then(|| fixture_amount(&today_tasks, 1)),
@@ -1771,96 +1730,6 @@ impl UsageSource for FixtureSettings {
             filter_models,
             filter_computers,
         }
-    }
-}
-
-fn unfiltered_fixture_usage(
-    days: u16,
-    board_accounts: Vec<Account>,
-    all_tasks: Vec<FixtureUsageTask>,
-    filter_accounts: Vec<String>,
-    filter_models: Vec<String>,
-    filter_computers: Vec<String>,
-) -> UsageBoard {
-    orbist_trace::skip!("Builds the unfiltered sample UsageBoard for interactive previews");
-    let share = |name: &str, share| WorkShare {
-        name: name.to_owned(),
-        share,
-    };
-    UsageBoard {
-        today: Some(amount("394k", "$0.98")),
-        last_seven_days: Some(amount("3.1M", "$7.72")),
-        incomplete_dates: false,
-        context_days: Vec::new(),
-        savings: savings(days),
-        days,
-        total: amount("18.4M", "$42.10"),
-        per_day: amount("613k", "$1.40"),
-        per_task: amount("219k", "$1.36"),
-        breakdown: CostBreakdown {
-            subscription_tokens: "18.4M".to_owned(),
-            reported_api_cost: "$5.40".to_owned(),
-            estimated_api_cost: "$36.70".to_owned(),
-        },
-        quotas: board_accounts
-            .into_iter()
-            .map(|account| AccountQuotaView {
-                provider: account.provider,
-                account: account.name,
-                active: account.active,
-                stale: account.paused,
-                windows: account.windows,
-                balances: account.balances,
-            })
-            .collect(),
-        daily: daily(days),
-        work: vec![
-            share("First mate", 34),
-            share("orbist", 38),
-            share("docs-site", 19),
-            share("Other work", 9),
-        ],
-        models: vec![
-            model_spend(
-                "gpt-5.5-codex",
-                "Codex",
-                amount("7.0M", "$17.80"),
-                100,
-                ["3.6M", "629k", "2.3M", "420k"],
-            ),
-            model_spend(
-                "claude-sonnet-5-5",
-                "Claude",
-                amount("5.7M", "$15.10"),
-                81,
-                ["2.9M", "510k", "2.0M", "290k"],
-            ),
-            model_spend(
-                "gemini-3-pro",
-                "Antigravity",
-                amount("3.1M", "$5.90"),
-                44,
-                ["1.8M", "240k", "900k", "160k"],
-            ),
-            model_spend(
-                "composer-2",
-                "Cursor",
-                amount("1.7M", "$3.30"),
-                24,
-                ["1.0M", "150k", "480k", "70k"],
-            ),
-        ],
-        recent: all_tasks.into_iter().map(|item| item.task).collect(),
-        shortages: vec![Shortage {
-            affected: "FM3K-118 and FM3K-120".to_owned(),
-            shortfall: "Claude allowance, about 30 minutes early".to_owned(),
-            resets: None,
-            remedy: "move to Codex or wait".to_owned(),
-        }],
-        stale_as_of: None,
-        filter_accounts,
-        filter_models,
-        filter_computers,
     }
 }
 

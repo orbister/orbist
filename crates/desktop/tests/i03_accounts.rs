@@ -41,12 +41,12 @@ fn models_and_usage_explain_routes_and_cost(cx: &mut TestAppContext) {
     assert_seen(
         cx,
         &[
-            "Spent: $42.10, estimated in 30 days",
+            "Spent: $7.04, estimated in 30 days",
             "Fit routing on one row: $1.84, estimated",
         ],
     );
     click(cx, "Period: 7 days");
-    assert_seen(cx, &["Spent: $42.10, estimated in 7 days"]);
+    assert_seen(cx, &["Spent: $6.34, estimated in 7 days"]);
 }
 
 #[gpui::test]
@@ -174,11 +174,11 @@ fn accounts_and_usage_share_independent_windows_and_separate_balances(cx: &mut T
     assert_seen(
         cx,
         &[
-            "Today · UTC: 394k tokens · $0.98, estimated",
-            "Last 7 days · UTC: 3.1M tokens · $7.72, estimated",
-            "Subscription usage: 18.4M tokens",
-            "Reported API charges: $5.40",
-            "Estimated API cost: $36.70",
+            "Today · UTC: 1.3M tokens · $2.46, estimated",
+            "Last 7 days · UTC: 2.1M tokens · $6.34, estimated",
+            "Subscription usage: 2.3M tokens",
+            "Reported API charges: $3.02",
+            "Estimated API cost: $4.02",
             "Capacity & upcoming resets",
             "Fable weekly: 72% used, 50% expected, resets 3d 12h",
             "Gemini weekly: 74% used, 40% expected, resets 2d",
@@ -195,11 +195,11 @@ fn usage_filters_and_task_drill_in_preserve_filters(cx: &mut TestAppContext) {
     assert_seen(
         cx,
         &[
-            "Today · UTC: 394k tokens · $0.98, estimated",
-            "Total: 18.4M tokens in 30 days",
-            "Subscription usage: 18.4M tokens",
-            "Reported API charges: $5.40",
-            "Estimated API cost: $36.70",
+            "Today · UTC: 1.3M tokens · $2.46, estimated",
+            "Total: 2.3M tokens in 30 days",
+            "Subscription usage: 2.3M tokens",
+            "Reported API charges: $3.02",
+            "Estimated API cost: $4.02",
             "Gemini weekly: 74% used, 40% expected, resets 2d",
         ],
     );
@@ -219,7 +219,7 @@ fn usage_filters_and_task_drill_in_preserve_filters(cx: &mut TestAppContext) {
             "Codex output truncation: 981k tokens",
         ],
     );
-    assert!(!common::seen(cx, "Total: 18.4M tokens in 30 days"));
+    assert!(!common::seen(cx, "Total: 2.3M tokens in 30 days"));
     assert!(!common::seen(
         cx,
         "Gemini weekly: 74% used, 40% expected, resets 2d"
@@ -366,8 +366,8 @@ fn accounts_and_usage_contain_content_at_150_percent_and_long_locale(cx: &mut Te
             for (text, maximum) in [
                 ("Zeit unbekannt", 32.0),
                 ("Orbist + 3 CLIs", 43.0),
-                ("394k Token · $0.98, geschätzt", 36.0),
-                ("3.1M Token · $7.72, geschätzt", 36.0),
+                ("1.3M Token · $2.46, geschätzt", 36.0),
+                ("2.1M Token · $6.34, geschätzt", 36.0),
             ] {
                 let line = common::bounds_of(&items, &format!("text:{text}"));
                 assert!(

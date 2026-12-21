@@ -118,29 +118,29 @@ fn usage_has_the_boards_sections(cx: &mut TestAppContext) {
     assert_seen(
         cx,
         &[
-            "Today · UTC: 394k tokens · $0.98, estimated",
-            "Last 7 days · UTC: 3.1M tokens · $7.72, estimated",
+            "Today · UTC: 1.3M tokens · $2.46, estimated",
+            "Last 7 days · UTC: 2.1M tokens · $6.34, estimated",
             "Show usage as: Tokens",
             "Work: All",
             "Wrapped",
-            "Total: 18.4M tokens in 30 days",
-            "Per day: 613k",
-            "Per task: 219k",
-            "Dec 14: 394k",
-            "First mate: 34%",
-            "gpt-5.5-codex: 7.0M",
-            "Cache write: 420k",
+            "Total: 2.3M tokens in 30 days",
+            "Per day: 75k",
+            "Per task: 323k",
+            "Dec 14: 1.3M",
+            "First mate: 29%",
+            "gpt-5.5-codex: 1.3M",
+            "Cache write: 86k",
             "Fix session copy symlinks: 77k tokens",
         ],
     );
-    click(cx, "claude-sonnet-5-5: 5.7M");
-    assert_seen(cx, &["Cache write: 290k"]);
+    click(cx, "claude-sonnet-5-5: 799k");
+    assert_seen(cx, &["Cache write: 53k"]);
     assert!(!seen(cx, "Add the export button: 140k tokens"));
     click(cx, "Recent tasks: See more");
     assert_seen(cx, &["Add the export button: 140k tokens"]);
     click(cx, "Work: All");
     click(cx, "Work option: orbist");
-    assert!(!seen(cx, "First mate: 34%"));
+    assert!(!seen(cx, "First mate: 29%"));
 }
 
 #[gpui::test]
