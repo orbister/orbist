@@ -34,23 +34,33 @@ pub struct Pair {
 impl Pair {
     #[must_use]
     pub fn parse(body: &Value) -> Option<Self> {
-        let name = body["name"].as_str().unwrap_or("").trim();
-        let system = body["system"].as_str().unwrap_or("");
-        if body["kind"] != "view"
+        orbist_trace::skip!("Extracts private pairing fields before enrollment");
+        Self::from_fields(
+            body["kind"].as_str()?,
+            body["system"].as_str()?,
+            body["name"].as_str()?,
+            body["code"].as_str()?,
+            body["again"] == true,
+        )
+    }
+
+    fn from_fields(kind: &str, system: &str, name: &str, code: &str, again: bool) -> Option<Self> {
+        orbist_trace::skip!("Checks mobile pairing fields without logging the name or join code");
+        let name = name.trim();
+        if kind != "view"
             || !matches!(system, "ios" | "android")
             || name.is_empty()
             || name.len() > 256
             || name.chars().any(char::is_control)
+            || code.is_empty()
         {
             return None;
         }
-        let code = body["code"].as_str().filter(|code| !code.is_empty())?;
-
         Some(Self {
             name: name.into(),
             system: system.into(),
             code: code.into(),
-            again: body["again"] == true,
+            again,
         })
     }
 }
@@ -392,5 +402,45 @@ fn shallow(value: &Value, remaining: u8) -> bool {
         Value::Array(list) => list.iter().all(|v| shallow(v, remaining - 1)),
         Value::Object(fields) => fields.values().all(|v| shallow(v, remaining - 1)),
         _ => true,
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn pair_from_fields__only_views_on_supported_systems_with_a_code() {
+        let view = kani::any();
+        let kind = if view { "view" } else { "peer" };
+        let platform = kani::any::<u8>();
+        let system = match platform {
+            0 => "ios",
+            1 => "android",
+            _ => "mac",
+        };
+        let code = kani::any();
+        let again = kani::any();
+        let pair = Pair::from_fields(kind, system, " p ", if code { "c" } else { "" }, again);
+        assert_eq!(pair.is_some(), view && platform <= 1 && code);
+        if let Some(pair) = pair {
+            assert_eq!(pair.name, "p");
+            assert_eq!(pair.system, system);
+            assert_eq!(pair.code, "c");
+            assert_eq!(pair.again, again);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn pair_from_fields__no_blank_or_control_names() {
+        let name = match kani::any::<u8>() {
+            0 => "",
+            1 => " ",
+            2 => "p\u{0}q",
+            _ => "a\nb",
+        };
+        assert!(Pair::from_fields("view", "ios", name, "c", false).is_none());
     }
 }

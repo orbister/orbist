@@ -70,7 +70,8 @@ pub struct Outbox {
 }
 
 fn valid_id(id: &str) -> bool {
-    !id.trim().is_empty() && id.len() <= 128 && !id.contains(char::is_control)
+    orbist_trace::skip!("Validates a private identity before storage or replay");
+    id.len() <= 128 && !id.trim().is_empty() && !id.contains(char::is_control)
 }
 
 impl Outbox {
@@ -223,6 +224,63 @@ pub struct Authority {
     receipts: Vec<(String, Entry)>,
 }
 
+fn update_schedule(
+    (current, text): &mut (u64, String),
+    revision: u64,
+    value: &str,
+) -> Result<(), Refusal> {
+    orbist_trace::skip!("Changes the revision and private schedule together before persistence");
+    if *current != revision {
+        return Err(Refusal::Superseded);
+    }
+    *current = current.checked_add(1).ok_or(Refusal::Superseded)?;
+    value.clone_into(text);
+    Ok(())
+}
+
+fn consume_decision(
+    (current, expires): &mut (u64, u64),
+    revision: u64,
+    now: u64,
+) -> Result<(), Refusal> {
+    orbist_trace::skip!("Consumes an exact, current reply once before recording its receipt");
+    if *current != revision || *expires == 0 {
+        return Err(Refusal::Superseded);
+    }
+    if now >= *expires {
+        return Err(Refusal::Expired);
+    }
+    *expires = 0;
+    Ok(())
+}
+
+impl Entry {
+    fn ready_for(&self, revoking: bool) -> bool {
+        orbist_trace::skip!("Selects pending revocations before any other offline writes");
+        self.status == Status::Pending && matches!(self.action, Action::Revoke(_)) == revoking
+    }
+
+    fn replay_status(
+        &self,
+        device: &str,
+        grants: Option<&Grants>,
+        receipts: &[(String, Self)],
+    ) -> Option<Status> {
+        orbist_trace::skip!("Checks live permissions before deduplicating offline submissions");
+        if grants.is_none_or(|grant| grant.read_only) {
+            return Some(Status::Refused(Refusal::Unauthorized));
+        }
+        let (_, old) = receipts
+            .iter()
+            .find(|(owner, e)| owner == device && e.id == self.id)?;
+        Some(if old.action == self.action {
+            old.status
+        } else {
+            Status::Refused(Refusal::Changed)
+        })
+    }
+}
+
 impl Authority {
     pub fn new(workspace: &str, epoch: u64) -> Result<Self> {
         ensure!(valid_id(workspace), "invalid workspace");
@@ -307,6 +365,7 @@ impl Authority {
         now: u64,
         persist: impl FnOnce(&Self) -> Result<()>,
     ) -> Result<()> {
+        orbist_trace::skip!("Commits all phone receipts to the authority before updating outboxes");
         ensure!(self.epoch == epoch, "stale authority");
         let mut next = self.clone();
         let mut updates = Vec::new();
@@ -322,9 +381,7 @@ impl Authority {
         for revoking in [true, false] {
             for (phone, data) in phones.iter().zip(&mut updates) {
                 for entry in &mut data.actions {
-                    if entry.status == Status::Pending
-                        && matches!(entry.action, Action::Revoke(_)) == revoking
-                    {
+                    if entry.ready_for(revoking) {
                         next.receive(&phone.device, entry, now);
                     }
                 }
@@ -339,20 +396,10 @@ impl Authority {
     }
 
     fn receive(&mut self, device: &str, entry: &mut Entry, now: u64) {
-        if self.members.get(device).is_none_or(|grant| grant.read_only) {
-            entry.status = Status::Refused(Refusal::Unauthorized);
-            return;
-        }
-        if let Some((_, old)) = self
-            .receipts
-            .iter()
-            .find(|(owner, e)| owner == device && e.id == entry.id)
+        orbist_trace::skip!("Replays privately and records the final receipt in the same batch");
+        if let Some(status) = entry.replay_status(device, self.members.get(device), &self.receipts)
         {
-            entry.status = if old.action == entry.action {
-                old.status
-            } else {
-                Status::Refused(Refusal::Changed)
-            };
+            entry.status = status;
             return;
         }
         entry.status = match self.apply(device, &entry.action, now) {
@@ -363,6 +410,7 @@ impl Authority {
     }
 
     fn apply(&mut self, device: &str, action: &Action, now: u64) -> Result<(), Refusal> {
+        orbist_trace::skip!("Applies one authorized action without disclosing its content");
         match action {
             Action::Ask(_) => (),
             Action::Revoke(target) => {
@@ -390,22 +438,12 @@ impl Authority {
                 revision,
                 value,
             } => {
-                let (current, text) = self.schedules.get_mut(id).ok_or(Refusal::Superseded)?;
-                if current != revision {
-                    return Err(Refusal::Superseded);
-                }
-                *current = current.checked_add(1).ok_or(Refusal::Superseded)?;
-                text.clone_from(value);
+                let schedule = self.schedules.get_mut(id).ok_or(Refusal::Superseded)?;
+                update_schedule(schedule, *revision, value)?;
             }
             Action::Decision { id, revision, .. } => {
-                let (current, expires) = self.decisions.get_mut(id).ok_or(Refusal::Superseded)?;
-                if current != revision || *expires == 0 {
-                    return Err(Refusal::Superseded);
-                }
-                if now >= *expires {
-                    return Err(Refusal::Expired);
-                }
-                *expires = 0;
+                let decision = self.decisions.get_mut(id).ok_or(Refusal::Superseded)?;
+                consume_decision(decision, *revision, now)?;
             }
         }
         Ok(())
@@ -420,6 +458,31 @@ pub struct Challenge {
     pub target: String,
     pub role: String,
     pub expires: u64,
+}
+
+impl Challenge {
+    fn authorize(
+        &self,
+        grants: &Grants,
+        issued: Option<&Self>,
+        confirmed: bool,
+        now: u64,
+    ) -> Result<(), &'static str> {
+        orbist_trace::skip!("Checks current grants and the exact pending private challenge");
+        if !confirmed
+            || grants.read_only
+            || !(grants.approve_any || grants.approve_role.as_ref() == Some(&self.role))
+        {
+            return Err("device approval unavailable");
+        }
+        if issued != Some(self) {
+            return Err("changed or spent challenge");
+        }
+        if now >= self.expires {
+            return Err("expired challenge");
+        }
+        Ok(())
+    }
 }
 
 impl Authority {
@@ -480,18 +543,11 @@ impl Authority {
         confirmed: bool,
         now: u64,
     ) -> Result<()> {
+        orbist_trace::skip!("Spends the approved nonce before returning to the key wrapper");
         let grants = self.members.get(device).context("unknown device")?;
-        ensure!(
-            confirmed
-                && !grants.read_only
-                && (grants.approve_any || grants.approve_role.as_ref() == Some(&request.role)),
-            "device approval unavailable"
-        );
-        ensure!(
-            self.challenges.get(&request.nonce) == Some(request),
-            "changed or spent challenge"
-        );
-        ensure!(now < request.expires, "expired challenge");
+        request
+            .authorize(grants, self.challenges.get(&request.nonce), confirmed, now)
+            .map_err(anyhow::Error::msg)?;
         self.challenges.remove(&request.nonce);
         Ok(())
     }
@@ -524,5 +580,226 @@ impl Authority {
 
     pub(crate) fn enrolled(&self, device: &str) -> bool {
         self.members.contains_key(device)
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn valid_id__ascii_controls_and_whitespace_never_identify_devices() {
+        let byte = kani::any::<u8>() & 127;
+        let bytes = [byte];
+        let id = std::str::from_utf8(&bytes).unwrap();
+        assert_eq!(super::valid_id(id), (33..=126).contains(&byte));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn action_valid__ask_and_approval_require_visible_content() {
+        let text = match kani::any::<u8>() {
+            0 => "",
+            1 => " ",
+            2 => "\n",
+            _ => "x",
+        };
+        let action = match kani::any::<u8>() {
+            0 => Action::Ask(text.into()),
+            1 => Action::Decision {
+                id: "i".into(),
+                revision: kani::any(),
+                reply: text.into(),
+            },
+            _ => Action::Schedule {
+                id: "i".into(),
+                revision: kani::any(),
+                value: text.into(),
+            },
+        };
+        assert_eq!(action.valid(), text == "x");
+    }
+
+    #[kani::proof]
+    fn consume_decision__revision_expiry_and_single_use() {
+        let initial: (u64, u64) = kani::any();
+        let mut decision = initial;
+        let revision = kani::any();
+        let now = kani::any();
+        let outcome = super::consume_decision(&mut decision, revision, now);
+        if revision != initial.0 || initial.1 == 0 {
+            assert_eq!(outcome, Err(Refusal::Superseded));
+        } else if now >= initial.1 {
+            assert_eq!(outcome, Err(Refusal::Expired));
+        } else {
+            assert_eq!(outcome, Ok(()));
+            assert_eq!(decision, (initial.0, 0));
+            assert_eq!(
+                super::consume_decision(&mut decision, revision, now),
+                Err(Refusal::Superseded)
+            );
+        }
+        if outcome.is_err() {
+            assert_eq!(decision, initial);
+        }
+        kani::cover!(outcome.is_ok() && revision == u64::MAX);
+        kani::cover!(outcome == Err(Refusal::Expired) && now == initial.1);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn update_schedule__stale_and_exhausted_revisions_are_atomic() {
+        let current: u64 = kani::any();
+        let mut schedule = (current, "a".to_string());
+        let revision = kani::any();
+        let result = super::update_schedule(&mut schedule, revision, "b");
+        if revision == current && current != u64::MAX {
+            assert_eq!(result, Ok(()));
+            assert_eq!(schedule.0, current + 1);
+            assert_eq!(schedule.1, "b");
+            assert_eq!(
+                super::update_schedule(&mut schedule, revision, "c"),
+                Err(Refusal::Superseded)
+            );
+            assert_eq!(schedule.1, "b");
+        } else {
+            assert_eq!(result, Err(Refusal::Superseded));
+            assert_eq!(schedule.0, current);
+            assert_eq!(schedule.1, "a");
+        }
+        kani::cover!(current == u64::MAX && current == revision);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn entry_ready_for__revocations_precede_writes_and_settled_entries_stay_terminal() {
+        let revoke = kani::any();
+        let status = match kani::any::<u8>() {
+            0 => Status::Applied,
+            1 => Status::Refused(Refusal::Expired),
+            _ => Status::Pending,
+        };
+        let action = if revoke {
+            Action::Revoke("d".into())
+        } else {
+            Action::Ask("q".into())
+        };
+        let entry = Entry {
+            id: "i".into(),
+            action,
+            status,
+        };
+        assert_eq!(entry.ready_for(true), status == Status::Pending && revoke);
+        assert_eq!(entry.ready_for(false), status == Status::Pending && !revoke);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn entry_replay_status__live_writer_exact_request_and_receipt_owner() {
+        let enrolled = kani::any::<bool>();
+        let read_only = kani::any();
+        let grants = Grants {
+            read_only,
+            ..Grants::default()
+        };
+        let same_owner = kani::any();
+        let same_request = kani::any();
+        let unchanged = kani::any();
+        let prior = if kani::any() {
+            Status::Applied
+        } else {
+            Status::Refused(Refusal::Superseded)
+        };
+        let old = Entry {
+            id: "i".into(),
+            action: Action::Ask("a".into()),
+            status: prior,
+        };
+        let entry = Entry {
+            id: if same_request { "i" } else { "j" }.into(),
+            action: Action::Ask(if unchanged { "a" } else { "b" }.into()),
+            status: Status::Pending,
+        };
+        let receipts = [("d".into(), old)];
+        let result = entry.replay_status(
+            if same_owner { "d" } else { "e" },
+            enrolled.then_some(&grants),
+            &receipts,
+        );
+        if !enrolled || read_only {
+            assert_eq!(result, Some(Status::Refused(Refusal::Unauthorized)));
+        } else if !(same_request && same_owner) {
+            assert_eq!(result, None);
+        } else if unchanged {
+            assert_eq!(result, Some(prior));
+        } else {
+            assert_eq!(result, Some(Status::Refused(Refusal::Changed)));
+        }
+        kani::cover!(same_request && same_owner && unchanged && !enrolled);
+        kani::cover!(result == Some(Status::Applied));
+    }
+
+    fn challenge(expires: u64) -> Challenge {
+        Challenge {
+            nonce: "n".into(),
+            public_key: "k".into(),
+            workspace: "w".into(),
+            target: "t".into(),
+            role: "r".into(),
+            expires,
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn challenge_authorize__requires_live_permission_confirmation_and_expiry() {
+        let role = kani::any::<u8>();
+        let grants = Grants {
+            read_only: kani::any(),
+            manage_devices: kani::any(),
+            approve_any: kani::any(),
+            approve_role: match role {
+                0 => None,
+                1 => Some("r".into()),
+                _ => Some("s".into()),
+            },
+        };
+        let request = challenge(kani::any());
+        let confirmed = kani::any();
+        let now = kani::any();
+        let result = request.authorize(&grants, Some(&request), confirmed, now);
+        assert_eq!(
+            result.is_ok(),
+            confirmed
+                && !grants.read_only
+                && (grants.approve_any || role == 1)
+                && now < request.expires
+        );
+        kani::cover!(result.is_ok() && !grants.approve_any);
+        kani::cover!(now == request.expires && result.is_err());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn challenge_authorize__rejects_spent_or_changed_binding() {
+        let grants = Grants {
+            approve_any: true,
+            ..Grants::default()
+        };
+        let request = challenge(2);
+        let mut stored = challenge(2);
+        let field = kani::any::<u8>();
+        match field {
+            0 => stored.nonce.clear(),
+            1 => stored.public_key.clear(),
+            2 => stored.workspace.clear(),
+            3 => stored.target.clear(),
+            4 => stored.role.clear(),
+            5 => stored.expires = 3,
+            _ => (),
+        }
+        let issued = (field < 6).then_some(&stored);
+        assert!(request.authorize(&grants, issued, true, 1).is_err());
     }
 }
