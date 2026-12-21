@@ -444,7 +444,7 @@ pub fn simulate_route(
         stage,
         author: None,
     };
-    let outcome = (!usable.is_empty())
+    let outcome = (!usable.is_empty() && chosen_model.is_some())
         .then(|| routes::execute(&table, &mut Rotation::default(), &request, mode, upstream))
         .flatten();
     let (tier, tier_reason) = execution::tier_explanation(level_name, false, None);

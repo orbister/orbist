@@ -1194,16 +1194,20 @@ impl ModelSource for FixtureSettings {
             stage: stage_v,
             author: None,
         };
-        let outcome = routes::execute(
-            &table,
-            &mut Rotation::default(),
-            &req,
-            mode_v,
-            Route {
-                model,
-                account: "work",
-            },
-        );
+        let outcome = (model != "unassigned" && !board.available_models.is_empty())
+            .then(|| {
+                routes::execute(
+                    &table,
+                    &mut Rotation::default(),
+                    &req,
+                    mode_v,
+                    Route {
+                        model,
+                        account: "work",
+                    },
+                )
+            })
+            .flatten();
         let mode_name = crate::sources::ROUTING_MODES
             .get(board.routing_mode)
             .copied()
