@@ -15,6 +15,8 @@ pub const SIZES: [u16; 6] = [80, 90, 100, 110, 125, 150];
 #[allow(clippy::struct_excessive_bools)]
 pub struct Appearance {
     pub theme: usize,
+    /// Computer-scoped slug referencing a local file at `~/Orbist/themes/<slug>.toml`.
+    /// Not synced across computers under ADR 0019; missing or invalid files fall back to Dark.
     #[serde(default)]
     pub custom_theme: Option<String>,
     pub language: String,
@@ -1229,6 +1231,7 @@ pub struct GeneralView {
     pub show_in_dock: GeneralToggle,
     pub keep_files: bool,
     pub keep_days: u32,
+    pub confirm_before_retry: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1238,6 +1241,7 @@ pub enum GeneralChoice {
     ShowInDock(bool),
     KeepFiles(bool),
     KeepDays(u32),
+    ConfirmBeforeRetry(bool),
 }
 
 pub const KEEP_DAYS: [u32; 4] = [1, 7, 30, 0];

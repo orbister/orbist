@@ -1226,7 +1226,7 @@ impl Shell {
             return;
         };
         let pauses = !service.pauses.is_empty();
-        if pauses && !self.pages.confirming_retry {
+        if pauses && self.sources().general().confirm_before_retry && !self.pages.confirming_retry {
             self.pages.confirming_retry = true;
         } else {
             self.pages.confirming_retry = false;

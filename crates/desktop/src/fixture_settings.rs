@@ -496,6 +496,7 @@ fn preview_general() -> GeneralView {
         },
         keep_files: true,
         keep_days: 0,
+        confirm_before_retry: true,
     }
 }
 
@@ -2063,6 +2064,7 @@ impl crate::sources::GeneralSource for FixtureSettings {
             GeneralChoice::ShowInDock(_) => return Err(tr!("Mac only").to_owned()),
             GeneralChoice::KeepFiles(on) => view.keep_files = on,
             GeneralChoice::KeepDays(days) => view.keep_days = days,
+            GeneralChoice::ConfirmBeforeRetry(on) => view.confirm_before_retry = on,
         }
         Ok(())
     }

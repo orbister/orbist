@@ -132,6 +132,26 @@ fn working_files(view: &GeneralView, cx: &mut Context<Shell>) -> AnyElement {
     )
 }
 
+fn confirmations(view: &GeneralView, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Draws user confirmation preferences before destructive or service actions");
+    let retry = tr!("Ask before restarting while work runs");
+    card(
+        tr!("Confirmations"),
+        vec![line(
+            "shield",
+            retry,
+            Some(tr!("Ask for confirmation before pausing active tasks to restart the service").to_owned()),
+            true,
+            vec![boards::switch(
+                retry,
+                view.confirm_before_retry,
+                Intent::General(GeneralChoice::ConfirmBeforeRetry(!view.confirm_before_retry)),
+                cx,
+            )],
+        )],
+    )
+}
+
 fn policy(shell: &Shell) -> AnyElement {
     orbist_trace::skip!("Draws read-only Claude Code policy from the live permission view");
     let managed = shell.sources().permissions().managed.map_or_else(
@@ -196,6 +216,7 @@ pub fn sections(shell: &Shell, view: &GeneralView, cx: &mut Context<Shell>) -> V
             ],
         ),
         working_files(view, cx),
+        confirmations(view, cx),
         policy(shell),
     ]
 }

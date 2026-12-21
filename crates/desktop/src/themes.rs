@@ -653,6 +653,8 @@ pub fn seed_from_palette(name: &str, palette: Palette) -> ThemeSeed {
     }
 }
 
+/// Computer-scoped directory (`~/Orbist/themes`) holding local custom theme TOML files.
+/// Not synced across computers under ADR 0019.
 #[must_use]
 pub fn themes_dir() -> PathBuf {
     orbist_trace::skip!("Derives the default user themes folder");

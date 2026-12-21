@@ -1139,12 +1139,45 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 fn general(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
-    orbist_trace::skip!("Composes General settings from current preferences");
+    orbist_trace::skip!("Composes General settings with shared preferences before the local computer group");
     let mut rows = super::general_page::sections(shell, &shell.sources().general(), cx);
     rows.extend(permissions(shell, cx));
-    rows.push(shell.dictation.settings(cx));
-    rows.push(shell.update_settings(cx));
-    rows.push(live_start_over(shell, cx));
+    let scope_heading = super::device_scope::local_group_heading(shell);
+    rows.push(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .pt(px(8.0))
+            .border_t_1()
+            .border_color(theme::hairline_faint())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        control(
+                            "general-computer-scope",
+                            Role::Heading,
+                            scope_heading.clone(),
+                        )
+                        .pl(px(4.0))
+                        .child(heading(scope_heading)),
+                    )
+                    .child(
+                        div()
+                            .pl(px(4.0))
+                            .child(boards::quiet(tr!(
+                                "Settings that stay on this computer and do not sync."
+                            ))),
+                    ),
+            )
+            .child(shell.dictation.settings(cx))
+            .child(shell.update_settings(cx))
+            .child(live_start_over(shell, cx))
+            .into_any_element(),
+    );
     rows
 }
 

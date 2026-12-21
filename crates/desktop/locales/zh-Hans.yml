@@ -1997,3 +1997,9 @@ _version: 1
 
 "{title} · device verification": "{title} · 设备验证"
 "Ask your first mate…": "向大副提问…"
+"Confirmations": "确认"
+"Ask before restarting while work runs": "任务运行期间重启前询问"
+"Ask for confirmation before pausing active tasks to restart the service": "暂停活跃任务以重启服务前请求确认"
+"On this computer": "在此电脑上"
+"On {computer}": "在 {computer} 上"
+"Settings that stay on this computer and do not sync.": "仅保留在此电脑上且不会同步的设置。"

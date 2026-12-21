@@ -163,6 +163,40 @@ fn custom_theme_survives_restart(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn general_shows_confirmation_preference_and_groups_local_settings(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::General);
+    assert_seen(
+        cx,
+        &[
+            "Everyday",
+            "Working files",
+            "Confirmations",
+            "Ask before restarting while work runs, on",
+            "On this computer",
+            "Dictation",
+            "Updates",
+            "Start over",
+        ],
+    );
+    let confirmations = cx
+        .debug_bounds("Confirmations")
+        .or_else(|| cx.debug_bounds("section-Confirmations"))
+        .expect("Confirmations heading");
+    let local_group = cx
+        .debug_bounds("general-computer-scope")
+        .expect("On this computer heading");
+    let dictation = cx
+        .debug_bounds("section-Dictation")
+        .expect("Dictation heading");
+    assert!(confirmations.origin.y < local_group.origin.y);
+    assert!(local_group.origin.y < dictation.origin.y);
+
+    click(cx, "Ask before restarting while work runs, on");
+    assert_seen(cx, &["Ask before restarting while work runs, off"]);
+    assert!(!shell.read_with(cx, |shell, _| shell.sources().general().confirm_before_retry));
+}
+
+#[gpui::test]
 fn appearance_and_general_fit_long_locale_and_150_scale(cx: &mut TestAppContext) {
     let (shell, cx) = open_settings(cx, FixtureWorkspace::crowded(), SettingsTab::Appearance);
     click(cx, "Size: 150%");

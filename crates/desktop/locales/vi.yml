@@ -2016,3 +2016,9 @@ _version: 1
 
 "{title} · device verification": "{title} · xác minh trên thiết bị"
 "Ask your first mate…": "Nhờ thuyền phó…"
+"Confirmations": "Xác nhận"
+"Ask before restarting while work runs": "Hỏi trước khi khởi động lại khi có tác vụ đang chạy"
+"Ask for confirmation before pausing active tasks to restart the service": "Yêu cầu xác nhận trước khi tạm dừng tác vụ đang chạy để khởi động lại dịch vụ"
+"On this computer": "Trên máy tính này"
+"On {computer}": "Trên {computer}"
+"Settings that stay on this computer and do not sync.": "Các cài đặt chỉ lưu trên máy tính này và không đồng bộ."

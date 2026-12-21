@@ -60,43 +60,51 @@ impl Dictation {
             div()
                 .flex()
                 .items_center()
-                .child(div().w(px(96.)).child(label))
-                .child(div().flex_1().child(Input::new(state)))
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .w(px(96.))
+                        .text_size(super::common::size_of(13.0))
+                        .text_color(theme::muted())
+                        .child(label),
+                )
+                .child(div().flex_1().min_w_0().child(Input::new(state)))
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_3()
-            .rounded_lg()
-            .bg(theme::surface())
-            .child(super::boards::label(tr!("Dictation")).child(tr!("Dictation")))
-            .children(rows)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        button("verify-dictation", tr!("Verify"))
-                            .focusable()
-                            .tab_stop(true)
-                            .focus(|style| style.border_2().border_color(theme::accent()))
-                            .on_action(cx.listener(|shell, _: &super::Open, window, cx| {
-                                shell.verify_dictation(window, cx);
-                                cx.stop_propagation();
-                            }))
-                            .px_3()
-                            .py_1()
-                            .bg(theme::hover())
-                            .child(tr!("Verify"))
-                            .on_click(cx.listener(|shell, _, window, cx| {
-                                shell.verify_dictation(window, cx);
-                            })),
-                    )
-                    .child(self.status),
-            )
-            .into_any_element()
+        super::boards::section(
+            tr!("Dictation"),
+            super::boards::card()
+                .gap(px(10.0))
+                .p(px(16.0))
+                .children(rows)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            button("verify-dictation", tr!("Verify"))
+                                .focusable()
+                                .tab_stop(true)
+                                .focus(|style| style.border_2().border_color(theme::accent()))
+                                .on_action(cx.listener(|shell, _: &super::Open, window, cx| {
+                                    shell.verify_dictation(window, cx);
+                                    cx.stop_propagation();
+                                }))
+                                .flex_none()
+                                .h(px(30.0))
+                                .px(px(12.0))
+                                .rounded(px(10.0))
+                                .border_1()
+                                .border_color(theme::hairline_strong())
+                                .text_size(super::common::size_of(12.5))
+                                .child(tr!("Verify"))
+                                .on_click(cx.listener(|shell, _, window, cx| {
+                                    shell.verify_dictation(window, cx);
+                                })),
+                        )
+                        .child(self.status),
+                ),
+        )
     }
 
     pub fn control(&self, cx: &mut Context<Shell>) -> AnyElement {
