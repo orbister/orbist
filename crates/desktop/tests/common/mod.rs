@@ -81,6 +81,18 @@ pub fn assert_seen(cx: &mut VisualTestContext, labels: &[&str]) {
     }
 }
 
+pub fn bounds_of(
+    items: &[(String, gpui::Bounds<gpui::Pixels>)],
+    selector: &str,
+) -> gpui::Bounds<gpui::Pixels> {
+    let bounds = items
+        .iter()
+        .find(|(label, _)| label == selector)
+        .map(|(_, bounds)| *bounds);
+    assert!(bounds.is_some(), "missing laid-out element {selector:?}");
+    bounds.unwrap_or_default()
+}
+
 #[track_caller]
 pub fn assert_spoken(cx: &mut VisualTestContext, facts: &[Fact]) {
     for fact in facts {

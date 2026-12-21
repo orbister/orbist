@@ -2030,7 +2030,6 @@ _version: 1
 "Accent": "Accent"
 "Application updates only. Provider updates live in Accounts.": "Application updates only. Provider updates live in Accounts."
 "Ask a crewmate to edit this theme": "Ask a crewmate to edit this theme"
-"Ask your first mate…": "Ask your first mate…"
 "Automatic install is unavailable for this build. Download from the release page.": "Automatic install is unavailable for this build. Download from the release page."
 "Cancel theme editor": "Cancel theme editor"
 "Check again or dismiss to keep working on this version.": "Check again or dismiss to keep working on this version."
@@ -2068,3 +2067,6 @@ _version: 1
 "Theme name": "Theme name"
 "Themes folder": "Themes folder"
 "Toggle light or dark base": "Toggle light or dark base"
+
+"{title} · device verification": "{title} · device verification"
+"Ask your first mate…": "Ask your first mate…"

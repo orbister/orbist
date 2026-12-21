@@ -2029,7 +2029,6 @@ _version: 1
 "Accent": "Akzent"
 "Application updates only. Provider updates live in Accounts.": "Nur App-Updates. Anbieter-Updates befinden sich unter Konten."
 "Ask a crewmate to edit this theme": "Ein Crewmitglied bitten, dieses Design zu bearbeiten"
-"Ask your first mate…": "Frag deinen Ersten Offizier…"
 "Automatic install is unavailable for this build. Download from the release page.": "Automatische Installation ist für diesen Build nicht verfügbar. Auf der Release-Seite herunterladen."
 "Cancel theme editor": "Design-Editor schließen"
 "Check again or dismiss to keep working on this version.": "Erneut prüfen oder schließen, um mit dieser Version weiterzuarbeiten."
@@ -2067,3 +2066,6 @@ _version: 1
 "Theme name": "Designname"
 "Themes folder": "Design-Ordner"
 "Toggle light or dark base": "Helle oder dunkle Basis umschalten"
+
+"{title} · device verification": "{title} · Geräteprüfung"
+"Ask your first mate…": "Frag deinen ersten Offizier…"

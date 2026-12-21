@@ -1,10 +1,112 @@
 mod common;
 
-use common::{assert_seen, click, open_settings, press};
-use gpui::TestAppContext;
+use common::{assert_seen, bounds_of, click, laid_out, open, open_settings, press};
+use gpui::{TestAppContext, px};
 use orbist_desktop::fixture::FixtureWorkspace;
-use orbist_desktop::locale::{LOCALES, shown};
+use orbist_desktop::locale::{LOCALES, choose, fill, shown};
 use orbist_desktop::pages::SettingsTab;
+
+type LaidOut = [(String, gpui::Bounds<gpui::Pixels>)];
+
+fn assert_choice_row(
+    items: &LaidOut,
+    strip: gpui::Bounds<gpui::Pixels>,
+    advice: gpui::Bounds<gpui::Pixels>,
+    waiting: gpui::Bounds<gpui::Pixels>,
+    talk: gpui::Bounds<gpui::Pixels>,
+    language: &str,
+) -> gpui::Bounds<gpui::Pixels> {
+    let group = bounds_of(items, "placement-choices");
+    assert_eq!(strip.intersect(&group), group, "overflow in {language}");
+    assert!(
+        advice.size.height > px(0.0) && advice.bottom() <= group.top(),
+        "advice overlaps choices in {language}"
+    );
+    assert!(
+        advice.top() >= waiting.bottom(),
+        "advice overlapped waiting badge in {language}"
+    );
+    let buttons = ["Device", "Cloud · Claude", "Cloud · Codex"].map(|key| {
+        let label = shown(key);
+        let button = bounds_of(items, label);
+        let text = bounds_of(items, &format!("text:{label}"));
+        assert!(
+            text.size.width > px(0.0) && text.size.height > px(0.0),
+            "missing placement label {label:?} in {language}"
+        );
+        assert_eq!(button.intersect(&text), text, "text overflow in {language}");
+        assert_eq!(
+            group.intersect(&button),
+            button,
+            "button overflow in {language}"
+        );
+        assert!(
+            text.top() >= waiting.bottom() && text.bottom() <= talk.top(),
+            "placement label {label:?} overlaps vertical bounds in {language}"
+        );
+        button
+    });
+    for pair in buttons.windows(2) {
+        assert_eq!(pair[0].top(), pair[1].top(), "row wrapped in {language}");
+        assert_eq!(
+            pair[1].left() - pair[0].right(),
+            px(10.0),
+            "button spacing mismatch in {language}"
+        );
+    }
+    group
+}
+
+fn assert_locale_stage(items: &LaidOut, language: &str) {
+    let talk = bounds_of(items, shown("Talk, Alt+M"));
+    let waiting = bounds_of(items, shown("Needs you"));
+    let strip = bounds_of(items, "composer-placement");
+    let advice = bounds_of(items, "placement-advice");
+    let group = assert_choice_row(items, strip, advice, waiting, talk, language);
+    let title = fill(shown("{provider} cloud"), &[("provider", &"Codex")]);
+    let verification = fill(shown("{title} · device verification"), &[("title", &title)]);
+    let lines = [
+        verification,
+        shown("provider sandbox · no Orbist hooks").to_owned(),
+        shown("Uses configured GitHub checkout").to_owned(),
+    ];
+    let mut bottom = group.bottom();
+    for line in lines {
+        let text = bounds_of(items, &format!("text:{line}"));
+        assert!(
+            text.size.width > px(0.0) && text.top() >= bottom,
+            "cloud detail {line:?} overlaps previous row in {language}"
+        );
+        assert!(
+            text.size.height < advice.size.height * 1.5,
+            "cloud detail {line:?} wrapped in {language}"
+        );
+        assert_eq!(
+            strip.intersect(&text),
+            text,
+            "cloud detail {line:?} overflows strip in {language}"
+        );
+        bottom = text.bottom();
+    }
+    assert!(bottom <= talk.top(), "details hit composer in {language}");
+    let hint = shown("Ask your first mate…");
+    let hint_bounds = bounds_of(items, &format!("text:{hint}"));
+    let input_bounds = bounds_of(items, "composer-input");
+    assert!(
+        hint_bounds.size.width > px(0.0) && hint_bounds.size.height > px(0.0),
+        "composer hint missing in {language}"
+    );
+    assert_eq!(
+        input_bounds.intersect(&hint_bounds),
+        hint_bounds,
+        "composer hint overflows input in {language}"
+    );
+    let rail_bounds = bounds_of(items, &format!("{}: 1", shown("Asking you")));
+    assert!(
+        rail_bounds.size.width > px(0.0) && rail_bounds.size.height > px(0.0),
+        "right rail missing asking group in {language}"
+    );
+}
 
 #[gpui::test]
 fn changing_the_language_translates_the_screen_and_comes_back(cx: &mut TestAppContext) {
@@ -61,4 +163,13 @@ fn changing_the_language_translates_the_screen_and_comes_back(cx: &mut TestAppCo
     }
     orbist_desktop::locale::choose("English");
     assert!(problems.is_empty(), "{problems:#?}");
+
+    let (_shell, cx) = open(cx, FixtureWorkspace::every_state());
+    click(cx, "Cloud · Codex");
+    for &(language, _) in LOCALES {
+        choose(language);
+        let items = laid_out(cx);
+        assert_locale_stage(&items, language);
+    }
+    choose("English");
 }

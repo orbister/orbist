@@ -1976,7 +1976,6 @@ _version: 1
 "Accent": "Акцент"
 "Application updates only. Provider updates live in Accounts.": "Только обновления приложения. Обновления провайдеров находятся в «Аккаунты»."
 "Ask a crewmate to edit this theme": "Попросить участника изменить эту тему"
-"Ask your first mate…": "Спросите старшего помощника…"
 "Automatic install is unavailable for this build. Download from the release page.": "Автоматическая установка недоступна для этой сборки. Скачайте на странице релиза."
 "Cancel theme editor": "Закрыть редактор темы"
 "Check again or dismiss to keep working on this version.": "Проверьте снова или скройте, чтобы продолжить работу на этой версии."
@@ -2014,3 +2013,6 @@ _version: 1
 "Theme name": "Название темы"
 "Themes folder": "Папка тем"
 "Toggle light or dark base": "Переключить светлую или тёмную основу"
+
+"{title} · device verification": "{title} · проверка устройства"
+"Ask your first mate…": "Попросите старпома…"

@@ -12,6 +12,21 @@ from unittest import mock
 
 
 class RoundTests(unittest.TestCase):
+    def test_probe_runs_on_host_without_interpolating_source_or_logging_tokens(self):
+        script = Path(__file__).resolve().parents[1] / "scripts" / "run-round"
+        runner = runpy.run_path(str(script))
+        client = mock.Mock()
+        client.exec.return_value = {"exit_code": 0, "stdout": "offer c2 private-invite"}
+        step = {"id": "probe", "action": "exec", "command": ["probe:j04", "{worker}"],
+                "capture": {"pairing_token": r"offer c2 (?P<pairing_token>\S+)"}}
+        context = {"journey_id": "J04", "worker": "c2"}
+        with mock.patch.object(Path, "read_text", return_value="print('{worker}')"):
+            result = runner["_run_step"](client, step, {"coordinator": "c1"}, context, {})
+        self.assertEqual(client.exec.call_args.args, ("c1", ["python3", "-c", "print('{worker}')", "c2"]))
+        self.assertEqual(context["pairing_token"], "private-invite")
+        self.assertNotIn("private-invite", json.dumps(result))
+        self.assertEqual(result["input"]["argv"], ["probe:j04", "c2"])
+
     def test_worktree_pins_fetched_commit_and_rejects_failed_fetch(self):
         script = Path(__file__).resolve().parents[1] / "scripts" / "run-round"
         runner = runpy.run_path(str(script))
@@ -236,6 +251,7 @@ class RoundTests(unittest.TestCase):
         self.assertEqual(context["pairing_token"], "tok_abc123")
         self.assertEqual(len(bg_procs), 1)
         self.assertEqual(bg_procs[0]["pid"], 4242)
+        self.assertEqual(context["coordinator_pid"], "4242")
         # Real argv is recorded in Input context, never the python3 launcher wrapper
         self.assertEqual(
             res_bg["input"]["argv"],
@@ -258,7 +274,8 @@ class RoundTests(unittest.TestCase):
         }
         res_reuse = run_step(client, reuse_step, rot, context, {}, bg_procs=bg_procs)
         self.assertEqual(res_reuse["status"], "pass")
-        self.assertIn("tok_abc123", res_reuse["input"]["argv"])
+        self.assertIn("tok_abc123", client.exec.call_args.args[1])
+        self.assertNotIn("tok_abc123", json.dumps([res_bg, res_reuse]))
 
         # 3. Teardown kills recorded background process
         client.exec.side_effect = None
@@ -436,6 +453,7 @@ class RoundTests(unittest.TestCase):
             "{headless} worker": {
                 "options": ["--node", "--name", "--state", "--bind", "--port", "--pin", "--join", "--once"]
             },
+            "{headless} worker-configure": {"options": ["--state", "--folder", "--project", "--driver", "--account"]},
             "{headless} remote-key": {"options": ["--state"]},
         }
         client = mock.Mock()
@@ -454,10 +472,12 @@ class RoundTests(unittest.TestCase):
             joined = " ".join(argv)
             if "remote-key" in joined:
                 return {"exit_code": 0, "stdout": "A" * 40 + "\n", "stderr": ""}
+            if argv[:2] == ["python3", "-c"] and argv[3] in ("coord", "worker"):
+                return {"exit_code": 0, "stdout": "acknowledged system-codex at revision 1\nworker installed system-codex", "stderr": ""}
             if "python3 -c" in joined:
                 return {
                     "exit_code": 0,
-                    "stdout": "__MDT_BG_PID__=101\noffer c3 tok_1\nlistening 172.18.0.2:14000\n",
+                    "stdout": "__MDT_BG_PID__=101\noffer c3 tok_1\nenrolled\nlistening 172.18.0.2:14000\n",
                     "stderr": "",
                 }
             return {"exit_code": 0, "stdout": "enrolled\n", "stderr": ""}

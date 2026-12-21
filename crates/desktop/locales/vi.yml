@@ -1976,7 +1976,6 @@ _version: 1
 "Accent": "Nhấn mạnh"
 "Application updates only. Provider updates live in Accounts.": "Chỉ cập nhật ứng dụng. Cập nhật nhà cung cấp nằm ở Tài khoản."
 "Ask a crewmate to edit this theme": "Nhờ thành viên chỉnh sửa giao diện này"
-"Ask your first mate…": "Hỏi phó tướng của bạn…"
 "Automatic install is unavailable for this build. Download from the release page.": "Cài đặt tự động không khả dụng cho bản dựng này. Tải xuống từ trang phát hành."
 "Cancel theme editor": "Đóng trình sửa giao diện"
 "Check again or dismiss to keep working on this version.": "Kiểm tra lại hoặc bỏ qua để tiếp tục dùng phiên bản này."
@@ -2014,3 +2013,6 @@ _version: 1
 "Theme name": "Tên giao diện"
 "Themes folder": "Thư mục giao diện"
 "Toggle light or dark base": "Chuyển nền sáng hoặc tối"
+
+"{title} · device verification": "{title} · xác minh trên thiết bị"
+"Ask your first mate…": "Nhờ thuyền phó…"

@@ -2027,7 +2027,6 @@ _version: 1
 "Accent": "اللون المميز"
 "Application updates only. Provider updates live in Accounts.": "تحديثات التطبيق فقط. توجد تحديثات الموفرين في الحسابات."
 "Ask a crewmate to edit this theme": "اطلب من أحد الأعضاء تعديل هذه السمة"
-"Ask your first mate…": "اسأل مساعدك الأول…"
 "Automatic install is unavailable for this build. Download from the release page.": "التثبيت التلقائي غير متاح لهذا الإصدار. قم بالتنزيل من صفحة الإصدارات."
 "Cancel theme editor": "إلغاء محرر السمات"
 "Check again or dismiss to keep working on this version.": "تحقق مرة أخرى أو أغلق للمتابعة بهذا الإصدار."
@@ -2065,3 +2064,6 @@ _version: 1
 "Theme name": "اسم السمة"
 "Themes folder": "مجلد السمات"
 "Toggle light or dark base": "تبديل الأساس الفاتح أو الداكن"
+
+"{title} · device verification": "{title} · التحقق من الجهاز"
+"Ask your first mate…": "اطلب من مساعدك الأول…"

@@ -6,11 +6,10 @@
   "required_commands": [
     "{headless} coordinator",
     "{headless} standby",
-    "{headless} worker",
     "{headless} remote-key"
   ],
   "needs_human": false,
-  "timeout_seconds": 360,
+  "timeout_seconds": 420,
   "steps": [
     {
       "id": "coord-remote-key",
@@ -21,7 +20,7 @@
         "{headless}",
         "remote-key",
         "discover:--state",
-        "/tmp/orbist-j09-{coordinator}-coord"
+        "/tmp/orbist-j09-{coordinator}-state"
       ],
       "capture": {
         "coord_fp": "^(?P<coord_fp>[A-Za-z0-9_-]{32,})$"
@@ -40,7 +39,7 @@
         "{headless}",
         "remote-key",
         "discover:--state",
-        "/tmp/orbist-j09-{coordinator}-standby"
+        "/tmp/orbist-j09-{coordinator}-state"
       ],
       "capture": {
         "standby_fp": "^(?P<standby_fp>[A-Za-z0-9_-]{32,})$"
@@ -51,21 +50,53 @@
       "timeout_seconds": 30
     },
     {
-      "id": "worker-remote-key",
+      "id": "witness-remote-key",
       "action": "exec",
-      "host": "worker",
-      "description": "Generate worker identity fingerprint.",
+      "host": "witness",
+      "description": "Generate the second standby identity fingerprint.",
       "command": [
         "{headless}",
         "remote-key",
         "discover:--state",
-        "/tmp/orbist-j09-{coordinator}-worker"
+        "/tmp/orbist-j09-{coordinator}-state"
       ],
       "capture": {
-        "worker_fp": "^(?P<worker_fp>[A-Za-z0-9_-]{32,})$"
+        "witness_fp": "^(?P<witness_fp>[A-Za-z0-9_-]{32,})$"
       },
       "expect": {
         "exit_code": 0
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "prepare-coord-fixture",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Prepare fake claude harness on coordinator that initializes a session and holds for checkpoint capture.",
+      "command": [
+        "probe:j09",
+        "setup-coord",
+        "/tmp/orbist-j09-{coordinator}-coord-bin"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["COORD_FIXTURE_READY="]
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "prepare-standby-fixture",
+      "action": "exec",
+      "host": "standby",
+      "description": "Prepare fake claude harness on standby that requires --resume j09-session and writes recovered output.",
+      "command": [
+        "probe:j09",
+        "setup-standby",
+        "/tmp/orbist-j09-{coordinator}-standby-bin"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["STANDBY_FIXTURE_READY="]
       },
       "timeout_seconds": 30
     },
@@ -76,7 +107,7 @@
       "background": true,
       "ready_regex": "listening ",
       "ready_timeout_seconds": 25,
-      "description": "Start replicated standby before coordinator so quorum commits succeed.",
+      "description": "Start replicated standby with fake resume harness before coordinator.",
       "command": [
         "{headless}",
         "standby",
@@ -85,15 +116,57 @@
         "discover:--name",
         "{standby}",
         "discover:--state",
-        "/tmp/orbist-j09-{coordinator}-standby",
+        "/tmp/orbist-j09-{coordinator}-state",
         "discover:--bind",
         "{standby_ip}",
         "discover:--port",
         "{standby_port}",
         "discover:--home",
         "{coordinator}={coordinator_addr}",
+        "discover:--peer",
+        "{witness}={witness_addr}",
         "discover:--pin",
-        "{coordinator}={coord_fp}"
+        "{coordinator}={coord_fp}",
+        "discover:--pin",
+        "{witness}={witness_fp}",
+        "--confine-programs",
+        "/tmp/orbist-j09-{coordinator}-standby-bin"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["listening "]
+      },
+      "timeout_seconds": 60
+    },
+    {
+      "id": "start-second-standby",
+      "action": "exec",
+      "host": "witness",
+      "background": true,
+      "ready_regex": "listening ",
+      "ready_timeout_seconds": 25,
+      "description": "Keep a second data copy available for checkpoint writes after the coordinator dies.",
+      "command": [
+        "{headless}",
+        "standby",
+        "discover:--node",
+        "lan",
+        "discover:--name",
+        "{witness}",
+        "discover:--state",
+        "/tmp/orbist-j09-{coordinator}-state",
+        "discover:--bind",
+        "{witness_ip}",
+        "discover:--port",
+        "{witness_port}",
+        "discover:--home",
+        "{coordinator}={coordinator_addr}",
+        "discover:--peer",
+        "{standby}={standby_addr}",
+        "discover:--pin",
+        "{coordinator}={coord_fp}",
+        "discover:--pin",
+        "{standby}={standby_fp}"
       ],
       "expect": {
         "exit_code": 0,
@@ -108,7 +181,7 @@
       "background": true,
       "ready_regex": "listening ",
       "ready_timeout_seconds": 25,
-      "description": "Start replicated LAN coordinator with pinned standby and worker offer.",
+      "description": "Start replicated LAN coordinator with two pinned standbys and a fake harness.",
       "command": [
         "{headless}",
         "coordinator",
@@ -117,58 +190,86 @@
         "discover:--name",
         "{coordinator}",
         "discover:--state",
-        "/tmp/orbist-j09-{coordinator}-coord",
+        "/tmp/orbist-j09-{coordinator}-state",
         "discover:--bind",
         "{coordinator_ip}",
         "discover:--port",
         "{coordinator_port}",
         "discover:--standby",
         "{standby}={standby_addr}",
-        "discover:--offer",
-        "{worker}=worker",
+        "discover:--standby",
+        "{witness}={witness_addr}",
         "discover:--pin",
         "{standby}={standby_fp}",
         "discover:--pin",
-        "{worker}={worker_fp}"
+        "{witness}={witness_fp}",
+        "--confine-programs",
+        "/tmp/orbist-j09-{coordinator}-coord-bin"
       ],
-      "capture": {
-        "pairing_token": "offer {worker} (?P<pairing_token>\\S+)"
-      },
       "expect": {
         "exit_code": 0,
-        "stdout_contains": ["offer {worker} ", "listening "]
+        "stdout_contains": ["listening "]
       },
       "timeout_seconds": 45
     },
     {
-      "id": "checkpoint-active-work",
+      "id": "submit-and-wait-checkpoint",
       "action": "exec",
-      "host": "worker",
-      "description": "Enroll worker and verify checkpoint replication with coordinator and standby.",
+      "host": "coordinator",
+      "description": "Submit an ask on coordinator and wait until its checkpoint is confirmed and replicated.",
       "command": [
-        "{headless}",
-        "worker",
-        "discover:--node",
-        "lan",
-        "discover:--name",
-        "{worker}",
-        "discover:--state",
-        "/tmp/orbist-j09-{coordinator}-worker",
-        "discover:--bind",
-        "{worker_ip}",
-        "discover:--port",
-        "{worker_port}",
-        "discover:--pin",
-        "{coordinator}={coord_fp}",
-        "discover:--join",
-        "{pairing_token}",
-        "discover:--once"
+        "probe:j09",
+        "submit-and-wait-checkpoint",
+        "/tmp/orbist-j09-{coordinator}-state"
+      ],
+      "capture": {
+        "task_id": "^TASK_ID=(?P<task_id>\\S+)$",
+        "confirmed_at": "^CONFIRMED_AT=(?P<confirmed_at>[0-9]+)$"
+      },
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["TASK_ID=", "CONFIRMED_AT="]
+      },
+      "timeout_seconds": 90
+    },
+    {
+      "id": "kill-coordinator-host",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Abruptly kill the coordinator process with SIGKILL to simulate a hard host kill.",
+      "command": [
+        "probe:j09",
+        "kill-coordinator",
+        "{coordinator_pid}"
       ],
       "expect": {
         "exit_code": 0,
-        "stdout_contains": ["enrolled"]
+        "stdout_contains": ["KILLED_COORDINATOR_PID="]
       },
-      "timeout_seconds": 90
+      "timeout_seconds": 30
+    },
+    {
+      "id": "verify-failover-and-checkpoint-recovery",
+      "action": "exec",
+      "host": "standby",
+      "description": "Verify standby wins leadership, resumes the task from the replicated checkpoint, and restores a checkpoint copy.",
+      "command": [
+        "probe:j09",
+        "verify-failover-and-recovery",
+        "/tmp/orbist-j09-{coordinator}-state",
+        "{task_id}",
+        "{confirmed_at}"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": [
+          "STANDBY_AUTHORITY=",
+          "RESTORED_FROM={confirmed_at}",
+          "RECOVERED_COPY=",
+          "J09_OK"
+        ]
+      },
+      "timeout_seconds": 120
     },
     {
       "id": "collect-logs",

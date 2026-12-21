@@ -1976,7 +1976,6 @@ _version: 1
 "Accent": "Destaque"
 "Application updates only. Provider updates live in Accounts.": "Apenas atualizações do aplicativo. Atualizações de provedores ficam em Contas."
 "Ask a crewmate to edit this theme": "Pedir a um colega para editar este tema"
-"Ask your first mate…": "Pergunte ao seu imediato…"
 "Automatic install is unavailable for this build. Download from the release page.": "A instalação automática não está disponível para esta versão. Baixe na página de lançamento."
 "Cancel theme editor": "Cancelar editor de tema"
 "Check again or dismiss to keep working on this version.": "Verifique novamente ou dispense para continuar usando esta versão."
@@ -2014,3 +2013,6 @@ _version: 1
 "Theme name": "Nome do tema"
 "Themes folder": "Pasta de temas"
 "Toggle light or dark base": "Alternar base clara ou escura"
+
+"{title} · device verification": "{title} · verificação do dispositivo"
+"Ask your first mate…": "Peça ao seu imediato…"

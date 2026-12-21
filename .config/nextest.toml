@@ -24,6 +24,19 @@ filter = '''binary(=enrollment) | binary(=n08_fleet_peers)
     | test(=only_long_work_prefers_worker_history_despite_absent_viewer)'''
 priority = 90
 
+# Each failover test runs a quorum of persistent replicas and a worker.
+# Avoid competing for the Windows runner's disk while measuring their deadlines.
+[[profile.ci.overrides]]
+platform = 'cfg(windows)'
+filter = '''binary(=enrollment) & (test(=a_worker_keeps_its_session_on_the_standby_that_takes_over)
+    | test(=a_restarted_old_coordinator_rejoins_as_a_follower)
+    | test(=a_standby_process_takes_over_when_the_coordinator_dies))'''
+threads-required = "num-cpus"
+
+[[profile.ci.overrides]]
+filter = 'binary(=enrollment)'
+slow-timeout = { period = "25s", terminate-after = 2, grace-period = "5s" }
+
 [[profile.ci.overrides]]
 filter = 'binary(=model) | binary(=rollout) | binary(=n06_service_loss) | binary(=n08_installers)'
 priority = 80

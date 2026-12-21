@@ -1976,7 +1976,6 @@ _version: 1
 "Accent": "강조색"
 "Application updates only. Provider updates live in Accounts.": "앱 업데이트만 해당합니다. 공급자 업데이트는 계정에 있습니다."
 "Ask a crewmate to edit this theme": "크루원에게 이 테마 편집 요청"
-"Ask your first mate…": "부선장에게 물어보기…"
 "Automatic install is unavailable for this build. Download from the release page.": "이 빌드에서는 자동 설치를 사용할 수 없습니다. 릴리스 페이지에서 다운로드하세요."
 "Cancel theme editor": "테마 편집기 취소"
 "Check again or dismiss to keep working on this version.": "다시 확인하거나 닫아서 현재 버전을 계속 사용하세요."
@@ -2014,3 +2013,6 @@ _version: 1
 "Theme name": "테마 이름"
 "Themes folder": "테마 폴더"
 "Toggle light or dark base": "라이트/다크 베이스 전환"
+
+"{title} · device verification": "{title} · 기기 검증"
+"Ask your first mate…": "일등 항해사에게 요청…"

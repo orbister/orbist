@@ -131,7 +131,7 @@
   .pod-working .pod-caption .mono { color: var(--ember); }
   .pod-waiting .pod-caption .mono { color: var(--cyan); }
   .orbit-idle { position: absolute; inset: auto 0 8%; text-align: center; pointer-events: none; }
-  .stage-bottom { width: min(100%, 636px); min-height: 142px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 13px; align-content: end; }
+  .stage-bottom { width: min(100%, 680px); min-height: 142px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 13px; align-content: end; }
   .signal { min-height: 59px; display: flex; align-items: center; gap: 12px; width: 100%; text-align: start; padding: 10px 12px; border-radius: 10px; border: 1px solid #7fdcff3b; background: linear-gradient(105deg, #7fdcff0e, transparent 80%), var(--surface); color: var(--ink); }
   .signal:hover { border-color: #7fdcff80; }
   .signal .i { color: var(--cyan); }
@@ -142,10 +142,15 @@
   .composer { display: flex; align-items: center; padding: 6px 7px 6px 13px; gap: 10px; min-height: 53px; background: #0c111d; border: 1px solid var(--edge); border-radius: 999px; }
   .composer:focus-within { border-color: var(--cyan); box-shadow: 0 0 0 3px #7fdcff12; }
   .composer .brand-mark { width: 26px; height: 26px; }
-  .composer input { flex: 1; min-width: 0; border: 0; padding: 4px 0; outline: none; background: transparent; }
+  .composer input { flex: 1; min-width: 0; text-overflow: ellipsis; border: 0; padding: 4px 0; outline: none; background: transparent; }
   .composer input::placeholder { color: var(--quiet); opacity: 1; }
   .composer .send { width: 36px; min-height: 36px; border-radius: 50%; background: #7fdcff20; color: var(--cyan); border-color: #7fdcff50; }
   .composer .send:hover { background: #7fdcff3a; }
+  .placement-bar { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); text-align: center; }
+  .placement-row { display: flex; align-items: center; gap: 10px; }
+  .placement-choice { flex: 0 0 auto; white-space: nowrap; background: transparent; border: 0; border-radius: 6px; padding: 2px 6px; color: var(--ink); font: inherit; }
+  .placement-choice:hover { background: var(--raised); }
+  .placement-choice[aria-pressed="true"] { color: var(--cyan); }
   .stage-tools { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 14px; min-height: 27px; }
   .stage-tools .plain { font-size: 12px; min-height: 28px; padding: 2px 5px; }
   @keyframes turn { to { transform: rotate(360deg); } }
@@ -514,12 +519,19 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <span class="signal-copy grow"><span class="eyebrow">1 decision waiting · ORB-24</span><strong>Choose the first-run pairing scope</strong></span>
           <span class="cta">Review decision</span><svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg>
         </button>
-        <div><label>Placement <select id="placement"><option>Device</option><option>Claude cloud</option><option>Codex cloud</option></select></label>
-        <small id="placement-advice">Device for local tools, caches or decisions</small></div>
+        <div class="placement-bar" id="composer-placement" data-choice="Device">
+          <span id="placement-advice">Device for local tools, caches or decisions</span>
+          <div class="placement-row" id="placement-choices">
+            <button type="button" class="placement-choice" data-placement="Device" aria-pressed="true">Device</button>
+            <button type="button" class="placement-choice" data-placement="Claude" aria-pressed="false">Cloud · Claude</button>
+            <button type="button" class="placement-choice" data-placement="Codex" aria-pressed="false">Cloud · Codex</button>
+          </div>
+          <div id="placement-sandbox" hidden></div>
+        </div>
         <form class="composer" id="composer-form">
           <svg class="brand-mark" aria-hidden="true"><use href="#i-brand"/></svg>
           <label class="sr-only" for="composer">Ask your first mate</label>
-          <input id="composer" type="text" autocomplete="off" maxlength="1200" required>
+          <input id="composer" type="text" placeholder="Ask your first mate…" autocomplete="off" maxlength="1200" required>
           <button type="button" class="button" id="record" title="Sample dictation">Record to cloud</button>
           <kbd aria-label="Enter">↵</kbd>
           <button class="icon-button send" type="submit" title="Send request" aria-label="Send request"><svg class="i" aria-hidden="true"><use href="#i-up"/></svg></button>
@@ -853,7 +865,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("stage-context").innerHTML = icon(global ? "orbit" : (mate.repos.length ? "branch" : "folder")) + "<span>" + escape(context) + "</span>";
     recalled = 0;
     $("composer").value = drafts.get(mate.id) || "";
-    $("composer").placeholder = global ? "Ask for a brief or give your first mate a task…" : "Give " + mate.name + "’s first mate a task…";
     $("stage-action").innerHTML = global ? icon("task") + " Cross-project brief" : icon("folder") + " Project context";
     $("open-decision").hidden = state.decision || !mate.crew.includes("ORB-24");
     const lineup = orderedCrew();
@@ -1458,12 +1469,36 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("composer").focus();
     announce("Request queued in " + project().name + ".", true);
   });
+  let composerPlacement = "Device";
+  function renderComposerPlacement() {
+    $("composer-placement").dataset.choice = composerPlacement;
+    document.querySelectorAll("#composer-placement .placement-choice").forEach(button => {
+      button.setAttribute("aria-pressed", String(button.dataset.placement === composerPlacement));
+    });
+    const sandbox = $("placement-sandbox");
+    if (composerPlacement === "Device") {
+      sandbox.hidden = true;
+      sandbox.innerHTML = "";
+    } else {
+      const boundary = composerPlacement === "Claude"
+        ? "provider sandbox · gated hooks fail closed"
+        : "provider sandbox · no Orbist hooks";
+      sandbox.hidden = false;
+      sandbox.innerHTML = `<div>${escape(composerPlacement)} cloud · device verification</div><div>${boundary}</div><div>Uses configured GitHub checkout</div>`;
+    }
+  }
+  document.querySelectorAll("#composer-placement .placement-choice").forEach(button => {
+    button.addEventListener("click", () => {
+      composerPlacement = button.dataset.placement;
+      renderComposerPlacement();
+    });
+  });
   function queueAsk(mate, text) {
     mate.requests ||= [];
     const key = (mate.id === "global" ? "GLB" : mate.id.toUpperCase().slice(0, 3)) + "-P" + Date.now().toString(36).toUpperCase();
-    const target = $("placement").value;
+    const target = composerPlacement;
     const placement = target === "Device" ? (mate.id === "global" ? "Awaiting placement" : placementNote(mate))
-      : "ran in " + target + " · provider sandbox · device verification · " + (target === "Claude cloud" ? "gated hooks fail closed" : "no Orbist hooks");
+      : `ran in ${target} cloud · provider sandbox · device verification · ` + (target === "Claude" ? "gated hooks fail closed" : "no Orbist hooks");
     mate.requests.push({ key, name: text, agent: "First mate", mark: "pi", state: "queued", size: "S", machine: placement, time: "—", files: "—", note: "The request is recorded in this local simulation. It appears in this conversation and the crew board." });
     mate.history.push(["You", text], ["First mate", `Queued ${key} in this prototype.`]);
     save();

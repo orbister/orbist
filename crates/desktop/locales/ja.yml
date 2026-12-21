@@ -1976,7 +1976,6 @@ _version: 1
 "Accent": "アクセント"
 "Application updates only. Provider updates live in Accounts.": "アプリの更新のみです。プロバイダーの更新は「アカウント」にあります。"
 "Ask a crewmate to edit this theme": "クルーにこのテーマの編集を依頼"
-"Ask your first mate…": "航海士に質問…"
 "Automatic install is unavailable for this build. Download from the release page.": "このビルドでは自動インストールを利用できません。リリースページからダウンロードしてください。"
 "Cancel theme editor": "テーマエディターをキャンセル"
 "Check again or dismiss to keep working on this version.": "再確認するか、閉じてこのバージョンで作業を続けます。"
@@ -2014,3 +2013,6 @@ _version: 1
 "Theme name": "テーマ名"
 "Themes folder": "テーマフォルダ"
 "Toggle light or dark base": "ライト/ダークベースを切り替え"
+
+"{title} · device verification": "{title} · デバイス検証"
+"Ask your first mate…": "一等航海士に依頼…"

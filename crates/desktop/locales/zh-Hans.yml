@@ -1957,7 +1957,6 @@ _version: 1
 "Accent": "强调色"
 "Application updates only. Provider updates live in Accounts.": "仅限应用更新。服务商更新位于“账户”中。"
 "Ask a crewmate to edit this theme": "请成员编辑此主题"
-"Ask your first mate…": "问问大副…"
 "Automatic install is unavailable for this build. Download from the release page.": "此构建不支持自动安装。请从发布页面下载。"
 "Cancel theme editor": "取消主题编辑器"
 "Check again or dismiss to keep working on this version.": "请重新检查或忽略以继续使用当前版本。"
@@ -1995,3 +1994,6 @@ _version: 1
 "Theme name": "主题名称"
 "Themes folder": "主题文件夹"
 "Toggle light or dark base": "切换浅色或深色基础"
+
+"{title} · device verification": "{title} · 设备验证"
+"Ask your first mate…": "向大副提问…"

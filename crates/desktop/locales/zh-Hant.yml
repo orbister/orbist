@@ -1957,7 +1957,6 @@ _version: 1
 "Accent": "強調色"
 "Application updates only. Provider updates live in Accounts.": "僅限應用程式更新。服務商更新位於「帳戶」中。"
 "Ask a crewmate to edit this theme": "請成員編輯此主題"
-"Ask your first mate…": "問問大副…"
 "Automatic install is unavailable for this build. Download from the release page.": "此建置不支援自動安裝。請從發佈頁面下載。"
 "Cancel theme editor": "取消主題編輯器"
 "Check again or dismiss to keep working on this version.": "請重新檢查或忽略以繼續使用目前版本。"
@@ -1995,3 +1994,6 @@ _version: 1
 "Theme name": "主題名稱"
 "Themes folder": "主題資料夾"
 "Toggle light or dark base": "切換淺色或深色基礎"
+
+"{title} · device verification": "{title} · 裝置驗證"
+"Ask your first mate…": "向大副提問…"
