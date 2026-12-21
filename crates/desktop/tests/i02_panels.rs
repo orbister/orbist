@@ -138,3 +138,18 @@ fn independent_rails_follow_window_size_and_keep_the_conversation(cx: &mut TestA
     click(cx, "Expand sidebar");
     assert!(seen(cx, "rail-name:activity") && seen(cx, "Expand crew"));
 }
+
+#[gpui::test]
+fn german_create_panel_prompt_stays_in_sidebar(cx: &mut TestAppContext) {
+    let (shell, cx) = common::open(cx, FixtureWorkspace::sample());
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
+    orbist_desktop::locale::choose("Deutsch");
+    shell.update(cx, |shell, cx| shell.toggle_panel(Panel::Tasks, cx));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let sidebar = cx.debug_bounds("shell-sidebar").expect("sidebar");
+    let prompt = cx
+        .debug_bounds("Eigenen Bereich erstellen")
+        .expect("new panel button");
+    orbist_desktop::locale::choose("English");
+    assert!(prompt.left() >= sidebar.left() && prompt.right() <= sidebar.right());
+}

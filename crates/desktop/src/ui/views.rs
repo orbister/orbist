@@ -87,6 +87,7 @@ fn group(
     members: &[Crewmate],
     cx: &mut Context<Shell>,
 ) -> gpui::Div {
+    orbist_trace::skip!("Render localized task group headings");
     let rows: Vec<_> = members
         .iter()
         .filter(|crew| states.contains(&crew.state))
@@ -96,7 +97,12 @@ fn group(
         .flex()
         .flex_col()
         .gap(px(2.0))
-        .child(group_count("panel", name, shown, rows.len()))
+        .child(group_count(
+            "panel",
+            name,
+            crate::locale::shown(shown),
+            rows.len(),
+        ))
         .children(rows)
 }
 

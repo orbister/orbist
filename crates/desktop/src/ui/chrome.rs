@@ -241,6 +241,7 @@ fn left_rail(shell: &Shell, names: bool, cx: &mut Context<Shell>) -> AnyElement 
             .collect::<Vec<_>>()
     };
     let mut rail = div()
+        .debug_selector(|| "shell-sidebar".to_owned())
         .w(size_of(if names { 152.0 } else { 40.0 }))
         .h_full()
         .flex_none()
@@ -601,11 +602,14 @@ fn column() -> Div {
 fn create_panel_slot(cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Render the optional panel creation prompt");
     let ask = button("create-panel", tr!("Create your own panel"))
+        .w_full()
         .justify_start()
         .gap(px(8.0))
         .child(icon("plus", 14.0, theme::accent()))
         .child(
             div()
+                .min_w_0()
+                .flex_1()
                 .text_size(size_of(13.0))
                 .child(tr!("Create your own panel")),
         )
@@ -621,6 +625,8 @@ fn create_panel_slot(cx: &mut Context<Shell>) -> AnyElement {
             cx.notify();
         }));
     div()
+        .w_full()
+        .min_w_0()
         .p(px(14.0))
         .flex()
         .flex_col()

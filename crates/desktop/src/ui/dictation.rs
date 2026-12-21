@@ -263,6 +263,62 @@ mod tests {
     use super::Shell;
     const KEY: &str = "sk-private-209-canary";
     #[gpui::test]
+    fn shift_keeps_url_and_capitals_in_settings_inputs(cx: &mut gpui::TestAppContext) {
+        use crate::{
+            fixture::FixtureWorkspace,
+            pages::SettingsTab,
+            ui::{self, Motion},
+        };
+        use gpui::{Modifiers, px, size};
+        use std::rc::Rc;
+        orbist_trace::skip!("Type synthetic shifted input into fixture Settings fields");
+        cx.update(ui::init);
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            Shell::new(
+                Rc::new(FixtureWorkspace::sample()),
+                Motion::Frozen(0.),
+                window,
+                cx,
+            )
+        });
+        cx.simulate_resize(size(px(1440.), px(6000.)));
+        let fields = cx.update(|window, cx| {
+            window.activate_window();
+            shell.update(cx, |shell, cx| {
+                shell.show_settings(SettingsTab::General, window, cx);
+                [
+                    shell.dictation.base.clone(),
+                    shell.dictation.model.clone(),
+                    shell.dictation.key.clone(),
+                    shell.forms.settings_search.clone(),
+                ]
+            })
+        });
+        for field in fields {
+            cx.update(|window, cx| {
+                field.update(cx, |input, cx| {
+                    input.set_value("", window, cx);
+                    input.focus(window, cx);
+                })
+            });
+            cx.run_until_parked();
+            cx.simulate_input("http");
+            cx.simulate_modifiers_change(Modifiers::shift());
+            cx.simulate_input(":");
+            cx.simulate_modifiers_change(Modifiers::none());
+            cx.simulate_input("//x");
+            cx.simulate_modifiers_change(Modifiers::shift());
+            cx.simulate_input("Q");
+            cx.simulate_modifiers_change(Modifiers::none());
+            cx.simulate_input("Q");
+            cx.run_until_parked();
+            field.read_with(cx, |input, _| {
+                assert_eq!(input.value().as_ref(), "http://xQQ");
+            });
+        }
+    }
+
+    #[gpui::test]
     fn editable_draft_and_private_input_stay_out_of_cards_and_cloud_sync(
         cx: &mut gpui::TestAppContext,
     ) {
