@@ -342,6 +342,11 @@ impl Shell {
             cx.subscribe_in(&composer, window, Self::composer_event),
             cx.subscribe_in(&query, window, Self::query_event),
         ]);
+        let themes_dir_override = workspace.sources().themes_dir();
+        let initial_themes_dir = themes_dir_override
+            .clone()
+            .unwrap_or_else(crate::themes::themes_dir);
+        let themes_catalog = crate::themes::load_dir(&initial_themes_dir);
         let (session, resumed) = restored(workspace.as_ref(), &composer, window, cx);
         let mut shell = Self {
             talk: voice::Talk::default(),
@@ -383,8 +388,8 @@ impl Shell {
             key_test_mode: false,
             key_test_result: None,
             appearance_undo: None,
-            themes_dir_override: None,
-            themes_catalog: crate::themes::load_dir(&crate::themes::themes_dir()),
+            themes_dir_override,
+            themes_catalog,
             theme_notice: None,
             theme_builder: None,
             collision: None,

@@ -5,6 +5,7 @@ use gpui::TestAppContext;
 use orbist_desktop::deck::CardSize;
 use orbist_desktop::fixture::FixtureWorkspace;
 use orbist_desktop::locale;
+use orbist_desktop::model::Workspace;
 use orbist_desktop::pages::SettingsTab;
 use orbist_desktop::theme;
 use orbist_desktop::themes;
@@ -117,6 +118,47 @@ fn make_my_own_opens_builder_saves_reloads_and_warns_without_account(cx: &mut Te
         window.draw(cx).clear(cx);
     });
     assert_eq!(theme::active_palette(), themes::DARK_PALETTE);
+    theme::set_light(false);
+}
+
+#[gpui::test]
+fn custom_theme_survives_restart(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let dir = temp.path().to_path_buf();
+    let (saved_json, expected_palette) = {
+        let workspace = FixtureWorkspace::sample();
+        workspace.settings_data.set_themes_dir(dir.clone());
+        let (shell, cx) = open_settings(cx, workspace, SettingsTab::Appearance);
+
+        click(cx, "Theme: Tokyo Night");
+        click(cx, "Theme: Make my own");
+        click(cx, "Save theme");
+        assert!(dir.join("my-theme.toml").is_file());
+
+        let saved = shell.read_with(cx, |shell, _| shell.sources().appearance());
+        assert_eq!(saved.custom_theme.as_deref(), Some("my-theme"));
+        let palette = theme::active_palette();
+        assert_ne!(palette, themes::DARK_PALETTE);
+        (
+            serde_json::to_string(&saved).expect("serialize appearance"),
+            palette,
+        )
+    };
+
+    // Simulate a fresh process: reset the active palette and rebuild Shell from saved state.
+    theme::set_light(false);
+    assert_eq!(theme::active_palette(), themes::DARK_PALETTE);
+
+    let restored: orbist_desktop::sources::Appearance =
+        serde_json::from_str(&saved_json).expect("deserialize appearance");
+    let fresh = FixtureWorkspace::sample();
+    fresh.settings_data.set_themes_dir(dir);
+    fresh.sources().set_appearance(restored);
+    let (shell, cx) = open_settings(cx, fresh, SettingsTab::Appearance);
+    let loaded = shell.read_with(cx, |shell, _| shell.sources().appearance());
+    assert_eq!(loaded.custom_theme.as_deref(), Some("my-theme"));
+    assert_eq!(theme::active_palette(), expected_palette);
+    assert_seen(cx, &["Theme: My Theme"]);
     theme::set_light(false);
 }
 

@@ -66,6 +66,10 @@ pub trait AppearanceSource {
     fn set_appearance(&self, appearance: Appearance);
     fn voice(&self) -> Voice;
     fn set_voice(&self, voice: Voice);
+    fn themes_dir(&self) -> Option<std::path::PathBuf> {
+        orbist_trace::skip!("Uses the default ~/Orbist/themes directory unless overridden");
+        None
+    }
 }
 
 pub const DELIVERIES: [&str; 3] = ["As a pull request", "Local merge", "Batched pull request"];

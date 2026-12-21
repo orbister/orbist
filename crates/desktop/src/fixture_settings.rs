@@ -25,6 +25,7 @@ pub struct FixtureSettings {
     pub(crate) reference: bool,
     general: RefCell<GeneralView>,
     appearance: RefCell<Appearance>,
+    themes_dir: RefCell<Option<std::path::PathBuf>>,
     voice: RefCell<Voice>,
     projects: RefCell<Vec<ProjectSettings>>,
     projects_home: RefCell<String>,
@@ -528,6 +529,7 @@ impl Default for FixtureSettings {
                 code_font: 0,
                 style: 0,
             }),
+            themes_dir: RefCell::new(None),
             voice: RefCell::new(Voice {
                 download: Download::Ready,
                 muted: false,
@@ -615,6 +617,17 @@ impl AppearanceSource for FixtureSettings {
     }
     fn set_voice(&self, voice: Voice) {
         *self.voice.borrow_mut() = voice;
+    }
+    fn themes_dir(&self) -> Option<std::path::PathBuf> {
+        orbist_trace::skip!("Returns the fixture's isolated themes directory if configured");
+        self.themes_dir.borrow().clone()
+    }
+}
+
+impl FixtureSettings {
+    pub fn set_themes_dir(&self, dir: std::path::PathBuf) {
+        orbist_trace::skip!("Points fixture theme loading at an isolated directory");
+        *self.themes_dir.borrow_mut() = Some(dir);
     }
 }
 
