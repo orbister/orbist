@@ -401,20 +401,23 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
             }
         }
         Panel::Knowledge => {
-            card = card.child(
-                button("open-knowledge", tr!("Knowledge"))
-                    .child(tr!("Project knowledge"))
-                    .child(icon("arrow-up-right", 13.0, theme::muted()))
-                    .on_click(cx.listener(|shell, _, window, cx| {
-                        shell.show_stage(Stage::Knowledge, window, cx);
-                    })),
-            );
+            card = card.child(knowledge_link(cx));
         }
         Panel::Activity => {
             card = activity_panel(shell, card);
         }
     }
     card
+}
+
+fn knowledge_link(cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> {
+    orbist_trace::skip!("Navigation is recorded when the knowledge stage opens");
+    button("open-knowledge", tr!("Knowledge"))
+        .child(tr!("Project knowledge"))
+        .child(icon("arrow-up-right", 13.0, theme::muted()))
+        .on_click(cx.listener(|shell, _, window, cx| {
+            shell.show_stage(Stage::Knowledge, window, cx);
+        }))
 }
 
 fn batches_panel(

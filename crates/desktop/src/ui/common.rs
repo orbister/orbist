@@ -126,7 +126,6 @@ pub fn glyph(name: &str, size: f32, color: gpui::Hsla) -> AnyElement {
         .into_any_element()
 }
 
-// Scope presentation to this window's synchronous render, including nested cards.
 thread_local! {
     static HELD: std::cell::Cell<gpui::Modifiers> = std::cell::Cell::new(gpui::Modifiers::none());
 }

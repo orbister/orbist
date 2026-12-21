@@ -2843,7 +2843,7 @@ impl Shell {
                 cx.background_executor()
                     .timer(Duration::from_millis(300))
                     .await;
-                let _ = shell.update(cx, |shell, cx| {
+                let _window_closed = shell.update(cx, |shell, cx| {
                     shell.revealed = held;
                     cx.notify();
                 });

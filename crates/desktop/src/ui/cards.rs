@@ -1169,6 +1169,7 @@ fn put_every(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div
 }
 
 pub fn stack(shell: &Shell, viewport: Size<Pixels>, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Compose card controls without recording their private contents");
     let cards = shell.cards();
     let view = shell.deck.view;
     let current = shell.deck.current(&cards);
