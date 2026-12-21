@@ -3140,5 +3140,5 @@ fn check_drift_button_discovers_preserves_and_clears_findings(cx: &mut TestAppCo
     click(cx, "Specification: Check drift");
     first.settle();
     assert!(!common::seen(cx, reason));
-    assert!(drift_cards(&first).is_empty());
+    assert_eq!(drift_cards(&first).len(), 0);
 }
