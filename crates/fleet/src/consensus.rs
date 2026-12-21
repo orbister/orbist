@@ -584,15 +584,12 @@ impl<T: Clone> Node<T> {
                 self.volatile.next.insert(reply.node.clone(), commit);
             }
             Copied::Through(last) => {
-                let matched = match self.volatile.matched.get_mut(&reply.node) {
-                    Some(held) => {
-                        *held = last.max(*held);
-                        *held
-                    }
-                    None => {
-                        self.volatile.matched.insert(reply.node.clone(), last);
-                        last
-                    }
+                let matched = if let Some(held) = self.volatile.matched.get_mut(&reply.node) {
+                    *held = last.max(*held);
+                    *held
+                } else {
+                    self.volatile.matched.insert(reply.node.clone(), last);
+                    last
                 };
                 self.volatile.next.insert(reply.node.clone(), matched);
                 self.advance();
@@ -970,7 +967,7 @@ mod tests {
             Err(Rejection::Blocked(PromotionBlock::StaleEpoch))
         );
         assert_eq!(node.state, state);
-        assert!(node.log.is_empty());
+        assert_eq!(node.log, []);
     }
 
     #[test]
@@ -984,7 +981,7 @@ mod tests {
             Err(Rejection::Blocked(PromotionBlock::StaleEpoch))
         );
         assert_eq!(node.state, state);
-        assert!(node.log.is_empty());
+        assert_eq!(node.log, []);
     }
 
     #[test]
@@ -998,7 +995,7 @@ mod tests {
             Err(Rejection::Blocked(PromotionBlock::StaleEpoch))
         );
         assert_eq!(node.state, state);
-        assert!(node.log.is_empty());
+        assert_eq!(node.log, []);
     }
 }
 
