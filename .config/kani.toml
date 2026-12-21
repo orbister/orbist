@@ -218,6 +218,7 @@ orbist-cloud = [
 
 [coordination]
 orbist-fleet = [
+    "consensus.rs:append_batch",
     "consensus.rs:Node::accept_handoff",
     "consensus.rs:Node::admit",
     "consensus.rs:Node::advance",

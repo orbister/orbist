@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -119,16 +119,18 @@ impl ProjectNavigation {
         if self.projects.contains_key(&id) {
             return Err(NavigationError::DuplicateProject(id));
         }
-        let mut repository_ids = BTreeSet::new();
-        for repository in repositories {
-            if !repository_ids.insert(repository.id) {
-                return Err(NavigationError::DuplicateRepository {
-                    project: id,
-                    repository: repository.id,
-                });
-            }
+        let duplicate = repositories.iter().enumerate().find(|(at, repository)| {
+            repositories[..*at]
+                .iter()
+                .any(|seen| seen.id == repository.id)
+        });
+        match duplicate {
+            Some((_, repository)) => Err(NavigationError::DuplicateRepository {
+                project: id,
+                repository: repository.id,
+            }),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     #[allow(clippy::missing_errors_doc)]
@@ -219,6 +221,38 @@ impl ProjectNavigation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validate_project_reports_the_first_repeated_repository_like_an_ordered_set() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        for _ in 0..3000 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let len = usize::try_from(seed % 12).unwrap();
+            let repositories: Vec<GitRepository> = (0..len)
+                .map(|at| GitRepository {
+                    id: RepositoryId((seed >> (at * 5)) % 9),
+                    folder: PathBuf::new(),
+                })
+                .collect();
+            let project = ProjectId(seed % 4);
+            let mut earlier = std::collections::BTreeSet::new();
+            let reference = repositories
+                .iter()
+                .find(|repository| !earlier.insert(repository.id))
+                .map_or(Ok(()), |repository| {
+                    Err(NavigationError::DuplicateRepository {
+                        project,
+                        repository: repository.id,
+                    })
+                });
+            assert_eq!(
+                ProjectNavigation::new().validate_project(project, &repositories),
+                reference
+            );
+        }
+    }
 
     #[test]
     fn exhausted_selection_cannot_reuse_a_git_target() {

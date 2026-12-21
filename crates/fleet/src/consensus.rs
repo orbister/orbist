@@ -1,6 +1,4 @@
 pub mod witness;
-use std::collections::BTreeMap;
-
 use orbist_domain::recovery::{
     CommittedTopology, PromotionAuthorization, PromotionBlock, PromotionEvidence, admit_promotion,
 };
@@ -160,13 +158,54 @@ pub enum Takeover {
     Manual { confirmed: bool },
 }
 
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
+struct Peers(Vec<(String, u64)>);
+
+impl Peers {
+    fn search(&self, peer: &str) -> Result<usize, usize> {
+        self.0.binary_search_by(|(key, _)| key.as_str().cmp(peer))
+    }
+
+    fn get(&self, peer: &str) -> Option<&u64> {
+        self.search(peer).ok().map(|at| &self.0[at].1)
+    }
+
+    fn get_mut(&mut self, peer: &str) -> Option<&mut u64> {
+        self.search(peer).ok().map(|at| &mut self.0[at].1)
+    }
+
+    fn insert(&mut self, peer: String, index: u64) -> Option<u64> {
+        match self.search(&peer) {
+            Ok(at) => Some(std::mem::replace(&mut self.0[at].1, index)),
+            Err(at) => {
+                self.0.insert(at, (peer, index));
+                None
+            }
+        }
+    }
+
+    fn remove(&mut self, peer: &str) -> Option<u64> {
+        self.search(peer).ok().map(|at| self.0.remove(at).1)
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (&String, &u64)> {
+        self.0.iter().map(|(peer, index)| (peer, index))
+    }
+}
+
+impl std::fmt::Debug for Peers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_map().entries(self.iter()).finish()
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 struct Volatile {
     redirect: Option<String>,
     campaign: Option<u64>,
     votes: Vec<String>,
-    matched: BTreeMap<String, u64>,
-    next: BTreeMap<String, u64>,
+    matched: Peers,
+    next: Peers,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -186,6 +225,11 @@ pub fn admits_generation(seen: u64, offered: u64) -> bool {
 
 fn length(index: u64) -> usize {
     usize::try_from(index).unwrap_or(usize::MAX)
+}
+
+fn append_batch<T>(log: &[Entry<T>], after: u64) -> Option<&[Entry<T>]> {
+    let start = length(after);
+    log.get(start..log.len().min(start.saturating_add(APPEND_BATCH)))
 }
 
 impl<T> Append<T> {
@@ -457,13 +501,7 @@ impl<T: Clone> Node<T> {
             after,
             after_generation,
             after_writer: after_writer.to_owned(),
-            entries: self
-                .log
-                .get(length(after)..)?
-                .iter()
-                .take(APPEND_BATCH)
-                .cloned()
-                .collect(),
+            entries: append_batch(&self.log, after)?.to_vec(),
             commit: self.state.commit,
             committed: (self.term_at(self.state.commit)?.0, self.state.commit),
             witness: self.topology().witness.clone(),
@@ -902,6 +940,96 @@ impl<T: Clone> Node<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn log_of(len: u64, generation: u64) -> Vec<Entry<u8>> {
+        (1..=len)
+            .map(|index| Entry {
+                generation,
+                index,
+                writer: "a".into(),
+                payload: Payload::Data(u8::try_from(index % 256).unwrap()),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn peers_match_an_ordered_map_under_random_operations() {
+        let names = ["", "a", "b", "c", "w", "ab", "b0"];
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        for _ in 0..500 {
+            let mut peers = Peers::default();
+            let mut reference = std::collections::BTreeMap::new();
+            for _ in 0..40 {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                let name = names[usize::try_from(seed % 7).unwrap()];
+                let index = seed >> 40;
+                match (seed >> 8) % 4 {
+                    0 => assert_eq!(
+                        peers.insert(name.into(), index),
+                        reference.insert(name.to_owned(), index)
+                    ),
+                    1 => assert_eq!(peers.remove(name), reference.remove(name)),
+                    2 => {
+                        if let (Some(held), Some(expected)) =
+                            (peers.get_mut(name), reference.get_mut(name))
+                        {
+                            *held = index.max(*held);
+                            *expected = index.max(*expected);
+                        }
+                    }
+                    _ => assert_eq!(peers.get(name), reference.get(name)),
+                }
+                assert!(peers.iter().eq(reference.iter()));
+            }
+            assert_eq!(format!("{peers:?}"), format!("{reference:?}"));
+        }
+    }
+
+    #[test]
+    fn append_batch_matches_the_unbounded_iterator_batch() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        for _ in 0..2000 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let len = seed % 200;
+            let log = log_of(len, seed % 3);
+            for after in [
+                0,
+                seed % 210,
+                len.saturating_sub(64),
+                len,
+                len + 1,
+                u64::MAX,
+            ] {
+                let reference: Option<Vec<Entry<u8>>> = log
+                    .get(length(after)..)
+                    .map(|rest| rest.iter().take(APPEND_BATCH).cloned().collect());
+                assert_eq!(append_batch(&log, after).map(<[_]>::to_vec), reference);
+            }
+        }
+    }
+
+    #[test]
+    fn append_for_sends_at_most_one_batch_from_the_follower_position() {
+        let mut node = pair("a");
+        node.lead(1);
+        for value in 0..150 {
+            node.propose(value).unwrap();
+        }
+        let first = node.append_for("b").unwrap();
+        assert_eq!(first.len(), APPEND_BATCH);
+        assert_eq!(first.entries[0].index, 1);
+        node.volatile.next.insert("b".into(), 100);
+        let tail = node.append_for("b").unwrap();
+        assert_eq!(tail.after, 100);
+        assert_eq!(tail.len(), 51);
+        assert_eq!(tail.entries[0].index, 101);
+        node.volatile.next.insert("b".into(), 152);
+        assert!(node.append_for("b").is_none());
+    }
 
     fn pair(id: &str) -> Node<u8> {
         Node::new(
@@ -1667,6 +1795,33 @@ mod proofs {
         assert_eq!(home.check_writable().is_ok(), generation == 0);
         if generation > 1 {
             assert_eq!(home.redirect(), "b");
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn append_batch__window_after_the_follower_index() {
+        let log = [
+            data(1, kani::any()),
+            data(2, kani::any()),
+            data(3, kani::any()),
+        ];
+        let len: usize = kani::any();
+        kani::assume(len <= log.len());
+        let log = &log[..len];
+        let after: u64 = kani::any();
+        let batch = super::append_batch(log, after);
+        kani::cover!(batch.is_some_and(<[_]>::is_empty));
+        kani::cover!(batch.is_some_and(|batch| batch.len() == 3));
+        kani::cover!(batch.is_none());
+        match batch {
+            None => assert!(after > len as u64),
+            Some(batch) => {
+                let start = usize::try_from(after).unwrap();
+                assert!(start <= len);
+                assert_eq!(batch.len(), len - start);
+                assert!(std::ptr::eq(batch, &log[start..]));
+            }
         }
     }
 
