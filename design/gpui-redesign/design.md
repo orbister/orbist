@@ -207,6 +207,8 @@ Close or swipe horizontally to dismiss only that toast. Never run its action or 
 
 Anchor the newest toast and additional count above the status bar at right. Hover, focus or activate the count to reveal up to three cards without animation. View all opens overflow. Alt+T focuses notifications. Escape collapses and returns focus.
 
+Pair a check, info circle, warning triangle, error circle or progress pulse with accessible severity, source, title and a wrapping impact sentence. For example, **Claude sign-in expired** means new tasks on this computer cannot use that account. Explain account changes for running tasks. Keep safe diagnostics behind Details. Announce each event once, politely except for urgent failures. Exclude keys, private URLs and message bodies from history, announcements and traces.
+
 ### Service notice
 
 The window reads from the Orbist service on this computer and says when it cannot. The notice sits in the notice strip, above the status bar at the right, in ember, and never blocks the window.

@@ -377,6 +377,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 </head>
 <body>
 <svg class="sr-only" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></symbol>
+  <symbol id="i-warning" viewBox="0 0 24 24"><path d="M12 3 2 21h20ZM12 10v4m0 3v.5"/></symbol>
+  <symbol id="i-error" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m-6 0 6-6"/></symbol>
   <symbol id="i-brand" viewBox="0 0 120 120">
     <path d="M10 60a50 20 0 0 1 100 0" transform="rotate(-20 60 60)" fill="none" stroke="currentColor" opacity=".45" stroke-width="4.4"/>
     <circle cx="60" cy="60" r="11" fill="currentColor"/><circle cx="60" cy="60" r="4" fill="#e9eef8"/>
@@ -731,6 +734,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     <button class="button" id="view-all">View all</button>
   </div>
 </section>
+<div class="sr-only" id="urgent" role="alert"></div>
+<div class="sr-only" id="routine" role="log"></div>
 <p class="sr-only" id="announcer" role="status"></p>
 <noscript><p class="pad">Enable JavaScript to explore the offline Orbist prototype.</p></noscript>
 <script>
@@ -787,7 +792,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     refreshToasts();
   }
   more.onclick = focusToasts;
-  $("view-all").onclick = () => modal("Notifications", pending.map(item => `<p class="toast">${escape(item.message)}</p>`).join(""));
+  $("view-all").onclick = () => modal("Notifications", pending.map(item => `<p class="toast">${notificationText(item)}</p>`).join(""));
   stack.onfocusin = event => {
     if (!stack.contains(event.relatedTarget) && event.relatedTarget) toastOrigin = event.relatedTarget;
     collapsed = false;
@@ -831,13 +836,22 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   document.addEventListener("visibilitychange", refreshToasts);
   new MutationObserver(refreshToasts).observe($("overlay"), { attributes: true, attributeFilter: ["open"] });
 
-  function notify(message, actions = "") {
+  const severityIcons = { Success: "check", Information: "info", Warning: "warning", Error: "error", Progress: "pulse" };
+  function notificationText({ severity, source, title, message, detail }) {
+    return `<div class="grow">
+      <div class="row muted">${icon(severityIcons[severity])}${severity} · ${escape(source)}</div>
+      <strong>${escape(title)}</strong><p class="muted">${escape(message)}</p>
+      ${detail ? `<details><summary>Details</summary>${escape(detail)}</details>` : ""}
+    </div>`;
+  }
+  function notify(message, actions = "", severity = "Information", title = "Workspace update", source = "Orbist", detail = "") {
+    const item = { message, severity, title, source, detail, remaining: 8000 };
     const card = document.createElement("article");
     card.className = "toast";
-    card.innerHTML = `<div class="row"><p class="grow">${escape(message)}</p>
+    card.innerHTML = `<div class="row">${notificationText(item)}
       <button class="icon-button" aria-label="Close notification" title="Close">${icon("x")}</button></div>
       <div class="row wrap">${actions}</div>`;
-    const item = { card, message, remaining: 8000 };
+    item.card = card;
     card.querySelector("button").onclick = () => dismiss(item);
     let start;
     card.onpointerdown = event => {
@@ -858,7 +872,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     pending.unshift(item);
     stack.prepend(card);
     refreshToasts();
-    $("announcer").textContent = message;
+    const live = $(severity === "Error" ? "urgent" : "routine");
+    const line = document.createElement("p");
+    line.textContent = `${severity}. ${source}. ${title}. ${message}`;
+    live.append(line);
+    if (live.childElementCount > 50) live.firstChild.remove();
     return item;
   }
   function announce(message, visible = false) {
@@ -1397,7 +1415,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     drafts.delete(state.active);
     renderStage();
     $("composer").focus();
-    announce("Request queued in " + project().name + ".", true);
+    notify("The first mate will pick up your request.", "", "Information", "Request queued", "First mate");
   });
   function queueAsk(mate, text) {
     mate.requests ||= [];
@@ -1591,7 +1609,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       state.accounts = { ...state.accounts, [provider]: button.dataset.account };
       save();
       $("overlay").close();
-      announce(provider + " account: " + button.dataset.account + ".");
+      notify("New tasks use this account. Running tasks keep their account.", "", "Information", "Account selected", provider);
     }));
   }
   document.querySelectorAll(".quota-switch").forEach(button => button.addEventListener("click", () => openAccounts(button.dataset.provider)));
@@ -1739,10 +1757,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
   const unsentWords = "publish the notes";
   const serviceTexts = {
-    unsent: "Not sent: " + unsentWords,
+    unsent: "Retry, copy or discard your pending message.",
     lost: "The Orbist service stopped. Reconnecting…",
     restarting: "Restarting the Orbist service…",
-    fallback: "Could not join your tailnet: tailscale is logged out. Running on this computer only."
+    fallback: "Running on this computer only. Sign in and retry."
   };
   let serviceState = "", serviceConfirming = false, serviceTimer = 0;
   let serviceToast, unsentToast;
@@ -1753,7 +1771,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   function showService(next, confirming = false) {
     const button = (action, label) => `<button class="button" type="button" data-action="${action}">${label}${action === "service-retry" ? " <kbd>Alt+R</kbd>" : ""}</button>`;
     if (next === "unsent") {
-      unsentToast ||= notify(serviceTexts.unsent, button("unsent-retry", "Retry") + button("unsent-copy", "Copy") + button("unsent-discard", "Discard"));
+      unsentToast ||= notify(serviceTexts.unsent, button("unsent-retry", "Retry") + button("unsent-copy", "Copy") + button("unsent-discard", "Discard"), "Warning", "Message not sent", "First mate");
       return;
     }
     dismiss(serviceToast);
@@ -1763,7 +1781,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const working = Object.values(team).filter(item => item.state === "working").map(item => item.name);
     const text = confirming ? "Retrying restarts the service and pauses this work until it is back: " + working.join(", ") : serviceTexts[next];
     const actions = next !== "fallback" ? "" : confirming ? button("service-retry", "Pause and retry") + button("service-keep", "Keep running") : button("service-retry", "Retry");
-    serviceToast = text && notify(text, actions);
+    const titles = { lost: "Service disconnected", restarting: "Restart in progress", fallback: "Tailnet unavailable" };
+    const level = { lost: "Error", restarting: "Progress", fallback: "Warning" };
+    serviceToast = text && notify(text, actions, level[next], confirming ? "Pause work?" : titles[next], "This computer",
+      next === "fallback" ? "Tailscale is logged out." : "");
     if (next === "lost") serviceTimer = setTimeout(() => showService("restarting"), 2000);
     if (next === "restarting") serviceTimer = setTimeout(() => showService(""), 2000);
   }
@@ -2197,7 +2218,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     recordCloud(event);
     renderCloud();
     focusAfterClose($(target));
-    announce(event, true);
+    notify(event, "", "Success", "Cloud settings updated", "Cloud");
   }
 
   const steps = ["Verify identity", "Apply template", "Verify tools", "Ready"];
@@ -2213,7 +2234,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     if (cardStatus) cardStatus.textContent = setupStatus();
   }
   $("add-computer").onclick = () => {
-    if (!fleet().coordinator) return announce("Restore a coordinator before pairing.", true);
+    if (!fleet().coordinator) return notify("Restore a coordinator before pairing.", "", "Warning", "Pairing unavailable", "Devices");
     state.hostExpires ||= Date.now() + 300000;
     save();
     const minutes = Math.ceil((state.hostExpires - Date.now()) / 60000);
@@ -2661,7 +2682,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       reconcilePreferences();
       renderDevices();
       $("worker-mode").focus();
-      announce("MacBook Air reconnected.", true);
+      notify("Queued changes can now sync.", "", "Success", "Reconnected", "MacBook Air");
     }
   });
 
@@ -2722,13 +2743,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       state.projects.push({ id, name, color: Math.floor(Math.random()*6), mark: Math.floor(Math.random()*6), folder, repos, spec, repo: repos[0], purpose: values.get("purpose").trim(), crew: [],
         history: [["First mate", `I’m ready to work in ${folder}. ${repos.length ? "Git actions target " + repos[0] + " by default." : "This folder uses snapshots and has Git features disabled."}`]] });
       goToMate(id);
-      announce(name + " added.", true);
+      notify("Switch to the new project in the tab bar.", "", "Success", "Project added");
     }
     if (form.id === "decision-form") {
       recordDecision(state, choices[Number(values.get("decision"))]);
       renderStage();
       focusAfterClose($("stage-history"));
-      announce("Decision recorded. ORB-24 landed.", true);
+      notify("The task has landed.", "", "Success", "Decision recorded", "ORB-24");
     }
     if (form.id === "worker-form") reviewWorker(values.get("mode"), values.get("trust"));
   });
@@ -2750,7 +2771,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       save();
       renderDevices();
       focusAfterClose($("worker-mode"));
-      announce(queued ? "Worker changes queued." : "Worker changes applied.", true);
+      notify(queued ? "Changes will apply on reconnect." : "New settings are in use.", "", queued ? "Progress" : "Success", "Worker preferences", "Devices");
     });
   }
 
