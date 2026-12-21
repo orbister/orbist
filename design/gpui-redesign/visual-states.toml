@@ -758,9 +758,20 @@ width = 1280
 height = 1720
 
 [[state]]
-name = "settings-skills-long"
+name = "settings-skills-copy"
 width = 1280
 height = 1400
+design = "Settings"
+
+[[state.board]]
+file = "Set-Runbooks.dc.html"
+width = 1280
+height = 1720
+
+[[state]]
+name = "settings-skills-long"
+width = 1280
+height = 900
 design = "Settings"
 
 [[state.board]]

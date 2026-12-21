@@ -232,24 +232,30 @@ fn settings_state(name: &str) -> Option<State> {
             ..open(Overlay::Settings)
         });
     }
-    if let Some(rest) = name.strip_prefix("settings-skills") {
-        let long = rest == "-long";
-        return Some(State {
-            workspace: if long {
-                FixtureWorkspace::crowded()
-            } else {
-                FixtureWorkspace::every_state()
+    if matches!(
+        name,
+        "settings-skills-preview" | "settings-skills-long" | "settings-skills-copy"
+    ) {
+        let mut state = open(Overlay::Settings);
+        state.prepare = Some(match name {
+            "settings-skills-long" => {
+                state.workspace = FixtureWorkspace::crowded();
+                let mut appearance = state.workspace.settings_data.appearance();
+                "Deutsch".clone_into(&mut appearance.language);
+                state.workspace.settings_data.set_appearance(appearance);
+                |shell, window, cx| preview_skill(shell, window, cx, true)
+            }
+            "settings-skills-copy" => |shell, window, cx| {
+                shell.show_settings(SettingsTab::Runbooks, window, cx);
+                shell.run_setting(
+                    &Intent::CopyRunbook("Delivery judgment".to_owned()),
+                    window,
+                    cx,
+                );
             },
-            prepare: Some(if long {
-                |shell, window, cx| {
-                    crate::locale::choose("Deutsch");
-                    preview_skill(shell, window, cx, true);
-                }
-            } else {
-                |shell, window, cx| preview_skill(shell, window, cx, false)
-            }),
-            ..open(Overlay::Settings)
+            _ => |shell, window, cx| preview_skill(shell, window, cx, false),
         });
+        return Some(state);
     }
     if name == "settings-projects-150" {
         return Some(State {
