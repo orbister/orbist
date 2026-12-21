@@ -743,6 +743,18 @@ fn project_steps(steps: &[orbist_protocol::PlanStepView]) -> (Vec<crate::model::
     (projected, done, total)
 }
 
+fn pool_request(card: &Card, answer: &str) -> Option<LocalRequest> {
+    orbist_trace::skip!("Only the named primary switch action carries the offered account ID");
+    let task = card.id.strip_prefix("pool/")?;
+    if card.chip != Chip::Attention || card.primary_action()?.label != answer {
+        return None;
+    }
+    Some(LocalRequest::SwitchHeldAccount {
+        task: task.to_owned(),
+        account: card.switch_account.clone()?,
+    })
+}
+
 pub struct LiveWorkspace {
     navigation: Option<desktop::Navigation>,
     home: Rc<Home>,
@@ -956,20 +968,8 @@ impl LiveWorkspace {
         answer: &str,
     ) -> Option<(&'static str, LocalRequest)> {
         orbist_trace::skip!("Maps pool switch and delivery card answers to local requests");
-        if card.chip == Chip::Attention
-            && let Some(task) = id.strip_prefix("pool/")
-            && let Some(account) = &card.switch_account
-            && card
-                .primary_action()
-                .is_some_and(|action| action.label == answer)
-        {
-            return Some((
-                "switch_account",
-                LocalRequest::SwitchHeldAccount {
-                    task: task.to_owned(),
-                    account: account.to_owned(),
-                },
-            ));
+        if let Some(request) = pool_request(card, answer) {
+            return Some(("switch_account", request));
         }
         if card.chip == Chip::Merge
             && let Some(task) = id.strip_prefix("delivery/")

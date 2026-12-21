@@ -412,11 +412,15 @@ fn route_decisions_use_the_tier_plan() {
         (active.account.as_str(), active.model.as_str()),
         ("work", "cheap-b")
     );
+    assert_eq!(active.tier.as_deref(), Some("low"));
+    assert!(active.tier_reason.unwrap().contains("System 1"));
     keep_route_job(&mut db, "task", &job("Preview")).unwrap();
     let preview = decide_route_with(&mut db, "task", &mut Picks("cheap-a", true))
         .unwrap()
         .unwrap();
     assert_eq!(preview.model, "premium");
+    assert_eq!(preview.tier.as_deref(), Some("high"));
+    assert!(preview.tier_reason.unwrap().contains("Preview"));
     assert_eq!(preview.comparison, Some(("work".into(), "cheap-b".into())));
     let baseline = decide_route(&db, "task").unwrap();
     let off = decide_route_with(&mut db, "task", &mut Picks("cheap-a", false)).unwrap();

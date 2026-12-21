@@ -111,7 +111,7 @@ pub fn route_details(home: &mut Coordinator, task: &str) -> Result<RouteDetails,
     let run = host::run_of(home, task)?;
     let journal = Journal(home);
     let job = execution::route_job(&journal, task)?;
-    let decision = execution::decide_route(&journal, task)?;
+    let decision = execution::displayed_route(&journal, task, job.as_ref())?;
     let routed = execution::routed(&journal, task)?;
     let binding = execution::assignment(&journal, task)?;
     let hold = execution::held_reason(&journal, task)?;

@@ -1125,3 +1125,47 @@ fn seed_accounts(engine: &mut orbist_fleet::Coordinator, worker: &NodeKey) {
         .unwrap();
     }
 }
+
+#[test]
+fn route_card_uses_the_executed_tier_even_when_system1_falls_back() {
+    use orbist_engine::execution::{
+        Judge, RouteJob, RouteOption, add_route_option, decide_route_with, keep_route_job,
+    };
+    struct Fallback;
+    impl Judge for Fallback {
+        fn choose(&mut self, _: &str, choices: &[&str]) -> Option<String> {
+            choices.first().map(|id| (*id).to_owned())
+        }
+    }
+    let mut engine = home(&scratch("tier-card"));
+    let journal = &mut Journal(&mut engine);
+    add_route_option(
+        journal,
+        RouteOption {
+            account: "work".into(),
+            model: "baseline".into(),
+            local: false,
+        },
+    )
+    .unwrap();
+    keep_route_job(
+        journal,
+        "task",
+        &RouteJob {
+            mode: "Active".into(),
+            level: "low".into(),
+            stage: "build".into(),
+            budget: None,
+            estimate: 0,
+        },
+    )
+    .unwrap();
+    let chosen = decide_route_with(journal, "task", &mut Fallback)
+        .unwrap()
+        .unwrap();
+    assert_eq!(chosen.tier.as_deref(), Some("premium"));
+    let details = orbist_engine::desktop::route_details(&mut engine, "task").unwrap();
+    assert!(details.contains(&("Tier".into(), "premium · build".into())));
+    assert!(details.contains(&("Tier reason".into(), chosen.tier_reason.unwrap())));
+    assert!(details.contains(&("Availability weighting".into(), "Off".into())));
+}

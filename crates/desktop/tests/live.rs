@@ -1782,6 +1782,8 @@ fn live_route_preview_keeps_upstream_and_provider_mode_persists(cx: &mut TestApp
             "Allowance: Unknown",
             "Preview: local-model · Claude-team",
             "Tier: high · build",
+            "Tier reason: task level high (System 1 tiers off)",
+            "Availability weighting: Off",
         ],
     );
     let before = first.models();

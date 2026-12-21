@@ -492,5 +492,11 @@ mod tests {
             .map(|action| action.label.as_str())
             .collect();
         assert_eq!(labels, ["Switch to work-b", "Acknowledge"]);
+        assert!(matches!(
+            super::super::pool_request(&rendered, "Switch to work-b"),
+            Some(orbist_protocol::LocalRequest::SwitchHeldAccount { task, account })
+                if task == "t1" && account == "provider-id"
+        ));
+        assert!(super::super::pool_request(&rendered, "Acknowledge").is_none());
     }
 }
