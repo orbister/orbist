@@ -45,7 +45,7 @@ fn tabs(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
             )
             .role(Role::Tab)
             .aria_selected(active)
-            .h(px(28.0))
+            .h(size_of(26.0))
             .px(px(10.0))
             .text_size(size_of(12.5))
             .font_weight(FontWeight::MEDIUM)
@@ -106,7 +106,10 @@ fn workspace_badge(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::State
 pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Renders workspace badge, mate tabs, and toolbar buttons");
     let tool = |id: &'static str, label: String, glyph: &str| {
-        button(id, label)
+        button(id, label.clone())
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+            })
             .h(size_of(28.0))
             .min_w(size_of(28.0))
             .child(icon(glyph, 15.0, theme::muted()))
@@ -280,6 +283,7 @@ fn rail_button(
     };
     let chosen = current == Some(panel);
     let mut item = button(id, label)
+        .aria_selected(chosen)
         .min_h(size_of(32.0))
         .w(size_of(32.0))
         .bg(if chosen {

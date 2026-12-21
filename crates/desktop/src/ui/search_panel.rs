@@ -24,7 +24,8 @@ pub fn scrim() -> gpui::Div {
         .justify_center()
 }
 
-fn hints() -> gpui::Div {
+fn hints(shell: &Shell) -> gpui::Div {
+    orbist_trace::skip!("Search footer uses the effective bindings");
     let hint = |keys: String, text: &'static str| {
         div()
             .flex()
@@ -47,8 +48,8 @@ fn hints() -> gpui::Div {
         .border_t_1()
         .border_color(theme::hairline())
         .child(hint("↑ ↓".to_owned(), "move"))
-        .child(hint(Command::Open.keycap(), "open"))
-        .child(hint(Command::Dismiss.keycap(), "close"))
+        .child(hint(shell.keymap.keycap(Command::Open), "open"))
+        .child(hint(shell.keymap.keycap(Command::Dismiss), "close"))
         .child(
             div()
                 .flex_1()
@@ -60,6 +61,7 @@ fn hints() -> gpui::Div {
 }
 
 fn split_keys(keys: &str) -> gpui::Div {
+    orbist_trace::skip!("Command results always display the full combination");
     div().flex().gap(px(3.0)).children(
         keys.split('+')
             .filter(|key| !key.is_empty())
@@ -200,6 +202,6 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 ),
         )
         .child(results(shell, cx))
-        .child(hints());
+        .child(hints(shell));
     scrim().child(panel).into_any_element()
 }

@@ -171,17 +171,6 @@ fn start_tile(
     }))
 }
 
-fn hint(caps: &[&str], text: &str) -> gpui::Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(5.0))
-        .text_size(size_of(11.5))
-        .text_color(theme::quiet())
-        .children(caps.iter().map(|cap| keycap((*cap).to_owned())))
-        .child(text.to_owned())
-}
-
 fn greeting_composer(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Greeting shares the recording controls with the main composer");
     div()
@@ -293,13 +282,6 @@ pub fn greeting(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .child(middle)
         .child(super::provider::placement(shell, cx))
         .child(greeting_composer(shell, cx))
-        .child(
-            div()
-                .flex()
-                .gap(px(14.0))
-                .child(hint(&["1", "3"], tr!("pick a start")))
-                .child(hint(&["Alt", "M"], tr!("Talk"))),
-        )
         .into_any_element()
 }
 

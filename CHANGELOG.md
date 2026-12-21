@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Desktop
+
+- The sidebar shows panel names and opens one panel at a time. Sidebar and crew collapse choices persist independently. Default text and icons are 25% larger. Previous custom sizes carry over.
+- Hold modifiers briefly to reveal matching shortcuts. Remaps update accessible names. Talk and Abandon remain reserved. Releasing Shift keeps text focus, and silence leaves a retry notice. Removed two inactive card commands.
+
 ### Diagnostics
 
 - Observe now exports recorded times and stable task IDs. Replay a corpus offline with `cargo run -p orbist-engine --example replay -- PATH/corpus.json`.

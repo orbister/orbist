@@ -117,7 +117,7 @@ fn independent_rails_follow_window_size_and_keep_the_conversation(cx: &mut TestA
     click(cx, "Tasks");
     assert!(seen(cx, "Tasks panel") && !seen(cx, "Activity panel") && seen(cx, "Working: 1"));
     click(cx, "Collapse crew");
-    assert!(!seen(cx, "Working: 1") || seen(cx, "Expand crew"));
+    assert!(seen(cx, "Expand crew") && seen(cx, "Tasks panel"));
     click(cx, "Tasks");
     assert!(!seen(cx, "Tasks panel") && !seen(cx, "Working: 1"));
     click(cx, "Expand sidebar");

@@ -155,6 +155,12 @@ fn remaining_key(text: &str, held: gpui::Modifiers) -> Option<&str> {
         key: String::new(),
         key_char: None,
     };
+    if cfg!(target_os = "macos")
+        && held == gpui::Modifiers::control()
+        && text == crate::keys::keycap_for("ctrl-tab")
+    {
+        return Some(tr!("Tab"));
+    }
     let prefix = crate::keys::keycap_for(&super::spelled(&stroke));
     let key = text.strip_prefix(&prefix)?;
     (!key.is_empty() && (key == "+" || !key.contains(['+', '⌘', '⌃', '⌥', '⇧']))).then_some(key)
