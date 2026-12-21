@@ -19,6 +19,9 @@
 
 ### Desktop
 
+- Keyboard settings name shortcut conflicts and let you reassign a key or test it safely. Panels previews changes on this computer and adapts to narrow windows.
+- Settings search, automation tabs, draft status, conditions and weekday labels follow the selected language.
+
 #### Features
 
 - **Manage provider accounts in Settings** — Refresh one account, inspect models, reconnect a login, configure Claude polling and review CLI updates by computer.

@@ -12,7 +12,7 @@ use crate::cases;
 use crate::deck::CardView;
 use crate::fixture::FixtureWorkspace;
 use crate::keys::Command;
-use crate::model::ServiceNotice;
+use crate::model::{ServiceNotice, Workspace};
 use crate::pages::{Intent, SettingsTab};
 use crate::session::{Overlay, Panel, Stage};
 use crate::sources::AppearanceSource;
@@ -190,6 +190,17 @@ fn record_state(name: &str) -> State {
 
 fn settings_state(name: &str) -> Option<State> {
     orbist_trace::skip!("Builds a static settings snapshot state");
+    if matches!(name, "settings-panels-de" | "settings-keyboard-de") {
+        return Some(State {
+            tab: Some(if name == "settings-panels-de" {
+                SettingsTab::Panels
+            } else {
+                SettingsTab::Keyboard
+            }),
+            prepare: Some(|shell, window, cx| shell.run_setting(&Intent::Size(150), window, cx)),
+            ..open(Overlay::Settings)
+        });
+    }
     if name == "settings-appearance-light" {
         return Some(State {
             tab: Some(SettingsTab::Appearance),
@@ -206,21 +217,15 @@ fn settings_state(name: &str) -> Option<State> {
             ..open(Overlay::Settings)
         });
     }
-    if let Some(rule) = name.strip_prefix("settings-schedule-preview") {
-        let long = rule == "-long";
+    if matches!(
+        name,
+        "settings-schedule-preview" | "settings-schedule-preview-long"
+    ) {
         return Some(State {
             workspace: FixtureWorkspace::crowded(),
-            prepare: Some(if long {
-                |shell, window, cx| {
-                    crate::locale::choose("Deutsch");
-                    shell.show_settings(SettingsTab::AutomationRule(0), window, cx);
-                    shell.run_setting(&Intent::PreviewRule(0), window, cx);
-                }
-            } else {
-                |shell, window, cx| {
-                    shell.show_settings(SettingsTab::AutomationRule(0), window, cx);
-                    shell.run_setting(&Intent::PreviewRule(0), window, cx);
-                }
+            prepare: Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::AutomationRule(0), window, cx);
+                shell.run_setting(&Intent::PreviewRule(0), window, cx);
             }),
             ..open(Overlay::Settings)
         });
@@ -376,6 +381,7 @@ fn state(name: &str) -> anyhow::Result<State> {
 }
 
 pub fn capture(name: &str, output: &Path, width: f32, height: f32) -> anyhow::Result<()> {
+    orbist_trace::skip!("Render an isolated offscreen fixture without live workspace data");
     let state = state(name)?;
     let platform = gpui_platform::current_platform(true);
     let mut cx = HeadlessAppContext::with_platform(
@@ -389,6 +395,15 @@ pub fn capture(name: &str, output: &Path, width: f32, height: f32) -> anyhow::Re
         cx.set_reduce_motion(state.reduce_motion);
         anyhow::Ok(())
     })?;
+    if matches!(
+        name,
+        "settings-schedule-preview-long" | "settings-keyboard-de" | "settings-panels-de"
+    ) {
+        let sources = state.workspace.sources();
+        let mut appearance = sources.appearance();
+        "Deutsch".clone_into(&mut appearance.language);
+        sources.set_appearance(appearance);
+    }
     let window = cx.open_window(size(px(width), px(height)), |window, cx| {
         let view = cx.new(|cx| Shell::new(Rc::new(state.workspace), state.motion, window, cx));
         view.update(cx, |view, cx| {

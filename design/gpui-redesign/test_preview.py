@@ -65,8 +65,20 @@ def keyboard_search(page):
     page.fill("#key-filter", "task board")
     expect(page.get_by_text("Task board", exact=True)).to_be_visible()
     expect(page.get_by_text("Open cards", exact=True)).to_be_hidden()
+    page.click('[data-record="Task board"]')
+    page.press('[data-record="Task board"]', "Alt+m")
+    expect(page.locator("#key-test-result")).to_have_text("Reserved for Talk")
+    page.click('[data-record="Task board"]')
+    page.press('[data-record="Task board"]', "Control+k")
+    page.click("#key-test-result button")
+    expect(page.locator('[data-record="Task board"]').locator("..")).to_contain_text("Ctrl+K")
     page.fill("#key-filter", "no such shortcut")
     expect(page.locator("#key-empty")).to_be_visible()
+    page.click('[data-settings-page="panels"]')
+    page.click("#visible-0")
+    expect(page.locator("#layout-preview")).not_to_contain_text("Activity")
+    page.click("#layout-reset")
+    expect(page.locator("#layout-preview")).to_contain_text("Activity")
 
 
 def appearance_preview(page):

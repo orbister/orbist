@@ -1609,9 +1609,8 @@ fn keyboard_preferences_survive_restart(cx: &mut TestAppContext) {
         cx.update(|window, cx| {
             shell.update(cx, |shell, cx| {
                 shell
-                    .record_key(Command::Search, "alt-y", window, cx)
+                    .record_key(Command::Board, "alt-y", window, cx)
                     .expect("unused");
-                shell.remove_key(Command::Board, window, cx);
                 shell
                     .record_key(Command::Cards, "alt-u", window, cx)
                     .expect("unused");
@@ -1629,6 +1628,10 @@ fn keyboard_preferences_survive_restart(cx: &mut TestAppContext) {
                 );
             });
         });
+        common::show_settings(&shell, cx, SettingsTab::Keyboard);
+        click(cx, "Record, Search");
+        press(cx, "alt-y");
+        click(cx, "Reassign to Search");
         first.settle();
         drop(shell);
         cx.update(|window, _| window.remove_window());
