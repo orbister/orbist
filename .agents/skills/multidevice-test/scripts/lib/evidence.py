@@ -46,7 +46,7 @@ def record_step(step, host, rotation, context, argv, timestamp, timeout, result,
     env = {"HOME", "PATH"} if host != "phone" else set()
     if local:
         env.update("XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME ORBIST_HOME ORBIST_CONFIG_DIR ORBIST_DATA_DIR ORBIST_STATE_DIR".split())
-    secrets = [context.get("canary")]
+    secrets = [context.get("canary"), context.get("pairing_token")]
     argv = list(argv or result.get("cmd") or step.get("command") or [])
     for i, arg in enumerate(argv):
         if i and re.fullmatch(r"--(?:[\w-]+-)?(?:token|password|secret|api-key|authkey)", argv[i-1], re.I):

@@ -53,7 +53,32 @@ fn secrets_list_names_and_end_access_only(cx: &mut TestAppContext) {
         ],
     );
     click(cx, "STRIPE_TEST_KEY: End access");
+    assert_seen(
+        cx,
+        &["End access for STRIPE_TEST_KEY? Affected use: codex may use it for FM3K-112"],
+    );
+    click(cx, "STRIPE_TEST_KEY: Cancel ending access");
+    assert_seen(cx, &["STRIPE_TEST_KEY: codex may use it for FM3K-112"]);
+    click(cx, "STRIPE_TEST_KEY: End access");
+    click(cx, "STRIPE_TEST_KEY: Confirm ending access");
     assert_seen(cx, &["STRIPE_TEST_KEY: not in use"]);
+}
+
+#[gpui::test]
+fn failed_secret_revocation_shows_an_error_and_keeps_access(cx: &mut TestAppContext) {
+    let workspace = FixtureWorkspace::sample();
+    *workspace.settings_data.end_access_error.borrow_mut() =
+        Some("Keyring locked. Unlock it and retry.".into());
+    let (_, cx) = open_settings(cx, workspace, SettingsTab::Secrets);
+    click(cx, "STRIPE_TEST_KEY: End access");
+    click(cx, "STRIPE_TEST_KEY: Confirm ending access");
+    assert_seen(
+        cx,
+        &[
+            "Keyring locked. Unlock it and retry.",
+            "STRIPE_TEST_KEY: codex may use it for FM3K-112",
+        ],
+    );
 }
 
 #[gpui::test]

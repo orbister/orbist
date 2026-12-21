@@ -136,6 +136,23 @@ pub fn click(cx: &mut VisualTestContext, label: &str) {
     cx.run_until_parked();
 }
 
+pub fn tab_to(cx: &mut VisualTestContext, wanted: &str) {
+    cx.simulate_accessibility_activation();
+    let reached = (0..160).any(|_| {
+        press(cx, "tab");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let tree = cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .expect("accessibility tree");
+        let tree: serde_json::Value = serde_json::from_str(&tree).expect("valid tree");
+        let label = tree["gpui_focus"]
+            .as_str()
+            .and_then(|id| tree["nodes"][id]["aria"]["label"].as_str());
+        label == Some(wanted)
+    });
+    assert!(reached, "{wanted:?} must be reachable by keyboard");
+}
+
 pub const MINIMUM_WINDOW: (f32, f32) = (640.0, 480.0);
 
 pub fn laid_out(cx: &mut VisualTestContext) -> Vec<(String, gpui::Bounds<gpui::Pixels>)> {

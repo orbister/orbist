@@ -787,13 +787,14 @@ fn recovery_cells(
 }
 
 fn model_switch(cx: &mut Context<Shell>) -> impl IntoElement {
+    orbist_trace::skip!("The settings action records model navigation");
     button("change-model", tr!("Change the model"))
         .ml_auto()
         .size(px(24.0))
         .child(icon("down", 12.0, theme::quiet()))
         .on_click(cx.listener(|shell, _, window, cx| {
             shell.open_overlay(Overlay::Settings, window, cx);
-            shell.run_setting(&Intent::Open(SettingsTab::Models), window, cx);
+            shell.run_setting(&Intent::Open(SettingsTab::Routing), window, cx);
         }))
 }
 

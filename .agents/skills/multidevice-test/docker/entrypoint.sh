@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# A reachable session bus with no Secret Service exercises the sealed Linux vault.
+runuser -u orbist-test -- dbus-daemon --session --fork --address="$DBUS_SESSION_BUS_ADDRESS"
+[[ -S "${DBUS_SESSION_BUS_ADDRESS#unix:path=}" ]] || { echo "Vault session bus unavailable" >&2; exit 1; }
+
 TS_PID=""
 cleanup() {
     if [[ -n "${TS_PID}" ]] && kill -0 "${TS_PID}" 2>/dev/null; then

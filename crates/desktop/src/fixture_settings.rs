@@ -34,6 +34,7 @@ pub struct FixtureSettings {
     intelligence: RefCell<IntelligenceBoard>,
     forge: RefCell<crate::sources::ForgeBoard>,
     secrets: RefCell<SecretBoard>,
+    pub end_access_error: RefCell<Option<String>>,
     integrations: RefCell<Vec<Integration>>,
     panels: RefCell<Vec<PanelEntry>>,
     runbooks: RefCell<Vec<Runbook>>,
@@ -578,6 +579,7 @@ impl Default for FixtureSettings {
                 scopes: Vec::new(),
                 reads: vec![8, 3, 14, 6, 4, 19, 11, 2, 7, 16, 5, 9, 4, 13],
             }),
+            end_access_error: RefCell::new(None),
             integrations: RefCell::new(integrations()),
             panels: RefCell::new(default_panels()),
             runbooks: RefCell::new(runbooks()),
@@ -1272,6 +1274,9 @@ impl UsageSource for FixtureSettings {
             work_shares.retain(|entry| entry.name == *chosen);
         }
         UsageBoard {
+            today: Some(amount("394k", "$0.98")),
+            last_seven_days: Some(amount("3.1M", "$7.72")),
+            incomplete_dates: false,
             context_days: Vec::new(),
             savings: savings(days),
             days,
@@ -1387,12 +1392,17 @@ impl SecretSource for FixtureSettings {
     fn secrets(&self) -> SecretBoard {
         self.secrets.borrow().clone()
     }
-    fn end_access(&self, name: &str) {
+    fn end_access(&self, name: &str) -> Result<(), String> {
+        orbist_trace::skip!("Update fixture metadata without touching credentials");
+        if let Some(error) = self.end_access_error.borrow().clone() {
+            return Err(error);
+        }
         for secret in &mut self.secrets.borrow_mut().secrets {
             if secret.name == name {
                 "not in use".clone_into(&mut secret.use_note);
             }
         }
+        Ok(())
     }
     fn add_secret(&self, name: &str, _: &str) -> Result<(), String> {
         orbist_trace::skip!("Preview saves only the display name");

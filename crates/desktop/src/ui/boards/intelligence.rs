@@ -19,41 +19,6 @@ use crate::theme;
 use orbist_protocol::local::AccountSetting as Field;
 use orbist_protocol::{AccountSignInState, AccountSignInView, MediaKind};
 
-const TABS: [(&str, SettingsTab); 4] = [
-    ("Accounts", SettingsTab::Intelligence),
-    ("Models", SettingsTab::Models),
-    ("Routing", SettingsTab::Routing),
-    ("Limits", SettingsTab::Limits),
-];
-
-fn tabs(current: SettingsTab, cx: &mut Context<Shell>) -> AnyElement {
-    let pills = TABS.map(|(name, tab)| {
-        let chosen = tab == current;
-        act(
-            tr!("Tab: {name}", name = crate::locale::shown(name)),
-            Intent::Open(tab),
-            cx,
-        )
-        .h(px(32.0))
-        .px(px(16.0))
-        .rounded_full()
-        .border_1()
-        .border_color(if chosen {
-            theme::accent()
-        } else {
-            theme::hairline()
-        })
-        .text_size(size_of(13.0))
-        .text_color(if chosen {
-            theme::text()
-        } else {
-            theme::quiet()
-        })
-        .child(name)
-    });
-    div().flex().gap(px(6.0)).children(pills).into_any_element()
-}
-
 fn mark(provider: &str, lit: bool) -> AnyElement {
     let path = Provider::ALL
         .into_iter()
@@ -235,13 +200,22 @@ fn account_details(account: &Account, others: &str) -> String {
     } else {
         account.version.as_str()
     };
-    tr!(
-        "{method} · CLI {version} · Held by {holder} · Use on {others}",
-        method = account.method,
-        version = version,
-        holder = account.holder.as_deref().unwrap_or(tr!("None")),
-        others = others
-    )
+    if let Some(holder) = &account.holder {
+        tr!(
+            "{method} · CLI {version} · Held by {holder} · Use on {others}",
+            method = account.method,
+            version = version,
+            holder = holder,
+            others = others
+        )
+    } else {
+        tr!(
+            "{method} · CLI {version} · Use on {others}",
+            method = account.method,
+            version = version,
+            others = others
+        )
+    }
 }
 
 fn pace_description(account: &Account, id: &str, reset: &str) -> String {
@@ -269,13 +243,17 @@ fn pace_description(account: &Account, id: &str, reset: &str) -> String {
     }
 }
 
-fn detail_line(details: String) -> impl IntoElement {
+fn detail_line(id: &str, details: String) -> impl IntoElement {
     orbist_trace::skip!("Aligns account details with the account name");
-    label(details.clone())
-        .pl(px(62.0))
-        .pr(px(16.0))
-        .pb(px(12.0))
-        .child(quiet(details))
+    control(
+        gpui::SharedString::from(format!("account-details-{id}")),
+        gpui::Role::Label,
+        details.clone(),
+    )
+    .pl(px(62.0))
+    .pr(px(16.0))
+    .pb(px(12.0))
+    .child(quiet(details))
 }
 
 fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
@@ -300,7 +278,7 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
         .flex_col()
         .child(
             row(format!("{id}: {others}"))
-                .flex_nowrap()
+                .flex_wrap()
                 .child(mark(&account.provider, account.active))
                 .child(
                     div()
@@ -330,12 +308,13 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
                 )
                 .child(
                     mono(
-                        account
-                            .used
-                            .map_or_else(|| tr!("unknown").to_owned(), |used| format!("{used}%")),
+                        account.used.map_or_else(
+                            || tr!("unavailable").to_owned(),
+                            |used| tr!("{used}% used", used = used),
+                        ),
                         12.5,
                     )
-                    .w(px(58.0))
+                    .w(px(100.0))
                     .flex_none(),
                 )
                 .child(
@@ -367,7 +346,7 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
                     ),
                 ),
         )
-        .child(detail_line(details))
+        .child(detail_line(&id, details))
         .children(open.then(|| row_menu(account, cx)))
         .children(
             account
@@ -399,47 +378,37 @@ fn legend() -> AnyElement {
     .into_any_element()
 }
 
-fn computers(
+fn providers(
     board: &IntelligenceBoard,
     state: &PageState,
     cx: &mut Context<Shell>,
 ) -> Vec<AnyElement> {
-    orbist_trace::skip!("Groups accounts by holder for display");
-    let mut machines: Vec<&str> = Vec::new();
+    orbist_trace::skip!("Groups accounts by provider for display");
+    let mut names: Vec<&str> = Vec::new();
     for account in &board.accounts {
-        let home = account.holder.as_deref().unwrap_or(tr!("Unassigned"));
-        if !machines.contains(&home) {
-            machines.push(home);
+        if !names.contains(&account.provider.as_str()) {
+            names.push(&account.provider);
         }
     }
-    machines
+    names
         .into_iter()
-        .map(|machine| {
+        .map(|name| {
             let rows: Vec<_> = board
                 .accounts
                 .iter()
-                .filter(|account| account.holder.as_deref().unwrap_or(tr!("Unassigned")) == machine)
+                .filter(|account| account.provider == name)
                 .map(|account| account_row(account, state, cx))
                 .collect();
-            let name = if machine == "this computer" {
-                tr!("This computer")
-            } else {
-                machine
-            };
             div()
                 .flex()
                 .flex_col()
                 .gap(px(10.0))
                 .child(
                     control(
-                        gpui::SharedString::from(format!("machine-{name}")),
+                        gpui::SharedString::from(format!("provider-{name}")),
                         gpui::Role::Heading,
-                        tr!("Computer: {name}", name = name),
+                        tr!("Provider: {name}", name = name),
                     )
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(icon("monitor", 13.0, theme::quiet()))
                     .child(heading(name)),
                 )
                 .child(divided(rows))
@@ -754,8 +723,11 @@ fn connection_form(state: &PageState, shell: &Shell, cx: &mut Context<Shell>) ->
             .pi_provider
             .map_or(tr!("Custom API"), crate::locale::shown),
         super::card()
+            .p(px(16.0))
+            .gap(px(10.0))
             .when(state.pi_provider.is_none(), |card| {
-                card.child(super::field(tr!("Base URL"), &shell.forms.base))
+                card.child(div().child(tr!("Base URL")))
+                    .child(super::field(tr!("Base URL"), &shell.forms.base))
             })
             .when(state.pi_provider.is_some(), |mut card| {
                 for (provider, name) in [
@@ -771,15 +743,24 @@ fn connection_form(state: &PageState, shell: &Shell, cx: &mut Context<Shell>) ->
                 }
                 card
             })
+            .child(div().child(tr!("API key")))
             .child(super::field(tr!("API key"), &shell.forms.api_key))
             .when(state.pi_provider.is_none(), |card| {
-                card.child(quiet(tr!("Leave key blank to reuse the key for this URL.")))
+                card.child(quiet(tr!(
+                    "Leave the key blank to reuse the key saved for this exact URL."
+                )))
             })
             .child(
-                act(tr!("Cancel"), Intent::CustomEndpoint(state.pi_provider), cx)
-                    .child(tr!("Cancel")),
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(8.0))
+                    .child(
+                        act(tr!("Cancel"), Intent::CustomEndpoint(state.pi_provider), cx)
+                            .child(tr!("Cancel")),
+                    )
+                    .child(act(tr!("Connect"), Intent::ConnectEndpoint, cx).child(tr!("Connect"))),
             )
-            .child(act(tr!("Connect"), Intent::ConnectEndpoint, cx).child(tr!("Connect")))
             .child(quiet(state.vault_notice.clone().unwrap_or_default())),
     )
 }
@@ -792,10 +773,7 @@ fn accounts_tab(
 ) -> (Head, Vec<AnyElement>) {
     orbist_trace::skip!("Renders the latest account and sign-in views");
     let board = shell.sources().intelligence();
-    let mut head = Head::new(
-        tr!("Intelligence"),
-        tr!("Your AI subscriptions, by computer."),
-    );
+    let mut head = Head::new(tr!("Accounts"), tr!("Your AI subscriptions, by computer."));
     head.actions = vec![
         label(tr!("Accounts as of {a0}", a0 = board.as_of))
             .font_family(theme::mono())
@@ -807,7 +785,11 @@ fn accounts_tab(
             .child(icon("refresh", 13.0, theme::muted()))
             .into_any_element(),
     ];
-    let mut body = vec![tabs(state.tab, cx)];
+    let mut body = vec![];
+    if !board.accounts.is_empty() {
+        body.push(legend());
+        body.extend(providers(&board, state, cx));
+    }
     if let Some(provider) = &board.starting {
         body.push(section(
             provider_name(provider),
@@ -845,8 +827,6 @@ fn accounts_tab(
         ));
     }
     if !board.accounts.is_empty() {
-        body.push(legend());
-        body.extend(computers(&board, state, cx));
         for (provider, one_active) in &board.provider_modes {
             let title = tr!("{provider} placement", provider = provider);
             let choices = [tr!("Spread"), tr!("One at a time")]
@@ -1146,10 +1126,15 @@ fn search_service_form(shell: &Shell, kind: MediaKind, cx: &mut Context<Shell>) 
     div()
         .p(px(12.0))
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(10.0))
         .child(field(tr!("Service name"), &shell.forms.search_provider).w(px(160.0)))
-        .child(field(tr!("Endpoint URL (optional)"), &shell.forms.search_endpoint).flex_1())
+        .child(
+            field(tr!("Endpoint URL (optional)"), &shell.forms.search_endpoint)
+                .flex_1()
+                .min_w(px(180.0)),
+        )
         .child(field(tr!("API key (optional)"), &shell.forms.search_api_key).w(px(180.0)))
         .child(save)
         .child(cancel)
@@ -1677,18 +1662,33 @@ pub fn view(
             tr!("Where each kind of task goes first, and what it falls back to."),
         ),
         SettingsTab::Limits => Head::new(
-            tr!("Limits"),
+            tr!("Limits & safeguards"),
             tr!("When work pauses, stops or asks you first."),
         ),
         _ => Head::new(
-            tr!("Models"),
-            tr!("Which model does what, and when to ask you."),
+            tr!("Token optimization"),
+            tr!(
+                "System 1 uses smaller models and local rules to reduce token use. Provider calls may incur costs."
+            ),
         ),
     };
-    let mut body = vec![tabs(state.tab, cx)];
+    let mut body = vec![];
     let all = state.tab == SettingsTab::Models;
     if all {
-        body.push(section(tr!("Levels"), levels(&board, state, cx)));
+        let usage = shell.sources().usage(30, 0);
+        if usage.savings.is_empty() {
+            body.push(section(
+                tr!("Estimated savings · last 30 days"),
+                super::card().p(px(16.0)).child(quiet(tr!(
+                    "No savings recorded yet. Usage appears after System 1 runs."
+                ))),
+            ));
+        } else {
+            body.push(section(
+                tr!("Estimated savings · last 30 days"),
+                super::usage::savings(&usage, state.usage.savings_source, cx),
+            ));
+        }
         if let Some(snapshot) = &board.system1 {
             body.push(section(
                 tr!("System 1 & Decisions"),
@@ -1718,12 +1718,13 @@ pub fn view(
         );
         body.push(section(tr!("Helpers"), helpers(shell, &board, state, cx)));
     }
-    if all || state.tab == SettingsTab::Routing {
+    if state.tab == SettingsTab::Routing {
+        body.push(section(tr!("Levels"), levels(&board, state, cx)));
         body.push(section(tr!("Task routing"), routing(&board, cx)));
         body.push(table(&board, state, cx));
         body.push(section(tr!("The latest route"), route(&board)));
     }
-    if all || state.tab == SettingsTab::Limits {
+    if state.tab == SettingsTab::Limits {
         body.push(section(tr!("Limits"), limits(&board, cx)));
         if let Some(preview) = shell.sources().sharing_preview() {
             body.push(section(
@@ -1733,4 +1734,32 @@ pub fn view(
         }
     }
     (head, body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_account_details_do_not_invent_a_holder() {
+        orbist_trace::skip!("Test formats fixture metadata without credentials");
+        let account = Account {
+            provider: "Claude".into(),
+            name: "Example".into(),
+            plan: "Subscription".into(),
+            method: "CLI".into(),
+            version: "1".into(),
+            holder: None,
+            first_mate: false,
+            used: None,
+            expected: None,
+            reset: None,
+            machines: vec![],
+            active: false,
+            paused: false,
+        };
+        let details = account_details(&account, "This computer");
+        assert!(!details.contains("Held by"));
+        assert!(details.contains("This computer"));
+    }
 }

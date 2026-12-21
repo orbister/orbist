@@ -53,6 +53,7 @@ called python3 -m unittest scripts/release_notes_test.py
 called python3 -B -m unittest scripts/dev_watch_test.py
 called python3 -B -m unittest scripts/debug_trace_test.py
 called python3 -B -m unittest discover -s evals/system1
+called python3 -B -m unittest discover -s .agents/skills/multidevice-test/tests -p test_probes_*.py
 called sh -n packaging/install/install.sh
 called python3 scripts/install_test.py
 called python3 scripts/package_test.py

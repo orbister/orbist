@@ -247,6 +247,9 @@ pub struct Shell {
     wording: Entity<InputState>,
     forms: Forms,
     recording: Option<Command>,
+    key_test_mode: bool,
+    key_test_result: Option<String>,
+    appearance_undo: Option<(Intent, crate::sources::Appearance)>,
     collision: Option<String>,
     scale: Scale,
     inbox: Inbox,
@@ -376,6 +379,9 @@ impl Shell {
             wording: hinted(tr!("Reword it before you approve"), window, cx),
             forms,
             recording: None,
+            key_test_mode: false,
+            key_test_result: None,
+            appearance_undo: None,
             collision: None,
             scale: Scale::Percent(100),
             inbox: Inbox::default(),
@@ -529,6 +535,9 @@ impl Shell {
             return;
         }
         if self.session.overlay() == Some(&Overlay::Settings) {
+            if self.close_scope_menu(cx) {
+                return;
+            }
             if self.pages.menu.as_deref() == Some(pages::PHONE_DIALOG) {
                 self.pages.menu = None;
                 self.sync_focus(window, cx);
@@ -551,6 +560,7 @@ impl Shell {
             }
         }
         self.recording = None;
+        self.key_test_mode = false;
         self.pages.cloud.exported_kit = None;
         self.forms
             .recovery_kit
@@ -1796,6 +1806,7 @@ impl Shell {
         if self.session.overlay() != Some(&Overlay::Settings) {
             self.open_overlay(Overlay::Settings, window, cx);
         }
+        self.key_test_mode = false;
         self.pages.open(tab, self.workspace.sources());
         self.refresh_device(cx);
         self.check_configuration(&Intent::Open(tab), cx);
@@ -2181,14 +2192,36 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         orbist_trace::event!("desktop.setting_action", "action": intent.as_ref());
-        if matches!(intent, Intent::MediaForm(_) | Intent::Open(_)) {
-            for field in [
-                &self.forms.search_api_key,
-                &self.forms.search_endpoint,
-                &self.forms.search_provider,
-            ] {
-                field.update(cx, |input, cx| input.set_value("", window, cx));
+        if matches!(
+            intent,
+            Intent::Theme(_)
+                | Intent::CardSize(_)
+                | Intent::NextFont(_)
+                | Intent::NextStyle
+                | Intent::Size(_)
+                | Intent::Wash(_)
+        ) {
+            self.appearance_undo = Some((intent.clone(), self.sources().appearance()));
+        }
+        if matches!(intent, Intent::Open(_)) {
+            self.key_test_mode = false;
+        }
+        if let Intent::MediaForm(kind) = intent {
+            if kind.is_none()
+                || self
+                    .forms
+                    .media_draft_kind
+                    .is_some_and(|current| Some(current) != *kind)
+            {
+                for field in [
+                    &self.forms.search_api_key,
+                    &self.forms.search_endpoint,
+                    &self.forms.search_provider,
+                ] {
+                    field.update(cx, |input, cx| input.set_value("", window, cx));
+                }
             }
+            self.forms.media_draft_kind = *kind;
         }
         if self.mcp_setting(intent, window, cx) {
             cx.notify();
@@ -2234,12 +2267,33 @@ impl Shell {
             .or_else(|| self.drafted(intent, cx))
             .or_else(|| self.secret_entry(intent, window, cx));
         let intent = reworded.as_ref().unwrap_or(intent);
+        self.apply_setting(intent, window, cx);
+    }
+
+    fn apply_setting(&mut self, intent: &Intent, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Apply the prepared setting traced by run_setting");
+        let workspace_changed = matches!(intent, Intent::WorkspaceSwitch(name) if name != &self.sources().active_workspace());
         match pages::apply(intent, self.workspace.sources(), &mut self.pages) {
             Effect::Size(scale) => self.set_scale(scale, window, cx),
             Effect::ReduceMotion(reduced) => {
                 cx.set_reduce_motion(self.toolbar.system_reduced || reduced);
             }
             Effect::None => {}
+        }
+        if workspace_changed && self.pages.settings_error.is_none() {
+            self.clear_scoped_secrets(window, cx);
+        }
+        if matches!(intent, Intent::ConfigureSearchService { .. })
+            && self.pages.settings_error.is_none()
+        {
+            for field in [
+                &self.forms.search_api_key,
+                &self.forms.search_endpoint,
+                &self.forms.search_provider,
+            ] {
+                field.update(cx, |input, cx| input.set_value("", window, cx));
+            }
+            self.forms.media_draft_kind = None;
         }
         if matches!(intent, Intent::Open(_)) {
             self.refresh_device(cx);
@@ -2275,9 +2329,43 @@ impl Shell {
             self.sync_focus(window, cx);
         }
         self.restyle(intent, window, cx);
-        if matches!(intent, Intent::Open(_) | Intent::SetRule(..)) {
+        if matches!(intent, Intent::Open(_)) {
             self.fill_forms(window, cx);
         }
+        self.refresh(window, cx);
+        cx.notify();
+    }
+
+    fn start_key_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.shortcut_test_started");
+        self.recording = None;
+        self.key_test_mode = true;
+        self.key_test_result = Some(tr!("Press a shortcut to see its action.").to_owned());
+        self.root_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn undo_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.appearance_undo");
+        let Some((intent, previous)) = self.appearance_undo.take() else {
+            return;
+        };
+        let mut current = self.sources().appearance();
+        match intent {
+            Intent::Theme(_) => current.theme = previous.theme,
+            Intent::Size(_) => current.scale = previous.scale,
+            Intent::Wash(_) => current.wash = previous.wash,
+            Intent::CardSize(_) => current.card_size = previous.card_size,
+            Intent::NextFont(0) => current.app_font = previous.app_font,
+            Intent::NextFont(1) => current.reading_font = previous.reading_font,
+            Intent::NextFont(_) => current.code_font = previous.code_font,
+            Intent::NextStyle => current.style = previous.style,
+            _ => return,
+        }
+        self.sources().set_appearance(current.clone());
+        self.apply_theme(window, cx);
+        self.set_scale(Scale::clamped(current.scale), window, cx);
+        self.apply_card_size();
         self.refresh(window, cx);
         cx.notify();
     }
@@ -2454,7 +2542,7 @@ impl Shell {
             return;
         }
         if self.session.overlay() == Some(&Overlay::Settings) {
-            if self.pages.has_tab_stops() && matches!(stroke.as_str(), "tab" | "shift-tab") {
+            if matches!(stroke.as_str(), "tab" | "shift-tab") {
                 if keystroke.modifiers.shift {
                     window.focus_prev(cx);
                 } else {
@@ -2531,6 +2619,28 @@ impl Shell {
             return;
         }
         let stroke = spelled(&event.keystroke);
+        if self.key_test_mode {
+            self.key_test_mode = false;
+            if self.session.overlay() == Some(&Overlay::Settings)
+                && self.pages.tab == SettingsTab::Keyboard
+            {
+                cx.stop_propagation();
+                if event.keystroke.is_modifier_key() {
+                    self.key_test_mode = true;
+                } else {
+                    let command = Command::ALL
+                        .into_iter()
+                        .find(|&command| self.keymap.matches(command, &stroke));
+                    orbist_trace::event!("desktop.shortcut_test", "matched": command.is_some());
+                    self.key_test_result = Some(command.map_or_else(
+                        || tr!("No action assigned").to_owned(),
+                        |command| tr!("Would run: {name}", name = command.name()),
+                    ));
+                    cx.notify();
+                }
+                return;
+            }
+        }
         if let Some(command) = self.recording {
             cx.stop_propagation();
             if !event.keystroke.is_modifier_key() {
@@ -2568,6 +2678,11 @@ impl Shell {
         {
             return;
         }
+        self.dispatch_shortcut(command, window, cx);
+    }
+
+    fn dispatch_shortcut(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Dispatch an already matched shortcut");
         match command {
             Command::Search => self.open_overlay(Overlay::Search, window, cx),
             Command::Cards => self.open_overlay(Overlay::Cards, window, cx),

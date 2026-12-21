@@ -19,11 +19,108 @@ def start(browser, errors):
     return page
 
 
+def settings_navigation(page):
+    page.click("#open-settings")
+    expect(page.locator("#settings-pages > button")).to_have_text([
+        "Accounts", "Routing", "Token optimization", "Usage & costs", "Limits & safeguards",
+        "General", "Appearance", "Keyboard", "Panels", "Projects", "Runbooks", "Automation",
+        "Devices", "Integrations", "Secrets", "Observe",
+    ])
+    for key, title in (("routing", "Routing"), ("models", "Token optimization"), ("limits", "Limits & safeguards")):
+        page.click(f'[data-settings-page="{key}"]')
+        expect(page.locator("#settings-title")).to_have_text(title)
+
+
+def narrow_navigation_real_fonts(page):
+    page.set_viewport_size({"width": 640, "height": 480})
+    page.click("#open-settings")
+    page.evaluate("document.fonts.ready")
+    assert page.evaluate("document.fonts.check(\'14px \"Space Grotesk\"\')")
+    page.evaluate('document.body.style.zoom = "1.5"')
+    expect(page.locator("#settings-pages > p.eyebrow").first).to_be_visible()
+    overflow = page.evaluate("""() => [...document.querySelectorAll('#settings-pages button')]
+        .filter(element => element.getBoundingClientRect().right > innerWidth + 1 || element.scrollWidth > element.clientWidth + 1)
+        .map(element => element.textContent.trim())""")
+    assert not overflow, overflow
+
+
+def settings_search(page):
+    page.click("#open-settings")
+    page.fill("#settings-search", "models")
+    expect(page.locator('[data-settings-page="models"]')).to_be_visible()
+    expect(page.locator('[data-settings-page="routing"]')).to_be_visible()
+    expect(page.locator('[data-settings-page="panels"]')).to_be_hidden()
+    page.click('[data-settings-page="models"]')
+    expect(page.locator("#settings-search")).to_have_value("models")
+    page.fill("#settings-search", "not-a-setting")
+    expect(page.locator("#settings-search-empty")).to_be_visible()
+
+
+def keyboard_search(page):
+    page.click("#open-settings")
+    page.click('[data-settings-page="keyboard"]')
+    page.click("#key-test")
+    page.press("#key-test", "Control+b")
+    expect(page.locator("#key-test-result")).to_have_text("Would run: Task board")
+    page.fill("#key-filter", "task board")
+    expect(page.get_by_text("Task board", exact=True)).to_be_visible()
+    expect(page.get_by_text("Open cards", exact=True)).to_be_hidden()
+    page.fill("#key-filter", "no such shortcut")
+    expect(page.locator("#key-empty")).to_be_visible()
+
+
+def appearance_preview(page):
+    page.click("#open-settings")
+    page.click('[data-settings-page="appearance"]')
+    expect(page.locator("#settings-page")).to_contain_text("Review is ready")
+    expect(page.locator("#settings-page")).to_contain_text("ORB-123")
+    page.select_option("#preview-theme", label="Light")
+    assert page.locator("html").get_attribute("data-light") == "true"
+    page.click("#undo-appearance")
+    assert page.locator("html").get_attribute("data-light") == "false"
+    page.select_option("#preview-theme", label="Light")
+    page.reload()
+    assert page.locator("html").get_attribute("data-light") == "true"
+
+
+def automation_preview(page):
+    page.click("#open-settings")
+    page.click('[data-settings-page="automation"]')
+    page.click("#automation-preview")
+    expect(page.locator("#automation-preview-result")).to_contain_text("2025-01-03 08:30 UTC")
+    expect(page.locator("#automation-preview-result")).to_contain_text("No work will run")
+
+
+def secret_confirmation(page):
+    page.click("#open-settings")
+    page.click('[data-settings-page="secrets"]')
+    page.click("#secret-end")
+    expect(page.locator("#secret-confirm")).to_contain_text("Affected use: sample task")
+    page.click("#secret-cancel")
+    expect(page.locator("#secret-confirm")).to_be_hidden()
+    page.click("#secret-end")
+    page.click("#secret-confirm-end")
+    expect(page.locator("#secret-status")).to_contain_text("Access ended")
+
+
+def unavailable_remote_pages(page):
+    page.click("#open-settings")
+    page.click('[data-settings-page="intelligence"]')
+    page.select_option("#device-target", "1")
+    for key in ("models", "usage", "limits"):
+        page.click(f'[data-settings-page="{key}"]')
+        expect(page.locator("#settings-page")).to_contain_text("This page is unavailable on studio-mac")
+    page.get_by_role("button", name="Choose this computer").click()
+    expect(page.locator("#settings-title")).to_have_text("Limits & safeguards")
+    expect(page.locator("#settings-page")).to_contain_text("Usage reporting")
+
+
 def device_scope(page):
     page.click("#open-settings")
     page.click('[data-settings-page="intelligence"]')
+    assert page.evaluate('document.querySelector("#settings-eyebrow").compareDocumentPosition(document.querySelector("#device-banner")) & Node.DOCUMENT_POSITION_FOLLOWING')
     page.select_option("#device-target", "2")
-    for key in ("intelligence", "projects", "integrations", "secrets", "observe"):
+    for key in ("routing", "projects", "integrations", "secrets", "observe"):
         page.click(f'[data-settings-page="{key}"]')
         expect(page.locator("#device-banner")).to_contain_text("Editing Laptop")
         page.locator("#device-banner button").last.click()
@@ -315,7 +412,7 @@ def participation(page):
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=which("chromium"))
-        for journey in (device_scope, updates, keyboard, legacy, managed_limits, configuration, preferences, move, stop, devices, approval, participation):
+        for journey in (settings_navigation, narrow_navigation_real_fonts, settings_search, keyboard_search, appearance_preview, automation_preview, secret_confirmation, unavailable_remote_pages, device_scope, updates, keyboard, legacy, managed_limits, configuration, preferences, move, stop, devices, approval, participation):
             errors = []
             page = start(browser, errors)
             try:
