@@ -13,6 +13,36 @@ fn problems(cx: &mut gpui::VisualTestContext, what: &str) -> Vec<String> {
         return vec![format!("{what}: stack or composer not drawn")];
     };
     let mut found = Vec::new();
+    if stack.intersects(&composer) {
+        found.push(format!("{what}: notifications cover the composer"));
+    }
+    let closes: Vec<_> = items
+        .iter()
+        .filter(|(l, _)| l.starts_with("Close notification"))
+        .collect();
+    for (i, (a, one)) in closes.iter().enumerate() {
+        if one.intersects(&composer) {
+            found.push(format!("{what}: {a:?} covers the composer"));
+        }
+        for (b, other) in &closes[i + 1..] {
+            if one.intersects(other) {
+                found.push(format!("{what}: {a:?} overlaps {b:?}"));
+            }
+        }
+    }
+    if let Some(chip) = find("Needs you")
+        && (chip.intersects(&composer) || chip.size.height > px(40.))
+    {
+        found.push(format!(
+            "{what}: the Needs you chip is squeezed or overlaps"
+        ));
+    }
+    found
+}
+
+#[gpui::test]
+fn notifications_never_cover_the_composer_or_each_other(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx, FixtureWorkspace::every_state());
     cx.update(|_, cx| {
         shell.update(cx, |shell, cx| {
             for n in 0..4 {
@@ -21,6 +51,7 @@ fn problems(cx: &mut gpui::VisualTestContext, what: &str) -> Vec<String> {
         });
     });
     common::press(cx, "alt-t");
+    let mut found = Vec::new();
     for code in ["en", "de"] {
         rust_i18n::set_locale(code);
         for percent in [100, 150] {
