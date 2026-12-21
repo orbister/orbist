@@ -714,6 +714,14 @@ fn approval_requires_a_person_outside_the_managed_run() {
             },
         ];
         let mut replies = Vec::new();
+        #[cfg(target_os = "linux")]
+        if std::env::var_os("DETACHED").is_none() {
+            let mut shared = shared_client(&state);
+            replies.push(shared.call(&requests[0]));
+            let task = client.view_after(&LocalRequest::View).runs[0].task.clone();
+            let listed = client.call(&LocalRequest::Tools { agent: task });
+            assert!(matches!(listed, LocalReply::Tools(_)), "{listed:?}");
+        }
         for request in requests {
             replies.push(client.call(&request));
         }
@@ -734,13 +742,20 @@ fn approval_requires_a_person_outside_the_managed_run() {
         state.display(),
         std::env::current_exe().unwrap().display()
     );
+    #[cfg(target_os = "linux")]
+    let detached =
+        format!("/usr/bin/setsid -f /bin/sh -c \"/usr/bin/env -i DETACHED=1 {client_cmd} &\"");
+    #[cfg(not(target_os = "linux"))]
+    let detached = format!("/bin/sh -c \"DETACHED=1 {client_cmd} &\"");
     let script = ASKS.replace(
         "read reply",
-        &format!("(unset ORBIST_MANAGED_RUN; {client_cmd})\n(/bin/sh -c \"DETACHED=1 {client_cmd} &\")\nread reply"),
+        &format!("(unset ORBIST_MANAGED_RUN; {client_cmd})\n{detached}\nread reply"),
     );
     let bin = agent(&dir, &script);
     let (_home, _) = coordinator(&state, &bin, &[]);
     let mut client = Client::connect(&state);
+    #[cfg(target_os = "linux")]
+    let transfer = offer_connection(&state);
     assert!(matches!(
         client.call(&LocalRequest::Submit(Command::Ask {
             request: RequestId("caller".into()),
@@ -763,6 +778,8 @@ fn approval_requires_a_person_outside_the_managed_run() {
             "{label} {replies:?}"
         );
     }
+    #[cfg(target_os = "linux")]
+    transfer.join().unwrap();
     let view = client.view_after(&LocalRequest::View);
     assert_eq!(view.approvals.len(), 1);
     assert_eq!(
@@ -770,4 +787,141 @@ fn approval_requires_a_person_outside_the_managed_run() {
         LocalReply::Done
     );
     client.until(|view| view.runs.iter().any(|run| run.detail == "allowed"));
+}
+
+#[cfg(target_os = "linux")]
+fn offer_connection(state: &std::path::Path) -> thread::JoinHandle<()> {
+    use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
+    use std::os::{
+        fd::AsFd,
+        unix::net::{UnixListener, UnixStream},
+    };
+    let listener = UnixListener::bind(state.join("transfer")).unwrap();
+    let stream = UnixStream::connect(state.join("local.sock")).unwrap();
+    Client::from_stream(stream.try_clone().unwrap()).view_after(&LocalRequest::View);
+    thread::spawn(move || {
+        let (socket, _) = listener.accept().unwrap();
+        let mut buf = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+        let mut control = SendAncillaryBuffer::new(&mut buf);
+        let fds = [stream.as_fd()];
+        assert!(control.push(SendAncillaryMessage::ScmRights(&fds)));
+        sendmsg(
+            socket,
+            &[std::io::IoSlice::new(b"x")],
+            &mut control,
+            SendFlags::empty(),
+        )
+        .unwrap();
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn shared_client(state: &std::path::Path) -> Client {
+    use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, recvmsg};
+    use std::os::unix::net::UnixStream;
+    let socket = UnixStream::connect(state.join("transfer")).unwrap();
+    let mut buf = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+    let mut control = RecvAncillaryBuffer::new(&mut buf);
+    recvmsg(
+        socket,
+        &mut [std::io::IoSliceMut::new(&mut [0])],
+        &mut control,
+        RecvFlags::CMSG_CLOEXEC,
+    )
+    .unwrap();
+    let fd = control
+        .drain()
+        .find_map(|item| match item {
+            RecvAncillaryMessage::ScmRights(mut fds) => fds.next(),
+            _ => None,
+        })
+        .unwrap();
+    Client::from_stream(UnixStream::from(fd))
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn supervisor_reaps_adopted_children_and_preserves_run_status() {
+    use std::{
+        io::{BufRead, BufReader},
+        process::{Command as Process, Stdio},
+    };
+    for stop in [false, true] {
+        let mut supervisor = Process::new(env!("CARGO_BIN_EXE_orbist-headless"))
+            .env_clear()
+            .env("ORBIST_MANAGED_RUN", "1")
+            .args([
+                "--supervise-managed-run",
+                "/bin/sh",
+                "-c",
+                r#"(/bin/true &)
+                /usr/bin/setsid /bin/sleep 90 &
+                echo $!
+                read -r line
+                exit 37"#,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut output = BufReader::new(supervisor.stdout.take().unwrap());
+        let mut id = String::new();
+        output.read_line(&mut id).unwrap();
+        let orphan = rustix::process::Pid::from_raw(id.trim().parse().unwrap()).unwrap();
+        let mut independent = Process::new("/bin/sh")
+            .args(["-c", "exit 19"])
+            .spawn()
+            .unwrap();
+        let input = supervisor.stdin.take();
+        if stop {
+            drop(supervisor.stderr.take());
+        } else {
+            drop(input);
+        }
+        let status = supervisor.wait().unwrap();
+        if stop {
+            assert!(!status.success());
+        } else {
+            assert_eq!(status.code(), Some(37));
+        }
+        assert_eq!(independent.wait().unwrap().code(), Some(19));
+        assert_eq!(
+            rustix::process::test_kill_process(orphan),
+            Err(rustix::io::Errno::SRCH)
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn local_owner_needs_readable_ancestors() {
+    use rustix::process::{DumpableBehavior, set_dumpable_behavior};
+    let run = |state: &std::path::Path, step: &str| {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "local_owner_needs_readable_ancestors"])
+            .env("ANCESTOR_STATE", state)
+            .env("ANCESTOR_STEP", step)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    };
+    if let Some(state) = std::env::var_os("ANCESTOR_STATE") {
+        let state = std::path::PathBuf::from(state);
+        if std::env::var("ANCESTOR_STEP").unwrap() == "parent" {
+            set_dumpable_behavior(DumpableBehavior::NotDumpable).unwrap();
+            run(&state, "child");
+        } else {
+            let reply = Client::connect(&state).call(&LocalRequest::InvitePhone);
+            assert!(
+                matches!(&reply, LocalReply::Refused { reason } if reason.contains("Orbist app")),
+                "{reply:?}"
+            );
+        }
+        return;
+    }
+    let dir = scratch("local-ancestor");
+    let state = dir.join("home");
+    let (_home, _) = coordinator(&state, &agent(&dir, ""), &[]);
+    run(&state, "parent");
 }

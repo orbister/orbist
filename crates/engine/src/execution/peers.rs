@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LocalPeer {
     Owner,
-    Managed,
+    Managed(Option<String>),
     Unknown,
 }
 
@@ -13,20 +13,31 @@ struct Process {
     parent: u32,
     started: u64,
     marked: Option<bool>,
+    root: bool,
 }
 
 const MARKER: &str = "ORBIST_MANAGED_RUN=1";
-static RUNS: Mutex<BTreeMap<u32, u64>> = Mutex::new(BTreeMap::new());
+type Runs = BTreeMap<u32, (u64, String)>;
+static RUNS: Mutex<Runs> = Mutex::new(BTreeMap::new());
 
 fn classify(
-    mut pid: u32,
+    peer: (u32, u64),
+    service: u32,
     snapshot: &BTreeMap<u32, Process>,
-    runs: &BTreeMap<u32, u64>,
+    runs: &Runs,
 ) -> LocalPeer {
     orbist_trace::skip!("Pure classification of kernel-provided local process ancestry");
+    let (mut pid, expected) = peer;
+    if snapshot
+        .get(&pid)
+        .is_none_or(|p| p.started != expected || p.marked.is_none())
+    {
+        return LocalPeer::Unknown;
+    }
     let mut visited = BTreeSet::new();
-    let mut child_started = u64::MAX;
-    let readable = snapshot.get(&pid).is_some_and(|peer| peer.marked.is_some());
+    let mut child_started = expected;
+    let mut managed = false;
+    let mut complete = true;
     while pid != 0 && visited.insert(pid) {
         let Some(process) = snapshot.get(&pid) else {
             return LocalPeer::Unknown;
@@ -34,11 +45,20 @@ fn classify(
         if process.started == 0 || process.started > child_started {
             return LocalPeer::Unknown;
         }
-        if process.marked == Some(true) || runs.get(&pid) == Some(&process.started) {
-            return LocalPeer::Managed;
+        if let Some((started, task)) = runs.get(&pid)
+            && *started == process.started
+        {
+            return LocalPeer::Managed(Some(task.clone()));
         }
-        if pid == 1 || process.parent == 0 {
-            return if readable {
+        if pid == service && pid != peer.0 {
+            return LocalPeer::Managed(None);
+        }
+        managed |= process.marked == Some(true);
+        complete &= process.marked.is_some();
+        if process.root {
+            return if managed {
+                LocalPeer::Managed(None)
+            } else if complete {
                 LocalPeer::Owner
             } else {
                 LocalPeer::Unknown
@@ -55,7 +75,10 @@ fn stat(pid: u32) -> Option<(u32, u64)> {
     orbist_trace::skip!("Reads parent and start ticks without recording process arguments");
     let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let mut fields = text.rsplit_once(')')?.1.split_whitespace();
-    Some((fields.nth(1)?.parse().ok()?, fields.nth(17)?.parse().ok()?))
+    if matches!(fields.next()?, "Z" | "X") {
+        return None;
+    }
+    Some((fields.next()?.parse().ok()?, fields.nth(17)?.parse().ok()?))
 }
 
 #[cfg(target_os = "linux")]
@@ -70,41 +93,61 @@ fn group(pid: u32) -> Option<std::path::PathBuf> {
 }
 
 #[cfg(target_os = "linux")]
+pub(super) fn delegated() -> bool {
+    orbist_trace::skip!("Check cgroup delegation once without logging system paths");
+    group(std::process::id()).is_some_and(|base| {
+        let path = base.join(format!("orbist-probe-{}", std::process::id()));
+        std::fs::create_dir(&path).is_ok() && std::fs::remove_dir(path).is_ok()
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn marker(pid: u32) -> Option<bool> {
+    orbist_trace::skip!("Inspect only managed membership and discard environment contents");
+    if pid == 1 {
+        return Some(false);
+    }
+    let groups = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+    if groups.split('/').any(|part| part.starts_with("orbist-run-")) {
+        return Some(true);
+    }
+    match std::fs::read(format!("/proc/{pid}/environ")) {
+        Ok(bytes) => Some(
+            bytes
+                .split(|byte| *byte == 0)
+                .any(|field| field == MARKER.as_bytes()),
+        ),
+        Err(_) => {
+            let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+            let uid: u32 = status
+                .lines()
+                .find_map(|line| line.strip_prefix("Uid:"))?
+                .split_whitespace()
+                .next()?
+                .parse()
+                .ok()?;
+            (uid != rustix::process::getuid().as_raw()).then_some(false)
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn snapshot(pid: u32) -> BTreeMap<u32, Process> {
     orbist_trace::skip!("Only the classification leaves this private process snapshot");
     let mut rows = BTreeMap::new();
     let mut cursor = pid;
-    while cursor != 0 && !rows.contains_key(&cursor) {
+    while cursor != 0 && !rows.contains_key(&cursor) && rows.len() < 256 {
         let Some((parent, started)) = stat(cursor) else {
             break;
         };
-        let marked = if cursor == pid {
-            let marker = std::fs::read(format!("/proc/{pid}/environ"));
-            let managed_group = group(pid).is_some_and(|path| {
-                path.components().any(|part| {
-                    part.as_os_str()
-                        .to_string_lossy()
-                        .starts_with("orbist-run-")
-                })
-            });
-            if managed_group {
-                Some(true)
-            } else {
-                marker.ok().map(|bytes| {
-                    bytes
-                        .split(|byte| *byte == 0)
-                        .any(|field| field == MARKER.as_bytes())
-                })
-            }
-        } else {
-            None
-        };
+        let marked = marker(cursor);
         rows.insert(
             cursor,
             Process {
                 parent,
                 started,
                 marked,
+                root: cursor == 1,
             },
         );
         cursor = parent;
@@ -112,45 +155,90 @@ fn snapshot(pid: u32) -> BTreeMap<u32, Process> {
     rows
 }
 
+#[cfg(windows)]
+fn creation(pid: u32) -> Option<u64> {
+    orbist_trace::skip!(
+        "Check pipe client lifetime and precise creation time on one process handle"
+    );
+    use winsafe::co::{PROCESS, WAIT};
+    let access = PROCESS::QUERY_LIMITED_INFORMATION | PROCESS::SYNCHRONIZE;
+    let handle = winsafe::HPROCESS::OpenProcess(access, false, pid).ok()?;
+    let created = handle.GetProcessTimes().ok()?.0;
+    (handle.WaitForSingleObject(Some(0)) == Ok(WAIT::TIMEOUT)).then(|| u64::from(created))
+}
+
 #[cfg(not(target_os = "linux"))]
 fn snapshot(pid: u32) -> BTreeMap<u32, Process> {
-    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
-    orbist_trace::skip!("Only the caller marker and process ancestry participate in the decision");
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind};
+    orbist_trace::skip!("Read only the local caller and its ancestors on a blocking worker");
     let mut system = System::new();
-    system.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
-    let target = Pid::from_u32(pid);
-    system.refresh_processes_specifics(
-        ProcessesToUpdate::Some(&[target]),
-        ProcessRefreshKind::new().with_environ(UpdateKind::Always),
-    );
-    system
-        .processes()
-        .values()
-        .map(|process| {
-            (
-                process.pid().as_u32(),
-                Process {
-                    parent: process.parent().map_or(0, Pid::as_u32),
-                    started: process.start_time(),
-                    marked: (!process.environ().is_empty())
-                        .then(|| process.environ().iter().any(|entry| entry == MARKER)),
-                },
-            )
-        })
-        .collect()
+    #[cfg(windows)]
+    let shell = winsafe::HWND::GetShellWindow().map(|window| window.GetWindowThreadProcessId().1);
+    let mut rows = BTreeMap::new();
+    let mut cursor = pid;
+    while cursor != 0 && !rows.contains_key(&cursor) && rows.len() < 256 {
+        let target = Pid::from_u32(cursor);
+        let kind = ProcessRefreshKind::new().with_environ(UpdateKind::Always);
+        system.refresh_processes_specifics(ProcessesToUpdate::Some(&[target]), kind);
+        let Some(process) = system.process(target) else {
+            break;
+        };
+        if matches!(
+            process.status(),
+            ProcessStatus::Zombie | ProcessStatus::Dead
+        ) {
+            break;
+        }
+        #[cfg(windows)]
+        let Some(started) = creation(cursor) else {
+            break;
+        };
+        #[cfg(windows)]
+        let root = Some(cursor) == shell;
+        #[cfg(not(windows))]
+        let (started, root) = (process.start_time(), cursor == 1);
+        let parent = process.parent().map_or(0, Pid::as_u32);
+        rows.insert(
+            cursor,
+            Process {
+                parent,
+                started,
+                root,
+                marked: (cursor != pid || !process.environ().is_empty())
+                    .then(|| process.environ().iter().any(|entry| entry == MARKER)),
+            },
+        );
+        if root {
+            break;
+        }
+        cursor = parent;
+    }
+    rows
 }
 
 #[must_use]
-pub fn local_peer(pid: Option<u32>) -> LocalPeer {
+pub fn local_instance(pid: u32) -> Option<(u32, u64)> {
+    orbist_trace::skip!("Cache the kernel peer instance without persisting its metadata");
+    #[cfg(target_os = "linux")]
+    let started = stat(pid)?.1;
+    #[cfg(windows)]
+    let started = creation(pid)?;
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let started = snapshot(pid).get(&pid)?.started;
+    (started != 0).then_some((pid, started))
+}
+
+#[must_use]
+pub fn local_peer(peer: (u32, u64)) -> LocalPeer {
     orbist_trace::skip!("The service records refused actions without process metadata");
-    let Some(pid) = pid else {
+    let rows = snapshot(peer.0);
+    if local_instance(peer.0) != Some(peer) {
         return LocalPeer::Unknown;
-    };
-    let rows = snapshot(pid);
+    }
     let Ok(runs) = RUNS.lock() else {
         return LocalPeer::Unknown;
     };
-    classify(pid, &rows, &runs)
+    classify(peer, std::process::id(), &rows, &runs)
 }
 
 pub(super) struct ManagedRun {
@@ -160,7 +248,7 @@ pub(super) struct ManagedRun {
 }
 
 impl ManagedRun {
-    pub(super) fn register(pid: u32) -> Self {
+    pub(super) fn register(pid: u32, task: &str) -> Self {
         orbist_trace::skip!("The launcher records the managed run without process information");
         #[cfg(target_os = "linux")]
         let group = group(pid).and_then(|base| {
@@ -172,14 +260,10 @@ impl ManagedRun {
             }
             Some(path)
         });
-        #[cfg(target_os = "linux")]
-        let started = stat(pid).map(|(_, ticks)| ticks);
-        #[cfg(not(target_os = "linux"))]
-        let started = snapshot(pid).get(&pid).map(|row| row.started);
-        if let Some(started) = started
+        if let Some((_, started)) = local_instance(pid)
             && let Ok(mut runs) = RUNS.lock()
         {
-            runs.insert(pid, started);
+            runs.insert(pid, (started, task.to_owned()));
         }
         Self {
             pid,
@@ -207,50 +291,56 @@ mod tests {
     use super::*;
 
     #[test]
-    fn local_peers_are_bound_to_instances_and_detached_markers() {
-        let runs = BTreeMap::from([(2, 10)]);
-        let row = |parent, started, marked| Process {
+    fn local_peers_need_a_complete_live_chain_and_the_original_instance() {
+        let runs = Runs::from([(2, (10, "task".into()))]);
+        let row = |parent, started| Process {
             parent,
             started,
-            marked: Some(marked),
+            marked: Some(false),
+            root: parent == 0 && started == 1,
         };
-        let mut rows = BTreeMap::from([
-            (1, row(0, 1, false)),
-            (2, row(1, 10, false)),
-            (3, row(2, 11, false)),
-        ]);
-        assert_eq!(classify(2, &rows, &runs), LocalPeer::Managed);
-        assert_eq!(classify(3, &rows, &runs), LocalPeer::Managed);
+        let mut rows = BTreeMap::from([(1, row(0, 1)), (2, row(1, 10)), (3, row(2, 11))]);
+        let peer = |rows: &BTreeMap<_, _>| classify((3, 11), 8, rows, &runs);
+        assert_eq!(peer(&rows), LocalPeer::Managed(Some("task".into())));
+        rows.insert(
+            2,
+            Process {
+                marked: None,
+                ..row(1, 9)
+            },
+        );
+        assert_eq!(peer(&rows), LocalPeer::Unknown);
+        rows.remove(&2);
+        assert_eq!(peer(&rows), LocalPeer::Unknown);
+        rows.insert(2, row(1, 12));
+        assert_eq!(peer(&rows), LocalPeer::Unknown);
+        rows.insert(3, row(1, 11));
+        assert_eq!(peer(&rows), LocalPeer::Owner);
+        rows.insert(3, row(1, 12));
+        assert_eq!(peer(&rows), LocalPeer::Unknown);
         rows.insert(
             3,
             Process {
-                parent: 2,
-                started: 11,
                 marked: None,
+                ..row(1, 11)
             },
         );
-        assert_eq!(classify(3, &rows, &runs), LocalPeer::Managed);
+        assert_eq!(peer(&rows), LocalPeer::Unknown);
         rows.insert(
             3,
             Process {
-                parent: 1,
-                started: 11,
-                marked: None,
+                marked: Some(true),
+                ..row(1, 11)
             },
         );
-        assert_eq!(classify(3, &rows, &runs), LocalPeer::Unknown);
-        rows.insert(3, row(2, 11, false));
-        rows.insert(2, row(1, 12, false));
-        assert_eq!(classify(2, &rows, &runs), LocalPeer::Owner);
-        assert_eq!(classify(3, &rows, &runs), LocalPeer::Unknown);
-        rows.insert(3, row(1, 11, true));
-        assert_eq!(classify(3, &rows, &runs), LocalPeer::Managed);
-        rows.insert(3, row(9, 11, false));
-        assert_eq!(classify(3, &rows, &runs), LocalPeer::Unknown);
-        rows.insert(3, row(3, 11, false));
-        assert_eq!(classify(3, &rows, &runs), LocalPeer::Unknown);
-        rows.insert(3, row(1, 0, false));
-        assert_eq!(classify(3, &rows, &runs), LocalPeer::Unknown);
+        assert_eq!(peer(&rows), LocalPeer::Managed(None));
+        rows.insert(3, row(8, 11));
+        rows.insert(8, row(1, 8));
+        assert_eq!(peer(&rows), LocalPeer::Managed(None));
+        for parent in [0, 3, 9] {
+            rows.insert(3, row(parent, 11));
+            assert_eq!(peer(&rows), LocalPeer::Unknown);
+        }
     }
 }
 
@@ -261,7 +351,6 @@ fn managed_instances_are_never_owners() {
     orbist_trace::skip!("Bounded verification of two process identities outside runtime");
     let root = u64::from(kani::any::<u8>());
     let child = u64::from(kani::any::<u8>());
-    let marked = kani::any();
     let rows = BTreeMap::from([
         (
             1,
@@ -269,6 +358,7 @@ fn managed_instances_are_never_owners() {
                 parent: 0,
                 started: root,
                 marked: Some(false),
+                root: true,
             },
         ),
         (
@@ -276,14 +366,13 @@ fn managed_instances_are_never_owners() {
             Process {
                 parent: 1,
                 started: child,
-                marked: Some(marked),
+                marked: Some(kani::any()),
+                root: false,
             },
         ),
     ]);
-    let runs = BTreeMap::from([(1, root)]);
-    let peer = classify(2, &rows, &runs);
-    assert_ne!(peer, LocalPeer::Owner);
-    if marked && child > 0 {
-        assert_eq!(peer, LocalPeer::Managed);
-    }
+    assert_ne!(
+        classify((2, child), 1, &rows, &Runs::new()),
+        LocalPeer::Owner
+    );
 }

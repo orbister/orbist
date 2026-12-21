@@ -10,7 +10,7 @@
 
 #### Fixes
 
-- Local approval decisions stay pending for a person when a managed run attempts to answer.
+- Local approvals, trust changes and history deletion require a verified person. Unverified callers get a prompt to use the Orbist app.
 
 - Independent reviews wait for an eligible account and recheck project access before sending a patch.
 - Delegated work uses its own project account binding. Shared accounts count each workspace run once across restarts.

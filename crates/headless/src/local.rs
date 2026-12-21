@@ -13,6 +13,8 @@ use windows as platform;
 use std::{io, path::Path};
 
 use crate::service::cloud::Caller;
+use orbist_engine::execution::{LocalPeer, local_instance, local_peer};
+use orbist_protocol::local::{LocalAccess, LocalOperation};
 use orbist_protocol::{LocalReply, LocalRequest, LocalView};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
@@ -92,8 +94,7 @@ pub(crate) fn listen(
             };
             match accepted {
                 Ok(stream) => {
-                    let peer = orbist_engine::execution::local_peer(platform::peer_pid(&stream));
-                    tokio::spawn(serve(stream, calls.clone(), views.clone(), peer));
+                    tokio::spawn(serve(stream, calls.clone(), views.clone()));
                 }
                 Err(error) => {
                     orbist_trace::err!("local api: {error}");
@@ -142,24 +143,108 @@ pub(crate) async fn dispatch(
     result
 }
 
+trait LocalStream: AsyncRead + AsyncWrite + Unpin {
+    fn pid(&self) -> Option<u32>;
+
+    async fn receive(&mut self, buf: &mut [u8], _peer: Option<u32>) -> io::Result<bool> {
+        orbist_trace::skip!("Only Linux can attach writer credentials to each received chunk");
+        self.read_exact(buf).await?;
+        Ok(true)
+    }
+}
+
+fn permits(peer: &LocalPeer, request: &LocalRequest) -> bool {
+    orbist_trace::skip!("The local boundary traces a refusal before dispatch");
+    if peer == &LocalPeer::Owner {
+        return true;
+    }
+    match LocalOperation::from(request).access() {
+        LocalAccess::Read | LocalAccess::Granted => true,
+        LocalAccess::OwnerOnly => false,
+        LocalAccess::OwnRun => {
+            let LocalPeer::Managed(Some(run)) = peer else {
+                return false;
+            };
+            match request {
+                LocalRequest::Tool { agent, .. } | LocalRequest::Tools { agent } => agent == run,
+                LocalRequest::Stop { task }
+                | LocalRequest::Retry { task }
+                | LocalRequest::Steer { task, .. }
+                | LocalRequest::SteerRun { task, .. }
+                | LocalRequest::RecordEvidence { task, .. }
+                | LocalRequest::RunCommand { task, .. }
+                | LocalRequest::CommandRecord { task } => task == run,
+                _ => false,
+            }
+        }
+    }
+}
+
+async fn identify(
+    stream: &impl LocalStream,
+    original: Option<(u32, u64)>,
+    bound: bool,
+) -> LocalPeer {
+    orbist_trace::skip!("Read caller metadata on a blocking worker without tracing it");
+    let Some(peer) = original.filter(|(id, _)| bound && stream.pid() == Some(*id)) else {
+        return LocalPeer::Unknown;
+    };
+    tokio::task::spawn_blocking(move || local_peer(peer))
+        .await
+        .unwrap_or(LocalPeer::Unknown)
+}
+
 async fn serve(
-    mut stream: impl AsyncRead + AsyncWrite + Unpin,
+    mut stream: impl LocalStream,
     calls: mpsc::Sender<Call>,
     mut views: Option<watch::Receiver<LocalView>>,
-    peer: orbist_engine::execution::LocalPeer,
 ) {
-    orbist_trace::skip!("dispatch owns request tracing and watch traffic is read-only");
-    let Ok(first_length) = stream.read_u32().await else {
-        return;
-    };
-    if first_length == trace::HANDSHAKE_SENTINEL {
-        trace::serve(stream, calls).await;
-        return;
-    }
-    let Ok(mut request) = read_body::<LocalRequest>(&mut stream, first_length, LIMIT).await else {
-        return;
-    };
+    orbist_trace::skip!("Dispatch traces approved requests and this boundary traces refusals");
+    let pid = stream.pid();
+    let original = tokio::task::spawn_blocking(move || pid.and_then(local_instance))
+        .await
+        .ok()
+        .flatten();
     loop {
+        let mut length = [0; 4];
+        let Ok(mut bound) = stream.receive(&mut length, pid).await else {
+            return;
+        };
+        let size = u32::from_be_bytes(length);
+        if size == trace::HANDSHAKE_SENTINEL {
+            if identify(&stream, original, bound).await == LocalPeer::Owner {
+                trace::serve(stream, calls).await;
+            } else {
+                orbist_trace::event!("approval.local_refused", "operation": "trace");
+            }
+            return;
+        }
+        let Ok(size) = usize::try_from(size) else {
+            return;
+        };
+        if size > LIMIT {
+            return;
+        }
+        let mut body = vec![0; size];
+        let Ok(written) = stream.receive(&mut body, pid).await else {
+            return;
+        };
+        bound &= written;
+        let Ok(request) = serde_json::from_slice::<LocalRequest>(&body) else {
+            return;
+        };
+        let peer = identify(&stream, original, bound).await;
+        if !permits(&peer, &request) {
+            let operation: &'static str = (&request).into();
+            orbist_trace::event!("approval.local_refused", "operation": operation, "unknown": peer == LocalPeer::Unknown);
+            let reply = LocalReply::Refused {
+                reason: "A person must do this in the Orbist app.".into(),
+            };
+            if write(&mut stream, &reply).await.is_err() {
+                return;
+            }
+            continue;
+        }
         if request == LocalRequest::Watch
             && let Some(views) = &mut views
         {
@@ -185,7 +270,7 @@ async fn serve(
         )
         .then(oneshot::channel)
         .unzip();
-        let call = (request, reply, Caller::local(peer), completion);
+        let call = (request, reply, Caller::owner(), completion);
         let Some(reply) = dispatch(&calls, call, replied).await else {
             return;
         };
@@ -196,10 +281,6 @@ async fn serve(
             written.send(()).ok();
             return;
         }
-        let Ok(next) = read::<LocalRequest>(&mut stream).await else {
-            return;
-        };
-        request = next;
     }
 }
 
@@ -247,12 +328,7 @@ async fn shutdown_waits_for_the_socket_write() -> io::Result<()> {
     orbist_trace::skip!("Local shutdown ordering test");
     let (mut client, server) = tokio::io::duplex(1);
     let (calls, mut received) = mpsc::channel(1);
-    tokio::spawn(serve(
-        server,
-        calls,
-        None,
-        orbist_engine::execution::LocalPeer::Owner,
-    ));
+    tokio::spawn(serve(server, calls, None));
     write(&mut client, &LocalRequest::Shutdown).await?;
     let (_, reply, _, completion) = received
         .recv()
@@ -270,4 +346,40 @@ async fn shutdown_waits_for_the_socket_write() -> io::Result<()> {
     assert_eq!(reply, LocalReply::Done);
     shutdown.await;
     Ok(())
+}
+
+#[cfg(test)]
+impl LocalStream for tokio::io::DuplexStream {
+    fn pid(&self) -> Option<u32> {
+        Some(std::process::id())
+    }
+}
+
+#[test]
+fn only_people_change_policy_and_runs_cannot_claim_other_tasks() {
+    let managed = LocalPeer::Managed(Some("own".into()));
+    let own = LocalRequest::Tools {
+        agent: "own".into(),
+    };
+    assert!(permits(&managed, &own));
+    assert!(!permits(&LocalPeer::Unknown, &own));
+    assert!(!permits(
+        &managed,
+        &LocalRequest::Tools {
+            agent: "other".into()
+        }
+    ));
+    for operation in [
+        LocalRequest::InvitePhone,
+        LocalRequest::Keyed {
+            key: "q".into(),
+            request: Box::new(LocalRequest::InvitePhone),
+        },
+        LocalRequest::Shutdown,
+        LocalRequest::RemoveRule { rule: 1 },
+    ] {
+        assert!(!permits(&managed, &operation));
+        assert!(!permits(&LocalPeer::Unknown, &operation));
+        assert!(permits(&LocalPeer::Owner, &operation));
+    }
 }

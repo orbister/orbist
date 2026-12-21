@@ -115,6 +115,10 @@ pub fn start_with_cloud(
     } else {
         service_prefix
     };
+    #[cfg(target_os = "linux")]
+    if let Some(code) = orbist_engine::execution::supervised_run(&arguments) {
+        return code;
+    }
     if let Some(code) = dispatch(&arguments, None) {
         return code;
     }

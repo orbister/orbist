@@ -20,13 +20,48 @@ pub(super) async fn connect(directory: &Path) -> io::Result<UnixStream> {
     Ok(stream)
 }
 
-pub(super) fn peer_pid(stream: &UnixStream) -> Option<u32> {
-    orbist_trace::skip!("Kernel peer credentials stay private to the approval check");
-    #[cfg(target_os = "macos")]
-    let pid = nix::sys::socket::getsockopt(stream, nix::sys::socket::sockopt::LocalPeerPid).ok()?;
-    #[cfg(not(target_os = "macos"))]
-    let pid = stream.peer_cred().ok()?.pid()?;
-    u32::try_from(pid).ok()
+impl super::LocalStream for UnixStream {
+    fn pid(&self) -> Option<u32> {
+        orbist_trace::skip!("Kernel peer credentials stay private to the approval check");
+        #[cfg(target_os = "macos")]
+        let pid =
+            nix::sys::socket::getsockopt(self, nix::sys::socket::sockopt::LocalPeerPid).ok()?;
+        #[cfg(not(target_os = "macos"))]
+        let pid = self.peer_cred().ok()?.pid()?;
+        u32::try_from(pid).ok()
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn receive(&mut self, mut buf: &mut [u8], expected: Option<u32>) -> io::Result<bool> {
+        use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, recvmsg};
+        use std::mem::MaybeUninit;
+        orbist_trace::skip!("Credentials authenticate the frame without recording the sender");
+        let mut bound = true;
+        while !buf.is_empty() {
+            let (count, sender) = self
+                .async_io(tokio::io::Interest::READABLE, || {
+                    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmCredentials(1))];
+                    let mut control = RecvAncillaryBuffer::new(&mut space);
+                    let mut data = [io::IoSliceMut::new(buf)];
+                    let message =
+                        recvmsg(&*self, &mut data, &mut control, RecvFlags::CMSG_CLOEXEC)?;
+                    let sender = control.drain().find_map(|item| match item {
+                        RecvAncillaryMessage::ScmCredentials(cred) => {
+                            u32::try_from(cred.pid.as_raw_pid()).ok()
+                        }
+                        _ => None,
+                    });
+                    Ok((message.bytes, sender))
+                })
+                .await?;
+            if count == 0 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            bound &= sender.is_some() && sender == expected;
+            buf = &mut buf[count..];
+        }
+        Ok(bound)
+    }
 }
 
 pub(super) struct Listener {
@@ -45,6 +80,10 @@ impl Listener {
             _ => {}
         }
         let listener = UnixListener::bind(&path)?;
+        #[cfg(target_os = "linux")]
+        if rustix::net::sockopt::set_socket_passcred(&listener, true).is_err() {
+            orbist_trace::event!("approval.protection_unavailable", "layer": "sender");
+        }
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
         let owner = fs::metadata(&path)?.uid();
         Ok(Self { listener, owner })
@@ -86,5 +125,31 @@ mod tests {
             .unwrap()
             .unwrap();
         fs::remove_file(socket).unwrap();
+    }
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn local_owner_must_still_be_alive_after_writing() -> io::Result<()> {
+        use super::super::{serve, write};
+        if let Some(dir) = std::env::var_os("EXITING_CLIENT") {
+            let mut stream = connect(Path::new(&dir)).await?;
+            return write(&mut stream, &orbist_protocol::LocalRequest::Shutdown).await;
+        }
+        let dir = tempfile::tempdir()?;
+        let listener = Listener::bind(dir.path())?;
+        let status = std::process::Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "local::unix::tests::local_owner_must_still_be_alive_after_writing",
+            ])
+            .env("EXITING_CLIENT", dir.path())
+            .status()?;
+        assert!(status.success());
+        let stream =
+            tokio::time::timeout(std::time::Duration::from_secs(10), listener.accept()).await??;
+        let (send, mut calls) = tokio::sync::mpsc::channel(1);
+        let serving = tokio::spawn(serve(stream, send, None));
+        assert!(calls.recv().await.is_none());
+        serving.await?;
+        Ok(())
     }
 }

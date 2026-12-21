@@ -43,12 +43,15 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["fs", "process"] }
+rustix = { version = "1", features = ["fs", "process", "event"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 secret-service = "5"
 zbus = "5"
 zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
+
+[target.'cfg(windows)'.dependencies]
+winsafe = { version = "0.0.29", features = ["user"] }
 
 [dev-dependencies]
 orbist-cloud = { path = "../cloud", features = ["legacy-fixtures"] }

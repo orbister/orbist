@@ -22,7 +22,7 @@ mod native;
 pub(crate) use native::Driver;
 mod opener;
 mod peers;
-pub use peers::{LocalPeer, local_peer};
+pub use peers::{LocalPeer, local_instance, local_peer};
 mod pi;
 mod placement;
 mod pools;
@@ -39,7 +39,11 @@ mod settings;
 mod shared_state;
 pub mod spill;
 mod steering;
+#[cfg(target_os = "linux")]
+mod supervisor;
 mod switching;
+#[cfg(target_os = "linux")]
+pub use supervisor::{supervise_runs, supervised_run};
 mod system;
 mod tools;
 mod units;

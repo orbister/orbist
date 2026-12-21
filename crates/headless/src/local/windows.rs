@@ -18,9 +18,11 @@ pub(super) async fn connect(directory: &Path) -> io::Result<DuplexPipeStream<Byt
     DuplexPipeStream::<Bytes>::connect_by_path(name.as_str()).await
 }
 
-pub(super) fn peer_pid(stream: &DuplexPipeStream<Bytes>) -> Option<u32> {
-    orbist_trace::skip!("Kernel pipe client credentials stay private to the approval check");
-    stream.client_process_id().ok()
+impl super::LocalStream for DuplexPipeStream<Bytes> {
+    fn pid(&self) -> Option<u32> {
+        orbist_trace::skip!("Kernel pipe client credentials stay private to the approval check");
+        self.client_process_id().ok()
+    }
 }
 
 pub(super) struct Listener {
