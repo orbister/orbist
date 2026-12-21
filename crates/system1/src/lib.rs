@@ -338,6 +338,15 @@ fn valid_ranges(ranges: &[std::ops::Range<u32>]) -> bool {
         && ranges.iter().all(|r| !r.is_empty())
         && ranges.windows(2).all(|w| w[0].end <= w[1].start)
 }
+fn distinct_ids<T>(items: &[T], id: impl Fn(&T) -> &str) -> bool {
+    orbist_trace::skip!("Checks uniqueness without recording skill identifiers");
+    if items.len() < 2 {
+        return true;
+    }
+    let mut ids: Vec<_> = items.iter().map(id).collect();
+    ids.sort_unstable();
+    ids.windows(2).all(|pair| pair[0] != pair[1])
+}
 impl Question {
     fn useful(&self) -> bool {
         match self {
@@ -354,11 +363,9 @@ impl Question {
         match (self, answer) {
             (Self::Choose { ids, .. }, Answer::Choice(id)) => ids.contains(id),
             (Self::Skills { ids, .. }, Answer::Skills(selected)) => {
-                let mut seen = BTreeSet::new();
                 selected.len() <= ids.len()
-                    && selected
-                        .iter()
-                        .all(|id| ids.contains(id) && seen.insert(id))
+                    && distinct_ids(selected, String::as_str)
+                    && selected.iter().all(|id| ids.contains(id))
             }
             (Self::Extract { blocks }, Answer::Spans(ranges)) => {
                 valid_ranges(ranges)
@@ -467,12 +474,11 @@ impl Bank {
                 && s.bytes()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
         };
-        let mut ids = BTreeSet::new();
+
         if self.version != 1
             || self.skills.len() > 4096
             || self.skills.iter().any(|s| {
                 !simple(&s.id)
-                    || (self.skills.len() > 1 && !ids.insert(&s.id))
                     || !simple(&s.category)
                     || s.description.trim().is_empty()
                     || s.description.len() > 1024
@@ -481,6 +487,7 @@ impl Bank {
                     || s.keywords.len() > 64
                     || !s.keywords.iter().all(|k| simple(k))
             })
+            || !distinct_ids(&self.skills, |s| &s.id)
         {
             return Err(ConfigError::Version);
         }
@@ -940,28 +947,67 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(8)]
-    fn decide__disabled_trivial_oversized_or_expired_never_spends() {
+    #[kani::unwind(6)]
+    fn decide__disabled_never_spends() {
         let mut config = config();
-        let mut question = choose();
-        let mut budget = 1;
-        match kani::any::<u8>() % 4 {
-            0 => config.enabled = false,
-            1 => {
-                question = Question::Choose {
-                    subject: String::new(),
-                    ids: vec!["a".into()],
-                }
-            }
-            2 => config.limits.prompt_bytes = 1,
-            _ => budget = 0,
-        }
+        config.enabled = false;
         let mut provider = answers(Err(Failure::Unavailable));
         let result = super::decide(
             &config,
             &mut provider,
+            &choose(),
+            &mut || 1,
+            &mut |_| unreachable!(),
+        );
+        assert!(result.is_none());
+        assert_eq!(provider.calls, 0);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn decide__trivial_never_spends() {
+        let question = Question::Choose {
+            subject: String::new(),
+            ids: vec!["a".into()],
+        };
+        let mut provider = answers(Err(Failure::Unavailable));
+        let result = super::decide(
+            &config(),
+            &mut provider,
             &question,
-            &mut || budget,
+            &mut || 1,
+            &mut |_| unreachable!(),
+        );
+        assert!(result.is_none());
+        assert_eq!(provider.calls, 0);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn decide__oversized_never_spends() {
+        let mut config = config();
+        config.limits.prompt_bytes = 1;
+        let mut provider = answers(Err(Failure::Unavailable));
+        let result = super::decide(
+            &config,
+            &mut provider,
+            &choose(),
+            &mut || 1,
+            &mut |_| unreachable!(),
+        );
+        assert!(result.is_none());
+        assert_eq!(provider.calls, 0);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn decide__expired_never_spends() {
+        let mut provider = answers(Err(Failure::Unavailable));
+        let result = super::decide(
+            &config(),
+            &mut provider,
+            &choose(),
+            &mut || 0,
             &mut |_| unreachable!(),
         );
         assert!(result.is_none());
@@ -1004,47 +1050,134 @@ mod proofs {
 
     #[kani::proof]
     #[kani::unwind(8)]
-    fn decide__late_invalid_and_misattributed_answers_cannot_win() {
-        let allowed = kani::any();
-        let late = kani::any();
-        let wrong = kani::any();
-        let mut provider = answers(Ok(Answer::Choice(if allowed { "a" } else { "x" }.into())));
-        provider.wrong_target = wrong;
-        let mut ticks = 0;
+    fn decide__accepted_before_deadline() {
+        let mut provider = answers(Ok(Answer::Choice("a".into())));
         let mut first_error = None;
         let result = super::decide(
             &config(),
             &mut provider,
             &choose(),
-            &mut || {
-                ticks += 1;
-                if ticks == 2 && late { 0 } else { 3000 }
-            },
-            &mut |attempt| {
-                if attempt.target == Target::OpenRouterJev {
-                    first_error = attempt.result.err();
-                }
-            },
+            &mut || 3000,
+            &mut record_first_error(&mut first_error),
         );
-        if wrong || !allowed {
-            assert_eq!(first_error, Some(Failure::Invalid));
-        } else if late {
-            assert_eq!(first_error, Some(Failure::Timeout));
-        } else {
-            assert_eq!(first_error, None);
+        assert_eq!(provider.calls, 1);
+        assert_eq!(first_error, None);
+        assert!(matches!(result,Some(Answer::Choice(id)) if id=="a"));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn decide__timeout_after_deadline() {
+        let mut provider = answers(Ok(Answer::Choice("a".into())));
+        let mut first_error = None;
+        let result = super::decide(
+            &config(),
+            &mut provider,
+            &choose(),
+            &mut expire_after_first_call(),
+            &mut record_first_error(&mut first_error),
+        );
+        assert_eq!(provider.calls, 1);
+        assert_eq!(first_error, Some(Failure::Timeout));
+        assert!(result.is_none());
+        kani::cover!(provider.calls == 1 && first_error == Some(Failure::Timeout));
+    }
+
+    fn expire_after_first_call() -> impl FnMut() -> u32 {
+        let mut ticks = 0;
+        move || {
+            ticks += 1;
+            if ticks == 2 { 0 } else { 3000 }
         }
-        if late {
-            assert!(result.is_none());
-            assert_eq!(provider.calls, 1);
-        } else if allowed && !wrong {
-            assert!(matches!(result,Some(Answer::Choice(id)) if id=="a"));
-            assert_eq!(provider.calls, 1);
-        } else {
-            assert!(matches!(result,Some(Answer::Choice(id)) if id=="b"));
-            assert_eq!(provider.calls, 2);
+    }
+
+    fn record_first_error(error: &mut Option<Failure>) -> impl FnMut(Attempt) + '_ {
+        |attempt| {
+            if attempt.target == Target::OpenRouterJev {
+                *error = attempt.result.err();
+            }
         }
-        kani::cover!(wrong && allowed && !late);
-        kani::cover!(late && allowed && !wrong);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn decide__unknown_answer_after_deadline() {
+        let mut provider = answers(Ok(Answer::Choice("x".into())));
+        let mut first_error = None;
+        let result = super::decide(
+            &config(),
+            &mut provider,
+            &choose(),
+            &mut expire_after_first_call(),
+            &mut record_first_error(&mut first_error),
+        );
+        assert_eq!(first_error, Some(Failure::Invalid));
+        assert!(result.is_none());
+        assert_eq!(provider.calls, 1);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn decide__unknown_answer_uses_fallback() {
+        let mut provider = answers(Ok(Answer::Choice("x".into())));
+        let mut first_error = None;
+        let result = super::decide(
+            &config(),
+            &mut provider,
+            &choose(),
+            &mut || 3000,
+            &mut record_first_error(&mut first_error),
+        );
+        assert_eq!(first_error, Some(Failure::Invalid));
+        assert!(matches!(result, Some(Answer::Choice(id)) if id == "b"));
+        assert_eq!(provider.calls, 2);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn decide__misattributed_answer_after_deadline() {
+        let allowed: bool = kani::any();
+        let mut provider = answers(Ok(Answer::Choice(String::from(if allowed {
+            'a'
+        } else {
+            'x'
+        }))));
+        provider.wrong_target = true;
+        let mut first_error = None;
+        let result = super::decide(
+            &config(),
+            &mut provider,
+            &choose(),
+            &mut expire_after_first_call(),
+            &mut record_first_error(&mut first_error),
+        );
+        assert_eq!(first_error, Some(Failure::Invalid));
+        assert!(result.is_none());
+        assert_eq!(provider.calls, 1);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn decide__misattributed_answer_uses_fallback() {
+        let allowed: bool = kani::any();
+        let mut provider = answers(Ok(Answer::Choice(String::from(if allowed {
+            'a'
+        } else {
+            'x'
+        }))));
+        provider.wrong_target = true;
+        let mut first_error = None;
+        let result = super::decide(
+            &config(),
+            &mut provider,
+            &choose(),
+            &mut || 3000,
+            &mut record_first_error(&mut first_error),
+        );
+        assert_eq!(first_error, Some(Failure::Invalid));
+        assert!(matches!(result, Some(Answer::Choice(id)) if id == "b"));
+        assert_eq!(provider.calls, 2);
+        kani::cover!(allowed);
     }
 
     #[kani::proof]
@@ -1114,6 +1247,21 @@ mod proofs {
         std::mem::forget(result);
     }
 
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn distinct_ids__pair_and_larger_sets() {
+        let ids = [
+            "a",
+            if kani::any() { "a" } else { "b" },
+            if kani::any() { "c" } else { "b" },
+        ];
+        assert_eq!(super::distinct_ids(&ids[..2], |id| *id), ids[1] == "b");
+        assert_eq!(
+            super::distinct_ids(&ids, |id| *id),
+            ids[1] == "b" && ids[2] == "c"
+        );
+    }
+
     fn skill(id: &str, desc: &str) -> Skill {
         Skill {
             id: id.to_owned(),
@@ -1145,48 +1293,114 @@ mod proofs {
 
     #[kani::proof]
     #[kani::unwind(4)]
-    fn bank_validate__reject_blank_paths_control_text_and_duplicates() {
-        let description = match kani::any::<u8>() % 6 {
-            0 => " ",
-            1 => "/",
-            2 => "\\",
-            3 => "`",
-            4 => "a\t",
-            _ => "x",
-        };
-        let duplicate = kani::any();
+    fn bank_validate__distinct_ids_required() {
+        let duplicate: bool = kani::any();
         let bank = Bank {
             version: 1,
             skills: vec![
-                skill("a", description),
+                skill("a", "x"),
                 skill(if duplicate { "a" } else { "b" }, "c"),
             ],
         };
-        assert_eq!(bank.validate().is_ok(), description == "x" && !duplicate);
+        assert_eq!(bank.validate().is_ok(), !duplicate);
+        kani::cover!(!duplicate);
+        kani::cover!(duplicate);
+    }
+
+    fn description_bank(description: &str) -> Bank {
+        Bank {
+            version: 1,
+            skills: vec![
+                skill("a", description),
+                skill(if kani::any() { "a" } else { "b" }, "c"),
+            ],
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn bank_validate__reject_blank() {
+        assert!(description_bank(" ").validate().is_err());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn bank_validate__reject_slash() {
+        assert!(description_bank("/").validate().is_err());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn bank_validate__reject_backslash() {
+        assert!(description_bank("\\").validate().is_err());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn bank_validate__reject_backtick() {
+        assert!(description_bank("`").validate().is_err());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn bank_validate__reject_control_text() {
+        assert!(description_bank("a\t").validate().is_err());
+    }
+
+    fn selection_bank() -> Bank {
+        Bank {
+            version: 1,
+            skills: vec![skill("a", "dd")],
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn select__approved_and_relevant_needs_budget() {
+        let bank = selection_bank();
+        let budget: u32 = kani::any();
+        let result = super::select(&bank, "T", Some(&["a".into()]), budget);
+        assert_eq!(result.len(), usize::from(budget >= 2));
+        if let Some(skill) = result.first() {
+            assert_eq!(skill.id, "a");
+        }
+        kani::cover!(result.len() == 1 && budget == 2);
+        std::mem::forget(result);
         std::mem::forget(bank);
     }
 
     #[kani::proof]
     #[kani::unwind(4)]
-    fn select__no_skill_outside_approval_relevance_or_budget() {
-        let bank = Bank {
-            version: 1,
-            skills: vec![skill("a", "dd")],
-        };
-        let id = if kani::any() { "a" } else { "x" };
-        let ids = [String::from(id)];
+    fn select__unapproved_relevant() {
+        let bank = selection_bank();
         let budget: u32 = kani::any();
-        let relevant = kani::any();
-        let result = super::select(&bank, if relevant { "T" } else { "s" }, Some(&ids), budget);
-        assert_eq!(
-            result.len(),
-            usize::from(relevant && id == "a" && budget >= 2)
-        );
-        if let Some(skill) = result.first() {
-            assert_eq!(skill.id, "a");
-        }
-        kani::cover!(result.len() == 1 && budget == 2);
-        kani::cover!(result.is_empty() && id == "x" && budget > 2 && relevant);
+        let result = super::select(&bank, "T", Some(&["x".into()]), budget);
+        assert!(result.is_empty());
+        kani::cover!(result.is_empty() && budget > 2);
+        std::mem::forget(result);
+        std::mem::forget(bank);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn select__approved_irrelevant() {
+        let bank = selection_bank();
+        let budget: u32 = kani::any();
+        let result = super::select(&bank, "s", Some(&["a".into()]), budget);
+        assert!(result.is_empty());
+        kani::cover!(result.is_empty() && budget > 2);
+        std::mem::forget(result);
+        std::mem::forget(bank);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn select__unapproved_irrelevant() {
+        let bank = selection_bank();
+        let budget: u32 = kani::any();
+        let result = super::select(&bank, "s", Some(&["x".into()]), budget);
+        assert!(result.is_empty());
+        kani::cover!(result.is_empty() && budget > 2);
         std::mem::forget(result);
         std::mem::forget(bank);
     }
