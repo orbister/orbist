@@ -262,16 +262,15 @@ mod tests {
 
     #[test]
     fn sibling_paths_preserve_existing_extensions() {
-        assert_eq!(
-            sibling(Path::new("a.b"), "migrating"),
-            Path::new("a.b.migrating")
-        );
-        assert_eq!(sibling(Path::new("a.b"), "lock"), Path::new("a.b.lock"));
-        assert_eq!(
-            sibling(Path::new("a"), "migrating"),
-            Path::new("a.migrating")
-        );
-        assert_eq!(sibling(Path::new("a"), "lock"), Path::new("a.lock"));
+        for name in ["a.b", "a"] {
+            for suffix in ["migrating", "lock"] {
+                let path = sibling(Path::new(name), suffix);
+                assert_eq!(
+                    path.as_os_str().as_encoded_bytes(),
+                    format!("{name}.{suffix}").as_bytes()
+                );
+            }
+        }
     }
 
     #[test]

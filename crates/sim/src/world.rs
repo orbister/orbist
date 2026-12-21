@@ -661,8 +661,11 @@ mod tests {
 
     #[test]
     fn partition_key_preserves_both_endpoints() {
-        for first in ["a", "ab", "b"] {
-            for second in ["a", "ab", "b"] {
+        let names = ["a", "ab", "b"];
+        let replay = pair(names[122 % names.len()], names[127 % names.len()]);
+        assert_eq!(replay, ("ab".to_owned(), "b".to_owned()));
+        for first in names {
+            for second in names {
                 let key = pair(first, second);
                 assert_eq!(key, pair(second, first));
                 assert_eq!(key.0, first.min(second));
