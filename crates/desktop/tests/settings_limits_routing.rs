@@ -112,7 +112,7 @@ fn system1_setup_wizard_handles_missing_key_and_cancel(cx: &mut TestAppContext) 
         cx,
         &[
             "API key (off until setup)",
-            "Sample comparison · local estimate",
+            "section-Sample comparison · local estimate",
             "Connection check",
         ],
     );
@@ -126,7 +126,13 @@ fn system1_setup_wizard_handles_missing_key_and_cancel(cx: &mut TestAppContext) 
         ],
     );
     click(cx, "Save and enable");
-    assert_seen(cx, &["Enter your API key to continue."]);
+    let tree = cx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("screen reader tree");
+    assert!(
+        tree.contains("Enter your API key to continue."),
+        "missing inline setup error in a11y tree"
+    );
     click(cx, "Cancel");
     assert_seen(cx, &["Enable System 1, off", "API key (off until setup)"]);
     click(cx, "Test connection");

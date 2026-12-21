@@ -86,6 +86,7 @@ fn card_state(name: &str) -> Option<State> {
         "card-attention-sign-in" => cards(vec![cases::sign_in()], None),
         "card-attention-error" => cards(vec![cases::turn_failed()], None),
         "card-attention-stalled" => cards(vec![cases::stalled()], None),
+        "card-attention-held" => cards(vec![cases::held_account()], None),
         "card-action" => cards(vec![cases::required_action(), cases::consent()], None),
         "card-merge" => cards(vec![cases::merge()], None),
         "card-guide" => cards(vec![cases::questions()], None),

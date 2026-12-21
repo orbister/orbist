@@ -335,7 +335,15 @@ fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
     first.settle();
     assert!(!first.runbooks()[0].on);
 
-    assert_eq!(first.models().levels[0].preferred, "claude-sonnet-5-5");
+    let models = first.models();
+    assert_eq!(
+        models
+            .levels
+            .iter()
+            .find(|level| level.name == "Deep")
+            .map(|level| level.preferred.as_str()),
+        Some("claude-sonnet-5-5")
+    );
     assert_eq!(first.usage(30, 0).total.tokens, "1200");
     assert_eq!(first.secrets().secrets[0].name, "DEPLOY_KEY");
 

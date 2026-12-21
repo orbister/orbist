@@ -84,17 +84,22 @@ fn append_route_meta(
         ));
     }
     if let Some(job) = job {
-        let tier_line = match decision_tier {
-            Some((tier, Some(reason))) => format!("{tier} · {} · {reason}", job.stage),
-            Some((tier, None)) => format!("{tier} · {}", job.stage),
+        let tier_line = match &decision_tier {
+            Some((tier, _)) => format!("{tier} · {}", job.stage),
             None => format!("{} · {}", job.level, job.stage),
         };
         details.push(("Tier".into(), tier_line));
+        if let Some((_, Some(reason))) = decision_tier {
+            details.push(("Tier reason".into(), reason));
+        }
         if let Some(budget) = job.budget {
             details.push(("Budget".into(), budget.to_string()));
         }
-    } else if let Some((tier, Some(reason))) = decision_tier {
-        details.push(("Tier".into(), format!("{tier} · {reason}")));
+    } else if let Some((tier, reason)) = decision_tier {
+        details.push(("Tier".into(), tier));
+        if let Some(reason) = reason {
+            details.push(("Tier reason".into(), reason));
+        }
     }
     Ok(())
 }

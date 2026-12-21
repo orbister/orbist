@@ -1038,13 +1038,30 @@ fn decisions(
     let test_note = state.system1_test.as_deref().unwrap_or(tr!(
         "Checks local key readiness only. Never submits samples silently."
     ));
-    rows.push(lined(
-        "check",
-        tr!("Connection check"),
-        test_note,
-        tr!("Connection check").to_owned(),
-        vec![test_btn.into_any_element()],
-    ));
+    rows.push(
+        row(format!("row-{}", tr!("Connection check")))
+            .child(super::super::common::glyph("check", 16.0, theme::muted()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(150.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .child(
+                        label(tr!("Connection check")).child(
+                            div()
+                                .min_w_0()
+                                .text_size(size_of(14.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .child(tr!("Connection check")),
+                        ),
+                    )
+                    .child(label(test_note.to_owned()).child(quiet(test_note.to_owned()))),
+            )
+            .child(test_btn)
+            .into_any_element(),
+    );
     divided(rows).into_any_element()
 }
 
@@ -1072,7 +1089,7 @@ fn system1_key_setup(
             .gap(px(8.0))
             .px(px(16.0))
             .py(px(12.0))
-            .child(div().text_size(size_of(13.0)).child(prompt));
+            .child(label(prompt.clone()).text_size(size_of(13.0)).child(prompt));
         if board.system1_providers.len() > 1 {
             let options = board
                 .system1_providers
@@ -1130,7 +1147,10 @@ fn system1_key_setup(
                 .px(px(16.0))
                 .py(px(10.0))
                 .opacity(0.65)
-                .child(quiet(tr!("API key (off until setup)")))
+                .child(
+                    label(tr!("API key (off until setup)"))
+                        .child(quiet(tr!("API key (off until setup)"))),
+                )
                 .child(
                     control(
                         "system1-key-disabled",
@@ -1180,7 +1200,11 @@ fn append_switches(
     };
     let mut enable_controls = Vec::new();
     if state.system1_setup.is_some() {
-        enable_controls.push(quiet(tr!("Setup pending")).into_any_element());
+        enable_controls.push(
+            label(tr!("Setup pending"))
+                .child(quiet(tr!("Setup pending")))
+                .into_any_element(),
+        );
     } else if config.enabled != s.effective.enabled {
         enable_controls.push(
             quiet(if s.effective.enabled {
@@ -1677,13 +1701,47 @@ fn simulator(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyEl
         );
         rows.push(
             row(chain.clone())
-                .child(titled(tr!("Decision path").to_owned(), chain))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(150.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.0))
+                        .child(
+                            label(tr!("Decision path")).child(
+                                div()
+                                    .min_w_0()
+                                    .text_size(size_of(14.0))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .child(tr!("Decision path")),
+                            ),
+                        )
+                        .child(quiet(chain)),
+                )
                 .into_any_element(),
         );
         let tier = format!("{} · {}", sim.tier, sim.tier_reason);
         rows.push(
             row(tier.clone())
-                .child(titled(tr!("Tier").to_owned(), tier))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(150.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.0))
+                        .child(
+                            label(tr!("Tier")).child(
+                                div()
+                                    .min_w_0()
+                                    .text_size(size_of(14.0))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .child(tr!("Tier")),
+                            ),
+                        )
+                        .child(quiet(tier)),
+                )
                 .into_any_element(),
         );
         rows.push(
@@ -1972,10 +2030,26 @@ fn limits(
             row(tr!("Setting Spending"))
                 .flex_wrap()
                 .child(super::super::common::glyph("coin", 16.0, theme::muted()))
-                .child(titled(
-                    tr!("Ask before a task spends more than"),
-                    tr!("On this computer · warns at 80%, holds at 100%"),
-                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(150.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.0))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_size(size_of(14.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .child(tr!("Ask before a task spends more than")),
+                        )
+                        .child(
+                            label(tr!("On this computer · warns at 80%, holds at 100%")).child(
+                                quiet(tr!("On this computer · warns at 80%, holds at 100%")),
+                            ),
+                        ),
+                )
                 .child(amount)
                 .into_any_element(),
             lined(

@@ -354,11 +354,30 @@ impl Home {
         orbist_trace::skip!("Model selection dispatch records the change");
         let slots = self.slots();
         let chosen = match slot {
-            ModelSlot::Level(index) => crate::sources::LEVELS.get(index).and_then(|level_name| {
-                slots
-                    .iter()
-                    .find(|slot| slot.name.eq_ignore_ascii_case(level_name))
-            }),
+            ModelSlot::Level(index) => crate::sources::LEVELS
+                .get(index)
+                .and_then(|level_name| {
+                    slots
+                        .iter()
+                        .find(|slot| slot.name.eq_ignore_ascii_case(level_name))
+                })
+                .or_else(|| {
+                    let extra = index.checked_sub(crate::sources::LEVELS.len())?;
+                    slots
+                        .iter()
+                        .filter(|slot| {
+                            slot.name != MATE_SLOT
+                                && !slot.name.eq_ignore_ascii_case("decisions")
+                                && !slot.name.ends_with("-fallback")
+                                && !crate::sources::LEVELS
+                                    .iter()
+                                    .any(|level| slot.name.eq_ignore_ascii_case(level))
+                                && !TASK_KINDS
+                                    .iter()
+                                    .any(|task| slot.name.eq_ignore_ascii_case(task))
+                        })
+                        .nth(extra)
+                }),
             ModelSlot::Mate => slots.iter().find(|slot| slot.name == MATE_SLOT),
             ModelSlot::Decisions => slots
                 .iter()
@@ -2350,7 +2369,7 @@ impl ModelSource for Home {
             }
             _ => Vec::new(),
         };
-        let levels = crate::sources::LEVELS
+        let mut levels: Vec<Level> = crate::sources::LEVELS
             .iter()
             .map(|name| {
                 let slot = lookup(name);
@@ -2371,6 +2390,32 @@ impl ModelSource for Home {
                 }
             })
             .collect();
+        for slot in slots.iter().filter(|slot| {
+            slot.name != MATE_SLOT
+                && !slot.name.eq_ignore_ascii_case("decisions")
+                && !slot.name.ends_with("-fallback")
+                && !crate::sources::LEVELS
+                    .iter()
+                    .any(|level| slot.name.eq_ignore_ascii_case(level))
+                && !TASK_KINDS
+                    .iter()
+                    .any(|task| slot.name.eq_ignore_ascii_case(task))
+        }) {
+            levels.push(Level {
+                name: slot.name.clone(),
+                preferred: if slot.vanished {
+                    tr!("Unavailable").to_owned()
+                } else {
+                    slot.model.name.clone()
+                },
+                fallback: chosen(&format!("{}-fallback", slot.name)),
+                reasoning: slot
+                    .model
+                    .reasoning
+                    .clone()
+                    .unwrap_or_else(|| tr!("Default").to_owned()),
+            });
+        }
         let has_accounts = !self.accounts().is_empty();
         let available_models = if has_accounts {
             crate::sources::MODELS

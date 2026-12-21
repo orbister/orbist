@@ -175,6 +175,17 @@ width = 1440
 height = 1250
 
 [[state]]
+name = "card-attention-held"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Attention.dc.html"
+width = 1440
+height = 1250
+
+[[state]]
 name = "card-action"
 width = 1440
 height = 900
