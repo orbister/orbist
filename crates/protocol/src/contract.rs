@@ -3,7 +3,7 @@ mod channels;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{Access, Advertisement, HOME_MAJOR, ProtocolVersion};
+use crate::{Access, HOME_MAJOR, ProtocolVersion};
 pub use channels::{classify, known_push};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,30 +141,34 @@ fn split_exception(channel: &str, args: &[Value]) -> bool {
 }
 
 pub struct HomeFeatures {
-    home: Advertisement,
-    changes: std::collections::BTreeSet<String>,
+    major: u16,
+    connection: bool,
+    home_update: bool,
+    messages_while_reading: bool,
 }
 
 impl HomeFeatures {
     #[must_use]
     pub fn new(major: u16, capabilities: &[&str], changes: &[&str]) -> Self {
+        orbist_trace::skip!("Retains only the three advertised flags used for compatibility");
         Self {
-            home: Advertisement::new(ProtocolVersion { major, minor: 0 }, capabilities),
-            changes: changes.iter().map(ToString::to_string).collect(),
+            major,
+            connection: capabilities.contains(&"connection"),
+            home_update: changes.contains(&"home-update"),
+            messages_while_reading: changes.contains(&"messages-while-reading"),
         }
     }
 
     #[must_use]
     pub fn can_update(&self) -> bool {
-        self.home.capabilities.contains("connection")
-            && (self.home.version.major >= 17 || self.changes.contains("home-update"))
+        orbist_trace::skip!("Pure check on the negotiated home features");
+        self.connection && (self.major >= 17 || self.home_update)
     }
 
     #[must_use]
     pub fn hears_while_reading(&self, view_major: u16) -> bool {
-        self.home.version.major >= 16
-            || self.home.version.major > view_major
-            || self.changes.contains("messages-while-reading")
+        orbist_trace::skip!("Pure check on the negotiated push behavior");
+        self.major >= 16 || self.major > view_major || self.messages_while_reading
     }
 }
 
@@ -271,10 +275,8 @@ mod proofs {
     fn home_features_new__no_implicit_grants() {
         let major = kani::any();
         let home = HomeFeatures::new(major, &[], &[]);
-        assert!(home.home.capabilities.is_empty());
-        assert!(home.changes.is_empty());
-        assert_eq!(home.home.version.major, major);
-        std::mem::forget(home);
+        assert!(!home.connection && !home.home_update && !home.messages_while_reading);
+        assert_eq!(home.major, major);
     }
 
     #[kani::proof]
@@ -283,15 +285,10 @@ mod proofs {
         let major = kani::any();
         let connection = kani::any();
         let change = kani::any();
-        let mut home = HomeFeatures::new(major, &[], &[]);
-        if connection {
-            home.home.capabilities.insert("connection".to_owned());
-        }
-        if change {
-            home.changes.insert("home-update".to_owned());
-        }
+        let capabilities = [if connection { "connection" } else { "other" }];
+        let changes = [if change { "home-update" } else { "other" }];
+        let home = HomeFeatures::new(major, &capabilities, &changes);
         assert_eq!(home.can_update(), connection && (major >= 17 || change));
-        std::mem::forget(home);
     }
 
     #[kani::proof]
@@ -300,14 +297,15 @@ mod proofs {
         let home_major = kani::any();
         let view_major = kani::any();
         let change = kani::any();
-        let mut home = HomeFeatures::new(home_major, &[], &[]);
-        if change {
-            home.changes.insert("messages-while-reading".to_owned());
-        }
+        let changes = [if change {
+            "messages-while-reading"
+        } else {
+            "home-update"
+        }];
+        let home = HomeFeatures::new(home_major, &[], &changes);
         assert_eq!(
             !home.hears_while_reading(view_major),
             home_major < 16 && home_major <= view_major && !change
         );
-        std::mem::forget(home);
     }
 }

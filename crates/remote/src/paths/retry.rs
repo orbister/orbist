@@ -161,11 +161,21 @@ pub fn detect_clock_jump(
     orbist_trace::skip!(
         "detect_clock_jump is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
     );
-    let threshold_ms = i128::from(u64::try_from(threshold.as_millis()).unwrap_or(u64::MAX));
-    let mono_ms = i128::from(u64::try_from(elapsed_monotonic.as_millis()).unwrap_or(u64::MAX));
+    let threshold_ms = u64::try_from(threshold.as_millis()).unwrap_or(u64::MAX);
+    let mono_ms = u64::try_from(elapsed_monotonic.as_millis()).unwrap_or(u64::MAX);
+    classify_jump(previous_wall_ms, current_wall_ms, mono_ms, threshold_ms)
+}
+
+fn classify_jump(
+    previous_wall_ms: u64,
+    current_wall_ms: u64,
+    mono_ms: u64,
+    threshold_ms: u64,
+) -> Option<WakeReason> {
+    orbist_trace::skip!("Classifies bounded millisecond drift for the retry owner");
     let wall_delta_ms = i128::from(current_wall_ms) - i128::from(previous_wall_ms);
-    let drift_ms = wall_delta_ms - mono_ms;
-    if drift_ms.abs() < threshold_ms {
+    let drift_ms = wall_delta_ms - i128::from(mono_ms);
+    if drift_ms.abs() < i128::from(threshold_ms) {
         return None;
     }
     if drift_ms < 0 {
@@ -492,16 +502,28 @@ mod proofs {
     }
 
     #[kani::proof]
-    fn detect_clock_jump__clock_direction_and_inclusive_thresholds() {
-        let past = kani::any();
+    fn detect_clock_jump__fractional_and_saturated_durations() {
         let now = kani::any();
-        let elapsed = kani::any::<u32>();
-        let reason = super::detect_clock_jump(
+        let past = kani::any();
+        let observed = super::detect_clock_jump(
             past,
             now,
-            Duration::from_millis(u64::from(elapsed)),
+            Duration::from_micros(1_999),
             CLOCK_JUMP_THRESHOLD,
         );
+        assert_eq!(observed, super::classify_jump(past, now, 1, 5000));
+        assert_eq!(
+            super::detect_clock_jump(past, now, Duration::MAX, CLOCK_JUMP_THRESHOLD),
+            super::classify_jump(past, now, u64::MAX, 5000)
+        );
+    }
+
+    #[kani::proof]
+    fn classify_jump__clock_direction_and_inclusive_thresholds() {
+        let past = kani::any();
+        let now = kani::any();
+        let elapsed = kani::any::<u64>();
+        let reason = super::classify_jump(past, now, elapsed, 5_000);
         let expected = u128::from(past) + u128::from(elapsed);
         let actual = u128::from(now);
         if actual + 5000 <= expected {

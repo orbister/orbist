@@ -98,7 +98,7 @@ impl Artifact<'_> {
         if invalid_segment(&task.0) || id.is_empty() || invalid_segment(id) {
             return Err(ArtifactError::Escaped);
         }
-        Ok(format!("artifact/{}/{kind}/{id}", task.0))
+        Ok(["artifact/", &task.0, "/", kind, "/", id].concat())
     }
 }
 
@@ -638,15 +638,25 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(5)]
+    #[kani::unwind(4)]
+    fn artifact_key__dot_and_empty_segments_are_rejected() {
+        let t = TaskId("t".into());
+        let id = if kani::any() { "." } else { "" };
+        assert!(matches!(
+            Artifact::File(id).key(&t),
+            Err(ArtifactError::Escaped)
+        ));
+        assert!(matches!(
+            Artifact::Proof(id).key(&t),
+            Err(ArtifactError::Escaped)
+        ));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
     fn artifact_key__proof_and_file_do_not_alias_and_reject_nested_ids() {
         let t = TaskId("t".into());
-        let id = match kani::any::<u8>() % 4 {
-            0 => ".",
-            1 => "",
-            2 => "x/y",
-            _ => "p",
-        };
+        let id = if kani::any() { "p" } else { "x/y" };
         let file = Artifact::File(id).key(&t);
         let proof = Artifact::Proof(id).key(&t);
         assert_eq!(file.is_ok(), id == "p");

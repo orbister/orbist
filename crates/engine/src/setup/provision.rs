@@ -35,6 +35,7 @@ fn is_single_name(part: &str) -> bool {
 }
 
 pub fn validate_relative_path(relative: &Path) -> Result<(), SetupError> {
+    orbist_trace::skip!("Checks a private relative path before writing a managed file");
     let mut count = 0usize;
     for component in relative.components() {
         match component {
@@ -43,12 +44,16 @@ pub fn validate_relative_path(relative: &Path) -> Result<(), SetupError> {
             | Component::ParentDir
             | Component::RootDir
             | Component::Prefix(_) => {
-                return Err(SetupError::PathEscape(relative.display().to_string()));
+                return Err(SetupError::PathEscape(
+                    relative.to_string_lossy().into_owned(),
+                ));
             }
         }
     }
     if count == 0 {
-        return Err(SetupError::PathEscape(relative.display().to_string()));
+        return Err(SetupError::PathEscape(
+            relative.to_string_lossy().into_owned(),
+        ));
     }
     Ok(())
 }

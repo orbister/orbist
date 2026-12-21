@@ -112,12 +112,12 @@ mod proofs {
         let total = u128::from(seconds) + u128::from(elapsed);
         let wait = 15 + 5 * (rank as u128).min(u128::from(u32::MAX));
         assert_eq!(ready, !contested && total >= wait);
+        kani::cover!(ready && total == wait);
+        kani::cover!(!ready && total > u128::from(u64::MAX));
         if ready {
             assert_eq!(watchdog.quiet, Duration::ZERO);
         } else {
             assert_eq!(watchdog.quiet.as_secs(), seconds.saturating_add(elapsed));
         }
-        kani::cover!(ready && total == wait);
-        kani::cover!(!ready && total > u128::from(u64::MAX));
     }
 }

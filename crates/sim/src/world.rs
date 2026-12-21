@@ -624,15 +624,34 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(4)]
-    fn pair__undirected_partition_key() {
-        let names = ["a", "ab", "b"];
-        let first = names[usize::from(kani::any::<u8>() % 3)];
-        let second = names[usize::from(kani::any::<u8>() % 3)];
+    #[kani::unwind(3)]
+    fn pair__undirected_single_byte_endpoints() {
+        let x = [kani::any::<u8>() & 127];
+        let y = [kani::any::<u8>() & 127];
+        let first = std::str::from_utf8(&x).unwrap();
+        let second = std::str::from_utf8(&y).unwrap();
         let key = pair(first, second);
         assert_eq!(key, pair(second, first));
-        assert!(key.0 <= key.1);
-        assert!((key.0 == first && key.1 == second) || (key.0 == second && key.1 == first));
+        assert_eq!(key.0.as_bytes(), x.min(y));
+        assert_eq!(key.1.as_bytes(), x.max(y));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn pair__unequal_lengths_preserve_prefixes_in_both_orders() {
+        let short = if kani::any() { "a" } else { "b" };
+        let key = pair(short, "ab");
+        assert_eq!(key, pair("ab", short));
+        if short == "a" {
+            assert_eq!(key.0, "a");
+            assert_eq!(key.1, "ab");
+        } else {
+            assert_eq!(key.0, "ab");
+            assert_eq!(key.1, "b");
+        }
+        let equal = pair("ab", "ab");
+        assert_eq!(equal.0, "ab");
+        assert_eq!(equal.1, "ab");
     }
 }
 

@@ -103,15 +103,17 @@ impl CursorTracker {
             "Per-frame cursor bookkeeping on the relay hot path, so tracing each frame would flood the recording"
         );
         let key = (workspace, peer);
-        if let Some(current) = self.confirmed.get(&key).copied() {
+        if let Some(current) = self.confirmed.get_mut(&key) {
             if cursor.epoch < current.epoch {
                 return CursorDecision::Stale;
             }
             if cursor.epoch == current.epoch && cursor.seq <= current.seq {
                 return CursorDecision::Duplicate;
             }
+            *current = cursor;
+        } else {
+            self.confirmed.insert(key, cursor);
         }
-        self.confirmed.insert(key, cursor);
         CursorDecision::Deliver
     }
 }

@@ -644,7 +644,10 @@ mod proofs {
         let hundredths = usize::from(raw[0] - b'0') * 100
             + usize::from(raw[2] - b'0') * 10
             + usize::from(raw[3] - b'0');
-        assert_eq!(usize::from(percent), (hundredths / cpus.max(1)).min(100));
+        let scaled = u128::from(percent) * cpus.max(1) as u128;
+        let hundredths = hundredths as u128;
+        assert!(percent <= 100 && scaled <= hundredths);
+        assert!(percent == 100 || hundredths - scaled < cpus.max(1) as u128);
         kani::cover!(cpus == 0 && percent == 100);
         kani::cover!(cpus == 2 && percent == 91);
     }

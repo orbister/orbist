@@ -97,11 +97,30 @@ impl ProjectNavigation {
         repositories: Vec<GitRepository>,
     ) -> Result<(), NavigationError> {
         orbist_trace::skip!("Builds local tab state from registered folders without logging paths");
-        let std::collections::btree_map::Entry::Vacant(slot) = self.projects.entry(id) else {
+        self.validate_project(id, &repositories)?;
+        self.projects.insert(
+            id,
+            Project {
+                id,
+                folder: folder.into(),
+                repositories,
+            },
+        );
+        self.most_recent_first.push(NavigationTarget::Project(id));
+        Ok(())
+    }
+
+    fn validate_project(
+        &self,
+        id: ProjectId,
+        repositories: &[GitRepository],
+    ) -> Result<(), NavigationError> {
+        orbist_trace::skip!("Checks duplicate identifiers before modifying tab or project state");
+        if self.projects.contains_key(&id) {
             return Err(NavigationError::DuplicateProject(id));
-        };
+        }
         let mut repository_ids = BTreeSet::new();
-        for repository in &repositories {
+        for repository in repositories {
             if !repository_ids.insert(repository.id) {
                 return Err(NavigationError::DuplicateRepository {
                     project: id,
@@ -109,12 +128,6 @@ impl ProjectNavigation {
                 });
             }
         }
-        slot.insert(Project {
-            id,
-            folder: folder.into(),
-            repositories,
-        });
-        self.most_recent_first.push(NavigationTarget::Project(id));
         Ok(())
     }
 
@@ -684,11 +697,11 @@ mod proofs {
 
     #[kani::proof]
     #[kani::unwind(2)]
-    fn project_navigation_add_project__duplicate_project_leaves_mru_intact() {
-        let mut nav = registered(false);
+    fn project_navigation_validate_project__duplicate_project_leaves_mru_intact() {
+        let nav = registered(false);
         let id = ProjectId(1);
         assert_eq!(
-            nav.add_project(id, PathBuf::new(), Vec::new()),
+            nav.validate_project(id, &[]),
             Err(NavigationError::DuplicateProject(id))
         );
         assert_eq!(nav.mru().len(), 2);
@@ -701,15 +714,15 @@ mod proofs {
 
     #[kani::proof]
     #[kani::unwind(3)]
-    fn project_navigation_add_project__duplicate_repository_never_adds_the_project() {
-        let mut nav = ProjectNavigation::new();
+    fn project_navigation_validate_project__duplicate_repository_never_adds_the_project() {
+        let nav = ProjectNavigation::new();
         let id = ProjectId(kani::any());
         let repository = RepositoryId(kani::any());
         let repo = || GitRepository {
             id: repository,
             folder: PathBuf::new(),
         };
-        let result = nav.add_project(id, PathBuf::new(), vec![repo(), repo()]);
+        let result = nav.validate_project(id, &[repo(), repo()]);
         assert_eq!(
             result,
             Err(NavigationError::DuplicateRepository {

@@ -306,12 +306,11 @@ mod proofs {
         let idle = kani::any();
         let warning = kani::any();
         let hit = |age: u64, limit: u64| {
-            let threshold = if warning {
-                u128::from(limit) * 4 / 5
+            if warning {
+                (u128::from(age) + 1) * 5 > u128::from(limit) * 4
             } else {
-                u128::from(limit)
-            };
-            u128::from(age) >= threshold
+                age >= limit
+            }
         };
         let expected = if limits.wall_clock.is_some_and(|wall| hit(elapsed, wall)) {
             Some("TimedOut: wall clock")

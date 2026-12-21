@@ -213,15 +213,18 @@ fn deletions<R: IntoIterator<Item = (String, u64)>>(
         Confirmation::Reset(scopes) => (*scopes, None),
         Confirmation::Retain(scope, time) => (std::slice::from_ref(scope), Some(*time)),
     };
-    let mut changes = Vec::with_capacity(scopes.len());
+    let mut keys = Vec::with_capacity(scopes.len());
     for &scope in scopes {
         for (key, updated_at) in read(scope)? {
             if cutoff.is_none_or(|time| updated_at < time) {
-                changes.push(Change::Delete { scope, key });
+                keys.push((scope, key));
             }
         }
     }
-    Ok(changes)
+    Ok(keys
+        .into_iter()
+        .map(|(scope, key)| Change::Delete { scope, key })
+        .collect())
 }
 
 fn sibling(path: &Path, suffix: &str) -> PathBuf {
@@ -508,12 +511,7 @@ mod proofs {
         std::mem::forget(result);
     }
 
-    #[kani::proof]
-    #[kani::unwind(4)]
-    fn sibling__staging_and_lock_are_distinct_from_live_data() {
-        let live = Path::new(if kani::any() { "a.b" } else { "a" });
-        let lock = super::sibling(live, "lock");
-        let staging = super::sibling(live, "migrating");
+    fn assert_siblings(live: &Path, lock: &Path, staging: &Path) {
         let base = live.as_os_str().as_encoded_bytes();
         let work = staging.as_os_str().as_encoded_bytes();
         let lease = lock.as_os_str().as_encoded_bytes();
@@ -527,8 +525,27 @@ mod proofs {
         assert_eq!(work[base.len()], b'.');
         assert_eq!(lease[base.len() + 1], b'l');
         assert_eq!(work[base.len() + 1], b'm');
-        assert_ne!(lock.as_os_str(), staging.as_os_str());
         assert_ne!(live.as_os_str(), staging.as_os_str());
         assert_ne!(live.as_os_str(), lock.as_os_str());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn sibling__staging_and_lock_preserve_an_existing_extension() {
+        let live = Path::new("a.b");
+        let lock = super::sibling(live, "lock");
+        let staging = super::sibling(live, "migrating");
+        assert_ne!(lock.as_os_str(), staging.as_os_str());
+        assert_siblings(live, &lock, &staging);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn sibling__staging_and_lock_preserve_a_plain_name() {
+        let live = Path::new("a");
+        let lock = super::sibling(live, "lock");
+        let staging = super::sibling(live, "migrating");
+        assert_ne!(lock.as_os_str(), staging.as_os_str());
+        assert_siblings(live, &lock, &staging);
     }
 }

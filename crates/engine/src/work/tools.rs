@@ -53,12 +53,28 @@ impl CommandLimits {
         ))
     }
 
-    fn exceeded(self, seconds: u64, peak: u64) -> Option<String> {
+    fn exceeded(self, seconds: u64, peak: u64) -> Option<CommandStop> {
         orbist_trace::skip!("Pure comparison on each process sample");
         if peak > self.max_rss {
-            Some(format!("memory limit exceeded (peak RSS {peak} bytes)"))
+            Some(CommandStop::Memory(peak))
         } else {
-            (seconds >= self.timeout).then(|| "timed out".into())
+            (seconds >= self.timeout).then_some(CommandStop::Timeout)
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CommandStop {
+    Memory(u64),
+    Timeout,
+}
+
+impl CommandStop {
+    fn message(self) -> String {
+        orbist_trace::skip!("The monitor records the interruption before rendering it");
+        match self {
+            Self::Memory(peak) => format!("memory limit exceeded (peak RSS {peak} bytes)"),
+            Self::Timeout => "timed out".into(),
         }
     }
 }
@@ -156,7 +172,7 @@ fn monitor(
             orbist_trace::event!("command.interrupted", "peak_rss": peak, "timeout": limits.timeout);
             return Ok(Ran {
                 succeeded: false,
-                output,
+                output: output.message(),
             });
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -403,9 +419,15 @@ mod tests {
             max_rss: 500,
         };
         assert_eq!(limits.exceeded(9, 500), None);
-        assert_eq!(limits.exceeded(10, 500).as_deref(), Some("timed out"));
         assert_eq!(
-            limits.exceeded(1, rss).as_deref(),
+            limits
+                .exceeded(10, 500)
+                .map(CommandStop::message)
+                .as_deref(),
+            Some("timed out")
+        );
+        assert_eq!(
+            limits.exceeded(1, rss).map(CommandStop::message).as_deref(),
             Some("memory limit exceeded (peak RSS 525 bytes)")
         );
     }
@@ -434,8 +456,14 @@ mod proofs {
         let peak = kani::any();
         let exceeded = limits.exceeded(seconds, peak);
         assert_eq!(
-            exceeded.is_none(),
-            seconds < limits.timeout && peak <= limits.max_rss
+            exceeded,
+            if peak > limits.max_rss {
+                Some(CommandStop::Memory(peak))
+            } else if seconds >= limits.timeout {
+                Some(CommandStop::Timeout)
+            } else {
+                None
+            }
         );
         kani::cover!(seconds == limits.timeout && peak == limits.max_rss);
         kani::cover!(seconds == 0 && peak == u64::MAX && exceeded.is_some());

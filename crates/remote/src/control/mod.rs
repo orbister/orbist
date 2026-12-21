@@ -309,7 +309,7 @@ pub fn permit_of(
         live_fence,
         expires_at_ms,
         checked_at_ms,
-        |left| sent.checked_add(left),
+        |left| sent.checked_add(Duration::from_millis(left)),
         sent_wall_ms,
     )
 }
@@ -318,7 +318,7 @@ fn permit_until<T>(
     live_fence: Option<u64>,
     expires_at_ms: u64,
     checked_at_ms: u64,
-    deadline: impl FnOnce(Duration) -> Option<T>,
+    deadline: impl FnOnce(u64) -> Option<T>,
     sent_wall_ms: u64,
 ) -> Option<BrainPermit<T>> {
     orbist_trace::skip!("Computes both deadlines before a run is admitted");
@@ -326,7 +326,7 @@ fn permit_until<T>(
         .saturating_sub(checked_at_ms)
         .checked_sub(BRAIN_CHECK_MARGIN_MS)?;
     Some(BrainPermit {
-        until: deadline(Duration::from_millis(left))?,
+        until: deadline(left)?,
         until_wall_ms: sent_wall_ms.checked_add(left)?,
         fence: live_fence?,
     })
@@ -440,24 +440,43 @@ mod proofs {
         assert_eq!(control.log.finished(), !ongoing(status));
     }
 
-    #[kani::proof]
-    #[kani::unwind(5)]
-    fn run_log_receive__scope_must_be_complete_and_exact() {
-        let blank: bool = kani::any();
+    fn different_scope(value: &str) -> RunScope {
         let i = kani::any::<u8>() % 4;
-        let value = if blank { " " } else { "x" };
-        let mut row = report(1, Status::Started);
-        row.scope = RunScope {
+        RunScope {
             origin: if i == 0 { value } else { "o" }.into(),
             task: if i == 1 { value } else { "t" }.into(),
             run: if i == 2 { value } else { "r" }.into(),
             worker: if i == 3 { value } else { "w" }.into(),
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn run_log_receive__scope_must_be_complete() {
+        let scope = different_scope(" ");
+        let mut log = RunLog::new(scope.clone());
+        let row = Report {
+            scope,
+            sequence: 1,
+            status: Status::Started,
+            summary: String::new(),
         };
-        let mut log = RunLog::new(if blank { row.scope.clone() } else { scope() });
         assert_eq!(log.receive(row), Err(ReportError::WrongScope));
         assert!(log.reports().is_empty());
-        kani::cover!(blank && i == 3);
-        kani::cover!(!blank && i == 0);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn run_log_receive__scope_must_be_exact() {
+        let mut log = RunLog::new(scope());
+        let row = Report {
+            scope: different_scope("x"),
+            sequence: 1,
+            status: Status::Started,
+            summary: String::new(),
+        };
+        assert_eq!(log.receive(row), Err(ReportError::WrongScope));
+        assert!(log.reports().is_empty());
     }
 
     #[kani::proof]
@@ -603,11 +622,7 @@ mod proofs {
 
     #[kani::proof]
     fn permit_until__needs_fence_margin_and_representable_deadlines() {
-        let sent = if kani::any() {
-            Duration::MAX
-        } else {
-            Duration::ZERO
-        };
+        let sent = kani::any::<u64>();
         let fence = kani::any::<Option<u64>>();
         let checked = kani::any::<u64>();
         let expiry = kani::any::<u64>();
@@ -618,7 +633,7 @@ mod proofs {
             .checked_sub(checked)
             .and_then(|n| n.checked_sub(5000));
         let limit = left.and_then(|n| wall.checked_add(n));
-        let until = left.and_then(|n| sent.checked_add(Duration::from_millis(n)));
+        let until = left.and_then(|n| sent.checked_add(n));
         assert_eq!(
             result.is_some(),
             fence.is_some() && limit.is_some() && until.is_some()
@@ -633,17 +648,16 @@ mod proofs {
 
     #[kani::proof]
     fn brain_permit_valid_at__both_clocks_and_current_fence_are_required() {
-        let base = Duration::ZERO;
-        let end = kani::any::<u32>();
-        let offset = kani::any::<u32>();
+        let end: u64 = kani::any();
+        let offset: u64 = kani::any();
         let permit = BrainPermit {
-            until: base + Duration::from_millis(u64::from(end)),
+            until: end,
             until_wall_ms: kani::any(),
             fence: kani::any(),
         };
         let fence = kani::any();
         let wall = kani::any();
-        let now = base + Duration::from_millis(u64::from(offset));
+        let now = offset;
         assert_eq!(
             permit.valid_at(fence, now, wall),
             fence == Some(permit.fence) && offset < end && wall < permit.until_wall_ms

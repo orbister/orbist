@@ -287,18 +287,33 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(4)]
-    fn reconstruct__permissions_and_provider_session_ownership() {
+    #[kani::unwind(3)]
+    fn reconstruct__permissions_are_required_even_for_the_same_provider() {
         let mut state = evidence();
-        let mode = kani::any::<u8>() % 3;
-        state.provider_session = Some(
-            match mode {
-                0 => "p/s",
-                1 => "x/s",
-                _ => "p",
-            }
-            .into(),
-        );
+        state.provider_session = Some("p/s".into());
+        let provider = Provider {
+            name: "p".into(),
+            supports_resume: kani::any(),
+            may_reconstruct: kani::any(),
+        };
+        let result = super::reconstruct(&state, &provider, &[]);
+        assert_eq!(result.is_some(), provider.may_reconstruct);
+        kani::cover!(result.is_none() && provider.supports_resume);
+        if let Some(c) = &result {
+            assert_eq!(c.exact_resume, provider.supports_resume);
+            assert_eq!(c.gaps.len(), usize::from(!c.exact_resume));
+            assert_eq!(c.facts.len(), 1);
+            assert_eq!(c.facts[0], "o");
+            kani::cover!(c.exact_resume);
+        }
+        std::mem::forget((result, state));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn reconstruct__foreign_or_unscoped_session_is_never_exact() {
+        let mut state = evidence();
+        state.provider_session = Some(if kani::any() { "x/s" } else { "p" }.into());
         let provider = Provider {
             name: "p".into(),
             supports_resume: kani::any(),
@@ -307,13 +322,11 @@ mod proofs {
         let result = super::reconstruct(&state, &provider, &[]);
         assert_eq!(result.is_some(), provider.may_reconstruct);
         if let Some(c) = &result {
-            assert_eq!(c.exact_resume, provider.supports_resume && mode == 0);
-            assert_eq!(c.gaps.len(), usize::from(!c.exact_resume));
+            assert!(!c.exact_resume);
+            assert_eq!(c.gaps.len(), 1);
             assert_eq!(c.facts.len(), 1);
             assert_eq!(c.facts[0], "o");
         }
-        kani::cover!(result.as_ref().is_some_and(|c| c.exact_resume));
-        kani::cover!(result.is_none() && provider.supports_resume);
         std::mem::forget((result, state));
     }
 

@@ -159,6 +159,7 @@ orbist-remote = [
     "paths/retry.rs:Reopens::next",
     "paths/retry.rs:Reopens::prune",
     "paths/retry.rs:Reopens::reset",
+    "paths/retry.rs:classify_jump",
     "paths/retry.rs:detect_clock_jump",
     "paths/retry.rs:probe_timeout",
     "paths/retry.rs:reaches_retry_owner",
