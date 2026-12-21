@@ -395,6 +395,7 @@ fn savings_filter(source: usize, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 pub(super) fn savings(board: &UsageBoard, source: usize, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Formats the selected savings without recording usage data");
     let selected = board.savings.iter().filter(|row| match source {
         1 => row.hooks.is_empty(),
         2 => !row.hooks.is_empty(),

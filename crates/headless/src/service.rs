@@ -813,6 +813,7 @@ impl Service {
         enabled: bool,
         interval_seconds: u64,
     ) -> LocalReply {
+        orbist_trace::skip!("The engine records the saved polling preference");
         match execution::set_claude_polling_policy(
             &mut desktop::Journal(home),
             execution::ClaudePollingPolicy {

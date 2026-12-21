@@ -1,6 +1,6 @@
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::BTreeMap,
     fs,
     io::Read,
     path::Path,
@@ -34,7 +34,7 @@ pub(crate) struct RealCliHost {
     transport: Arc<dyn QuotaTransport>,
     allow_network: bool,
     allow_claude_usage: bool,
-    snapshots: RefCell<HashMap<(Harness, String), Result<HarnessSnapshot, String>>>,
+    snapshots: RefCell<BTreeMap<(Harness, String), Result<HarnessSnapshot, String>>>,
 }
 
 impl RealCliHost {
@@ -50,7 +50,7 @@ impl RealCliHost {
             transport,
             allow_network,
             allow_claude_usage,
-            snapshots: RefCell::new(HashMap::new()),
+            snapshots: RefCell::new(BTreeMap::new()),
         }
     }
 

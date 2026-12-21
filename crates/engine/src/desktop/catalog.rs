@@ -357,6 +357,7 @@ pub fn change_account(
     identity: &str,
     change: AccountChange,
 ) -> Result<(), ReplicaError> {
+    orbist_trace::event!("account.change_requested");
     let key = format!("{ACCOUNTS}{identity}");
     let mut held: Held = journal::get(home, &key)?.unwrap_or_default();
     match change {

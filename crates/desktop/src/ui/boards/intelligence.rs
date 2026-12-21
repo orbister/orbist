@@ -807,6 +807,7 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
 }
 
 fn legend() -> AnyElement {
+    orbist_trace::skip!("Renders the localized pace key");
     let key = |color: gpui::Hsla, width: f32, height: f32, text: &str| {
         div()
             .flex()

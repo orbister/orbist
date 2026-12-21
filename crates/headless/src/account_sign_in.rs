@@ -220,6 +220,7 @@ impl SignIns {
         (device, owner): (bool, &str),
         wake: Wake,
     ) -> Result<String, String> {
+        orbist_trace::skip!("begin records sign-in without the account path");
         let account = new_account(home, &data.join("logins"), vendor(provider)?.1.provider)?;
         self.begin(
             home,
@@ -242,6 +243,7 @@ impl SignIns {
         (device, owner): (bool, &str),
         wake: Wake,
     ) -> Result<String, String> {
+        orbist_trace::skip!("begin records sign-in without the account path");
         let root = data.join("logins").join(account);
         if execution::account_origin(account) == execution::AccountOrigin::Saved {
             fs::create_dir_all(&root).map_err(|error| error.to_string())?;

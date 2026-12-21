@@ -41,6 +41,7 @@ pub struct ClaudePollingPolicy {
 
 impl Default for ClaudePollingPolicy {
     fn default() -> Self {
+        orbist_trace::skip!("Pure default polling preference");
         Self {
             enabled: true,
             interval_seconds: DEFAULT_CLAUDE_POLL_SECONDS,
@@ -349,6 +350,7 @@ mod proofs {
 
     #[kani::proof]
     fn kani_offline_or_disabled_blocks_claude_polling() {
+        orbist_trace::skip!("Bounded consent proof");
         let offline: bool = kani::any();
         let enabled: bool = kani::any();
         let interval_seconds: u64 = kani::any();
@@ -365,6 +367,7 @@ mod proofs {
 
     #[kani::proof]
     fn kani_claude_interval_is_always_bounded() {
+        orbist_trace::skip!("Bounded interval proof");
         let raw: u64 = kani::any();
         let clamped = clamp_claude_interval(raw);
         assert!(clamped >= MIN_CLAUDE_POLL_SECONDS);
@@ -373,6 +376,7 @@ mod proofs {
 
     #[kani::proof]
     fn kani_identity_change_is_never_matched_when_different() {
+        orbist_trace::skip!("Bounded identity comparison proof");
         let a: u8 = kani::any();
         let b: u8 = kani::any();
         let expected = if a == 0 { "aa" } else { "bb" };
