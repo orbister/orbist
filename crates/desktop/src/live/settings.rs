@@ -2729,7 +2729,6 @@ impl Home {
         chosen_work: Option<(NavigationTarget, &str)>,
         chosen_account: Option<&str>,
         chosen_computer: Option<&str>,
-        allowed_accounts: Option<&std::collections::BTreeSet<String>>,
         providers: &[desktop::Account],
     ) -> Vec<System1Usage> {
         orbist_trace::skip!("Filters System 1 savings by active Usage & costs filters");
@@ -2749,8 +2748,7 @@ impl Home {
             };
             let account_ok = chosen_account.is_none_or(|acc| account_matches(&op.account, acc));
             let computer_ok = chosen_computer.is_none_or(|comp| op.machine == comp);
-            let model_ok = allowed_accounts.is_none_or(|allowed| allowed.contains(&op.account));
-            work_ok && account_ok && computer_ok && model_ok
+            work_ok && account_ok && computer_ok
         };
         let slices = execution::system1_breakdown(
             &self.link.records(),
@@ -2773,22 +2771,17 @@ impl Home {
 
 fn token_parts(
     records: &impl orbist_fleet::Durable,
-    account: &str,
-    spends: &[desktop::Spend],
+    spends: &[&EnrichedSpend],
 ) -> [(String, u8); 4] {
     orbist_trace::skip!(
         "token_parts is a pure decision or conversion and the caller records the outcome"
     );
     let mut counts = execution::TokenCounts::default();
-    for spend in spends.iter().filter(|spend| spend.account == account) {
-        if let Ok(Some(part)) = execution::token_breakdown(records, account, &spend.charge) {
+    for item in spends {
+        let spend = &item.spend;
+        if let Ok(Some(part)) = execution::token_breakdown(records, &spend.account, &spend.charge) {
             counts.add_assign(&part);
         }
-    }
-    if counts.is_zero()
-        && let Ok(totals) = execution::account_token_totals(records, account)
-    {
-        counts = totals;
     }
     let total = counts.total_tokens();
     if total == 0 {
@@ -3132,7 +3125,6 @@ fn filtered_model_spends(
     records: &impl orbist_fleet::Durable,
 ) -> Vec<ModelSpend> {
     orbist_trace::skip!("Groups filtered usage spends by model with token breakdowns");
-    let raw: Vec<desktop::Spend> = period.iter().map(|item| item.spend.clone()).collect();
     let grouped_models = grouped(
         &period
             .iter()
@@ -3148,10 +3140,7 @@ fn filtered_model_spends(
             let provider = matching
                 .first()
                 .map_or_else(String::new, |item| item.provider.clone());
-            let account_key = matching
-                .first()
-                .map_or(model.as_str(), |item| item.spend.account.as_str());
-            let parts = token_parts(records, account_key, &raw);
+            let parts = token_parts(records, &matching);
             ModelSpend {
                 provider,
                 amount: Used::of(matching.iter().map(|item| &item.spend)).amount(),
@@ -3354,20 +3343,17 @@ impl UsageSource for Home {
             .into_iter()
             .map(|idx| providers[idx].clone())
             .collect();
-        let allowed_model_accounts = chosen_model.map(|_| {
-            period
-                .iter()
-                .map(|item| item.spend.account.clone())
-                .collect::<std::collections::BTreeSet<_>>()
-        });
-        let savings = self.system1_savings(
-            since,
-            chosen_work.map(|(name, target)| (*target, name.as_str())),
-            chosen_account,
-            chosen_computer,
-            allowed_model_accounts.as_ref(),
-            &providers,
-        );
+        let savings = if chosen_model.is_none() {
+            self.system1_savings(
+                since,
+                chosen_work.map(|(name, target)| (*target, name.as_str())),
+                chosen_account,
+                chosen_computer,
+                &providers,
+            )
+        } else {
+            Vec::new()
+        };
         let used = Used::of(&period_raw);
         let breakdown = usage_breakdown(&used);
         let work = usage_work(&period, used.tokens);

@@ -538,8 +538,8 @@ fn record_recheck_quota(
             }
             Ok(true)
         }
-        Err(reason) => {
-            apply_reading(journal, account, Err(&reason), now)?;
+        Err(_) => {
+            apply_reading(journal, account, Err("Quota check failed"), now)?;
             Ok(false)
         }
     }
@@ -628,8 +628,8 @@ pub fn recheck_harness_cli(
     for account in request.accounts {
         match ops.check_login(request.harness, account) {
             Ok(valid) => login_ok = Some(login_ok.unwrap_or(true) && valid),
-            Err(error) => {
-                errors.push(error);
+            Err(_) => {
+                errors.push("Login check failed");
                 login_ok = Some(false);
             }
         }
@@ -639,19 +639,19 @@ pub fn recheck_harness_cli(
             refresh_models(journal, request.harness, &models)?;
             true
         }
-        Err(error) => {
-            errors.push(error);
+        Err(_) => {
+            errors.push("Model check failed");
             false
         }
     };
-    let mut quota_checked = request.accounts.is_empty();
+    let mut quota_checked = true;
     for account in request.accounts {
         let outcome = ops.read_quota(request.harness, account);
-        if let Err(ref error) = outcome {
-            errors.push(error.clone());
+        if outcome.is_err() {
+            errors.push("Quota check failed");
         }
         let ok = record_recheck_quota(journal, account, outcome, request.now)?;
-        quota_checked |= ok;
+        quota_checked &= ok;
     }
     let broken_routes = check_routes(journal, request.harness, installed.is_some(), login_ok)?;
     let status = HostCliStatus {
@@ -779,7 +779,7 @@ pub fn update_harness_cli(
             updated: false,
         });
     }
-    if let Err(error) = ops.run_update(request.harness, &update_plan) {
+    if ops.run_update(request.harness, &update_plan).is_err() {
         let status = record_stopped_update(
             journal,
             StoppedUpdate {
@@ -790,7 +790,7 @@ pub fn update_harness_cli(
                 install_method,
                 writable,
                 update_plan,
-                last_error: Some(error),
+                last_error: Some("CLI update failed".to_owned()),
                 recheck_pending: true,
             },
         )?;
@@ -868,4 +868,27 @@ pub fn probe_host_status(
     });
     save_cli_status(journal, &status)?;
     Ok(status)
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::{CliUpdatePlan, UpdateGate, can_update_cli};
+
+    #[kani::proof]
+    fn kani_cli_update_requires_idle_online_and_runnable() {
+        orbist_trace::skip!("Bounded proof of the CLI update gate");
+        let active: usize = kani::any();
+        let offline: bool = kani::any();
+        let plan = CliUpdatePlan {
+            runnable: kani::any(),
+            program: None,
+            args: Vec::new(),
+            manual_command: String::new(),
+            note: None,
+        };
+        assert_eq!(
+            can_update_cli(active, &plan, offline) == UpdateGate::Allowed,
+            active == 0 && !offline && plan.runnable
+        );
+    }
 }

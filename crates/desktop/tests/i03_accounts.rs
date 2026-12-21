@@ -146,6 +146,7 @@ fn intelligence_projects_a_bound_key_without_its_credential(cx: &mut TestAppCont
     common::press(cx, "enter");
     cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(2400.)));
     show_settings(&shell, cx, SettingsTab::Intelligence);
+    click(cx, &format!("{}: More", account.id()));
     assert_seen(
         cx,
         &[&format!(

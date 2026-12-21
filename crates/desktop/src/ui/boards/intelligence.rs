@@ -287,14 +287,6 @@ fn account_details(account: &Account, others: &str) -> String {
             others = others
         )
     };
-    if account.provider == "Codex"
-        || account.origin == orbist_engine::execution::AccountOrigin::Native
-    {
-        write!(details, " · {}", origin_label(account.origin)).ok();
-    }
-    if let Some(method) = &account.auth_method {
-        write!(details, " · {}", auth_method_label(method)).ok();
-    }
     if account.priority > 0 {
         write!(details, " · {} {}", tr!("priority"), account.priority).ok();
     }
@@ -801,7 +793,7 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
                 ),
         )
         .children(account_windows_block(&id, account, spoken.clone()))
-        .child(detail_line(&id, details))
+        .children(open.then(|| detail_line(&id, details)))
         .children(
             account
                 .native_identity_changed

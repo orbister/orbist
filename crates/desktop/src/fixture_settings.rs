@@ -2011,11 +2011,13 @@ fn sample_account(
 }
 
 fn apply_fixture_metadata(accounts: &mut [Account]) {
+    orbist_trace::skip!("Static preview account identities and routing policy");
     for (index, entry) in accounts.iter_mut().enumerate() {
         entry.active = index == 0 || index == 5;
         entry.paused = index == 4;
         match (entry.provider.as_str(), entry.name.as_str()) {
             ("Claude", "Personal") => {
+                entry.first_mate = true;
                 entry.priority = 2;
                 entry.cap = Some(3);
                 entry.models = owned(&["claude-sonnet-5-5", "claude-opus-4-6"]);
@@ -2227,6 +2229,43 @@ impl IntelligenceSource for FixtureSettings {
             .provider_modes
             .insert(provider.to_owned(), one_active);
     }
+    fn cli_versions(&self) -> Vec<crate::sources::CliVersionRow> {
+        orbist_trace::skip!("Static per-host CLI inventory for the settings preview");
+        let local = crate::sources::CliVersionRow {
+            host: "laptop".into(),
+            harness: "claude".into(),
+            provider: "Claude".into(),
+            installed: Some("2.0.0".into()),
+            available: Some("2.1.0".into()),
+            install_method: "Direct".into(),
+            update_available: true,
+            runnable: true,
+            manual_command: String::new(),
+            note: None,
+            active_sessions: 1,
+            last_error: None,
+            login_ok: Some(true),
+            models_checked: true,
+            quota_checked: true,
+            broken_routes: Vec::new(),
+            recheck_pending: false,
+            local: true,
+        };
+        let remote = crate::sources::CliVersionRow {
+            host: "studio-mac".into(),
+            harness: "codex".into(),
+            provider: "Codex".into(),
+            installed: Some("0.142.0".into()),
+            available: Some("0.143.0".into()),
+            install_method: "Homebrew".into(),
+            runnable: false,
+            manual_command: "brew upgrade --cask codex".into(),
+            active_sessions: 0,
+            local: false,
+            ..local.clone()
+        };
+        vec![local, remote]
+    }
     fn refresh_accounts(&self) {
         orbist_trace::skip!("Refresh delivers the fixture sign-in view");
         let mut board = self.intelligence.borrow_mut();
@@ -2250,8 +2289,9 @@ impl IntelligenceSource for FixtureSettings {
         };
         let provider = account.provider.to_ascii_lowercase();
         let account_name = account.name.clone();
+        let session = format!("reconnect-{}", board.sign_ins.len() + 1);
         board.sign_ins.push(orbist_protocol::AccountSignInView {
-            session: format!("reconnect-{}", board.sign_ins.len() + 1),
+            session,
             provider: provider.clone(),
             account: account_name,
             needs_code: provider == "claude",

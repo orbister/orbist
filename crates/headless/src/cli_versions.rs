@@ -177,25 +177,18 @@ impl CliHostOps for RealCliHost {
         if let Some(path) = self.programs.launch_path() {
             command.env("PATH", path);
         }
-        let output = command
+        let status = command
             .args(&plan.args)
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
-            .map_err(|error| error.to_string())?;
-        if output.status.success() {
-            self.snapshots.borrow_mut().clear();
-            Ok(())
-        } else {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-            let message = if stderr.is_empty() {
-                format!("update exited with {}", output.status)
-            } else {
-                stderr
-            };
-            Err(message)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map_err(|_| "Could not run CLI update".to_owned())?;
+        if !status.success() {
+            return Err("CLI update failed".to_owned());
         }
+        self.snapshots.borrow_mut().clear();
+        Ok(())
     }
 
     fn check_login(&self, harness: Harness, account: &str) -> Result<bool, String> {

@@ -430,17 +430,24 @@ fn accounts_show_origins_models_polling_and_shared_routing_limits(cx: &mut TestA
         &[
             "Claude usage polling",
             "Polling interval",
-            "OAuth personal",
-            "saved",
-            "native",
+            "CLI versions",
+            "Recheck Claude on laptop",
+            "Copy update command for Codex",
         ],
     );
+    let items = common::laid_out(cx);
+    for label in [
+        "OAuth personal",
+        "saved",
+        "native",
+        "Finish active sessions to update",
+    ] {
+        common::bounds_of(&items, &format!("text:{label}"));
+    }
+    assert!(!seen(cx, "Update Claude on laptop"));
     click(cx, "Claude · Personal: More");
     click(cx, "Claude · Personal: Inspect models");
-    assert_seen(
-        cx,
-        &["Claude · Personal: Available models", "claude-sonnet-5-5"],
-    );
+    assert_seen(cx, &["Claude · Personal: Available models"]);
     click(cx, "Claude · Personal: More");
     click(cx, "Claude · Personal: Hide models");
     assert!(!seen(cx, "Claude · Personal: Available models"));

@@ -260,11 +260,11 @@ fn cli_row(entry: &CliVersionRow, cx: &mut Context<Shell>) -> AnyElement {
         )
         .children(show_manual.then(|| manual_command_line(entry, cx)))
         .children(show_checked.then(|| quiet(tr!("Version, login, models and quota checked"))))
-        .children(entry.last_error.as_ref().map(|error| {
+        .children(entry.last_error.is_some().then(|| {
             div()
                 .text_size(size_of(12.0))
                 .text_color(theme::lava())
-                .child(error.clone())
+                .child(tr!("Update failed. Try again later."))
                 .into_any_element()
         }))
         .children(

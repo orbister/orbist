@@ -415,7 +415,7 @@ fn failed_update_and_login_invalidation_preserve_state_and_flag_recovery() {
     let mut store = Store::open(dir.path().join("orbist.redb")).unwrap();
     seed_account(&mut store, Harness::Codex, "codex-1");
     let ops = FakeCliHost::new("0.142.0", "0.143.0", CliInstallMethod::Direct, true);
-    *ops.update_result.borrow_mut() = Err("permission denied".into());
+    *ops.update_result.borrow_mut() = Err("permission denied token=fixture-secret".into());
     *ops.models.borrow_mut() = Ok(vec![model("gpt-5")]);
 
     let failed = update_harness_cli(
@@ -436,8 +436,9 @@ fn failed_update_and_login_invalidation_preserve_state_and_flag_recovery() {
     assert!(failed.status.update_available);
     assert_eq!(
         failed.status.last_error.as_deref(),
-        Some("permission denied")
+        Some("CLI update failed")
     );
+    assert!(!format!("{failed:?}").contains("fixture-secret"));
     assert!(failed.status.recheck_pending);
 
     *ops.update_result.borrow_mut() = Ok("0.143.0".into());
