@@ -749,8 +749,11 @@ fn approval_requires_a_person_outside_the_managed_run() {
         })),
         LocalReply::Accepted { .. }
     ));
-    client.until(|_| state.join("attached").is_file() && state.join("detached").is_file());
     for label in ["attached", "detached"] {
+        client.until(|view| {
+            state.join(label).is_file()
+                || view.runs.iter().any(|run| run.status == CrewStatus::Landed)
+        });
         let replies: Vec<LocalReply> =
             serde_json::from_slice(&fs::read(state.join(label)).unwrap()).unwrap();
         assert!(
