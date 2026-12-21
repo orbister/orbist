@@ -310,7 +310,7 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(3)]
+    #[kani::unwind(4)]
     fn reconstruct__foreign_or_unscoped_session_is_never_exact() {
         let mut state = evidence();
         state.provider_session = Some(if kani::any() { "x/s" } else { "p" }.into());
@@ -321,6 +321,11 @@ mod proofs {
         };
         let result = super::reconstruct(&state, &provider, &[]);
         assert_eq!(result.is_some(), provider.may_reconstruct);
+        kani::cover!(
+            result.is_some()
+                && provider.supports_resume
+                && state.provider_session.as_deref() == Some("p")
+        );
         if let Some(c) = &result {
             assert!(!c.exact_resume);
             assert_eq!(c.gaps.len(), 1);

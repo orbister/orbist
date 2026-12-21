@@ -282,6 +282,7 @@ orbist-engine = [
     "execution/quota.rs:current_allowance",
     "execution/quota.rs:update_reading",
     "execution/quota_readers.rs:window_id",
+    "execution/quota_readers.rs:window_key",
     "execution/scope.rs:allows_project",
     "health.rs:Device::authorized",
     "health.rs:History::constrain",
