@@ -58,6 +58,20 @@ Still outstanding: the [lifecycle tests](../ios/Infinitary/InfinitaryTests/Phone
 
 ### Release and platform evidence
 
+For [N08](product.md#n08), [Clean-machine install](../.github/workflows/clean-machine-install.yml) runs nightly (03:30 UTC) and on manual dispatch (not on every PR) against the latest published nightly release on fresh macOS and Windows runners, exercising the documented one-line installers with `ORBIST_UPDATE_KEY` (positive checksum + minisign check and wrong-key rejection), `orbist --version`, headless loopback startup and clean uninstall.
+
+For [I07](product.md#i07), [Android device](../.github/workflows/android-device.yml) is manual-only (`workflow_dispatch`) because no GitHub runner has the `android-phone` label (only `dat-1` and `dat-home` Linux runners exist) and personal workstation phones must not be registered as runners on this public repo. Run it manually on a workstation with an unlocked, USB-authorized Android device:
+
+```sh
+scripts/android-device-test
+flock -w 1800 "$XDG_RUNTIME_DIR/orbist-phone.lock" .agents/skills/mobile-test/scripts/doctor
+flock -w 1800 "$XDG_RUNTIME_DIR/orbist-phone.lock" .agents/skills/mobile-test/scripts/run --from-ci
+```
+
+Last workstation check at `d78c302a`: `scripts/android-device-test` passed; real-device `M01`–`M06` runs require the attached Redmi Note 14 (Android 16, API 36) to be unlocked (`mDreamingLockscreen=true` observed during check).
+
+For [I07](product.md#i07), [Mobile iOS](../.github/workflows/mobile-ios.yml) uses `vars.ORBIST_RUNNER_MACOS_ARM` on same-repo runs (fallback `xcode-27`), selects Xcode 27+ dynamically from the image, and visibly skips signed device/TestFlight steps (#368) while building the unsigned Release device app.
+
 For [N08](product.md#n08), [installer tests](../scripts/install_test.py) cover staged library failure, headless and WSL exclusions, XDG launchers and interactive or unattended bash, zsh and fish PATH setup. [Uninstall tests](../crates/headless/src/removal.rs) check byte preservation. [Release smoke tests](../.github/workflows/release.yml) require package guidance and an intact prior install on bare Debian.
 
 For [N08](product.md#n08), [Linux release smoke tests](../.github/workflows/release.yml) run [display-free `orbist --version`](../crates/desktop/tests/headless_flag.rs) for desktop and [`orbist --headless --help`](../crates/headless/src/lib.rs) for headless on Debian 11 (glibc 2.31), Debian 12 and Ubuntu 22.04 for x86_64 and arm64.

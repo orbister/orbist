@@ -1,0 +1,238 @@
+name: Clean-machine install
+
+on:
+  schedule:
+    - cron: '30 3 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Nightly release tag to install (defaults to latest published nightly)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clean-machine-install
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+    steps:
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ -n "$INPUT_TAG" ]]; then
+            tag="$INPUT_TAG"
+          else
+            tag="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" \
+              --jq '[.[] | select(.prerelease and (.draft | not) and (.tag_name | test("-nightly\\.")))][0].tag_name // empty')"
+          fi
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$ ]]; then
+            echo "::error::No valid published nightly tag found (got: '$tag')"
+            exit 1
+          fi
+          echo "Selected nightly tag: $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  macos:
+    needs: resolve
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.ORBIST_RUNNER_MACOS_ARM || 'macos-15' }}
+    timeout-minutes: 15
+    env:
+      NIGHTLY_TAG: ${{ needs.resolve.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: packaging/minisign.pub
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Install minisign
+        run: |
+          if ! command -v minisign >/dev/null 2>&1; then
+            brew install minisign
+          fi
+          minisign -v
+      - name: Run documented one-line installer with signature verification
+        shell: bash
+        run: |
+          update_key="$(sed -n '2p' packaging/minisign.pub | tr -d '\r\n')"
+          [[ -n "$update_key" ]] || { echo "::error::Empty key in packaging/minisign.pub"; exit 1; }
+          echo "ORBIST_UPDATE_KEY=$update_key" >> "$GITHUB_ENV"
+          log="$RUNNER_TEMP/install-macos.log"
+          curl -fsSL https://orbister.github.io/orbist/install.sh \
+            | ORBIST_UPDATE_KEY="$update_key" sh -s -- --channel nightly --version "$NIGHTLY_TAG" --headless --yes \
+            2>&1 | tee "$log"
+          grep -Fq 'Verifying SHA256' "$log"
+          grep -Fq 'Signature and comment signature verified' "$log"
+          grep -Fq "Installed $HOME/.local/bin/orbist" "$log"
+          echo "Verified checksum and minisign signature paths on macOS."
+      - name: Confirm invalid signing key is rejected
+        shell: bash
+        run: |
+          bad_dir="$(mktemp -d)"
+          trap 'rm -rf "$bad_dir"' EXIT
+          minisign -G -W -s "$bad_dir/wrong.key" -p "$bad_dir/wrong.pub" >/dev/null
+          wrong_key="$(sed -n '2p' "$bad_dir/wrong.pub" | tr -d '\r\n')"
+          bad_log="$bad_dir/install-bad.log"
+          if curl -fsSL https://orbister.github.io/orbist/install.sh \
+              | ORBIST_UPDATE_KEY="$wrong_key" sh -s -- --channel nightly --version "$NIGHTLY_TAG" --headless --yes --prefix "$bad_dir/prefix" \
+              >"$bad_log" 2>&1; then
+            cat "$bad_log"
+            echo "::error::Installer accepted a wrong signing key!"
+            exit 1
+          fi
+          cat "$bad_log"
+          grep -Fq 'Verification failed:' "$bad_log"
+          test ! -e "$bad_dir/prefix/bin/orbist"
+      - name: Check version and headless service startup
+        shell: bash
+        run: |
+          bin="$HOME/.local/bin/orbist"
+          "$bin" --version
+          state="$(mktemp -d)"
+          svc_log="$RUNNER_TEMP/headless-macos.log"
+          "$bin" --headless coordinator --node loopback --name clean-install --tailnet clean-install --port 0 --state "$state" >"$svc_log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf "$state"' EXIT
+          sleep 3
+          if ! kill -0 "$pid" 2>/dev/null; then
+            cat "$svc_log"
+            echo "::error::Headless coordinator exited prematurely"
+            exit 1
+          fi
+          "$bin" --headless status --state "$state" || true
+          kill "$pid"
+          wait "$pid" || true
+          trap - EXIT
+          rm -rf "$state"
+      - name: Uninstall cleanly
+        shell: bash
+        run: |
+          bin="$HOME/.local/bin/orbist"
+          "$bin" uninstall --yes
+          test ! -e "$bin"
+          echo "Uninstalled $bin cleanly."
+
+  windows:
+    needs: resolve
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      NIGHTLY_TAG: ${{ needs.resolve.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: packaging/minisign.pub
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Install minisign 0.12
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'minisign.zip'
+          $dest = Join-Path $env:RUNNER_TEMP 'minisign'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-win64.zip' -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $dest -Force
+          $exe = Get-ChildItem -Path $dest -Recurse -Filter 'minisign.exe' | Select-Object -First 1
+          if (!$exe) { throw 'minisign.exe not found in archive' }
+          Add-Content -Path $env:GITHUB_PATH -Value $exe.Directory.FullName
+          & $exe.FullName -v
+      - name: Run documented PowerShell installer with signature verification
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $updateKey = (Get-Content -LiteralPath 'packaging/minisign.pub')[1].Trim()
+          if (!$updateKey) { throw 'Empty key in packaging/minisign.pub' }
+          $env:ORBIST_UPDATE_KEY = $updateKey
+          $script = Join-Path $env:RUNNER_TEMP 'install.ps1'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://orbister.github.io/orbist/install.ps1' -OutFile $script
+          $output = & $script -Channel nightly -Version $env:NIGHTLY_TAG -Headless -Yes 2>&1 | Tee-Object -Variable lines
+          $text = ($lines | ForEach-Object { "$_" }) -join "`n"
+          Write-Output $text
+          if ($text -notmatch 'Signature and comment signature verified') {
+            throw 'Expected minisign verification output from install.ps1'
+          }
+          $target = Join-Path $env:LOCALAPPDATA 'Orbist\bin\orbist.exe'
+          if ($text -notmatch [regex]::Escape("Installed $target")) {
+            throw "Expected install confirmation for $target"
+          }
+          Write-Output 'Verified checksum and minisign signature paths on Windows.'
+      - name: Confirm invalid signing key is rejected
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $badDir = Join-Path $env:RUNNER_TEMP ('bad-key-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $badDir | Out-Null
+          try {
+            & minisign -G -W -s (Join-Path $badDir 'wrong.key') -p (Join-Path $badDir 'wrong.pub') | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'minisign -G failed' }
+            $env:ORBIST_UPDATE_KEY = (Get-Content -LiteralPath (Join-Path $badDir 'wrong.pub'))[1].Trim()
+            $script = Join-Path $env:RUNNER_TEMP 'install.ps1'
+            $badPrefix = Join-Path $badDir 'prefix'
+            $rejected = $false
+            $msg = ''
+            try {
+              & $script -Channel nightly -Version $env:NIGHTLY_TAG -Headless -Yes -Prefix $badPrefix
+            } catch {
+              $rejected = $true
+              $msg = "$_"
+            }
+            if (!$rejected) { throw 'Installer accepted a wrong signing key!' }
+            Write-Output "Rejected as expected: $msg"
+            if ($msg -notmatch 'Verification failed:') {
+              throw "Expected Verification failed: error, got: $msg"
+            }
+            if (Test-Path -LiteralPath (Join-Path $badPrefix 'bin\orbist.exe')) {
+              throw 'orbist.exe was left behind after failed verification'
+            }
+          } finally {
+            Remove-Item -LiteralPath $badDir -Recurse -Force -ErrorAction SilentlyContinue
+          }
+      - name: Check version and headless service startup
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = Join-Path $env:LOCALAPPDATA 'Orbist\bin\orbist.exe'
+          & $bin --version
+          if ($LASTEXITCODE -ne 0) { throw 'orbist.exe --version failed' }
+          $state = Join-Path $env:RUNNER_TEMP ('orbist-state-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $state | Out-Null
+          $stdoutLog = Join-Path $env:RUNNER_TEMP 'headless-win-out.log'
+          $stderrLog = Join-Path $env:RUNNER_TEMP 'headless-win-err.log'
+          $proc = Start-Process -FilePath $bin -ArgumentList @('--headless', 'coordinator', '--node', 'loopback', '--name', 'clean-install', '--tailnet', 'clean-install', '--port', '0', '--state', $state) -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog -PassThru -NoNewWindow
+          try {
+            Start-Sleep -Seconds 3
+            if ($proc.HasExited) {
+              if (Test-Path $stdoutLog) { Get-Content $stdoutLog }
+              if (Test-Path $stderrLog) { Get-Content $stderrLog }
+              throw "Headless coordinator exited prematurely with code $($proc.ExitCode)"
+            }
+            & $bin --headless status --state $state
+          } finally {
+            if (!$proc.HasExited) {
+              Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+              $proc.WaitForExit(5000) | Out-Null
+            }
+            Remove-Item -LiteralPath $state -Recurse -Force -ErrorAction SilentlyContinue
+          }
+      - name: Uninstall cleanly
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = Join-Path $env:LOCALAPPDATA 'Orbist\bin\orbist.exe'
+          & $bin uninstall --yes
+          if ($LASTEXITCODE -ne 0) { throw "orbist.exe uninstall failed with code $LASTEXITCODE" }
+          $deadline = (Get-Date).AddSeconds(20)
+          while ((Test-Path -LiteralPath $bin) -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 500
+          }
+          if (Test-Path -LiteralPath $bin) { throw "$bin still exists after uninstall" }
+          Write-Output "Uninstalled $bin cleanly."
