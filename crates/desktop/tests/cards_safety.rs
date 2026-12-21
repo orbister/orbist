@@ -126,7 +126,18 @@ fn watch(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Rc<RefCell<Vec<St
     posted
 }
 
-fn setup_and_deliver<F>(cx: &mut TestAppContext, deliver: F) -> (tempfile::TempDir, Served, Entity<Shell>, Rc<RefCell<Vec<String>>>, bool, Option<orbist_desktop::session::Overlay>, String)
+fn setup_and_deliver<F>(
+    cx: &mut TestAppContext,
+    deliver: F,
+) -> (
+    tempfile::TempDir,
+    Served,
+    Entity<Shell>,
+    Rc<RefCell<Vec<String>>>,
+    bool,
+    Option<orbist_desktop::session::Overlay>,
+    String,
+)
 where
     F: FnOnce(&Served),
 {
@@ -157,7 +168,15 @@ where
     let focused = composer_focused(&shell, cx);
     let shown_overlay = overlay(&shell, cx);
     let remaining_text = shell.read_with(cx, |shell, cx| shell.composer_text(cx));
-    (folder, first, shell, posted, focused, shown_overlay, remaining_text)
+    (
+        folder,
+        first,
+        shell,
+        posted,
+        focused,
+        shown_overlay,
+        remaining_text,
+    )
 }
 
 #[gpui::test]
@@ -283,21 +302,24 @@ fn typing_when_deploy_arrives_sends_whole_message_and_keeps_deploy_pending(
 
 fn approval_card(command: Option<&str>, risk: Option<&str>) -> orbist_desktop::card::Card {
     use orbist_desktop::card::{Card, Chip, Hotkey, primary, secondary};
-    Card::new("t1", Chip::RequiredAction, "Bash", "ORB-42 · codex · Studio")
-        .task("t1")
-        .command(command)
-        .risk(risk)
-        .computer(Some("Studio"))
-        .folder(Some("~/work/orbist"))
-        .action(primary("Allow once"))
-        .action(secondary("Always for this project", Hotkey::Primary("2")))
-        .action(secondary("Deny", Hotkey::Primary("shift-d")))
+    Card::new(
+        "t1",
+        Chip::RequiredAction,
+        "Bash",
+        "ORB-42 · codex · Studio",
+    )
+    .task("t1")
+    .command(command)
+    .risk(risk)
+    .computer(Some("Studio"))
+    .folder(Some("~/work/orbist"))
+    .action(primary("Allow once"))
+    .action(secondary("Always for this project", Hotkey::Primary("2")))
+    .action(secondary("Deny", Hotkey::Primary("shift-d")))
 }
 
 #[gpui::test]
-fn no_field_focused_auto_card_focuses_card_and_ignores_enter_until_ctrl_j(
-    cx: &mut TestAppContext,
-) {
+fn no_field_focused_auto_card_focuses_card_and_ignores_enter_until_ctrl_j(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("temporary home");
     let first = home(folder.path());
     let (shell, cx) = window(cx, &first);
@@ -347,7 +369,10 @@ fn no_field_focused_auto_card_focuses_card_and_ignores_enter_until_ctrl_j(
         cx.executor().advance_clock(Duration::from_secs(2));
         cx.run_until_parked();
     }
-    assert_eq!(overlay(&shell, cx), Some(orbist_desktop::session::Overlay::Cards));
+    assert_eq!(
+        overlay(&shell, cx),
+        Some(orbist_desktop::session::Overlay::Cards)
+    );
     assert!(
         cx.update(|window, cx| shell.read(cx).card_is_focused(window)),
         "automatically opened card must focus the card container itself"
@@ -510,9 +535,21 @@ fn live_approval_stack_and_detail_sheet_match(cx: &mut TestAppContext) {
             card.folder.clone().unwrap_or_default(),
         )
     });
-    assert!(!computer.is_empty(), "live approval card must carry computer");
-    assert!(!folder_str.is_empty(), "live approval card must carry folder");
-    let expected_parts = [command, computer.as_str(), folder_str.as_str(), deny.as_str(), "Allow once, ⏎"];
+    assert!(
+        !computer.is_empty(),
+        "live approval card must carry computer"
+    );
+    assert!(
+        !folder_str.is_empty(),
+        "live approval card must carry folder"
+    );
+    let expected_parts = [
+        command,
+        computer.as_str(),
+        folder_str.as_str(),
+        deny.as_str(),
+        "Allow once, ⏎",
+    ];
     common::assert_seen(cx, &["Push to main?"]);
     for part in expected_parts {
         if part == computer.as_str() || part == folder_str.as_str() {
@@ -627,12 +664,11 @@ fn approval_bounds_hold_across_scales_locales_and_viewports(cx: &mut TestAppCont
     for language in ["English", "Deutsch", "العربية"] {
         for scale in [100_u16, 150_u16] {
             for (width, height) in [(1440.0, 900.0), (1000.0, 700.0)] {
-                let workspace = orbist_desktop::fixture::FixtureWorkspace::with_cards(vec![
-                    approval_card(
+                let workspace =
+                    orbist_desktop::fixture::FixtureWorkspace::with_cards(vec![approval_card(
                         Some("rm -rf target/release && git push origin main"),
                         Some("network"),
-                    ),
-                ]);
+                    )]);
                 let mut appearance = workspace.settings_data.appearance();
                 language.clone_into(&mut appearance.language);
                 appearance.scale = scale;
@@ -643,7 +679,11 @@ fn approval_bounds_hold_across_scales_locales_and_viewports(cx: &mut TestAppCont
                 let items = common::laid_out(cx);
                 let dialog = items
                     .iter()
-                    .find(|(label, _)| label.starts_with("Cards,") || label.starts_with("Karten,") || label.contains("البطاقات"))
+                    .find(|(label, _)| {
+                        label.starts_with("Cards,")
+                            || label.starts_with("Karten,")
+                            || label.contains("البطاقات")
+                    })
                     .map(|(_, bounds)| *bounds);
                 assert!(
                     dialog.is_some(),

@@ -635,6 +635,7 @@ impl Shell {
     }
 
     pub fn open_overlay(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Delegates to open_overlay_from, which traces overlay opening");
         self.open_overlay_from(
             overlay,
             crate::card_guard::OpenSource::UserOpened,
@@ -1471,6 +1472,7 @@ impl Shell {
     }
 
     pub fn turn_card(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Cycles cards within the open overlay without deciding them");
         if self.session.overlay() != Some(&Overlay::Cards) {
             return;
         }
@@ -2710,7 +2712,9 @@ impl Shell {
         let next = match stroke {
             "up" => self.approval_cmd_index.saturating_sub(1),
             "down" => (self.approval_cmd_index + 1).min(max_index),
-            "pageup" => self.approval_cmd_index.saturating_sub(approval::VISIBLE_LINES),
+            "pageup" => self
+                .approval_cmd_index
+                .saturating_sub(approval::VISIBLE_LINES),
             "pagedown" => (self.approval_cmd_index + approval::VISIBLE_LINES).min(max_index),
             "home" => 0,
             "end" => max_index,
@@ -2814,7 +2818,9 @@ impl Shell {
         if matches!(
             stroke.as_str(),
             "up" | "down" | "pageup" | "pagedown" | "home" | "end"
-        ) && self.active_card().is_some_and(|card| approval::is_approval(&card))
+        ) && self
+            .active_card()
+            .is_some_and(|card| approval::is_approval(&card))
         {
             self.scroll_approval_command(&stroke, cx);
             return;

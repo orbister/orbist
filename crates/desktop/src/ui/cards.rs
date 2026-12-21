@@ -1186,6 +1186,7 @@ fn put_every(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div
 }
 
 pub fn stack(shell: &Shell, viewport: Size<Pixels>, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders the card stack dialog; user actions trace separately");
     let cards = shell.cards();
     let view = shell.deck.view;
     let current = shell.deck.current(&cards);

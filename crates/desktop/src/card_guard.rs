@@ -64,6 +64,7 @@ pub struct CardGuardDecision {
 
 #[must_use]
 pub const fn decide_card_interaction(input: CardGuardInput) -> CardGuardDecision {
+    orbist_trace::skip!("Pure decision table; callers trace overlay open and card actions");
     let busy_typing = input.field_focused || input.draft_present;
     let open = match input.open_source {
         OpenSource::Automatic if busy_typing => OpenPolicy::DeferWithCount,
@@ -242,6 +243,7 @@ mod proofs {
     };
 
     fn any_source() -> OpenSource {
+        orbist_trace::skip!("Kani proof input generator");
         match kani::any::<u8>() % 3 {
             0 => OpenSource::Automatic,
             1 => OpenSource::UserOpened,
@@ -250,10 +252,12 @@ mod proofs {
     }
 
     fn any_kind() -> GuardCardKind {
+        orbist_trace::skip!("Kani proof input generator");
         GuardCardKind::ALL[usize::from(kani::any::<u8>() % 6)]
     }
 
     fn any_input() -> CardGuardInput {
+        orbist_trace::skip!("Kani proof input generator");
         CardGuardInput {
             field_focused: kani::any(),
             draft_present: kani::any(),
@@ -266,6 +270,7 @@ mod proofs {
 
     #[kani::proof]
     fn never_answers_unopened_card() {
+        orbist_trace::skip!("Kani formal verification harness");
         let mut input = any_input();
         input.open_source = OpenSource::Automatic;
         let decision = decide_card_interaction(input);
@@ -275,6 +280,7 @@ mod proofs {
 
     #[kani::proof]
     fn never_answers_on_repeat_or_in_flight() {
+        orbist_trace::skip!("Kani formal verification harness");
         let input = any_input();
         kani::assume(input.key_repeat || input.key_in_flight);
         let decision = decide_card_interaction(input);
@@ -284,6 +290,7 @@ mod proofs {
 
     #[kani::proof]
     fn never_opens_over_typing_or_draft() {
+        orbist_trace::skip!("Kani formal verification harness");
         let mut input = any_input();
         input.open_source = OpenSource::Automatic;
         kani::assume(input.field_focused || input.draft_present);
@@ -294,6 +301,7 @@ mod proofs {
 
     #[kani::proof]
     fn focused_field_always_receives_keys() {
+        orbist_trace::skip!("Kani formal verification harness");
         let mut input = any_input();
         input.field_focused = true;
         let decision = decide_card_interaction(input);

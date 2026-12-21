@@ -77,10 +77,20 @@ pub fn risk_display(risk: Option<&str>) -> RiskDisplay {
 pub fn meta_line(card: &Card) -> String {
     orbist_trace::skip!("Pure approval metadata line formatter");
     let mut parts = vec![risk_display(card.risk.as_deref()).label.to_owned()];
-    if let Some(computer) = card.computer.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(computer) = card
+        .computer
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         parts.push(computer.to_owned());
     }
-    if let Some(folder) = card.folder.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(folder) = card
+        .folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         parts.push(folder.to_owned());
     }
     parts.join(" · ")
@@ -184,7 +194,11 @@ pub fn render(shell: &Shell, card: &Card, inline: bool, cx: &mut Context<Shell>)
                 .gap(px(8.0))
                 .w_full()
                 .min_w_0()
-                .child(mono("$".to_owned(), 12.5).flex_none().text_color(theme::accent()))
+                .child(
+                    mono("$".to_owned(), 12.5)
+                        .flex_none()
+                        .text_color(theme::accent()),
+                )
                 .child(div().flex_1().min_w_0().child(command_scroll))
                 .children(copy_button),
         )
@@ -278,39 +292,39 @@ pub fn render(shell: &Shell, card: &Card, inline: bool, cx: &mut Context<Shell>)
     let actions = card_guard::ordered_approval_actions(card)
         .into_iter()
         .map(|(index, action)| {
-        let label = card.action_label(action).to_owned();
-        let cap = hotkey_cap(action.hotkey);
-        let accessible = cap
-            .as_deref()
-            .map_or_else(|| label.clone(), |cap| labelled(&label, cap));
-        let id = SharedString::from(if inline {
-            format!("inline-action-{index}")
-        } else {
-            format!("card-action-{index}")
+            let label = card.action_label(action).to_owned();
+            let cap = hotkey_cap(action.hotkey);
+            let accessible = cap
+                .as_deref()
+                .map_or_else(|| label.clone(), |cap| labelled(&label, cap));
+            let id = SharedString::from(if inline {
+                format!("inline-action-{index}")
+            } else {
+                format!("card-action-{index}")
+            });
+            button(id, accessible)
+                .flex_none()
+                .h(px(32.0))
+                .px(px(12.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(if action.primary {
+                    theme::accent()
+                } else {
+                    theme::hairline_strong()
+                })
+                .bg(if action.primary && !shell.deck.inert(card) {
+                    theme::accent_wash()
+                } else {
+                    theme::clear()
+                })
+                .text_size(size_of(13.0))
+                .child(label)
+                .children(cap.map(keycap))
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.act(index, window, cx);
+                }))
         });
-        button(id, accessible)
-            .flex_none()
-            .h(px(32.0))
-            .px(px(12.0))
-            .rounded(px(10.0))
-            .border_1()
-            .border_color(if action.primary {
-                theme::accent()
-            } else {
-                theme::hairline_strong()
-            })
-            .bg(if action.primary && !shell.deck.inert(card) {
-                theme::accent_wash()
-            } else {
-                theme::clear()
-            })
-            .text_size(size_of(13.0))
-            .child(label)
-            .children(cap.map(keycap))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.act(index, window, cx);
-            }))
-    });
     div()
         .id(SharedString::from(if inline {
             format!("approval-body-inline-{}", card.id)
