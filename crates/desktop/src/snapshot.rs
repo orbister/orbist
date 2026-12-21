@@ -334,6 +334,7 @@ fn state(name: &str) -> anyhow::Result<State> {
 }
 
 pub fn capture(name: &str, output: &Path, width: f32, height: f32) -> anyhow::Result<()> {
+    orbist_trace::skip!("Offscreen fixture rendering does not access live user events");
     if name == "notification-translated" {
         crate::locale::choose("Deutsch");
     }
