@@ -299,6 +299,20 @@ fn identity_claims_are_checked_branch_by_branch() -> Test {
         denied
     );
     assert_eq!(
+        attempt(|c, _| c.subject = "s\n".into(), "orbist", 5).map(|_| ()),
+        denied
+    );
+    let view = attempt(
+        |c, _| {
+            c.login = Some("l\n".into());
+            c.email = "m".into();
+        },
+        "orbist",
+        5,
+    )?
+    .ok_or(Reason::Denied)?;
+    assert_eq!(view.display_name, "m");
+    assert_eq!(
         attempt(|c, _| c.subject = "x".repeat(256), "orbist", 5).map(|_| ()),
         denied
     );

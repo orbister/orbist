@@ -178,6 +178,7 @@ orbist-remote = [
 orbist-cloud = [
     "identity.rs:Profile::prompt",
     "identity.rs:Profile::sign_in",
+    "identity.rs:visible_name",
     "ledger.rs:Usage::check_month",
     "ledger.rs:Usage::check_slots",
     "ledger.rs:Usage::check_storage",

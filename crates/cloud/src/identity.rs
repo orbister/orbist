@@ -55,6 +55,11 @@ pub struct Profile {
     signed_in: Option<Subject>,
 }
 
+fn visible_name(value: &str) -> bool {
+    orbist_trace::skip!("Checks private identity text without recording the claim");
+    !value.trim().is_empty() && value.len() <= 255 && !value.contains(char::is_control)
+}
+
 impl Profile {
     #[must_use]
     pub fn prompt(&self, required: bool) -> bool {
@@ -80,9 +85,7 @@ impl Profile {
             || audience.is_empty()
             || claims.audience != audience
             || claims.expires <= now
-            || claims.subject.trim().is_empty()
-            || claims.subject.len() > 255
-            || claims.subject.contains(char::is_control)
+            || !visible_name(&claims.subject)
         {
             return Err(Reason::Denied);
         }
@@ -99,9 +102,7 @@ impl Profile {
             .login
             .into_iter()
             .chain([claims.email])
-            .find(|name| {
-                !name.trim().is_empty() && name.len() <= 255 && !name.contains(char::is_control)
-            })
+            .find(|name| visible_name(name))
             .unwrap_or_else(|| subject.subject.clone());
         Ok(Some(IdentityView {
             subject,
@@ -119,6 +120,25 @@ mod proofs {
 
     fn nonce<const N: usize>() -> [u8; N] {
         [0; N]
+    }
+
+    fn ascii_name(value: &str) -> bool {
+        assert!(value.len() <= 2 && value.is_ascii());
+        let bytes = value.as_bytes();
+        bytes.iter().any(|&b| b != b' ') && bytes.iter().all(|b| !b.is_ascii_control())
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn visible_name__ascii_claims() {
+        let value = match kani::any::<u8>() % 5 {
+            0 => "s",
+            1 => " ",
+            2 => "m",
+            3 => "l",
+            _ => "s\n",
+        };
+        assert_eq!(super::visible_name(value), ascii_name(value));
     }
 
     struct Client {
@@ -209,6 +229,7 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(33)]
     #[kani::stub(crate::envelope::random, nonce)]
+    #[kani::stub(super::visible_name, ascii_name)]
     fn profile_sign_in__authentication_and_binding_errors_prevent_discovery() {
         let mut profile = Profile::default();
         let fault = 1 + kani::any::<u8>() % 4;
@@ -229,6 +250,7 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(33)]
     #[kani::stub(crate::envelope::random, nonce)]
+    #[kani::stub(super::visible_name, ascii_name)]
     fn profile_sign_in__invalid_subject_prevents_discovery() {
         let mut profile = Profile::default();
         let client = Client {
@@ -248,7 +270,8 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(33)]
     #[kani::stub(crate::envelope::random, nonce)]
-    fn profile_sign_in__expiry_before_discovery_and_success_before_publish() {
+    #[kani::stub(super::visible_name, ascii_name)]
+    fn profile_sign_in__expiry_and_discovery_gate_publication() {
         let mut profile = Profile::default();
         let fault = if kani::any() { 0 } else { 7 };
         let now = kani::any();
