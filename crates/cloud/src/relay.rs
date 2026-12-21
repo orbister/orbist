@@ -1333,6 +1333,7 @@ mod proofs {
 
     #[kani::proof]
     #[kani::unwind(2)]
+    #[kani::solver(kissat)]
     fn cursor_tracker_accept__epochs_fence_replays_and_sequences_only_advance() {
         let mut tracker = CursorTracker::default();
         let workspace = Id::default();

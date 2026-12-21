@@ -51,7 +51,7 @@ expect() {
 }
 expect 0 "$good"
 group_arg=' rules' expected_packages='-p orbist-policy -p orbist-routing' expect 0 "$good" --group rules
-group_arg=' connections' expected_packages='-p orbist-cloud -p orbist-net -p orbist-remote --features orbist-cloud/legacy-fixtures' expect 0 "$good" --group connections
+group_arg=' connections-cloud' expected_packages='-p orbist-cloud --features orbist-cloud/legacy-fixtures' expect 0 "$good" --group connections-cloud
 expect 2 "$good" --group
 expect 1 "$good" --group unknown
 inventory=$'probe\nextra' target=' --harness probe' expect 0 "$good" --harness probe
