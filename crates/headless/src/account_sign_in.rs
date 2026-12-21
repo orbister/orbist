@@ -464,12 +464,13 @@ fn vendor_command(
     arguments: &[&str],
 ) -> io::Result<Command> {
     orbist_trace::skip!("Builds a command with private paths; callers record the outcome");
-    let mut launch = if execution::account_origin(&session.account) == execution::AccountOrigin::Native {
-        execution::NativeLaunch::system(session.harness)
-    } else {
-        execution::native_launch(session.harness, &session.root)
-    }
-    .ok_or_else(|| io::Error::from(io::ErrorKind::Unsupported))?;
+    let mut launch =
+        if execution::account_origin(&session.account) == execution::AccountOrigin::Native {
+            execution::NativeLaunch::system(session.harness)
+        } else {
+            execution::native_launch(session.harness, &session.root)
+        }
+        .ok_or_else(|| io::Error::from(io::ErrorKind::Unsupported))?;
     launch.arguments = arguments
         .iter()
         .map(|&argument| argument.to_owned())

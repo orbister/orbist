@@ -270,9 +270,7 @@ pub fn accounts(home: &Coordinator) -> Result<Vec<Account>, ReplicaError> {
                 .get("priority")
                 .and_then(|v| v.parse::<u32>().ok())
                 .unwrap_or(0);
-            let cap = pool_metrics
-                .get("cap")
-                .and_then(|v| v.parse::<u32>().ok());
+            let cap = pool_metrics.get("cap").and_then(|v| v.parse::<u32>().ok());
             let (auth_method, native_identity_changed) = if sign_in.harness == Harness::Antigravity
             {
                 let id_state = journal::get::<execution::AntigravityIdentityState>(

@@ -288,12 +288,30 @@ mod tests {
 
     #[test]
     fn identity_check_distinguishes_unverified_match_and_change() {
-        assert_eq!(check_identity_change(None, Some("abc")), IdentityCheck::Unverified);
-        assert_eq!(check_identity_change(Some("abc"), None), IdentityCheck::Unverified);
-        assert_eq!(check_identity_change(Some("abc"), Some("abc")), IdentityCheck::Matches);
-        assert_eq!(check_identity_change(Some("abc"), Some("def")), IdentityCheck::Changed);
-        assert_eq!(identity_digest("  User@Example.COM "), identity_digest("user@example.com"));
-        assert_ne!(identity_digest("a@example.com"), identity_digest("b@example.com"));
+        assert_eq!(
+            check_identity_change(None, Some("abc")),
+            IdentityCheck::Unverified
+        );
+        assert_eq!(
+            check_identity_change(Some("abc"), None),
+            IdentityCheck::Unverified
+        );
+        assert_eq!(
+            check_identity_change(Some("abc"), Some("abc")),
+            IdentityCheck::Matches
+        );
+        assert_eq!(
+            check_identity_change(Some("abc"), Some("def")),
+            IdentityCheck::Changed
+        );
+        assert_eq!(
+            identity_digest("  User@Example.COM "),
+            identity_digest("user@example.com")
+        );
+        assert_ne!(
+            identity_digest("a@example.com"),
+            identity_digest("b@example.com")
+        );
         assert_eq!(identity_digest("   "), None);
     }
 
@@ -302,8 +320,14 @@ mod tests {
         assert_eq!(account_origin("system-codex"), AccountOrigin::Native);
         assert_eq!(account_origin("system-claude"), AccountOrigin::Native);
         assert_eq!(account_origin("codex-1"), AccountOrigin::Saved);
-        assert_eq!(antigravity_auth_method(AccountOrigin::Saved, None), "file_token");
-        assert_eq!(antigravity_auth_method(AccountOrigin::Native, None), "system_cli");
+        assert_eq!(
+            antigravity_auth_method(AccountOrigin::Saved, None),
+            "file_token"
+        );
+        assert_eq!(
+            antigravity_auth_method(AccountOrigin::Native, None),
+            "system_cli"
+        );
         assert_eq!(
             antigravity_auth_method(AccountOrigin::Saved, Some("oauth_business")),
             "oauth_business"

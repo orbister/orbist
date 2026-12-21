@@ -75,10 +75,7 @@ pub fn refresh_models(
     journal.record(&changes)
 }
 
-pub fn listed_models(
-    journal: &impl Durable,
-    harness: Harness,
-) -> Result<Vec<Model>, ReplicaError> {
+pub fn listed_models(journal: &impl Durable, harness: Harness) -> Result<Vec<Model>, ReplicaError> {
     orbist_trace::skip!("Read-only listing of models previously reported by a harness");
     Ok(journal::read(journal, &listing_key(harness))?.unwrap_or_default())
 }

@@ -665,8 +665,12 @@ impl Service {
             let results = targets
                 .into_iter()
                 .map(|(harness, account)| {
-                    let outcome =
-                        transport.read_snapshot_with_options(harness, &account, false, allow_claude_usage);
+                    let outcome = transport.read_snapshot_with_options(
+                        harness,
+                        &account,
+                        false,
+                        allow_claude_usage,
+                    );
                     (harness, account, outcome)
                 })
                 .collect();
@@ -1872,7 +1876,10 @@ fn mark_quota_stale(home: &mut Coordinator) {
     }
 }
 
-fn find_quota_target(home: &mut Coordinator, identity: &str) -> Option<(execution::Harness, String)> {
+fn find_quota_target(
+    home: &mut Coordinator,
+    identity: &str,
+) -> Option<(execution::Harness, String)> {
     orbist_trace::skip!("Read-only lookup of a single connected or native account");
     if let Ok(accounts) = desktop::accounts(home)
         && let Some(account) = accounts
