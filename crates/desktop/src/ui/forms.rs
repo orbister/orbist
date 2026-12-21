@@ -346,6 +346,58 @@ impl Shell {
             .then_some(Intent::CancelAccount)
     }
 
+    fn save_system1_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Stores a System 1 key and enables optimization without tracing input");
+        let key = self.forms.system1_key.read(cx).value().trim().to_owned();
+        let Some(setup) = self.pages.system1_setup.clone() else {
+            return;
+        };
+        let board = self.sources().models();
+        let current_machine = board
+            .system1
+            .as_ref()
+            .map_or_default(|s| s.machine.as_str());
+        if current_machine != setup.machine {
+            self.pages.system1_setup = None;
+            self.forms
+                .system1_key
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            return;
+        }
+        let Some(provider) = board.system1_providers.get(setup.provider_index) else {
+            if let Some(active) = &mut self.pages.system1_setup {
+                active.error = Some(tr!("Choose an eligible provider first.").to_owned());
+            }
+            return;
+        };
+        if key.is_empty() {
+            if let Some(active) = &mut self.pages.system1_setup {
+                active.error = Some(tr!("Enter your API key to continue.").to_owned());
+            }
+            return;
+        }
+        if let Err(error) = self.sources().save_system1_token(&provider.key_name, &key) {
+            if let Some(active) = &mut self.pages.system1_setup {
+                active.error = Some(error);
+            }
+            return;
+        }
+        self.forms
+            .system1_key
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        match self.sources().edit_system1(&setup.pending_config) {
+            Ok(()) => {
+                self.pages.system1_setup = None;
+                self.pages.settings_error = None;
+            }
+            Err(error) => {
+                if let Some(active) = &mut self.pages.system1_setup {
+                    active.error = Some(error);
+                }
+            }
+        }
+    }
+
     pub(super) fn secret_entry(
         &mut self,
         intent: &Intent,
@@ -414,55 +466,7 @@ impl Shell {
                 None
             }
             Intent::System1SaveAndEnable => {
-                let key = self.forms.system1_key.read(cx).value().trim().to_owned();
-                let Some(setup) = self.pages.system1_setup.clone() else {
-                    return None;
-                };
-                let board = self.sources().models();
-                let current_machine = board
-                    .system1
-                    .as_ref()
-                    .map(|s| s.machine.as_str())
-                    .unwrap_or_default();
-                if current_machine != setup.machine {
-                    self.pages.system1_setup = None;
-                    self.forms
-                        .system1_key
-                        .update(cx, |input, cx| input.set_value("", window, cx));
-                    return None;
-                }
-                let Some(provider) = board.system1_providers.get(setup.provider_index) else {
-                    if let Some(active) = &mut self.pages.system1_setup {
-                        active.error = Some(tr!("Choose an eligible provider first.").to_owned());
-                    }
-                    return None;
-                };
-                if key.is_empty() {
-                    if let Some(active) = &mut self.pages.system1_setup {
-                        active.error = Some(tr!("Enter your API key to continue.").to_owned());
-                    }
-                    return None;
-                }
-                if let Err(error) = self.sources().save_system1_token(&provider.key_name, &key) {
-                    if let Some(active) = &mut self.pages.system1_setup {
-                        active.error = Some(error);
-                    }
-                    return None;
-                }
-                self.forms
-                    .system1_key
-                    .update(cx, |input, cx| input.set_value("", window, cx));
-                match self.sources().edit_system1(&setup.pending_config) {
-                    Ok(()) => {
-                        self.pages.system1_setup = None;
-                        self.pages.settings_error = None;
-                    }
-                    Err(error) => {
-                        if let Some(active) = &mut self.pages.system1_setup {
-                            active.error = Some(error);
-                        }
-                    }
-                }
+                self.save_system1_setup(window, cx);
                 None
             }
             Intent::CustomEndpoint(_) => {

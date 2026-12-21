@@ -800,11 +800,11 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
                 .get(state.route_sim_level)
                 .copied()
                 .unwrap_or("Medium");
-            let stage = crate::sources::SIM_STAGES
+            let sim_stage = crate::sources::SIM_STAGES
                 .get(state.route_sim_stage)
                 .copied()
                 .unwrap_or("Build");
-            match sources.simulate_route(kind, level, stage) {
+            match sources.simulate_route(kind, level, sim_stage) {
                 Ok(sim) => {
                     state.route_sim = Some(sim);
                     state.route_sim_error = None;
@@ -829,7 +829,6 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             }
             Err(error) => state.budget_error = Some(error),
         },
-        Intent::SaveBudget | Intent::System1SaveAndEnable => {}
         Intent::Cloud(action) => state.cloud.apply(action, sources),
         Intent::Open(tab) => state.open(*tab, sources),
         Intent::Theme(..)
@@ -1164,6 +1163,8 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::PromptRemoval(_)
         | Intent::ConfirmRemoval(_)
         | Intent::CancelDestructive
+        | Intent::SaveBudget
+        | Intent::System1SaveAndEnable
         | Intent::ToggleRecoveryGuide => {}
     }
     Effect::None

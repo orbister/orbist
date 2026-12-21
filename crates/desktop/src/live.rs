@@ -1454,6 +1454,40 @@ impl Workspace for LiveWorkspace {
         result
     }
 
+    fn pool_or_delivery_request(
+        &self,
+        card: &Card,
+        id: &str,
+        answer: &str,
+    ) -> Option<(&'static str, LocalRequest)> {
+        orbist_trace::skip!("Maps pool switch and delivery card answers to local requests");
+        if card.chip == Chip::Attention
+            && let Some(task) = id.strip_prefix("pool/")
+            && let Some(account) = answer.strip_prefix("Switch to ")
+        {
+            return Some((
+                "switch_account",
+                LocalRequest::SwitchHeldAccount {
+                    task: task.to_owned(),
+                    account: account.to_owned(),
+                },
+            ));
+        }
+        if card.chip == Chip::Merge
+            && let Some(task) = id.strip_prefix("delivery/")
+        {
+            return Some((
+                "deliver",
+                LocalRequest::Deliver {
+                    task: task.to_owned(),
+                    update: self.updates.get(id).cloned().unwrap_or_default(),
+                    action: answer.to_owned(),
+                },
+            ));
+        }
+        None
+    }
+
     fn decide(&self, card: &Card, answer: &str, replies: bool) -> Result<(), String> {
         if self
             .home
@@ -1503,28 +1537,8 @@ impl Workspace for LiveWorkspace {
             } else if card.chip == Chip::Attention && answer == "Retry" {
                 let task = id.strip_prefix("checkpoint/").unwrap_or(&id).to_owned();
                 ("retry", LocalRequest::Retry { task })
-            } else if card.chip == Chip::Attention
-                && let Some(task) = id.strip_prefix("pool/")
-                && let Some(account) = answer.strip_prefix("Switch to ")
-            {
-                (
-                    "switch_account",
-                    LocalRequest::SwitchHeldAccount {
-                        task: task.to_owned(),
-                        account: account.to_owned(),
-                    },
-                )
-            } else if card.chip == Chip::Merge
-                && let Some(task) = id.strip_prefix("delivery/")
-            {
-                (
-                    "deliver",
-                    LocalRequest::Deliver {
-                        task: task.to_owned(),
-                        update: self.updates.get(&id).cloned().unwrap_or_default(),
-                        action: answer.to_owned(),
-                    },
-                )
+            } else if let Some(pair) = self.pool_or_delivery_request(card, &id, answer) {
+                pair
             } else if card.chip == Chip::RequiredAction {
                 Self::approval_request(id, answer)
             } else if card.chip == Chip::Note && answer == "Pin to canvas" {

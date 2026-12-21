@@ -1057,6 +1057,55 @@ fn models() -> ModelBoard {
     }
 }
 
+fn format_fixture_simulation(
+    task_kind: &str,
+    level: &str,
+    stage: &str,
+    mode_name: String,
+    outcome: Option<(&str, &str)>,
+) -> crate::sources::RouteSimulationView {
+    orbist_trace::skip!("Formats fixture route simulation output");
+    let (tier, tier_reason) = orbist_engine::execution::tier_explanation(level, false, None);
+    let assumption = tr!(
+        "Simulated locally using production routing rules; no work launched and zero tokens spent."
+    )
+    .to_owned();
+    if let Some((model, account)) = outcome {
+        crate::sources::RouteSimulationView {
+            rule: format!("{task_kind} · {level} · {stage}"),
+            level: level.to_owned(),
+            stage: stage.to_owned(),
+            model: (model != "unassigned").then(|| model.to_owned()),
+            account: Some(account.to_owned()),
+            computer: Some("studio-mac".to_owned()),
+            mode: mode_name,
+            tier,
+            tier_reason,
+            allowance: "Known (40%, estimated)".to_owned(),
+            rejected: vec![(
+                "personal".to_owned(),
+                "Policy forbids this project".to_owned(),
+            )],
+            assumption,
+        }
+    } else {
+        crate::sources::RouteSimulationView {
+            rule: tr!("No eligible route").to_owned(),
+            level: level.to_owned(),
+            stage: stage.to_owned(),
+            model: None,
+            account: None,
+            computer: None,
+            mode: mode_name,
+            tier,
+            tier_reason,
+            allowance: tr!("Unavailable").to_owned(),
+            rejected: vec![],
+            assumption,
+        }
+    }
+}
+
 impl ModelSource for FixtureSettings {
     fn edit_system1(&self, config: &System1Config) -> Result<(), String> {
         orbist_trace::skip!(
@@ -1155,52 +1204,18 @@ impl ModelSource for FixtureSettings {
                 account: "work",
             },
         );
-        let (tier, tier_reason) = orbist_engine::execution::tier_explanation(level, false, None);
         let mode_name = crate::sources::ROUTING_MODES
             .get(board.routing_mode)
             .copied()
             .unwrap_or("Active")
             .to_owned();
-        Ok(match outcome {
-            Some(o) => crate::sources::RouteSimulationView {
-                rule: format!("{task_kind} · {level} · {stage}"),
-                level: level.to_owned(),
-                stage: stage.to_owned(),
-                model: (o.executes.model != "unassigned")
-                    .then(|| o.executes.model.to_owned()),
-                account: Some(o.executes.account.to_owned()),
-                computer: Some("studio-mac".to_owned()),
-                mode: mode_name,
-                tier,
-                tier_reason,
-                allowance: "Known (40%, estimated)".to_owned(),
-                rejected: vec![(
-                    "personal".to_owned(),
-                    "Policy forbids this project".to_owned(),
-                )],
-                assumption: tr!(
-                    "Simulated locally using production routing rules; no work launched and zero tokens spent."
-                )
-                .to_owned(),
-            },
-            None => crate::sources::RouteSimulationView {
-                rule: tr!("No eligible route").to_owned(),
-                level: level.to_owned(),
-                stage: stage.to_owned(),
-                model: None,
-                account: None,
-                computer: None,
-                mode: mode_name,
-                tier,
-                tier_reason,
-                allowance: tr!("Unavailable").to_owned(),
-                rejected: vec![],
-                assumption: tr!(
-                    "Simulated locally using production routing rules; no work launched and zero tokens spent."
-                )
-                .to_owned(),
-            },
-        })
+        Ok(format_fixture_simulation(
+            task_kind,
+            level,
+            stage,
+            mode_name,
+            outcome.map(|o| (o.executes.model, o.executes.account)),
+        ))
     }
     fn set_routing_mode(&self, mode: usize) {
         self.models.borrow_mut().routing_mode = mode;

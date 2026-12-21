@@ -1029,6 +1029,12 @@ fn decisions(
         );
     }
     append_switches(&mut rows, shell, board, s, config, state, cx);
+    rows.push(connection_check_row(state, cx));
+    divided(rows).into_any_element()
+}
+
+fn connection_check_row(state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders local System 1 connection check row");
     let test_btn = outline(
         tr!("Test connection"),
         tr!("Test connection"),
@@ -1038,31 +1044,28 @@ fn decisions(
     let test_note = state.system1_test.as_deref().unwrap_or(tr!(
         "Checks local key readiness only. Never submits samples silently."
     ));
-    rows.push(
-        row(format!("row-{}", tr!("Connection check")))
-            .child(super::super::common::glyph("check", 16.0, theme::muted()))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(150.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(3.0))
-                    .child(
-                        label(tr!("Connection check")).child(
-                            div()
-                                .min_w_0()
-                                .text_size(size_of(14.0))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .child(tr!("Connection check")),
-                        ),
-                    )
-                    .child(label(test_note.to_owned()).child(quiet(test_note.to_owned()))),
-            )
-            .child(test_btn)
-            .into_any_element(),
-    );
-    divided(rows).into_any_element()
+    row(format!("row-{}", tr!("Connection check")))
+        .child(super::super::common::glyph("check", 16.0, theme::muted()))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(150.0))
+                .flex()
+                .flex_col()
+                .gap(px(3.0))
+                .child(
+                    label(tr!("Connection check")).child(
+                        div()
+                            .min_w_0()
+                            .text_size(size_of(14.0))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child(tr!("Connection check")),
+                    ),
+                )
+                .child(label(test_note.to_owned()).child(quiet(test_note.to_owned()))),
+        )
+        .child(test_btn)
+        .into_any_element()
 }
 
 fn system1_key_setup(
@@ -1139,60 +1142,52 @@ fn system1_key_setup(
         return Some(content.into_any_element());
     }
     if !has_ready && !board.system1_providers.is_empty() {
-        return Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .px(px(16.0))
-                .py(px(10.0))
-                .opacity(0.65)
-                .child(
-                    label(tr!("API key (off until setup)"))
-                        .child(quiet(tr!("API key (off until setup)"))),
-                )
-                .child(
-                    control(
-                        "system1-key-disabled",
-                        gpui::Role::Label,
-                        tr!("API key field disabled until System 1 is switched on"),
-                    )
-                    .h(px(34.0))
-                    .px(px(12.0))
-                    .flex()
-                    .items_center()
-                    .rounded(px(8.0))
-                    .border_1()
-                    .border_color(theme::hairline())
-                    .bg(theme::raised())
-                    .child(quiet("••••••••••••")),
-                )
-                .child(quiet(tr!(
-                    "Switch on Enable System 1 to enter a key and finish setup."
-                )))
-                .into_any_element(),
-        );
+        return Some(system1_disabled_key_row());
     }
     None
 }
 
-fn append_switches(
-    rows: &mut Vec<AnyElement>,
-    shell: &Shell,
-    board: &ModelBoard,
+fn system1_disabled_key_row() -> AnyElement {
+    orbist_trace::skip!("Renders disabled masked API key placeholder before setup");
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .px(px(16.0))
+        .py(px(10.0))
+        .opacity(0.65)
+        .child(
+            label(tr!("API key (off until setup)")).child(quiet(tr!("API key (off until setup)"))),
+        )
+        .child(
+            control(
+                "system1-key-disabled",
+                gpui::Role::Label,
+                tr!("API key field disabled until System 1 is switched on"),
+            )
+            .h(px(34.0))
+            .px(px(12.0))
+            .flex()
+            .items_center()
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(theme::hairline())
+            .bg(theme::raised())
+            .child(quiet("••••••••••••")),
+        )
+        .child(quiet(tr!(
+            "Switch on Enable System 1 to enter a key and finish setup."
+        )))
+        .into_any_element()
+}
+
+fn system1_enable_row(
     s: &System1Snapshot,
     config: &System1Config,
     state: &PageState,
     cx: &mut Context<Shell>,
-) {
-    orbist_trace::skip!(
-        "append_switches only builds view elements from current state and changes nothing"
-    );
-    let coverage = if s.effective.enabled && s.effective.standalone && !s.hooks.is_empty() {
-        tr!("CLI coverage · {hooks}", hooks = s.hooks.join(", "))
-    } else {
-        tr!("Orbist only").to_owned()
-    };
+) -> AnyElement {
+    orbist_trace::skip!("Renders the Enable System 1 toggle and applied/pending status");
     let enable_on = state.system1_setup.is_some() || config.enabled;
     let enable_toggle = System1Config {
         enabled: !enable_on,
@@ -1221,13 +1216,33 @@ fn append_switches(
         Intent::System1(enable_toggle),
         cx,
     ));
-    rows.push(lined(
+    lined(
         "power",
         tr!("Enable System 1"),
         tr!("Requires a configured provider API key"),
         tr!("Requires a configured provider API key").to_owned(),
         enable_controls,
-    ));
+    )
+}
+
+fn append_switches(
+    rows: &mut Vec<AnyElement>,
+    shell: &Shell,
+    board: &ModelBoard,
+    s: &System1Snapshot,
+    config: &System1Config,
+    state: &PageState,
+    cx: &mut Context<Shell>,
+) {
+    orbist_trace::skip!(
+        "append_switches only builds view elements from current state and changes nothing"
+    );
+    let coverage = if s.effective.enabled && s.effective.standalone && !s.hooks.is_empty() {
+        tr!("CLI coverage · {hooks}", hooks = s.hooks.join(", "))
+    } else {
+        tr!("Orbist only").to_owned()
+    };
+    rows.push(system1_enable_row(s, config, state, cx));
     if !s.effective.enabled
         && let Some(setup_row) = system1_key_setup(shell, board, state, cx)
     {
@@ -1692,83 +1707,69 @@ fn simulator(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyEl
         );
     }
     if let Some(sim) = &state.route_sim {
-        let model = sim.model.as_deref().unwrap_or(tr!("Unassigned"));
-        let account = sim.account.as_deref().unwrap_or(tr!("None"));
-        let computer = sim.computer.as_deref().unwrap_or(tr!("None"));
-        let chain = format!(
-            "{} → {} → {} → {} → {}",
-            sim.rule, sim.level, model, account, computer
-        );
+        rows.extend(simulator_result(sim));
+    }
+    divided(rows).into_any_element()
+}
+
+fn simulator_result(sim: &crate::sources::RouteSimulationView) -> Vec<AnyElement> {
+    orbist_trace::skip!("Renders read-only routing simulation outcome rows");
+    let model = sim.model.as_deref().unwrap_or(tr!("Unassigned"));
+    let account = sim.account.as_deref().unwrap_or(tr!("None"));
+    let computer = sim.computer.as_deref().unwrap_or(tr!("None"));
+    let chain = format!(
+        "{} → {} → {} → {} → {}",
+        sim.rule, sim.level, model, account, computer
+    );
+    let tier = format!("{} · {}", sim.tier, sim.tier_reason);
+    let labeled_row = |spoken: String, heading: &'static str, body: String| {
+        row(spoken)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(150.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .child(
+                        label(heading).child(
+                            div()
+                                .min_w_0()
+                                .text_size(size_of(14.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .child(heading),
+                        ),
+                    )
+                    .child(quiet(body)),
+            )
+            .into_any_element()
+    };
+    let mut rows = vec![
+        labeled_row(chain.clone(), tr!("Decision path"), chain),
+        labeled_row(tier.clone(), tr!("Tier"), tier),
+        row(sim.allowance.clone())
+            .child(titled(tr!("Allowance").to_owned(), sim.allowance.clone()))
+            .into_any_element(),
+    ];
+    if !sim.rejected.is_empty() {
+        let text = sim
+            .rejected
+            .iter()
+            .map(|(who, why)| format!("{who}: {why}"))
+            .collect::<Vec<_>>()
+            .join(" · ");
         rows.push(
-            row(chain.clone())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(150.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(3.0))
-                        .child(
-                            label(tr!("Decision path")).child(
-                                div()
-                                    .min_w_0()
-                                    .text_size(size_of(14.0))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .child(tr!("Decision path")),
-                            ),
-                        )
-                        .child(quiet(chain)),
-                )
-                .into_any_element(),
-        );
-        let tier = format!("{} · {}", sim.tier, sim.tier_reason);
-        rows.push(
-            row(tier.clone())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(150.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(3.0))
-                        .child(
-                            label(tr!("Tier")).child(
-                                div()
-                                    .min_w_0()
-                                    .text_size(size_of(14.0))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .child(tr!("Tier")),
-                            ),
-                        )
-                        .child(quiet(tier)),
-                )
-                .into_any_element(),
-        );
-        rows.push(
-            row(sim.allowance.clone())
-                .child(titled(tr!("Allowance").to_owned(), sim.allowance.clone()))
-                .into_any_element(),
-        );
-        if !sim.rejected.is_empty() {
-            let text = sim
-                .rejected
-                .iter()
-                .map(|(who, why)| format!("{who}: {why}"))
-                .collect::<Vec<_>>()
-                .join(" · ");
-            rows.push(
-                row(text.clone())
-                    .child(titled(tr!("Rejected alternatives").to_owned(), text))
-                    .into_any_element(),
-            );
-        }
-        rows.push(
-            row(sim.assumption.clone())
-                .child(quiet(sim.assumption.clone()))
+            row(text.clone())
+                .child(titled(tr!("Rejected alternatives").to_owned(), text))
                 .into_any_element(),
         );
     }
-    divided(rows).into_any_element()
+    rows.push(
+        row(sim.assumption.clone())
+            .child(quiet(sim.assumption.clone()))
+            .into_any_element(),
+    );
+    rows
 }
 
 type LimitChange = fn(&mut orbist_engine::execution::limits::Limits, u64);
@@ -1971,18 +1972,17 @@ fn budget_control(
         }
         return group.into_any_element();
     }
-    let (spoken, text) = match &board.ask_above {
-        Some(value) => (
+    let (spoken, text) = if let Some(value) = &board.ask_above {
+        (
             tr!("Ask before spending more than ${a0}", a0 = value),
             format!("${value}"),
-        ),
-        None => {
-            let unset = tr!("Not configured");
-            (
-                tr!("Ask before spending more than: {state}", state = unset),
-                unset.to_owned(),
-            )
-        }
+        )
+    } else {
+        let unset = tr!("Not configured");
+        (
+            tr!("Ask before spending more than: {state}", state = unset),
+            unset.to_owned(),
+        )
     };
     act(spoken, Intent::EditBudget, cx)
         .min_h(px(30.0))

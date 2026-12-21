@@ -2522,7 +2522,7 @@ impl ModelSource for Home {
                 level: level.to_owned(),
                 stage: stage.to_owned(),
             })
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| error.clone())?;
         let orbist_protocol::LocalReply::Output(value) = reply else {
             return Err(tr!("Route simulation is unavailable.").to_owned());
         };

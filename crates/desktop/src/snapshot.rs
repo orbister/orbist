@@ -66,6 +66,7 @@ fn light(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
 }
 
 fn card_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Selects a static card snapshot state");
     Some(match name {
         "stack-open" => open(Overlay::Cards),
         "cards-list" => State {
@@ -182,43 +183,8 @@ fn record_state(name: &str) -> State {
     state
 }
 
-fn settings_state(name: &str) -> Option<State> {
-    orbist_trace::skip!("Builds a static settings snapshot state");
-    if name == "settings-appearance-light" {
-        return Some(State {
-            tab: Some(SettingsTab::Appearance),
-            prepare: Some(light),
-            ..open(Overlay::Settings)
-        });
-    }
-    if name == "settings-devices-invite" {
-        return Some(State {
-            prepare: Some(|shell, window, cx| {
-                shell.show_settings(SettingsTab::Devices, window, cx);
-                shell.run_setting(&Intent::InvitePhone, window, cx);
-            }),
-            ..open(Overlay::Settings)
-        });
-    }
-    if let Some(rule) = name.strip_prefix("settings-schedule-preview") {
-        let long = rule == "-long";
-        return Some(State {
-            workspace: FixtureWorkspace::crowded(),
-            prepare: Some(if long {
-                |shell, window, cx| {
-                    crate::locale::choose("Deutsch");
-                    shell.show_settings(SettingsTab::AutomationRule(0), window, cx);
-                    shell.run_setting(&Intent::PreviewRule(0), window, cx);
-                }
-            } else {
-                |shell, window, cx| {
-                    shell.show_settings(SettingsTab::AutomationRule(0), window, cx);
-                    shell.run_setting(&Intent::PreviewRule(0), window, cx);
-                }
-            }),
-            ..open(Overlay::Settings)
-        });
-    }
+fn limits_or_routing_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Builds static Limits, Token optimization, or Routing snapshot states");
     if name == "settings-limits-unset" {
         let workspace = FixtureWorkspace::every_state();
         workspace.settings_data.models.borrow_mut().ask_above = None;
@@ -300,6 +266,49 @@ fn settings_state(name: &str) -> Option<State> {
             prepare: Some(|shell, window, cx| {
                 shell.show_settings(SettingsTab::Routing, window, cx);
                 shell.run_setting(&Intent::RunSimulation, window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    None
+}
+
+fn settings_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Builds a static settings snapshot state");
+    if let Some(state) = limits_or_routing_state(name) {
+        return Some(state);
+    }
+    if name == "settings-appearance-light" {
+        return Some(State {
+            tab: Some(SettingsTab::Appearance),
+            prepare: Some(light),
+            ..open(Overlay::Settings)
+        });
+    }
+    if name == "settings-devices-invite" {
+        return Some(State {
+            prepare: Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Devices, window, cx);
+                shell.run_setting(&Intent::InvitePhone, window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    if let Some(rule) = name.strip_prefix("settings-schedule-preview") {
+        let long = rule == "-long";
+        return Some(State {
+            workspace: FixtureWorkspace::crowded(),
+            prepare: Some(if long {
+                |shell, window, cx| {
+                    crate::locale::choose("Deutsch");
+                    shell.show_settings(SettingsTab::AutomationRule(0), window, cx);
+                    shell.run_setting(&Intent::PreviewRule(0), window, cx);
+                }
+            } else {
+                |shell, window, cx| {
+                    shell.show_settings(SettingsTab::AutomationRule(0), window, cx);
+                    shell.run_setting(&Intent::PreviewRule(0), window, cx);
+                }
             }),
             ..open(Overlay::Settings)
         });
