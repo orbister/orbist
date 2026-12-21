@@ -175,6 +175,26 @@ fn pair(first: &str, second: &str) -> (String, String) {
     (low, high)
 }
 
+fn writer_visible(reachable: bool, authority: impl FnOnce() -> bool) -> bool {
+    reachable && authority()
+}
+
+fn select_writer<T>(
+    visible: impl Iterator<Item = T>,
+    generation: impl FnMut(&T) -> Option<u64>,
+    fallback: impl FnOnce() -> Option<T>,
+) -> Result<T, Unsupported> {
+    visible
+        .max_by_key(generation)
+        .or_else(fallback)
+        .ok_or(Unsupported("no writer"))
+}
+
+fn quorum(reachability: impl ExactSizeIterator<Item = bool>) -> bool {
+    let voters = reachability.len();
+    reachability.filter(|reachable| *reachable).count() > voters / 2
+}
+
 impl World {
     pub(crate) fn new(home: &str, network: MemoryNetwork) -> Self {
         let mut world = Self {
@@ -403,13 +423,17 @@ impl World {
         self.replicas.len()
     }
 
+    pub(crate) fn reachable(&self, name: &str, viewer: &str) -> bool {
+        self.running(name) && self.connected(name, viewer)
+    }
+
     pub(crate) fn writers(&self, viewer: &str) -> Vec<String> {
         self.replicas
             .iter()
             .filter(|(name, holder)| {
-                self.running(name)
-                    && self.connected(name, viewer)
-                    && holder.link.lock().authority().is_some()
+                writer_visible(self.reachable(name, viewer), || {
+                    holder.link.lock().authority().is_some()
+                })
             })
             .map(|(name, _)| name.clone())
             .collect()
@@ -421,11 +445,11 @@ impl World {
     }
 
     pub(crate) fn writer(&self, viewer: &str) -> Result<String, Unsupported> {
-        self.writers(viewer)
-            .into_iter()
-            .max_by_key(|name| self.replica(name).map(|link| link.lock().generation()).ok())
-            .or_else(|| self.writers(&self.home).into_iter().next())
-            .ok_or(Unsupported("no writer"))
+        select_writer(
+            self.writers(viewer).into_iter(),
+            |name| self.replica(name).map(|link| link.lock().generation()).ok(),
+            || self.writers(&self.home).into_iter().next(),
+        )
     }
 
     pub(crate) fn journal(&self, viewer: &str) -> Result<Replicated<Follower>, Unsupported> {
@@ -475,12 +499,11 @@ impl World {
     }
 
     pub(crate) fn quorate(&self, device: &str) -> bool {
-        let reachable = self
-            .replicas
-            .keys()
-            .filter(|name| self.running(name) && self.connected(name, device))
-            .count();
-        reachable * 2 > self.replicas.len()
+        quorum(
+            self.replicas
+                .keys()
+                .map(|name| self.reachable(name, device)),
+        )
     }
 
     pub(crate) fn target(&self, name: &str) -> NavigationTarget {
@@ -522,5 +545,110 @@ impl World {
             self.projects.push(name.to_owned());
         }
         self.target(name)
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    #[kani::proof]
+    fn writer_visible__fenced_or_unreachable() {
+        let reachable = kani::any();
+        let authorized = kani::any();
+        let mut queried = false;
+        let visible = writer_visible(reachable, || {
+            queried = true;
+            authorized
+        });
+        assert_eq!(queried, reachable);
+        if visible {
+            assert!(reachable && authorized);
+        } else {
+            assert!(!reachable || !authorized);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn select_writer__highest_visible_generation() {
+        let generations: [Option<u64>; 3] = kani::any();
+        let visible: [bool; 3] = kani::any();
+        let home: Option<usize> = kani::any();
+        let mut consulted = false;
+        let result = select_writer(
+            (0..3).filter(|&i| visible[i]),
+            |&i| generations[i],
+            || {
+                consulted = true;
+                home
+            },
+        );
+        if visible == [false; 3] {
+            assert!(consulted);
+            assert_eq!(result.ok(), home);
+        } else {
+            assert!(!consulted);
+            let winner = result.unwrap();
+            assert!(visible[winner]);
+            for i in 0..3 {
+                if visible[i] {
+                    assert!(generations[winner] >= generations[i]);
+                    if generations[winner] == generations[i] {
+                        assert!(winner >= i);
+                    }
+                }
+            }
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn quorum__disjoint_partitions() {
+        let running: [bool; 4] = kani::any();
+        let left: [bool; 4] = kani::any();
+        let voters: usize = kani::any();
+        kani::assume((1..=4).contains(&voters));
+        let majority = |side| quorum((0..voters).map(|i| running[i] && left[i] == side));
+        let a = majority(true);
+        let b = majority(false);
+        assert!(!(a && b));
+        if voters == 3 && running[..3] == [true; 3] {
+            assert!(a || b);
+        }
+        if voters == 3 && !running[2] {
+            assert_eq!(a, running[0] && running[1] && left[0] && left[1]);
+        }
+        kani::cover!(voters == 3 && !running[2] && a);
+        kani::cover!(voters == 4 && running == [true; 4] && !a && !b);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn pair__undirected_partition_key() {
+        let names = ["a", "ab", "b"];
+        let first = names[usize::from(kani::any::<u8>() % 3)];
+        let second = names[usize::from(kani::any::<u8>() % 3)];
+        let key = pair(first, second);
+        assert_eq!(key, pair(second, first));
+        assert!(key.0 <= key.1);
+        assert!((key.0 == first && key.1 == second) || (key.0 == second && key.1 == first));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partition_key_preserves_both_endpoints() {
+        for first in ["a", "ab", "b"] {
+            for second in ["a", "ab", "b"] {
+                let key = pair(first, second);
+                assert_eq!(key, pair(second, first));
+                assert_eq!(key.0, first.min(second));
+                assert_eq!(key.1, first.max(second));
+            }
+        }
     }
 }

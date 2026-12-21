@@ -132,3 +132,23 @@ pub(super) fn consent(reason: &str) -> Option<Consent> {
     .into_iter()
     .find(|consent| consent.to_string() == reason)
 }
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    #[kani::proof]
+    fn tolerated__only_missing_replication() {
+        let case = kani::any::<u8>();
+        let write = match case {
+            0 => Ok(()),
+            1 => Err(ReplicaError::Unreplicated),
+            2 => Err(ReplicaError::NotLeader),
+            3 => Err(ReplicaError::Contested),
+            4 => Err(ReplicaError::AlreadyLeading),
+            5 => Err(ReplicaError::Unconfirmed),
+            _ => Err(ReplicaError::MissingCriteria),
+        };
+        assert_eq!(tolerated(&write).is_ok(), case <= 1);
+    }
+}

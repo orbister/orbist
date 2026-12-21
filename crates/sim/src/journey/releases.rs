@@ -39,13 +39,8 @@ impl ExternalService for Remote<'_> {
     }
 
     fn reconcile(&mut self, _effect: &str) -> (EffectOutcome, Option<String>) {
-        if !self.reachable {
-            (EffectOutcome::Uncertain, None)
-        } else if self.service.done(&self.delivery) {
-            (EffectOutcome::ConfirmedSuccess, Some(self.delivery.clone()))
-        } else {
-            (EffectOutcome::ConfirmedNotApplied, None)
-        }
+        self.service
+            .reconcile(self.reachable, &self.delivery, &self.delivery)
     }
 }
 
@@ -174,5 +169,40 @@ impl Sim {
             ) => self.world.refuse(device, &error.to_string()),
             Err(ForgeError::Refused(_) | ForgeError::Journal(_)) => Err(FAILED),
         }
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn remote_reconcile__delivery_after_partition() {
+        let sent: bool = kani::any();
+        let same: bool = kani::any();
+        let reachable: bool = kani::any();
+        let mut service = Service::default();
+        if sent {
+            service.apply("a", if same { "x" } else { "y" });
+        }
+        let mut remote = Remote {
+            service: &mut service,
+            device: "b",
+            delivery: "x".to_owned(),
+            reachable,
+        };
+        let (status, receipt) = remote.reconcile("t");
+        if !reachable {
+            assert!(matches!(status, EffectOutcome::Uncertain));
+            assert!(receipt.is_none());
+        } else if sent && same {
+            assert!(matches!(status, EffectOutcome::ConfirmedSuccess));
+            assert_eq!(receipt.as_deref(), Some("x"));
+        } else {
+            assert!(matches!(status, EffectOutcome::ConfirmedNotApplied));
+            assert!(receipt.is_none());
+        }
+        assert_eq!(service.effects("forge", "h").len(), usize::from(sent));
     }
 }
