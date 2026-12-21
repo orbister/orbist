@@ -201,6 +201,10 @@ On first launch offer GitHub and Google for an Orbist account. Explain encrypted
 | Stack, list, conversation | One card shape in three views behind one switch; the card tools in one row. |
 | File and picture viewer | A full-window overlay with zoom controls and a filmstrip. |
 
+### Notifications
+
+Close or swipe horizontally to dismiss only that toast. Never run its action or discard work. Give each toast eight visible seconds. Pause while queued, hidden, hovered or focused and resume the remaining time. Arrival leaves typing focus in place.
+
 ### Service notice
 
 The window reads from the Orbist service on this computer and says when it cannot. The notice sits in the notice strip, above the status bar at the right, in ember, and never blocks the window.

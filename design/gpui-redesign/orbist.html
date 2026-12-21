@@ -230,9 +230,11 @@
   .stat strong { font: 400 clamp(14px, 2vw, 21px)/1.3 var(--mono); display: block; margin-top: 3px; }
   .forecast-plot { width: 100%; height: auto; max-height: 154px; display: block; margin: 4px 0; }
   .scenario { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--void); }
-  .toast { position: fixed; bottom: 41px; right: 14px; max-width: min(380px, calc(100% - 28px)); padding: 10px 14px; border-radius: 8px; border: 1px solid var(--edge); background: var(--raised); color: var(--ink); z-index: 5; box-shadow: 0 10px 30px #0008; }
-  body:has(dialog[open]) .toast { display: none; }
-  .service-notice { position: fixed; right: 72px; bottom: 44px; max-width: min(520px, calc(100% - 86px)); display: grid; gap: 6px; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--edge); background: var(--raised); color: var(--ember); z-index: 4; }
+  #toasts { position: fixed; bottom: 41px; right: 14px; width: min(380px, calc(100% - 28px)); max-height: 55vh; overflow: auto; z-index: 5; display: grid; gap: 6px; }
+  body:has(dialog[open]) #toasts { display: none; }
+  .toast { padding: 10px 14px; border-radius: 8px; border: 1px solid var(--edge); background: var(--raised); color: var(--ink); overflow-wrap: anywhere; touch-action: pan-y; }
+  .toast .row { gap: 6px; }
+
 
   @media (min-width: 1000px) and (min-height: 850px) {
     .stage { padding-bottom: 34px; }
@@ -722,8 +724,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 <dialog id="overlay" aria-labelledby="overlay-title">
   <div id="overlay-content"></div>
 </dialog>
-<p class="toast small" id="toast" aria-hidden="true" hidden></p>
-<div class="service-notice small" id="service-notice" hidden></div>
+<section id="toasts" class="small" aria-label="Notifications"></section>
 <p class="sr-only" id="announcer" role="status"></p>
 <noscript><p class="pad">Enable JavaScript to explore the offline Orbist prototype.</p></noscript>
 <script>
@@ -769,14 +770,68 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   function save() {
     try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch {}
   }
-  function announce(message, visible = false) {
-    $("announcer").textContent = message;
-    if (visible) {
-      $("toast").textContent = message;
-      $("toast").hidden = false;
-      clearTimeout(announce.timer);
-      announce.timer = setTimeout(() => { $("toast").hidden = true; }, 4200);
+  const stack = $("toasts");
+  const pending = [];
+  function refreshToasts() {
+    const paused = document.hidden || $("overlay").open || stack.matches(":hover, :focus-within");
+    for (const item of pending) {
+      if (item.timer) {
+        clearTimeout(item.timer);
+        item.remaining -= performance.now() - item.started;
+        item.timer = 0;
+      }
+      if (!paused && !item.card.hidden) {
+        item.started = performance.now();
+        item.timer = setTimeout(() => dismiss(item), Math.max(0, item.remaining));
+      }
     }
+  }
+  function dismiss(item) {
+    if (!pending.includes(item)) return;
+    clearTimeout(item.timer);
+    pending.splice(pending.indexOf(item), 1);
+    item.card.remove();
+    refreshToasts();
+  }
+  for (const name of ["pointerenter", "pointerleave", "focusin", "focusout"]) {
+    stack.addEventListener(name, () => queueMicrotask(refreshToasts));
+  }
+  document.addEventListener("visibilitychange", refreshToasts);
+  new MutationObserver(refreshToasts).observe($("overlay"), { attributes: true, attributeFilter: ["open"] });
+
+  function notify(message, actions = "") {
+    const card = document.createElement("article");
+    card.className = "toast";
+    card.innerHTML = `<div class="row"><p class="grow">${escape(message)}</p>
+      <button class="icon-button" aria-label="Close notification" title="Close">${icon("x")}</button></div>
+      <div class="row wrap">${actions}</div>`;
+    const item = { card, message, remaining: 8000 };
+    card.querySelector("button").onclick = () => dismiss(item);
+    let start;
+    card.onpointerdown = event => {
+      if (!event.isPrimary || event.button !== 0) return;
+      start = event;
+      event.target.setPointerCapture(event.pointerId);
+    };
+    card.onpointercancel = () => start = null;
+    card.onpointerup = event => {
+      if (start?.pointerId !== event.pointerId) return;
+      const distance = Math.abs(event.clientX - start.clientX);
+      if (distance > 55 && distance > Math.abs(event.clientY - start.clientY)) {
+        card.addEventListener("click", click => click.stopImmediatePropagation(), true);
+        dismiss(item);
+      }
+      start = null;
+    };
+    pending.unshift(item);
+    stack.prepend(card);
+    refreshToasts();
+    $("announcer").textContent = message;
+    return item;
+  }
+  function announce(message, visible = false) {
+    if (visible) notify(message);
+    else $("announcer").textContent = message;
   }
 
   const project = (id = state.active, board = state) => board.projects.find(item => item.id === id);
@@ -1658,17 +1713,25 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     fallback: "Could not join your tailnet: tailscale is logged out. Running on this computer only."
   };
   let serviceState = "", serviceConfirming = false, serviceTimer = 0;
+  let serviceToast, unsentToast;
+  function resolveUnsent() {
+    dismiss(unsentToast);
+    unsentToast = null;
+  }
   function showService(next, confirming = false) {
+    const button = (action, label) => `<button class="button" type="button" data-action="${action}">${label}${action === "service-retry" ? " <kbd>Alt+R</kbd>" : ""}</button>`;
+    if (next === "unsent") {
+      unsentToast ||= notify(serviceTexts.unsent, button("unsent-retry", "Retry") + button("unsent-copy", "Copy") + button("unsent-discard", "Discard"));
+      return;
+    }
+    dismiss(serviceToast);
     clearTimeout(serviceTimer);
     serviceState = next;
     serviceConfirming = confirming;
     const working = Object.values(team).filter(item => item.state === "working").map(item => item.name);
     const text = confirming ? "Retrying restarts the service and pauses this work until it is back: " + working.join(", ") : serviceTexts[next];
-    const button = (action, label) => `<button class="button" type="button" data-action="${action}">${label}${action === "service-retry" ? " <kbd>Alt+R</kbd>" : ""}</button>`;
-    const actions = next === "unsent" ? button("unsent-retry", "Retry") + button("unsent-copy", "Copy") + button("unsent-discard", "Discard") : next !== "fallback" ? "" : confirming ? button("service-retry", "Pause and retry") + button("service-keep", "Keep running") : button("service-retry", "Retry");
-    $("service-notice").hidden = !next;
-    $("service-notice").innerHTML = next ? `<p>${escape(text)}</p>${actions ? `<div class="row">${actions}</div>` : ""}` : "";
-    if (text) announce(text);
+    const actions = next !== "fallback" ? "" : confirming ? button("service-retry", "Pause and retry") + button("service-keep", "Keep running") : button("service-retry", "Retry");
+    serviceToast = text && notify(text, actions);
     if (next === "lost") serviceTimer = setTimeout(() => showService("restarting"), 2000);
     if (next === "restarting") serviceTimer = setTimeout(() => showService(""), 2000);
   }
@@ -2513,10 +2576,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     "service-fallback": () => { $("overlay").close(); showService("fallback"); },
     "service-retry": retryService,
     "service-keep": () => showService("fallback"),
-    "service-unsent": () => showService("unsent"),
-    "unsent-retry": () => showService(""),
+    "service-unsent": () => { overlay.close(); showService("unsent"); },
+    "unsent-retry": resolveUnsent,
     "unsent-copy": () => navigator.clipboard?.writeText(unsentWords),
-    "unsent-discard": () => showService(""),
+    "unsent-discard": resolveUnsent,
     close: () => overlay.close(), setup: openSetup, health: openHealth,
     "home-repair": button => reviewHome(button, 18), "home-rollback": button => reviewHome(button, 17),
     "home-cancel": () => openHealth(), "home-confirm": button => updateHome(Number(button.dataset.revision)),
