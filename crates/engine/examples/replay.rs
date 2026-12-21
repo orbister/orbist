@@ -28,11 +28,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     for line in corpus.replay(0, 0, |elapsed, _, event| {
         format!("+{elapsed}ms {:?} task={}", event.kind, event.id)
     }) {
-        println!("{line}");
+        orbist_trace::out!("{line}");
     }
     let dispatch = corpus.compare(Event::Dispatch, &[]);
     let supervision = corpus.compare(Event::Supervision, &dispatch.found);
-    println!(
+    orbist_trace::out!(
         "dispatched={} missing_supervision={:?} duplicate_dispatch={:?}",
         dispatch.found.len(),
         supervision.missing,

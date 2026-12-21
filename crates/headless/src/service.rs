@@ -2393,7 +2393,7 @@ done
         assert!(!bytes.contains("private") && !bytes.contains("secret"));
         let value: serde_json::Value = serde_json::from_str(&bytes).unwrap();
         let events = value["events"].as_array().unwrap();
-        println!("{bytes}");
+        orbist_trace::out!("{bytes}");
         assert_eq!(events[0]["at"], start);
         assert_eq!(
             events
