@@ -155,6 +155,7 @@ mod tests {
         After,
         Corrupt,
         Interrupted,
+        Cleanup,
     }
 
     #[derive(Debug)]
@@ -163,6 +164,7 @@ mod tests {
     impl Vault for Faulty {
         fn store(&self, name: &str, secret: &SecretString) -> Result<(), VaultError> {
             match self.1 {
+                Fault::Cleanup => return self.0.store(name, secret),
                 Fault::Before => {}
                 Fault::Partial => self.0.store(name, &"partial".into())?,
                 Fault::After => self.0.store(name, secret)?,
@@ -180,6 +182,9 @@ mod tests {
         }
 
         fn remove(&self, name: &str) -> Result<(), VaultError> {
+            if matches!(self.1, Fault::Cleanup) {
+                return Err(unavailable(()));
+            }
             self.0.remove(name)
         }
     }
@@ -197,13 +202,13 @@ mod tests {
             .unwrap();
         assert!(faulty.contains("desktop-KEY").is_err());
         let reopened = DeviceVault::with_keyring(data.path(), Box::new(ring));
-        assert!(
+        assert_eq!(
             reopened
                 .load("desktop-KEY")
                 .unwrap()
                 .unwrap()
-                .expose_secret()
-                == "original"
+                .expose_secret(),
+            "original"
         );
         assert!(!reopened.folder.join("desktop-KEY").exists());
     }
@@ -237,13 +242,63 @@ mod tests {
                 } else {
                     assert!(result.unwrap().is_err());
                 }
-                assert!(open().load("KEY").unwrap().unwrap().expose_secret() == active);
+                assert_eq!(open().load("KEY").unwrap().unwrap().expose_secret(), active);
                 open().store("KEY", &next.into()).unwrap();
-                assert!(open().load("KEY").unwrap().unwrap().expose_secret() == next);
+                assert_eq!(open().load("KEY").unwrap().unwrap().expose_secret(), next);
                 assert_eq!(ring.secrets.lock().unwrap().len(), 1);
             }
             open().remove("KEY").unwrap();
             assert!(ring.secrets.lock().unwrap().is_empty());
         }
+    }
+
+    #[test]
+    fn end_access_retries_failed_cleanup_of_both_keyring_slots() {
+        use secrecy::ExposeSecret;
+        let data = tempfile::tempdir().unwrap();
+        let ring = Arc::new(Memory::default());
+        let vault = |backend: Box<dyn Vault>| TaskVault {
+            device: DeviceVault::with_keyring(data.path(), backend),
+            scope: "Settings",
+        };
+        let healthy = vault(Box::new(ring.clone()));
+        let faulty = vault(Box::new(Faulty(ring.clone(), Fault::Cleanup)));
+        healthy.store("KEY", &"old".into()).unwrap();
+        faulty.store("KEY", &"new".into()).unwrap();
+        assert_eq!(ring.secrets.lock().unwrap().len(), 2);
+        assert!(faulty.remove("KEY").is_err());
+        assert_eq!(healthy.load("KEY").unwrap().unwrap().expose_secret(), "new");
+        healthy.remove("KEY").unwrap();
+        assert!(ring.secrets.lock().unwrap().is_empty());
+        assert!(!healthy.contains("KEY").unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn interrupted_sealed_upgrade_requires_keyring_cleanup_before_revocation() {
+        use crate::execution::vault::tests::Broken;
+        use secrecy::ExposeSecret;
+        let data = tempfile::tempdir().unwrap();
+        let ring = Arc::new(Memory::default());
+        let offline = || DeviceVault::with_keyring(data.path(), Box::new(Broken));
+        offline().store("key", &"original".into()).unwrap();
+        let interrupted = std::panic::catch_unwind(|| {
+            DeviceVault::with_keyring(
+                data.path(),
+                Box::new(Faulty(ring.clone(), Fault::Interrupted)),
+            )
+            .store("key", &"candidate".into())
+        });
+        assert!(interrupted.is_err());
+        assert_eq!(ring.secrets.lock().unwrap().len(), 1);
+        assert!(offline().remove("key").is_err());
+        assert_eq!(
+            offline().load("key").unwrap().unwrap().expose_secret(),
+            "original"
+        );
+        let online = DeviceVault::with_keyring(data.path(), Box::new(ring.clone()));
+        online.remove("key").unwrap();
+        assert!(ring.secrets.lock().unwrap().is_empty());
+        assert!(online.load("key").unwrap().is_none());
     }
 }

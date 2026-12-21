@@ -215,7 +215,7 @@ fn locked_native_store_never_discloses_a_legacy_copy() {
 }
 
 #[derive(Debug)]
-struct Broken;
+pub(super) struct Broken;
 
 impl Vault for Broken {
     fn store(&self, _: &str, _: &SecretString) -> Result<(), VaultError> {
