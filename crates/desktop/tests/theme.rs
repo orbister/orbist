@@ -31,10 +31,7 @@ fn both_palettes_keep_text_readable() {
         let palette = themes::built_in_palette(index).expect("every listed theme has a palette");
         theme::set_palette(palette);
         for ground in [theme::void(), theme::raised(), theme::surface()] {
-            assert!(
-                contrast(theme::text(), ground) >= 7.0,
-                "text, theme {name}"
-            );
+            assert!(contrast(theme::text(), ground) >= 7.0, "text, theme {name}");
             assert!(
                 contrast(theme::muted(), ground) >= 4.5,
                 "muted, theme {name}"
@@ -47,10 +44,7 @@ fn both_palettes_keep_text_readable() {
                 contrast(theme::ember(), ground) >= 3.0,
                 "ember, theme {name}"
             );
-            assert!(
-                contrast(theme::lava(), ground) >= 3.0,
-                "lava, theme {name}"
-            );
+            assert!(contrast(theme::lava(), ground) >= 3.0, "lava, theme {name}");
         }
     }
     theme::set_light(false);

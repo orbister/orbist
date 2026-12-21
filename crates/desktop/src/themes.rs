@@ -230,8 +230,8 @@ fn ensure_contrast(fg: u32, ground: u32, target: f32, toward: u32) -> u32 {
     if contrast_ratio(fg, ground) >= target {
         return fg;
     }
-    for step in 1..=20 {
-        let candidate = mix_rgb(fg, toward, step as f32 / 20.0);
+    for step in 1u8..=20 {
+        let candidate = mix_rgb(fg, toward, f32::from(step) / 20.0);
         if contrast_ratio(candidate, ground) >= target {
             return candidate;
         }
@@ -250,6 +250,69 @@ pub fn contrast_report(seed: &ThemeSeed) -> Result<ContrastReport, String> {
     })
 }
 
+fn derive_optional_tokens(
+    seed: &ThemeSeed,
+    void: u32,
+    surface: u32,
+    raised: u32,
+    text: u32,
+    muted: u32,
+    accent: u32,
+) -> Result<(u32, u32, u32, u32, u32, u32, u32), String> {
+    orbist_trace::skip!("Derives optional contrast-safe tokens from theme seed base colors");
+    let light = seed.light;
+    let toward_text = if light { 0x0000_0000 } else { 0x00ff_ffff };
+    let hover = if let Some(raw) = seed.hover.as_deref() {
+        parse_hex_rgb(raw)?
+    } else {
+        mix_rgb(raised, text, if light { 0.08 } else { 0.07 })
+    };
+    let quiet = if let Some(raw) = seed.quiet.as_deref() {
+        parse_hex_rgb(raw)?
+    } else {
+        let base = mix_rgb(muted, surface, if light { 0.12 } else { 0.18 });
+        let a = ensure_contrast(base, void, 4.5, toward_text);
+        let b = ensure_contrast(a, surface, 4.5, toward_text);
+        ensure_contrast(b, raised, 4.5, toward_text)
+    };
+    let idle = if let Some(raw) = seed.idle.as_deref() {
+        parse_hex_rgb(raw)?
+    } else {
+        let target = if light { 4.5 } else { 3.0 };
+        let base = mix_rgb(quiet, surface, if light { 0.08 } else { 0.25 });
+        let a = ensure_contrast(base, void, target, toward_text);
+        let b = ensure_contrast(a, surface, target, toward_text);
+        ensure_contrast(b, raised, target, toward_text)
+    };
+    let track = if let Some(raw) = seed.track.as_deref() {
+        parse_hex_rgb(raw)?
+    } else if light {
+        ensure_contrast(mix_rgb(surface, text, 0.45), raised, 3.0, toward_text)
+    } else {
+        hover
+    };
+    let core = if let Some(raw) = seed.core.as_deref() {
+        parse_hex_rgb(raw)?
+    } else {
+        mix_rgb(accent, text, if light { 0.45 } else { 0.72 })
+    };
+    let ember = if let Some(raw) = seed.ember.as_deref() {
+        parse_hex_rgb(raw)?
+    } else {
+        let base = if light { 0x00a8_5410 } else { 0x00ff_a257 };
+        let a = ensure_contrast(base, void, 3.0, toward_text);
+        let b = ensure_contrast(a, surface, 3.0, toward_text);
+        ensure_contrast(b, raised, 3.0, toward_text)
+    };
+    let violet = if let Some(raw) = seed.violet.as_deref() {
+        parse_hex_rgb(raw)?
+    } else {
+        let base = if light { 0x006a_4cc0 } else { 0x00b9_9cff };
+        mix_rgb(base, accent, 0.15)
+    };
+    Ok((hover, quiet, idle, track, core, ember, violet))
+}
+
 pub fn derive_palette(seed: &ThemeSeed) -> Result<Palette, String> {
     orbist_trace::skip!("Derives a full Orbist palette from base theme seed colors");
     let void = parse_hex_rgb(&seed.background)?;
@@ -262,62 +325,9 @@ pub fn derive_palette(seed: &ThemeSeed) -> Result<Palette, String> {
     let hairline = parse_hex_rgba(&seed.hairline)?;
     let hairline_rgb = hairline >> 8;
     let hairline_alpha = (hairline & 0xff) as u8;
-
     let light = seed.light;
-    let toward_text = if light { 0x0000_0000 } else { 0x00ff_ffff };
-    let hover = match seed.hover.as_deref() {
-        Some(raw) => parse_hex_rgb(raw)?,
-        None => mix_rgb(raised, text, if light { 0.08 } else { 0.07 }),
-    };
-    let quiet = match seed.quiet.as_deref() {
-        Some(raw) => parse_hex_rgb(raw)?,
-        None => {
-            let base = mix_rgb(muted, surface, if light { 0.12 } else { 0.18 });
-            let a = ensure_contrast(base, void, 4.5, toward_text);
-            let b = ensure_contrast(a, surface, 4.5, toward_text);
-            ensure_contrast(b, raised, 4.5, toward_text)
-        }
-    };
-    let idle = match seed.idle.as_deref() {
-        Some(raw) => parse_hex_rgb(raw)?,
-        None => {
-            let target = if light { 4.5 } else { 3.0 };
-            let base = mix_rgb(quiet, surface, if light { 0.08 } else { 0.25 });
-            let a = ensure_contrast(base, void, target, toward_text);
-            let b = ensure_contrast(a, surface, target, toward_text);
-            ensure_contrast(b, raised, target, toward_text)
-        }
-    };
-    let track = match seed.track.as_deref() {
-        Some(raw) => parse_hex_rgb(raw)?,
-        None => {
-            if light {
-                ensure_contrast(mix_rgb(surface, text, 0.45), raised, 3.0, toward_text)
-            } else {
-                hover
-            }
-        }
-    };
-    let core = match seed.core.as_deref() {
-        Some(raw) => parse_hex_rgb(raw)?,
-        None => mix_rgb(accent, text, if light { 0.45 } else { 0.72 }),
-    };
-    let ember = match seed.ember.as_deref() {
-        Some(raw) => parse_hex_rgb(raw)?,
-        None => {
-            let base = if light { 0x00a8_5410 } else { 0x00ff_a257 };
-            let a = ensure_contrast(base, void, 3.0, toward_text);
-            let b = ensure_contrast(a, surface, 3.0, toward_text);
-            ensure_contrast(b, raised, 3.0, toward_text)
-        }
-    };
-    let violet = match seed.violet.as_deref() {
-        Some(raw) => parse_hex_rgb(raw)?,
-        None => {
-            let base = if light { 0x006a_4cc0 } else { 0x00b9_9cff };
-            mix_rgb(base, accent, 0.15)
-        }
-    };
+    let (hover, quiet, idle, track, core, ember, violet) =
+        derive_optional_tokens(seed, void, surface, raised, text, muted, accent)?;
 
     let hairline_strong = with_alpha(hairline_rgb, hairline_alpha.saturating_add(0x22).min(0xc0));
     let hairline_faint = with_alpha(hairline_rgb, hairline_alpha.saturating_sub(0x0a).max(0x14));
@@ -327,8 +337,14 @@ pub fn derive_palette(seed: &ThemeSeed) -> Result<Palette, String> {
     let accent_glow = with_alpha(accent, if light { 0x66 } else { 0x59 });
     let accent_halo = with_alpha(accent, if light { 0x12 } else { 0x0b });
     let ember_glow = with_alpha(ember, 0x42);
-    let composer = with_alpha(if light { raised } else { surface }, if light { 0xcc } else { 0xb3 });
-    let scrim = with_alpha(if light { hover } else { void }, if light { 0xcc } else { 0xc4 });
+    let composer = with_alpha(
+        if light { raised } else { surface },
+        if light { 0xcc } else { 0xb3 },
+    );
+    let scrim = with_alpha(
+        if light { hover } else { void },
+        if light { 0xcc } else { 0xc4 },
+    );
     let danger_edge = with_alpha(lava, 0x66);
     let edge = if light {
         with_alpha(track, 0xff)
@@ -617,8 +633,7 @@ pub fn themes_dir() -> PathBuf {
     orbist_trace::skip!("Derives the default user themes folder");
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
+        .map_or_else(|| PathBuf::from("."), PathBuf::from);
     home.join("Orbist").join("themes")
 }
 
@@ -764,7 +779,7 @@ pub fn save_theme(dir: &Path, name: &str, seed: &ThemeSeed) -> Result<(String, P
         ));
     }
     let mut saved = seed.clone();
-    saved.name = name.trim().to_owned();
+    name.trim().clone_into(&mut saved.name);
     let _palette = derive_palette(&saved)?;
     let serialized = toml::to_string_pretty(&saved).map_err(|err| err.to_string())?;
     fs::create_dir_all(dir).map_err(|err| format!("Could not create themes folder: {err}"))?;
@@ -802,10 +817,13 @@ pub fn rename_theme(dir: &Path, old_slug: &str, new_name: &str) -> Result<String
     let source = dir.join(format!("{old_slug}.toml"));
     let raw = fs::read_to_string(&source).map_err(|err| format!("Could not read theme: {err}"))?;
     let (_, mut seed, _) = parse_theme_toml(old_slug, &raw)?;
-    seed.name = new_name.trim().to_owned();
+    new_name.trim().clone_into(&mut seed.name);
     let (saved_slug, _) = save_theme(dir, new_name, &seed)?;
-    if saved_slug != old_slug && new_slug != old_slug {
-        let _ = fs::remove_file(&source);
+    if saved_slug != old_slug
+        && new_slug != old_slug
+        && let Err(err) = fs::remove_file(&source)
+    {
+        orbist_trace::err!("Could not remove renamed theme file: {err}");
     }
     Ok(saved_slug)
 }
@@ -908,32 +926,27 @@ mod tests {
 
         let catalog = load_dir(dir);
         assert_eq!(catalog.custom.len(), 1);
-        assert!(catalog.errors.is_empty());
+        assert_eq!(catalog.errors, []);
         assert_eq!(catalog.custom[0].palette.accent, 0x0038_bdf8);
 
-        // Low contrast is blocked from saving
         let mut bad_seed = seed.clone();
         bad_seed.text = "#1e2230".to_owned();
         bad_seed.background = "#1a1b26".to_owned();
         assert!(save_theme(dir, "Low Contrast", &bad_seed).is_err());
 
-        // Duplicate
         let copy_slug = duplicate_theme(dir, &slug).expect("duplicate");
         assert_eq!(copy_slug, "ocean-night-copy");
 
-        // Rename
         let renamed_slug = rename_theme(dir, &copy_slug, "Deep Reef").expect("rename");
         assert_eq!(renamed_slug, "deep-reef");
         assert!(!dir.join("ocean-night-copy.toml").exists());
 
-        // Invalid TOML file records error without breaking valid themes
         fs::write(dir.join("broken.toml"), "background = not-valid").expect("write broken");
         let reloaded = load_dir(dir);
         assert_eq!(reloaded.custom.len(), 2);
         assert_eq!(reloaded.errors.len(), 1);
         assert_eq!(reloaded.errors[0].slug, "broken");
 
-        // Delete
         delete_theme(dir, &renamed_slug).expect("delete");
         assert!(!dir.join("deep-reef.toml").exists());
     }

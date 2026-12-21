@@ -52,13 +52,15 @@ pub fn mono() -> &'static str {
     }
 }
 
-fn shift_rgb(color: u32, delta: i32) -> u32 {
+fn shift_rgb(color: u32, delta: i8) -> u32 {
     orbist_trace::skip!("Pure subtle brightness shift for ambient window style");
-    let chan = |shift: u32| -> u32 {
-        let base = ((color >> shift) & 0xff) as i32;
-        (base + delta).clamp(0, 255) as u32
-    };
-    (chan(16) << 16) | (chan(8) << 8) | chan(0)
+    let [_, r, g, b] = color.to_be_bytes();
+    u32::from_be_bytes([
+        0,
+        r.saturating_add_signed(delta),
+        g.saturating_add_signed(delta),
+        b.saturating_add_signed(delta),
+    ])
 }
 
 #[must_use]

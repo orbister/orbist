@@ -36,7 +36,6 @@ pub struct Appearance {
 }
 
 impl Appearance {
-    /// Resets display preferences without changing language, sound or unrelated settings.
     pub fn reset_display(&mut self) {
         orbist_trace::skip!("Pure display-preference reset keeping language and sound");
         self.theme = 0;

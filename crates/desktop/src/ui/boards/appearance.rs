@@ -217,6 +217,39 @@ fn color_row(
         .into_any_element()
 }
 
+fn preview_bar(palette: Palette, label: &'static str, detail: &'static str) -> AnyElement {
+    orbist_trace::skip!("Draws a compact row inside the theme builder live preview");
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .px(px(10.0))
+        .py(px(8.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(rgba(palette.hairline))
+        .bg(rgb(palette.surface))
+        .child(
+            div()
+                .text_size(size_of(12.0))
+                .text_color(rgb(palette.text))
+                .child(label),
+        )
+        .child(
+            div()
+                .px(px(8.0))
+                .py(px(2.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(rgba(palette.danger_edge))
+                .text_size(size_of(11.5))
+                .text_color(rgb(palette.lava))
+                .child(detail),
+        )
+        .into_any_element()
+}
+
 fn builder_preview(palette: Palette) -> AnyElement {
     orbist_trace::skip!("Draws a live stage, card, composer and Settings row in the draft palette");
     div()
@@ -293,72 +326,18 @@ fn builder_preview(palette: Palette) -> AnyElement {
                         .text_color(rgb(palette.quiet))
                         .child(tr!("Ask your first mate…")),
                 )
-                .child(
-                    div()
-                        .size(px(10.0))
-                        .rounded_full()
-                        .bg(rgb(palette.accent)),
-                ),
+                .child(div().size(px(10.0)).rounded_full().bg(rgb(palette.accent))),
         )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
-                .px(px(10.0))
-                .py(px(8.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(rgba(palette.hairline))
-                .bg(rgb(palette.surface))
-                .child(
-                    div()
-                        .text_size(size_of(12.5))
-                        .text_color(rgb(palette.text))
-                        .child(tr!("Settings row")),
-                )
-                .child(
-                    div()
-                        .px(px(8.0))
-                        .py(px(2.0))
-                        .rounded(px(6.0))
-                        .border_1()
-                        .border_color(rgba(palette.danger_edge))
-                        .text_size(size_of(11.5))
-                        .text_color(rgb(palette.lava))
-                        .child(tr!("Danger")),
-                ),
-        )
+        .child(preview_bar(palette, tr!("Settings row"), tr!("Danger")))
         .into_any_element()
 }
 
-fn theme_builder_panel(
-    shell: &Shell,
+fn builder_actions(
     builder: &ThemeBuilder,
+    save_enabled: bool,
     cx: &mut Context<Shell>,
-) -> AnyElement {
-    orbist_trace::skip!("Renders the inline custom theme builder with live WCAG AA checks");
-    let preview_palette = themes::derive_palette(&builder.draft);
-    let contrast = themes::contrast_report(&builder.draft);
-    let contrast_ok = contrast.as_ref().is_ok_and(|report| report.ok());
-    let contrast_line = match &contrast {
-        Ok(ContrastReport {
-            text_on_bg,
-            focus_on_bg,
-        }) => tr!(
-            "Contrast · Text {text}:1 (min 4.5:1) · Focus {focus}:1 (min 3.0:1)",
-            text = format!("{text_on_bg:.1}"),
-            focus = format!("{focus_on_bg:.1}")
-        ),
-        Err(reason) => reason.clone(),
-    };
-    let title = if builder.editing_slug.is_some() {
-        tr!("Edit custom theme")
-    } else {
-        tr!("Create custom theme")
-    };
-    let save_enabled = contrast_ok && preview_palette.is_ok();
+) -> Vec<AnyElement> {
+    orbist_trace::skip!("Builds action buttons for the inline custom theme builder");
     let save_button = if save_enabled {
         outline(
             tr!("Save theme"),
@@ -424,6 +403,84 @@ fn theme_builder_panel(
             .into_any_element(),
         );
     }
+    actions
+}
+
+fn builder_color_grid(shell: &Shell, draft: &ThemeSeed) -> gpui::Div {
+    orbist_trace::skip!("Renders the 8 base color inputs for the custom theme builder");
+    div()
+        .flex()
+        .flex_wrap()
+        .gap(px(10.0))
+        .child(color_row(
+            tr!("Background"),
+            &shell.forms.theme_bg,
+            &draft.background,
+        ))
+        .child(color_row(
+            tr!("Surface"),
+            &shell.forms.theme_surface,
+            &draft.surface,
+        ))
+        .child(color_row(
+            tr!("Raised"),
+            &shell.forms.theme_raised,
+            &draft.raised,
+        ))
+        .child(color_row(tr!("Text"), &shell.forms.theme_text, &draft.text))
+        .child(color_row(
+            tr!("Muted"),
+            &shell.forms.theme_muted,
+            &draft.muted,
+        ))
+        .child(color_row(
+            tr!("Accent"),
+            &shell.forms.theme_accent,
+            &draft.accent,
+        ))
+        .child(color_row(
+            tr!("Danger"),
+            &shell.forms.theme_danger,
+            &draft.danger,
+        ))
+        .child(color_row(
+            tr!("Hairline"),
+            &shell.forms.theme_hairline,
+            &draft.hairline,
+        ))
+}
+
+fn theme_builder_panel(
+    shell: &Shell,
+    builder: &ThemeBuilder,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Renders the inline custom theme builder with live WCAG AA checks");
+    let preview_palette = themes::derive_palette(&builder.draft);
+    let contrast = themes::contrast_report(&builder.draft);
+    let contrast_ok = contrast.as_ref().is_ok_and(|report| report.ok());
+    let contrast_line = match &contrast {
+        Ok(ContrastReport {
+            text_on_bg,
+            focus_on_bg,
+        }) => tr!(
+            "Contrast · Text {text}:1 (min 4.5:1) · Focus {focus}:1 (min 3.0:1)",
+            text = format!("{text_on_bg:.1}"),
+            focus = format!("{focus_on_bg:.1}")
+        ),
+        Err(reason) => reason.clone(),
+    };
+    let title = if builder.editing_slug.is_some() {
+        tr!("Edit custom theme")
+    } else {
+        tr!("Create custom theme")
+    };
+    let actions = builder_actions(builder, contrast_ok && preview_palette.is_ok(), cx);
+    let base_label = if builder.draft.light {
+        tr!("Light base")
+    } else {
+        tr!("Dark base")
+    };
 
     super::card()
         .p(px(16.0))
@@ -441,18 +498,12 @@ fn theme_builder_panel(
                         .text_color(theme::text())
                         .child(title),
                 )
-                .child(
-                    outline(
-                        tr!("Toggle light or dark base"),
-                        if builder.draft.light {
-                            tr!("Light base")
-                        } else {
-                            tr!("Dark base")
-                        },
-                        Intent::ToggleThemeBase,
-                        cx,
-                    ),
-                ),
+                .child(outline(
+                    tr!("Toggle light or dark base"),
+                    base_label,
+                    Intent::ToggleThemeBase,
+                    cx,
+                )),
         )
         .child(
             div()
@@ -467,22 +518,13 @@ fn theme_builder_panel(
                         .text_color(theme::muted())
                         .child(tr!("Theme name")),
                 )
-                .child(field(tr!("Theme name"), &shell.forms.theme_name).flex_1().min_w(px(180.0))),
+                .child(
+                    field(tr!("Theme name"), &shell.forms.theme_name)
+                        .flex_1()
+                        .min_w(px(180.0)),
+                ),
         )
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(10.0))
-                .child(color_row(tr!("Background"), &shell.forms.theme_bg, &builder.draft.background))
-                .child(color_row(tr!("Surface"), &shell.forms.theme_surface, &builder.draft.surface))
-                .child(color_row(tr!("Raised"), &shell.forms.theme_raised, &builder.draft.raised))
-                .child(color_row(tr!("Text"), &shell.forms.theme_text, &builder.draft.text))
-                .child(color_row(tr!("Muted"), &shell.forms.theme_muted, &builder.draft.muted))
-                .child(color_row(tr!("Accent"), &shell.forms.theme_accent, &builder.draft.accent))
-                .child(color_row(tr!("Danger"), &shell.forms.theme_danger, &builder.draft.danger))
-                .child(color_row(tr!("Hairline"), &shell.forms.theme_hairline, &builder.draft.hairline)),
-        )
+        .child(builder_color_grid(shell, &builder.draft))
         .child(
             div()
                 .text_size(size_of(12.5))
@@ -504,62 +546,40 @@ fn theme_builder_panel(
         .into_any_element()
 }
 
-fn themes_section(shell: &Shell, now: &Appearance, cx: &mut Context<Shell>) -> AnyElement {
-    orbist_trace::skip!("Renders built-in and custom theme tiles from the unified palette table");
+fn custom_theme_rows(shell: &Shell, now: &Appearance, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    orbist_trace::skip!("Renders system follow, folder and selected custom theme rows");
     let custom_active = now.custom_theme.as_deref();
-    let mut tiles: Vec<AnyElement> = THEMES
-        .iter()
-        .take(theme::SYSTEM)
-        .enumerate()
-        .filter_map(|(index, name)| {
-            let palette = themes::built_in_palette(index)?;
-            let current = custom_active.is_none() && index == now.theme;
-            Some(theme_tile(
-                format!("theme-{index}"),
-                (*name).to_owned(),
-                palette,
-                current,
-                Intent::Theme(index),
-                cx,
-            ))
-        })
-        .collect();
-    for custom in &shell.themes_catalog.custom {
-        let current = custom_active == Some(custom.slug.as_str());
-        tiles.push(theme_tile(
-            format!("custom-theme-{}", custom.slug),
-            custom.name.clone(),
-            custom.palette,
-            current,
-            Intent::CustomTheme(custom.slug.clone()),
-            cx,
-        ));
-    }
-    tiles.push(
-        act(
-            tr!("Theme: Make my own"),
-            Intent::OpenThemeBuilder(None),
-            cx,
-        )
-        .flex_col()
-        .w(px(220.0))
-        .h(px(122.0))
-        .rounded(px(12.0))
-        .border_1()
-        .border_dashed()
-        .border_color(theme::hairline_strong())
-        .text_size(size_of(13.0))
-        .text_color(theme::quiet())
-        .child(icon("plus", 18.0, theme::quiet()))
-        .child(tr!("Make my own"))
-        .into_any_element(),
-    );
-
     let follow = custom_active.is_none() && now.theme == theme::SYSTEM;
-    let selected_custom_controls = custom_active
-        .and_then(|slug| shell.themes_catalog.find(slug))
-        .map(|custom| {
-            let slug = custom.slug.clone();
+    let mut rows = vec![
+        line(
+            "monitor",
+            tr!("Follow the system theme"),
+            "",
+            vec![switch(
+                &tr!("Theme: {name}", name = tr!("System")),
+                follow,
+                Intent::Theme(if follow { 0 } else { theme::SYSTEM }),
+                cx,
+            )],
+        ),
+        line(
+            "folder",
+            tr!("Themes folder"),
+            &shell.themes_dir().display().to_string(),
+            vec![
+                outline(
+                    tr!("Open themes folder"),
+                    tr!("Open themes folder"),
+                    Intent::OpenThemesFolder,
+                    cx,
+                )
+                .into_any_element(),
+            ],
+        ),
+    ];
+    if let Some(custom) = custom_active.and_then(|slug| shell.themes_catalog.find(slug)) {
+        let slug = custom.slug.clone();
+        rows.push(
             row(tr!("Custom theme actions"))
                 .child(leading("appearance"))
                 .child(titled(
@@ -588,35 +608,75 @@ fn themes_section(shell: &Shell, now: &Appearance, cx: &mut Context<Shell>) -> A
                     .border_color(theme::danger_edge())
                     .text_color(theme::lava()),
                 )
-                .into_any_element()
-        });
+                .into_any_element(),
+        );
+    }
+    rows
+}
 
-    let mut rows = vec![line(
-        "monitor",
-        tr!("Follow the system theme"),
-        "",
-        vec![switch(
-            &tr!("Theme: {name}", name = tr!("System")),
-            follow,
-            Intent::Theme(if follow { 0 } else { theme::SYSTEM }),
+fn error_banner(message: String) -> AnyElement {
+    orbist_trace::skip!("Renders an inline theme validation error banner");
+    div()
+        .px(px(12.0))
+        .py(px(8.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(theme::danger_edge())
+        .text_size(size_of(12.5))
+        .text_color(theme::lava())
+        .child(message)
+        .into_any_element()
+}
+
+fn themes_section(shell: &Shell, now: &Appearance, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders built-in and custom theme tiles from the unified palette table");
+    let custom_active = now.custom_theme.as_deref();
+    let mut tiles: Vec<AnyElement> = THEMES
+        .iter()
+        .take(theme::SYSTEM)
+        .enumerate()
+        .filter_map(|(index, name)| {
+            let palette = themes::built_in_palette(index)?;
+            let current = custom_active.is_none() && index == now.theme;
+            Some(theme_tile(
+                format!("theme-{index}"),
+                (*name).to_owned(),
+                palette,
+                current,
+                Intent::Theme(index),
+                cx,
+            ))
+        })
+        .collect();
+    for custom in &shell.themes_catalog.custom {
+        tiles.push(theme_tile(
+            format!("custom-theme-{}", custom.slug),
+            custom.name.clone(),
+            custom.palette,
+            custom_active == Some(custom.slug.as_str()),
+            Intent::CustomTheme(custom.slug.clone()),
             cx,
-        )],
-    )];
-    rows.push(line(
-        "folder",
-        tr!("Themes folder"),
-        &shell.themes_dir().display().to_string(),
-        vec![outline(
-            tr!("Open themes folder"),
-            tr!("Open themes folder"),
-            Intent::OpenThemesFolder,
+        ));
+    }
+    tiles.push(
+        act(
+            tr!("Theme: Make my own"),
+            Intent::OpenThemeBuilder(None),
             cx,
         )
-        .into_any_element()],
-    ));
-    if let Some(controls) = selected_custom_controls {
-        rows.push(controls);
-    }
+        .flex_col()
+        .w(px(220.0))
+        .h(px(122.0))
+        .rounded(px(12.0))
+        .border_1()
+        .border_dashed()
+        .border_color(theme::hairline_strong())
+        .text_size(size_of(13.0))
+        .text_color(theme::quiet())
+        .child(icon("plus", 18.0, theme::quiet()))
+        .child(tr!("Make my own"))
+        .into_any_element(),
+    );
 
     let mut wrapper = div()
         .flex()
@@ -624,39 +684,21 @@ fn themes_section(shell: &Shell, now: &Appearance, cx: &mut Context<Shell>) -> A
         .gap(px(10.0))
         .child(div().flex().flex_wrap().gap(px(8.0)).children(tiles));
     if let Some(notice) = &shell.theme_notice {
-        wrapper = wrapper.child(
-            div()
-                .px(px(12.0))
-                .py(px(8.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(theme::danger_edge())
-                .text_size(size_of(12.5))
-                .text_color(theme::lava())
-                .child(notice.clone()),
-        );
+        wrapper = wrapper.child(error_banner(notice.clone()));
     }
     for err in &shell.themes_catalog.errors {
-        wrapper = wrapper.child(
-            div()
-                .px(px(12.0))
-                .py(px(8.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(theme::danger_edge())
-                .text_size(size_of(12.5))
-                .text_color(theme::lava())
-                .child(tr!(
-                    "Invalid theme '{name}': {reason} (using Dark fallback)",
-                    name = err.slug,
-                    reason = err.reason
-                )),
-        );
+        wrapper = wrapper.child(error_banner(tr!(
+            "Invalid theme '{name}': {reason} (using Dark fallback)",
+            name = err.slug,
+            reason = err.reason
+        )));
     }
     if let Some(builder) = &shell.theme_builder {
         wrapper = wrapper.child(theme_builder_panel(shell, builder, cx));
     }
-    wrapper.child(divided(rows)).into_any_element()
+    wrapper
+        .child(divided(custom_theme_rows(shell, now, cx)))
+        .into_any_element()
 }
 
 fn font(glyph: &str, name: &str, chosen: &str, slot: usize, cx: &mut Context<Shell>) -> AnyElement {
@@ -830,6 +872,41 @@ fn music(now: &Appearance, cx: &mut Context<Shell>) -> Div {
     ])
 }
 
+fn preview_sample_row() -> AnyElement {
+    orbist_trace::skip!("Renders a sample readable row inside the Appearance preview card");
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .px(px(12.0))
+        .py(px(8.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(theme::hairline())
+        .bg(theme::raised())
+        .child(
+            div()
+                .text_size(size_of(13.0))
+                .font_family(theme::reading())
+                .text_color(theme::text())
+                .child(tr!("Readable body text and focused controls stay visible.")),
+        )
+        .child(
+            div()
+                .px(px(10.0))
+                .py(px(4.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(theme::hairline_strong())
+                .text_size(size_of(12.0))
+                .text_color(theme::muted())
+                .child(tr!("Sample control")),
+        )
+        .into_any_element()
+}
+
 fn appearance_preview(shell: &Shell, now: &Appearance, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Render representative controls using the current appearance");
     let theme_label = now
@@ -923,38 +1000,7 @@ fn appearance_preview(shell: &Shell, now: &Appearance, cx: &mut Context<Shell>) 
                             )),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.0))
-                    .px(px(12.0))
-                    .py(px(8.0))
-                    .rounded(px(8.0))
-                    .border_1()
-                    .border_color(theme::hairline())
-                    .bg(theme::raised())
-                    .child(
-                        div()
-                            .text_size(size_of(13.0))
-                            .font_family(theme::reading())
-                            .text_color(theme::text())
-                            .child(tr!("Readable body text and focused controls stay visible.")),
-                    )
-                    .child(
-                        div()
-                            .px(px(10.0))
-                            .py(px(4.0))
-                            .rounded(px(6.0))
-                            .border_1()
-                            .border_color(theme::hairline_strong())
-                            .text_size(size_of(12.0))
-                            .text_color(theme::muted())
-                            .child(tr!("Sample control")),
-                    ),
-            ),
+            .child(preview_sample_row()),
     )
 }
 

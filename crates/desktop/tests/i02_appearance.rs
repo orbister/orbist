@@ -97,21 +97,18 @@ fn make_my_own_opens_builder_saves_reloads_and_warns_without_account(cx: &mut Te
         ],
     );
 
-    // Asking a crewmate with no account shows an explicit notice instead of failing silently
     click(cx, "Ask a crewmate to edit this theme");
     assert_seen(
         cx,
         &["Connect an account in Intelligence → Accounts to ask a crewmate."],
     );
 
-    // Save creates the TOML file and selects the new theme
     click(cx, "Save theme");
     let saved_path = dir.join("my-theme.toml");
     assert!(saved_path.is_file(), "custom theme file should be written");
     let saved = shell.read_with(cx, |shell, _| shell.sources().appearance());
     assert_eq!(saved.custom_theme.as_deref(), Some("my-theme"));
 
-    // Invalid file triggers fallback to Dark with visible reason
     std::fs::write(&saved_path, "background = bad-toml").expect("corrupt theme file");
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {

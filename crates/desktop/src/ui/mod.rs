@@ -435,6 +435,7 @@ impl Shell {
     }
 
     fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Applies active built-in or custom palette and font look");
         let appearance = self.sources().appearance();
         let chosen = appearance.theme;
         theme::set_look(theme::Look {
@@ -515,7 +516,11 @@ impl Shell {
                 let keep_going = shell
                     .update(cx, |shell, cx| {
                         let current_dir = shell.themes_dir();
-                        let target_dir = if current_dir == dir { &dir } else { &current_dir };
+                        let target_dir = if current_dir == dir {
+                            &dir
+                        } else {
+                            &current_dir
+                        };
                         let sig = crate::themes::dir_signature(target_dir);
                         if sig != shell.themes_catalog.signature {
                             shell.themes_catalog = crate::themes::load_dir(target_dir);
@@ -594,6 +599,107 @@ impl Shell {
         }
     }
 
+    fn save_custom_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Validates and saves the custom theme draft to disk");
+        let Some(builder) = self.theme_builder.clone() else {
+            return;
+        };
+        let dir = self.themes_dir();
+        let name = builder.draft.name.clone();
+        let result = match builder.editing_slug.as_deref() {
+            Some(old_slug) => match crate::themes::sanitize_slug(&name) {
+                Ok(slug) if slug == old_slug => {
+                    crate::themes::save_theme(&dir, &name, &builder.draft).map(|(saved, _)| saved)
+                }
+                Ok(_) => {
+                    crate::themes::save_theme(&dir, &name, &builder.draft).map(|(saved, _)| {
+                        if let Err(err) = crate::themes::delete_theme(&dir, old_slug) {
+                            orbist_trace::err!("Could not remove renamed theme: {err}");
+                        }
+                        saved
+                    })
+                }
+                Err(err) => Err(err),
+            },
+            None => crate::themes::save_theme(&dir, &name, &builder.draft).map(|(saved, _)| saved),
+        };
+        match result {
+            Ok(slug) => {
+                self.themes_catalog = crate::themes::load_dir(&dir);
+                let mut appearance = self.sources().appearance();
+                appearance.custom_theme = Some(slug);
+                self.sources().set_appearance(appearance);
+                self.theme_builder = None;
+                self.apply_theme(window, cx);
+            }
+            Err(err) => {
+                if let Some(state) = &mut self.theme_builder {
+                    state.error = Some(err);
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    fn delete_custom_theme(&mut self, slug: &str, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Deletes a custom theme file and falls back to Dark if active");
+        let dir = self.themes_dir();
+        match crate::themes::delete_theme(&dir, slug) {
+            Ok(()) => {
+                self.themes_catalog = crate::themes::load_dir(&dir);
+                let mut appearance = self.sources().appearance();
+                if appearance.custom_theme.as_deref() == Some(slug) {
+                    appearance.custom_theme = None;
+                    appearance.theme = 0;
+                    self.sources().set_appearance(appearance);
+                }
+                if self
+                    .theme_builder
+                    .as_ref()
+                    .and_then(|b| b.editing_slug.as_deref())
+                    == Some(slug)
+                {
+                    self.theme_builder = None;
+                }
+                self.apply_theme(window, cx);
+            }
+            Err(err) => {
+                self.theme_notice = Some(err);
+                cx.notify();
+            }
+        }
+    }
+
+    fn ask_edit_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Sends the active theme file path through ask_setting");
+        let path_hint = self
+            .theme_builder
+            .as_ref()
+            .and_then(|b| b.editing_slug.as_deref())
+            .map_or_else(
+                || self.themes_dir().display().to_string(),
+                |slug| {
+                    self.themes_dir()
+                        .join(format!("{slug}.toml"))
+                        .display()
+                        .to_string()
+                },
+            );
+        let prompt = tr!("Edit the theme file at {path}", path = path_hint);
+        let intent = self.ask_setting(prompt);
+        if matches!(intent, Intent::NeedsAccount) {
+            let message =
+                tr!("Connect an account in Intelligence → Accounts to ask a crewmate.").to_owned();
+            self.notice = Some(message.clone());
+            if let Some(state) = &mut self.theme_builder {
+                state.error = Some(message);
+            }
+            cx.notify();
+        } else {
+            self.apply_setting(&intent, window, cx);
+        }
+    }
+
     fn handle_theme_intent(
         &mut self,
         intent: &Intent,
@@ -610,10 +716,7 @@ impl Shell {
                     Some(custom) => (Some(custom.slug.clone()), custom.seed.clone()),
                     None => (
                         None,
-                        crate::themes::seed_from_palette(
-                            tr!("My Theme"),
-                            theme::active_palette(),
-                        ),
+                        crate::themes::seed_from_palette(tr!("My Theme"), theme::active_palette()),
                     ),
                 };
                 self.load_theme_into_forms(&seed, window, cx);
@@ -638,47 +741,7 @@ impl Shell {
                 true
             }
             Intent::SaveCustomTheme => {
-                let Some(builder) = self.theme_builder.clone() else {
-                    return true;
-                };
-                let dir = self.themes_dir();
-                let name = builder.draft.name.clone();
-                let result = match builder.editing_slug.as_deref() {
-                    Some(old_slug) => {
-                        let new_slug = crate::themes::sanitize_slug(&name);
-                        match new_slug {
-                            Ok(slug) if slug == old_slug => {
-                                crate::themes::save_theme(&dir, &name, &builder.draft)
-                                    .map(|(saved, _)| saved)
-                            }
-                            Ok(_) => crate::themes::save_theme(&dir, &name, &builder.draft).map(
-                                |(saved, _)| {
-                                    let _ = crate::themes::delete_theme(&dir, old_slug);
-                                    saved
-                                },
-                            ),
-                            Err(err) => Err(err),
-                        }
-                    }
-                    None => crate::themes::save_theme(&dir, &name, &builder.draft)
-                        .map(|(saved, _)| saved),
-                };
-                match result {
-                    Ok(slug) => {
-                        self.themes_catalog = crate::themes::load_dir(&dir);
-                        let mut appearance = self.sources().appearance();
-                        appearance.custom_theme = Some(slug);
-                        self.sources().set_appearance(appearance);
-                        self.theme_builder = None;
-                        self.apply_theme(window, cx);
-                    }
-                    Err(err) => {
-                        if let Some(state) = &mut self.theme_builder {
-                            state.error = Some(err);
-                        }
-                        cx.notify();
-                    }
-                }
+                self.save_custom_theme(window, cx);
                 true
             }
             Intent::RenameCustomTheme(slug) => {
@@ -711,67 +774,19 @@ impl Shell {
                 true
             }
             Intent::DeleteCustomTheme(slug) => {
-                let dir = self.themes_dir();
-                match crate::themes::delete_theme(&dir, slug) {
-                    Ok(()) => {
-                        self.themes_catalog = crate::themes::load_dir(&dir);
-                        let mut appearance = self.sources().appearance();
-                        if appearance.custom_theme.as_deref() == Some(slug.as_str()) {
-                            appearance.custom_theme = None;
-                            appearance.theme = 0;
-                            self.sources().set_appearance(appearance);
-                        }
-                        if self
-                            .theme_builder
-                            .as_ref()
-                            .and_then(|b| b.editing_slug.as_deref())
-                            == Some(slug.as_str())
-                        {
-                            self.theme_builder = None;
-                        }
-                        self.apply_theme(window, cx);
-                    }
-                    Err(err) => {
-                        self.theme_notice = Some(err);
-                        cx.notify();
-                    }
-                }
+                self.delete_custom_theme(slug, window, cx);
                 true
             }
             Intent::OpenThemesFolder => {
                 let dir = self.themes_dir();
-                let _ = std::fs::create_dir_all(&dir);
-                let target = format!("file://{}", dir.display());
-                open_url(target, cx);
+                if let Err(err) = std::fs::create_dir_all(&dir) {
+                    orbist_trace::err!("Could not create themes folder: {err}");
+                }
+                open_url(format!("file://{}", dir.display()), cx);
                 true
             }
             Intent::AskEditTheme => {
-                let path_hint = self
-                    .theme_builder
-                    .as_ref()
-                    .and_then(|b| b.editing_slug.as_deref())
-                    .map_or_else(
-                        || self.themes_dir().display().to_string(),
-                        |slug| self.themes_dir().join(format!("{slug}.toml")).display().to_string(),
-                    );
-                let prompt = tr!(
-                    "Edit the theme file at {path}",
-                    path = path_hint
-                );
-                let intent = self.ask_setting(prompt);
-                if matches!(intent, Intent::NeedsAccount) {
-                    let message = tr!(
-                        "Connect an account in Intelligence → Accounts to ask a crewmate."
-                    )
-                    .to_owned();
-                    self.notice = Some(message.clone());
-                    if let Some(state) = &mut self.theme_builder {
-                        state.error = Some(message);
-                    }
-                    cx.notify();
-                } else {
-                    self.apply_setting(&intent, window, cx);
-                }
+                self.ask_edit_theme(window, cx);
                 true
             }
             _ => false,
