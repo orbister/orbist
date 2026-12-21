@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""Self-contained remote probe for J06 (live -> stale -> recovered worker health).
+
+Invoked by the journey runner via:
+    ["probe:j06", "<phase>", ...args]
+which expands to:
+    ["python3", "-c", <this file>, "<phase>", ...args]
+on the coordinator host. Uses only the Python standard library and Orbist's
+local Unix socket wire protocol (4-byte big-endian length + JSON payload).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from typing import Any, Callable
+
+DEFAULT_STALE_WINDOW_MS = 15_000
+TRANSIENT_ERRORS = (
+    FileNotFoundError,
+    ConnectionRefusedError,
+    ConnectionResetError,
+    BrokenPipeError,
+    TimeoutError,
+    EOFError,
+    OSError,
+)
+
+
+from probes.wire import local_socket, wire_call
+
+
+def fetch_status(state_dir: str, timeout: float = 5.0) -> dict[str, Any]:
+    reply = wire_call(state_dir, {"type": "status"}, timeout=timeout)
+    if reply.get("type") != "status" or not isinstance(reply.get("body"), dict):
+        raise RuntimeError(f"unexpected status reply: {reply!r}")
+    return reply["body"]
+
+
+def find_worker(view: dict[str, Any], worker_name: str) -> dict[str, Any] | None:
+    for member in view.get("members", []):
+        if member.get("name") == worker_name and member.get("role") == "worker":
+            return member
+    return None
+
+
+def _poll_until(
+    timeout_s: float,
+    interval_s: float,
+    step: Callable[[], dict[str, Any] | None],
+    describe_last: Callable[[], Any],
+    phase: str,
+) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout_s
+    while True:
+        result = step()
+        if result is not None:
+            return result
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(
+                f"j06 {phase} timed out after {timeout_s:.1f}s; last={describe_last()!r}"
+            )
+        time.sleep(min(interval_s, remaining))
+
+
+def probe_live(
+    state_dir: str,
+    worker_name: str,
+    timeout_s: float = 45.0,
+    stale_window_ms: int = DEFAULT_STALE_WINDOW_MS,
+) -> dict[str, Any]:
+    last: Any = None
+    first_contact_ms: int | None = None
+
+    def step() -> dict[str, Any] | None:
+        nonlocal last, first_contact_ms
+        try:
+            view = fetch_status(state_dir)
+        except TRANSIENT_ERRORS as exc:
+            last = {"error": str(exc)}
+            return None
+        now_ms = view.get("now_ms")
+        member = find_worker(view, worker_name)
+        last = {"now_ms": now_ms, "member": member}
+        if not isinstance(now_ms, int) or member is None:
+            return None
+        health = member.get("health")
+        contact_ms = member.get("last_contact_ms")
+        if health != "connected" or not isinstance(contact_ms, int) or contact_ms <= 0:
+            return None
+        age_ms = now_ms - contact_ms
+        if age_ms < 0 or age_ms > stale_window_ms:
+            return None
+        if first_contact_ms is None:
+            first_contact_ms = contact_ms
+            return None
+        if contact_ms <= first_contact_ms:
+            return None
+        return {
+            "ok": True,
+            "phase": "live",
+            "worker": worker_name,
+            "health": health,
+            "first_contact_ms": first_contact_ms,
+            "live_contact_ms": contact_ms,
+            "now_ms": now_ms,
+            "age_ms": age_ms,
+            "delta_ms": contact_ms - first_contact_ms,
+        }
+
+    return _poll_until(timeout_s, 0.5, step, lambda: last, "live")
+
+
+def probe_stale(
+    state_dir: str,
+    worker_name: str,
+    prior_contact_ms: int,
+    timeout_s: float = 50.0,
+    stale_window_ms: int = DEFAULT_STALE_WINDOW_MS,
+) -> dict[str, Any]:
+    last: Any = None
+
+    def step() -> dict[str, Any] | None:
+        nonlocal last
+        try:
+            view = fetch_status(state_dir)
+        except TRANSIENT_ERRORS as exc:
+            last = {"error": str(exc)}
+            return None
+        now_ms = view.get("now_ms")
+        member = find_worker(view, worker_name)
+        last = {"now_ms": now_ms, "member": member}
+        if not isinstance(now_ms, int) or member is None:
+            return None
+        health = member.get("health")
+        contact_ms = member.get("last_contact_ms")
+        last_failure = member.get("last_failure")
+        if health != "unreachable" or not isinstance(contact_ms, int):
+            return None
+        if contact_ms < prior_contact_ms:
+            return None
+        age_ms = now_ms - contact_ms
+        if age_ms <= stale_window_ms:
+            return None
+        if not isinstance(last_failure, str) or not last_failure.strip():
+            return None
+        return {
+            "ok": True,
+            "phase": "stale",
+            "worker": worker_name,
+            "health": health,
+            "prior_contact_ms": prior_contact_ms,
+            "stale_contact_ms": contact_ms,
+            "now_ms": now_ms,
+            "age_ms": age_ms,
+            "last_failure": last_failure,
+        }
+
+    return _poll_until(timeout_s, 1.0, step, lambda: last, "stale")
+
+
+def probe_recovered(
+    state_dir: str,
+    worker_name: str,
+    stale_contact_ms: int,
+    timeout_s: float = 65.0,
+    stale_window_ms: int = DEFAULT_STALE_WINDOW_MS,
+) -> dict[str, Any]:
+    last: Any = None
+
+    def step() -> dict[str, Any] | None:
+        nonlocal last
+        try:
+            view = fetch_status(state_dir)
+        except TRANSIENT_ERRORS as exc:
+            last = {"error": str(exc)}
+            return None
+        now_ms = view.get("now_ms")
+        member = find_worker(view, worker_name)
+        last = {"now_ms": now_ms, "member": member}
+        if not isinstance(now_ms, int) or member is None:
+            return None
+        health = member.get("health")
+        contact_ms = member.get("last_contact_ms")
+        if health != "connected" or not isinstance(contact_ms, int):
+            return None
+        if contact_ms <= stale_contact_ms:
+            return None
+        age_ms = now_ms - contact_ms
+        if age_ms < 0 or age_ms > stale_window_ms:
+            return None
+        return {
+            "ok": True,
+            "phase": "recovered",
+            "worker": worker_name,
+            "health": health,
+            "stale_contact_ms": stale_contact_ms,
+            "recovered_contact_ms": contact_ms,
+            "now_ms": now_ms,
+            "age_ms": age_ms,
+            "delta_ms": contact_ms - stale_contact_ms,
+        }
+
+    return _poll_until(timeout_s, 0.5, step, lambda: last, "recovered")
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 3:
+        print(
+            "usage: j06.py <live|stale|recovered> <state_dir> <worker_name> [args...]",
+            file=sys.stderr,
+        )
+        return 2
+    phase, state_dir, worker_name = argv[0], argv[1], argv[2]
+    try:
+        if phase == "live":
+            timeout_s = float(argv[3]) if len(argv) >= 4 else 45.0
+            stale_window_ms = int(argv[4]) if len(argv) >= 5 else DEFAULT_STALE_WINDOW_MS
+            out = probe_live(state_dir, worker_name, timeout_s, stale_window_ms)
+        elif phase == "stale":
+            if len(argv) < 4:
+                raise ValueError("stale requires <prior_contact_ms>")
+            prior_contact_ms = int(argv[3])
+            timeout_s = float(argv[4]) if len(argv) >= 5 else 50.0
+            stale_window_ms = int(argv[5]) if len(argv) >= 6 else DEFAULT_STALE_WINDOW_MS
+            out = probe_stale(
+                state_dir, worker_name, prior_contact_ms, timeout_s, stale_window_ms
+            )
+        elif phase == "recovered":
+            if len(argv) < 4:
+                raise ValueError("recovered requires <stale_contact_ms>")
+            stale_contact_ms = int(argv[3])
+            timeout_s = float(argv[4]) if len(argv) >= 5 else 65.0
+            stale_window_ms = int(argv[5]) if len(argv) >= 6 else DEFAULT_STALE_WINDOW_MS
+            out = probe_recovered(
+                state_dir, worker_name, stale_contact_ms, timeout_s, stale_window_ms
+            )
+        else:
+            raise ValueError(f"unknown phase: {phase!r}")
+    except Exception as exc:
+        print(json.dumps({"ok": False, "phase": phase, "error": str(exc)}), file=sys.stderr)
+        return 1
+    print(json.dumps(out, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

@@ -2027,3 +2027,6 @@ _version: 1
 "provider": "провайдер"
 "{a0}: Set up an account": "{a0}: Настроить аккаунт"
 "{before} → {after} tokens (est. net saved, no paid call made)": "{before} → {after} токенов (оценка экономии, без платных вызовов)"
+
+"{title} · device verification": "{title} · проверка устройства"
+"Ask your first mate…": "Попросите старпома…"

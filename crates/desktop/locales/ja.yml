@@ -2027,3 +2027,6 @@ _version: 1
 "provider": "プロバイダー"
 "{a0}: Set up an account": "{a0}: アカウントを設定"
 "{before} → {after} tokens (est. net saved, no paid call made)": "{before} → {after} トークン（推定純削減・課金呼び出しなし）"
+
+"{title} · device verification": "{title} · デバイス検証"
+"Ask your first mate…": "一等航海士に依頼…"

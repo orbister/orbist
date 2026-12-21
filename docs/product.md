@@ -15,7 +15,7 @@ When goals compete, prioritize execution quality, minimal interruption, a simple
 **Inherited** cases require [Infinitary](https://github.com/infinitary-labs/infinitary-apps) UX parity except for the explicit Orbist changes below. Preserve existing defaults, access boundaries, failure paths, supported saved data and phone workflows elsewhere.
 Preserve development-only and platform-limited behavior with its existing availability.
 For each slice, compare the normal entry point, recorded state transitions, refusals and recovery with Infinitary.
-Record Orbist journey results under the corresponding case ID in the [acceptance map](acceptance.md).
+Record Orbist journey results under the corresponding case ID in the [acceptance map](acceptance.md). [Container journeys](acceptance.md#ci-journeys) must demonstrate the named outcome across processes. [Enrollment tests](../crates/headless/tests/enrollment.rs) wait for observable readiness within a bounded deadline.
 
 **New** cases cover the desktop, first mates, project context, and fleet operation and recovery.
 The [GPUI redesign](../design/gpui-redesign/design.md) owns the desktop's visual and interaction design.
@@ -384,7 +384,7 @@ Persist intent before an external effect and its confirmed result afterward. Ack
 
 [Quota admission](../crates/engine/src/execution/pools/tests.rs) requires a fresh positive reading on managed accounts and system logins after their first reading. Refresh before expiry (ORBIST_QUOTA_TTL_SECONDS defaults to 120). Hold stale or unknown readings through refresh failure. Two matching auth or quota deaths under 15 seconds within two minutes cool that account for two minutes. Spread equal accounts by active count then stable ID.
 
-Offer independent work to provider cloud and recommend devices for local tools, caches, heavy dependencies or decisions. Honor manual placement. Cloud has shared plan quota and cold provider hardware, no enrollment or vote. Show provider sandbox guarantees and verify returned branches on a device. See [cloud setup](provider-cloud.md).
+Offer independent work to provider cloud and recommend devices for local tools, caches, heavy dependencies or decisions. Show visible localized placement buttons (`Device`, `Cloud · Claude`, `Cloud · Codex`) above the composer with the selected choice in the accent colour, and honor manual placement. Cloud has shared plan quota and cold provider hardware, no enrollment or vote. Show provider sandbox guarantees and verify returned branches on a device. See [cloud setup](provider-cloud.md).
 
 Participation controls eligibility for fleet placement. Explicit-only requires a pin. Workload controls resource admission, including pinned work. Either pause blocks new fleet placements. Automatic workload follows measured CPU pressure. A manual override persists until reset. [Devices](../design/gpui-redesign/canvas/Set-Capacity.dc.html) accepts positive limits in millicores, MiB, kbps and thousandths of a GPU, minimum battery percent, maximum °C and half-open UTC hours including overnight windows. [Admission and recovery](../crates/engine/src/desktop/machine.rs) run at placement and again before local driver launch.
 

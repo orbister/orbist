@@ -2080,3 +2080,6 @@ _version: 1
 "provider": "Anbieter"
 "{a0}: Set up an account": "{a0}: Konto einrichten"
 "{before} → {after} tokens (est. net saved, no paid call made)": "{before} → {after} Token (gesch. netto gespart, kein bezahlter Aufruf)"
+
+"{title} · device verification": "{title} · Geräteprüfung"
+"Ask your first mate…": "Frag deinen ersten Offizier…"

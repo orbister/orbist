@@ -2081,3 +2081,6 @@ _version: 1
 "provider": "provider"
 "{a0}: Set up an account": "{a0}: Set up an account"
 "{before} → {after} tokens (est. net saved, no paid call made)": "{before} → {after} tokens (est. net saved, no paid call made)"
+
+"{title} · device verification": "{title} · device verification"
+"Ask your first mate…": "Ask your first mate…"

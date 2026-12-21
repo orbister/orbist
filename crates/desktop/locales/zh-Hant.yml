@@ -2008,3 +2008,6 @@ _version: 1
 "provider": "供應商"
 "{a0}: Set up an account": "{a0}: 設定帳戶"
 "{before} → {after} tokens (est. net saved, no paid call made)": "{before} → {after} 權杖（估算淨節省，無付費呼叫）"
+
+"{title} · device verification": "{title} · 裝置驗證"
+"Ask your first mate…": "向大副提問…"

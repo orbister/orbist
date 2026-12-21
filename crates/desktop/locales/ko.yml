@@ -2027,3 +2027,6 @@ _version: 1
 "provider": "공급자"
 "{a0}: Set up an account": "{a0}: 계정 설정"
 "{before} → {after} tokens (est. net saved, no paid call made)": "{before} → {after} 토큰 (추정 순절감, 유료 호출 없음)"
+
+"{title} · device verification": "{title} · 기기 검증"
+"Ask your first mate…": "일등 항해사에게 요청…"

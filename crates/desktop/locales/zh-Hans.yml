@@ -2008,3 +2008,6 @@ _version: 1
 "provider": "提供商"
 "{a0}: Set up an account": "{a0}: 设置账户"
 "{before} → {after} tokens (est. net saved, no paid call made)": "{before} → {after} 令牌（估算净节省，无付费调用）"
+
+"{title} · device verification": "{title} · 设备验证"
+"Ask your first mate…": "向大副提问…"

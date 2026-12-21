@@ -2027,3 +2027,6 @@ _version: 1
 "provider": "nhà cung cấp"
 "{a0}: Set up an account": "{a0}: Thiết lập tài khoản"
 "{before} → {after} tokens (est. net saved, no paid call made)": "{before} → {after} token (ước tính tiết kiệm ròng, không gọi trả phí)"
+
+"{title} · device verification": "{title} · xác minh trên thiết bị"
+"Ask your first mate…": "Nhờ thuyền phó…"

@@ -2027,3 +2027,6 @@ _version: 1
 "provider": "fournisseur"
 "{a0}: Set up an account": "{a0}: Configurer un compte"
 "{before} → {after} tokens (est. net saved, no paid call made)": "{before} → {after} jetons (économie nette est., aucun appel payant)"
+
+"{title} · device verification": "{title} · vérification de l’appareil"
+"Ask your first mate…": "Demandez à votre second…"

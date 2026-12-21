@@ -27,6 +27,10 @@
 - **Dictate requests on the desktop** — Connect an OpenAI-compatible transcription endpoint and speak your request.
 - **Switch first mates and motion from the toolbar** — Open the first-mate switcher, motion controls and shortcut help by mouse or keyboard. Pause all in the tray pauses automation until you resume it.
 
+#### Fixes
+
+- **Show composer placement labels** — The Device, Cloud · Claude and Cloud · Codex placement buttons above the composer now display their visible labels with the selected choice highlighted in the accent colour, wrap cleanly for longer translations and reveal the provider sandbox summary without overlapping crew badges or the composer.
+
 ### Devices
 
 #### Features
@@ -82,6 +86,7 @@
 
 #### Improvements
 
+- **Verify multi-device recovery** — CI checks configuration, credential references, stale readings, task resumption, failover and checkpoint recovery. Enrollment tests wait for readiness and report timeouts.
 - **See why an update failed** — Orbist explains a failed check, restart or rollback and returns to the previous version if a new one is unhealthy. What’s changed stays available after you dismiss it.
 
 ### Routing

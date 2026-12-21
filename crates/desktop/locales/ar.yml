@@ -2078,3 +2078,6 @@ _version: 1
 "provider": "الموفر"
 "{a0}: Set up an account": "{a0}: إعداد حساب"
 "{before} → {after} tokens (est. net saved, no paid call made)": "{before} ← {after} رمز (صافي موفّر تقديري دون اتصال مدفوع)"
+
+"{title} · device verification": "{title} · التحقق من الجهاز"
+"Ask your first mate…": "اطلب من مساعدك الأول…"

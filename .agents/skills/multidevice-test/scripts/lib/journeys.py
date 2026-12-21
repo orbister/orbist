@@ -34,6 +34,16 @@ class JourneyValidationError(ValueError):
     """Raised when a journey definition fails schema validation."""
 
 
+def probe_source(name: str) -> str:
+    """Inline the shared client so exec hosts need only Python and Orbist."""
+    if not re.fullmatch(r"j[0-9]{2}", name):
+        raise ValueError(f"Invalid journey probe: {name}")
+    probes = Path(__file__).resolve().parents[1] / "probes"
+    source = (probes / f"{name}.py").read_text(encoding="utf-8")
+    wire = (probes / "wire.py").read_text(encoding="utf-8")
+    return source.replace("from probes.wire import local_socket, wire_call", wire)
+
+
 def validate_journey(data: dict[str, Any], source: str = "<memory>") -> dict[str, Any]:
     """Validate a single journey definition dictionary."""
     if not isinstance(data, dict):
