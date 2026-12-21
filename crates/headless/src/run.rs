@@ -597,6 +597,10 @@ fn remotes<T>(
     peers: &[Peer],
 ) -> Result<Vec<Remote<T>>, RunError> {
     orbist_trace::skip!("Build replication routes with an optional voting-only provider");
+    #[cfg(debug_assertions)]
+    let deadline = crate::status::beat_interval(REPLICATION_DEADLINE);
+    #[cfg(not(debug_assertions))]
+    let deadline = REPLICATION_DEADLINE;
     peers
         .iter()
         .map(|peer| {
@@ -605,7 +609,7 @@ fn remotes<T>(
                 Arc::clone(transport),
                 peer.name.clone(),
                 peer.address,
-                REPLICATION_DEADLINE,
+                deadline,
             );
             if peer.name == MANAGED_VOTER {
                 Ok(remote.voting_only(managed_voter(directory)?))
