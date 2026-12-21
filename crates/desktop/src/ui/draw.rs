@@ -106,13 +106,24 @@ impl Brush<'_> {
         to: (f32, f32),
         window: &mut Window,
     ) {
+        self.curves(from, &[(control_a, control_b, to)], window);
+    }
+
+    pub fn curves(
+        self,
+        from: (f32, f32),
+        segments: &[((f32, f32), (f32, f32), (f32, f32))],
+        window: &mut Window,
+    ) {
         let mut builder = self.stroke();
         builder.move_to(self.at(from.0, from.1));
-        builder.cubic_bezier_to(
-            self.at(to.0, to.1),
-            self.at(control_a.0, control_a.1),
-            self.at(control_b.0, control_b.1),
-        );
+        for &(control_a, control_b, to) in segments {
+            builder.cubic_bezier_to(
+                self.at(to.0, to.1),
+                self.at(control_a.0, control_a.1),
+                self.at(control_b.0, control_b.1),
+            );
+        }
         self.finish(builder, window);
     }
 }

@@ -2024,3 +2024,6 @@ _version: 1
 "Enter a service name.": "أدخل اسم الخدمة."
 "This page is unavailable on {name}. Choose this computer to continue.": "هذه الصفحة غير متاحة على {name}. اختر هذا الحاسوب للمتابعة."
 "Loading device settings…": "جارٍ تحميل إعدادات الجهاز…"
+
+"{title} · device verification": "{title} · التحقق من الجهاز"
+"Ask your first mate…": "اطلب من مساعدك الأول…"

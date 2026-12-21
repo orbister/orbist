@@ -15,6 +15,7 @@ use crate::keys::Command;
 use crate::model::ServiceNotice;
 use crate::pages::{Intent, SettingsTab};
 use crate::session::{Overlay, Panel, Stage};
+use crate::sources::AppearanceSource;
 use crate::ui::{self, Motion, Shell};
 
 type Prepare = fn(&mut Shell, &mut Window, &mut Context<Shell>);
@@ -322,10 +323,13 @@ fn state(name: &str) -> anyhow::Result<State> {
         "composer-placement-codex" => {
             prepared(|shell, _, cx| shell.select_cloud_provider(Some("Codex"), cx))
         }
-        "composer-placement-vi" => prepared(|shell, _, cx| {
-            crate::locale::choose("Tiếng Việt");
-            shell.select_cloud_provider(Some("Codex"), cx);
-        }),
+        "composer-placement-vi" => {
+            let state = prepared(|shell, _, cx| shell.select_cloud_provider(Some("Codex"), cx));
+            let mut appearance = state.workspace.settings_data.appearance();
+            appearance.language = "Tiếng Việt".to_owned();
+            state.workspace.settings_data.set_appearance(appearance);
+            state
+        }
         _ => bail!("unknown fixture state {name}"),
     })
 }

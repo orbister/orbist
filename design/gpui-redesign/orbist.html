@@ -142,12 +142,12 @@
   .composer { display: flex; align-items: center; padding: 6px 7px 6px 13px; gap: 10px; min-height: 53px; background: #0c111d; border: 1px solid var(--edge); border-radius: 999px; }
   .composer:focus-within { border-color: var(--cyan); box-shadow: 0 0 0 3px #7fdcff12; }
   .composer .brand-mark { width: 26px; height: 26px; }
-  .composer input { flex: 1; min-width: 0; border: 0; padding: 4px 0; outline: none; background: transparent; }
+  .composer input { flex: 1; min-width: 0; text-overflow: ellipsis; border: 0; padding: 4px 0; outline: none; background: transparent; }
   .composer input::placeholder { color: var(--quiet); opacity: 1; }
   .composer .send { width: 36px; min-height: 36px; border-radius: 50%; background: #7fdcff20; color: var(--cyan); border-color: #7fdcff50; }
   .composer .send:hover { background: #7fdcff3a; }
   .placement-bar { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); text-align: center; }
-  .placement-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 10px; }
+  .placement-row { display: flex; align-items: center; gap: 10px; }
   .placement-choice { flex: 0 0 auto; white-space: nowrap; background: transparent; border: 0; border-radius: 6px; padding: 2px 6px; color: var(--ink); font: inherit; }
   .placement-choice:hover { background: var(--raised); }
   .placement-choice[aria-pressed="true"] { color: var(--cyan); }
@@ -520,8 +520,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <span class="cta">Review decision</span><svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg>
         </button>
         <div class="placement-bar" id="composer-placement" data-choice="Device">
-          <div class="placement-row">
-            <span id="placement-advice">Device for local tools, caches or decisions</span>
+          <span id="placement-advice">Device for local tools, caches or decisions</span>
+          <div class="placement-row" id="placement-choices">
             <button type="button" class="placement-choice" data-placement="Device" aria-pressed="true">Device</button>
             <button type="button" class="placement-choice" data-placement="Claude" aria-pressed="false">Cloud · Claude</button>
             <button type="button" class="placement-choice" data-placement="Codex" aria-pressed="false">Cloud · Codex</button>
@@ -531,7 +531,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <form class="composer" id="composer-form">
           <svg class="brand-mark" aria-hidden="true"><use href="#i-brand"/></svg>
           <label class="sr-only" for="composer">Ask your first mate</label>
-          <input id="composer" type="text" autocomplete="off" maxlength="1200" required>
+          <input id="composer" type="text" placeholder="Ask your first mate…" autocomplete="off" maxlength="1200" required>
           <button type="button" class="button" id="record" title="Sample dictation">Record to cloud</button>
           <kbd aria-label="Enter">↵</kbd>
           <button class="icon-button send" type="submit" title="Send request" aria-label="Send request"><svg class="i" aria-hidden="true"><use href="#i-up"/></svg></button>
@@ -865,7 +865,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("stage-context").innerHTML = icon(global ? "orbit" : (mate.repos.length ? "branch" : "folder")) + "<span>" + escape(context) + "</span>";
     recalled = 0;
     $("composer").value = drafts.get(mate.id) || "";
-    $("composer").placeholder = global ? "Ask for a brief or give your first mate a task…" : "Give " + mate.name + "’s first mate a task…";
     $("stage-action").innerHTML = global ? icon("task") + " Cross-project brief" : icon("folder") + " Project context";
     $("open-decision").hidden = state.decision || !mate.crew.includes("ORB-24");
     const lineup = orderedCrew();
@@ -1468,7 +1467,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         ? "provider sandbox · gated hooks fail closed"
         : "provider sandbox · no Orbist hooks";
       sandbox.hidden = false;
-      sandbox.innerHTML = `<div>${escape(composerPlacement)} cloud · ${boundary} · device verification</div><div>Uses configured GitHub checkout</div>`;
+      sandbox.innerHTML = `<div>${escape(composerPlacement)} cloud · device verification</div><div>${boundary}</div><div>Uses configured GitHub checkout</div>`;
     }
   }
   document.querySelectorAll("#composer-placement .placement-choice").forEach(button => {

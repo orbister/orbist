@@ -86,15 +86,15 @@ pub(super) fn placement(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         ("placement-claude", tr!("Cloud · Claude"), Some("Claude")),
         ("placement-codex", tr!("Cloud · Codex"), Some("Codex")),
     ];
+    for selector in ["composer-placement", "placement-advice", "placement-choices"] {
+        super::probe::note(selector);
+    }
     let row = div()
-        .w_full()
+        .debug_selector(|| "placement-choices".to_owned())
         .flex()
-        .flex_wrap()
         .justify_center()
         .gap_x(px(10.))
-        .gap_y(px(4.))
         .items_center()
-        .child(advice)
         .children(choices.map(|(id, label, provider)| {
             button(id, label)
                 .flex_none()
@@ -114,6 +114,7 @@ pub(super) fn placement(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 }))
         }));
     div()
+        .debug_selector(|| "composer-placement".to_owned())
         .w_full()
         .max_w(px(560.))
         .flex()
@@ -122,6 +123,11 @@ pub(super) fn placement(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .gap(px(2.))
         .text_size(px(12.))
         .text_color(theme::muted())
+        .child(
+            div()
+                .debug_selector(|| "placement-advice".to_owned())
+                .child(advice),
+        )
         .child(row)
         .children(selected.map(|provider| {
             let boundary = if provider == "Claude" {
@@ -139,29 +145,18 @@ pub(super) fn placement(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             } else {
                 tr!("{provider} cloud", provider = provider)
             };
-            let summary = tr!(
-                "{title} · {boundary} · device verification",
-                title = title,
-                boundary = boundary
-            );
+            let verification = tr!("{title} · device verification", title = title);
             div()
                 .flex()
                 .flex_col()
                 .items_center()
-                .child(
+                .children([verification, boundary.to_owned(), status].map(|line| {
                     div()
-                        .when_some(super::probe::text(&summary), |el, selector| {
+                        .when_some(super::probe::text(&line), |el, selector| {
                             el.debug_selector(move || selector)
                         })
-                        .child(summary),
-                )
-                .child(
-                    div()
-                        .when_some(super::probe::text(&status), |el, selector| {
-                            el.debug_selector(move || selector)
-                        })
-                        .child(status),
-                )
+                        .child(line)
+                }))
         }))
         .into_any_element()
 }
