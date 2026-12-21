@@ -3803,8 +3803,10 @@ impl AutomationSource for Home {
             let note = run.note.unwrap_or_default();
             let failed = run.task.is_none();
             let day = jiff::Timestamp::from_millisecond(i64::try_from(run.at).unwrap_or(0))
-                .map(|t| t.strftime("%Y-%m-%d %H:%M").to_string())
-                .unwrap_or_else(|_| run.occurrence.clone());
+                .map_or_else(
+                    |_| run.occurrence.clone(),
+                    |t| t.strftime("%Y-%m-%d %H:%M").to_string(),
+                );
             crate::sources::RuleHistoryEntry {
                 occurrence: run.occurrence,
                 day,

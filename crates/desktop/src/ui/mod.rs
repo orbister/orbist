@@ -602,9 +602,7 @@ impl Shell {
                 self.sync_focus(window, cx);
                 return;
             }
-            if self.pages.tab == SettingsTab::Automation
-                && self.pages.rule.draft.as_ref().is_some_and(|d| d.active)
-            {
+            if self.pages.tab == SettingsTab::Automation && self.pages.rule.draft.is_some() {
                 self.run_setting(&Intent::BackFromRuleDraft, window, cx);
                 return;
             }
@@ -2251,8 +2249,7 @@ impl Shell {
                     .projects()
                     .into_iter()
                     .next()
-                    .map(|p| p.project.name)
-                    .unwrap_or_default();
+                    .map_or_default(|p| p.project.name);
                 for (field, val) in [
                     (&self.forms.rule_name, ""),
                     (&self.forms.what, ""),
@@ -2268,10 +2265,8 @@ impl Shell {
                 self.pages.rule.simulation = None;
                 self.pages.rule.notice = None;
                 self.pages.rule.draft = Some(crate::pages::RuleDraftState {
-                    active: true,
+                    phase: pages::DraftPhase::Editing,
                     dirty: false,
-                    confirm_discard: false,
-                    in_flight: false,
                     error: None,
                     project,
                     frequency: "every day".to_owned(),
@@ -2284,7 +2279,7 @@ impl Shell {
             Intent::BackFromRuleDraft => {
                 if self.draft_is_dirty(cx) {
                     if let Some(draft) = &mut self.pages.rule.draft {
-                        draft.confirm_discard = true;
+                        draft.phase = pages::DraftPhase::ConfirmDiscard;
                     }
                 } else {
                     self.pages.rule.draft = None;
@@ -2295,7 +2290,7 @@ impl Shell {
             }
             Intent::KeepRuleDraft => {
                 if let Some(draft) = &mut self.pages.rule.draft {
-                    draft.confirm_discard = false;
+                    draft.phase = pages::DraftPhase::Editing;
                 }
                 true
             }
@@ -2310,9 +2305,9 @@ impl Shell {
                 if let Some(draft) = &mut self.pages.rule.draft {
                     draft.dirty = true;
                     match choice {
-                        crate::sources::RuleChoice::Frequency(f) => draft.frequency = f.clone(),
-                        crate::sources::RuleChoice::Zone(z) => draft.zone = z.clone(),
-                        crate::sources::RuleChoice::Project(p) => draft.project = p.clone(),
+                        crate::sources::RuleChoice::Frequency(f) => draft.frequency.clone_from(f),
+                        crate::sources::RuleChoice::Zone(z) => draft.zone.clone_from(z),
+                        crate::sources::RuleChoice::Project(p) => draft.project.clone_from(p),
                     }
                     self.pages.menu = None;
                 }
@@ -2322,10 +2317,10 @@ impl Shell {
                 let Some(mut state) = self.pages.rule.draft.clone() else {
                     return true;
                 };
-                if state.in_flight {
+                if state.phase == pages::DraftPhase::Saving {
                     return true;
                 }
-                state.in_flight = true;
+                state.phase = pages::DraftPhase::Saving;
                 state.error = None;
                 self.pages.rule.draft = Some(state.clone());
 
@@ -2369,7 +2364,7 @@ impl Shell {
                         self.fill_forms(window, cx);
                     }
                     Err(err) => {
-                        state.in_flight = false;
+                        state.phase = pages::DraftPhase::Editing;
                         state.error = Some(err);
                         self.pages.rule.draft = Some(state);
                     }

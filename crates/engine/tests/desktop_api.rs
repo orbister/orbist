@@ -686,7 +686,6 @@ fn simulate_rule_has_no_side_effects_and_pinned_removed_holds_without_firing() {
         .find(|r| r.id == id)
         .unwrap();
 
-    // Simulate is read-only: creates no runs and reports removed-computer hold
     let sim = simulate_rule(&engine, &saved, monday);
     assert!(sim.valid_schedule);
     assert_eq!(sim.next_runs.len(), 3);
@@ -696,7 +695,6 @@ fn simulate_rule_has_no_side_effects_and_pinned_removed_holds_without_firing() {
     );
     assert_eq!(rule_runs(&engine, id).unwrap(), []);
 
-    // Invalid schedule is flagged without side effects
     let bad = Rule {
         when: "every day at 99:99".to_owned(),
         ..saved.clone()
@@ -705,7 +703,6 @@ fn simulate_rule_has_no_side_effects_and_pinned_removed_holds_without_firing() {
     assert!(!bad_sim.valid_schedule);
     assert_eq!(bad_sim.next_runs, Vec::<String>::new());
 
-    // Runner holds removed pinned computer even with fallback_to_auto=true and starts no task
     let _ = run_rules(&mut engine, monday, &[]).unwrap();
     let due_time = monday + 9 * 3_600_000;
     let runs = run_rules(&mut engine, due_time, &[]).unwrap();
@@ -716,7 +713,6 @@ fn simulate_rule_has_no_side_effects_and_pinned_removed_holds_without_firing() {
         Some("Pinned computer removed: choose another or switch to Auto")
     );
 
-    // A retry must not lose the occurrence or bypass the target refusal.
     retry_rule_run(&mut engine, id, &runs[0].occurrence).unwrap();
     assert_eq!(rule_runs(&engine, id).unwrap(), runs);
 }

@@ -245,7 +245,6 @@ fn new_automation_opens_unsaved_draft_and_confirms_discard(cx: &mut TestAppConte
     let (shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Automation);
     cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
     let initial = shell.read_with(cx, |shell, _| shell.sources().rules().len());
-    // Button opens draft without adding a rule
     click(cx, "New automation");
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.sources().rules().len()),
@@ -259,13 +258,11 @@ fn new_automation_opens_unsaved_draft_and_confirms_discard(cx: &mut TestAppConte
             "Auto (let Orbist decide), on",
         ],
     );
-    // Untouched Back discards silently
     click(cx, "Back");
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.sources().rules().len()),
         initial
     );
-    // Edited Back asks Discard draft?
     cx.simulate_keystrokes("n");
     cx.run_until_parked();
     type_into(cx, "Nightly audit");
@@ -273,17 +270,14 @@ fn new_automation_opens_unsaved_draft_and_confirms_discard(cx: &mut TestAppConte
     assert_seen(cx, &["Discard draft?", "Keep editing", "Discard draft"]);
     click(cx, "Keep editing");
     assert_seen(cx, &["Save draft"]);
-    // Simulate runs with zero side effects
     click(cx, "Simulate");
     assert_seen(cx, &["Simulation (no side effects)"]);
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.sources().rules().len()),
         initial
     );
-    // Toggle Auto off reveals Computer, Agent and Fall back to Auto
     click(cx, "Auto (let Orbist decide), on");
     assert_seen(cx, &["Fall back to Auto if unavailable, off"]);
-    // Save creates exactly one rule and stays in its editor
     click(cx, "Save draft");
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.sources().rules().len()),

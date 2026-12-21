@@ -428,12 +428,18 @@ pub struct PageState {
     pub rule: RuleView,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DraftPhase {
+    #[default]
+    Editing,
+    ConfirmDiscard,
+    Saving,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct RuleDraftState {
-    pub active: bool,
+    pub phase: DraftPhase,
     pub dirty: bool,
-    pub confirm_discard: bool,
-    pub in_flight: bool,
     pub error: Option<String>,
     pub project: String,
     pub frequency: String,

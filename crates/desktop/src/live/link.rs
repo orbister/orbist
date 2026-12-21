@@ -607,7 +607,7 @@ enum Job {
     Retry,
     Rejoin(PathBuf),
     SignIn(SignIn),
-    Request(LocalRequest, Sender<Result<LocalReply, String>>),
+    Request(Box<LocalRequest>, Sender<Result<LocalReply, String>>),
     Settle(Sender<()>),
     Stop(Sender<()>),
 }
@@ -1547,7 +1547,7 @@ impl Link {
     ) -> Option<crate::sources::DeviceReply> {
         orbist_trace::skip!("Queue one settings request without replay or credential logging");
         let (done, reply) = channel();
-        self.jobs.send(Job::Request(request, done)).ok()?;
+        self.jobs.send(Job::Request(Box::new(request), done)).ok()?;
         Some(reply)
     }
 
@@ -1557,7 +1557,7 @@ impl Link {
         }
         let (done, reply) = channel();
         self.jobs
-            .send(Job::Request(request, done))
+            .send(Job::Request(Box::new(request), done))
             .map_err(|error| error.to_string())?;
         reply.recv().map_err(|error| error.to_string())?
     }

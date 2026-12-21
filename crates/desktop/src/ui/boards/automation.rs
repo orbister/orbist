@@ -251,6 +251,32 @@ fn service_section(
     Some(section(tr!("Background services"), divided(rows)))
 }
 
+fn automatic_placement(rule_index: usize, is_auto: bool, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render the placement mode switch");
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(10.0))
+                .child(titled(
+                    tr!("Auto (let Orbist decide)"),
+                    tr!("Independent of Settings device selection"),
+                ))
+                .child(switch(
+                    tr!("Auto (let Orbist decide)"),
+                    is_auto,
+                    Intent::SetRuleAuto(rule_index, !is_auto),
+                    cx,
+                )),
+        )
+        .into_any_element()
+}
+
 fn placement_controls(
     shell: &Shell,
     rule_index: usize,
@@ -261,24 +287,15 @@ fn placement_controls(
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     orbist_trace::skip!("Renders Auto vs Pinned rule placement independent of Settings scope");
-    let is_auto = matches!(placement, RulePlacement::Auto);
-    let mut content = div().flex().flex_col().gap(px(10.0)).child(
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(10.0))
-            .child(titled(
-                tr!("Auto (let Orbist decide)"),
-                tr!("Independent of Settings device selection"),
-            ))
-            .child(switch(
-                tr!("Auto (let Orbist decide)"),
-                is_auto,
-                Intent::SetRuleAuto(rule_index, !is_auto),
-                cx,
-            )),
-    );
+    let mut content = div()
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .child(automatic_placement(
+            rule_index,
+            matches!(placement, RulePlacement::Auto),
+            cx,
+        ));
     if let RulePlacement::Pinned {
         device,
         harness,
@@ -562,7 +579,7 @@ fn draft_editor(
                 .into_any_element(),
         );
     }
-    if draft.confirm_discard {
+    if draft.phase == crate::pages::DraftPhase::ConfirmDiscard {
         body.push(
             card()
                 .border_color(theme::ember())
@@ -605,7 +622,7 @@ fn draft_editor(
     if let Some(sim) = &state.rule.simulation {
         body.push(simulation_card(sim));
     }
-    let save_label = if draft.in_flight {
+    let save_label = if draft.phase == crate::pages::DraftPhase::Saving {
         tr!("Saving…")
     } else {
         tr!("Save draft")
@@ -646,9 +663,7 @@ fn draft_editor(
 #[allow(clippy::too_many_lines)]
 pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     orbist_trace::skip!("Pure render of Automation settings board; actions dispatch intents");
-    if let Some(draft) = &state.rule.draft
-        && draft.active
-    {
+    if let Some(draft) = &state.rule.draft {
         return draft_editor(shell, draft, state, cx);
     }
     let rules = shell.sources().rules();
@@ -688,7 +703,6 @@ pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
         .child(tr!("New automation"))
         .child(keycap("N"));
 
-    // Lead with upcoming and failed runs
     let mut failed_items = Vec::new();
     let mut upcoming_items = Vec::new();
     for (index, rule) in rules.iter().enumerate() {

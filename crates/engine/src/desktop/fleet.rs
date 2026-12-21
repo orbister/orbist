@@ -499,7 +499,6 @@ pub(super) fn parent_hold(
     Ok(None)
 }
 
-/// Node key, display name, driver and account approved for this Git project.
 pub type RuleAgent = (String, String, String, String);
 
 pub fn rule_agents(home: &Coordinator, project: u64) -> Result<Vec<RuleAgent>, ReplicaError> {
@@ -554,9 +553,10 @@ fn rule_profile<'a>(
         .filter(|(node, _, _, _)| *node == &worker.id)
         .flat_map(|(_, profiles, _, _)| profiles);
     for profile in profiles {
-        if profile.project != project.0 || profile.repository != repository
-            || profile.driver != *harness || account.as_ref().is_some_and(|id| *id != profile.account)
-            // A worker profile currently advertises no model guarantee.
+        if profile.project != project.0
+            || profile.repository != repository
+            || profile.driver != *harness
+            || account.as_ref().is_some_and(|id| *id != profile.account)
             || model.is_some()
         {
             continue;

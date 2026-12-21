@@ -1532,7 +1532,8 @@ async fn automation_replays_once_on_reconnect_and_dispatches_only_the_pinned_pro
     let fired = desktop::run_rules(&mut coord, 26000, &[])?;
     assert_eq!(fired.len(), 1);
     assert_eq!(fired[0].at, 25000);
-    assert!(desktop::run_rules(&mut coord, 26001, &[event])?.is_empty());
+    assert_eq!(desktop::run_rules(&mut coord, 26001, &[event])?, []);
+    desktop::retry_rule_run(&mut coord, rule.id, &fired[0].occurrence)?;
     assert_eq!(desktop::rule_runs(&coord, rule.id)?, fired);
     let setup = Programs::none();
     assert!(desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &setup))?.is_empty());

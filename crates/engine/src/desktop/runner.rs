@@ -136,7 +136,6 @@ fn due(
         .iter()
         .filter(|event| event.name == rule.when)
         .map(|event| (format!("event-{}", event.id), now));
-    // Replay held events even when the sender never resends them. Keep the original timestamp.
     let mut pending: std::collections::BTreeMap<_, _> =
         scheduled.into_iter().chain(heard).collect();
     for run in known {
@@ -730,7 +729,6 @@ mod calendar_preview_tests {
             account: Some("work".into()),
             model: None,
         };
-        // Rule pin overrides project pin and accepts ExplicitOnly
         assert_eq!(
             decide_rule_placement(&RulePlacementInput {
                 rule_placement: &pinned,
@@ -746,7 +744,6 @@ mod calendar_preview_tests {
                 explicit_only_override: true,
             }
         );
-        // Paused ALWAYS holds even with fallback on
         assert!(matches!(
             decide_rule_placement(&RulePlacementInput {
                 rule_placement: &pinned,
@@ -756,7 +753,6 @@ mod calendar_preview_tests {
             }),
             RulePlacementDecision::Hold { .. }
         ));
-        // Removed ALWAYS holds with the exact message even with fallback on
         assert_eq!(
             decide_rule_placement(&RulePlacementInput {
                 rule_placement: &pinned,
@@ -768,7 +764,6 @@ mod calendar_preview_tests {
                 reason: "Pinned computer removed: choose another or switch to Auto".into(),
             }
         );
-        // Offline with fallback off holds; with fallback on runs Auto with note
         assert!(matches!(
             decide_rule_placement(&RulePlacementInput {
                 rule_placement: &pinned,
@@ -787,7 +782,6 @@ mod calendar_preview_tests {
             }),
             RulePlacementDecision::RunAuto { note: Some(n) } if n.contains("Fell back to Auto")
         ));
-        // Auto rule follows project pin when present
         assert_eq!(
             decide_rule_placement(&RulePlacementInput {
                 rule_placement: &RulePlacement::Auto,
