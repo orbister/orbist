@@ -309,6 +309,30 @@ pub enum LocalRequest {
         name: String,
         enabled: bool,
     },
+    ListSkills {
+        project: Option<u64>,
+    },
+    SaveSkill {
+        project: u64,
+        name: String,
+        description: String,
+        body: String,
+        enabled: bool,
+    },
+    DeleteSkill {
+        project: u64,
+        slug: String,
+    },
+    CopySkill {
+        name: String,
+        project: u64,
+    },
+    ToggleSkill {
+        project: u64,
+        slug: String,
+        enabled: bool,
+    },
+    OpenSkillsFolder,
     ApproveProposal {
         name: String,
         wording: Option<String>,

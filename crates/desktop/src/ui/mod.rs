@@ -2212,6 +2212,389 @@ impl Shell {
         true
     }
 
+    fn clear_project_drafts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Clears per-project drafts on scope switch so edits never leak");
+        for field in [
+            &self.forms.rename,
+            &self.forms.tag,
+            &self.forms.cap,
+            &self.forms.spec_path,
+            &self.forms.shared_instructions,
+            &self.forms.private_instructions,
+            &self.forms.repo,
+            &self.forms.move_repo,
+        ] {
+            field.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+    }
+
+    fn record_skill_result(
+        &mut self,
+        slug: String,
+        name: String,
+        ok: bool,
+        summary: String,
+        failed_step: Option<usize>,
+    ) {
+        orbist_trace::skip!("Records dry-run skill test result in session state");
+        self.pages.skill.recent_results.retain(|r| r.slug != slug);
+        self.pages.skill.recent_results.insert(
+            0,
+            crate::pages::SkillTestResult {
+                slug,
+                name,
+                ok,
+                summary,
+                failed_step,
+            },
+        );
+        self.pages.skill.recent_results.truncate(6);
+    }
+
+    fn open_skill_editor(
+        &mut self,
+        slug: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        orbist_trace::skip!("Populates the skill editor from current skill state");
+        let Some(skill) = self
+            .sources()
+            .skill_items()
+            .into_iter()
+            .find(|s| s.slug == slug || s.name == slug)
+        else {
+            return false;
+        };
+        let (name, description, body) = (skill.name, skill.description, skill.body);
+        self.forms
+            .skill_name
+            .update(cx, |input, cx| input.set_value(&name, window, cx));
+        self.forms
+            .skill_description
+            .update(cx, |input, cx| input.set_value(&description, window, cx));
+        self.forms
+            .skill_body
+            .update(cx, |input, cx| input.set_value(&body, window, cx));
+        self.pages.skill.viewing = None;
+        self.pages.skill.last_validation = None;
+        self.pages.skill.last_preview = None;
+        self.pages.skill.editing = Some(crate::pages::SkillEditor {
+            is_new: false,
+            project: skill.project,
+            original_slug: Some(skill.slug.clone()),
+            enabled: skill.on,
+            confirm_delete: false,
+        });
+        self.pages.skill.highlight = Some(skill.slug);
+        true
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn handle_skill_intent(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match intent {
+            Intent::Open(SettingsTab::ProjectPage(index)) => {
+                if self.pages.draft_project != Some(*index) {
+                    self.clear_project_drafts(window, cx);
+                    self.pages.draft_project = Some(*index);
+                    self.pages.validated_project = None;
+                }
+                false
+            }
+            Intent::ValidateProject(index) => {
+                orbist_trace::event!("desktop.project_validated", "project": *index);
+                self.pages.validated_project = Some(*index);
+                true
+            }
+            Intent::ProjectRecovery(index, target) => {
+                orbist_trace::event!("desktop.project_recovery", "project": *index, "target": *target);
+                match *target {
+                    "accounts" => self.pages.open(SettingsTab::Intelligence, self.sources()),
+                    "devices" => self.pages.open(SettingsTab::Devices, self.sources()),
+                    "folder" => {
+                        self.pages.open(SettingsTab::Projects, self.sources());
+                        self.pages.menu = Some(boards::projects::FOLDER_FORM.to_owned());
+                    }
+                    "repository" => {
+                        self.pages.open(SettingsTab::ProjectPage(*index), self.sources());
+                    }
+                    "cap" => {
+                        self.pages.open(SettingsTab::ProjectPage(*index), self.sources());
+                    }
+                    _ => {}
+                }
+                true
+            }
+            Intent::ViewSkill(slug) => {
+                orbist_trace::event!("desktop.skill_viewed", "slug": slug);
+                self.pages.skill.editing = None;
+                self.pages.skill.viewing = Some(slug.clone());
+                self.pages.skill.highlight = Some(slug.clone());
+                true
+            }
+            Intent::CloseSkillView => {
+                self.pages.skill.viewing = None;
+                true
+            }
+            Intent::NewSkill => {
+                orbist_trace::event!("desktop.skill_new");
+                for field in [
+                    &self.forms.skill_name,
+                    &self.forms.skill_description,
+                    &self.forms.skill_body,
+                    &self.forms.skill_sample,
+                ] {
+                    field.update(cx, |input, cx| input.set_value("", window, cx));
+                }
+                self.pages.skill.viewing = None;
+                self.pages.skill.last_validation = None;
+                self.pages.skill.last_preview = None;
+                self.pages.skill.notice = None;
+                self.pages.skill.editing = Some(crate::pages::SkillEditor {
+                    is_new: true,
+                    project: 0,
+                    original_slug: None,
+                    enabled: true,
+                    confirm_delete: false,
+                });
+                true
+            }
+            Intent::EditSkill(slug) => {
+                orbist_trace::event!("desktop.skill_edit", "slug": slug);
+                self.open_skill_editor(slug, window, cx)
+            }
+            Intent::CancelSkillEdit => {
+                self.pages.skill.editing = None;
+                self.pages.skill.last_validation = None;
+                self.pages.skill.last_preview = None;
+                true
+            }
+            Intent::SkillScope(project) => {
+                if let Some(editing) = &mut self.pages.skill.editing {
+                    editing.project = *project;
+                }
+                true
+            }
+            Intent::CopyRunbook(name) => {
+                orbist_trace::event!("desktop.skill_copied");
+                match self.sources().copy_runbook_result(name) {
+                    Ok(copy_name) => {
+                        let slug = orbist_engine::work::runbook_to_skill_slug(&copy_name);
+                        self.pages.skill.highlight = Some(slug.clone());
+                        self.pages.skill.notice = Some(crate::pages::SkillNotice {
+                            message: tr!("Copied as {name}", name = copy_name),
+                            is_error: false,
+                            action_label: Some(tr!("Edit").to_owned()),
+                            action_slug: Some(slug.clone()),
+                            open_editor: true,
+                        });
+                        let _ = self.open_skill_editor(&slug, window, cx);
+                    }
+                    Err(err) => {
+                        let copy_name = orbist_engine::work::copy_skill_name(name);
+                        let slug = orbist_engine::work::runbook_to_skill_slug(&copy_name);
+                        let exists = err.contains("already exists");
+                        self.pages.skill.notice = Some(crate::pages::SkillNotice {
+                            message: err,
+                            is_error: true,
+                            action_label: exists.then(|| tr!("Open").to_owned()),
+                            action_slug: exists.then_some(slug),
+                            open_editor: false,
+                        });
+                    }
+                }
+                true
+            }
+            Intent::ToggleSkill(project, slug, enabled) => {
+                orbist_trace::event!("desktop.skill_toggled", "slug": slug, "enabled": *enabled);
+                if let Err(err) = self.sources().toggle_skill(*project, slug, *enabled) {
+                    self.pages.skill.notice = Some(crate::pages::SkillNotice {
+                        message: err,
+                        is_error: true,
+                        action_label: None,
+                        action_slug: None,
+                        open_editor: false,
+                    });
+                }
+                true
+            }
+            Intent::SaveSkill => {
+                let name = self.forms.skill_name.read(cx).value().to_string();
+                let description = self.forms.skill_description.read(cx).value().to_string();
+                let body = self.forms.skill_body.read(cx).value().to_string();
+                let (project, enabled) = self
+                    .pages
+                    .skill
+                    .editing
+                    .as_ref()
+                    .map_or((0, true), |e| (e.project, e.enabled));
+                let validation = orbist_engine::work::validate_skill(&name, &description, &body);
+                if !validation.ok {
+                    self.pages.skill.last_validation = Some(validation.clone());
+                    self.pages.skill.notice = Some(crate::pages::SkillNotice {
+                        message: validation
+                            .errors
+                            .into_iter()
+                            .map(|e| e.message)
+                            .collect::<Vec<_>>()
+                            .join("; "),
+                        is_error: true,
+                        action_label: None,
+                        action_slug: None,
+                        open_editor: false,
+                    });
+                    return true;
+                }
+                match self
+                    .sources()
+                    .save_skill(project, &name, &description, &body, enabled)
+                {
+                    Ok(saved) => {
+                        orbist_trace::event!("desktop.skill_saved", "slug": saved.slug);
+                        self.pages.skill.highlight = Some(saved.slug.clone());
+                        self.pages.skill.editing = Some(crate::pages::SkillEditor {
+                            is_new: false,
+                            project: saved.project,
+                            original_slug: Some(saved.slug.clone()),
+                            enabled: saved.on,
+                            confirm_delete: false,
+                        });
+                        self.pages.skill.last_validation = Some(validation);
+                        self.pages.skill.notice = Some(crate::pages::SkillNotice {
+                            message: tr!("Saved {name}", name = saved.name),
+                            is_error: false,
+                            action_label: Some(tr!("View").to_owned()),
+                            action_slug: Some(saved.slug),
+                            open_editor: false,
+                        });
+                    }
+                    Err(err) => {
+                        self.pages.skill.notice = Some(crate::pages::SkillNotice {
+                            message: err,
+                            is_error: true,
+                            action_label: None,
+                            action_slug: None,
+                            open_editor: false,
+                        });
+                    }
+                }
+                true
+            }
+            Intent::ValidateSkill => {
+                let name = self.forms.skill_name.read(cx).value().to_string();
+                let description = self.forms.skill_description.read(cx).value().to_string();
+                let body = self.forms.skill_body.read(cx).value().to_string();
+                let validation = orbist_engine::work::validate_skill(&name, &description, &body);
+                let ok = validation.ok;
+                let failed_step = validation.errors.first().and_then(|e| e.step_index);
+                let summary = if ok {
+                    tr!("Validation passed").to_owned()
+                } else {
+                    validation
+                        .errors
+                        .first()
+                        .map_or_else(|| tr!("Validation failed").to_owned(), |e| e.message.clone())
+                };
+                let slug = validation.slug.clone();
+                self.pages.skill.last_validation = Some(validation);
+                self.record_skill_result(slug, name, ok, summary, failed_step);
+                true
+            }
+            Intent::PreviewSkill => {
+                let name = self.forms.skill_name.read(cx).value().to_string();
+                let description = self.forms.skill_description.read(cx).value().to_string();
+                let body = self.forms.skill_body.read(cx).value().to_string();
+                let sample = self.forms.skill_sample.read(cx).value().to_string();
+                let preview =
+                    orbist_engine::work::preview_skill(&name, &description, &body, &sample);
+                let ok = preview.ok;
+                let failed_step = preview.errors.first().and_then(|e| e.step_index);
+                let summary = preview.summary.clone();
+                let slug = orbist_engine::work::runbook_to_skill_slug(&name);
+                orbist_trace::event!("desktop.skill_previewed", "ok": ok, "steps": preview.steps.len());
+                self.pages.skill.last_preview = Some(preview);
+                self.record_skill_result(slug, name, ok, summary, failed_step);
+                true
+            }
+            Intent::PromptDeleteSkill => {
+                if let Some(editing) = &mut self.pages.skill.editing {
+                    editing.confirm_delete = true;
+                }
+                true
+            }
+            Intent::CancelDeleteSkill => {
+                if let Some(editing) = &mut self.pages.skill.editing {
+                    editing.confirm_delete = false;
+                }
+                true
+            }
+            Intent::ConfirmDeleteSkill(project, slug) => {
+                orbist_trace::event!("desktop.skill_deleted", "slug": slug);
+                match self.sources().delete_skill(*project, slug) {
+                    Ok(()) => {
+                        self.pages.skill.editing = None;
+                        self.pages.skill.viewing = None;
+                        self.pages.skill.highlight = None;
+                        self.pages.skill.notice = Some(crate::pages::SkillNotice {
+                            message: tr!("Skill deleted").to_owned(),
+                            is_error: false,
+                            action_label: None,
+                            action_slug: None,
+                            open_editor: false,
+                        });
+                    }
+                    Err(err) => {
+                        self.pages.skill.notice = Some(crate::pages::SkillNotice {
+                            message: err,
+                            is_error: true,
+                            action_label: None,
+                            action_slug: None,
+                            open_editor: false,
+                        });
+                    }
+                }
+                true
+            }
+            Intent::OpenSkillsFolder => {
+                orbist_trace::event!("desktop.skills_folder_opened");
+                match self.sources().open_skills_folder() {
+                    Ok((path, opened, note)) => {
+                        let message = if opened {
+                            tr!("Opened {path}", path = path)
+                        } else if let Some(note) = note {
+                            tr!("{note}: {path}", note = note, path = path)
+                        } else {
+                            tr!("Skills folder: {path}", path = path)
+                        };
+                        self.pages.skill.notice = Some(crate::pages::SkillNotice {
+                            message,
+                            is_error: false,
+                            action_label: None,
+                            action_slug: None,
+                            open_editor: false,
+                        });
+                    }
+                    Err(err) => {
+                        self.pages.skill.notice = Some(crate::pages::SkillNotice {
+                            message: err,
+                            is_error: true,
+                            action_label: None,
+                            action_slug: None,
+                            open_editor: false,
+                        });
+                    }
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn project_form(
         &mut self,
         intent: &Intent,
@@ -2283,6 +2666,10 @@ impl Shell {
             self.forms.media_draft_kind = *kind;
         }
         if self.mcp_setting(intent, window, cx) {
+            cx.notify();
+            return;
+        }
+        if self.handle_skill_intent(intent, window, cx) {
             cx.notify();
             return;
         }

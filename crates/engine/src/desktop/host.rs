@@ -1207,12 +1207,16 @@ fn append_inventory(
         context.push('\n');
         context.push_str(work::ORBIST_CONFIG);
     }
-    for book in work::built_in_runbooks(home)?
+    let project_id = match target {
+        NavigationTarget::Project(id) => Some(id.0),
+        NavigationTarget::Global => None,
+    };
+    for skill in work::list_skills(home, data, project_id)?
         .into_iter()
-        .filter(|book| book.enabled)
+        .filter(|skill| skill.enabled && skill.slug != "orbist-config")
     {
         context.push('\n');
-        context.push_str(&book.steps);
+        context.push_str(&skill.body);
     }
     Ok(())
 }

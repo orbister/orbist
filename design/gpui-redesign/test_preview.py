@@ -23,7 +23,7 @@ def settings_navigation(page):
     page.click("#open-settings")
     expect(page.locator("#settings-pages > button")).to_have_text([
         "Accounts", "Routing", "Token optimization", "Usage & costs", "Limits & safeguards",
-        "General", "Appearance", "Keyboard", "Panels", "Projects", "Runbooks", "Automation",
+        "General", "Appearance", "Keyboard", "Panels", "Projects", "Skills", "Automation",
         "Devices", "Integrations", "Secrets", "Observe",
     ])
     for key, title in (("routing", "Routing"), ("models", "Token optimization"), ("limits", "Limits & safeguards")):

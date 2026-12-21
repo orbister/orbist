@@ -51,9 +51,133 @@ fn count(value: u8, cue: Cue, color: Hsla) -> Option<gpui::Div> {
     })
 }
 
-fn project_row(index: usize, settings: &ProjectSettings, cx: &mut Context<Shell>) -> AnyElement {
+fn project_readiness(
+    settings: &ProjectSettings,
+    fleet: &orbist_protocol::fleet::View,
+) -> crate::sources::ProjectReadiness {
+    orbist_trace::skip!("Evaluates project readiness for display and in-place validation");
+    let folder = std::path::Path::new(&settings.project.folder);
+    let folder_exists = settings.project.folder.starts_with('~') || folder.is_dir();
+    let local_only = fleet
+        .projects
+        .iter()
+        .find(|p| p.id == settings.id)
+        .is_some_and(|p| p.local_only);
+    let now = crate::sources::fleet_time();
+    let eligible_computers = fleet
+        .workers
+        .iter()
+        .filter(|w| {
+            w.projects.contains(&settings.id)
+                && crate::sources::worker_exclusions(w, now).is_empty()
+        })
+        .count();
+    let pinned_unavailable = fleet
+        .projects
+        .iter()
+        .find(|p| p.id == settings.id)
+        .is_some_and(|p| {
+            matches!(
+                &p.placement,
+                orbist_protocol::fleet::Placement::Worker(node)
+                    if !fleet.workers.iter().any(|w| {
+                        w.id == *node
+                            && w.projects.contains(&settings.id)
+                            && crate::sources::worker_exclusions(w, now).is_empty()
+                    })
+            )
+        });
+    crate::sources::evaluate_project_readiness(
+        folder_exists,
+        settings.project.repositories.len(),
+        settings.accounts,
+        settings.cost_limit,
+        settings.cap,
+        pinned_unavailable,
+        eligible_computers,
+        local_only,
+    )
+}
+
+fn readiness_section(
+    index: usize,
+    settings: &ProjectSettings,
+    fleet: &orbist_protocol::fleet::View,
+    validated: bool,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Renders project readiness checks and inline recovery actions");
+    let readiness = project_readiness(settings, fleet);
+    let status = if readiness.ok {
+        if validated {
+            tr!("Validated — ready to run")
+        } else {
+            tr!("Ready to run")
+        }
+    } else {
+        tr!("Needs attention before running")
+    };
+    let status_color = if readiness.ok {
+        theme::accent()
+    } else {
+        theme::ember()
+    };
+    let mut rows = vec![
+        row(format!("{}: {status}", tr!("Readiness")))
+            .child(icon(
+                if readiness.ok {
+                    "check-circle"
+                } else {
+                    "alert"
+                },
+                15.0,
+                status_color,
+            ))
+            .child(titled(tr!("Readiness"), status))
+            .child(outline(
+                tr!("Validate project"),
+                tr!("Validate"),
+                Intent::ValidateProject(index),
+                cx,
+            ))
+            .into_any_element(),
+    ];
+    for issue in readiness.issues {
+        rows.push(
+            row(format!("{}: {}", issue.message, issue.recovery_label))
+                .child(icon("alert", 15.0, theme::lava()))
+                .child(titled(issue.message, ""))
+                .child(outline(
+                    issue.recovery_label.clone(),
+                    issue.recovery_label,
+                    Intent::ProjectRecovery(index, issue.recovery_target),
+                    cx,
+                ))
+                .into_any_element(),
+        );
+    }
+    section(tr!("Readiness"), divided(rows))
+}
+
+fn project_row(
+    index: usize,
+    settings: &ProjectSettings,
+    fleet: &orbist_protocol::fleet::View,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
     let project = &settings.project;
     let name = project.name.clone();
+    let readiness = project_readiness(settings, fleet);
+    let readiness_label = if readiness.ok {
+        tr!("Ready").to_owned()
+    } else {
+        tr!("{count} issue(s)", count = readiness.issues.len())
+    };
+    let readiness_color = if readiness.ok {
+        theme::accent()
+    } else {
+        theme::ember()
+    };
     let initial = name
         .chars()
         .next()
@@ -98,6 +222,11 @@ fn project_row(index: usize, settings: &ProjectSettings, cx: &mut Context<Shell>
                 .child(mono(repos.to_string(), 12.0).text_color(theme::quiet())),
         )
         .child(div().w(px(20.0)).children(delivery))
+        .child(
+            mono(readiness_label, 11.5)
+                .flex_none()
+                .text_color(readiness_color),
+        )
         .child(counts)
         .child(
             act(
@@ -281,12 +410,13 @@ fn workspace_section(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 
 pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     orbist_trace::skip!("Renders projects and workspaces settings page from current state");
+    let fleet = shell.sources().fleet();
     let rows: Vec<_> = shell
         .sources()
         .projects()
         .iter()
         .enumerate()
-        .map(|(index, settings)| project_row(index, settings, cx))
+        .map(|(index, settings)| project_row(index, settings, &fleet, cx))
         .collect();
     let home = shell.sources().projects_home();
     let lives = card().child(
@@ -994,10 +1124,12 @@ pub fn page(
         name.clone(),
         tr!("Where its work lives and how changes leave it."),
     );
-    let mut body = vec![section(
-        tr!("Details"),
-        details(shell, index, &settings, state, cx),
-    )];
+    let fleet = shell.sources().fleet();
+    let validated = shell.pages.validated_project == Some(index);
+    let mut body = vec![
+        readiness_section(index, &settings, &fleet, validated, cx),
+        section(tr!("Details"), details(shell, index, &settings, state, cx)),
+    ];
     let git = !settings.project.repositories.is_empty();
     body.push(section(
         tr!("Repositories"),

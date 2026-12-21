@@ -521,13 +521,29 @@ fn assign(home: &mut Coordinator, wanted: &Assign) -> Result<Value, String> {
 
 fn runbook(home: &mut Coordinator, agent: &str, name: &str) -> Result<Value, String> {
     let (target, _) = known(home, agent)?;
-    desktop::runbooks(home)
+    if let Some(book) = desktop::runbooks(home)
         .map_err(text)?
         .into_iter()
         .find(|book| {
             book.enabled && book.name == name && target == NavigationTarget::Project(book.project)
         })
-        .map(|book| json!({ "name": book.name, "steps": book.steps }))
+    {
+        return Ok(json!({ "name": book.name, "steps": book.steps }));
+    }
+    let project_id = match target {
+        NavigationTarget::Project(id) => Some(id.0),
+        NavigationTarget::Global => None,
+    };
+    let slug = work::runbook_to_skill_slug(name);
+    work::list_skills(home, std::path::Path::new(""), project_id)
+        .map_err(text)?
+        .into_iter()
+        .find(|skill| {
+            skill.enabled
+                && (skill.name == name || skill.slug == slug)
+                && skill.project == project_id
+        })
+        .map(|skill| json!({ "name": skill.name, "steps": skill.body }))
         .ok_or_else(|| format!("no enabled runbook {name} in your project"))
 }
 

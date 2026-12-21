@@ -39,6 +39,10 @@ pub struct Forms {
     pub spec_path: Entity<InputState>,
     pub shared_instructions: Entity<InputState>,
     pub private_instructions: Entity<InputState>,
+    pub skill_name: Entity<InputState>,
+    pub skill_description: Entity<InputState>,
+    pub skill_body: Entity<InputState>,
+    pub skill_sample: Entity<InputState>,
 }
 
 impl Forms {
@@ -81,6 +85,14 @@ impl Forms {
             spec_path: input("docs/product.md", false),
             shared_instructions: input(tr!("Shared AGENTS.md rules"), false),
             private_instructions: input(tr!("Private rules on this computer"), false),
+            skill_name: input(tr!("Skill name"), false),
+            skill_description: input(tr!("Short description"), false),
+            skill_body: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .multi_line(true)
+                    .placeholder(tr!("Steps or instructions (use {{input}} for sample data)"))
+            }),
+            skill_sample: input(tr!("Sample input for dry run"), false),
         }
     }
 

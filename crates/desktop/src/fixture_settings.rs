@@ -1767,22 +1767,132 @@ impl RunbookSource for FixtureSettings {
     fn runbooks(&self) -> Vec<Runbook> {
         self.runbooks.borrow().clone()
     }
+    fn skills_folder(&self) -> String {
+        orbist_trace::skip!("Fixture personal skills folder path");
+        "~/.local/state/orbist/skills".to_owned()
+    }
     fn copy_runbook(&self, name: &str) {
         orbist_trace::skip!("Preview copies are confined to the fixture");
+        let _ = self.copy_runbook_result(name);
+    }
+    fn copy_runbook_result(&self, name: &str) -> Result<String, String> {
+        orbist_trace::skip!("Preview copies check for duplicates and stay in memory");
         let mut books = self.runbooks.borrow_mut();
-        if let Some(mut book) = books.iter().find(|b| b.name == name).cloned() {
-            book.yours = true;
-            book.name = format!("My {name}");
-            books.push(book);
+        let copy_name = orbist_engine::work::copy_skill_name(name);
+        if books.iter().any(|b| b.yours && b.name == copy_name) {
+            return Err(format!("{copy_name} already exists"));
         }
+        let target_slug = orbist_engine::work::runbook_to_skill_slug(name);
+        let Some(mut book) = books
+            .iter()
+            .find(|b| {
+                !b.yours
+                    && (b.name == name
+                        || orbist_engine::work::runbook_to_skill_slug(&b.name) == target_slug)
+            })
+            .cloned()
+        else {
+            return Err("No such skill".to_owned());
+        };
+        book.yours = true;
+        book.name = copy_name.clone();
+        books.push(book);
+        Ok(copy_name)
     }
 
     fn toggle_runbook(&self, name: &str) {
+        let slug = orbist_engine::work::runbook_to_skill_slug(name);
         for runbook in self.runbooks.borrow_mut().iter_mut() {
-            if runbook.name == name {
+            if runbook.name == name
+                || orbist_engine::work::runbook_to_skill_slug(&runbook.name) == slug
+            {
                 runbook.on = !runbook.on;
             }
         }
+    }
+
+    fn toggle_skill(&self, _project: u64, slug: &str, enabled: bool) -> Result<(), String> {
+        orbist_trace::skip!("Fixture skill toggle updates in-memory state");
+        for runbook in self.runbooks.borrow_mut().iter_mut() {
+            if orbist_engine::work::runbook_to_skill_slug(&runbook.name) == slug
+                || runbook.name == slug
+            {
+                    runbook.on = enabled;
+            }
+        }
+        Ok(())
+    }
+
+    fn save_skill(
+        &self,
+        project: u64,
+        name: &str,
+        description: &str,
+        body: &str,
+        enabled: bool,
+    ) -> Result<crate::sources::SkillItem, String> {
+        orbist_trace::skip!("Fixture skill save validates and updates in-memory list");
+        let validation = orbist_engine::work::validate_skill(name, description, body);
+        if !validation.ok {
+            return Err(validation
+                .errors
+                .into_iter()
+                .map(|e| e.message)
+                .collect::<Vec<_>>()
+                .join("; "));
+        }
+        let trimmed = name.trim().to_owned();
+        let hint = if description.trim().is_empty() {
+            body.lines().next().unwrap_or_default().trim().to_owned()
+        } else {
+            description.trim().to_owned()
+        };
+        let mut books = self.runbooks.borrow_mut();
+        if let Some(existing) = books
+            .iter_mut()
+            .find(|b| b.yours && orbist_engine::work::runbook_to_skill_slug(&b.name) == validation.slug)
+        {
+            existing.name = trimmed.clone();
+            existing.hint = hint.clone();
+            existing.on = enabled;
+        } else {
+            books.push(Runbook {
+                name: trimmed.clone(),
+                hint: hint.clone(),
+                on: enabled,
+                yours: true,
+                icon: "runbooks",
+                experimental: false,
+            });
+        }
+        Ok(crate::sources::SkillItem {
+            slug: validation.slug,
+            name: trimmed,
+            description: hint,
+            body: body.to_owned(),
+            on: enabled,
+            scope: if project == 0 {
+                crate::sources::SkillScope::Personal
+            } else {
+                crate::sources::SkillScope::Project
+            },
+            project,
+            icon: "runbooks",
+            experimental: false,
+            origin_label: if project == 0 {
+                "Personal".to_owned()
+            } else {
+                "Project".to_owned()
+            },
+        })
+    }
+
+    fn delete_skill(&self, _project: u64, slug: &str) -> Result<(), String> {
+        orbist_trace::skip!("Fixture skill delete removes from in-memory list");
+        self.runbooks.borrow_mut().retain(|b| {
+            !b.yours || orbist_engine::work::runbook_to_skill_slug(&b.name) != slug
+        });
+        Ok(())
     }
     fn proposal(&self) -> Option<Vec<Fact>> {
         self.feedback.borrow().proposal()

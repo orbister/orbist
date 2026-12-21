@@ -3377,37 +3377,91 @@ impl IntelligenceSource for Home {
 
 impl RunbookSource for Home {
     fn runbooks(&self) -> Vec<Runbook> {
-        orbist_trace::skip!("Read-only projection of bundled and saved runbooks");
-        let built = report(
-            work::built_in_runbooks(&self.coordinator()),
-            "list built-ins",
-        )
-        .into_iter()
-        .zip(work::BUILT_IN)
-        .map(|(book, (_, icon, _, _, experimental))| Runbook {
-            name: book.name,
-            hint: book.steps,
-            on: book.enabled,
-            yours: false,
-            icon,
-            experimental,
-        });
-        report(desktop::runbooks(&self.coordinator()), "list the runbooks")
+        orbist_trace::skip!("Read-only projection of bundled and saved skills");
+        self.skill_items()
             .into_iter()
-            .filter(|b| b.project.0 != 0 || !work::BUILT_IN.iter().any(|entry| entry.0 == b.name))
-            .map(|book| Runbook {
-                name: book.name,
-                hint: book.steps,
-                on: book.enabled,
-                yours: true,
-                icon: "runbooks",
-                experimental: false,
+            .filter(|skill| skill.slug != "orbist-config")
+            .map(|skill| Runbook {
+                name: skill.name,
+                hint: skill.description,
+                on: skill.on,
+                yours: skill.scope != crate::sources::SkillScope::BuiltIn,
+                icon: skill.icon,
+                experimental: skill.experimental,
             })
-            .chain(built)
             .collect()
     }
 
+    fn skill_items(&self) -> Vec<crate::sources::SkillItem> {
+        orbist_trace::skip!("Read-only listing of unified built-in, personal, and project skills");
+        let project = match report(
+            work::selected(&self.coordinator(), "local"),
+            "read selection",
+        ) {
+            Some(NavigationTarget::Project(id)) => Some(id.0),
+            _ => None,
+        };
+        let records = match self.link.request(LocalRequest::ListSkills { project }) {
+            Ok(LocalReply::Output(value)) => value
+                .get("skills")
+                .and_then(|v| serde_json::from_value::<Vec<work::SkillRecord>>(v.clone()).ok())
+                .unwrap_or_default(),
+            _ => report(work::list_skills(&self.coordinator(), &self.folder, project), "list skills"),
+        };
+        records
+            .into_iter()
+            .map(|record| {
+                let (scope, origin_label) = match record.origin {
+                    work::SkillOrigin::BuiltIn => (crate::sources::SkillScope::BuiltIn, "Built in"),
+                    work::SkillOrigin::Personal => {
+                        (crate::sources::SkillScope::Personal, "Personal")
+                    }
+                    work::SkillOrigin::Project => (crate::sources::SkillScope::Project, "Project"),
+                    work::SkillOrigin::Plugin => (crate::sources::SkillScope::Plugin, "Plugin"),
+                    work::SkillOrigin::MigratedRunbook => {
+                        let scope = if record.project.is_some() {
+                            crate::sources::SkillScope::Project
+                        } else {
+                            crate::sources::SkillScope::Personal
+                        };
+                        (scope, "Migrated from runbook")
+                    }
+                };
+                let icon = work::BUILT_IN
+                    .iter()
+                    .find(|entry| entry.1 == record.icon)
+                    .map_or("runbooks", |entry| entry.1);
+                crate::sources::SkillItem {
+                    slug: record.slug,
+                    name: record.name,
+                    description: record.description,
+                    body: record.body,
+                    on: record.enabled,
+                    scope,
+                    project: record.project.unwrap_or(0),
+                    icon,
+                    experimental: record.experimental,
+                    origin_label: origin_label.to_owned(),
+                }
+            })
+            .collect()
+    }
+
+    fn skills_folder(&self) -> String {
+        orbist_trace::skip!("Read-only path lookup for personal skills folder");
+        work::personal_skills_dir(&self.folder)
+            .to_string_lossy()
+            .into_owned()
+    }
+
     fn copy_runbook(&self, name: &str) {
+        orbist_trace::skip!("Copy is recorded by the coordinator");
+        if let Err(err) = self.copy_runbook_result(name) {
+            report::<()>(Err(err), "copy skill");
+        }
+    }
+
+    fn copy_runbook_result(&self, name: &str) -> Result<String, String> {
         orbist_trace::skip!("Copy is recorded by the coordinator");
         let project = match report(
             work::selected(&self.coordinator(), "local"),
@@ -3416,42 +3470,128 @@ impl RunbookSource for Home {
             Some(NavigationTarget::Project(id)) => id.0,
             _ => 0,
         };
-        report(
-            self.send(&LocalRequest::CopyRunbook {
-                name: name.to_owned(),
-                project,
-            }),
-            "copy runbook",
-        );
+        match self.link.request(LocalRequest::CopySkill {
+            name: name.to_owned(),
+            project,
+        })? {
+            LocalReply::Output(value) => value
+                .get("skill")
+                .and_then(|s| s.get("name"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| "Copied skill".to_owned()),
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Ok(work::copy_skill_name(name)),
+        }
     }
 
     fn toggle_runbook(&self, name: &str) {
-        orbist_trace::skip!("Runbook switch is recorded by the coordinator");
-        if let Some(book) = self
-            .runbooks()
+        orbist_trace::skip!("Skill switch is recorded by the coordinator");
+        if let Some(skill) = self
+            .skill_items()
             .into_iter()
-            .find(|book| !book.yours && book.name == name)
+            .find(|s| s.name == name || s.slug == work::runbook_to_skill_slug(name))
         {
             report(
-                self.send(&LocalRequest::EnableRunbook {
-                    project: 0,
-                    name: name.to_owned(),
-                    enabled: !book.on,
-                }),
-                "change built-in runbook",
+                self.toggle_skill(skill.project, &skill.slug, !skill.on),
+                "change skill",
             );
-            return;
         }
-        let books = report(desktop::runbooks(&self.coordinator()), "list the runbooks");
-        for book in books.into_iter().filter(|book| book.name == name) {
-            report(
-                self.send(&LocalRequest::EnableRunbook {
-                    project: book.project.0,
-                    name: name.to_owned(),
-                    enabled: !book.enabled,
-                }),
-                "change the runbook",
-            );
+    }
+
+    fn toggle_skill(&self, project: u64, slug: &str, enabled: bool) -> Result<(), String> {
+        orbist_trace::skip!("Skill toggle is recorded by the coordinator");
+        match self.link.request(LocalRequest::ToggleSkill {
+            project,
+            slug: slug.to_owned(),
+            enabled,
+        })? {
+            LocalReply::Done => Ok(()),
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Ok(()),
+        }
+    }
+
+    fn save_skill(
+        &self,
+        project: u64,
+        name: &str,
+        description: &str,
+        body: &str,
+        enabled: bool,
+    ) -> Result<crate::sources::SkillItem, String> {
+        orbist_trace::skip!("Skill save is recorded by the coordinator");
+        match self.link.request(LocalRequest::SaveSkill {
+            project,
+            name: name.to_owned(),
+            description: description.to_owned(),
+            body: body.to_owned(),
+            enabled,
+        })? {
+            LocalReply::Output(value) => {
+                let record: work::SkillRecord = value
+                    .get("skill")
+                    .ok_or_else(|| "Missing saved skill".to_owned())
+                    .and_then(|v| serde_json::from_value(v.clone()).map_err(|e| e.to_string()))?;
+                Ok(crate::sources::SkillItem {
+                    slug: record.slug,
+                    name: record.name,
+                    description: record.description,
+                    body: record.body,
+                    on: record.enabled,
+                    scope: if record.project.is_some() {
+                        crate::sources::SkillScope::Project
+                    } else {
+                        crate::sources::SkillScope::Personal
+                    },
+                    project: record.project.unwrap_or(0),
+                    icon: "runbooks",
+                    experimental: false,
+                    origin_label: if record.project.is_some() {
+                        "Project".to_owned()
+                    } else {
+                        "Personal".to_owned()
+                    },
+                })
+            }
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Err("Unexpected reply while saving skill".to_owned()),
+        }
+    }
+
+    fn delete_skill(&self, project: u64, slug: &str) -> Result<(), String> {
+        orbist_trace::skip!("Skill delete is recorded by the coordinator");
+        match self.link.request(LocalRequest::DeleteSkill {
+            project,
+            slug: slug.to_owned(),
+        })? {
+            LocalReply::Done => Ok(()),
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Ok(()),
+        }
+    }
+
+    fn open_skills_folder(&self) -> Result<(String, bool, Option<String>), String> {
+        orbist_trace::skip!("Folder opening is handled by the local coordinator");
+        match self.link.request(LocalRequest::OpenSkillsFolder)? {
+            LocalReply::Output(value) => {
+                let path = value
+                    .get("path")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                let opened = value
+                    .get("opened")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
+                let note = value
+                    .get("note")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned);
+                Ok((path, opened, note))
+            }
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Err("Unexpected reply while opening skills folder".to_owned()),
         }
     }
 

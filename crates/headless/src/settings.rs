@@ -752,6 +752,36 @@ fn output(outcome: Result<Value, String>) -> LocalReply {
     outcome.map_or_else(|reason| LocalReply::Refused { reason }, LocalReply::Output)
 }
 
+fn open_skills_folder(data: &Path) -> Result<Value, String> {
+    let dir = work::ensure_personal_skills_dir(data).map_err(text)?;
+    let path = dir.to_string_lossy().into_owned();
+    let skip_spawn = cfg!(test) || std::env::var_os("ORBIST_DISABLE_SYSTEM_OPEN").is_some();
+    if skip_spawn {
+        orbist_trace::event!("skills.folder_opened", "spawned": false);
+        return Ok(json!({ "path": path, "opened": false, "note": "Folder ready" }));
+    }
+    #[cfg(target_os = "macos")]
+    let launched = std::process::Command::new("open").arg(&dir).spawn();
+    #[cfg(target_os = "windows")]
+    let launched = std::process::Command::new("explorer").arg(&dir).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let launched = std::process::Command::new("xdg-open").arg(&dir).spawn();
+    match launched {
+        Ok(_) => {
+            orbist_trace::event!("skills.folder_opened", "spawned": true);
+            Ok(json!({ "path": path, "opened": true }))
+        }
+        Err(err) => {
+            orbist_trace::event!("skills.folder_opened", "spawned": false);
+            Ok(json!({
+                "path": path,
+                "opened": false,
+                "note": format!("Could not open file manager: {err}")
+            }))
+        }
+    }
+}
+
 fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> LocalReply {
     orbist_trace::skip!("Carries work request payloads that stay out of the trace");
     let done = match request {
@@ -785,6 +815,54 @@ fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> L
             name,
             steps,
         } => work::save_runbook(home, ProjectId(project), &name, &steps).map_err(text),
+        LocalRequest::ListSkills { project } => {
+            let _ = work::migrate_runbooks_to_skills(home, data);
+            let folder = work::personal_skills_dir(data).to_string_lossy().into_owned();
+            return output(
+                work::list_skills(home, data, project)
+                    .map(|skills| json!({ "skills": skills, "folder": folder }))
+                    .map_err(text),
+            );
+        }
+        LocalRequest::SaveSkill {
+            project,
+            name,
+            description,
+            body,
+            enabled,
+        } => {
+            return output(
+                work::save_skill(
+                    home,
+                    data,
+                    (project != 0).then_some(project),
+                    &name,
+                    &description,
+                    &body,
+                    enabled,
+                )
+                .map(|skill| json!({ "skill": skill }))
+                .map_err(text),
+            );
+        }
+        LocalRequest::DeleteSkill { project, slug } => {
+            work::delete_skill(home, data, project, &slug).map_err(text)
+        }
+        LocalRequest::CopySkill { name, project } => {
+            return output(
+                work::copy_built_in_skill(home, data, &name, project)
+                    .map(|skill| json!({ "skill": skill }))
+                    .map_err(text),
+            );
+        }
+        LocalRequest::ToggleSkill {
+            project,
+            slug,
+            enabled,
+        } => work::toggle_skill(home, project, &slug, enabled).map_err(text),
+        LocalRequest::OpenSkillsFolder => {
+            return output(open_skills_folder(data));
+        }
         LocalRequest::AllowCommands { task, limit } => {
             desktop::allow_task_commands(home, data, &task, limit)
         }
@@ -1186,6 +1264,12 @@ pub(crate) fn answer(
             | LocalRequest::TeachLesson { .. }
             | LocalRequest::RecallLessons { .. }
             | LocalRequest::SaveRunbook { .. }
+            | LocalRequest::ListSkills { .. }
+            | LocalRequest::SaveSkill { .. }
+            | LocalRequest::DeleteSkill { .. }
+            | LocalRequest::CopySkill { .. }
+            | LocalRequest::ToggleSkill { .. }
+            | LocalRequest::OpenSkillsFolder
             | LocalRequest::AllowCommands { .. }
             | LocalRequest::WithdrawCommands { .. }
             | LocalRequest::RunCommand { .. }

@@ -200,6 +200,60 @@ fn settings_state(name: &str) -> Option<State> {
             ..open(Overlay::Settings)
         });
     }
+    if let Some(rest) = name.strip_prefix("settings-skills") {
+        let long = rest == "-long";
+        return Some(State {
+            workspace: if long {
+                FixtureWorkspace::crowded()
+            } else {
+                FixtureWorkspace::every_state()
+            },
+            prepare: Some(if long {
+                |shell, window, cx| {
+                    crate::locale::choose("Deutsch");
+                    shell.show_settings(SettingsTab::Runbooks, window, cx);
+                    shell.run_setting(&Intent::NewSkill, window, cx);
+                    shell.forms.skill_name.update(cx, |input, cx| {
+                        input.set_value("Release verification", window, cx);
+                    });
+                    shell.forms.skill_body.update(cx, |input, cx| {
+                        input.set_value("1. Read {{input}}\n2. git push origin main", window, cx);
+                    });
+                    shell.forms.skill_sample.update(cx, |input, cx| {
+                        input.set_value("PR #42", window, cx);
+                    });
+                    shell.run_setting(&Intent::PreviewSkill, window, cx);
+                }
+            } else {
+                |shell, window, cx| {
+                    shell.show_settings(SettingsTab::Runbooks, window, cx);
+                    shell.run_setting(&Intent::NewSkill, window, cx);
+                    shell.forms.skill_name.update(cx, |input, cx| {
+                        input.set_value("Release verification", window, cx);
+                    });
+                    shell.forms.skill_body.update(cx, |input, cx| {
+                        input.set_value("1. Read {{input}}\n2. git push origin main", window, cx);
+                    });
+                    shell.forms.skill_sample.update(cx, |input, cx| {
+                        input.set_value("PR #42", window, cx);
+                    });
+                    shell.run_setting(&Intent::PreviewSkill, window, cx);
+                }
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    if name == "settings-projects-150" {
+        return Some(State {
+            workspace: FixtureWorkspace::every_state(),
+            prepare: Some(|shell, window, cx| {
+                shell.set_scale(crate::flows::Scale::Percent(150), window, cx);
+                shell.show_settings(SettingsTab::ProjectPage(0), window, cx);
+                shell.run_setting(&Intent::ValidateProject(0), window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
     if let Some(rule) = name.strip_prefix("settings-schedule-preview") {
         let long = rule == "-long";
         return Some(State {

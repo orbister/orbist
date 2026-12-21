@@ -17,6 +17,10 @@ pub struct Runbook {
 pub enum MemoryError {
     #[error("no such runbook")]
     Unknown,
+    #[error("{0} already exists")]
+    AlreadyExists(String),
+    #[error("{0}")]
+    Invalid(String),
     #[error(transparent)]
     Refused(#[from] Refusal),
     #[error(transparent)]
@@ -152,6 +156,11 @@ pub const BUILT_IN: [(&str, &str, &str, bool, bool); 18] = [
     ),
 ];
 
+pub(super) fn runbook_key_pub(project: ProjectId, name: &str) -> String {
+    orbist_trace::skip!("Shared journal key builder for runbook-to-skill migration");
+    runbook_key(project, name)
+}
+
 pub fn built_in_runbooks(home: &Coordinator) -> Result<Vec<Runbook>, ReplicaError> {
     orbist_trace::skip!("Read-only overlay of switches on the bundled guidance");
     BUILT_IN
@@ -249,7 +258,7 @@ pub fn copy_runbook(
     if from == ProjectId(0) {
         book.name = format!("My {name}");
         if journal::get::<Runbook>(home, &runbook_key(to, &book.name))?.is_some() {
-            return Err(Refusal::OutOfScope.into());
+            return Err(MemoryError::AlreadyExists(book.name));
         }
     }
     save(home, to, &book)

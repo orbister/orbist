@@ -76,6 +76,97 @@ pub struct ActivePreference {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProjectReadinessIssueKind {
+    MissingFolder,
+    MissingRepository,
+    NoAccounts,
+    NoEligibleComputer,
+    PinnedWorkerUnavailable,
+    UnsetCostCap,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectReadinessIssue {
+    pub kind: ProjectReadinessIssueKind,
+    pub message: String,
+    pub recovery_label: String,
+    pub recovery_target: &'static str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectReadiness {
+    pub ok: bool,
+    pub issues: Vec<ProjectReadinessIssue>,
+}
+
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn evaluate_project_readiness(
+    folder_exists: bool,
+    repo_count: usize,
+    accounts: u8,
+    cost_limit: usize,
+    cap: Option<u64>,
+    pinned_unavailable: bool,
+    eligible_computers: usize,
+    local_only: bool,
+) -> ProjectReadiness {
+    orbist_trace::skip!("Pure project readiness evaluator for UI validation");
+    let mut issues = Vec::new();
+    if !folder_exists {
+        issues.push(ProjectReadinessIssue {
+            kind: ProjectReadinessIssueKind::MissingFolder,
+            message: "Project folder is missing or unreadable".to_owned(),
+            recovery_label: "Fix folder".to_owned(),
+            recovery_target: "folder",
+        });
+    }
+    if !local_only && repo_count == 0 {
+        issues.push(ProjectReadinessIssue {
+            kind: ProjectReadinessIssueKind::MissingRepository,
+            message: "No Git repository configured for delivery".to_owned(),
+            recovery_label: "Add repository".to_owned(),
+            recovery_target: "repository",
+        });
+    }
+    if accounts == 0 {
+        issues.push(ProjectReadinessIssue {
+            kind: ProjectReadinessIssueKind::NoAccounts,
+            message: "No AI account connected for this project".to_owned(),
+            recovery_label: "Open Accounts".to_owned(),
+            recovery_target: "accounts",
+        });
+    }
+    if cost_limit == 1 && cap.is_none() {
+        issues.push(ProjectReadinessIssue {
+            kind: ProjectReadinessIssueKind::UnsetCostCap,
+            message: "Own cost limit is selected without a cap amount".to_owned(),
+            recovery_label: "Set cap".to_owned(),
+            recovery_target: "cap",
+        });
+    }
+    if pinned_unavailable {
+        issues.push(ProjectReadinessIssue {
+            kind: ProjectReadinessIssueKind::PinnedWorkerUnavailable,
+            message: "Pinned computer is unavailable or not eligible".to_owned(),
+            recovery_label: "Open Devices".to_owned(),
+            recovery_target: "devices",
+        });
+    } else if !local_only && eligible_computers == 0 {
+        issues.push(ProjectReadinessIssue {
+            kind: ProjectReadinessIssueKind::NoEligibleComputer,
+            message: "No eligible computer available for this project".to_owned(),
+            recovery_label: "Open Devices".to_owned(),
+            recovery_target: "devices",
+        });
+    }
+    ProjectReadiness {
+        ok: issues.is_empty(),
+        issues,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectSettings {
     pub project: Project,
     pub instructions: String,
@@ -940,12 +1031,107 @@ pub struct Runbook {
     pub experimental: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkillScope {
+    BuiltIn,
+    Personal,
+    Project,
+    Plugin,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkillItem {
+    pub slug: String,
+    pub name: String,
+    pub description: String,
+    pub body: String,
+    pub on: bool,
+    pub scope: SkillScope,
+    pub project: u64,
+    pub icon: &'static str,
+    pub experimental: bool,
+    pub origin_label: String,
+}
+
 pub const RUNBOOK_FOLDER: &str = "~/Orbist/runbooks";
 
 pub trait RunbookSource {
     fn runbooks(&self) -> Vec<Runbook>;
+    fn skill_items(&self) -> Vec<SkillItem> {
+        orbist_trace::skip!("Default projection from legacy runbooks into unified skills");
+        self.runbooks()
+            .into_iter()
+            .map(|book| SkillItem {
+                slug: orbist_engine::work::runbook_to_skill_slug(&book.name),
+                description: book.hint.clone(),
+                body: book.hint,
+                name: book.name,
+                on: book.on,
+                scope: if book.yours {
+                    SkillScope::Personal
+                } else {
+                    SkillScope::BuiltIn
+                },
+                project: 0,
+                icon: book.icon,
+                experimental: book.experimental,
+                origin_label: if book.yours {
+                    "Personal".to_owned()
+                } else {
+                    "Built in".to_owned()
+                },
+            })
+            .collect()
+    }
+    fn skills_folder(&self) -> String {
+        orbist_trace::skip!("Default personal skills folder path");
+        RUNBOOK_FOLDER.to_owned()
+    }
     fn copy_runbook(&self, name: &str);
+    fn copy_runbook_result(&self, name: &str) -> Result<String, String> {
+        orbist_trace::skip!("Default copy delegates to copy_runbook");
+        let copy_name = orbist_engine::work::copy_skill_name(name);
+        if self
+            .runbooks()
+            .iter()
+            .any(|book| book.yours && book.name == copy_name)
+        {
+            return Err(format!("{copy_name} already exists"));
+        }
+        self.copy_runbook(name);
+        Ok(copy_name)
+    }
     fn toggle_runbook(&self, name: &str);
+    fn toggle_skill(&self, _project: u64, slug: &str, _enabled: bool) -> Result<(), String> {
+        orbist_trace::skip!("Default skill toggle delegates to legacy runbook toggle");
+        let name = self
+            .runbooks()
+            .into_iter()
+            .find(|b| orbist_engine::work::runbook_to_skill_slug(&b.name) == slug || b.name == slug)
+            .map(|b| b.name)
+            .unwrap_or_else(|| slug.to_owned());
+        self.toggle_runbook(&name);
+        Ok(())
+    }
+    fn save_skill(
+        &self,
+        _project: u64,
+        _name: &str,
+        _description: &str,
+        _body: &str,
+        _enabled: bool,
+    ) -> Result<SkillItem, String> {
+        orbist_trace::skip!("Default source cannot persist skills");
+        Err("Skills cannot be saved on this source".to_owned())
+    }
+    fn delete_skill(&self, _project: u64, _slug: &str) -> Result<(), String> {
+        orbist_trace::skip!("Default source cannot delete skills");
+        Err("Skills cannot be deleted on this source".to_owned())
+    }
+    fn open_skills_folder(&self) -> Result<(String, bool, Option<String>), String> {
+        orbist_trace::skip!("Default source exposes the folder path without spawning");
+        Ok((self.skills_folder(), false, Some("Folder ready".to_owned())))
+    }
     fn proposal(&self) -> Option<Vec<Fact>>;
     fn approve_proposal(&self, wording: Option<&str>);
     fn dismiss_proposal(&self);
@@ -1349,4 +1535,31 @@ pub(crate) fn fleet_time() -> u64 {
         "fleet_time is a pure decision or conversion and the caller records the outcome"
     );
     jiff::Timestamp::now().as_millisecond().unsigned_abs()
+}
+
+#[cfg(test)]
+mod readiness_tests {
+    use super::*;
+
+    #[test]
+    fn project_readiness_reports_missing_resources_and_recovery_targets() {
+        let ready = evaluate_project_readiness(true, 1, 2, 0, None, false, 1, false);
+        assert!(ready.ok);
+        assert!(ready.issues.is_empty());
+
+        let local_ready = evaluate_project_readiness(true, 0, 1, 0, None, false, 0, true);
+        assert!(local_ready.ok);
+
+        let broken = evaluate_project_readiness(false, 0, 0, 1, None, true, 0, false);
+        assert!(!broken.ok);
+        let targets: Vec<&str> = broken.issues.iter().map(|i| i.recovery_target).collect();
+        assert_eq!(targets, ["folder", "repository", "accounts", "cap", "devices"]);
+
+        let no_workers = evaluate_project_readiness(true, 1, 1, 0, None, false, 0, false);
+        assert_eq!(no_workers.issues.len(), 1);
+        assert_eq!(
+            no_workers.issues[0].kind,
+            ProjectReadinessIssueKind::NoEligibleComputer
+        );
+    }
 }

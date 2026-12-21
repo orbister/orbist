@@ -530,6 +530,12 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::TeachLesson { .. }
         | LocalRequest::RecallLessons { .. }
         | LocalRequest::SaveRunbook { .. }
+        | LocalRequest::ListSkills { .. }
+        | LocalRequest::SaveSkill { .. }
+        | LocalRequest::DeleteSkill { .. }
+        | LocalRequest::CopySkill { .. }
+        | LocalRequest::ToggleSkill { .. }
+        | LocalRequest::OpenSkillsFolder
         | LocalRequest::AllowCommands { .. }
         | LocalRequest::WithdrawCommands { .. }
         | LocalRequest::RunCommand { .. }

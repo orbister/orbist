@@ -25,6 +25,7 @@ mod questions;
 mod registry;
 mod resources;
 mod retention;
+pub mod skills;
 mod spec;
 mod spent;
 mod sweep;
@@ -111,6 +112,13 @@ pub use media::{
 pub use memory::{
     BUILT_IN, MemoryError, Runbook, applicable, built_in_runbooks, copy_runbook, correct_context,
     enable_runbook, recall, remember, save_runbook, shared_context, teach,
+};
+pub use skills::{
+    PreviewStep, SkillIssue, SkillOrigin, SkillPreview, SkillRecord, SkillValidation,
+    classify_step_risk, copy_built_in_skill, copy_skill_name, delete_skill,
+    ensure_personal_skills_dir, is_valid_skill_slug, list_skills, migrate_runbooks_to_skills,
+    parse_skill_md, personal_skills_dir, preview_skill, render_skill_md, runbook_to_skill_slug,
+    save_skill, toggle_skill, validate_skill,
 };
 pub use notifications::{
     Link, NoticeState, PublishError, back, choose, compose, follow, notice, notice_state, path,
