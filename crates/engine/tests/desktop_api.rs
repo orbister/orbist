@@ -228,6 +228,24 @@ impl Host for Installed {
 }
 
 #[test]
+fn simulation_with_account_but_no_model_has_no_route() {
+    let mut engine = home(&scratch("routing-no-model"));
+    let scrubber = Scrubber::new([SecretString::from("unused-secret".to_owned())]).unwrap();
+    connect(
+        &mut Journal(&mut engine),
+        &mut Installed,
+        &scrubber,
+        Harness::Claude,
+        Method::Subscription,
+    )
+    .unwrap();
+    let result =
+        orbist_engine::desktop::simulate_route(&mut engine, "Build", "Medium", "Build").unwrap();
+    assert_eq!(result.rule, "No eligible route");
+    assert!(result.model.is_none() && result.account.is_none() && result.computer.is_none());
+}
+
+#[test]
 fn accounts_usage_and_models_are_listed_and_changed() {
     let path = scratch("desktop-accounts");
     let mut engine = home(&path);

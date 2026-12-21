@@ -149,23 +149,51 @@ fn warm_only_until_ttl() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn simulation_with_account_but_no_model_has_no_route() -> Result<(), Box<dyn std::error::Error>> {
-    use orbist_engine::execution::{Harness, Installed, Method, Scrubber, connect};
-    use secrecy::SecretString;
-
-    let mut home = home(&scratch("routing-no-model"));
-    let scrubber = Scrubber::new([SecretString::from("unused-secret".to_owned())])?;
-    connect(
-        &mut Journal(&mut home),
-        &mut Installed,
-        &scrubber,
-        Harness::Claude,
-        Method::Subscription,
-    )?;
-    let result = desktop::simulate_route(&mut home, "Build", "Medium", "Build")?;
-    assert_eq!(result.rule, "No eligible route");
-    assert!(result.model.is_none());
-    assert!(result.account.is_none());
-    assert!(result.computer.is_none());
+fn simulated_routes_follow_saved_order_and_match_real_decisions()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut home = home(&scratch("routing-parity"));
+    for (account, model, local) in [
+        ("first", "model-a", true),
+        ("fallback", "model-b", true),
+        ("upstream", "model-c", false),
+    ] {
+        execution::add_route_option(
+            &mut Journal(&mut home),
+            execution::RouteOption {
+                account: account.to_owned(),
+                model: model.to_owned(),
+                local,
+            },
+        )?;
+    }
+    for mode in ["Active", "Preview", "Upstream"] {
+        execution::set_routing_mode(&mut Journal(&mut home), mode)?;
+        for level in ["Low", "Medium", "High"] {
+            for stage in ["Plan", "Build", "Verify"] {
+                execution::keep_route_job(
+                    &mut Journal(&mut home),
+                    "sample",
+                    &execution::RouteJob {
+                        mode: mode.into(),
+                        level: level.to_ascii_lowercase(),
+                        stage: stage.to_ascii_lowercase(),
+                        budget: None,
+                        estimate: 0,
+                    },
+                )?;
+                let expected = execution::decide_route_at(&Journal(&mut home), "sample", 0)?
+                    .ok_or("no route")?;
+                for kind in ["Build", "Review"] {
+                    let preview = desktop::simulate_route(&mut home, kind, level, stage)?;
+                    assert_eq!(preview.model.as_deref(), Some(expected.model.as_str()));
+                    assert_eq!(Some(&preview.tier), expected.tier.as_ref());
+                    assert_eq!(Some(&preview.tier_reason), expected.tier_reason.as_ref());
+                    assert_eq!(preview.mode, mode);
+                }
+            }
+        }
+    }
+    assert!(desktop::runs(&home)?.is_empty());
+    assert!(desktop::spends(&home)?.is_empty());
     Ok(())
 }

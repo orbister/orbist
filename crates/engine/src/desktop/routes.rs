@@ -304,77 +304,40 @@ fn simulation_candidates(
     Ok(SimCandidates { usable, rejected })
 }
 
-struct SimContext<'a> {
-    task_kind: &'a str,
-    level_name: &'a str,
-    stage_name: &'a str,
-    mode_name: String,
-    local_name: String,
-    chosen_model: Option<String>,
-    tier: String,
-    tier_reason: String,
-    assumption: String,
-}
-
-fn format_simulation_outcome(
-    ctx: SimContext<'_>,
+fn simulation_options(
+    journal: &Journal<'_>,
+    eligible: &[SimCandidate],
     connected: &[super::Account],
-    usable: &[SimCandidate],
-    rejected: Vec<(String, String)>,
-    outcome: Option<orbist_routing::routes::Outcome<'_>>,
-) -> RouteSimulation {
-    orbist_trace::skip!("Formats production routes::execute outcome for desktop display");
-    if let Some(outcome) = outcome {
-        let matched = usable
-            .iter()
-            .find(|(id, _, _, _)| id == outcome.executes.account);
-        let label = decide_label(connected, outcome.executes.account);
-        let allowance = match matched.map(|m| m.3) {
-            Some(Allowance::Unknown) | None => "Unknown".to_owned(),
-            Some(Allowance::Stale(n)) => format!("Stale ({n}%)"),
-            Some(Allowance::Fresh(n)) => format!("Known ({n}%)"),
-        };
-        let computer = matched.and_then(|m| m.2.clone()).unwrap_or(ctx.local_name);
-        let rule = if ctx.chosen_model.is_some() {
-            format!(
-                "{} · {} · {}",
-                ctx.task_kind, ctx.level_name, ctx.stage_name
-            )
-        } else {
-            format!("{} · unassigned slot ({})", ctx.task_kind, ctx.level_name)
-        };
-        let model = (!outcome.executes.model.is_empty() && outcome.executes.model != "unassigned")
-            .then(|| outcome.executes.model.to_owned());
-        RouteSimulation {
-            rule,
-            level: ctx.level_name.to_owned(),
-            stage: ctx.stage_name.to_owned(),
-            model,
-            account: Some(label),
-            computer: Some(computer),
-            mode: ctx.mode_name,
-            tier: ctx.tier,
-            tier_reason: ctx.tier_reason,
-            allowance,
-            rejected,
-            assumption: ctx.assumption,
-        }
-    } else {
-        RouteSimulation {
-            rule: "No eligible route".to_owned(),
-            level: ctx.level_name.to_owned(),
-            stage: ctx.stage_name.to_owned(),
-            model: ctx.chosen_model,
-            account: None,
-            computer: None,
-            mode: ctx.mode_name,
-            tier: ctx.tier,
-            tier_reason: ctx.tier_reason,
-            allowance: "Unavailable".to_owned(),
-            rejected,
-            assumption: ctx.assumption,
+) -> Result<Vec<execution::RouteOption>, ReplicaError> {
+    orbist_trace::skip!(
+        "Keep saved priority order and exclude accounts rejected by local admission"
+    );
+    let mut options = execution::route_options(journal)?;
+    if !options.is_empty() {
+        options.retain(|o| {
+            !connected
+                .iter()
+                .any(|account| account.sign_in.identity == o.account)
+                || eligible.iter().any(|(id, _, _, _)| *id == o.account)
+        });
+        return Ok(options);
+    }
+    for (account, model, _, _) in eligible {
+        if model != "unassigned" {
+            options.push(execution::RouteOption {
+                account: account.clone(),
+                model: model.clone(),
+                local: true,
+            });
         }
     }
+    if let Some(first) = options.first().cloned() {
+        options.push(execution::RouteOption {
+            local: false,
+            ..first
+        });
+    }
+    Ok(options)
 }
 
 pub fn simulate_route(
@@ -383,83 +346,69 @@ pub fn simulate_route(
     level_name: &str,
     stage_name: &str,
 ) -> Result<RouteSimulation, ReplicaError> {
-    use orbist_routing::routes::{self, Kind, Level, Mode, Rotation, Route, Rule, Stage, Table};
-    orbist_trace::skip!("Pure side-effect-free simulation calling production routes::execute");
+    use orbist_routing::routes::Kind;
+    orbist_trace::skip!(
+        "Simulate a fresh task without creating jobs, rotating accounts or invoking providers"
+    );
     let kind = match task_kind.to_ascii_lowercase().as_str() {
         "verify" | "review" => Kind::Review,
         _ => Kind::Implementation,
     };
-    let level = match level_name.to_ascii_lowercase().as_str() {
-        "low" => Level::Low,
-        "medium" => Level::Medium,
-        _ => Level::High,
-    };
-    let stage = match stage_name.to_ascii_lowercase().as_str() {
-        "plan" => Stage::Plan,
-        "verify" => Stage::Verify,
-        _ => Stage::Build,
-    };
-    let local_name = home.identity().device_name.clone();
-    let mode_name = execution::routing_mode(&Journal(home))?.unwrap_or_else(|| "Active".to_owned());
-    let mode = match mode_name.as_str() {
-        "Active" => Mode::Active,
-        "Preview" => Mode::Preview,
-        _ => Mode::Upstream,
+    let mode = execution::routing_mode(&Journal(home))?.unwrap_or_else(|| "Active".to_owned());
+    let job = execution::RouteJob {
+        mode: mode.clone(),
+        level: level_name.to_ascii_lowercase(),
+        stage: stage_name.to_ascii_lowercase(),
+        budget: None,
+        estimate: 0,
     };
     let slots = super::slots(home)?;
-    let chosen_model = slots
+    let model = slots
         .iter()
         .find(|s| s.name.eq_ignore_ascii_case(level_name) && !s.vanished)
         .or_else(|| slots.iter().find(|s| s.name == "mate" && !s.vanished))
-        .map(|s| s.model.name.clone());
+        .map(|s| s.model.name.as_str());
     let connected = accounts(home)?;
-    let SimCandidates { usable, rejected } =
-        simulation_candidates(home, &connected, chosen_model.as_deref())?;
-    let pool: Vec<Route<'_>> = usable
-        .iter()
-        .map(|(id, model, _, _)| Route {
-            model: model.as_str(),
-            account: id.as_str(),
-        })
-        .collect();
-    let upstream = pool.first().copied().unwrap_or(Route {
-        model: "",
-        account: "",
-    });
-    let table = Table {
-        rules: vec![Rule {
-            kind,
-            level: Some(level),
-            stage: Some(stage),
-            pool,
-        }],
-        decision: Route {
-            model: "",
-            account: "",
-        },
-    };
-    let request = routes::Job {
-        kind,
-        level,
-        stage,
-        author: None,
-    };
-    let outcome = (!usable.is_empty() && chosen_model.is_some())
-        .then(|| routes::execute(&table, &mut Rotation::default(), &request, mode, upstream))
-        .flatten();
-    let (tier, tier_reason) = execution::tier_explanation(level_name, false, None);
-    let ctx = SimContext {
-        task_kind,
-        level_name,
-        stage_name,
-        mode_name,
-        local_name,
-        chosen_model,
-        tier,
-        tier_reason,
+    let SimCandidates {
+        usable,
+        mut rejected,
+    } = simulation_candidates(home, &connected, model)?;
+    let journal = Journal(home);
+    let options = simulation_options(&journal, &usable, &connected)?;
+    let decision = execution::choose_route(&journal, "", host::now(), &job, kind, &options)?;
+    let mut simulation = RouteSimulation {
+        rule: "No eligible route".to_owned(),
+        level: level_name.to_owned(),
+        stage: stage_name.to_owned(),
+        model: None,
+        account: None,
+        computer: None,
+        mode,
+        tier: "Unavailable".to_owned(),
+        tier_reason: "No eligible route".to_owned(),
+        allowance: "Unavailable".to_owned(),
+        rejected: Vec::new(),
         assumption: "Simulated locally using production routing rules; no work launched and zero tokens spent.".to_owned(),
     };
-    Ok(format_simulation_outcome(
-        ctx, &connected, &usable, rejected, outcome,
-    ))
+    if let Some(decision) = decision {
+        simulation.rule = format!("{task_kind} · {level_name} · {stage_name}");
+        simulation.model = Some(decision.model);
+        simulation.account = Some(decide_label(&connected, &decision.account));
+        simulation.computer = usable
+            .iter()
+            .find(|(id, _, _, _)| id == &decision.account)
+            .and_then(|m| m.2.clone())
+            .or_else(|| Some(home.identity().device_name.clone()));
+        simulation.tier = decision.tier.unwrap_or_default();
+        simulation.tier_reason = decision.tier_reason.unwrap_or_default();
+        simulation.allowance = decision.certainty;
+        rejected.extend(
+            decision
+                .skipped
+                .into_iter()
+                .map(|reason| ("Skipped".to_owned(), reason)),
+        );
+    }
+    simulation.rejected = rejected;
+    Ok(simulation)
 }

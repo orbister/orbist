@@ -238,19 +238,45 @@ pub fn decide_route_at(
     let Some(job) = route_job(journal, task)? else {
         return Ok(None);
     };
-    let options: Vec<RouteOption> = journal::read(journal, OPTIONS)?.unwrap_or_default();
+    choose_route(
+        journal,
+        task,
+        now,
+        &job,
+        Kind::Implementation,
+        &route_options(journal)?,
+    )
+}
+
+pub(crate) fn choose_route(
+    journal: &impl Durable,
+    task: &str,
+    now: u64,
+    job: &RouteJob,
+    kind: Kind,
+    options: &[RouteOption],
+) -> Result<Option<Decision>, ReplicaError> {
+    orbist_trace::skip!("Shared read-only route selection for dispatch and simulation");
     let mut skipped = Vec::new();
     let mut usable = Vec::new();
-    for option in &options {
+    for option in options {
         match withdrawn(journal, &option.account)? {
             Some(withdrawal) => skipped.push(withdrawal.reason().to_owned()),
+            None if matches!(
+                quota::standing(journal, &option.account, quota::wall_clock())?.allowance,
+                Allowance::Fresh(0)
+            ) =>
+            {
+                skipped.push("Quota exhausted".to_owned());
+            }
+            None if option.model.trim().is_empty() => skipped.push("Unassigned".to_owned()),
             None => usable.push(option),
         }
     }
     let cache = prefer_resume(journal, task, now, &mut usable)?;
     let table = Table {
         rules: vec![Rule {
-            kind: Kind::Implementation,
+            kind,
             level: None,
             stage: None,
             pool: usable
@@ -268,7 +294,7 @@ pub fn decide_route_at(
         return Ok(None);
     };
     let request = Job {
-        kind: Kind::Implementation,
+        kind,
         level: level(&job.level),
         stage: stage(&job.stage),
         author: None,
