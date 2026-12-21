@@ -20,6 +20,8 @@ fn unset_budget_has_no_currency_and_edits_inline(cx: &mut TestAppContext) {
             "On this computer · warns at 80%, holds at 100%",
         ],
     );
+    cx.simulate_accessibility_activation();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     let tree = cx
         .update(|window, _| window.debug_a11y_tree_json())
         .expect("screen reader tree");
@@ -112,7 +114,7 @@ fn system1_setup_wizard_handles_missing_key_and_cancel(cx: &mut TestAppContext) 
         cx,
         &[
             "API key (off until setup)",
-            "section-Sample comparison · local estimate",
+            "Sample comparison · local estimate",
             "Connection check",
         ],
     );
@@ -126,6 +128,8 @@ fn system1_setup_wizard_handles_missing_key_and_cancel(cx: &mut TestAppContext) 
         ],
     );
     click(cx, "Save and enable");
+    cx.simulate_accessibility_activation();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     let tree = cx
         .update(|window, _| window.debug_a11y_tree_json())
         .expect("screen reader tree");
