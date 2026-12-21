@@ -1581,8 +1581,8 @@ impl WorkerHealth {
                     cores: self.cores,
                     agents: 0,
                     builds: 0,
-                    applied_revision: Some(self.sequence.to_string()),
-                    last_verified_ms: Some(ts_ms),
+                    applied_revision: None,
+                    last_verified_ms: None,
                 });
             }
         }

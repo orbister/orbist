@@ -113,10 +113,9 @@ pub(super) fn scope_of_setting(key: SettingKey) -> SettingScope {
 fn shared_default(key: SettingKey) -> Option<SettingValue> {
     orbist_trace::skip!("Default value used to reset a SharedWithOverride row back to shared");
     match key {
-        SettingKey::Routing => Some(SettingValue::Automatic),
+        SettingKey::Routing | SettingKey::Reference => Some(SettingValue::Automatic),
         SettingKey::Permission => Some(SettingValue::Inherit),
         SettingKey::Mcp => Some(SettingValue::Configured),
-        SettingKey::Reference => Some(SettingValue::Automatic),
         SettingKey::Preset | SettingKey::Cap | SettingKey::Diagnostics => None,
     }
 }
@@ -556,6 +555,26 @@ fn unavailable_page(body: gpui::Div, device: &Choice, cx: &mut Context<Shell>) -
         .into_any_element()
 }
 
+fn banner_unavailable(body: gpui::Div, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Display fallback when the selected computer is no longer available");
+    body.child(tr!("Device unavailable · no longer available"))
+        .child(
+            button("reset-device", tr!("Choose this computer"))
+                .child(tr!("Choose this computer"))
+                .focusable()
+                .tab_stop(true)
+                .focus(|style| style.border_2().border_color(theme::accent()))
+                .on_action(cx.listener(|shell, _: &super::Open, window, cx| {
+                    shell.select_scoped_device(None, window, cx);
+                    cx.stop_propagation();
+                }))
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.select_scoped_device(None, window, cx);
+                })),
+        )
+        .into_any_element()
+}
+
 pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     orbist_trace::skip!("Display resolved rows without exposing local editors on another computer");
     if title(shell).is_empty() {
@@ -584,24 +603,7 @@ pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
         .border_color(theme::hairline())
         .bg(theme::surface());
     let Some(device) = choices.iter().find(|d| d.node == shell.scope.node) else {
-        return Some(
-            body.child(tr!("Device unavailable · no longer available"))
-                .child(
-                    button("reset-device", tr!("Choose this computer"))
-                        .child(tr!("Choose this computer"))
-                        .focusable()
-                        .tab_stop(true)
-                        .focus(|style| style.border_2().border_color(theme::accent()))
-                        .on_action(cx.listener(|shell, _: &super::Open, window, cx| {
-                            shell.select_scoped_device(None, window, cx);
-                            cx.stop_propagation();
-                        }))
-                        .on_click(cx.listener(|shell, _, window, cx| {
-                            shell.select_scoped_device(None, window, cx);
-                        })),
-                )
-                .into_any_element(),
-        );
+        return Some(banner_unavailable(body, cx));
     };
     let name = &device.name;
     let heading = if choices.len() < 2 {
@@ -738,85 +740,89 @@ fn scoped_keys(tab: SettingsTab, remote: bool) -> &'static [SettingKey] {
     }
 }
 
+fn setting_row(key: SettingKey, view: &Value, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render a single allowlisted device setting row");
+    let row = &view["settings"][format!("{key:?}")];
+    let (Some(value), Some(source)) = (row["value"].as_str(), row["winner"].as_str()) else {
+        return tr!("unsupported").into_any_element();
+    };
+    let limit = row["policy_limit"]
+        .as_str()
+        .map_or_else(String::new, |limit| tr!(" · limit {limit}", limit = limit));
+    let desired = row["desired"].as_str().map_or_else(String::new, |desired| {
+        tr!(
+            " · desired {desired}",
+            desired = setting_label(key, desired)
+        )
+    });
+    let label = tr!(
+        "{key}: {value}",
+        key = key_label(key),
+        value = if key == SettingKey::Cap {
+            value
+        } else {
+            setting_label(key, value)
+        }
+    );
+    let detail = tr!(
+        "{label} · {source}{limit}{desired}",
+        label = label,
+        source = label_for(source),
+        limit = limit,
+        desired = desired
+    );
+    let id = ("device-row", key as usize);
+    let current = row["desired"].as_str().unwrap_or(value);
+    let overridden = scope_of_setting(key) == SettingScope::SharedWithOverride
+        && (row["desired"].is_string()
+            || row["winner"]
+                .as_str()
+                .is_some_and(|w| w != "Default" && w != "default"));
+    let mut line = div().flex().items_center().justify_between().gap(px(8.));
+    if next_value(key, current, &view["references"]).is_none() {
+        line = line.child(control(id, Role::Label, label).child(detail));
+    } else {
+        line = line.child(
+            button(id, label)
+                .flex_1()
+                .justify_start()
+                .p(px(6.))
+                .child(detail)
+                .focusable()
+                .tab_stop(true)
+                .focus(|style| style.border_2().border_color(theme::accent()))
+                .on_action(cx.listener(move |shell, _: &super::Open, _, cx| {
+                    shell.toggle_device(key, cx);
+                    cx.stop_propagation();
+                }))
+                .on_click(cx.listener(move |shell, _, _, cx| shell.toggle_device(key, cx))),
+        );
+    }
+    if overridden && shared_default(key).is_some_and(|def| format!("{def:?}") != current) {
+        line = line.child(
+            button(("reset-shared", key as usize), tr!("Reset to shared"))
+                .p(px(4.))
+                .text_color(theme::muted())
+                .child(tr!("Reset to shared"))
+                .focusable()
+                .tab_stop(true)
+                .focus(|style| style.border_2().border_color(theme::accent()))
+                .on_action(cx.listener(move |shell, _: &super::Open, _, cx| {
+                    shell.reset_to_shared(key, cx);
+                    cx.stop_propagation();
+                }))
+                .on_click(cx.listener(move |shell, _, _, cx| shell.reset_to_shared(key, cx))),
+        );
+    }
+    line.into_any_element()
+}
+
 fn rows(shell: &Shell, device: &Choice, mut body: gpui::Div, cx: &mut Context<Shell>) -> gpui::Div {
     orbist_trace::skip!("Render only allowlisted fields on the selected page");
     let view = &shell.scope.view;
     let name = &device.name;
     for &key in scoped_keys(shell.pages.tab, device.node.is_some()) {
-        let row = &view["settings"][format!("{key:?}")];
-        let (Some(value), Some(source)) = (row["value"].as_str(), row["winner"].as_str()) else {
-            body = body.child(tr!("unsupported"));
-            continue;
-        };
-        let limit = row["policy_limit"]
-            .as_str()
-            .map_or_else(String::new, |limit| tr!(" · limit {limit}", limit = limit));
-        let desired = row["desired"].as_str().map_or_else(String::new, |desired| {
-            tr!(
-                " · desired {desired}",
-                desired = setting_label(key, desired)
-            )
-        });
-        let label = tr!(
-            "{key}: {value}",
-            key = key_label(key),
-            value = if key == SettingKey::Cap {
-                value
-            } else {
-                setting_label(key, value)
-            }
-        );
-        let detail = tr!(
-            "{label} · {source}{limit}{desired}",
-            label = label,
-            source = label_for(source),
-            limit = limit,
-            desired = desired
-        );
-        let id = ("device-row", key as usize);
-        let current = row["desired"].as_str().unwrap_or(value);
-        let overridden = scope_of_setting(key) == SettingScope::SharedWithOverride
-            && (row["desired"].is_string()
-                || row["winner"]
-                    .as_str()
-                    .is_some_and(|w| w != "Default" && w != "default"));
-        let mut line = div().flex().items_center().justify_between().gap(px(8.));
-        if next_value(key, current, &view["references"]).is_none() {
-            line = line.child(control(id, Role::Label, label).child(detail));
-        } else {
-            line = line.child(
-                button(id, label)
-                    .flex_1()
-                    .justify_start()
-                    .p(px(6.))
-                    .child(detail)
-                    .focusable()
-                    .tab_stop(true)
-                    .focus(|style| style.border_2().border_color(theme::accent()))
-                    .on_action(cx.listener(move |shell, _: &super::Open, _, cx| {
-                        shell.toggle_device(key, cx);
-                        cx.stop_propagation();
-                    }))
-                    .on_click(cx.listener(move |shell, _, _, cx| shell.toggle_device(key, cx))),
-            );
-        }
-        if overridden && shared_default(key).is_some_and(|def| format!("{def:?}") != current) {
-            line = line.child(
-                button(("reset-shared", key as usize), tr!("Reset to shared"))
-                    .p(px(4.))
-                    .text_color(theme::muted())
-                    .child(tr!("Reset to shared"))
-                    .focusable()
-                    .tab_stop(true)
-                    .focus(|style| style.border_2().border_color(theme::accent()))
-                    .on_action(cx.listener(move |shell, _: &super::Open, _, cx| {
-                        shell.reset_to_shared(key, cx);
-                        cx.stop_propagation();
-                    }))
-                    .on_click(cx.listener(move |shell, _, _, cx| shell.reset_to_shared(key, cx))),
-            );
-        }
-        body = body.child(line);
+        body = body.child(setting_row(key, view, cx));
     }
     if shell.pages.tab == SettingsTab::Secrets {
         return reference_list(body, view);

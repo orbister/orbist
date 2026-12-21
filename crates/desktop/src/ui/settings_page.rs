@@ -887,7 +887,7 @@ fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
-fn header(shell: &Shell, cx: &mut Context<Shell>) -> TitleBar {
+fn header(cx: &mut Context<Shell>) -> TitleBar {
     orbist_trace::skip!("Title bar displays the selected target");
     TitleBar::new().h(px(40.0)).pl(px(14.0)).child(
         div()
@@ -1283,7 +1283,7 @@ pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyE
         .relative()
         .flex()
         .flex_col()
-        .child(header(shell, cx))
+        .child(header(cx))
         .children(shell.update_banner(cx))
         .child(
             div()
