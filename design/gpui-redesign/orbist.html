@@ -1384,6 +1384,36 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("page-input").value = page.text;
     $("page-input").oninput = event => { page.text = event.target.value; };
   }
+  function openCleanSession(key) {
+    const item = task(key);
+    if (!item) return;
+    const running = item.state === "working";
+    modal("Clean up session", `<div class="stack">
+      <p class="mono muted">${escape(key)} · ${escape(item.name)}</p>
+      <label class="row"><input type="checkbox" id="clean-proc" checked><span><strong>Stop leftover process</strong> — End registered agent and child processes for this task</span></label>
+      <label class="row"><input type="checkbox" id="clean-sess" checked><span><strong>Forget resumable session</strong> — Drop the stored provider session so Retry starts fresh</span></label>
+      <label class="row"><input type="checkbox" id="clean-close" checked><span><strong>Remove from stage and lists</strong> — Close the task while keeping it in history</span></label>
+      <label class="row"><input type="checkbox" id="clean-del"><span><strong>Delete transcript and history</strong> — Permanently delete transcript, turns and history on every synced peer</span></label>
+      <div id="clean-del-confirm-box" class="stack" hidden>
+        <p class="muted small">Permanently deletes 8 records (5 turns, 1 message, 1 checkpoint) across every synced peer.</p>
+        <label class="row"><input type="checkbox" id="clean-del-confirm"><span>Confirm permanent deletion of transcript and history</span></label>
+      </div>
+      ${running ? '<p class="muted small" id="clean-refusal">Task is still running. Stop it before cleaning up its session.</p>' : '<output id="clean-status" class="muted small"></output>'}
+      <div class="row"><button class="button" type="button" id="clean-cancel">Cancel</button><button class="button primary" type="button" id="clean-confirm" ${running ? "disabled" : ""}>Clean up session</button></div>
+    </div>`, { label: "Clean up session" });
+    $("clean-del").onchange = event => {
+      $("clean-del-confirm-box").hidden = !event.target.checked;
+      $("clean-confirm").textContent = event.target.checked ? "Delete and clean up" : "Clean up session";
+    };
+    $("clean-cancel").onclick = () => openTask(key);
+    $("clean-confirm").onclick = () => {
+      if ($("clean-del").checked && !$("clean-del-confirm").checked) {
+        $("clean-status").textContent = "Confirm deleting the transcript and history before proceeding.";
+        return;
+      }
+      $("clean-status").textContent = $("clean-del").checked ? "Session cleaned up and history deleted" : "Session cleaned up";
+    };
+  }
   function openTask(key) {
     if (key === "ORB-24" && !state.decision) return openDecision();
     const item = task(key);
@@ -1401,9 +1431,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ${state.runs[key] ? '<div id="run" class="stack"></div>' : ""}
       ${working ? '<form class="row" id="steer"><input aria-label="Message to crewmate" required pattern=".*\\S.*"><button class="button primary">Steer</button><output></output></form>' : ""}
       <details><summary>Placement and activity</summary><p class="muted small">${escape(item.machine)} · ${states[item.state]}. ${escape(item.note)}</p></details>
-      <div class="row"><button class="button" id="task-browser">Browser</button><button class="button primary" type="button" data-action="board">Open crew board ${icon("arrow")}</button></div>
+      <div class="row"><button class="button" id="task-browser">Browser</button><button class="button" id="task-clean-session">Clean up session…</button><button class="button primary" type="button" data-action="board">Open crew board ${icon("arrow")}</button></div>
     </div>`, { label: key });
     $("task-browser").onclick = () => openBrowser(key);
+    $("task-clean-session").onclick = () => openCleanSession(key);
     if (key === "ORB-26") $("recovery-examples").onclick = event => {
       if (event.target.dataset.result) event.target.parentElement.textContent = event.target.dataset.result;
     };

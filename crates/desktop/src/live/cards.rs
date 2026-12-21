@@ -81,9 +81,9 @@ pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
         CardKind::Attention if row.id.starts_with("effect/") => {
             card(Chip::Attention).action(primary("Reconcile"))
         }
-        CardKind::Attention if row.id.starts_with("checkpoint/") => {
-            card(Chip::Attention).action(primary("Retry"))
-        }
+        CardKind::Attention if row.id.starts_with("checkpoint/") => card(Chip::Attention)
+            .action(primary("Retry"))
+            .action(secondary("Clean up session…", Hotkey::None)),
         CardKind::Attention | CardKind::Drift => {
             card(Chip::Attention).action(primary("Acknowledge"))
         }

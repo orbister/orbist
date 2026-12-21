@@ -1212,8 +1212,28 @@ async fn coordinate_heartbeat<T: Transport>(
     pins: &mut Vec<HomePin>,
 ) {
     orbist_trace::skip!("Frequent coordinator heartbeat tick");
-    if let Err(error) = orbist_engine::desktop::resume_pools(coordinator, now().0 / 1000) {
+    let current = now();
+    if let Err(error) = orbist_engine::desktop::resume_pools(coordinator, current.0 / 1000) {
         orbist_trace::err!("cannot resume held account turns: {error}");
+    }
+    let online_workers: Vec<String> = coordinator
+        .worker_profiles()
+        .filter(|(node, ..)| {
+            coordinator
+                .status(node, current)
+                .is_some_and(|status| status.liveness == orbist_fleet::Liveness::Online)
+        })
+        .map(|(node, ..)| node.0.clone())
+        .collect();
+    for worker in online_workers {
+        if let Err(error) = orbist_engine::work::apply_pending_remote_cleanups(
+            coordinator,
+            &worker,
+            &mut orbist_engine::desktop::HostProcesses,
+            current.0,
+        ) {
+            orbist_trace::err!("cannot apply pending session cleanup for {worker}: {error}");
+        }
     }
     if let Some(updater) = &agents.updater
         && let Err(error) = updater.lead_workers(coordinator, workers)

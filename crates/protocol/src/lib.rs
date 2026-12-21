@@ -25,7 +25,8 @@ pub use local::{
     KnowledgeCollectionView, KnowledgeKind, KnowledgeNodeView, LocalReply, LocalRequest, LocalView,
     LoginView, MachineView, MateView, MediaKind, MemberHealth, MemberHealthView, NoticeView,
     PinnedNoteView, PlanStepState, PlanStepView, PreferenceView, ProjectEdit, RecoveryView,
-    RuleEdit, RunView, StatusView, SuggestionView, TaskTraceView, TurnView, WorkspaceView,
+    RuleEdit, RunView, SessionCleanupOptions, StatusView, SuggestionView, TaskTraceView, TurnView,
+    WorkspaceView,
 };
 pub use message::{
     AttemptReport, AttemptState, DriverReport, Envelope, HealthReport, Heartbeat, Message,

@@ -293,7 +293,7 @@ fn each_attention_card_draws_its_figure_and_its_fix(cx: &mut TestAppContext) {
         (
             cases::turn_failed(),
             "Figure: log",
-            &["Retry", "Discard"][..],
+            &["Retry", "Clean up session…"][..],
         ),
         (
             cases::stalled(),

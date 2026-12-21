@@ -810,6 +810,16 @@ fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> L
         LocalRequest::CloseTask { task, at } => {
             work::close_task(home, &TaskId(task), at).map_err(|refusal| format!("{refusal:?}"))
         }
+        LocalRequest::PreviewCleanSession { task } => {
+            return output(preview_clean_session(home, &task));
+        }
+        LocalRequest::CleanSession {
+            task,
+            options,
+            request_id,
+        } => {
+            return output(clean_session(home, &task, options, request_id.as_deref()));
+        }
         LocalRequest::RetainTasks { cutoff, confirmed } => {
             return output(if confirmed {
                 work::retain_tasks(home, cutoff)
@@ -837,6 +847,89 @@ fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> L
         |reason| LocalReply::Refused { reason },
         |()| LocalReply::Done,
     )
+}
+
+fn task_cleanup_context(home: &Coordinator, task: &str, now: u64) -> Result<(bool, Option<String>, bool), String> {
+    orbist_trace::skip!("Read-only lookup of run state and worker liveness for session cleanup");
+    let running = desktop::runs(home)
+        .map_err(text)?
+        .into_iter()
+        .find(|run| run.task == task)
+        .is_some_and(|run| {
+            matches!(
+                run.state,
+                desktop::RunState::Waiting
+                    | desktop::RunState::Working
+                    | desktop::RunState::WaitingOnUser
+            )
+        });
+    let local_node = &home.identity().node_key;
+    let remote_worker = home
+        .assignments()
+        .filter(|(id, assignment)| id.task_id.0 == task && assignment.node != *local_node)
+        .map(|(_, assignment)| assignment.node.clone())
+        .last();
+    let (worker_name, remote_offline) = match remote_worker {
+        Some(node) => {
+            let offline = home
+                .status(&node, orbist_protocol::Timestamp(now))
+                .is_none_or(|status| status.liveness != orbist_fleet::Liveness::Online);
+            (Some(node.0), offline)
+        }
+        None => (None, false),
+    };
+    Ok((running, worker_name, remote_offline))
+}
+
+pub(crate) fn preview_clean_session(home: &Coordinator, task: &str) -> Result<Value, String> {
+    orbist_trace::skip!("Read-only preview of session cleanup impact");
+    let now = crate::view::millis();
+    let (running, remote_worker, remote_offline) = task_cleanup_context(home, task, now)?;
+    let preview = work::preview_task_deletion(
+        home,
+        &TaskId(task.to_owned()),
+        running,
+        remote_worker,
+        remote_offline,
+    )
+    .map_err(text)?;
+    serde_json::to_value(preview).map_err(text)
+}
+
+pub(crate) fn clean_session(
+    home: &mut Coordinator,
+    task: &str,
+    options: orbist_protocol::SessionCleanupOptions,
+    request_id: Option<&str>,
+) -> Result<Value, String> {
+    let now = crate::view::millis();
+    let (running, remote_worker, remote_offline) = task_cleanup_context(home, task, now)?;
+    let task_id = TaskId(task.to_owned());
+    let pinned = work::is_pinned(home, &task_id).map_err(text)?;
+    let has_dependents = work::has_dependents(home, &task_id).map_err(text)?;
+    let input = work::SessionCleanupInput {
+        running,
+        pinned,
+        has_dependents,
+        remote_offline,
+        options,
+    };
+    let outcome = work::clean_task_session(
+        home,
+        &task_id,
+        input,
+        remote_worker.as_deref(),
+        request_id.unwrap_or_default(),
+        now,
+        &mut desktop::HostProcesses,
+    )?;
+    orbist_trace::event!(
+        "settings.session_cleaned",
+        "task": task,
+        "deleted_history": outcome.history_deleted,
+        "queued_remote": outcome.queued_remote.is_some(),
+    );
+    serde_json::to_value(outcome).map_err(text)
 }
 
 fn list_knowledge(home: &Coordinator) -> Result<LocalReply, String> {
@@ -1192,6 +1285,8 @@ pub(crate) fn answer(
             | LocalRequest::CommandRecord { .. }
             | LocalRequest::PinTask { .. }
             | LocalRequest::CloseTask { .. }
+            | LocalRequest::PreviewCleanSession { .. }
+            | LocalRequest::CleanSession { .. }
             | LocalRequest::RetainTasks { .. }
             | LocalRequest::ExportHistory
             | LocalRequest::SetCopyRetention { .. }

@@ -84,3 +84,52 @@ fn accessible_capture(cx: &mut TestAppContext) {
     let (_, cx) = open_cards(cx, vec![recording]);
     assert_seen(cx, &["Status: Recording", "Allow microphone, ⏎"]);
 }
+
+#[gpui::test]
+fn failed_card_and_task_view_offer_confirmed_session_cleanup(cx: &mut TestAppContext) {
+    use orbist_desktop::cases;
+    use orbist_desktop::ui::CleanupOption;
+
+    let (shell, cx) = open_cards(cx, vec![cases::turn_failed()]);
+    assert_seen(cx, &["Retry, ⏎", "Clean up session…"]);
+
+    // Clicking "Clean up session…" (action index 1) opens the confirmation dialog
+    shell.update_in(cx, |shell, window, cx| shell.act(1, window, cx));
+    cx.run_until_parked();
+    assert!(shell.read_with(cx, |shell, _| shell.cleanup_dialog_open()));
+    assert_seen(
+        cx,
+        &[
+            "Stop leftover process",
+            "Forget resumable session",
+            "Remove from stage and lists",
+            "Delete transcript and history",
+        ],
+    );
+
+    // Enabling delete history without second confirmation refuses inline
+    shell.update_in(cx, |shell, window, cx| {
+        shell.toggle_cleanup_option(CleanupOption::DeleteHistory, cx);
+        shell.confirm_cleanup_dialog(window, cx);
+    });
+    cx.run_until_parked();
+    assert!(shell.read_with(cx, |shell, _| shell.cleanup_dialog_open()));
+    assert!(shell
+        .read_with(cx, |shell, _| shell.cleanup_dialog_error())
+        .is_some());
+
+    // Confirming second checkbox succeeds and closes the dialog
+    shell.update_in(cx, |shell, window, cx| {
+        shell.toggle_cleanup_option(CleanupOption::ConfirmDeleteHistory, cx);
+        shell.confirm_cleanup_dialog(window, cx);
+    });
+    cx.run_until_parked();
+    assert!(!shell.read_with(cx, |shell, _| shell.cleanup_dialog_open()));
+
+    // Opening from the task view (open_cleanup_dialog) uses the same dialog
+    shell.update_in(cx, |shell, _, cx| {
+        shell.open_cleanup_dialog("FM3K-118".to_owned(), cx);
+    });
+    cx.run_until_parked();
+    assert!(shell.read_with(cx, |shell, _| shell.cleanup_dialog_open()));
+}

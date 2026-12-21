@@ -30,7 +30,7 @@ pub(crate) const TOOL_DISCOVER: &str = "tool_discover";
 pub(crate) const TOOL_SCHEMA: &str = "tool_schema";
 const MCP_CATALOG_PREFIX: &str = "mcp-catalog/";
 
-pub(crate) const DECLARED: [Declared; 12] = [
+pub(crate) const DECLARED: [Declared; 13] = [
     Declared {
         name: "system1_requery",
         description: "Read a bounded page of approved tool output",
@@ -54,6 +54,18 @@ pub(crate) const DECLARED: [Declared; 12] = [
         description: "Place a task on a paired worker device",
         required: &["task", "worker"],
         optional: &[],
+    },
+    Declared {
+        name: "task_clean",
+        description: "Clean up a failed or finished agent session: stop registered leftover processes, forget the resumable provider session, close the task, and optionally delete transcript and history when explicitly confirmed.",
+        required: &["task"],
+        optional: &[
+            "stop_process",
+            "forget_session",
+            "close_task",
+            "delete_history",
+            "confirm_delete_history",
+        ],
     },
     Declared {
         name: "crew_launch",
@@ -189,6 +201,7 @@ fn is_builtin(tool: &str) -> bool {
     orbist_trace::skip!("is_builtin is a pure read over its arguments and records nothing");
     ORBIST_ACTIONS.contains(&tool)
         || tool == "system1_requery"
+        || tool == "task_clean"
         || tool == TOOL_DISCOVER
         || tool == TOOL_SCHEMA
 }
@@ -278,7 +291,9 @@ pub(crate) fn offered(home: &mut Coordinator, agent: &str) -> Result<Vec<String>
         .tools
         .iter()
         .filter(|tool| {
-            ORBIST_ACTIONS.contains(&tool.as_str()) || tool.as_str() == "system1_requery"
+            ORBIST_ACTIONS.contains(&tool.as_str())
+                || tool.as_str() == "system1_requery"
+                || tool.as_str() == "task_clean"
         })
         .cloned()
         .collect();
@@ -658,6 +673,25 @@ pub(crate) fn act(
             runbook(home, agent, &wanted.name)
         }
         "report_publish" => publish(home, agent, read(arguments)?),
+        "task_clean" => {
+            let task = arguments
+                .get("task")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "missing field `task`".to_owned())?;
+            let flag = |name: &str, default: bool| match arguments.get(name) {
+                Some(Value::Bool(b)) => *b,
+                Some(Value::String(s)) => s.eq_ignore_ascii_case("true"),
+                _ => default,
+            };
+            let options = orbist_protocol::SessionCleanupOptions {
+                stop_process: flag("stop_process", true),
+                forget_session: flag("forget_session", true),
+                close_task: flag("close_task", true),
+                delete_history: flag("delete_history", false),
+                delete_history_confirmed: flag("confirm_delete_history", false),
+            };
+            crate::settings::clean_session(home, task, options, None)
+        }
         TOOL_DISCOVER => {
             let wanted: Discover = read(arguments)?;
             let toolset = validated_toolset(home, agent)?;

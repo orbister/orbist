@@ -85,6 +85,14 @@ fn card_state(name: &str) -> Option<State> {
         "card-attention" => cards(vec![cases::allowance(), cases::sign_in()], None),
         "card-attention-sign-in" => cards(vec![cases::sign_in()], None),
         "card-attention-error" => cards(vec![cases::turn_failed()], None),
+        "session-cleanup-dialog" => State {
+            workspace: FixtureWorkspace::with_cards(vec![cases::turn_failed()]),
+            overlay: Some(Overlay::Cards),
+            prepare: Some(|shell, _, cx| {
+                shell.open_cleanup_dialog("FM3K-118".to_owned(), cx);
+            }),
+            ..main_state()
+        },
         "card-attention-stalled" => cards(vec![cases::stalled()], None),
         "card-action" => cards(vec![cases::required_action(), cases::consent()], None),
         "card-merge" => cards(vec![cases::merge()], None),

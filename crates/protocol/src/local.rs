@@ -618,6 +618,16 @@ pub enum LocalRequest {
         task: String,
         at: u64,
     },
+    PreviewCleanSession {
+        task: String,
+    },
+    CleanSession {
+        task: String,
+        #[serde(default)]
+        options: SessionCleanupOptions,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+    },
     RetainTasks {
         cutoff: u64,
         confirmed: bool,
@@ -1199,6 +1209,38 @@ pub struct CrewView {
     pub steps: Vec<PlanStepView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy_path: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub closed: bool,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionCleanupOptions {
+    #[serde(default = "default_true")]
+    pub stop_process: bool,
+    #[serde(default = "default_true")]
+    pub forget_session: bool,
+    #[serde(default = "default_true")]
+    pub close_task: bool,
+    #[serde(default)]
+    pub delete_history: bool,
+    #[serde(default)]
+    pub delete_history_confirmed: bool,
+}
+
+impl Default for SessionCleanupOptions {
+    fn default() -> Self {
+        Self {
+            stop_process: true,
+            forget_session: true,
+            close_task: true,
+            delete_history: false,
+            delete_history_confirmed: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

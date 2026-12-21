@@ -446,3 +446,36 @@ fn check_missing_criteria(actions: &mut Actions) {
         assert!(error.to_string().contains("criteria"));
     }
 }
+
+#[test]
+fn mcp_task_clean_cleans_session_and_requires_confirmation_for_history_deletion() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("home");
+    let _home = coordinator(&state);
+    let mut client = Client::connect(&state);
+    let target = match client.call(&LocalRequest::Submit(Command::Ask {
+        request: RequestId("mcp-clean-1".into()),
+        target: NavigationTarget::Global,
+        capture: Capture::Typed("mcp failed task".into()),
+    })) {
+        LocalReply::Accepted { task } => task,
+        other => panic!("expected accepted task, got {other:?}"),
+    };
+    client.until(|v| {
+        v.runs
+            .iter()
+            .any(|r| r.task == target && matches!(r.status, CrewStatus::Landed | CrewStatus::Failed))
+    });
+
+    let mut actions = Actions::start(&state, "global");
+    let refused = actions.call(
+        "task_clean",
+        &json!({ "task": target, "delete_history": "true" }),
+    );
+    assert_eq!(refused["isError"], true);
+
+    let cleaned = said(&actions.call("task_clean", &json!({ "task": target })));
+    assert_eq!(cleaned["closed"], json!(true));
+    assert_eq!(cleaned["session_forgotten"], json!(true));
+    assert_eq!(cleaned["history_deleted"], json!(false));
+}

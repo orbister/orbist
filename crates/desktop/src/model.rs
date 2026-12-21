@@ -333,6 +333,35 @@ pub struct Unsent {
     pub words: String,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+pub struct SessionCleanupPreview {
+    pub task: String,
+    pub turns: usize,
+    pub desktop_turns: usize,
+    pub inbox_messages: usize,
+    pub checkpoints: usize,
+    pub records: usize,
+    pub pinned: bool,
+    pub has_dependents: bool,
+    pub running: bool,
+    #[serde(default)]
+    pub remote_worker: Option<String>,
+    pub remote_offline: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+pub struct SessionCleanupResult {
+    pub task: String,
+    pub stopped_pids: Vec<u32>,
+    pub unresolved_pids: Vec<u32>,
+    #[serde(default)]
+    pub queued_remote: Option<String>,
+    pub session_forgotten: bool,
+    pub closed: bool,
+    pub history_deleted: bool,
+    pub deleted_records: usize,
+}
+
 pub trait Workspace {
     fn navigation(&self) -> Option<&orbist_engine::desktop::Navigation> {
         orbist_trace::skip!("Fixture has no live desktop commands");
@@ -480,6 +509,44 @@ pub trait Workspace {
 
     fn decide(&self, _card: &Card, _answer: &str, _replies: bool) -> Result<(), String> {
         Ok(())
+    }
+
+    fn preview_clean_session(&self, task: &str) -> Result<SessionCleanupPreview, String> {
+        orbist_trace::skip!("Fixture preview for session cleanup dialog");
+        Ok(SessionCleanupPreview {
+            task: task.to_owned(),
+            turns: 3,
+            desktop_turns: 2,
+            inbox_messages: 1,
+            checkpoints: 1,
+            records: 8,
+            pinned: false,
+            has_dependents: false,
+            running: false,
+            remote_worker: None,
+            remote_offline: false,
+        })
+    }
+
+    fn clean_session(
+        &self,
+        task: &str,
+        options: orbist_protocol::SessionCleanupOptions,
+    ) -> Result<SessionCleanupResult, String> {
+        orbist_trace::skip!("Fixture session cleanup result");
+        if options.delete_history && !options.delete_history_confirmed {
+            return Err("Confirm deleting the transcript and history before proceeding.".to_owned());
+        }
+        Ok(SessionCleanupResult {
+            task: task.to_owned(),
+            stopped_pids: Vec::new(),
+            unresolved_pids: Vec::new(),
+            queued_remote: None,
+            session_forgotten: options.forget_session,
+            closed: options.close_task && !options.delete_history,
+            history_deleted: options.delete_history,
+            deleted_records: if options.delete_history { 8 } else { 0 },
+        })
     }
 
     fn notices(&self) -> Vec<Notice> {

@@ -538,3 +538,245 @@ fn only_finished_unpinned_idle_copies_are_swept() {
         Ok(())
     );
 }
+
+#[test]
+fn session_cleanup_stops_registered_process_forgets_session_closes_and_deletes_history() {
+    use orbist_engine::desktop::Journal;
+    use orbist_engine::execution::{AgentSession, agent_session, keep_session};
+    use orbist_fleet::{Identity, Job, Processes, register_job};
+    use orbist_protocol::SessionCleanupOptions;
+    use std::collections::BTreeMap;
+
+    #[derive(Default)]
+    struct FakeProcesses {
+        running: BTreeMap<u32, Identity>,
+        killed: Vec<u32>,
+    }
+
+    impl Processes for FakeProcesses {
+        fn identity(&self, pid: u32) -> Option<Identity> {
+            self.running.get(&pid).cloned()
+        }
+        fn terminate(&mut self, pid: u32) -> bool {
+            self.killed.push(pid);
+            self.running.remove(&pid).is_some()
+        }
+    }
+
+    let mut coord = home(&scratch("cleanup-home"));
+    let target = NavigationTarget::Global;
+    let make_ask = |req: &str, text: &str| Command::Ask {
+        request: RequestId(req.into()),
+        target,
+        capture: Capture::Typed(text.into()),
+    };
+    let first = work::submit(&mut coord, "captain", &make_ask("c1", "failed task"))
+        .unwrap()
+        .unwrap()
+        .task;
+    let keep = work::submit(&mut coord, "captain", &make_ask("c2", "other task"))
+        .unwrap()
+        .unwrap()
+        .task;
+
+    let session = AgentSession {
+        account: "claude".into(),
+        mode: "Auto".into(),
+        session: "sess-old".into(),
+        confirmed: Some("sess-old".into()),
+        ..AgentSession::default()
+    };
+    keep_session(&mut Journal(&mut coord), &first.0, &session).unwrap();
+
+    let id_first = Identity {
+        started: 100,
+        command: "claude".into(),
+    };
+    let id_other = Identity {
+        started: 200,
+        command: "codex".into(),
+    };
+    register_job(
+        &mut Journal(&mut coord),
+        &Job {
+            pid: 4100,
+            identity: id_first.clone(),
+            scope: work::task_job_scope(&first.0),
+        },
+    )
+    .unwrap();
+    register_job(
+        &mut Journal(&mut coord),
+        &Job {
+            pid: 4200,
+            identity: id_other.clone(),
+            scope: work::task_job_scope(&keep.0),
+        },
+    )
+    .unwrap();
+
+    let mut procs = FakeProcesses::default();
+    procs.running.insert(4100, id_first);
+    procs.running.insert(4200, id_other);
+
+    let running_err = work::clean_task_session(
+        &mut coord,
+        &first,
+        work::SessionCleanupInput {
+            running: true,
+            pinned: false,
+            has_dependents: false,
+            remote_offline: false,
+            options: SessionCleanupOptions::default(),
+        },
+        None,
+        "req-run",
+        10,
+        &mut procs,
+    );
+    assert!(running_err.is_err());
+
+    let outcome = work::clean_task_session(
+        &mut coord,
+        &first,
+        work::SessionCleanupInput {
+            running: false,
+            pinned: false,
+            has_dependents: false,
+            remote_offline: false,
+            options: SessionCleanupOptions::default(),
+        },
+        None,
+        "req-1",
+        10,
+        &mut procs,
+    )
+    .unwrap();
+    assert_eq!(outcome.stopped_pids, vec![4100]);
+    assert!(procs.running.contains_key(&4200));
+    assert!(outcome.session_forgotten);
+    assert!(outcome.closed);
+    assert!(!outcome.history_deleted);
+    assert!(agent_session(&Journal(&mut coord), &first.0).unwrap().is_none());
+    assert_eq!(work::generation(&coord, &first).unwrap(), 1);
+    assert!(work::is_closed(&coord, &first).unwrap());
+    assert!(work::history(&coord, target).unwrap().iter().any(|t| t.task == first));
+
+    assert!(
+        work::clean_task_session(
+            &mut coord,
+            &first,
+            work::SessionCleanupInput {
+                running: false,
+                pinned: false,
+                has_dependents: false,
+                remote_offline: false,
+                options: SessionCleanupOptions {
+                    delete_history: true,
+                    delete_history_confirmed: false,
+                    ..SessionCleanupOptions::default()
+                },
+            },
+            None,
+            "req-2",
+            20,
+            &mut procs,
+        )
+        .is_err()
+    );
+    assert!(
+        work::clean_task_session(
+            &mut coord,
+            &first,
+            work::SessionCleanupInput {
+                running: false,
+                pinned: true,
+                has_dependents: false,
+                remote_offline: false,
+                options: SessionCleanupOptions {
+                    delete_history: true,
+                    delete_history_confirmed: true,
+                    ..SessionCleanupOptions::default()
+                },
+            },
+            None,
+            "req-3",
+            20,
+            &mut procs,
+        )
+        .is_err()
+    );
+
+    let deleted = work::clean_task_session(
+        &mut coord,
+        &first,
+        work::SessionCleanupInput {
+            running: false,
+            pinned: false,
+            has_dependents: false,
+            remote_offline: false,
+            options: SessionCleanupOptions {
+                delete_history: true,
+                delete_history_confirmed: true,
+                ..SessionCleanupOptions::default()
+            },
+        },
+        None,
+        "req-4",
+        30,
+        &mut procs,
+    )
+    .unwrap();
+    assert!(deleted.history_deleted);
+    assert!(deleted.deleted_records > 0);
+    assert!(!work::history(&coord, target).unwrap().iter().any(|t| t.task == first));
+    assert!(work::history(&coord, target).unwrap().iter().any(|t| t.task == keep));
+
+    let remote_task = work::submit(&mut coord, "captain", &make_ask("c3", "remote failed"))
+        .unwrap()
+        .unwrap()
+        .task;
+    let id_remote = Identity {
+        started: 300,
+        command: "claude".into(),
+    };
+    register_job(
+        &mut Journal(&mut coord),
+        &Job {
+            pid: 5100,
+            identity: id_remote.clone(),
+            scope: work::task_job_scope(&remote_task.0),
+        },
+    )
+    .unwrap();
+    procs.running.insert(5100, id_remote);
+
+    let queued = work::clean_task_session(
+        &mut coord,
+        &remote_task,
+        work::SessionCleanupInput {
+            running: false,
+            pinned: false,
+            has_dependents: false,
+            remote_offline: true,
+            options: SessionCleanupOptions::default(),
+        },
+        Some("worker-offline"),
+        "req-remote-1",
+        40,
+        &mut procs,
+    )
+    .unwrap();
+    assert_eq!(queued.queued_remote.as_deref(), Some("worker-offline"));
+    assert!(procs.running.contains_key(&5100));
+
+    let applied_once =
+        work::apply_pending_remote_cleanups(&mut coord, "worker-offline", &mut procs, 50).unwrap();
+    assert_eq!(applied_once.len(), 1);
+    assert_eq!(applied_once[0].1.terminated, vec![5100]);
+    assert!(!procs.running.contains_key(&5100));
+
+    let applied_twice =
+        work::apply_pending_remote_cleanups(&mut coord, "worker-offline", &mut procs, 60).unwrap();
+    assert!(applied_twice.is_empty());
+}

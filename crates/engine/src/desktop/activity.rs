@@ -151,19 +151,26 @@ impl Processes for HostProcesses {
     }
 
     fn terminate(&mut self, pid: u32) -> bool {
-        orbist_trace::skip!("Sends termination signal to a verified registered process");
+        orbist_trace::skip!("Sends termination signal to a verified registered process tree");
         #[cfg(unix)]
         {
-            use rustix::process::{Pid, Signal, kill_process};
+            use rustix::process::{Pid, Signal, getpgid, kill_process, kill_process_group};
             i32::try_from(pid)
                 .ok()
                 .and_then(Pid::from_raw)
-                .is_some_and(|target| kill_process(target, Signal::TERM).is_ok())
+                .is_some_and(|target| {
+                    if getpgid(Some(target)) == Ok(target) {
+                        kill_process_group(target, Signal::TERM).is_ok()
+                            || kill_process(target, Signal::TERM).is_ok()
+                    } else {
+                        kill_process(target, Signal::TERM).is_ok()
+                    }
+                })
         }
         #[cfg(windows)]
         {
             std::process::Command::new("taskkill")
-                .args(["/PID", &pid.to_string()])
+                .args(["/T", "/PID", &pid.to_string()])
                 .status()
                 .is_ok_and(|status| status.success())
         }

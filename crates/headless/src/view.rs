@@ -558,17 +558,24 @@ fn mate(
         let copy_path = run
             .filter(|run| !run.directory.as_os_str().is_empty())
             .map(|run| run.directory.to_string_lossy().into_owned());
-        let cards = desktop::task_cards(home, &task.id, run)?;
-        if let Some(question) = question {
-            push_question_card(home, view, &id, &key, question)?;
-        } else if let Some(approval) = approval {
-            push_approval_card(view, &id, &key, approval);
-        } else if matches!(status, CrewStatus::Landed | CrewStatus::Failed)
-            && !cards
-                .iter()
-                .any(|card| card.id.starts_with("checkpoint/") || card.id.starts_with("effect/"))
-        {
-            push_outcome_card(view, &id, &key, status, &note);
+        let closed = work::is_closed(home, &task.id)?;
+        let cards = if closed {
+            Vec::new()
+        } else {
+            desktop::task_cards(home, &task.id, run)?
+        };
+        if !closed {
+            if let Some(question) = question {
+                push_question_card(home, view, &id, &key, question)?;
+            } else if let Some(approval) = approval {
+                push_approval_card(view, &id, &key, approval);
+            } else if matches!(status, CrewStatus::Landed | CrewStatus::Failed)
+                && !cards
+                    .iter()
+                    .any(|card| card.id.starts_with("checkpoint/") || card.id.starts_with("effect/"))
+            {
+                push_outcome_card(view, &id, &key, status, &note);
+            }
         }
         let note = criteria_note(home, &task, note)?;
         view.cards.extend(cards);
@@ -587,6 +594,7 @@ fn mate(
             backlogged,
             steps,
             copy_path,
+            closed,
         });
     }
     let (recalled, shared_instructions, private_instructions, spec_path) =

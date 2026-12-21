@@ -33,6 +33,7 @@ pub fn crew_card(crew: &Crewmate) -> Card {
                 ],
             )
             .action(primary("Retry"))
+            .action(secondary("Clean up session…", Hotkey::None))
             .action(secondary("Not now", Hotkey::Primary("shift-m"))),
         CrewState::Queued | CrewState::Blocked | CrewState::Working | CrewState::Landed => card
             .facts(vec![
@@ -115,7 +116,7 @@ pub fn turn_failed() -> Card {
         .to_vec(),
     })
     .action(primary("Retry"))
-    .action(secondary("Discard", Hotkey::None))
+    .action(secondary("Clean up session…", Hotkey::None))
 }
 
 #[must_use]

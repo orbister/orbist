@@ -475,6 +475,7 @@ fn task_board_fields_default_for_older_peers_and_roundtrip() -> serde_json::Resu
             tags: vec!["release".into()],
         }],
         copy_path: Some("/tmp/copies/t4".into()),
+        closed: false,
     };
     let encoded = serde_json::to_string(&rich)?;
     assert_eq!(serde_json::from_str::<CrewView>(&encoded)?, rich);
@@ -589,6 +590,7 @@ fn v0_1_0_decoder_reads_all_crew_variants() -> Result<(), Box<dyn std::error::Er
             backlogged: false,
             steps: Vec::new(),
             copy_path: None,
+            closed: false,
         })?;
         let old_crew: V010CrewView = serde_json::from_value(crew_value.clone())?;
         assert_eq!(old_crew.task, "t");
@@ -716,5 +718,40 @@ fn v0_1_0_decoder_reads_all_card_and_mate_variants() -> Result<(), Box<dyn std::
     };
     let mate_old: V010MateView = serde_json::from_value(serde_json::to_value(mate)?)?;
     assert!(mate_old.crew.is_empty());
+    Ok(())
+}
+
+#[test]
+fn session_cleanup_and_closed_crew_view_are_additive() -> serde_json::Result<()> {
+    use orbist_protocol::{CrewStatus, CrewView, LocalRequest, SessionCleanupOptions};
+
+    let legacy_crew: CrewView = serde_json::from_value(json!({
+        "task": "task-1",
+        "title": "Fix bug",
+        "status": "failed",
+        "note": "503"
+    }))?;
+    assert!(!legacy_crew.closed);
+    assert_eq!(legacy_crew.status, CrewStatus::Failed);
+    let encoded = serde_json::to_value(&legacy_crew)?;
+    assert!(encoded.get("closed").is_none());
+
+    let mut closed_crew = legacy_crew;
+    closed_crew.closed = true;
+    let encoded_closed = serde_json::to_value(&closed_crew)?;
+    assert_eq!(encoded_closed["closed"], json!(true));
+
+    let req: LocalRequest = serde_json::from_value(json!({
+        "type": "clean_session",
+        "body": { "task": "task-1" }
+    }))?;
+    assert_eq!(
+        req,
+        LocalRequest::CleanSession {
+            task: "task-1".into(),
+            options: SessionCleanupOptions::default(),
+            request_id: None,
+        }
+    );
     Ok(())
 }

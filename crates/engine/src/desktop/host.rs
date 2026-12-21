@@ -290,6 +290,7 @@ fn requeue(
 ) -> Result<(), ReplicaError> {
     let restart_pending = source.is_some();
     let mut changes = queue_changes(task, source)?;
+    changes.push(journal::delete(format!("closed/{task}")));
     changes.extend(attempt);
     journal.record(&changes)?;
     orbist_trace::event!("run.queued", "task": task, "restart": restart_pending);
