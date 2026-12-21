@@ -1344,7 +1344,7 @@ mod clean_tests {
         let forget_only = worker
             .clean_session("t-1", false, true, Some("att-1"), &mut procs)
             .unwrap();
-        assert!(forget_only.terminated.is_empty());
+        assert_eq!(forget_only.terminated, [] as [u32; 0]);
         assert!(procs.running.contains_key(&8802));
         assert!(worker.runs[&key1].session.is_none());
 

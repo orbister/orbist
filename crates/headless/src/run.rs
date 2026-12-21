@@ -1451,6 +1451,7 @@ async fn session<C: Connection>(
 
 type WorkerLogin = (u64, std::sync::mpsc::Receiver<bool>);
 
+#[allow(clippy::too_many_lines)]
 async fn follow_orders<T: Transport>(
     login: &mut Option<WorkerLogin>,
     worker: Option<&mut Worker>,

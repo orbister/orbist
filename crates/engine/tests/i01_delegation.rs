@@ -540,6 +540,7 @@ fn only_finished_unpinned_idle_copies_are_swept() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn session_cleanup_stops_registered_process_forgets_session_closes_and_deletes_history() {
     use orbist_engine::desktop::Journal;
     use orbist_engine::execution::{AgentSession, agent_session, keep_session};
@@ -809,7 +810,7 @@ fn session_cleanup_stops_registered_process_forgets_session_closes_and_deletes_h
 
     let applied_twice =
         work::apply_pending_remote_cleanups(&mut coord, "worker-offline", &mut procs, 60).unwrap();
-    assert!(applied_twice.is_empty());
+    assert_eq!(applied_twice, [] as [(String, orbist_fleet::Cleanup); 0]);
 }
 
 #[cfg(unix)]
@@ -912,6 +913,7 @@ fn session_cleanup_terminates_only_exact_registered_process_tree() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn session_cleanup_remote_dispatch_exact_keys_and_fresh_retry() {
     use orbist_engine::desktop::{self, Journal};
     use orbist_engine::execution::{AgentSession, agent_session, keep_session};
@@ -1067,7 +1069,7 @@ fn session_cleanup_remote_dispatch_exact_keys_and_fresh_retry() {
     );
 
     let settled_before = work::dispatch_pending_remote_cleanups(&mut coord, &worker, 30).unwrap();
-    assert!(settled_before.is_empty());
+    assert_eq!(settled_before, [] as [String; 0]);
     let ordered = coord.control(&worker).unwrap().unwrap();
     assert_eq!(
         ordered.order.action,
@@ -1087,6 +1089,7 @@ fn session_cleanup_remote_dispatch_exact_keys_and_fresh_retry() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn session_cleanup_preserves_unresolved_jobs_on_unsupported_identity_and_protects_pinned_notes_and_checkpoints()
  {
     use orbist_engine::desktop::{self, Journal};
@@ -1159,7 +1162,7 @@ fn session_cleanup_preserves_unresolved_jobs_on_unsupported_identity_and_protect
     )
     .unwrap();
     assert_eq!(outcome.unresolved_pids, vec![9901]);
-    assert!(outcome.stopped_pids.is_empty());
+    assert_eq!(outcome.stopped_pids, [] as [u32; 0]);
     assert!(
         desktop::jobs(&coord)
             .unwrap()

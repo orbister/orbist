@@ -501,6 +501,7 @@ impl Service {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn advance(&mut self, home: &mut Coordinator) {
         orbist_trace::skip!("Service loop delegates to traced delivery and run transitions");
         if let Some(freeze) = &mut self.freeze {
@@ -570,12 +571,9 @@ impl Service {
                         if started_reports
                             .send(Report::Started(started_task, pid, identity, recorded_tx))
                             .is_ok()
+                            && let Err(error) = recorded_rx.recv()
                         {
-                            if let Err(error) = recorded_rx.recv() {
-                                orbist_trace::err!(
-                                    "dropped spawned-process acknowledgement: {error}"
-                                );
-                            }
+                            orbist_trace::err!("dropped spawned-process acknowledgement: {error}");
                         }
                     },
                 );
@@ -818,6 +816,7 @@ impl Service {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn take(&mut self, home: &mut Coordinator, report: Report) {
         if !self.may_publish(home) {
             self.defer_fenced_report(report);

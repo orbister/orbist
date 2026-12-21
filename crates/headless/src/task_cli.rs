@@ -93,6 +93,7 @@ fn parse_clean_args(rest: &[OsString]) -> Result<CleanArgs, String> {
     })
 }
 
+#[allow(clippy::too_many_lines)]
 pub(crate) fn run(rest: &[OsString], folder: Option<PathBuf>) -> ExitCode {
     orbist_trace::skip!("CLI task entrypoint delegates traced operations to the local service");
     let parsed = match parse_clean_args(rest) {
