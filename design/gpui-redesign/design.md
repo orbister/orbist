@@ -205,6 +205,8 @@ On first launch offer GitHub and Google for an Orbist account. Explain encrypted
 
 Close or swipe horizontally to dismiss only that toast. Never run its action or discard work. Give each toast eight visible seconds. Pause while queued, hidden, hovered or focused and resume the remaining time. Arrival leaves typing focus in place.
 
+Anchor the newest toast and additional count above the status bar at right. Hover, focus or activate the count to reveal up to three cards without animation. View all opens overflow. Alt+T focuses notifications. Escape collapses and returns focus.
+
 ### Service notice
 
 The window reads from the Orbist service on this computer and says when it cannot. The notice sits in the notice strip, above the status bar at the right, in ember, and never blocks the window.

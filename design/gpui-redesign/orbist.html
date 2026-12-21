@@ -232,6 +232,7 @@
   .scenario { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--void); }
   #toasts { position: fixed; bottom: 41px; right: 14px; width: min(380px, calc(100% - 28px)); max-height: 55vh; overflow: auto; z-index: 5; display: grid; gap: 6px; }
   body:has(dialog[open]) #toasts { display: none; }
+  #toast-tools { justify-content: end; gap: 6px; }
   .toast { padding: 10px 14px; border-radius: 8px; border: 1px solid var(--edge); background: var(--raised); color: var(--ink); overflow-wrap: anywhere; touch-action: pan-y; }
   .toast .row { gap: 6px; }
 
@@ -724,7 +725,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 <dialog id="overlay" aria-labelledby="overlay-title">
   <div id="overlay-content"></div>
 </dialog>
-<section id="toasts" class="small" aria-label="Notifications"></section>
+<section id="toasts" class="small" aria-label="Notifications" aria-keyshortcuts="Alt+T">
+  <div id="toast-tools" class="row" hidden>
+    <button class="button" id="more-toasts"></button>
+    <button class="button" id="view-all">View all</button>
+  </div>
+</section>
 <p class="sr-only" id="announcer" role="status"></p>
 <noscript><p class="pad">Enable JavaScript to explore the offline Orbist prototype.</p></noscript>
 <script>
@@ -772,9 +778,30 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   }
   const stack = $("toasts");
   const pending = [];
+  let toastOrigin, collapsed = false;
+  const more = $("more-toasts");
+  function focusToasts() {
+    if (!stack.contains(document.activeElement)) toastOrigin = document.activeElement;
+    collapsed = false;
+    pending[0]?.card.querySelector("button").focus();
+    refreshToasts();
+  }
+  more.onclick = focusToasts;
+  $("view-all").onclick = () => modal("Notifications", pending.map(item => `<p class="toast">${escape(item.message)}</p>`).join(""));
+  stack.onfocusin = event => {
+    if (!stack.contains(event.relatedTarget) && event.relatedTarget) toastOrigin = event.relatedTarget;
+    collapsed = false;
+  };
+  stack.onpointerleave = () => collapsed = false;
   function refreshToasts() {
     const paused = document.hidden || $("overlay").open || stack.matches(":hover, :focus-within");
-    for (const item of pending) {
+    const expanded = !collapsed && stack.matches(":hover, :focus-within");
+    $("toast-tools").hidden = pending.length < 2;
+    more.textContent = `+${pending.length - 1} more · Alt+T`;
+    more.setAttribute("aria-expanded", expanded);
+    $("view-all").hidden = pending.length <= 3 || !expanded;
+    for (const [index, item] of pending.entries()) {
+      item.card.hidden = index >= (expanded ? 3 : 1);
       if (item.timer) {
         clearTimeout(item.timer);
         item.remaining -= performance.now() - item.started;
@@ -790,7 +817,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     if (!pending.includes(item)) return;
     clearTimeout(item.timer);
     pending.splice(pending.indexOf(item), 1);
+    const focused = item.card.contains(document.activeElement);
     item.card.remove();
+    if (focused) {
+      if (pending.length) focusToasts();
+      else toastOrigin?.focus();
+    }
     refreshToasts();
   }
   for (const name of ["pointerenter", "pointerleave", "focusin", "focusout"]) {
@@ -2752,7 +2784,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
     modal("Motion controls", `<div class="stack"><p>System motion: ${reduced ? "reduced" : "full"}</p><p>Orbist motion: ${state.motion || reduced ? "reduced" : "full"}</p><button class="button" data-action="toggle-motion">${state.motion ? "Follow system motion" : "Always reduce motion"}</button></div>`);
   });
-  $("open-keys").addEventListener("click", () => modal("Keyboard shortcuts", `<div class="stack"><p>Search <kbd>${keyPrefix}K</kbd> · Settings <kbd>${keyPrefix},</kbd> · Close <kbd>Esc</kbd></p><button class="button" data-action="all-keys">All keyboard shortcuts</button></div>`));
+  $("open-keys").addEventListener("click", () => modal("Keyboard shortcuts", `<div class="stack"><p>Search <kbd>${keyPrefix}K</kbd> · Settings <kbd>${keyPrefix},</kbd> · Notifications <kbd>Alt+T</kbd> · Close <kbd>Esc</kbd></p><button class="button" data-action="all-keys">All keyboard shortcuts</button></div>`));
   $("add-project").addEventListener("click", openAdd);
   $("open-decision").addEventListener("click", openDecision);
   document.querySelector(".settings-nav").addEventListener("click", event => {
@@ -2767,6 +2799,18 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   $("open-switcher").setAttribute("aria-label", "Switch first mate " + keyPrefix + ".");
   document.addEventListener("keydown", event => {
     if (event.defaultPrevented || event.isComposing) return;
+    if (!overlay.open && pending.length && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.altKey && event.code === "KeyT") {
+      event.preventDefault();
+      focusToasts();
+      return;
+    }
+    if (event.key === "Escape" && stack.contains(event.target)) {
+      event.preventDefault();
+      collapsed = true;
+      (toastOrigin?.isConnected ? toastOrigin : $("open-keys")).focus();
+      refreshToasts();
+      return;
+    }
     if (event.altKey && event.code === "KeyR" && serviceState === "fallback") {
       event.preventDefault();
       retryService();
