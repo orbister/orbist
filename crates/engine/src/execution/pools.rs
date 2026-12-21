@@ -780,11 +780,10 @@ pub fn switch_held_account(
     if !target_available && eligible != Some(target) {
         return Ok(false);
     }
-    let point = held
-        .resume
-        .as_ref()
-        .map(|resume| resume.point.clone())
-        .unwrap_or_else(|| super::interrupted_point(journal, task).unwrap_or_default());
+    let point = held.resume.as_ref().map_or_else(
+        || super::interrupted_point(journal, task).unwrap_or_default(),
+        |resume| resume.point.clone(),
+    );
     let recovery = super::recovery_change(journal, task, RecoveryState::Interrupted)
         .ok()
         .and_then(Result::ok)

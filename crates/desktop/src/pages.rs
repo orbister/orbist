@@ -777,11 +777,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             state.settings_error = None;
         }
         Intent::System1TestConnection => {
-            state.system1_test = Some(
-                sources
-                    .test_system1_local()
-                    .unwrap_or_else(|error| error),
-            );
+            state.system1_test = Some(sources.test_system1_local().unwrap_or_else(|error| error));
         }
         Intent::SimKind(index) => {
             state.route_sim_kind = *index;
@@ -826,15 +822,13 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             state.budget_editing = false;
             state.budget_error = None;
         }
-        Intent::ClearBudget => {
-            match sources.set_budget("") {
-                Ok(()) => {
-                    state.budget_editing = false;
-                    state.budget_error = None;
-                }
-                Err(error) => state.budget_error = Some(error),
+        Intent::ClearBudget => match sources.set_budget("") {
+            Ok(()) => {
+                state.budget_editing = false;
+                state.budget_error = None;
             }
-        }
+            Err(error) => state.budget_error = Some(error),
+        },
         Intent::SaveBudget | Intent::System1SaveAndEnable => {}
         Intent::Cloud(action) => state.cloud.apply(action, sources),
         Intent::Open(tab) => state.open(*tab, sources),

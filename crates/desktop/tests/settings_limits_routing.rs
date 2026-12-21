@@ -2,17 +2,11 @@
 
 mod common;
 
-use std::rc::Rc;
-
-use common::{assert_seen, click, containment_problems, open_settings, open_with, press, show_settings, text_escaping};
-use gpui::{Bounds, Pixels, TestAppContext, point, px, size};
-use orbist_desktop::{
-    fixture::FixtureWorkspace,
-    live::LiveWorkspace,
-    pages::SettingsTab,
-    sources::ModelSource,
+use common::{
+    assert_seen, click, containment_problems, open_settings, show_settings, text_escaping,
 };
-use orbist_engine::execution::{self, Programs};
+use gpui::{Bounds, Pixels, TestAppContext, point, px, size};
+use orbist_desktop::{fixture::FixtureWorkspace, pages::SettingsTab};
 
 #[gpui::test]
 fn unset_budget_has_no_currency_and_edits_inline(cx: &mut TestAppContext) {
@@ -26,10 +20,11 @@ fn unset_budget_has_no_currency_and_edits_inline(cx: &mut TestAppContext) {
             "On this computer · warns at 80%, holds at 100%",
         ],
     );
-    let tree = common::accessibility_tree(cx);
-    let serialized = serde_json::to_string(&tree).expect("serialize tree");
+    let tree = cx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("screen reader tree");
     assert!(
-        !serialized.contains("$ Not configured") && !serialized.contains("$Not configured"),
+        !tree.contains("$ Not configured") && !tree.contains("$Not configured"),
         "unset budget must not carry currency in visible or accessible labels"
     );
     assert!(
@@ -135,10 +130,7 @@ fn system1_setup_wizard_handles_missing_key_and_cancel(cx: &mut TestAppContext) 
     click(cx, "Cancel");
     assert_seen(cx, &["Enable System 1, off", "API key (off until setup)"]);
     click(cx, "Test connection");
-    assert_seen(
-        cx,
-        &["No eligible key saved yet. Local rules stay active."],
-    );
+    assert_seen(cx, &["No eligible key saved yet. Local rules stay active."]);
     let _ = shell;
 }
 
@@ -182,6 +174,12 @@ fn routing_shows_stable_unassigned_levels_and_simulator(cx: &mut TestAppContext)
 #[cfg(unix)]
 #[gpui::test]
 fn live_routing_shows_empty_levels_and_creates_slot_on_first_pick(cx: &mut TestAppContext) {
+    use std::rc::Rc;
+
+    use common::{open_with, press};
+    use orbist_desktop::live::LiveWorkspace;
+    use orbist_engine::execution::Programs;
+
     let dir = tempfile::tempdir().expect("tempdir");
     let served = common::served::Served::new(dir.path(), Programs::none());
     served.settle();
@@ -197,8 +195,7 @@ fn live_routing_shows_empty_levels_and_creates_slot_on_first_pick(cx: &mut TestA
         ],
     );
     assert!(
-        shell
-            .read_with(cx, |s, _| s.sources().models().ask_above.is_none()),
+        shell.read_with(cx, |s, _| s.sources().models().ask_above.is_none()),
         "live absent budget must be None"
     );
     assert!(
@@ -215,6 +212,8 @@ fn live_routing_shows_empty_levels_and_creates_slot_on_first_pick(cx: &mut TestA
 
 #[test]
 fn tier_explanation_and_switch_helpers_match_spec() {
+    use orbist_engine::execution;
+
     let (tier, reason) = execution::tier_explanation("low", true, Some("fix"));
     assert_eq!(tier, "low");
     assert!(reason.contains("System 1") && reason.contains("fix"));

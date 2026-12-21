@@ -263,14 +263,15 @@ fn settings_state(name: &str) -> Option<State> {
             workspace,
             prepare: Some(|shell, window, cx| {
                 shell.show_settings(SettingsTab::Models, window, cx);
-                let config = shell
-                    .sources()
-                    .models()
-                    .system1
-                    .map(|s| crate::sources::System1Config {
-                        enabled: true,
-                        ..s.effective
-                    });
+                let config =
+                    shell
+                        .sources()
+                        .models()
+                        .system1
+                        .map(|s| crate::sources::System1Config {
+                            enabled: true,
+                            ..s.effective
+                        });
                 if let Some(config) = config {
                     shell.run_setting(&Intent::System1(config), window, cx);
                 }

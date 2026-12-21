@@ -419,7 +419,7 @@ fn switch_held_account_moves_turn_to_sibling_once_across_restart() -> Result {
         let after = assignment(&store, "task")?.ok_or("missing after switch")?;
         assert_eq!(after.account.as_deref(), Some("b"));
         assert!(!after.held && !after.cut_off);
-        assert!(after.offers.is_empty());
+        assert_eq!(after.offers, Vec::<String>::new());
         assert_eq!(after.turns.len(), 1);
         assert!(after.turns[0].starts_with("b:"));
     }

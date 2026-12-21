@@ -594,8 +594,9 @@ pub trait ModelSource {
     fn set_routing_mode(&self, mode: usize);
     fn set_limits(&self, limits: &orbist_engine::execution::limits::Limits) -> Result<(), String>;
     fn set_budget(&self, raw: &str) -> Result<(), String> {
-        let parsed = orbist_engine::execution::limits::parse_budget_usd(raw)
-            .map_err(str::to_owned)?;
+        orbist_trace::skip!("Parse and forward spending budget update to limits storage");
+        let parsed =
+            orbist_engine::execution::limits::parse_budget_usd(raw).map_err(str::to_owned)?;
         let mut next = self.models().limits;
         next.ask_above_micros = parsed;
         self.set_limits(&next)
@@ -621,8 +622,7 @@ pub trait ModelSource {
         stage: &str,
     ) -> Result<RouteSimulationView, String> {
         orbist_trace::skip!("Default simulation stub for sources without a coordinator");
-        let (tier, tier_reason) =
-            orbist_engine::execution::tier_explanation(level, false, None);
+        let (tier, tier_reason) = orbist_engine::execution::tier_explanation(level, false, None);
         Ok(RouteSimulationView {
             rule: tr!("No eligible route").to_owned(),
             level: level.to_owned(),

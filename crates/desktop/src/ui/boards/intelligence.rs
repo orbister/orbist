@@ -854,6 +854,7 @@ fn accounts_tab(
 }
 
 fn levels(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render stable Low/Medium/High level rows and account link when empty");
     let available: Vec<&str> = if board.available_models.is_empty() {
         Vec::new()
     } else {
@@ -1034,10 +1035,9 @@ fn decisions(
         Intent::System1TestConnection,
         cx,
     );
-    let test_note = state
-        .system1_test
-        .as_deref()
-        .unwrap_or(tr!("Checks local key readiness only. Never submits samples silently."));
+    let test_note = state.system1_test.as_deref().unwrap_or(tr!(
+        "Checks local key readiness only. Never submits samples silently."
+    ));
     rows.push(lined(
         "check",
         tr!("Connection check"),
@@ -1324,7 +1324,10 @@ fn sample_comparison(config: Option<&System1Config>) -> AnyElement {
     };
     divided([
         row(delta_text.clone())
-            .child(titled(tr!("Tokens (local estimate)").to_owned(), delta_text))
+            .child(titled(
+                tr!("Tokens (local estimate)").to_owned(),
+                delta_text,
+            ))
             .into_any_element(),
         row(tools_text)
             .child(titled(tr!("MCP tools").to_owned(), tools_text.to_owned()))
@@ -1641,7 +1644,11 @@ fn simulator(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyEl
     let mut rows = vec![
         row(tr!("Simulate a task"))
             .flex_wrap()
-            .child(field(tr!("Sample task"), &shell.forms.sim_prompt).flex_1().min_w(px(160.0)))
+            .child(
+                field(tr!("Sample task"), &shell.forms.sim_prompt)
+                    .flex_1()
+                    .min_w(px(160.0)),
+            )
             .child(kind_pick)
             .child(level_pick)
             .child(stage_pick)
@@ -1681,10 +1688,7 @@ fn simulator(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyEl
         );
         rows.push(
             row(sim.allowance.clone())
-                .child(titled(
-                    tr!("Allowance").to_owned(),
-                    sim.allowance.clone(),
-                ))
+                .child(titled(tr!("Allowance").to_owned(), sim.allowance.clone()))
                 .into_any_element(),
         );
         if !sim.rejected.is_empty() {
@@ -1876,7 +1880,9 @@ fn budget_control(
     state: &PageState,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
-    orbist_trace::skip!("Renders spending budget display or inline editor without currency on unset");
+    orbist_trace::skip!(
+        "Renders spending budget display or inline editor without currency on unset"
+    );
     if state.budget_editing {
         let mut group = div()
             .flex()
@@ -1884,10 +1890,19 @@ fn budget_control(
             .items_center()
             .gap(px(8.0))
             .max_w_full()
-            .child(field(tr!("Budget USD"), &shell.forms.budget).w(px(120.0)).min_w(px(80.0)))
+            .child(
+                field(tr!("Budget USD"), &shell.forms.budget)
+                    .w(px(120.0))
+                    .min_w(px(80.0)),
+            )
             .child(outline(tr!("Save"), tr!("Save"), Intent::SaveBudget, cx))
             .child(outline(tr!("Clear"), tr!("Clear"), Intent::ClearBudget, cx))
-            .child(outline(tr!("Cancel"), tr!("Cancel"), Intent::CancelBudget, cx));
+            .child(outline(
+                tr!("Cancel"),
+                tr!("Cancel"),
+                Intent::CancelBudget,
+                cx,
+            ));
         if let Some(error) = &state.budget_error {
             group = group.child(
                 control("budget-error", gpui::Role::Alert, error.clone())
@@ -2137,10 +2152,7 @@ pub fn view(
         body.push(section(tr!("The latest route"), route(&board)));
     }
     if state.tab == SettingsTab::Limits {
-        body.push(section(
-            tr!("Limits"),
-            limits(shell, &board, state, cx),
-        ));
+        body.push(section(tr!("Limits"), limits(shell, &board, state, cx)));
         if let Some(preview) = shell.sources().sharing_preview() {
             body.push(section(
                 tr!("What would leave this computer"),

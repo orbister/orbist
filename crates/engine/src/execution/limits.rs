@@ -337,9 +337,15 @@ mod tests {
     fn budget_parse_format_and_thresholds() {
         assert_eq!(parse_budget_usd(""), Ok(None));
         assert_eq!(parse_budget_usd("   "), Ok(None));
-        assert_eq!(parse_budget_usd("0"), Err("Enter an amount greater than 0, or clear the limit."));
+        assert_eq!(
+            parse_budget_usd("0"),
+            Err("Enter an amount greater than 0, or clear the limit.")
+        );
         assert_eq!(parse_budget_usd("-5"), Err("Enter a positive amount."));
-        assert_eq!(parse_budget_usd("abc"), Err("Enter a valid dollar amount (up to 6 decimal places)."));
+        assert_eq!(
+            parse_budget_usd("abc"),
+            Err("Enter a valid dollar amount (up to 6 decimal places).")
+        );
         assert_eq!(parse_budget_usd("5.00"), Ok(Some(5_000_000)));
         assert_eq!(parse_budget_usd("$12.5"), Ok(Some(12_500_000)));
         assert_eq!(parse_budget_usd("1234567.89"), Ok(Some(1_234_567_890_000)));
@@ -350,12 +356,18 @@ mod tests {
 
         assert_eq!(check_budget(100, None), BudgetStatus::Unset);
         assert_eq!(check_budget(100, Some(0)), BudgetStatus::Unset);
-        assert_eq!(check_budget(3_999_999, Some(5_000_000)), BudgetStatus::Within);
+        assert_eq!(
+            check_budget(3_999_999, Some(5_000_000)),
+            BudgetStatus::Within
+        );
         assert_eq!(check_budget(4_000_000, Some(5_000_000)), BudgetStatus::Warn);
         assert_eq!(check_budget(4_999_999, Some(5_000_000)), BudgetStatus::Warn);
         assert_eq!(check_budget(5_000_000, Some(5_000_000)), BudgetStatus::Hold);
         assert_eq!(check_budget(u64::MAX, Some(u64::MAX)), BudgetStatus::Hold);
-        assert_eq!(check_budget(u64::MAX - 1, Some(u64::MAX)), BudgetStatus::Warn);
+        assert_eq!(
+            check_budget(u64::MAX - 1, Some(u64::MAX)),
+            BudgetStatus::Warn
+        );
     }
 
     #[test]
@@ -372,7 +384,10 @@ mod tests {
             ask_above_micros: Some(2_000_000),
             ..Limits::default()
         };
-        assert_eq!(base.clone().tightened(&looser).ask_above_micros, Some(5_000_000));
+        assert_eq!(
+            base.clone().tightened(&looser).ask_above_micros,
+            Some(5_000_000)
+        );
         assert_eq!(base.tightened(&tighter).ask_above_micros, Some(2_000_000));
         let unset = Limits::default();
         assert_eq!(unset.tightened(&tighter).ask_above_micros, Some(2_000_000));
@@ -384,7 +399,13 @@ mod tests {
         assert_eq!(limits.expiry(0, 479, 0, true), None);
         assert_eq!(limits.expiry(0, 480, 0, true), Some("TimedOut: silence"));
         assert_eq!(limits.expiry(0, 600, 0, false), Some("TimedOut: silence"));
-        assert_eq!(limits.expiry(0, 0, 1800, false), Some("Stalled: no progress"));
-        assert_eq!(limits.expiry(7200, 0, 0, false), Some("TimedOut: wall clock"));
+        assert_eq!(
+            limits.expiry(0, 0, 1800, false),
+            Some("Stalled: no progress")
+        );
+        assert_eq!(
+            limits.expiry(7200, 0, 0, false),
+            Some("TimedOut: wall clock")
+        );
     }
 }

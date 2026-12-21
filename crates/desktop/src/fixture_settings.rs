@@ -1078,8 +1078,8 @@ impl ModelSource for FixtureSettings {
     }
     fn set_budget(&self, raw: &str) -> Result<(), String> {
         orbist_trace::skip!("Update the preview spending threshold");
-        let parsed = orbist_engine::execution::limits::parse_budget_usd(raw)
-            .map_err(str::to_owned)?;
+        let parsed =
+            orbist_engine::execution::limits::parse_budget_usd(raw).map_err(str::to_owned)?;
         let mut board = self.models.borrow_mut();
         board.limits.ask_above_micros = parsed;
         board.ask_above = parsed.map(orbist_engine::execution::limits::format_budget_usd);
@@ -1091,7 +1091,9 @@ impl ModelSource for FixtureSettings {
         level: &str,
         stage: &str,
     ) -> Result<crate::sources::RouteSimulationView, String> {
-        use orbist_routing::routes::{self, Kind, Level, Mode, Rotation, Route, Rule, Stage, Table};
+        use orbist_routing::routes::{
+            self, Kind, Level, Mode, Rotation, Route, Rule, Stage, Table,
+        };
         orbist_trace::skip!("Fixture route simulation using real routes::execute");
         let board = self.models.borrow();
         let chosen = board
@@ -1132,7 +1134,10 @@ impl ModelSource for FixtureSettings {
                     account: "work",
                 }],
             }],
-            decision: Route { model, account: "work" },
+            decision: Route {
+                model,
+                account: "work",
+            },
         };
         let req = routes::Job {
             kind: kind_v,
@@ -1150,8 +1155,7 @@ impl ModelSource for FixtureSettings {
                 account: "work",
             },
         );
-        let (tier, tier_reason) =
-            orbist_engine::execution::tier_explanation(level, false, None);
+        let (tier, tier_reason) = orbist_engine::execution::tier_explanation(level, false, None);
         let mode_name = crate::sources::ROUTING_MODES
             .get(board.routing_mode)
             .copied()
