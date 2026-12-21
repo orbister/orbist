@@ -2361,7 +2361,7 @@ impl Shell {
                         self.pages.rule.draft = None;
                         self.pages.rule.notice = Some(tr!("Saved automation draft").to_owned());
                         self.pages
-                            .open(SettingsTab::AutomationRule(index), self.sources());
+                            .open(SettingsTab::AutomationRule(index), self.workspace.sources());
                         self.fill_forms(window, cx);
                     }
                     Err(err) => {

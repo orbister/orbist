@@ -718,3 +718,22 @@ fn v0_1_0_decoder_reads_all_card_and_mate_variants() -> Result<(), Box<dyn std::
     assert!(mate_old.crew.is_empty());
     Ok(())
 }
+
+#[test]
+fn legacy_rule_create_and_done_still_round_trip() -> serde_json::Result<()> {
+    use orbist_protocol::{LocalReply, LocalRequest, RuleEdit};
+
+    let create = json!({"type":"edit_rule","body":{"rule":0,"edit":{"type":"create"}}});
+    assert_eq!(
+        serde_json::from_value::<LocalRequest>(create)?,
+        LocalRequest::EditRule {
+            rule: 0,
+            edit: RuleEdit::Create
+        }
+    );
+    assert_eq!(
+        serde_json::to_value(LocalReply::Done)?,
+        json!({"type":"done"})
+    );
+    Ok(())
+}

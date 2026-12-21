@@ -366,7 +366,10 @@ fn local_context_request(request: &LocalRequest) -> bool {
     orbist_trace::skip!("Pure classification of local workspace and knowledge operations");
     matches!(
         request,
-        LocalRequest::CreateWorkspace { .. }
+        LocalRequest::EditRule { .. }
+            | LocalRequest::SimulateRule { .. }
+            | LocalRequest::RemoveRule { .. }
+            | LocalRequest::CreateWorkspace { .. }
             | LocalRequest::SwitchWorkspace { .. }
             | LocalRequest::AddRepository { .. }
             | LocalRequest::RemoveRepository { .. }
@@ -469,10 +472,7 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
             role.access() == Access::Work && key.choices().contains(value)
         }
         LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. } => true,
-        LocalRequest::EditRule { .. }
-        | LocalRequest::SimulateRule { .. }
-        | LocalRequest::RemoveRule { .. }
-        | LocalRequest::Shutdown
+        LocalRequest::Shutdown
         | LocalRequest::ShutdownIfIdle { .. }
         | LocalRequest::ReadPermissions
         | LocalRequest::RevokeAlways { .. }

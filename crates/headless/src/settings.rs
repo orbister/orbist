@@ -1287,13 +1287,22 @@ pub(crate) fn answer(
         return work_request(home, data, request);
     }
     if let LocalRequest::EditRule { rule, edit } = request {
-        let is_create = matches!(edit, RuleEdit::Create | RuleEdit::CreateDraft { .. });
+        let is_create = matches!(edit, RuleEdit::CreateDraft { .. });
         return match edit_rule(home, rule, edit) {
             Ok(Some(id)) if is_create => LocalReply::Output(json!({ "id": id })),
             Ok(_) => LocalReply::Done,
             Err(reason) => LocalReply::Refused { reason },
         };
     }
+    answer_rule_or_setting(home, data, request)
+}
+
+fn answer_rule_or_setting(
+    home: &mut Coordinator,
+    data: &Path,
+    request: LocalRequest,
+) -> LocalReply {
+    orbist_trace::skip!("Simulation is read-only and setting edits trace at dispatch");
     if let LocalRequest::SimulateRule {
         rule,
         when,

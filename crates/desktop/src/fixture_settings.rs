@@ -1866,7 +1866,8 @@ impl AutomationSource for FixtureSettings {
         fallback_to_auto: bool,
     ) -> Result<(), String> {
         orbist_trace::skip!("In-memory rule placement update clears approval");
-        let Some(rule) = self.rules.borrow_mut().get_mut(index) else {
+        let mut rules = self.rules.borrow_mut();
+        let Some(rule) = rules.get_mut(index) else {
             return Err("No such rule".to_owned());
         };
         if rule.placement != *placement || rule.fallback_to_auto != fallback_to_auto {

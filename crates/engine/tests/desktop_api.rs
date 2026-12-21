@@ -694,7 +694,7 @@ fn simulate_rule_has_no_side_effects_and_pinned_removed_holds_without_firing() {
         sim.held_reason.as_deref(),
         Some("Pinned computer removed: choose another or switch to Auto")
     );
-    assert!(rule_runs(&engine, id).unwrap().is_empty());
+    assert_eq!(rule_runs(&engine, id).unwrap(), []);
 
     // Invalid schedule is flagged without side effects
     let bad = Rule {
@@ -703,7 +703,7 @@ fn simulate_rule_has_no_side_effects_and_pinned_removed_holds_without_firing() {
     };
     let bad_sim = simulate_rule(&engine, &bad, monday);
     assert!(!bad_sim.valid_schedule);
-    assert!(bad_sim.next_runs.is_empty());
+    assert_eq!(bad_sim.next_runs, Vec::<String>::new());
 
     // Runner holds removed pinned computer even with fallback_to_auto=true and starts no task
     let _ = run_rules(&mut engine, monday, &[]).unwrap();
@@ -718,7 +718,7 @@ fn simulate_rule_has_no_side_effects_and_pinned_removed_holds_without_firing() {
 
     // Retry clears the held occurrence safely without bypassing approval
     retry_rule_run(&mut engine, id, &runs[0].occurrence).unwrap();
-    assert!(rule_runs(&engine, id).unwrap().is_empty());
+    assert_eq!(rule_runs(&engine, id).unwrap(), []);
 }
 
 #[test]

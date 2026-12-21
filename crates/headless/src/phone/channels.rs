@@ -571,6 +571,25 @@ fn read_task(
     }
 }
 
+fn phone_placement(placement: &desktop::RulePlacement) -> Value {
+    orbist_trace::skip!("Read-only automation target for the phone list");
+    match placement {
+        desktop::RulePlacement::Auto => json!({"kind": "auto"}),
+        desktop::RulePlacement::Pinned {
+            device,
+            harness,
+            account,
+            model,
+        } => json!({
+            "kind": "pinned",
+            "device": device,
+            "harness": harness,
+            "account": account,
+            "model": model,
+        }),
+    }
+}
+
 fn read(
     home: &Coordinator,
     view: &PhoneView,
@@ -599,21 +618,7 @@ fn read(
                 } else {
                     "enabled"
                 };
-                let placement = match &rule.placement {
-                    desktop::RulePlacement::Auto => json!({"kind": "auto"}),
-                    desktop::RulePlacement::Pinned {
-                        device,
-                        harness,
-                        account,
-                        model,
-                    } => json!({
-                        "kind": "pinned",
-                        "device": device,
-                        "harness": harness,
-                        "account": account,
-                        "model": model,
-                    }),
-                };
+                let placement = phone_placement(&rule.placement);
                 rows.push(json!({"id":rule.id.to_string(),"name":rule.name,"when":rule.when,"state":state,"spec":{"kind":"every","minutes":rule.minutes},"nextFire":null,"placement":placement,"fallbackToAuto":rule.fallback_to_auto}));
             }
             json!({"rules":rows,"paused":paused})
