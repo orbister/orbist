@@ -110,6 +110,7 @@ orbist-net = [
     "relay.rs:take_id",
     "relay.rs:valid_pin",
     "tailscale.rs:FramedConnection::receive_frame",
+    "tailscale.rs:FramedConnection::receive_length",
     "tailscale.rs:FramedConnection::send_frame",
     "tailscale.rs:closed",
 ]

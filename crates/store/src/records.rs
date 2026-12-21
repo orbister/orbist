@@ -286,7 +286,7 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(3)]
+    #[kani::unwind(13)]
     fn apply_changes__in_order_and_stop_at_the_first_failed_write() {
         let a: Scope = kani::any();
         let b: Scope = kani::any();

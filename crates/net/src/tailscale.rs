@@ -165,12 +165,18 @@ impl<S: AsyncRead + Unpin> FramedConnection<S> {
         orbist_trace::skip!(
             "FramedConnection < S >::receive_frame is a deterministic or low-level step of the framed tailscale connection and its owning caller records the resulting state change"
         );
-        let length = self.stream.read_u32().await.map_err(closed)?;
-        let length = usize::try_from(length).unwrap_or(usize::MAX);
-        frame_length(length)?;
+        let length = self.receive_length().await?;
         let mut frame = vec![0; length];
         self.stream.read_exact(&mut frame).await.map_err(closed)?;
         Ok(frame)
+    }
+
+    async fn receive_length(&mut self) -> Result<usize, NetError> {
+        orbist_trace::skip!("Rejects an invalid network-order header before allocating the body");
+        let length = self.stream.read_u32().await.map_err(closed)?;
+        let length = usize::try_from(length).unwrap_or(usize::MAX);
+        frame_length(length)?;
+        Ok(length)
     }
 }
 
@@ -226,12 +232,26 @@ mod proofs {
 
     #[kani::proof]
     #[kani::unwind(2)]
-    fn framed_connection_receive_frame__reject_oversize_without_reading_body() {
-        let wire = [0, 16, 0, 1, kani::any::<u8>()];
+    fn framed_connection_receive_length__reject_oversize_without_reading_body() {
+        let bytes: u32 = kani::any();
+        let [a, b, c, d] = bytes.to_be_bytes();
+        let wire = [a, b, c, d, kani::any::<u8>()];
         let mut rx = FramedConnection::new(peer(), wire.as_slice());
-        let result = kani::block_on(rx.receive_frame());
-        assert!(matches!(result, Err(NetError::FrameTooLarge(1_048_577))));
+        let result = kani::block_on(rx.receive_length());
+        match result {
+            Ok(n) => {
+                assert_eq!(n, bytes as usize);
+                assert!(bytes <= 1_048_576);
+            }
+            Err(NetError::FrameTooLarge(n)) => {
+                assert_eq!(n, bytes as usize);
+                assert!(bytes > 1_048_576);
+            }
+            _ => unreachable!(),
+        }
         assert_eq!(rx.stream, &wire[4..]);
+        kani::cover!(bytes == u32::MAX);
+        kani::cover!(bytes == 1_048_576);
     }
 
     #[kani::proof]

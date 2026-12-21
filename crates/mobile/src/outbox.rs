@@ -596,27 +596,39 @@ mod proofs {
         assert_eq!(super::valid_id(id), (33..=126).contains(&byte));
     }
 
-    #[kani::proof]
-    #[kani::unwind(4)]
-    fn action_valid__ask_and_approval_require_visible_content() {
-        let text = match kani::any::<u8>() {
+    fn sample() -> &'static str {
+        match kani::any::<u8>() {
             0 => "",
             1 => " ",
             2 => "\n",
             _ => "x",
-        };
-        let action = match kani::any::<u8>() {
-            0 => Action::Ask(text.into()),
-            1 => Action::Decision {
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn action_valid__asks_require_visible_content() {
+        let text = sample();
+        let action = Action::Ask(text.into());
+        assert_eq!(action.valid(), text == "x");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn action_valid__approval_and_schedule_require_visible_content() {
+        let text = sample();
+        let action = if kani::any() {
+            Action::Decision {
                 id: "i".into(),
                 revision: kani::any(),
                 reply: text.into(),
-            },
-            _ => Action::Schedule {
+            }
+        } else {
+            Action::Schedule {
                 id: "i".into(),
                 revision: kani::any(),
                 value: text.into(),
-            },
+            }
         };
         assert_eq!(action.valid(), text == "x");
     }

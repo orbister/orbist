@@ -859,10 +859,10 @@ struct PairedDialer {
     server_line3: Vec<u8>,
 }
 
-struct WaitingHost {
+struct WaitingHost<T> {
     slot_id: u64,
     allocation_id: u64,
-    tx: oneshot::Sender<PairedDialer>,
+    tx: T,
 }
 
 struct WaitingDialer {
@@ -870,13 +870,13 @@ struct WaitingDialer {
     tx: oneshot::Sender<oneshot::Sender<PairedDialer>>,
 }
 
-struct RelayState {
+struct RelayState<T = oneshot::Sender<PairedDialer>> {
     next_allocation_id: u64,
     next_slot_id: u64,
     next_waiter_id: u64,
     host_wait: Duration,
     allocations: BTreeMap<u64, Allocation>,
-    hosts: BTreeMap<String, VecDeque<WaitingHost>>,
+    hosts: BTreeMap<String, VecDeque<WaitingHost<T>>>,
     waiters: BTreeMap<String, VecDeque<WaitingDialer>>,
     active: Vec<JoinHandle<()>>,
 }
@@ -888,7 +888,7 @@ fn take_id(next: &mut u64) -> Option<u64> {
     Some(id)
 }
 
-impl RelayState {
+impl<T> RelayState<T> {
     fn new() -> Self {
         orbist_trace::skip!(
             "RelayState::new only constructs a relay protocol helper value with no transition to record"
@@ -1551,7 +1551,7 @@ mod tests {
 
     #[test]
     fn exhausted_generation_cannot_replace_or_revoke_a_live_allocation() -> Result<(), NetError> {
-        let mut state = RelayState::new();
+        let mut state: RelayState = RelayState::new();
         let key = RelayKey::from_bytes([7; 32]);
         let first = state.insert_allocation("a".into(), key.clone())?;
         state.next_allocation_id = u64::MAX - 1;
@@ -1805,7 +1805,7 @@ mod proofs {
 
     #[kani::proof]
     fn relay_state_new__no_implicit_grants_or_pending_pairs() {
-        let state = RelayState::new();
+        let state = RelayState::<()>::new();
         assert!(state.allocations.is_empty());
         assert!(state.waiters.is_empty());
         assert!(state.hosts.is_empty());
@@ -1817,7 +1817,7 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(2)]
     fn relay_state_insert_allocation__no_entry_at_exhaustion() {
-        let mut state = RelayState::new();
+        let mut state = RelayState::<()>::new();
         let start = kani::any();
         state.next_allocation_id = start;
         let result = state.insert_allocation("n".into(), RelayKey([7; 32]));
@@ -1834,7 +1834,7 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(2)]
     fn relay_state_revoke_allocation__stale_generation_preserves_the_live_entry() {
-        let mut state = RelayState::new();
+        let mut state = RelayState::<()>::new();
         let id = state
             .insert_allocation("n".into(), RelayKey([1; 32]))
             .unwrap();
