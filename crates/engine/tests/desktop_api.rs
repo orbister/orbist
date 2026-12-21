@@ -679,7 +679,11 @@ fn simulate_rule_has_no_side_effects_and_pinned_removed_holds_without_firing() {
         fallback_to_auto: true,
     };
     let id = save_rule(&mut engine, &pinned_rule).unwrap();
-    let saved = rules(&engine).unwrap().into_iter().find(|r| r.id == id).unwrap();
+    let saved = rules(&engine)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == id)
+        .unwrap();
 
     // Simulate is read-only: creates no runs and reports removed-computer hold
     let sim = simulate_rule(&engine, &saved, monday);

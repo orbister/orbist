@@ -283,7 +283,9 @@ fn placement_controls(
     } = placement
     {
         let devices = shell.sources().available_rule_devices();
-        let selected_device = devices.iter().find(|(id, name, _)| id == device || name == device);
+        let selected_device = devices
+            .iter()
+            .find(|(id, name, _)| id == device || name == device);
         let removed = selected_device.is_none();
         let device_options: Vec<(String, Intent)> = devices
             .iter()
@@ -311,13 +313,7 @@ fn placement_controls(
                         state,
                         cx,
                     ))
-                    .child(dropdown(
-                        tr!("Agent"),
-                        harness,
-                        agent_options,
-                        state,
-                        cx,
-                    )),
+                    .child(dropdown(tr!("Agent"), harness, agent_options, state, cx)),
             )
             .when(removed, |el| {
                 el.child(
@@ -394,7 +390,13 @@ fn simulation_card(sim: &orbist_engine::desktop::RuleSimulation) -> AnyElement {
             row(warning.clone())
                 .min_h(px(36.0))
                 .child(icon("alert", 15.0, color))
-                .child(div().flex_1().text_size(size_of(12.5)).text_color(color).child(warning.clone()))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(size_of(12.5))
+                        .text_color(color)
+                        .child(warning.clone()),
+                )
                 .into_any_element(),
         );
     }
@@ -420,41 +422,83 @@ fn draft_editor(
         .collect();
     let project_options: Vec<(String, Intent)> = projects
         .iter()
-        .map(|name| (name.clone(), Intent::SetRule(usize::MAX, crate::sources::RuleChoice::Project(name.clone()))))
+        .map(|name| {
+            (
+                name.clone(),
+                Intent::SetRule(
+                    usize::MAX,
+                    crate::sources::RuleChoice::Project(name.clone()),
+                ),
+            )
+        })
         .collect();
     let freq_options: Vec<(String, Intent)> = FREQUENCIES
         .iter()
-        .map(|name| ((*name).to_owned(), Intent::SetRule(usize::MAX, crate::sources::RuleChoice::Frequency((*name).to_owned()))))
+        .map(|name| {
+            (
+                (*name).to_owned(),
+                Intent::SetRule(
+                    usize::MAX,
+                    crate::sources::RuleChoice::Frequency((*name).to_owned()),
+                ),
+            )
+        })
         .collect();
     let zone_options: Vec<(String, Intent)> = ZONES
         .iter()
-        .map(|name| ((*name).to_owned(), Intent::SetRule(usize::MAX, crate::sources::RuleChoice::Zone((*name).to_owned()))))
+        .map(|name| {
+            (
+                (*name).to_owned(),
+                Intent::SetRule(
+                    usize::MAX,
+                    crate::sources::RuleChoice::Zone((*name).to_owned()),
+                ),
+            )
+        })
         .collect();
     let when = div()
         .flex()
         .flex_wrap()
         .items_center()
         .gap(px(10.0))
-        .child(dropdown(tr!("Frequency"), &draft.frequency, freq_options, state, cx))
+        .child(dropdown(
+            tr!("Frequency"),
+            &draft.frequency,
+            freq_options,
+            state,
+            cx,
+        ))
         .child(div().text_color(theme::quiet()).child(tr!("at")))
         .child(field(tr!("Time"), &shell.forms.time).w(px(110.0)))
-        .child(dropdown(tr!("Time zone"), &draft.zone, zone_options, state, cx))
+        .child(dropdown(
+            tr!("Time zone"),
+            &draft.zone,
+            zone_options,
+            state,
+            cx,
+        ))
         .into_any_element();
     let form_card = card()
         .p(px(16.0))
         .gap(px(14.0))
         .child(formed(
             tr!("Name"),
-            field(tr!("Automation name"), &shell.forms.rule_name).flex_1().into_any_element(),
+            field(tr!("Automation name"), &shell.forms.rule_name)
+                .flex_1()
+                .into_any_element(),
         ))
         .child(formed(tr!("When"), when))
         .child(formed(
             tr!("What happens"),
-            field(tr!("What happens"), &shell.forms.what).flex_1().into_any_element(),
+            field(tr!("What happens"), &shell.forms.what)
+                .flex_1()
+                .into_any_element(),
         ))
         .child(formed(
             tr!("Only if"),
-            field(tr!("Only if"), &shell.forms.only_if).flex_1().into_any_element(),
+            field(tr!("Only if"), &shell.forms.only_if)
+                .flex_1()
+                .into_any_element(),
         ))
         .child(formed(
             tr!("Project"),
@@ -480,7 +524,12 @@ fn draft_editor(
             card()
                 .border_color(theme::lava())
                 .p(px(12.0))
-                .child(div().text_size(size_of(13.0)).text_color(theme::lava()).child(error.clone()))
+                .child(
+                    div()
+                        .text_size(size_of(13.0))
+                        .text_color(theme::lava())
+                        .child(error.clone()),
+                )
                 .into_any_element(),
         );
     }
@@ -713,7 +762,12 @@ pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
             tr!("Automations"),
             card()
                 .p(px(16.0))
-                .child(div().text_size(size_of(13.0)).text_color(theme::quiet()).child(tr!("No matching automations.")))
+                .child(
+                    div()
+                        .text_size(size_of(13.0))
+                        .text_color(theme::quiet())
+                        .child(tr!("No matching automations.")),
+                )
                 .into_any_element(),
         ));
     }

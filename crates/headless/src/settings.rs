@@ -261,7 +261,9 @@ fn rule_placement_from_opts(
     match device.filter(|d| !d.trim().is_empty()) {
         Some(device) => desktop::RulePlacement::Pinned {
             device,
-            harness: harness.filter(|h| !h.trim().is_empty()).unwrap_or_else(|| "codex".into()),
+            harness: harness
+                .filter(|h| !h.trim().is_empty())
+                .unwrap_or_else(|| "codex".into()),
             account: account.filter(|a| !a.trim().is_empty()),
             model: model.filter(|m| !m.trim().is_empty()),
         },
@@ -1315,17 +1317,19 @@ pub(crate) fn answer(
         };
         let draft = desktop::Rule {
             id: rule,
-            name: base.as_ref().map_or_else(|| "Draft".into(), |r| r.name.clone()),
+            name: base
+                .as_ref()
+                .map_or_else(|| "Draft".into(), |r| r.name.clone()),
             project: project.or_else(|| base.as_ref().and_then(|r| r.project)),
             when: when.unwrap_or_else(|| {
                 base.as_ref()
                     .map_or_else(|| "every day at 09:00".into(), |r| r.when.clone())
             }),
-            what: what.unwrap_or_else(|| {
-                base.as_ref().map_or_else(String::new, |r| r.what.clone())
-            }),
+            what: what
+                .unwrap_or_else(|| base.as_ref().map_or_else(String::new, |r| r.what.clone())),
             only_if: only_if.unwrap_or_else(|| {
-                base.as_ref().map_or_else(String::new, |r| r.only_if.clone())
+                base.as_ref()
+                    .map_or_else(String::new, |r| r.only_if.clone())
             }),
             minutes: base.as_ref().map_or(30, |r| r.minutes),
             zone: zone.unwrap_or_else(|| {

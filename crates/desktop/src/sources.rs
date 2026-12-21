@@ -1166,7 +1166,10 @@ pub trait AutomationSource {
                 orbist_engine::desktop::PinnedTargetState::Ready
             }
             orbist_engine::desktop::RulePlacement::Pinned { device, .. } => {
-                if devices.iter().any(|(id, name, _)| id == device || name == device) {
+                if devices
+                    .iter()
+                    .any(|(id, name, _)| id == device || name == device)
+                {
                     orbist_engine::desktop::PinnedTargetState::Ready
                 } else {
                     orbist_engine::desktop::PinnedTargetState::Removed

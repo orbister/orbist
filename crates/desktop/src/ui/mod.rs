@@ -2360,7 +2360,8 @@ impl Shell {
                         orbist_trace::event!("desktop.rule_draft_saved", "index": index);
                         self.pages.rule.draft = None;
                         self.pages.rule.notice = Some(tr!("Saved automation draft").to_owned());
-                        self.pages.open(SettingsTab::AutomationRule(index), self.sources());
+                        self.pages
+                            .open(SettingsTab::AutomationRule(index), self.sources());
                         self.fill_forms(window, cx);
                     }
                     Err(err) => {

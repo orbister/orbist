@@ -278,14 +278,11 @@ pub struct RuleSimulation {
 
 fn target_state_for_device(home: &Coordinator, device: &str, now: u64) -> PinnedTargetState {
     orbist_trace::skip!("Read-only target availability check for rule placement");
-    let Some(worker) = super::fleet::candidates(home, now, "")
-        .ok()
-        .and_then(|workers| {
-            workers
-                .into_iter()
-                .find(|w| w.id.0 == device || w.name == device)
-        })
-    else {
+    let Some(worker) = super::fleet::workers(home, now).ok().and_then(|workers| {
+        workers
+            .into_iter()
+            .find(|w| w.id.0 == device || w.name == device)
+    }) else {
         return PinnedTargetState::Removed;
     };
     if worker.mode == orbist_protocol::fleet::Participation::Paused {
@@ -336,9 +333,7 @@ pub fn simulate_rule(home: &Coordinator, rule: &Rule, now: u64) -> RuleSimulatio
         warnings.push("Schedule is invalid — no upcoming runs found.".to_owned());
     }
     let (placement_summary, held_reason) = match decision {
-        RulePlacementDecision::FollowProjectPin => {
-            ("Follows project pin".to_owned(), None)
-        }
+        RulePlacementDecision::FollowProjectPin => ("Follows project pin".to_owned(), None),
         RulePlacementDecision::RunAuto { note: Some(note) } => {
             warnings.push(note.clone());
             (note, None)
@@ -460,7 +455,7 @@ pub fn run_rules(
                         };
                         (
                             Some(pin),
-                            Some(device),
+                            Some(device.clone()),
                             Some(format!("Pinned to {device}")),
                         )
                     }
@@ -469,11 +464,9 @@ pub fn run_rules(
                         None,
                         note.or_else(|| Some("Scheduled by approved automation".into())),
                     ),
-                    RulePlacementDecision::FollowProjectPin => (
-                        None,
-                        None,
-                        Some("Scheduled by approved automation".into()),
-                    ),
+                    RulePlacementDecision::FollowProjectPin => {
+                        (None, None, Some("Scheduled by approved automation".into()))
+                    }
                 };
                 if !declaration_matches(home, &rule)
                     || !supported_on(home, rule.project, &required, pin_node.as_deref())?
@@ -627,9 +620,7 @@ pub(super) fn supported_on(
     required: &[&str],
     pinned_device: Option<&str>,
 ) -> Result<bool, ReplicaError> {
-    orbist_trace::skip!(
-        "Validate the complete action list against rule pin, project pin, or home"
-    );
+    orbist_trace::skip!("Validate the complete action list against rule pin, project pin, or home");
     if required.is_empty() {
         return Ok(true);
     }
@@ -801,6 +792,7 @@ mod calendar_preview_tests {
     }
 }
 
+#[allow(unexpected_cfgs)]
 #[cfg(kani)]
 mod proofs {
     use super::*;

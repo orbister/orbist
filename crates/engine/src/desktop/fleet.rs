@@ -250,7 +250,7 @@ pub(super) fn routing_mode(mode: Participation, settings: &DeviceSettings) -> Pa
     }
 }
 
-fn workers(home: &Coordinator, now: u64) -> Result<Vec<fleet::Worker>, ReplicaError> {
+pub(super) fn workers(home: &Coordinator, now: u64) -> Result<Vec<fleet::Worker>, ReplicaError> {
     orbist_trace::skip!("Read-only assembly of worker view rows from the coordinator");
     let mut workers = Vec::new();
     for (node, profiles, observed, capacity) in home.worker_profiles() {

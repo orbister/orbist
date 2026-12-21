@@ -3794,22 +3794,25 @@ impl AutomationSource for Home {
         let Some(id) = self.kept_rules().into_iter().nth(rule).map(|r| r.id) else {
             return Vec::new();
         };
-        report(desktop::rule_runs(&self.coordinator(), id), "load rule history")
-            .into_iter()
-            .map(|run| {
-                let note = run.note.unwrap_or_default();
-                let failed = run.task.is_none();
-                let day = jiff::Timestamp::from_millisecond(i64::try_from(run.at).unwrap_or(0))
-                    .map(|t| t.strftime("%Y-%m-%d %H:%M").to_string())
-                    .unwrap_or_else(|_| run.occurrence.clone());
-                crate::sources::RuleHistoryEntry {
-                    occurrence: run.occurrence,
-                    day,
-                    note,
-                    failed,
-                }
-            })
-            .collect()
+        report(
+            desktop::rule_runs(&self.coordinator(), id),
+            "load rule history",
+        )
+        .into_iter()
+        .map(|run| {
+            let note = run.note.unwrap_or_default();
+            let failed = run.task.is_none();
+            let day = jiff::Timestamp::from_millisecond(i64::try_from(run.at).unwrap_or(0))
+                .map(|t| t.strftime("%Y-%m-%d %H:%M").to_string())
+                .unwrap_or_else(|_| run.occurrence.clone());
+            crate::sources::RuleHistoryEntry {
+                occurrence: run.occurrence,
+                day,
+                note,
+                failed,
+            }
+        })
+        .collect()
     }
     fn available_rule_devices(&self) -> Vec<(String, String, Vec<String>)> {
         orbist_trace::skip!("Lists paired computers and configured agents for rule placement");

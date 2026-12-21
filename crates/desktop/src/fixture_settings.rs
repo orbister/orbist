@@ -1885,7 +1885,11 @@ impl AutomationSource for FixtureSettings {
             .map(|w| (w.id.0.clone(), w.name.clone(), default_agents.clone()))
             .collect();
         if out.is_empty() {
-            out.push(("studio-mac".to_owned(), "studio-mac".to_owned(), default_agents));
+            out.push((
+                "studio-mac".to_owned(),
+                "studio-mac".to_owned(),
+                default_agents,
+            ));
         }
         out
     }
