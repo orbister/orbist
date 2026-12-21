@@ -126,6 +126,8 @@ function Get-VoiceDepsHint([string[]]$Missing) {
     if ($Missing -contains 'whisper-cli') {
         if (Get-Command scoop -ErrorAction SilentlyContinue) {
             $hints += 'scoop install whisper-cpp'
+        } elseif ((Get-Command git -ErrorAction SilentlyContinue) -and (Get-Command cmake -ErrorAction SilentlyContinue)) {
+            $hints += "git clone --depth 1 --branch v1.7.5 https://github.com/ggml-org/whisper.cpp && cmake -B whisper.cpp/build whisper.cpp -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON && cmake --build whisper.cpp/build --config Release --target whisper-cli (copy whisper-cli.exe to $bin)"
         } else {
             $hints += "install whisper-cli from https://github.com/ggml-org/whisper.cpp/releases into $bin"
         }
@@ -165,6 +167,41 @@ function Install-VoiceDependencies {
             if (Get-Command scoop -ErrorAction SilentlyContinue) {
                 Write-Output 'Provisioning whisper-cli...'
                 & scoop install whisper-cpp
+            } elseif ((Get-Command git -ErrorAction SilentlyContinue) -and (Get-Command cmake -ErrorAction SilentlyContinue)) {
+                Write-Output 'Provisioning whisper-cli from whisper.cpp source...'
+                $whisperCommit = '51c6961c7b64b406833f4b6a4a20e67142f69225'
+                $whWork = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
+                $whSrc = Join-Path $whWork 'src'
+                $whBuild = Join-Path $whWork 'build'
+                try {
+                    $null = New-Item -ItemType Directory -Path $whWork -Force
+                    & git clone --depth 1 --branch v1.7.5 https://github.com/ggml-org/whisper.cpp $whSrc
+                    if ($LASTEXITCODE -eq 0) {
+                        $head = (& git -C $whSrc rev-parse HEAD | Out-String).Trim()
+                        if ($LASTEXITCODE -eq 0 -and $head -ceq $whisperCommit) {
+                            & cmake -B $whBuild $whSrc -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON
+                            if ($LASTEXITCODE -eq 0) {
+                                & cmake --build $whBuild --config Release --target whisper-cli
+                                if ($LASTEXITCODE -eq 0) {
+                                    $built = @(
+                                        (Join-Path $whBuild 'bin\Release\whisper-cli.exe'),
+                                        (Join-Path $whBuild 'bin\whisper-cli.exe')
+                                    ) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+                                    if ($built) {
+                                        $null = New-Item -ItemType Directory -Path $bin -Force
+                                        Copy-Item -LiteralPath $built -Destination (Join-Path $bin 'whisper-cli.exe') -Force
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch {
+                    # Keep Orbist installed and surface remaining missing dependency as pending approval.
+                } finally {
+                    if (Test-Path -LiteralPath $whWork) {
+                        Remove-Item -LiteralPath $whWork -Recurse -Force -ErrorAction SilentlyContinue
+                    }
+                }
             }
         }
     } finally {

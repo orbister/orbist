@@ -565,6 +565,72 @@ class CleanHost(Installer):
         self.assertIn("Voice dependencies ready: ffmpeg, ffplay, whisper-cli", in_bin.stdout)
         whisper_in_bin.unlink()
 
+    @unittest.skipUnless(WINDOWS, "Windows PowerShell installer")
+    def test_windows_voice_deps_no_scoop_source_build(self):
+        fake_bin = self.root / "fake-source-bin"
+        fake_bin.mkdir()
+        system32 = Path(os.environ["SystemRoot"]) / "System32"
+        ps_dir = system32 / "WindowsPowerShell/v1.0"
+        self.env["PATH"] = f"{fake_bin};{ps_dir};{system32}"
+        self.env["USERPROFILE"] = str(self.root)
+        manifest = self.manifest(self.release())
+        cmake_log = self.root / "cmake.log"
+
+        (fake_bin / "winget.cmd").write_text(
+            "@echo off\r\n"
+            f'type nul > "{fake_bin}\\ffmpeg.exe"\r\n'
+            f'type nul > "{fake_bin}\\ffplay.exe"\r\n'
+            "exit /b 0\r\n"
+        )
+        (fake_bin / "git.cmd").write_text(
+            "@echo off\r\n"
+            'if "%~1"=="-C" if "%~3"=="rev-parse" (\r\n'
+            "  echo 51c6961c7b64b406833f4b6a4a20e67142f69225\r\n"
+            "  exit /b 0\r\n"
+            ")\r\n"
+            'mkdir "%~7" 2>nul\r\n'
+            "exit /b 0\r\n"
+        )
+        (fake_bin / "cmake.cmd").write_text(
+            "@echo off\r\n"
+            f'echo cmake %* >> "{cmake_log}"\r\n'
+            'if "%~1"=="--build" (\r\n'
+            '  mkdir "%~2\\bin\\Release" 2>nul\r\n'
+            '  type nul > "%~2\\bin\\Release\\whisper-cli.exe"\r\n'
+            ")\r\n"
+            "exit /b 0\r\n"
+        )
+
+        dry = self.install("--voice-deps-only", "--dry-run")
+        self.assertEqual(dry.returncode, 0, dry)
+        self.assertIn("-DBUILD_SHARED_LIBS=OFF", dry.stdout)
+        self.assertIn("--config Release --target whisper-cli", dry.stdout)
+        self.assertNotIn("scoop install whisper-cpp", dry.stdout)
+
+        provisioned = self.install("--voice-deps-only", "--yes", "--install-voice-deps")
+        self.assertEqual(provisioned.returncode, 0, provisioned)
+        self.assertIn("Provisioned voice dependencies: ffmpeg ffplay whisper-cli", provisioned.stdout)
+        self.assertTrue((self.prefix / "bin" / "whisper-cli.exe").is_file())
+        log_text = cmake_log.read_text()
+        self.assertIn("-DBUILD_SHARED_LIBS=OFF", log_text)
+        self.assertIn("--config Release --target whisper-cli", log_text)
+
+        # Commit hash mismatch or source-build failure keeps Orbist installed and reports pending.
+        (self.prefix / "bin" / "whisper-cli.exe").unlink()
+        (fake_bin / "git.cmd").write_text(
+            "@echo off\r\n"
+            'if "%~1"=="-C" if "%~3"=="rev-parse" (\r\n'
+            "  echo 0000000000000000000000000000000000000000\r\n"
+            "  exit /b 0\r\n"
+            ")\r\n"
+            'mkdir "%~7" 2>nul\r\n'
+            "exit /b 0\r\n"
+        )
+        failed = self.install("--yes", "--install-voice-deps", manifest=manifest)
+        self.installed(failed)
+        self.assertIn("Pending approval: desktop Talk dependencies still missing (whisper-cli)", failed.stdout)
+        self.assertFalse((self.prefix / "bin" / "whisper-cli.exe").exists())
+
     def test_consent(self):
         manifest = self.manifest(self.release())
         dry = self.install("--dry-run", "--headless", manifest=manifest)
