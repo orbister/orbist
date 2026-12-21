@@ -791,8 +791,8 @@ state = {sel=""}
 
 [[state]]
 name = "notification-translated"
-width = 960
-height = 640
+width = 1280
+height = 800
 design = "Desktop notifications"
 
 [[state.board]]

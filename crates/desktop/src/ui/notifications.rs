@@ -650,7 +650,7 @@ impl Shell {
                     .flex()
                     .gap(px(6.))
                     .child(icon(glyph, 14., theme::text()))
-                    .child(title),
+                    .child(div().flex_1().min_w_0().child(title)),
             )
             .child(format!("{when} · {status} · ×{}", r.repeats));
         if let Some(t) = live
@@ -872,7 +872,7 @@ impl Shell {
                     .items_center()
                     .gap(px(6.))
                     .child(icon(glyph, 14., theme::text()))
-                    .child(title),
+                    .child(div().flex_1().min_w_0().child(title)),
             )
             .child(
                 div().flex().gap(px(8.)).child(body).child(
@@ -1057,6 +1057,12 @@ impl Shell {
             Severity::Success,
             Topic::Purge,
         );
+        if state == "expired" {
+            let now = cx.background_executor().now();
+            feed.tick(now, false);
+            feed.tick(now + LIFETIME, true);
+            return;
+        }
         if state == "single" {
             return;
         }
@@ -1065,33 +1071,27 @@ impl Shell {
             Severity::Info,
             Topic::Account,
         );
-        match state {
-            "dismissed" => feed.close(feed.sequence),
-            "expired" => {
-                let now = cx.background_executor().now();
-                feed.tick(now, false);
-                feed.tick(now + LIFETIME, true);
-            }
-            _ => {
-                if matches!(state, "expanded" | "collapsed") {
-                    feed.message(
-                        tr!("Local data deleted.").to_owned(),
-                        Severity::Success,
-                        Topic::Delete,
-                    );
-                }
-                feed.message(
-                    tr!("Message not sent. Your draft is kept.").to_owned(),
-                    Severity::Warning,
-                    Topic::Outbox,
-                );
-                self.sync_notifications();
-                if state == "review" {
-                    self.show_history(window, cx);
-                } else if state != "collapsed" {
-                    self.notification_key("alt-t", window, cx);
-                }
-            }
+        if state == "dismissed" {
+            feed.close(feed.sequence);
+            return;
+        }
+        if matches!(state, "expanded" | "collapsed") {
+            feed.message(
+                tr!("Local data deleted.").to_owned(),
+                Severity::Success,
+                Topic::Delete,
+            );
+        }
+        feed.message(
+            tr!("Message not sent. Your draft is kept.").to_owned(),
+            Severity::Warning,
+            Topic::Outbox,
+        );
+        self.sync_notifications();
+        if state == "review" {
+            self.show_history(window, cx);
+        } else if state != "collapsed" {
+            self.notification_key("alt-t", window, cx);
         }
     }
 }

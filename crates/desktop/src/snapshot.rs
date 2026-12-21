@@ -358,6 +358,9 @@ pub fn capture(name: &str, output: &Path, width: f32, height: f32) -> anyhow::Re
             } else {
                 view.sync_focus(window, cx);
             }
+            if name == "notification-translated" {
+                crate::locale::choose("Deutsch");
+            }
             if let Some(prepare) = state.prepare {
                 prepare(view, window, cx);
             }
