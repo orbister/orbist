@@ -2,10 +2,10 @@
 
 Verdict: pass
 Majors: 0
-Desktop tree: `4c8d285a7b3c879ae846b585df678844fa74ec81`
+Desktop tree: `64c627446f812817bcbbd01aeb1cce16fd6f74fd`
 
-Capture: `target/visual/composer-placement-vi.png`, produced with `heavy cargo xtask snapshot main-rest composer-placement-codex composer-placement-vi`.
+Capture: `target/visual/composer-placement-vi.png`, produced with `target/debug/orbist --snapshot composer-placement-vi target/visual/composer-placement-vi.png 1440 900` (after building with `heavy cargo build --locked --package orbist-desktop --features snapshot --target-dir target`).
 
-The real GPUI frame shows all three placement labels in Vietnamese. Codex is cyan; Device and Claude retain normal text colour. The provider sandbox and checkout lines remain readable above the composer. Wrapped content stays below the complete waiting badge, without covering its words or the input.
+The real GPUI frame shows advice on its own line above a single centered row of all three Vietnamese placement labels (`Thiết bị`, `Đám mây · Claude`, `Đám mây · Codex`). Codex is cyan; Device and Claude retain normal text colour. Verification, sandbox boundary and checkout details each sit on one clean centered line above the composer. The full localized composer placeholder (`Nhờ thuyền phó…`) fits with the caret aligned before the first letter, the asking tether clears the placement strip along the left gutter to meet the composer, and the right icon rail shows crew grouped by state. (Pre-existing status bar text `this computer` remains untranslated outside this PR's scope.)
 
 The imported Main board remains unchanged. The placement strip follows the current design guide; sample crew and cloud details differ from that reference.

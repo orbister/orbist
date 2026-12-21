@@ -2,10 +2,10 @@
 
 Verdict: pass
 Majors: 0
-Desktop tree: `4c8d285a7b3c879ae846b585df678844fa74ec81`
+Desktop tree: `64c627446f812817bcbbd01aeb1cce16fd6f74fd`
 
-Capture: `target/visual/composer-placement-codex.png`, produced with `heavy cargo xtask snapshot main-rest composer-placement-codex composer-placement-vi`.
+Capture: `target/visual/composer-placement-codex.png`, produced with `target/debug/orbist --snapshot composer-placement-codex target/visual/composer-placement-codex.png 1440 900` (after building with `heavy cargo build --locked --package orbist-desktop --features snapshot --target-dir target`).
 
-The real GPUI frame shows all three placement labels in English. Codex is cyan; Device and Claude retain normal text colour. The provider sandbox and checkout lines remain readable above the composer. Wrapped content stays below the complete waiting badge, without covering its words or the input.
+The real GPUI frame shows advice on its own line above a single centered row of all three English placement labels. Codex is cyan; Device and Claude retain normal text colour. Verification, sandbox boundary and checkout details each occupy one clean centered line above the composer without awkward wrapping. The full composer placeholder ("Ask your first mate…") fits with the caret aligned before the first letter, the asking tether routes cleanly along the left gutter to the composer, and the right icon rail is intact.
 
 The imported Main board remains unchanged. The placement strip follows the current design guide; sample crew and cloud details differ from that reference.
