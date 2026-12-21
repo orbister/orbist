@@ -789,7 +789,7 @@ height = 1200
 [[state]]
 name = "settings-token-setup"
 width = 1280
-height = 1200
+height = 1840
 design = "Settings"
 
 [[state.board]]
@@ -800,7 +800,7 @@ height = 1200
 [[state]]
 name = "settings-routing-sim"
 width = 1280
-height = 1200
+height = 2250
 design = "Settings"
 
 [[state.board]]

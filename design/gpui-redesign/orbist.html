@@ -574,11 +574,19 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <div class="panel pad stack">
             <label class="option"><input type="checkbox" id="learning" role="switch">Learn preferences from repeated feedback</label>
             <label class="option"><input type="checkbox" id="s1-enabled" role="switch">Enable System 1</label>
-            <label class="option"><input type="checkbox" id="s1-token">Simulate a provider token in Secrets</label>
+            <label>API key · preview only <input type="password" id="s1-key" value="example" readonly disabled></label>
+            <div id="s1-setup" hidden>
+              <label>Provider <select id="s1-provider"><option>Clef</option><option>Jev</option><option>Gemini</option></select></label>
+              <button id="s1-save">Save and enable</button>
+              <button id="s1-cancel">Cancel</button>
+            </div>
+            <label class="option"><input type="checkbox" id="s1-token">Simulate a saved provider token</label>
+            <button id="s1-check">Check saved key</button><output id="s1-result"></output>
+            <p id="s1-sample"></p>
             <p class="small muted" id="s1-summary" aria-live="polite"></p>
             <div class="stat-grid">
-              <div class="stat"><span class="quiet small">Subscription saved (30d)</span><strong class="cyan" id="s1-saved"></strong></div>
-              <div class="stat"><span class="quiet small">System 1 spend</span><strong id="s1-spend"></strong></div>
+              <div class="stat"><span class="quiet small">Estimated savings · last 30 days</span><strong class="cyan" id="s1-saved"></strong></div>
+              <div class="stat"><span class="quiet small">Estimated System 1 spend</span><strong id="s1-spend"></strong></div>
               <div class="stat"><span class="quiet small">Account selection</span><strong class="mono">0 tokens</strong></div>
             </div>
             <div class="field">
@@ -1161,6 +1169,18 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       return row([label, hint, value]);
     };
     let html = (sections || []).map(([heading, rows]) => panel(heading, heading === "Updates" ? updateRows() : heading === "Dictation" ? dictation : rows.map(id === "general" ? generalRow : row).join(""))).join("");
+    if (id === "limits") html = panel("On this computer", `
+      <div class="list-row"><span class="grow">Spending budget<br><span class="small quiet">Warn at 80%, hold at 100% · $5 spent in this example</span></span><button id="budget-value"></button></div>
+      <form id="budget-form" hidden><label>Budget USD <input id="budget-input" type="number" min="0.000001" step="0.000001" required></label>
+        <button id="budget-save">Save</button><button type="button" id="budget-clear">Clear</button><button type="button" id="budget-cancel">Cancel</button></form>
+      <output id="budget-status"></output>
+      ${row(["Silence", "", "10 min"])}${row(["Large turn (tokens)", "", "200k"])}`) + html;
+    if (id === "routing") html += panel("Task simulator", `
+      <label>Task kind <select id="sim-kind"><option>Build</option><option>Review</option></select></label>
+      <label>Level <select id="sim-level"><option>Low</option><option>Medium</option><option>High</option></select></label>
+      <label>Stage <select id="sim-stage"><option>Build</option><option>Plan</option><option>Verify</option></select></label>
+      <label>Model <select id="sim-model"><option>Unassigned</option><option>Claude</option></select></label>
+      <button type="button" id="simulate-route">Simulate task</button><p role="status" id="sim-result">Local example · zero tokens</p>`);
     if (id === "appearance") html = panel("Preview", `<div class="list-row"><span class="grow"><strong>Review is ready</strong><br><span class="small quiet">Sample task · Your changes appear here as you adjust appearance.</span></span><span class="badge">Ready</span><span class="mono">ORB-123 · 2m</span></div>`) + html;
     if (id === "appearance") html += panel("Theme preview", `<label class="list-row">Theme <select id="preview-theme" aria-label="Theme">${["Dark", "Light", "Tokyo Night", "Dracula", "Catppuccin Mocha", "System"].map(name => `<option>${name}</option>`).join("")}</select></label><button id="undo-appearance" type="button"${previousTheme === null ? " hidden" : ""}>Undo appearance change</button>`);
     if (id === "appearance") html += panel("Motion", `<label class="list-row"><input id="motion-control" type="checkbox"${state.motion ? " checked" : ""}><span class="grow">Reduce motion<br><span class="small quiet">Keep orbit state cues still</span></span></label>`);
@@ -1216,7 +1236,26 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       undo.onclick = () => { previewTheme = previousTheme; previousTheme = null; state.previewTheme = previewTheme; save(); theme.value = previewTheme; undo.hidden = true; applyPreviewTheme(); };
       applyPreviewTheme();
     }
+    if (id === "limits") {
+      const form = $("budget-form"), field = $("budget-input"), value = $("budget-value");
+      const display = () => {
+        form.hidden = true;
+        value.hidden = false;
+        value.textContent = state.budget ? "$" + state.budget : "Not configured";
+        $("budget-status").textContent = !state.budget ? "" : state.budget <= 5 ? "Budget reached. Raise or clear to continue." : state.budget <= 6.25 ? "80% of budget spent" : "Within budget";
+      };
+      display();
+      value.onclick = () => { form.hidden = false; value.hidden = true; field.value = state.budget || ""; field.focus(); };
+      form.onsubmit = event => { event.preventDefault(); state.budget = field.valueAsNumber; save(); display(); };
+      $("budget-clear").onclick = () => { delete state.budget; save(); display(); };
+      $("budget-cancel").onclick = display;
+    }
     if (id === "routing") {
+      $("simulate-route").onclick = () => {
+        $("sim-result").textContent = $("sim-model").value === "Unassigned"
+          ? "No eligible route. Choose a model."
+          : [$("sim-kind").value, $("sim-stage").value, $("sim-level").value, "Claude", "Personal", "This computer · zero tokens"].join(" → ");
+      };
       const mode = $("route-mode");
       mode.value = routeMode;
       const update = () => {
@@ -2624,6 +2663,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const active = s1.enabled && $("s1-token").checked;
     $("learning").checked = state.learning === true;
     $("s1-enabled").checked = s1.enabled;
+    const pending = s1.enabled && !active;
+    $("s1-key").disabled = !pending;
+    $("s1-setup").hidden = !pending;
+    $("s1-sample").textContent = "Local sample estimate · 18,400 → " + (active && s1.compress ? "14,500" : "18,400") + " tokens · No provider call";
     $("s1-status").textContent = active ? "Active" : s1.enabled ? "Held · token required" : "Off";
     $("s1-chain").disabled = !active;
     const savedM = !active ? 0 : features.reduce((sum, [k, , , m]) => sum + (s1[k] ? m : 0), 0);
@@ -2635,7 +2678,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       `<label class="option"><input type="checkbox" data-s1="${key}"${active ? "" : " disabled"}${active && s1[key] ? " checked" : ""}><span>${label}<br><span class="small muted">${hint}</span></span></label>`
     ).join("");
     $("s1-summary").textContent = !s1.enabled ? "Off by default. Enable System 1 with a provider token to use these features."
-      : !active ? "On hold. Add a token in Secrets for the selected provider. Routing stays deterministic. This preview only simulates a token until reload."
+      : !active ? "Choose a provider, then save and enable. This preview only simulates a key until reload."
       : s1.cli
       ? "Applied to Orbist-launched harnesses and shared with standalone CLI hooks. Account selection stays deterministic with zero model tokens."
       : "Applied to Orbist-launched harnesses only. Account selection stays deterministic with zero model tokens.";
@@ -2650,6 +2693,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     renderSystem1();
   };
   $("s1-token").onchange = renderSystem1;
+  $("s1-save").onclick = () => { $("s1-token").checked = true; renderSystem1(); };
+  $("s1-cancel").onclick = () => { state.system1.enabled = false; save(); renderSystem1(); };
+  $("s1-check").onclick = () => { $("s1-result").textContent = $("s1-token").checked ? "Key found locally" : "No saved key"; };
   $("s1-chain").addEventListener("change", event => {
     state.system1.chain = event.target.value;
     save();

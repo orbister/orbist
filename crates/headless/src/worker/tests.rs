@@ -1925,3 +1925,31 @@ fn verified_diagnostics_controls_worker_health_trace() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn worker_budget_reads_its_own_limit_and_receipts_after_restart() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let profile = Profile {
+        project: 7,
+        repository: "repo".into(),
+        revision: 1,
+        driver: "codex".into(),
+        account: "system-codex".into(),
+        grants: vec!["read".to_owned()],
+    };
+    let programs = Programs::none();
+    let node = TestFleet::worker_node();
+    let mut worker = Worker::open(temp.path(), &programs, &node)?;
+    assert!(worker.pool_available(&profile)?);
+    execution::limits::configure(&mut worker.pools, None, &execution::limits::Limits {
+        ask_above_micros: Some(100),
+        ..Default::default()
+    })?;
+    execution::spend_reported_at(&mut worker.pools, "prior", "receipt", 9, 100, 1)?;
+    drop(worker);
+    let worker = Worker::open(temp.path(), &programs, &node)?;
+    assert!(!worker.pool_available(&profile)?);
+    let other = Worker::open(&temp.path().join("other"), &programs, &node)?;
+    assert!(other.pool_available(&profile)?);
+    Ok(())
+}

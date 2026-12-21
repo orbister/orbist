@@ -31,6 +31,25 @@ def settings_navigation(page):
         expect(page.locator("#settings-title")).to_have_text(title)
 
 
+def limits_and_routing(page):
+    page.click("#open-settings")
+    page.click('[data-settings-page="limits"]')
+    expect(page.locator("#budget-value")).to_have_text("Not configured")
+    page.click("#budget-value")
+    page.fill("#budget-input", "5")
+    page.click("#budget-save")
+    expect(page.locator("#budget-status")).to_contain_text("Budget reached")
+    page.click("#budget-value")
+    page.click("#budget-clear")
+    expect(page.locator("#budget-value")).to_have_text("Not configured")
+    page.click('[data-settings-page="routing"]')
+    page.click("#simulate-route")
+    expect(page.locator("#sim-result")).to_contain_text("No eligible route")
+    page.select_option("#sim-model", "Claude")
+    page.click("#simulate-route")
+    expect(page.locator("#sim-result")).to_contain_text("Claude → Personal")
+
+
 def narrow_navigation_real_fonts(page):
     page.set_viewport_size({"width": 640, "height": 480})
     page.click("#open-settings")
@@ -305,7 +324,8 @@ def preferences(page):
     page.check("#s1-enabled")
     expect(page.locator("#s1-status")).to_contain_text("token required")
     expect(page.locator("#s1-chain")).to_be_disabled()
-    page.check("#s1-token")
+    expect(page.locator("#s1-key")).to_be_enabled()
+    page.click("#s1-save")
     expect(page.locator("#s1-chain")).to_be_enabled()
     page.check("#learning")
     page.click("#back-stage")
@@ -455,7 +475,7 @@ def participation(page):
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=which("chromium"))
-        for journey in (settings_navigation, narrow_navigation_real_fonts, settings_search, keyboard_search, appearance_preview, automation_preview, secret_confirmation, unavailable_remote_pages, composer_placement, device_scope, updates, keyboard, legacy, managed_limits, configuration, preferences, move, stop, devices, approval, participation):
+        for journey in (settings_navigation, limits_and_routing, narrow_navigation_real_fonts, settings_search, keyboard_search, appearance_preview, automation_preview, secret_confirmation, unavailable_remote_pages, composer_placement, device_scope, updates, keyboard, legacy, managed_limits, configuration, preferences, move, stop, devices, approval, participation):
             errors = []
             page = start(browser, errors)
             try:
