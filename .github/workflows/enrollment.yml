@@ -1,0 +1,47 @@
+name: Enrollment stability 225
+on:
+  push:
+    branches: [datamonsterr/enrollment-225-matrix]
+permissions:
+  contents: read
+jobs:
+  enrollment:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      AWS_LC_SYS_PREBUILT_NASM: ${{ matrix.os == 'windows-2025' && '1' || '' }}
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: ${{ matrix.os == 'windows-2025' && 'rust-lld.exe' || '' }}
+    steps:
+      - name: Keep line endings as committed
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 88b427f0ae3bd490e8ee3ba29c4497484b8c90ec
+          persist-credentials: false
+      - name: Confirm tested commit
+        shell: bash
+        run: git rev-parse HEAD
+      - uses: ./.github/actions/ci-rust-cache
+        with:
+          family: tests-app
+          save-if: 'false'
+      - uses: ./.github/actions/ci-tool
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: Run enrollment suite 20 consecutive times without retries
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in {1..20}; do
+            echo "::group::Enrollment $attempt/20"
+            cargo nextest run --locked --profile ci -p orbist-headless --test enrollment --retries 0
+            echo "::endgroup::"
+            echo "Enrollment $attempt/20 passed" >> "$GITHUB_STEP_SUMMARY"
+          done
