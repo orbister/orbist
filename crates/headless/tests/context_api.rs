@@ -212,6 +212,33 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
         LocalReply::Done
     );
 
+    let custom_spec = repo_a.join("spec").join("overview.md");
+    assert_eq!(
+        client.call(&LocalRequest::SetSpecLocation {
+            project: 1,
+            path: "spec/overview.md".into(),
+        }),
+        LocalReply::Done
+    );
+    assert_eq!(
+        client.call(&LocalRequest::PublishSpec {
+            project: 1,
+            update: "u-spec-1".into(),
+            base: String::new(),
+            content: "# Custom Spec\nUpdated content.\n".into(),
+        }),
+        LocalReply::Done
+    );
+    assert!(custom_spec.is_file());
+
+    assert_eq!(
+        client.call(&LocalRequest::Fleet(fleet::Action::LivingSpec {
+            project: 1,
+            enabled: false,
+        })),
+        LocalReply::Done
+    );
+
     let LocalReply::Accepted { task: proj_task } =
         client.call(&LocalRequest::Submit(AskCommand::Ask {
             request: RequestId("proj-task-1".into()),
@@ -255,32 +282,6 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
             .any(|a| a.name == "shot.png" && a.missing)
     );
 
-    let custom_spec = repo_a.join("spec").join("overview.md");
-    assert_eq!(
-        client.call(&LocalRequest::SetSpecLocation {
-            project: 1,
-            path: "spec/overview.md".into(),
-        }),
-        LocalReply::Done
-    );
-    assert_eq!(
-        client.call(&LocalRequest::PublishSpec {
-            project: 1,
-            update: "u-spec-1".into(),
-            base: String::new(),
-            content: "# Custom Spec\nUpdated content.\n".into(),
-        }),
-        LocalReply::Done
-    );
-    assert!(custom_spec.is_file());
-
-    assert_eq!(
-        client.call(&LocalRequest::Fleet(fleet::Action::LivingSpec {
-            project: 1,
-            enabled: false,
-        })),
-        LocalReply::Done
-    );
     let before_spec = fs::read_to_string(&custom_spec).unwrap();
     assert_eq!(
         client.call(&LocalRequest::RecordEvidence {
