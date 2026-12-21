@@ -5383,6 +5383,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+ "memoffset",
 ]
 
 [[package]]
@@ -6238,6 +6239,7 @@ dependencies = [
  "interprocess",
  "mdns-sd",
  "minisign",
+ "nix 0.31.4",
  "open",
  "orbist-cloud",
  "orbist-domain",

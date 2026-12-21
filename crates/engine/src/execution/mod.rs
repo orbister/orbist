@@ -21,6 +21,8 @@ mod models;
 mod native;
 pub(crate) use native::Driver;
 mod opener;
+mod peers;
+pub use peers::{LocalPeer, local_peer};
 mod pi;
 mod placement;
 mod pools;
