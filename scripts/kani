@@ -50,6 +50,9 @@ awk '
     /^VERIFICATION:- FAILED$/ && clean && !covers {
         print "Solver stopped without a result for " harness " (likely the CI memory limit). Shrink or split it."
     }
+    /^CBMC failed with status [0-9]+$/ {
+        print "CBMC stopped (status " $5 ") for " harness " (likely the CI memory limit). Rerun it with --verbose."
+    }
     /^thread .* panicked at kani-driver\/src\/cbmc_output_parser\.rs/ {
         print "Kani could not read the solver output for " harness " (likely the CI memory limit). Shrink or split it."
     }
