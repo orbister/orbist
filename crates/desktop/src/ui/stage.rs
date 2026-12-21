@@ -888,10 +888,7 @@ mod tests {
                     let t = f32::from(step) / 100.0;
                     let (x, y) = bezier(start, c1, c2, end, t);
                     if y >= PLACEMENT_TOP && x > composer_left - 0.5 {
-                        assert!(
-                            (end == (composer_left, composer_mid_y)) && step == 100,
-                            "tether enters placement area at ({x}, {y}) for stage height {height}"
-                        );
+                        assert!(end == (composer_left, composer_mid_y) && step == 100);
                     }
                 }
                 start = end;
