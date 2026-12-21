@@ -136,9 +136,11 @@ PYTHONDONTWRITEBYTECODE=1 run_check 'Release notes tests' python3 -m unittest sc
 run_check 'Dev watch' python3 -B -m unittest scripts/dev_watch_test.py
 run_check 'Debug trace replay' python3 -B -m unittest scripts/debug_trace_test.py
 run_check 'System 1 offline goldens' python3 -B -m unittest discover -s evals/system1
+run_check 'Journey probes' python3 -B -m unittest discover -s .agents/skills/multidevice-test/tests -p 'test_probes_*.py'
 run_check 'Installer syntax' sh -n packaging/install/install.sh
 run_check 'Installer behaviour' python3 scripts/install_test.py
 run_check 'Release packaging' python3 scripts/package_test.py
+run_check 'Release matrix verifier' python3 -B -m unittest scripts/verify_release_matrix_test.py
 run_check 'Rust format' cargo fmt --all --check
 run_check 'Rust comments' cargo --locked xtask no-comments
 run_check 'Debug trace coverage' cargo --locked xtask trace-coverage

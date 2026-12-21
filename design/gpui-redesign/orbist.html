@@ -15,6 +15,12 @@
     --font: "Space Grotesk", system-ui, sans-serif;
     --mono: "JetBrains Mono", ui-monospace, monospace;
   }
+  :root[data-light="true"] {
+    color-scheme: light;
+    --void: #f2f5fb; --chrome: #e9eef8; --surface: #e9eef8; --raised: #fff;
+    --ink: #141b2d; --muted: #3a4560; --quiet: #55617c; --line: #3c50804d;
+    --edge: #3c508073; --cyan: #1a6f95; --ember: #a85410; --lava: #bd3620;
+  }
   *, *::before, *::after { box-sizing: border-box; }
   [hidden] { display: none !important; }
   body { margin: 0; background: var(--void); color: var(--ink); font: 14px/1.5 var(--font); }
@@ -271,7 +277,8 @@
     .settings { grid-template-columns: minmax(0, 1fr); }
     .settings-nav { display: flex; flex-wrap: wrap; padding: 7px 9px; border-inline-end: 0; border-bottom: 1px solid var(--line); }
     .settings-nav button { width: auto; font-size: 12px; }
-    .settings-nav .eyebrow { display: none; }
+    .settings-nav > .eyebrow { display: none; }
+    #settings-pages { width: 100%; }
     .settings-main { padding-top: 22px; }
     .device-layout { grid-template-columns: minmax(0, 1fr); }
     .map-node { font-size: 12px; }
@@ -546,23 +553,23 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     <nav class="settings-nav" aria-label="Settings sections">
       <p class="eyebrow">Settings</p>
       <button class="plain" type="button" id="back-stage"><svg class="i" aria-hidden="true"><use href="#i-back"/></svg>First mate</button>
+      <label class="sr-only" for="settings-search">Find a setting</label><input id="settings-search" type="search" placeholder="Find a setting">
+      <p id="settings-search-empty" hidden>No matching pages. Try another search.</p>
       <div id="settings-pages"></div>
     </nav>
     <div class="settings-main">
       <header>
-        <label id="device-picker" style="float:right" hidden>Device
+        <label id="device-picker" style="float:right" hidden>
           <select id="device-target" class="button" aria-label="Device"></select>
         </label>
-        <div id="device-banner" role="status" hidden></div>
         <nav class="eyebrow crumbs" id="settings-eyebrow" aria-label="Settings path">Settings</nav>
+        <div id="device-banner" role="status" hidden></div>
         <h1 id="settings-title" tabindex="-1">General</h1>
         <p class="muted" id="settings-lede"></p>
       </header>
       <div id="settings-page">
         <section class="settings-section" id="system1" aria-labelledby="system1-title">
           <p>Skills · orbist-config (built in) · Web search · Add a search service · Image generation</p>
-          <label>Routing mode <select id="route-mode"><option>Active</option><option>Preview</option><option>Upstream</option></select></label>
-          <p id="route-explanation" aria-live="polite">Claude · Personal · claude-sonnet · Known allowance · Skipped Work (policy) · No wait · High / Build</p>
           <header class="section-head row spread wrap"><h2 id="system1-title">System 1 &amp; token savings</h2><span class="badge" id="s1-status"></span></header>
           <div class="panel pad stack">
             <label class="option"><input type="checkbox" id="learning" role="switch">Learn preferences from repeated feedback</label>
@@ -1093,7 +1100,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     ["Work", "automation", "Automation", "pulse", "Work your first mate starts on its own.", [
       ["Automations", [["Nightly dependency check", "Every night", "Active"], ["Weekly summary", "Every Monday", "Paused"], ["Heavy tasks", "Allowed commands · hook outcome", "Host load"], ["Registered processes", "Command and start time", "Check"]]],
       ["Inbox", [["east · Issue", "Fix checkout", "Awaiting triage"], ["west · Pull request", "Update dependencies", "Refused · no active approved intake rule"]]]]],
-    ["Intelligence", "models", "Models and routing", "pulse", "Choose how System 1 routes decisions and saves tokens.", $("system1")],
+    ["Intelligence", "models", "Models and routing", "pulse", "System 1 uses smaller models and local rules to reduce token use. Provider calls may incur costs.", $("system1")],
     ["Connections", "integrations", "Integrations", "switch", "What Orbist can reach, and what it may do there.", [
       ["Connected", [["GitHub", "Commit identity and pull requests", "Connected"], ["docs", "Coordinator program · Ask me", "Show command"], ["Team search", "Server · Always", "Check now"], ["MCP server", "Absolute program path or HTTPS URL", "Connect"]]]]],
     ["Connections", "secrets", "Secrets", "shield", "Keys and sign-ins, kept in the keyring and lent for one task.", [
@@ -1104,7 +1111,29 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ["Work", [["All", "Global and projects", "<details><summary>Wrapped</summary>orbist · 55% · 12.7M tokens</details>"]]],
       ["Tokens per model", [["gpt-5.5-codex", "", "7.0M"], ["claude-sonnet-5-5", "", "5.7M"]]], ["Recent tasks", [["Fit routing on one row", "FM3K-112 · codex", "307k · $1.84 estimated"], ["Review", "Claude", "$0.25 reported"]]]]]
   ];
+  // Match the desktop sidebar while retaining existing page IDs for old links.
+  const pageById = id => settingsPages.find(page => page[1] === id);
+  pageById("intelligence")[0] = "Intelligence";
+  pageById("intelligence")[2] = "Accounts";
+  pageById("models")[2] = "Token optimization";
+  pageById("usage")[0] = "Intelligence";
+  pageById("usage")[2] = "Usage & costs";
+  pageById("usage")[5].unshift(["Recent usage", [["Today · UTC", "All work", "394k tokens · $0.98 estimated"], ["Last 7 days · UTC", "All work", "3.1M tokens · $7.72 estimated"]]]);
+  pageById("appearance")[5] = pageById("appearance")[5].filter(([name]) => name !== "Theme");
+  for (const id of ["general", "appearance", "keyboard", "panels"]) pageById(id)[0] = "Personal";
+  for (const id of ["projects", "runbooks", "automation"]) pageById(id)[0] = "Workspace";
+  settingsPages.push(
+    ["Intelligence", "routing", "Routing", "pulse", "Where each kind of task goes first, and what it falls back to.", [["Levels", [["First mate", "", "Claude"]]], ["Task routing", [["Routing mode", "", '<select id="route-mode" aria-label="Routing mode"><option>Active</option><option>Preview</option><option>Upstream</option></select>'], ["Latest route", "", '<span id="route-explanation"></span>']]]]],
+    ["Intelligence", "limits", "Limits & safeguards", "shield", "When work pauses, stops or asks you first.", [["Limits", [["Usage reporting", "", "On"], ["Summarize at", "", "Each model's limit"]]]]]
+  );
+  const settingsOrder = ["intelligence", "routing", "models", "usage", "limits", "general", "appearance", "keyboard", "panels", "projects", "runbooks", "automation", "devices", "integrations", "secrets", "observe"];
+  settingsPages.sort((a, b) => settingsOrder.indexOf(a[1]) - settingsOrder.indexOf(b[1]));
   let settingsPage = "general";
+  let keyboardQuery = "";
+  let routeMode = "Active";
+  let previewTheme = state.previewTheme || "Dark", previousTheme = null;
+  const applyPreviewTheme = () => { document.documentElement.dataset.light = String(previewTheme === "Light" || (previewTheme === "System" && matchMedia("(prefers-color-scheme: light)").matches)); };
+  applyPreviewTheme();
 
   const updateVersion = "v0.2.0";
   let updateReady = false, updated = false, updateFailure = "";
@@ -1175,7 +1204,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   let selectedComputer = 0;
   function renderScope(id) {
     const controls = {
-      intelligence: [["Preset", "Balanced", "Background"], ["Cap", 1, 2], ...(selectedComputer ? [["Routing", "Automatic", "Explicit only"]] : [])],
+      intelligence: [], models: [], usage: [], limits: [],
+      routing: [["Preset", "Balanced", "Background"], ["Cap", 1, 2], ...(selectedComputer ? [["Routing", "Automatic", "Explicit only"]] : [])],
       projects: [["Tool prompts", "Inherit", "Ask before tools"]],
       integrations: [["MCP", "Configured", "Disabled"]],
       secrets: [["Credential reference", "Automatic", selectedComputer ? "system-codex" : "OpenRouter"]],
@@ -1186,7 +1216,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     if (!scoped) return;
     const target = computers[selectedComputer];
     $("device-target").innerHTML = computers.map((d,i) =>
-      `<option value="${i}" ${i === selectedComputer ? "selected" : ""}>● ${d.name}${d.offline ? " · Offline" : ""} · rev ${d.applied}/${d.revision}</option>`).join("");
+      `<option value="${i}" ${i === selectedComputer ? "selected" : ""}>● ${d.name}${d.offline ? " · Offline" : ""}</option>`).join("");
     $("device-target").onchange = event => { selectedComputer = Number(event.target.value); renderSettings(); };
     const pending = target.applied !== target.revision ? ` · Pending rev ${target.revision} · applies when ${target.name} reconnects` : "";
     $("device-banner").textContent = "Editing " + target.name + (target.offline ? " · Stale · last contact 15 min ago" : "") + pending;
@@ -1213,12 +1243,31 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       $("device-banner").append(" ", edit);
     }
   }
+  function filterSettingsPages() {
+    const query = $("settings-search").value.trim().toLowerCase();
+    const aliases = {intelligence:"providers subscriptions", routing:"models assignments reasoning", models:"models system 1 decisions savings", usage:"usage quotas spend", limits:"limits budgets approvals", general:"startup notifications updates files dictation", appearance:"theme fonts color size motion", keyboard:"shortcuts keys bindings", panels:"layout rails visibility", projects:"folders repositories access", runbooks:"workflows guidance steps", automation:"schedules triggers rules", devices:"computers pairing workers", integrations:"services mcp tools", secrets:"credentials keys vault"};
+    let shown = 0;
+    $("settings-pages").querySelectorAll("button[data-settings-page]").forEach(button => {
+      const key = button.dataset.settingsPage;
+      const group = settingsPages.find(page => page[1] === key)?.[0] || "";
+      button.hidden = query && !(button.textContent + " " + group + " " + (aliases[key] || "")).toLowerCase().includes(query);
+      if (!button.hidden) shown++;
+    });
+    $("settings-pages").querySelectorAll("p.eyebrow").forEach(heading => {
+      let item = heading.nextElementSibling, visible = false;
+      while (item && !item.matches("p.eyebrow")) { if (item.matches("button") && !item.hidden) visible = true; item = item.nextElementSibling; }
+      heading.hidden = !visible;
+    });
+    $("settings-search-empty").hidden = shown > 0;
+  }
+  $("settings-search").addEventListener("input", filterSettingsPages);
   function renderSettings() {
     const [group, id, title, , lede, sections] = settingsPages.find(page => page[1] === settingsPage);
     $("settings-pages").innerHTML = settingsPages.map(([name, key, label, glyph], index) =>
       (name !== settingsPages[index - 1]?.[0] ? `<p class="eyebrow">${name}</p>` : "") +
       `<button class="plain" type="button" data-settings-page="${key}"${key === settingsPage ? ' aria-current="location"' : ""}>${icon(glyph)}${label}</button>` +
       (key === "devices" && settingsPage === "devices" ? '<button class="plain settings-child" type="button" data-settings-page="devices" data-child="cloud">Personal cloud</button>' : "")).join("");
+    filterSettingsPages();
     renderScope(id);
     $("settings-eyebrow").innerHTML = `<button class="plain crumb" type="button" data-settings-page="general" aria-label="Back: Settings">Settings</button> / <span aria-current="page">${title}</span>`;
     $("settings-title").textContent = title;
@@ -1226,17 +1275,23 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("devices-page").hidden = id !== "devices";
     if (!$("device-picker").hidden && selectedComputer !== 0) {
       const target = computers[selectedComputer];
-      $("settings-page").textContent = id === "intelligence" && !target.offline ? "Codex · Sign in on " + target.name : "";
+      const pane = $("settings-page");
+      pane.replaceChildren();
+      if (["models", "usage", "limits"].includes(id)) {
+        const message = document.createElement("p");
+        message.textContent = "This page is unavailable on " + target.name + ". Choose this computer to continue.";
+        const choose = document.createElement("button");
+        choose.type = "button";
+        choose.textContent = "Choose this computer";
+        choose.onclick = () => { selectedComputer = 0; renderSettings(); };
+        pane.append(message, choose);
+      } else if (id === "intelligence" && !target.offline) {
+        pane.textContent = "Codex · Sign in on " + target.name;
+      }
       return;
     }
     if (id === "models") {
       $("settings-page").replaceChildren(sections);
-      $("route-mode").onchange = event => {
-        const mode = event.target.value;
-        $("route-explanation").textContent = mode === "Active"
-          ? "Claude · Personal · claude-sonnet · Known allowance · Skipped Work (policy) · No wait · High / Build"
-          : "Codex · Work · gpt-5.5 · Unknown allowance · Waiting for quota" + (mode === "Preview" ? " · Compare claude-sonnet on Personal" : "");
-      };
       renderSystem1();
       return;
     }
@@ -1259,8 +1314,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       return row([label, hint, value]);
     };
     let html = (sections || []).map(([heading, rows]) => panel(heading, heading === "Updates" ? updateRows() : heading === "Dictation" ? dictation : rows.map(id === "general" ? generalRow : row).join(""))).join("");
+    if (id === "appearance") html = panel("Preview", `<div class="list-row"><span class="grow"><strong>Review is ready</strong><br><span class="small quiet">Sample task · Your changes appear here as you adjust appearance.</span></span><span class="badge">Ready</span><span class="mono">ORB-123 · 2m</span></div>`) + html;
+    if (id === "appearance") html += panel("Theme preview", `<label class="list-row">Theme <select id="preview-theme" aria-label="Theme">${["Dark", "Light", "Tokyo Night", "Dracula", "Catppuccin Mocha", "System"].map(name => `<option>${name}</option>`).join("")}</select></label><button id="undo-appearance" type="button"${previousTheme === null ? " hidden" : ""}>Undo appearance change</button>`);
     if (id === "appearance") html += panel("Motion", `<label class="list-row"><input id="motion-control" type="checkbox"${state.motion ? " checked" : ""}><span class="grow">Reduce motion<br><span class="small quiet">Keep orbit state cues still</span></span></label>`);
-    if (id === "keyboard") html = shortcuts.map(([group, rows]) => panel(group, rows.map(([name, keys]) => {
+    if (id === "keyboard") html = '<div class="list-row"><button id="key-test" type="button">Test shortcuts</button><span id="key-test-result" role="status"></span><label>Search keys <input id="key-filter" type="search"></label></div><p id="key-empty" hidden>No matching shortcuts. Try another search.</p>' + shortcuts.map(([group, rows]) => panel(group, rows.map(([name, keys]) => {
       const cap = keys.replace("⌘", keyPrefix).replace("⇧", "Shift+").replace("⌥", "Alt+");
       const hint = keys === "Ctrl+Tab" ? ` · ${keyPrefix}. in preview` : "";
       return `<div class="list-row"><span class="grow">${name}</span><kbd>${cap}${hint}</kbd></div>`;
@@ -1274,6 +1331,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <div id="account-edit" hidden><select aria-label="Account setting" id="account-setting">${["Rename","Use on","Bind first mate","Bind crewmate","Share account","Model slot","Token price","Spending budget","Reserve for interactive","Concurrency cap","Cooldown","Pause","Resume","Disconnect"].map(name => `<option>${name}</option>`).join("")}</select>
       <input id="account-value" aria-label="Setting value"><button id="account-save">Save</button><button id="account-cancel">Cancel</button></div>
       <div role="status" id="account-status">Preview only · Never enter a real key</div>`) + html;
+    if (id === "automation") html += panel("Schedule preview", `<div class="list-row"><span class="grow">Example · every day at 08:30 · UTC</span><button id="automation-preview" type="button">Preview</button></div><p id="automation-preview-result" role="status">Sample only · No work will run.</p>`);
+    if (id === "secrets") html = panel("Secrets", `
+      <div class="list-row"><span class="grow">EXAMPLE_KEY · Available · used by a sample task</span><button id="secret-end">End access</button></div>
+      <div class="list-row" id="secret-confirm" hidden><span class="grow">End access for EXAMPLE_KEY? Affected use: sample task</span><button id="secret-cancel">Cancel</button><button id="secret-confirm-end">End access</button></div>
+      <p id="secret-status" role="status">Preview only</p>`) + html;
     if (id === "projects") html += panel("Import agent-home", `
       <label class="list-row">Source folder on this computer <input id="import-source" placeholder="/home/example"></label>
       <label class="list-row">New destination folder <input id="import-target" placeholder="Leave blank to choose automatically"></label>
@@ -1283,6 +1345,73 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <div class="list-row"><button id="import-preview">Preview</button><button id="import-cancel" hidden>Cancel</button><button id="import-apply" disabled>Import</button></div>
       <div role="status" id="import-result"></div>`);
     $("settings-page").innerHTML = html;
+    if (id === "appearance") {
+      const theme = $("preview-theme"), undo = $("undo-appearance");
+      theme.value = previewTheme;
+      theme.onchange = () => { previousTheme = previewTheme; previewTheme = theme.value; state.previewTheme = previewTheme; save(); undo.hidden = false; applyPreviewTheme(); };
+      undo.onclick = () => { previewTheme = previousTheme; previousTheme = null; state.previewTheme = previewTheme; save(); theme.value = previewTheme; undo.hidden = true; applyPreviewTheme(); };
+      applyPreviewTheme();
+    }
+    if (id === "routing") {
+      const mode = $("route-mode");
+      mode.value = routeMode;
+      const update = () => {
+        routeMode = mode.value;
+        $("route-explanation").textContent = routeMode === "Active"
+          ? "Claude · Personal · claude-sonnet · Known allowance · Skipped Work (policy) · No wait · High / Build"
+          : "Codex · Work · gpt-5.5 · Unknown allowance · Waiting for quota" + (routeMode === "Preview" ? " · Compare claude-sonnet on Personal" : "");
+      };
+      mode.onchange = update;
+      update();
+    }
+    if (id === "keyboard") {
+      const filter = $("key-filter");
+      const testButton = $("key-test");
+      let testing = false;
+      testButton.onclick = () => {
+        testing = true;
+        $("key-test-result").textContent = "Press a shortcut to see its action.";
+        testButton.focus();
+      };
+      testButton.onkeydown = event => {
+        if (!testing || ["Control", "Meta", "Shift", "Alt"].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        testing = false;
+        const key = event.key === "Escape" ? "Esc" : event.key === "ArrowLeft" ? "←" : event.key === "ArrowRight" ? "→" : event.key.toUpperCase();
+        const cap = (event.metaKey ? "⌘" : event.ctrlKey ? "Ctrl+" : "") + (event.shiftKey ? "Shift+" : "") + (event.altKey ? "Alt+" : "") + key;
+        const found = shortcuts.flatMap(([, rows]) => rows).find(([, keys]) => keys.replace("⌘", keyPrefix).replace("⇧", "Shift+").replace("⌥", "Alt+") === cap);
+        $("key-test-result").textContent = found ? "Would run: " + found[0] : "No action assigned";
+      };
+      filter.value = keyboardQuery;
+      const update = () => {
+        keyboardQuery = filter.value;
+        const query = keyboardQuery.toLowerCase().trim();
+        let count = 0;
+        $("settings-page").querySelectorAll(".settings-section").forEach(section => {
+          let shown = 0;
+          section.querySelectorAll(".list-row").forEach(row => {
+            row.hidden = !row.textContent.toLowerCase().includes(query);
+            if (!row.hidden) shown++;
+          });
+          section.hidden = !shown;
+          count += shown;
+        });
+        $("key-empty").hidden = count > 0;
+      };
+      filter.oninput = update;
+      update();
+    }
+    if (id === "automation") {
+      $("automation-preview").onclick = () => {
+        $("automation-preview-result").textContent = "Sample · Next: 2025-01-01 08:30 UTC, 2025-01-02 08:30 UTC, 2025-01-03 08:30 UTC · No work will run.";
+      };
+    }
+    if (id === "secrets") {
+      $("secret-end").onclick = () => { $("secret-confirm").hidden = false; };
+      $("secret-cancel").onclick = () => { $("secret-confirm").hidden = true; };
+      $("secret-confirm-end").onclick = () => { $("secret-confirm").hidden = true; $("secret-status").textContent = "Access ended · Preview only"; };
+    }
     if (id === "projects") {
       const source = $("import-source"), target = $("import-target"), mode = $("import-mode");
       const review = $("import-review"), risk = $("import-risk"), ack = $("import-ack");

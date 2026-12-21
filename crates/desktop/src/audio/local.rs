@@ -61,7 +61,7 @@ impl Recording for Microphone {
         if std::fs::write(&wav, wave).is_err() {
             return Ok(failed());
         }
-        let Ok(output) = Command::new("whisper-cli")
+        let Ok(output) = Command::new(super::resolve_tool("whisper-cli"))
             .arg("-m")
             .arg(model)
             .args(["-l", "auto", "-nt", "-sns", "-f"])

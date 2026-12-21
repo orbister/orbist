@@ -801,3 +801,23 @@ width = 1440
 height = 900
 props = {showKey=false}
 state = {sel=""}
+name = "settings-schedule-preview"
+width = 1280
+height = 1080
+design = "Settings"
+
+[[state.board]]
+file = "Set-AutomationRule.dc.html"
+width = 1280
+height = 940
+
+[[state]]
+name = "settings-schedule-preview-long"
+width = 1280
+height = 1080
+design = "Settings"
+
+[[state.board]]
+file = "Set-AutomationRule.dc.html"
+width = 1280
+height = 940

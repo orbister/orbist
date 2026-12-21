@@ -93,6 +93,18 @@ fn expand(folder: &str) -> PathBuf {
 }
 
 impl Home {
+    fn stale_as_of(&self, providers: &[desktop::Account]) -> Option<String> {
+        orbist_trace::skip!("Display latest stale quota timestamp");
+        providers
+            .iter()
+            .filter_map(|account| {
+                let standing = self.meter(&account.sign_in.identity).standing?;
+                matches!(standing.allowance, Allowance::Stale(_)).then_some(standing.read_at?)
+            })
+            .max()
+            .map(format_utc_time)
+    }
+
     fn shortage(&self, account: &desktop::Account) -> Option<Shortage> {
         orbist_trace::skip!("Derives shortage advice only from a confirmed zero");
 
@@ -2760,11 +2772,42 @@ fn format_utc_time(ms: u64) -> String {
     )
 }
 
+fn recent_usage(selected: &[desktop::Spend], now: u64) -> (Option<Amount>, Option<Amount>, bool) {
+    orbist_trace::skip!("Summarize recent usage for display");
+    let day = now / DAY;
+    let amount_since = |first: u64| {
+        let dated: Vec<_> = selected
+            .iter()
+            .filter(|spend| {
+                spend
+                    .at
+                    .is_some_and(|at| at <= now && (first..=day).contains(&(at / DAY)))
+            })
+            .collect();
+        (!dated.is_empty()).then(|| Used::of(dated).amount())
+    };
+    let today_amount = amount_since(day);
+    let week_amount = amount_since(day.saturating_sub(6));
+    let incomplete_dates = selected
+        .iter()
+        .any(|spend| spend.at.is_none_or(|at| at > now));
+    (today_amount, week_amount, incomplete_dates)
+}
+
+fn costs_by(
+    spends: &[desktop::Spend],
+    key: &dyn Fn(&desktop::Spend) -> String,
+) -> Vec<(String, u64)> {
+    orbist_trace::skip!("Group displayed usage costs");
+    grouped(
+        &spends
+            .iter()
+            .map(|spend| (key(spend), spend.cost))
+            .collect::<Vec<_>>(),
+    )
+}
+
 impl UsageSource for Home {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Usage board assembles related display data"
-    )]
     fn usage(&self, days: u16, work: usize) -> UsageBoard {
         orbist_trace::skip!("Read-only usage listing for display");
         let providers = self.accounts();
@@ -2780,15 +2823,16 @@ impl UsageSource for Home {
         let task = |charge: &str| tasks.iter().find(|(id, ..)| id == charge);
         let chosen_entry = work.checked_sub(1).and_then(|index| targets.get(index));
 
-        let since = today().saturating_sub(u64::from(days.max(1)) - 1);
+        let now = now_millis();
+        let day = now / DAY;
+        let since = day.saturating_sub(u64::from(days.max(1)) - 1);
         let savings = self.system1_savings(
             since,
             chosen_entry.map(|(name, target)| (*target, name.as_str())),
             &providers,
         );
-        let spends: Vec<_> = spends
+        let selected: Vec<_> = spends
             .into_iter()
-            .filter(|spend| spend.at.is_none_or(|at| at / DAY >= since))
             .filter(|spend| {
                 work == 0
                     || chosen_entry.is_some_and(|(_, target)| {
@@ -2796,16 +2840,14 @@ impl UsageSource for Home {
                     })
             })
             .collect();
+        let (today_amount, week_amount, incomplete_dates) = recent_usage(&selected, now);
+        let spends: Vec<_> = selected
+            .into_iter()
+            .filter(|spend| spend.at.is_none_or(|at| at / DAY >= since))
+            .collect();
         let used = Used::of(&spends);
         let total = used.tokens;
-        let by = |key: &dyn Fn(&desktop::Spend) -> String| {
-            grouped(
-                &spends
-                    .iter()
-                    .map(|spend| (key(spend), spend.cost))
-                    .collect::<Vec<_>>(),
-            )
-        };
+        let by = |key: &dyn Fn(&desktop::Spend) -> String| costs_by(&spends, key);
         let works = by(&|spend| {
             task(&spend.charge).map_or_else(|| tr!("Other work").to_owned(), |task| task.1.clone())
         });
@@ -2814,6 +2856,9 @@ impl UsageSource for Home {
         let charged = by(&|spend| spend.charge.clone()).len();
         let records = self.link.records();
         UsageBoard {
+            today: today_amount,
+            last_seven_days: week_amount,
+            incomplete_dates,
             context_days: chosen_entry.map_or_else(|| self.context_days(since), |_| Vec::new()),
             savings,
             days,
@@ -2860,14 +2905,7 @@ impl UsageSource for Home {
                 .iter()
                 .filter_map(|account| self.shortage(account))
                 .collect(),
-            stale_as_of: providers
-                .iter()
-                .filter_map(|account| {
-                    let standing = self.meter(&account.sign_in.identity).standing?;
-                    matches!(standing.allowance, Allowance::Stale(_)).then_some(standing.read_at?)
-                })
-                .max()
-                .map(format_utc_time),
+            stale_as_of: self.stale_as_of(&providers),
         }
     }
 
@@ -2972,12 +3010,9 @@ impl SecretSource for Home {
             scopes,
         }
     }
-    fn end_access(&self, name: &str) {
+    fn end_access(&self, name: &str) -> Result<(), String> {
         orbist_trace::skip!("The service records revocation without names");
-        report(
-            self.credential(LocalRequest::RemoveSecret { name: name.into() }),
-            "remove the secret",
-        );
+        self.credential(LocalRequest::RemoveSecret { name: name.into() })
     }
 
     fn add_secret(&self, name: &str, value: &str) -> Result<(), String> {
@@ -3248,8 +3283,12 @@ impl IntelligenceSource for Home {
                         first_mate: account.first_mate,
                         plan: match standing.map_or(Allowance::Unknown, |value| value.allowance) {
                             Allowance::Unknown => tr!("allowance unknown").to_owned(),
-                            Allowance::Fresh(left) => tr!("{left} left", left = left),
-                            Allowance::Stale(left) => tr!("{left} left, stale", left = left),
+                            Allowance::Fresh(left) => {
+                                tr!("{left} remaining · units unavailable", left = left)
+                            }
+                            Allowance::Stale(left) => {
+                                tr!("{left} remaining · units unavailable · stale", left = left)
+                            }
                         },
                         used: meter.used,
                         expected: standing.and_then(|value| value.expected),

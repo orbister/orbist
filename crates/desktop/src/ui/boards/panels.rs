@@ -66,9 +66,11 @@ fn zone_box() -> gpui::Div {
 }
 
 fn miniature(entries: &[PanelEntry]) -> AnyElement {
+    orbist_trace::skip!("Render the current panel layout without changing it");
     let rail = |right: bool| {
         div()
-            .w(px(200.0))
+            .flex_1()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap(px(12.0))
@@ -111,21 +113,26 @@ fn miniature(entries: &[PanelEntry]) -> AnyElement {
         a0 = count(false),
         a1 = count(true)
     ));
-    let stage = zone_box().flex_1().justify_center().px(px(10.0)).child(
-        div()
-            .h(px(64.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(theme::hairline_strong())
-            .bg(theme::accent_fill())
-            .shadow(vec![BoxShadow {
-                color: theme::accent().opacity(0.2),
-                offset: point(px(0.0), px(0.0)),
-                blur_radius: px(18.0),
-                spread_radius: px(0.0),
-                inset: false,
-            }]),
-    );
+    let stage = zone_box()
+        .flex_1()
+        .min_w_0()
+        .justify_center()
+        .px(px(10.0))
+        .child(
+            div()
+                .h(px(64.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(theme::hairline_strong())
+                .bg(theme::accent_fill())
+                .shadow(vec![BoxShadow {
+                    color: theme::accent().opacity(0.2),
+                    offset: point(px(0.0), px(0.0)),
+                    blur_radius: px(18.0),
+                    spread_radius: px(0.0),
+                    inset: false,
+                }]),
+        );
     card()
         .p(px(22.0))
         .child(

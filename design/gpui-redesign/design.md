@@ -103,7 +103,21 @@ Boards: `Pan-Rails`, `Pan-Anatomy`, `Pan-Details`.
 
 ## Settings
 
-In the 40 px Settings bar put Device immediately left of Settings on Intelligence, Integrations, Secrets, Projects and Observe when at least two computers are enrolled. Combine a state dot, name, text status and rev applied/desired. Open the list below the bar, aligned right. Begin the column with Editing and the selected name. Remember the selection on return. Show Preset (Balanced or Background) and Cap (one or two agent slots) with the applied value, source, optional policy limit and desired override. Hide local forms for a remote selection. Offline shows last contact and pending revision. A lost enrollment stays unavailable until an explicit selection. Offer Sign in on the named machine beside Codex when online. Show worker routing on Intelligence. Integrations switches configured MCP access. Secrets lists available and missing references, cycling only through available choices and Automatic. Projects can require tool prompts. Observe shows free memory and the health trace setting. Panels always edits the local desktop layout and hides Device, as approved by the owner for #218. Appearance, Keyboard, Devices and local recovery also hide Device.
+The sidebar groups Accounts, Routing, Token optimization, Usage & costs and Limits & safeguards under Intelligence; General, Appearance, Keyboard and Panels under Personal; Projects, Runbooks and Automation under Workspace; and Devices, Integrations and Secrets under Connections. The group labels are not selectable. The sidebar search filters pages by name and common setting terms. On narrow windows, wrap the groups above the page. Routing includes model assignments; Token optimization leads with estimated savings and System 1 overhead for the last 30 days.
+
+Each row has one scope under [ADR 0019](../../docs/adr/0019-settings-scope.md). Shared rows come first. Computer rows and overrides follow in an “On <computer>” group on Intelligence, Integrations, Secrets, Projects, Observe and General. With at least two enrolled computers, the group header holds a compact picker that combines a state dot, name, text status and rev applied/desired, and opens an anchored list without moving content. The title bar has no device picker. Show loading and failures inline with retry. Remember the selection on return. An overridden row shows the effective value, the shared value, the source and Reset to shared. On Routing, show Preset (Balanced or Background) and Cap (one or two agent slots) with the applied value, source, optional policy limit and desired override. Hide local forms for a remote selection. Where remote Token optimization, Usage & costs or Limits & safeguards is unavailable, say so and offer to select this computer. Offline shows last contact and pending revision. A lost enrollment stays unavailable until an explicit selection. Offer Sign in on the named machine beside Codex when online. Show worker routing on Routing. Integrations switches configured MCP access. Secrets lists available and missing references, cycling only through available choices and Automatic. Projects can require tool prompts. Observe shows free memory and the health trace setting. Panels, Appearance and Keyboard are computer settings for this desktop and have no picker. Devices and local recovery have no picker.
+
+Usage & costs leads with dated usage for today and the last seven UTC days, showing cost provenance and whether undated usage was excluded.
+
+Automation preview shows the next three scheduled occurrences in the configured time zone without running or saving the draft.
+
+Integrations names each service health state in text as well as with a status mark.
+
+Appearance leads with a preview using the current theme, typography and scale. Undo restores the last visual setting without changing unrelated preferences.
+
+Secrets shows affected use and asks for confirmation before ending access.
+
+Keyboard settings filter shortcut names and current bindings as the user types; a no-match state suggests another search. Test shortcuts reports the action for one keystroke without running it.
 
 General shows the managed policy source and setting count only when policy applies. List Always grants with task and destination. Revoke changes the row to Ended. On a live execution prompt, Enter allows once. Deny is separate. Hide Always for this project for secrets and network requests. A changed MCP command requires fresh review.
 

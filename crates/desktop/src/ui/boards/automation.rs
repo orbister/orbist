@@ -538,6 +538,7 @@ fn week(rule: &Rule) -> AnyElement {
 }
 
 fn exact(rule: &Rule, state: &PageState) -> AnyElement {
+    orbist_trace::skip!("Render rule exact text, preview and state");
     let declared = rule.declared();
     let preview = state
         .rule
@@ -551,7 +552,7 @@ fn exact(rule: &Rule, state: &PageState) -> AnyElement {
             .gap(px(12.0))
             .text_size(size_of(13.0))
             .child(div().w(px(120.0)).flex_none().child(heading(name)))
-            .child(div().flex_1().child(value))
+            .child(div().flex_1().min_w_0().child(value))
     };
     card()
         .p(px(16.0))
@@ -587,6 +588,7 @@ fn actions(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
     });
     div()
         .flex()
+        .flex_wrap()
         .gap(px(10.0))
         .child(outline(
             tr!("Preview"),

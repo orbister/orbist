@@ -326,6 +326,34 @@ fn recording_consumes_existing_commands(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn search_keyboard_shortcuts(cx: &mut TestAppContext) {
+    let (_, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Keyboard);
+    click(cx, "Search keys");
+    type_into(cx, "task board");
+    assert_seen(cx, &[&format!("Task board: {}", keycap("b"))]);
+    assert!(!seen(cx, &format!("Open cards: {}", keycap("j"))));
+}
+
+#[gpui::test]
+fn search_keyboard_by_binding(cx: &mut TestAppContext) {
+    let (_, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Keyboard);
+    click(cx, "Search keys");
+    type_into(cx, &keycap("b"));
+    assert_seen(cx, &[&format!("Task board: {}", keycap("b"))]);
+    assert!(!seen(cx, &format!("Open cards: {}", keycap("j"))));
+}
+
+#[gpui::test]
+fn test_shortcut_does_not_execute_it(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Keyboard);
+    common::tab_to(cx, "Test shortcuts");
+    press(cx, "enter");
+    press(cx, &primary_key("b"));
+    assert_seen(cx, &["Would run: Task board"]);
+    assert_eq!(overlay(&shell, cx), Some(Overlay::Settings));
+}
+
+#[gpui::test]
 fn overlay_availability(cx: &mut TestAppContext) {
     let (_, settings) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Keyboard);
     assert_seen(
@@ -647,6 +675,10 @@ fn the_record_model_cell_opens_the_model_settings(cx: &mut TestAppContext) {
     cx.run_until_parked();
     click(cx, "Change the model");
     assert_eq!(overlay(&shell, cx), Some(Overlay::Settings));
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.settings_tab()),
+        SettingsTab::Routing
+    );
 }
 
 #[gpui::test]

@@ -25,6 +25,9 @@ _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
     # Quoted JSON, shell assignments, command options and URL credentials
     re.compile(r"""(?i)(\b(?:[\w-]*[_-])?(?:authkey|api[_-]?key|token|secret(?:[_-]key)?|password|passwd|orbist_canary(?:_\w+)?)["']?[ \t]*[=:][ \t]*)("(?:\\.|[^"\\])*"|'[^']*'|[^\s&,\`]+)"""),
     re.compile(r"""(?i)(--(?:[\w-]+-)?(?:token|password|secret|api-key|authkey)[ \t]+)("[^"]*"|'[^']*'|\S+)"""),
+    # Live LAN enrollment codes and terminal QR blocks printed on startup.
+    re.compile(r"\bL\.[A-Za-z0-9_-]{12,}"),
+    re.compile(r"(?m)^[ ▀▄█]*[▀▄█][ ▀▄█]*$"),
     # Orbist canary token format
     re.compile(r"\bORBIST-CANARY-[A-Za-z0-9_-]{6,}\b"),
 )

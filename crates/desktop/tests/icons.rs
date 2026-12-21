@@ -21,7 +21,7 @@ fn is_name(text: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-const NOT_ICONS: [&str; 3] = ["download-model", "review", "deploy"];
+const NOT_ICONS: [&str; 4] = ["undo-appearance", "download-model", "review", "deploy"];
 
 fn calls(before: &str, calls: &[&str]) -> bool {
     calls.iter().any(|call| {

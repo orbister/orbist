@@ -2,7 +2,16 @@
 
 ## Unreleased
 
+### Diagnostics
+
+- Observe now exports recorded times and stable task IDs. Replay a corpus offline with `cargo run -p orbist-engine --example replay -- PATH/corpus.json`.
+
 ### Crew
+
+#### Fixes
+
+- Independent reviews wait for an eligible account and recheck project access before sending a patch.
+- Delegated work uses its own project account binding. Shared accounts count each workspace run once across restarts.
 
 #### Features
 
@@ -39,6 +48,7 @@
 
 #### Improvements
 
+- **Provision desktop Talk dependencies from the installer** — Desktop installers check for `ffmpeg`, `ffplay` and `whisper-cli`, provision missing tools with `--install-voice-deps` (`-InstallVoiceDeps` on Windows) or report them as pending approval while keeping Orbist installed.
 - **Check release downloads** — Source releases include SHA-256 checksums. Installers explain how to build the libraries while desktop binaries are pending.
 - **Choose stable or nightly when installing** — The install command asks which channel you want. Pass a channel to skip the question.
 
@@ -71,6 +81,7 @@
 
 #### Improvements
 
+- **Verify multi-device recovery** — CI checks configuration, credential references, stale readings, task resumption, failover and checkpoint recovery. Enrollment tests wait for readiness and report timeouts.
 - **See why an update failed** — Orbist explains a failed check, restart or rollback and returns to the previous version if a new one is unhealthy. What’s changed stays available after you dismiss it.
 
 ### Routing
@@ -79,6 +90,10 @@
 
 - **Sign in to provider accounts from Settings** — Run the sign-in on the host computer, see quota freshness and choose where each account is used.
 - **Connect a custom API endpoint** — Use a compatible endpoint with a key stored in the device vault.
+
+#### Fixes
+
+- **Keep scanning past unrelated vendor links during sign-in** — Informational vendor URLs or trailing sentence punctuation no longer hide the Claude sign-in link.
 
 ### Security
 

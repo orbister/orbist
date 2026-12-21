@@ -16,7 +16,17 @@ use crate::theme;
 
 const GROUPS: [(&str, &[(&str, &str)]); 4] = [
     (
-        "You",
+        "Intelligence",
+        &[
+            ("Accounts", "intelligence"),
+            ("Routing", "pulse"),
+            ("Token optimization", "pulse"),
+            ("Usage & costs", "usage"),
+            ("Limits & safeguards", "shield"),
+        ],
+    ),
+    (
+        "Personal",
         &[
             ("General", "general"),
             ("Appearance", "appearance"),
@@ -25,10 +35,9 @@ const GROUPS: [(&str, &[(&str, &str)]); 4] = [
         ],
     ),
     (
-        "Work",
+        "Workspace",
         &[
             ("Projects", "projects"),
-            ("Intelligence", "intelligence"),
             ("Runbooks", "runbooks"),
             ("Automation", "automation"),
         ],
@@ -36,27 +45,29 @@ const GROUPS: [(&str, &[(&str, &str)]); 4] = [
     (
         "Connections",
         &[
+            ("Devices", "devices"),
             ("Integrations", "integrations"),
             ("Secrets", "secrets"),
-            ("Devices", "devices"),
         ],
     ),
-    ("Records", &[("Usage", "usage")]),
 ];
 
-const PLAIN_TABS: [(&str, SettingsTab); 13] = [
+const PLAIN_TABS: [(&str, SettingsTab); 16] = [
+    ("Accounts", SettingsTab::Intelligence),
+    ("Routing", SettingsTab::Routing),
+    ("Token optimization", SettingsTab::Models),
+    ("Usage & costs", SettingsTab::Usage),
+    ("Limits & safeguards", SettingsTab::Limits),
     ("General", SettingsTab::General),
     ("Appearance", SettingsTab::Appearance),
     ("Keyboard", SettingsTab::Keyboard),
     ("Panels", SettingsTab::Panels),
     ("Projects", SettingsTab::Projects),
-    ("Intelligence", SettingsTab::Intelligence),
     ("Runbooks", SettingsTab::Runbooks),
     ("Automation", SettingsTab::Automation),
+    ("Devices", SettingsTab::Devices),
     ("Integrations", SettingsTab::Integrations),
     ("Secrets", SettingsTab::Secrets),
-    ("Devices", SettingsTab::Devices),
-    ("Usage", SettingsTab::Usage),
     ("Observe", SettingsTab::Observe),
 ];
 
@@ -96,7 +107,8 @@ fn child_entry(
     .role(Role::Tab)
     .aria_selected(current)
     .justify_start()
-    .h(px(30.0))
+    .min_h(px(30.0))
+    .py(px(2.0))
     .pl(px(35.0))
     .pr(px(10.0))
     .rounded(px(8.0))
@@ -113,112 +125,168 @@ fn child_entry(
     })
     .children(current.then(|| dot(theme::accent(), 5.0)))
     .child(div().min_w_0().child(name.to_owned()))
+    .focusable()
+    .tab_stop(true)
+    .focus(|style| style.border_2().border_color(theme::accent()))
+    .on_action(cx.listener(move |shell, _: &super::Open, window, cx| {
+        shell.run_setting(&Intent::Open(child), window, cx);
+        cx.stop_propagation();
+    }))
     .on_click(cx.listener(move |shell, _, window, cx| {
         shell.run_setting(&Intent::Open(child), window, cx);
     }))
     .into_any_element()
 }
 
-fn navigation(shell: &Shell, title: &str, cx: &mut Context<Shell>) -> AnyElement {
+fn navigation_entries(
+    tab: &'static str,
+    glyph: &str,
+    open: SettingsTab,
+    title: &str,
+    cx: &mut Context<Shell>,
+) -> Vec<AnyElement> {
+    orbist_trace::skip!("Render one settings tab and its children");
+    let target = PLAIN_TABS
+        .iter()
+        .find(|(label, _)| *label == tab)
+        .map_or(SettingsTab::General, |(_, target)| *target);
+    let current = target == open;
+    let inside = target == open.group();
+    let entry = button(tab, crate::locale::shown(tab))
+        .role(Role::Tab)
+        .aria_selected(current)
+        .justify_start()
+        .min_h(px(34.0))
+        .py(px(2.0))
+        .px(px(10.0))
+        .rounded(px(8.0))
+        .text_size(size_of(13.5))
+        .text_color(if inside {
+            theme::text()
+        } else {
+            theme::quiet()
+        })
+        .bg(if current {
+            theme::raised()
+        } else {
+            theme::clear()
+        })
+        .child(icon(
+            glyph,
+            15.0,
+            if current {
+                theme::accent()
+            } else {
+                theme::quiet()
+            },
+        ))
+        .child(div().min_w_0().child(crate::locale::shown(tab)))
+        .children((tab == "Devices").then(|| dot(theme::ember(), 6.0)))
+        .focusable()
+        .tab_stop(true)
+        .focus(|style| style.border_2().border_color(theme::accent()))
+        .on_action(cx.listener(move |shell, _: &super::Open, window, cx| {
+            shell.run_setting(&Intent::Open(target), window, cx);
+            cx.stop_propagation();
+        }))
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            shell.run_setting(&Intent::Open(target), window, cx);
+        }))
+        .into_any_element();
+    let mut entries = vec![entry];
+    if inside && target != SettingsTab::Intelligence {
+        for child in target.children() {
+            let label = match child.crumb() {
+                Crumb::Named(label) => crate::locale::shown(label).to_owned(),
+                Crumb::Detail => title.to_owned(),
+            };
+            entries.push(child_entry(target, *child, &label, *child == open, cx));
+        }
+        if open != target && matches!(open.crumb(), Crumb::Detail) {
+            entries.push(child_entry(target, open, title, true, cx));
+        }
+    }
+    entries
+}
+
+fn navigation(shell: &Shell, title: &str, narrow: bool, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Renders the settings sidebar from the open page");
     let open = shell.pages.tab;
-    let chosen = open.group();
     let extra = developer_group(shell);
-    let groups = GROUPS.into_iter().chain(extra).map(|(name, tabs)| {
-        let tabs = tabs
-            .iter()
-            .flat_map(|(tab, glyph)| {
-                let target = PLAIN_TABS
-                    .iter()
-                    .find(|(label, _)| label == tab)
-                    .map_or(SettingsTab::General, |(_, target)| *target);
-                let current = target == open;
-                let inside = target == chosen;
-                let entry = button(*tab, *tab)
-                    .role(Role::Tab)
-                    .aria_selected(current)
-                    .justify_start()
-                    .h(px(34.0))
-                    .px(px(10.0))
-                    .rounded(px(8.0))
-                    .text_size(size_of(13.5))
-                    .text_color(if inside {
-                        theme::text()
-                    } else {
-                        theme::quiet()
-                    })
-                    .bg(if current {
-                        theme::raised()
-                    } else {
-                        theme::clear()
-                    })
-                    .child(icon(
-                        glyph,
-                        15.0,
-                        if current {
-                            theme::accent()
-                        } else {
-                            theme::quiet()
-                        },
-                    ))
-                    .child(crate::locale::shown(tab))
-                    .children((*tab == "Devices").then(|| dot(theme::ember(), 6.0)))
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.run_setting(&Intent::Open(target), window, cx);
-                    }))
-                    .into_any_element();
-                let mut entries = vec![entry];
-                if inside {
-                    for child in target.children() {
-                        let label = match child.crumb() {
-                            Crumb::Named(label) => crate::locale::shown(label).to_owned(),
-                            Crumb::Detail => title.to_owned(),
-                        };
-                        entries.push(child_entry(target, *child, &label, *child == open, cx));
-                    }
-                    if open != target && matches!(open.crumb(), Crumb::Detail) {
-                        entries.push(child_entry(target, open, title, true, cx));
-                    }
-                }
-                entries
-            })
-            .collect::<Vec<_>>();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(2.0))
-            .child(
+    let query = shell
+        .forms
+        .settings_search
+        .read(cx)
+        .value()
+        .trim()
+        .to_lowercase();
+    let groups: Vec<_> = GROUPS
+        .into_iter()
+        .chain(extra)
+        .filter_map(|(name, tabs)| {
+            let tabs = tabs
+                .iter()
+                .filter(|(tab, _)| {
+                    let aliases = match *tab {
+                        "Accounts" => tr!("intelligence providers subscriptions"),
+                        "Routing" => tr!("models assignments reasoning"),
+                        "Token optimization" => tr!("models system 1 decisions savings"),
+                        "Usage & costs" => tr!("usage quotas spend"),
+                        "Limits & safeguards" => tr!("limits budgets approvals"),
+                        "General" => tr!("startup notifications updates files dictation"),
+                        "Appearance" => tr!("theme fonts color size motion"),
+                        "Keyboard" => tr!("shortcuts keys bindings"),
+                        "Panels" => tr!("layout rails visibility"),
+                        "Projects" => tr!("folders repositories access"),
+                        "Runbooks" => tr!("workflows guidance steps"),
+                        "Automation" => tr!("schedules triggers rules"),
+                        "Devices" => tr!("computers pairing workers"),
+                        "Integrations" => tr!("services mcp tools"),
+                        "Secrets" => tr!("credentials keys vault"),
+                        _ => "",
+                    };
+                    query.is_empty()
+                        || crate::locale::shown(tab).to_lowercase().contains(&query)
+                        || crate::locale::shown(name).to_lowercase().contains(&query)
+                        || aliases.contains(&query)
+                })
+                .flat_map(|(tab, glyph)| navigation_entries(tab, glyph, open, title, cx))
+                .collect::<Vec<_>>();
+            if tabs.is_empty() {
+                return None;
+            }
+            Some(
                 div()
-                    .px(px(10.0))
-                    .pb(px(6.0))
-                    .child(heading(crate::locale::shown(name))),
+                    .flex()
+                    .flex_col()
+                    .when(narrow, |group| group.flex_1().min_w(px(140.0)))
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .px(px(10.0))
+                            .pb(px(6.0))
+                            .child(heading(crate::locale::shown(name))),
+                    )
+                    .children(tabs),
             )
-            .children(tabs)
-    });
+        })
+        .collect();
+    let no_matches = groups.is_empty();
+    let groups = div()
+        .flex()
+        .when(narrow, gpui::Styled::flex_wrap)
+        .when(!narrow, gpui::Styled::flex_col)
+        .gap(px(if narrow { 12.0 } else { 20.0 }))
+        .children(groups);
     div()
-        .w(px(200.0))
-        .flex_none()
+        .when(narrow, |nav| nav.w_full().px(px(12.0)))
+        .when(!narrow, |nav| nav.w(px(200.0)).flex_none())
         .flex()
         .flex_col()
-        .gap(px(20.0))
-        .child(
-            control("find-setting", Role::SearchInput, tr!("Find a setting, /"))
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .h(px(34.0))
-                .px(px(10.0))
-                .rounded(px(10.0))
-                .border_1()
-                .border_color(theme::hairline_strong())
-                .bg(theme::surface())
-                .text_size(size_of(13.0))
-                .text_color(theme::quiet())
-                .child(icon("search", 14.0, theme::quiet()))
-                .child(div().flex_1().child(tr!("Find a setting")))
-                .child(keycap("/")),
-        )
-        .children(groups)
+        .gap(px(12.0))
+        .child(boards::field(tr!("Find a setting"), &shell.forms.settings_search).w_full())
+        .children(no_matches.then(|| boards::quiet(tr!("No matching pages. Try another search."))))
+        .child(groups)
         .into_any_element()
 }
 
@@ -551,6 +619,7 @@ fn key_actions(shell: &Shell, command: Command, cx: &mut Context<Shell>) -> gpui
     };
     div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(8.0))
         .pl(px(42.0))
@@ -563,6 +632,7 @@ fn key_actions(shell: &Shell, command: Command, cx: &mut Context<Shell>) -> gpui
                 .child(dot(theme::accent(), 5.0))
                 .child(tr!("Record").to_owned())
                 .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.key_test_mode = false;
                     shell.recording = Some(command);
                     shell.root_focus.focus(window, cx);
                     cx.notify();
@@ -589,6 +659,7 @@ fn key_actions(shell: &Shell, command: Command, cx: &mut Context<Shell>) -> gpui
                 Role::Label,
                 tr!("Where it works: {scope}", scope = scope),
             )
+            .min_w_0()
             .text_size(size_of(12.0))
             .child(scope),
         )
@@ -639,7 +710,8 @@ fn key_row(shell: &Shell, command: Command, cx: &mut Context<Shell>) -> gpui::Di
         .children(chosen.then(|| key_actions(shell, command, cx)))
 }
 
-fn key_tools() -> gpui::Div {
+fn key_tools(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Div {
+    orbist_trace::skip!("Render shortcut controls without recording typed keys");
     let preset = |name: &str, current: bool| {
         control(
             gpui::SharedString::from(format!("preset-{name}")),
@@ -666,6 +738,7 @@ fn key_tools() -> gpui::Div {
     };
     div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(8.0))
         .px(px(16.0))
@@ -684,55 +757,87 @@ fn key_tools() -> gpui::Div {
         )
         .child(div().flex_1())
         .child(
-            control("key-search", Role::SearchInput, tr!("Search keys"))
-                .w(px(220.0))
-                .h(px(28.0))
-                .px(px(8.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(theme::hairline())
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .child(icon("search", 12.0, theme::quiet()))
-                .child(
-                    div()
-                        .text_size(size_of(12.0))
-                        .text_color(theme::quiet())
-                        .child(tr!("Search keys")),
-                ),
+            button("test-keys", tr!("Test shortcuts"))
+                .child(tr!("Test shortcuts"))
+                .focusable()
+                .tab_stop(true)
+                .focus(|style| style.border_2().border_color(theme::accent()))
+                .on_action(cx.listener(|shell, _: &super::Open, window, cx| {
+                    shell.start_key_test(window, cx);
+                    cx.stop_propagation();
+                }))
+                .on_click(cx.listener(|shell, _, window, cx| shell.start_key_test(window, cx))),
         )
+        .child(super::boards::field(tr!("Search keys"), &shell.forms.key_search).w(px(220.0)))
+}
+
+fn keyboard_filter(shell: &Shell, cx: &Context<Shell>) -> (String, bool) {
+    orbist_trace::skip!("Match shortcut search text");
+    let query = shell
+        .forms
+        .key_search
+        .read(cx)
+        .value()
+        .trim()
+        .to_lowercase();
+    let talk_matches = query.is_empty()
+        || tr!("Talk to your first mate")
+            .to_lowercase()
+            .contains(&query)
+        || tr!("Alt+M to record or accept, Alt+B to abandon")
+            .to_lowercase()
+            .contains(&query);
+    (query, talk_matches)
 }
 
 fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Static platform availability and shortcut rows");
     let availability =
         tr!("Showing cards over other apps is unavailable. Shortcuts work only in Orbist.");
-    let groups = KEY_GROUPS.map(|(name, commands)| {
-        let shown = crate::locale::shown(name);
-        let rows: Vec<_> = commands
-            .iter()
-            .map(|command| key_row(shell, *command, cx))
-            .collect();
-        div()
-            .flex()
-            .flex_col()
-            .border_t_1()
-            .border_color(theme::hairline())
-            .child(
-                control(
-                    gpui::SharedString::from(format!("keys-{name}")),
-                    Role::Heading,
-                    shown,
-                )
-                .px(px(16.0))
-                .pt(px(10.0))
-                .pb(px(4.0))
-                .child(heading(shown)),
+    let (query, talk_matches) = keyboard_filter(shell, cx);
+    let groups: Vec<_> = KEY_GROUPS
+        .into_iter()
+        .filter_map(|(name, commands)| {
+            let shown = crate::locale::shown(name);
+            let rows: Vec<_> = commands
+                .iter()
+                .filter(|command| {
+                    query.is_empty()
+                        || command.name().to_lowercase().contains(&query)
+                        || shell
+                            .keymap
+                            .keycap(**command)
+                            .to_lowercase()
+                            .contains(&query)
+                })
+                .map(|command| key_row(shell, *command, cx))
+                .collect();
+            if rows.is_empty() && !(name == KEY_GROUPS[0].0 && talk_matches) {
+                return None;
+            }
+            Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .border_t_1()
+                    .border_color(theme::hairline())
+                    .child(
+                        control(
+                            gpui::SharedString::from(format!("keys-{name}")),
+                            Role::Heading,
+                            shown,
+                        )
+                        .px(px(16.0))
+                        .pt(px(10.0))
+                        .pb(px(4.0))
+                        .child(heading(shown)),
+                    )
+                    .children((name == KEY_GROUPS[0].0 && talk_matches).then(talk_row))
+                    .children(rows),
             )
-            .children((name == KEY_GROUPS[0].0).then(talk_row))
-            .children(rows)
-    });
+        })
+        .collect();
+    let no_matches = groups.is_empty();
     div()
         .flex()
         .flex_col()
@@ -746,10 +851,18 @@ fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .child(heading(tr!("Keys")))
                 .child(
                     control("scope", Role::Label, availability)
+                        .flex_1()
+                        .min_w_0()
                         .text_size(size_of(12.0))
                         .text_color(theme::quiet())
                         .child(availability),
                 ),
+        )
+        .children(
+            shell
+                .key_test_result
+                .clone()
+                .map(|text| control("key-test-result", Role::Label, text.clone()).child(text)),
         )
         .children(shell.collision.clone().map(|text| {
             control("collision", Role::Alert, text.clone())
@@ -763,7 +876,12 @@ fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .border_1()
                 .border_color(theme::hairline())
                 .bg(theme::surface())
-                .child(key_tools())
+                .child(key_tools(shell, cx))
+                .children(no_matches.then(|| {
+                    super::boards::quiet(tr!("No matching shortcuts. Try another search."))
+                        .px(px(16.0))
+                        .pb(px(12.0))
+                }))
                 .children(groups),
         )
         .into_any_element()
@@ -778,6 +896,13 @@ fn header(shell: &Shell, cx: &mut Context<Shell>) -> TitleBar {
             .gap(px(10.0))
             .child(
                 button("leave-settings", tr!("Back to the workspace"))
+                    .focusable()
+                    .tab_stop(true)
+                    .focus(|style| style.border_2().border_color(theme::accent()))
+                    .on_action(cx.listener(|shell, _: &super::Open, window, cx| {
+                        shell.dismiss(window, cx);
+                        cx.stop_propagation();
+                    }))
                     .p(px(4.0))
                     .child(icon("back", 14.0, theme::muted()))
                     .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
@@ -788,6 +913,13 @@ fn header(shell: &Shell, cx: &mut Context<Shell>) -> TitleBar {
             .child(div().text_size(size_of(13.0)).child(tr!("Settings")))
             .child(
                 button("close-settings", Command::Dismiss.accessible_label())
+                    .focusable()
+                    .tab_stop(true)
+                    .focus(|style| style.border_2().border_color(theme::accent()))
+                    .on_action(cx.listener(|shell, _: &super::Open, window, cx| {
+                        shell.dismiss(window, cx);
+                        cx.stop_propagation();
+                    }))
                     .p(px(4.0))
                     .child(keycap(Command::Dismiss.keycap()))
                     .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
@@ -1137,12 +1269,12 @@ pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyE
             let content = if narrow {
                 content.w_full().px(px(12.0))
             } else {
-                content.w(px(760.0))
+                content.flex_1().min_w_0().max_w(px(760.0))
             };
             content.debug_selector(|| "settings-column".to_owned())
         })
-        .children(super::device_scope::banner(shell, cx))
         .child(heading_of(head, shell.pages.tab, cx))
+        .children(super::device_scope::banner(shell, cx))
         .children(body);
     let dialog = (shell.pages.tab == SettingsTab::Devices)
         .then(|| boards::phone_dialog(shell, cx))
@@ -1153,7 +1285,6 @@ pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyE
         .flex()
         .flex_col()
         .child(header(shell, cx))
-        .children(super::device_scope::menu(shell, cx))
         .children(shell.update_banner(cx))
         .child(
             div()
@@ -1162,13 +1293,15 @@ pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyE
                 .min_h_0()
                 .overflow_y_scroll()
                 .flex()
-                .justify_center()
+                .when(narrow, |body| body.flex_col().justify_start())
+                .when(!narrow, gpui::Styled::justify_center)
                 .items_start()
                 .gap(px(40.0))
                 .py(px(32.0))
-                .children((!narrow).then(|| navigation(shell, &title, cx)))
+                .child(navigation(shell, &title, narrow, cx))
                 .child(content),
         )
+        .children(super::device_scope::menu(shell, cx))
         .children(dialog)
         .into_any_element()
 }

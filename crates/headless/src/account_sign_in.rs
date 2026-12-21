@@ -539,32 +539,67 @@ fn summary(tail: &str, fallback: &str) -> String {
     fallback.to_owned()
 }
 
+fn is_terminated(joined: &str, url: &str) -> bool {
+    orbist_trace::skip!("Pure delimiter check for streaming link output");
+    let mut search = joined;
+    while let Some((_, rest)) = search.split_once(url) {
+        let after = rest.trim_start_matches(['.', ',', ')', ']', ';']);
+        if after.starts_with(char::is_whitespace) {
+            return true;
+        }
+        search = rest;
+    }
+    false
+}
+
 fn refresh_link(held: &mut Progress, text: &str, settled: bool) {
     orbist_trace::skip!("Link policy over scrubbed output; refusals record a fixed reason code");
     let joined = unwrapped(text, settled);
-    let Some(url) = vendor_url(&joined) else {
-        return;
-    };
-    let complete = joined
-        .split_once(&url)
-        .is_some_and(|(_, rest)| rest.starts_with(char::is_whitespace));
-    if !complete {
-        return;
-    }
-    let extends = |old: &str| url.len() > old.len() && url.starts_with(old);
-    match refusal(&url) {
-        None if held.url.is_none() || held.url.as_deref().is_some_and(extends) => {
-            held.url = Some(url);
+    let extends =
+        |old: &str, candidate: &str| candidate.len() > old.len() && candidate.starts_with(old);
+    let mut valid: Option<String> = None;
+    let mut refused: Vec<(String, &'static str)> = Vec::new();
+    for url in vendor_urls(&joined) {
+        if !is_terminated(&joined, &url) {
+            continue;
         }
-        None => {}
-        Some(reason) => {
+        match refusal(&url) {
+            None => {
+                if valid.as_deref().is_none_or(|old| extends(old, &url)) {
+                    valid = Some(url);
+                }
+            }
+            Some(reason) => refused.push((url, reason)),
+        }
+    }
+    if let Some(url) = valid {
+        if let Some((_, reason)) = refused.iter().find(|(bad, _)| {
+            bad.starts_with(&url) || held.url.as_deref().is_some_and(|old| bad.starts_with(old))
+        }) {
             if !held.declined {
-                orbist_trace::event!("account.sign_in_link_refused", "reason": reason);
+                orbist_trace::event!("account.sign_in_link_refused", "reason": *reason);
             }
             held.declined = true;
-            if held.url.as_deref().is_some_and(|old| url.starts_with(old)) {
-                held.url = None;
-            }
+            held.url = None;
+            return;
+        }
+        if held.url.is_none() || held.url.as_deref().is_some_and(|old| extends(old, &url)) {
+            held.url = Some(url);
+            held.declined = false;
+        }
+        return;
+    }
+    if let Some((_, reason)) = refused.first() {
+        if !held.declined {
+            orbist_trace::event!("account.sign_in_link_refused", "reason": *reason);
+        }
+        held.declined = true;
+        if held
+            .url
+            .as_deref()
+            .is_some_and(|old| refused.iter().any(|(bad, _)| bad.starts_with(old)))
+        {
+            held.url = None;
         }
     }
 }
@@ -823,7 +858,9 @@ pub(crate) fn plain(raw: &[u8]) -> String {
     out
 }
 
+#[cfg(test)]
 pub(crate) use orbist_protocol::account::vendor_url;
+pub(crate) use orbist_protocol::account::vendor_urls;
 
 pub(crate) fn device_code(text: &str) -> Option<String> {
     orbist_trace::skip!("Pure device code parse");

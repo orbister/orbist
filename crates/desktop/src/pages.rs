@@ -74,11 +74,11 @@ impl SettingsTab {
             Self::Keyboard => Crumb::Named("Keyboard"),
             Self::Panels => Crumb::Named("Panels"),
             Self::Projects => Crumb::Named("Projects"),
-            Self::Intelligence => Crumb::Named("Intelligence"),
-            Self::Models => Crumb::Named("Models"),
+            Self::Intelligence => Crumb::Named("Accounts"),
+            Self::Models => Crumb::Named("Token optimization"),
             Self::Routing => Crumb::Named("Routing"),
-            Self::Limits => Crumb::Named("Limits"),
-            Self::Usage => Crumb::Named("Usage"),
+            Self::Limits => Crumb::Named("Limits & safeguards"),
+            Self::Usage => Crumb::Named("Usage & costs"),
             Self::Runbooks => Crumb::Named("Runbooks"),
             Self::Automation => Crumb::Named("Automation"),
             Self::Integrations => Crumb::Named("Integrations"),
@@ -97,9 +97,14 @@ impl SettingsTab {
     pub fn path(self) -> Vec<(Crumb, Self)> {
         orbist_trace::skip!("Pure navigation path derived from the page group");
         let section = self.group();
+        let group_crumb = if section == Self::Intelligence && self != section {
+            Crumb::Named("Intelligence")
+        } else {
+            section.crumb()
+        };
         let mut path = vec![
             (Crumb::Named("Settings"), Self::General),
-            (section.crumb(), section),
+            (group_crumb, section),
         ];
         if self != section {
             path.push((self.crumb(), self));
@@ -448,21 +453,6 @@ impl PageState {
         self.rule = RuleView::default();
         self.cloud.open(tab, sources);
     }
-    pub(crate) fn has_tab_stops(&self) -> bool {
-        orbist_trace::skip!(
-            "PageState::has_tab_stops is a pure read over its arguments and records nothing"
-        );
-        matches!(
-            self.tab,
-            SettingsTab::General
-                | SettingsTab::Appearance
-                | SettingsTab::Intelligence
-                | SettingsTab::Models
-                | SettingsTab::Usage
-                | SettingsTab::Projects
-                | SettingsTab::ProjectPage(_)
-        ) || self.tab.group() == SettingsTab::Devices
-    }
 }
 impl Default for PageState {
     fn default() -> Self {
@@ -577,7 +567,6 @@ fn command(intent: &Intent, sources: &dyn SettingsSources) {
         Intent::StartFreeze => sources.start_freeze(),
         Intent::StopFreeze => sources.stop_freeze(),
         Intent::ExportCorpus => sources.export_corpus(),
-        Intent::EndAccess(name) => sources.end_access(name),
         Intent::SetAction(name, action, on) => sources.set_action(name, action, *on),
         Intent::CheckIntegration(name) => sources.check_integration(name),
         Intent::RemoveIntegration(name) => sources.remove_integration(name),
@@ -891,6 +880,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         }
         Intent::Account(id, change) => sources.change_account(id, *change),
         Intent::RunLimits(limits) => state.settings_error = sources.set_limits(limits).err(),
+        Intent::EndAccess(name) => state.settings_error = sources.end_access(name).err(),
         Intent::RoutingMode(..)
         | Intent::Model(..)
         | Intent::Reasoning(..)
@@ -902,7 +892,6 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::StartFreeze
         | Intent::StopFreeze
         | Intent::ExportCorpus
-        | Intent::EndAccess(..)
         | Intent::SetAction(..)
         | Intent::CheckIntegration(..)
         | Intent::RemoveIntegration(..)

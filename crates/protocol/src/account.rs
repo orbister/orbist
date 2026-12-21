@@ -29,33 +29,37 @@ pub fn mask_account(account: &str) -> String {
     format!("{prefix}***")
 }
 
-#[must_use]
-pub fn vendor_url(text: &str) -> Option<String> {
+fn is_vendor_host(link: &str) -> bool {
+    orbist_trace::skip!("Pure vendor host check over an https link");
+    let rest = &link["https://".len()..];
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    !authority.contains('@')
+        && VENDOR_DOMAINS.iter().any(|domain| {
+            host == *domain
+                || host
+                    .strip_suffix(domain)
+                    .is_some_and(|prefix| prefix.ends_with('.'))
+        })
+}
+
+pub fn vendor_urls(text: &str) -> impl Iterator<Item = String> + '_ {
     orbist_trace::skip!("Pure link filter");
     text.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '`'))
         .filter_map(|token| token.find("https://").map(|at| &token[at..]))
         .map(|link| link.trim_end_matches(['.', ',', ')', ']', ';']))
-        .find(|link| {
-            let rest = &link["https://".len()..];
-            let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-            let host = host
-                .split(':')
-                .next()
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            !rest
-                .split(['/', '?', '#'])
-                .next()
-                .unwrap_or_default()
-                .contains('@')
-                && VENDOR_DOMAINS.iter().any(|domain| {
-                    host == *domain
-                        || host
-                            .strip_suffix(domain)
-                            .is_some_and(|prefix| prefix.ends_with('.'))
-                })
-        })
+        .filter(|link| is_vendor_host(link))
         .map(str::to_owned)
+}
+
+#[must_use]
+pub fn vendor_url(text: &str) -> Option<String> {
+    orbist_trace::skip!("Pure link filter delegating to vendor_urls");
+    vendor_urls(text).next()
 }
 
 #[must_use]
@@ -85,6 +89,18 @@ mod tests {
         ] {
             assert!(!is_vendor_url(refused), "{refused}");
         }
+    }
+
+    #[test]
+    fn vendor_urls_lists_all_vendor_links_in_order() {
+        let text = "See https://claude.ai/docs, https://evil.example/x and https://claude.ai/oauth/authorize?abc.";
+        assert_eq!(
+            vendor_urls(text).collect::<Vec<_>>(),
+            vec![
+                "https://claude.ai/docs",
+                "https://claude.ai/oauth/authorize?abc",
+            ]
+        );
     }
 
     #[test]

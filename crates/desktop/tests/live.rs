@@ -696,6 +696,30 @@ fn usage_is_dated_priced_and_limited_to_the_period() {
     );
     let board = first.usage(7, 0);
     assert_eq!(
+        board
+            .today
+            .as_ref()
+            .map(|amount| (amount.tokens.as_str(), amount.cost.as_str())),
+        Some(("500000", "$2.00"))
+    );
+    assert_eq!(
+        board
+            .last_seven_days
+            .as_ref()
+            .map(|amount| (amount.tokens.as_str(), amount.cost.as_str())),
+        Some(("750000", "$3.00"))
+    );
+    assert!(!board.incomplete_dates);
+    assert!(first.usage(7, 1).today.is_none());
+    assert_eq!(
+        first
+            .usage(1, 0)
+            .last_seven_days
+            .as_ref()
+            .map(|amount| amount.tokens.as_str()),
+        Some("750000")
+    );
+    assert_eq!(
         (board.total.tokens.as_str(), board.total.cost.as_str()),
         ("750000", "$3.00")
     );
@@ -710,6 +734,34 @@ fn usage_is_dated_priced_and_limited_to_the_period() {
     assert_ne!(board.daily[6].date, board.daily[5].date);
     assert_eq!(board.recent.len(), 2);
     assert_eq!(first.usage(90, 0).total.tokens, "1650000");
+}
+
+#[test]
+fn recent_usage_excludes_future_records() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let future = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after 1970")
+            .as_millis(),
+    )
+    .expect("a time")
+        + 86_400_000;
+    first.seed(move |engine| {
+        spend_at(
+            &mut desktop::Journal(engine),
+            "account",
+            "future",
+            100,
+            future,
+        )
+        .expect("a charge");
+    });
+    let board = first.usage(7, 0);
+    assert!(board.today.is_none());
+    assert!(board.last_seven_days.is_none());
+    assert!(board.incomplete_dates);
 }
 
 struct Installed;
@@ -1727,7 +1779,7 @@ fn live_route_preview_keeps_upstream_and_provider_mode_persists(cx: &mut TestApp
     );
     click(cx, "Routing mode: Preview");
     first.settle();
-    common::show_settings(&shell, cx, SettingsTab::Models);
+    common::show_settings(&shell, cx, SettingsTab::Routing);
     assert_seen(
         cx,
         &[
@@ -2633,7 +2685,7 @@ fn live_observe_shows_duration_calls_freeze_and_corpus(cx: &mut TestAppContext) 
     .remove(0)
     .id
     .0;
-    first.seed(move |engine| {
+    let received = first.seed(move |engine| {
         spend(&mut desktop::Journal(engine), "work account", &task, 400).expect("a charge");
         desktop::record_turn(
             engine,
@@ -2661,6 +2713,10 @@ fn live_observe_shows_duration_calls_freeze_and_corpus(cx: &mut TestAppContext) 
             },
         )
         .expect("a turn");
+        work::history(engine, NavigationTarget::Project(ProjectId(1)))
+            .expect("recorded conversation")[0]
+            .received_at_ms
+            .expect("intake timestamp")
     });
 
     let (shell, cx) = window(cx, &first);
@@ -2684,8 +2740,15 @@ fn live_observe_shows_duration_calls_freeze_and_corpus(cx: &mut TestAppContext) 
     assert_seen(cx, &["Start freeze recording"]);
     assert!(first.freeze_status().contains("stalls"));
     click(cx, "Export corpus");
-    assert_seen(cx, &["Export corpus: Exported 1 events"]);
-    assert!(folder.path().join("home").join("corpus.json").is_file());
+    let bytes = fs::read(folder.path().join("home").join("corpus.json")).expect("published corpus");
+    let corpus: serde_json::Value = serde_json::from_slice(&bytes).expect("corpus JSON");
+    let events = corpus["events"].as_array().expect("diagnostic events");
+    assert_eq!(events[0]["kind"], "dispatch");
+    assert_eq!(events[0]["at"], received);
+    assert_seen(
+        cx,
+        &[&format!("Export corpus: Exported {} events", events.len())],
+    );
 }
 
 #[gpui::test]
@@ -2966,6 +3029,66 @@ fn move_secret_uses_the_masked_vault_form(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn failed_search_service_save_keeps_the_key_for_retry(cx: &mut TestAppContext) {
+    orbist_trace::skip!("Exercise a rejected local fixture credential without logging its value");
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
+    common::show_settings(&shell, cx, SettingsTab::Models);
+    click(cx, "Web search: Add search service");
+    click(cx, "Service name");
+    type_into(cx, "fixture-search");
+    click(cx, "Endpoint URL (optional)");
+    type_into(cx, "http://example.invalid");
+    click(cx, "API key (optional)");
+    type_into(cx, "fixture-key");
+    click(cx, "Save search service");
+    assert_seen(cx, &["invalid media provider: endpoint must use https"]);
+    click(cx, "Endpoint URL (optional)");
+    press(cx, &common::primary_key("a"));
+    type_into(cx, "https://example.invalid");
+    click(cx, "Save search service");
+    first.settle();
+    let provider = work::media_provider(&first.coordinator(), orbist_protocol::MediaKind::Search)
+        .expect("read provider")
+        .expect("provider saved");
+    assert!(provider.has_key);
+}
+
+#[gpui::test]
+fn failed_secret_save_keeps_the_masked_draft_for_retry(cx: &mut TestAppContext) {
+    orbist_trace::skip!("Exercise a rejected fixture credential without logging its value");
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::Secrets);
+    click(cx, "Secret name");
+    type_into(cx, "INVALID NAME");
+    click(cx, "Secret value");
+    type_into(cx, "fixture-secret");
+    click(cx, "Save secret");
+    assert_seen(
+        cx,
+        &["Choose a distinct credential name using letters, digits, dots, hyphens or underscores"],
+    );
+    click(cx, "Secret name");
+    press(cx, &common::primary_key("a"));
+    type_into(cx, "VALID_NAME");
+    click(cx, "Save secret");
+    first.settle();
+    assert!(
+        first
+            .secrets()
+            .secrets
+            .iter()
+            .any(|secret| secret.name == "VALID_NAME")
+    );
+}
+
+#[gpui::test]
 fn live_toolbar_popovers_return_focus(cx: &mut TestAppContext) {
     orbist_trace::skip!("Live keyboard and accessible label journey");
     let folder = tempfile::tempdir().expect("temporary folder");
@@ -3079,9 +3202,7 @@ fn general_shows_live_choices_and_restores_them_after_restart(cx: &mut TestAppCo
                 "Remove the app: Uninstall Orbist…",
             ],
         );
-        press(cx, "tab");
-        press(cx, "tab");
-        press(cx, "tab");
+        common::tab_to(cx, "Notify me when my first mate needs me, on");
         press(cx, "enter");
         assert_seen(cx, &["Notify me when my first mate needs me, off"]);
         assert!(!shell.read_with(cx, |shell, _| shell.notify_enabled()));

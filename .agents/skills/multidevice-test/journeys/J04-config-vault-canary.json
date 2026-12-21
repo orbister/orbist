@@ -54,13 +54,13 @@
       "timeout_seconds": 30
     },
     {
-      "id": "plant-canary-and-check-logs",
+      "id": "start-coordinator",
       "action": "exec",
       "host": "coordinator",
       "background": true,
       "ready_regex": "listening ",
       "ready_timeout_seconds": 20,
-      "description": "Start LAN coordinator with pinned worker offer and verify canary never leaks into stdout/stderr.",
+      "description": "Start LAN coordinator with pinned worker offer.",
       "command": [
         "{headless}",
         "coordinator",
@@ -91,10 +91,13 @@
       "timeout_seconds": 45
     },
     {
-      "id": "verify-worker-config-isolation",
+      "id": "start-worker",
       "action": "exec",
       "host": "worker",
-      "description": "Verify worker enrolls cleanly and never receives raw canary secret value in output.",
+      "background": true,
+      "ready_regex": "enrolled",
+      "ready_timeout_seconds": 30,
+      "description": "Enroll and keep LAN worker connected so coordinator device config syncs live.",
       "command": [
         "{headless}",
         "worker",
@@ -111,8 +114,7 @@
         "discover:--pin",
         "{coordinator}={coord_fp}",
         "discover:--join",
-        "{pairing_token}",
-        "discover:--once"
+        "{pairing_token}"
       ],
       "expect": {
         "exit_code": 0,
@@ -121,6 +123,45 @@
         "stderr_not_contains": ["{canary}"]
       },
       "timeout_seconds": 60
+    },
+    {
+      "id": "verify-config-and-vault",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Verify per-computer effective config, policy clamps, device setting sync, vault canary sealing, child injection, disclosure event, and removal.",
+      "command": [
+        "probe:j04",
+        "coord",
+        "/tmp/orbist-j04-{coordinator}-coord",
+        "{worker}",
+        "{canary}"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["\"canary_leaks\": 0", "\"removed_check_refused\": true"],
+        "stdout_not_contains": ["{canary}"],
+        "stderr_not_contains": ["{canary}"]
+      },
+      "timeout_seconds": 90
+    },
+    {
+      "id": "verify-worker-state",
+      "action": "exec",
+      "host": "worker",
+      "description": "Verify synced device setting is installed on worker disk and zero raw canary bytes appear in worker state.",
+      "command": [
+        "probe:j04",
+        "worker",
+        "/tmp/orbist-j04-{coordinator}-worker",
+        "{canary}"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["\"device_cap_installed\": \"Two\"", "\"canary_leaks\": 0"],
+        "stdout_not_contains": ["{canary}"],
+        "stderr_not_contains": ["{canary}"]
+      },
+      "timeout_seconds": 45
     },
     {
       "id": "collect-logs",

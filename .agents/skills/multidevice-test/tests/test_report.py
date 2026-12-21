@@ -47,6 +47,7 @@ class ReportTests(unittest.TestCase):
             "gh=ghp_1234567890abcdefghij1234567890 "
             "ts=tskey-auth-k1234567890-abcdef "
             "bearer=Bearer eyJhbGciOiJIUzI1NiJ9.secret "
+            "orbist worker --join L.test_code_1234567890\n█▄▀█\n"
             "custom=MY_CUSTOM_CANARY_99"
         )
         cleaned = redact_text(raw, canaries=["MY_CUSTOM_CANARY_99"])
@@ -55,6 +56,7 @@ class ReportTests(unittest.TestCase):
             "ghp_1234567890abcdefghij1234567890",
             "tskey-auth-k1234567890-abcdef",
             "eyJhbGciOiJIUzI1NiJ9.secret",
+            "L.test_code_1234567890", "█▄▀█",
             "MY_CUSTOM_CANARY_99",
         ):
             self.assertNotIn(leaked, cleaned)

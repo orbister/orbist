@@ -671,7 +671,13 @@ pub(super) fn refuse(home: &mut Coordinator, run: Run, reason: &str) -> Result<(
         ended,
         ..run
     };
-    save(home, &failed)?;
+    commit(
+        home,
+        &[journal::timed_put(
+            format!("{RUNS}{}", failed.task),
+            &failed,
+        )?],
+    )?;
     if let Err(work::CrewError::Journal(error)) =
         work::advance_plans_for_task(home, &TaskId(failed.task.clone()), work::Outcome::Failed)
     {
@@ -1211,6 +1217,72 @@ fn append_inventory(
     Ok(())
 }
 
+#[derive(PartialEq, Eq)]
+enum Capacity {
+    Busy,
+    Spent,
+    Ready,
+}
+
+fn account_capacity(
+    home: &mut Coordinator,
+    account: &str,
+    own_review: Option<&TaskId>,
+) -> Result<Capacity, ReplicaError> {
+    orbist_trace::skip!("Read-only launch limits include pending review reservations");
+    let metrics = execution::pool_account(&Journal(home), account)?.metrics;
+    if metrics.contains_key("cooldown") {
+        return Ok(Capacity::Busy);
+    }
+    if let Some(cap) = metrics.get("cap").and_then(|v| v.parse::<usize>().ok()) {
+        let runs = local_busy(home)?
+            .iter()
+            .filter(|r| r.account == account)
+            .count();
+        let reviews = execution::forge::live::releases(home)?
+            .iter()
+            .filter(|r| r.pending && r.reviewing == account && Some(&r.task) != own_review)
+            .count();
+        if runs + reviews >= cap {
+            return Ok(Capacity::Busy);
+        }
+    }
+    if let Some(limit) = metrics.get("budget").and_then(|v| v.parse::<u64>().ok()) {
+        let spent = super::spends(home)?
+            .into_iter()
+            .filter(|s| s.account == account)
+            .filter_map(|s| s.money)
+            .fold(0u64, u64::saturating_add);
+        if spent >= limit {
+            return Ok(Capacity::Spent);
+        }
+    }
+    Ok(Capacity::Ready)
+}
+
+pub fn review_available(
+    home: &mut Coordinator,
+    account: &super::Account,
+    task: &TaskId,
+    workspace: &str,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Review admission exposes no private patch or account labels");
+    let id = &account.sign_in.identity;
+    let journal = Journal(home);
+    let provider = execution::login(&journal, id)?.map_or_else(
+        || execution::driver_name(account.sign_in.harness).unwrap_or_default(),
+        |login| login.provider,
+    );
+    let metrics = execution::pool_account(&journal, id)?.metrics;
+    Ok(metrics.get("workspaces").is_none_or(|list| {
+        shared_with(list, workspace)
+            && matches!(account.allowance, execution::Allowance::Fresh(1..))
+    }) && execution::in_scope(&journal, id, &task.0)?
+        && execution::available(&journal, id, &provider, now())?
+        && metrics.get("reserve").is_none_or(|v| v != "interactive")
+        && account_capacity(home, id, Some(task))? == Capacity::Ready)
+}
+
 fn route_launch(
     home: &mut Coordinator,
     setup: Setup<'_>,
@@ -1280,28 +1352,12 @@ fn route_launch(
             return refuse(home, run.clone(), "Account not allowed for this project")
                 .map(|()| None);
         }
-        let metrics = execution::pool_account(&Journal(home), account)?.metrics;
-        let local_count = local_busy(home)?
-            .iter()
-            .filter(|held| held.account == *account)
-            .count();
-        if metrics.contains_key("cooldown")
-            || metrics
-                .get("cap")
-                .and_then(|v| v.parse::<usize>().ok())
-                .is_some_and(|cap| local_count >= cap)
-        {
-            return Ok(None);
-        }
-        if let Some(limit) = metrics.get("budget").and_then(|v| v.parse::<u64>().ok()) {
-            let spent = super::spends(home)?
-                .into_iter()
-                .filter(|s| s.account == *account)
-                .filter_map(|s| s.money)
-                .fold(0u64, u64::saturating_add);
-            if spent >= limit {
+        match account_capacity(home, account, None)? {
+            Capacity::Busy => return Ok(None),
+            Capacity::Spent => {
                 return refuse(home, run.clone(), "Account spending budget reached").map(|()| None);
             }
+            Capacity::Ready => {}
         }
     }
     let launched = execution::launch_agent(&mut Journal(home), &setup.logins(), &run.task, &chosen);
@@ -1359,25 +1415,70 @@ fn task_login(home: &mut Coordinator, task: &work::Task) -> Result<String, Repli
         NavigationTarget::Project(id) => id.0.to_string(),
     };
     execution::set_task_project(&mut Journal(home), &task.id.0, &project)?;
-    let mut mode = login_mode(home, &task.target.conversation().0)?;
-    if mode == "Auto" {
-        if let Some(binding) =
-            execution::role_binding(&Journal(home), &format!("{project}/first-mate"))?
-        {
-            mode = format!("Pinned:{}", binding.account);
-        } else if let Some(default) = accounts(home)?
-            .into_iter()
-            .find(|a| a.first_mate && !a.paused)
-        {
-            mode = format!("Pinned:{}", default.sign_in.identity);
-        }
-    }
+    let mut mode = role_mode(home, task, &project)?;
     if mode == "Auto"
         && let Some(reference) = preferred_pi(home)?
     {
         mode = format!("Pinned:{reference}");
     }
     Ok(mode)
+}
+
+pub(super) fn role_mode(
+    home: &mut Coordinator,
+    task: &work::Task,
+    project: &str,
+) -> Result<String, ReplicaError> {
+    orbist_trace::skip!("Read-only role and pin resolution without account labels");
+    let mut mode = login_mode(home, &task.target.conversation().0)?;
+    if mode == "Auto" {
+        let crew = super::fleet::delegated(home, &task.id.0)?;
+        let role = if crew { "crewmate" } else { "first-mate" };
+        if let Some(binding) =
+            execution::role_binding(&Journal(home), &format!("{project}/{role}"))?
+        {
+            mode = format!("Pinned:{}", binding.account);
+        } else if !crew
+            && let Some(default) = accounts(home)?
+                .into_iter()
+                .find(|a| a.first_mate && !a.paused)
+        {
+            mode = format!("Pinned:{}", default.sign_in.identity);
+        }
+    }
+    Ok(mode)
+}
+
+fn shared_with(list: &str, workspace: &str) -> bool {
+    orbist_trace::skip!("Pure exact workspace ID comparison");
+    !workspace.is_empty() && list.split(',').any(|id| id == workspace)
+}
+
+pub fn admit_workspace(
+    home: &mut Coordinator,
+    account: &str,
+    workspace: &str,
+    run: &str,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Shared allowance charges are durable and private to the account");
+    let mut journal = Journal(home);
+    let metrics = execution::pool_account(&journal, account)?.metrics;
+    let Some(list) = metrics.get("workspaces") else {
+        return Ok(true);
+    };
+    if !shared_with(list, workspace) {
+        return Ok(false);
+    }
+    if execution::shared_run_charged(&journal, account, workspace, run)? {
+        return Ok(true);
+    }
+    execution::admit_shared_run(
+        &mut journal,
+        account,
+        workspace,
+        run,
+        now().saturating_mul(1000),
+    )
 }
 
 fn preferred_pi(home: &Coordinator) -> Result<Option<String>, ReplicaError> {
@@ -1496,6 +1597,11 @@ fn prepare(
     let messages = super::fleet::follow_ups(home, &run.task)?;
     let prompt = next_prompt(home, &run, prompt, switched, resume.is_some(), &messages)?;
     let prompt = with_definition(home, &task, &prompt, resume.is_some())?;
+    if !admit_workspace(home, &run.account, &task.workspace, &run.task)? {
+        release(home, setup, &run.task)?;
+        return super::fleet::hold(home, &run, "Allowance unavailable for this workspace.")
+            .map(|_| None);
+    }
     let started = now();
     record_local_attempt(
         home,
@@ -1864,7 +1970,7 @@ fn interrupt(
                 .push_str(". Automatic recovery held. Review before retrying.");
         }
     }
-    changes.push(journal::put(format!("{RUNS}{task}"), &run)?);
+    changes.push(journal::timed_put(format!("{RUNS}{task}"), &run)?);
     changes.push(journal::put(format!("retry-limit/{task}"), &retry)?);
     changes.push(journal::put(format!("limit-notice/{task}"), &run.detail)?);
     commit(home, &changes)?;
