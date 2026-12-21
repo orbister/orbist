@@ -34,10 +34,10 @@ fn unset_budget_has_no_currency_and_edits_inline(cx: &mut TestAppContext) {
 
     click(cx, "Ask before spending more than: Not configured");
     assert_seen(cx, &["Save", "Clear", "Cancel"]);
-    let _ = shell.read_with(cx, |s, _| {
+    shell.read_with(cx, |s, _| {
         s.sources()
             .set_budget("1234567.89")
-            .expect("large budget parses")
+            .expect("large budget parses");
     });
     show_settings(&shell, cx, SettingsTab::Routing);
     show_settings(&shell, cx, SettingsTab::Limits);
