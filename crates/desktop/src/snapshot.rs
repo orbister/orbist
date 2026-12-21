@@ -226,6 +226,35 @@ fn state(name: &str) -> anyhow::Result<State> {
         return Ok(state);
     }
     Ok(match name {
+        "notification-single" => {
+            prepared(|shell, window, cx| shell.preview_notifications("single", window, cx))
+        }
+        "notification-dismissed" => {
+            prepared(|shell, window, cx| shell.preview_notifications("dismissed", window, cx))
+        }
+        "notification-expired" => {
+            prepared(|shell, window, cx| shell.preview_notifications("expired", window, cx))
+        }
+        "notification-collapsed" => {
+            prepared(|shell, window, cx| shell.preview_notifications("collapsed", window, cx))
+        }
+        "notification-expanded" => {
+            prepared(|shell, window, cx| shell.preview_notifications("expanded", window, cx))
+        }
+        "notification-context" => State {
+            prepare: Some(|shell, window, cx| shell.preview_notifications("context", window, cx)),
+            ..state("service-notice")?
+        },
+        "notification-review" => State {
+            prepare: Some(|shell, window, cx| shell.preview_notifications("review", window, cx)),
+            ..state("service-notice")?
+        },
+        "notification-translated" => State {
+            prepare: Some(|shell, window, cx| {
+                shell.preview_notifications("translated", window, cx)
+            }),
+            ..state("service-notice")?
+        },
         "main-rest" => main_state(),
         "top-bar" => prepared(|shell, window, cx| {
             shell.open_toolbar(crate::ui::top_bar::Menu::Mates, window, cx);

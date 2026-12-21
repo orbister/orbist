@@ -1168,3 +1168,62 @@ mod tests {
         assert_eq!(remaining(budget, Some(at(110)), at(115)), Duration::ZERO);
     }
 }
+
+#[cfg(feature = "snapshot")]
+impl Shell {
+    pub(crate) fn preview_notifications(
+        &mut self,
+        state: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("Seed synthetic events for offscreen notification captures");
+        if state == "translated" {
+            crate::locale::choose("Deutsch");
+            self.run_setting(&crate::pages::Intent::Theme(1), window, cx);
+            self.set_scale(crate::flows::Scale::Percent(150), window, cx);
+        }
+        let feed = &mut self.notifications.feed;
+        feed.message(
+            tr!("Task data purged.").to_owned(),
+            Severity::Success,
+            Topic::Purge,
+        );
+        if state == "single" {
+            return;
+        }
+        feed.message(
+            tr!("First mate login changed. Existing tasks are kept.").to_owned(),
+            Severity::Info,
+            Topic::Account,
+        );
+        match state {
+            "dismissed" => feed.close(feed.sequence),
+            "expired" => {
+                let now = cx.background_executor().now();
+                feed.tick(now, false);
+                feed.tick(now + LIFETIME, true);
+            }
+            _ => {
+                if matches!(state, "expanded" | "collapsed") {
+                    feed.message(
+                        tr!("Local data deleted.").to_owned(),
+                        Severity::Success,
+                        Topic::Delete,
+                    );
+                }
+                feed.message(
+                    tr!("Message not sent. Your draft is kept.").to_owned(),
+                    Severity::Warning,
+                    Topic::Outbox,
+                );
+                self.sync_notifications();
+                if state == "review" {
+                    self.show_history(window, cx);
+                } else if state != "collapsed" {
+                    self.notification_key("alt-t", window, cx);
+                }
+            }
+        }
+    }
+}
