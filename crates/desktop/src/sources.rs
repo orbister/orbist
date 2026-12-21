@@ -15,8 +15,6 @@ pub const SIZES: [u16; 6] = [80, 90, 100, 110, 125, 150];
 #[allow(clippy::struct_excessive_bools)]
 pub struct Appearance {
     pub theme: usize,
-    /// Computer-scoped slug referencing a local file at `~/Orbist/themes/<slug>.toml`.
-    /// Not synced across computers under ADR 0019; missing or invalid files fall back to Dark.
     #[serde(default)]
     pub custom_theme: Option<String>,
     pub language: String,

@@ -145,7 +145,6 @@ fn custom_theme_survives_restart(cx: &mut TestAppContext) {
         )
     };
 
-    // Simulate a fresh process: reset the active palette and rebuild Shell from saved state.
     theme::set_light(false);
     assert_eq!(theme::active_palette(), themes::DARK_PALETTE);
 
@@ -193,22 +192,92 @@ fn general_shows_confirmation_preference_and_groups_local_settings(cx: &mut Test
 
     click(cx, "Ask before restarting while work runs, on");
     assert_seen(cx, &["Ask before restarting while work runs, off"]);
-    assert!(!shell.read_with(cx, |shell, _| shell.sources().general().confirm_before_retry));
+    assert!(!shell.read_with(cx, |shell, _| {
+        shell.sources().general().confirm_before_retry
+    }));
 }
 
 #[gpui::test]
 fn appearance_and_general_fit_long_locale_and_150_scale(cx: &mut TestAppContext) {
-    let (shell, cx) = open_settings(cx, FixtureWorkspace::crowded(), SettingsTab::Appearance);
-    click(cx, "Size: 150%");
-    cx.update(|window, cx| {
-        locale::choose("Deutsch");
-        window.draw(cx).clear(cx);
-    });
+    let workspace = FixtureWorkspace::crowded();
+    let mut appearance = workspace.sources().appearance();
+    "Deutsch".clone_into(&mut appearance.language);
+    workspace.sources().set_appearance(appearance);
+
+    let (shell, cx) = open_settings(cx, workspace, SettingsTab::Appearance);
+    click(cx, "Größe: 150%");
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_seen(
+        cx,
+        &[
+            "Darstellung: Dunkel",
+            "Darstellung: Hell",
+            "Standardgröße der Karten: Üblich",
+        ],
+    );
     let column = cx.debug_bounds("settings-column").expect("settings column");
     assert!(column.size.width > gpui::px(100.0));
+    let undo = cx
+        .debug_bounds("undo-appearance")
+        .expect("undo-appearance button should show after changing size");
+    assert!(
+        undo.left() >= column.left() && undo.right() <= column.right(),
+        "undo button overflows settings column: undo={undo:?} column={column:?}"
+    );
+    assert!(
+        undo.size.height <= gpui::px(36.0),
+        "undo button is taller than a design-system button: {undo:?}"
+    );
+
     show_settings(&shell, cx, SettingsTab::General);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     let general_column = cx.debug_bounds("settings-column").expect("general column");
     assert!(general_column.size.width > gpui::px(100.0));
+
+    let single_line_dictation = gpui::px(13.0 * 1.5 * 1.8);
+    for index in 0..3 {
+        let label_sel: &'static str =
+            Box::leak(format!("dictation-label-{index}").into_boxed_str());
+        let input_sel: &'static str =
+            Box::leak(format!("dictation-input-{index}").into_boxed_str());
+        let label = cx.debug_bounds(label_sel).expect(label_sel);
+        let input = cx.debug_bounds(input_sel).expect(input_sel);
+        assert!(
+            label.left() >= general_column.left() && input.right() <= general_column.right(),
+            "{label_sel}/{input_sel} overflows settings column: label={label:?} input={input:?} column={general_column:?}"
+        );
+        assert!(
+            label.size.height <= single_line_dictation,
+            "{label_sel} wrapped onto multiple lines at 150% German: {label:?} (max {single_line_dictation:?})"
+        );
+        assert!(
+            label.right() <= input.left() + gpui::px(1.0),
+            "{label_sel} overlaps {input_sel}: label={label:?} input={input:?}"
+        );
+    }
+
+    let duration_label = cx
+        .debug_bounds("working-files-duration-label")
+        .expect("working-files-duration-label");
+    let segmented = cx
+        .debug_bounds("working-files-duration-segmented")
+        .expect("working-files-duration-segmented");
+    let single_line_duration = gpui::px(14.0 * 1.5 * 1.8);
+    assert!(
+        duration_label.left() >= general_column.left()
+            && duration_label.right() <= general_column.right()
+            && segmented.right() <= general_column.right(),
+        "working files duration row overflows column: label={duration_label:?} segmented={segmented:?} column={general_column:?}"
+    );
+    assert!(
+        duration_label.size.height <= single_line_duration,
+        "working-files-duration-label wrapped onto multiple lines at 150% German: {duration_label:?} (max {single_line_duration:?})"
+    );
+    assert!(
+        cx.debug_bounds("working-files-duration-value").is_none(),
+        "redundant retention value should not render beside the segmented control"
+    );
+
     locale::choose("English");
     theme::set_light(false);
 }

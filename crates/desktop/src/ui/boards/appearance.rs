@@ -809,6 +809,7 @@ fn looks(now: &Appearance, cx: &mut Context<Shell>) -> Div {
 }
 
 fn fonts(now: &Appearance, cx: &mut Context<Shell>) -> Div {
+    orbist_trace::skip!("Renders font picker rows from current appearance state");
     divided([
         font(
             "type",

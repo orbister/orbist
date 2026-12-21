@@ -63,19 +63,29 @@ impl Dictation {
             (tr!("Model"), &self.model),
             (tr!("API key"), &self.key),
         ]
-        .map(|(label, state)| {
+        .into_iter()
+        .enumerate()
+        .map(|(index, (label, state))| {
             div()
+                .debug_selector(move || format!("dictation-row-{index}"))
                 .flex()
                 .items_center()
                 .gap(px(12.0))
                 .child(
                     div()
+                        .debug_selector(move || format!("dictation-label-{index}"))
                         .w(px(96.))
                         .text_size(super::common::size_of(13.0))
                         .text_color(theme::muted())
                         .child(label),
                 )
-                .child(div().flex_1().min_w_0().child(Input::new(state)))
+                .child(
+                    div()
+                        .debug_selector(move || format!("dictation-input-{index}"))
+                        .flex_1()
+                        .min_w_0()
+                        .child(Input::new(state)),
+                )
         });
         super::boards::section(
             tr!("Dictation"),

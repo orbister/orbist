@@ -1,4 +1,4 @@
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
+use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div, px};
 
 use super::Shell;
 use super::boards;
@@ -15,6 +15,7 @@ fn line(
     controls: Vec<AnyElement>,
 ) -> AnyElement {
     orbist_trace::skip!("Renders one General row without mutating state");
+    let is_duration = label == tr!("How long to keep working files");
     let mut row = div()
         .flex()
         .items_center()
@@ -32,6 +33,13 @@ fn line(
                 .gap(px(3.0))
                 .child(
                     div()
+                        .debug_selector(move || {
+                            if is_duration {
+                                "working-files-duration-label".to_owned()
+                            } else {
+                                format!("general-label-{name}")
+                            }
+                        })
                         .text_size(size_of(14.0))
                         .text_color(theme::text())
                         .child(label.to_owned()),
@@ -126,9 +134,13 @@ fn working_files(view: &GeneralView, cx: &mut Context<Shell>) -> AnyElement {
                 false,
                 vec![
                     boards::label(format!("{how}, {}", days_label(view.keep_days)))
+                        .debug_selector(|| "working-files-duration-value".to_owned())
                         .child(mono(days_label(view.keep_days), 12.0))
                         .into_any_element(),
-                    boards::segmented(how, options, picked, cx),
+                    div()
+                        .debug_selector(|| "working-files-duration-segmented".to_owned())
+                        .child(boards::segmented(how, options, picked, cx))
+                        .into_any_element(),
                 ],
             ),
         ],
@@ -136,19 +148,26 @@ fn working_files(view: &GeneralView, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 fn confirmations(view: &GeneralView, cx: &mut Context<Shell>) -> AnyElement {
-    orbist_trace::skip!("Draws user confirmation preferences before destructive or service actions");
+    orbist_trace::skip!(
+        "Draws user confirmation preferences before destructive or service actions"
+    );
     let retry = tr!("Ask before restarting while work runs");
     card(
         tr!("Confirmations"),
         vec![line(
             "shield",
             retry,
-            Some(tr!("Ask for confirmation before pausing active tasks to restart the service").to_owned()),
+            Some(
+                tr!("Ask for confirmation before pausing active tasks to restart the service")
+                    .to_owned(),
+            ),
             true,
             vec![boards::switch(
                 retry,
                 view.confirm_before_retry,
-                Intent::General(GeneralChoice::ConfirmBeforeRetry(!view.confirm_before_retry)),
+                Intent::General(GeneralChoice::ConfirmBeforeRetry(
+                    !view.confirm_before_retry,
+                )),
                 cx,
             )],
         )],

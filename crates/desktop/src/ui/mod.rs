@@ -1232,7 +1232,14 @@ impl Shell {
             return;
         };
         let pauses = !service.pauses.is_empty();
-        if pauses && self.sources().general().confirm_before_retry && !self.pages.confirming_retry {
+        let ask =
+            pauses && self.sources().general().confirm_before_retry && !self.pages.confirming_retry;
+        orbist_trace::event!(
+            "desktop.retry_service",
+            "pauses": pauses,
+            "confirm": ask
+        );
+        if ask {
             self.pages.confirming_retry = true;
         } else {
             self.pages.confirming_retry = false;

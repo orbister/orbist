@@ -104,10 +104,12 @@ impl Forms {
 
     pub fn refresh_locale(&self, window: &mut Window, cx: &mut Context<Shell>) {
         orbist_trace::skip!("Updates cached input placeholders when the active locale changes");
-        self.settings_search
-            .update(cx, |input, cx| input.set_placeholder(tr!("Find a setting"), window, cx));
-        self.theme_name
-            .update(cx, |input, cx| input.set_placeholder(tr!("Theme name"), window, cx));
+        self.settings_search.update(cx, |input, cx| {
+            input.set_placeholder(tr!("Find a setting"), window, cx);
+        });
+        self.theme_name.update(cx, |input, cx| {
+            input.set_placeholder(tr!("Theme name"), window, cx);
+        });
     }
 
     pub fn watch(&self, window: &mut Window, cx: &mut Context<Shell>) -> Vec<Subscription> {
