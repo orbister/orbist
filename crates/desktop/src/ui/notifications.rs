@@ -21,7 +21,51 @@ enum Source {
     Unsent(String),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Severity {
+    Success,
+    Info,
+    Warning,
+    Error,
+    Progress,
+}
+
+impl Severity {
+    fn label(self) -> (&'static str, &'static str) {
+        orbist_trace::skip!("Static translated icon labels");
+        match self {
+            Self::Success => (tr!("Success"), "check-circle"),
+            Self::Info => (tr!("Information"), "bell"),
+            Self::Warning => (tr!("Warning"), "alert"),
+            Self::Error => (tr!("Error"), "close"),
+            Self::Progress => (tr!("Progress"), "activity"),
+        }
+    }
+}
+
+impl Source {
+    fn description(&self) -> (&'static str, &'static str) {
+        orbist_trace::skip!("Only fixed, localized copy may be retained for review");
+        match self {
+            Self::Card(_) => (tr!("Task"), tr!("Open the card to review this update.")),
+            Self::Unsent(_) => (
+                tr!("Unsent message"),
+                tr!("Message not sent. Your draft is kept."),
+            ),
+            Self::Service => (
+                tr!("Service"),
+                tr!("Review service status before retrying."),
+            ),
+            Self::Message => (tr!("Notification"), tr!("Review the latest activity.")),
+            Self::Urgent(_) | Self::Summary => (tr!("Inbox"), tr!("Review the latest activity.")),
+        }
+    }
+}
+
 struct Toast {
+    severity: Severity,
+    details: bool,
+    announced: bool,
     id: usize,
     source: Source,
     text: String,
@@ -76,19 +120,22 @@ impl Stack {
             timer: None,
         }
     }
-    pub(super) fn message(&mut self, text: String) {
+    pub(super) fn message(&mut self, text: String, severity: Severity) {
         orbist_trace::skip!("Each explicit message is a distinct occurrence");
-        self.observe(Source::Message, text);
+        self.observe(Source::Message, text, severity);
     }
-    fn observe(&mut self, source: Source, text: String) {
+    fn observe(&mut self, source: Source, text: String, severity: Severity) {
         if source != Source::Message
             && let Some(t) = self.entries.iter_mut().find(|t| t.source == source)
         {
             t.present = true;
-            if t.text == text {
+            if t.text == text && t.severity == severity {
                 return;
             }
             t.text = text;
+            t.severity = severity;
+            t.details = false;
+            t.announced = false;
             t.remaining = LIFETIME;
             t.running = None;
             return;
@@ -97,6 +144,9 @@ impl Stack {
         orbist_trace::event!("desktop.notification_arrived","sequence":self.sequence);
         self.entries.push(Toast {
             id: self.sequence,
+            severity,
+            details: false,
+            announced: false,
             source,
             text,
             present: true,
@@ -137,13 +187,13 @@ impl Shell {
             && self.inbox.backlog.is_empty()
             && self.inbox.urgent.is_empty())
         {
-            stack.observe(Source::Summary, self.inbox.announcement());
+            stack.observe(Source::Summary, self.inbox.announcement(), Severity::Info);
         }
         for (i, fact) in self.inbox.urgent.iter().enumerate() {
-            stack.observe(Source::Urgent(i), fact.spoken());
+            stack.observe(Source::Urgent(i), fact.spoken(), Severity::Error);
         }
         for notice in self.workspace.notices() {
-            stack.observe(Source::Card(notice.id), notice.text);
+            stack.observe(Source::Card(notice.id), notice.text, Severity::Info);
         }
         if let Some(s) = self.workspace.service() {
             let text = if self.pages.confirming_retry && !s.pauses.is_empty() {
@@ -154,13 +204,22 @@ impl Shell {
             } else {
                 s.text
             };
-            stack.observe(Source::Service, text);
+            stack.observe(
+                Source::Service,
+                text,
+                if s.retry || s.reconnect {
+                    Severity::Error
+                } else {
+                    Severity::Progress
+                },
+            );
         }
         if let Some(u) = self.workspace.unsent() {
             let words: String = u.words.chars().take(120).collect();
             stack.observe(
                 Source::Unsent(u.key),
                 tr!("Not sent: {words}", words = words),
+                Severity::Warning,
             );
         }
         stack.entries.retain(|t| t.present);
@@ -306,11 +365,20 @@ impl Shell {
                         cx.notify();
                     }))
             }));
-        Some(
-            panel
-                .children(active.take(limit).map(|t| self.toast(t, cx)))
-                .into_any_element(),
-        )
+        let view = panel
+            .children(active.take(limit).map(|t| self.toast(t, cx)))
+            .into_any_element();
+        for t in self
+            .notifications
+            .entries
+            .iter_mut()
+            .rev()
+            .filter(|t| !t.remaining.is_zero())
+            .take(limit)
+        {
+            t.announced = true;
+        }
+        Some(view)
     }
     fn toast(&self, t: &Toast, cx: &mut Context<Self>) -> AnyElement {
         orbist_trace::skip!("Render controls separately from the swipe surface");
@@ -331,20 +399,37 @@ impl Shell {
             }
             _ => vec![],
         };
+        let (label, glyph) = t.severity.label();
+        let (source, impact) = t.source.description();
+        let title = format!("{label} · {source}");
+        let role = if t.announced {
+            Role::Label
+        } else if t.severity == Severity::Error {
+            Role::Alert
+        } else {
+            Role::Status
+        };
+        let diagnostic = t.source == Source::Message && t.severity == Severity::Error;
+        let disclosure = diagnostic || t.text.len() > 150 || t.text.contains('\n');
+        let message = if disclosure && !t.details {
+            impact.to_owned()
+        } else {
+            t.text.clone()
+        };
         let body = if let Source::Card(key) = &t.source {
             let key = key.clone();
-            button(("notice-link", id), t.text.clone())
+            button(("notice-link", id), message.clone())
                 .focusable()
                 .tab_stop(true)
                 .focus(|s| s.bg(theme::hover()))
-                .child(t.text.clone())
+                .child(message)
                 .on_click(
                     cx.listener(move |shell, _, window, cx| shell.follow_notice(&key, window, cx)),
                 )
                 .into_any_element()
         } else {
-            control(("notice", id), Role::Alert, t.text.clone())
-                .child(t.text.clone())
+            control(("notice", id), Role::Label, message.clone())
+                .child(message)
                 .into_any_element()
         };
         div()
@@ -359,6 +444,14 @@ impl Shell {
             .flex_col()
             .gap(px(6.))
             .text_size(size_of(12.5))
+            .child(
+                control(("notification-title", id), role, title.clone())
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(icon(glyph, 14., theme::text()))
+                    .child(title),
+            )
             .child(
                 div()
                     .flex()
@@ -389,7 +482,10 @@ impl Shell {
                     .child(
                         button(
                             ("close-notification", id),
-                            tr!("Close notification: {message}", message = t.text),
+                            tr!(
+                                "Close notification: {message}",
+                                message = if diagnostic { source } else { &t.text }
+                            ),
                         )
                         .focusable()
                         .tab_stop(true)
@@ -403,6 +499,27 @@ impl Shell {
                         })),
                     ),
             )
+            .children(disclosure.then(|| {
+                let label = if t.details {
+                    tr!("Hide details")
+                } else {
+                    tr!("Details")
+                };
+                button(("toast-details", id), label)
+                    .focusable()
+                    .tab_stop(true)
+                    .focus(|s| s.bg(theme::hover()))
+                    .aria_expanded(t.details)
+                    .child(label)
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        if let Some(entry) =
+                            shell.notifications.entries.iter_mut().find(|e| e.id == id)
+                        {
+                            entry.details = !entry.details;
+                            cx.notify();
+                        }
+                    }))
+            }))
             .child(div().flex().flex_wrap().gap(px(12.)).children(actions))
             .into_any_element()
     }
@@ -485,6 +602,15 @@ fn service_actions(asking: bool, cx: &mut Context<Shell>) -> Vec<AnyElement> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn notification_copy_does_not_echo_private_targets() {
+        for secret in ["sk-secret", "https://private/", "message body"] {
+            for source in [Source::Card(secret.into()), Source::Unsent(secret.into())] {
+                let (label, impact) = source.description();
+                assert!(!label.contains(secret) && !impact.contains(secret));
+            }
+        }
+    }
     #[test]
     fn notification_burst_limit() {
         for count in 0..=10 {

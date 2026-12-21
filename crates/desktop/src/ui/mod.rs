@@ -37,6 +37,7 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{Theme, ThemeMode};
 
 use self::forms::Forms;
+use self::notifications::Severity;
 use crate::cloud::Action as CloudAction;
 use crate::sources::{AccountChange, ProjectChange, Visibility};
 use orbist_protocol::cloud::SignInChoice;
@@ -797,7 +798,7 @@ impl Shell {
                 self.workspace.discard(&key);
             }
         }
-        self.set_notice(Some(failure.text), cx);
+        self.outcome(failure.text, Severity::Error, cx);
     }
 
     pub fn retry_service(&mut self, cx: &mut Context<Self>) {
@@ -1038,7 +1039,7 @@ impl Shell {
         let answer = answer.unwrap_or_default();
         if let Err(error) = self.workspace.decide(card, &answer, replies) {
             let text = tr!("That card has changed: {error}", error = error);
-            self.notifications.message(text.clone());
+            self.notifications.message(text.clone(), Severity::Error);
             self.notice = Some(text);
         }
     }
@@ -1234,15 +1235,14 @@ impl Shell {
             return;
         };
         orbist_trace::skip!("Saved paths are private");
-        self.set_notice(
-            Some(
-                match self.workspace.save_artifact(self.session.active(), &name) {
-                    Ok(path) => tr!("Saved to {path}", path = path.display()),
-                    Err(error) => error,
-                },
+        match self.workspace.save_artifact(self.session.active(), &name) {
+            Ok(path) => self.outcome(
+                tr!("Saved to {path}", path = path.display()),
+                Severity::Success,
+                cx,
             ),
-            cx,
-        );
+            Err(error) => self.outcome(error, Severity::Error, cx),
+        }
     }
 
     #[must_use]
@@ -1454,7 +1454,7 @@ impl Shell {
                     .update(cx, |field, cx| field.set_value("", window, cx));
                 cx.notify();
             }
-            Err(reason) => self.set_notice(Some(reason), cx),
+            Err(reason) => self.outcome(reason, Severity::Error, cx),
         }
     }
 
@@ -1532,10 +1532,17 @@ impl Shell {
         current
     }
 
+    fn outcome(&mut self, text: String, severity: Severity, cx: &mut Context<Self>) {
+        orbist_trace::skip!("The stack records only a sequence number for private shell events");
+        self.notifications.message(text.clone(), severity);
+        self.notice = Some(text);
+        cx.notify();
+    }
+
     pub fn set_notice(&mut self, notice: Option<String>, cx: &mut Context<Self>) {
         orbist_trace::skip!("The stack records arrivals without their contents");
         if let Some(text) = &notice {
-            self.notifications.message(text.clone());
+            self.notifications.message(text.clone(), Severity::Info);
         }
         self.notice = notice;
         cx.notify();
@@ -1899,7 +1906,7 @@ impl Shell {
             }
             Intent::General(choice) => {
                 if let Err(error) = self.workspace.sources().set_general(*choice) {
-                    self.set_notice(Some(error), cx);
+                    self.outcome(error, Severity::Error, cx);
                 }
                 cx.notify();
                 true
@@ -1917,9 +1924,9 @@ impl Shell {
                 {
                     Ok(_) => {
                         self.pages.destructive = None;
-                        self.set_notice(Some(tr!("Task data purged.").to_owned()), cx);
+                        self.outcome(tr!("Task data purged.").to_owned(), Severity::Success, cx);
                     }
-                    Err(error) => self.set_notice(Some(error), cx),
+                    Err(error) => self.outcome(error, Severity::Error, cx),
                 }
                 self.refresh(window, cx);
                 cx.notify();
@@ -1941,7 +1948,7 @@ impl Shell {
                     }
                     match settings_page::remove_after_exit(*uninstall) {
                         Ok(()) => cx.quit(),
-                        Err(error) => self.set_notice(Some(error.to_string()), cx),
+                        Err(error) => self.outcome(error.to_string(), Severity::Error, cx),
                     }
                 }
                 true
@@ -1966,9 +1973,9 @@ impl Shell {
                 match self.workspace.reset_data(&scopes, &scopes) {
                     Ok(()) => {
                         self.pages.destructive = None;
-                        self.set_notice(Some(tr!("Local data deleted.").to_owned()), cx);
+                        self.outcome(tr!("Local data deleted.").to_owned(), Severity::Success, cx);
                     }
-                    Err(error) => self.set_notice(Some(error), cx),
+                    Err(error) => self.outcome(error, Severity::Error, cx),
                 }
                 self.refresh(window, cx);
                 cx.notify();
@@ -2749,15 +2756,21 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.pages.menu = None;
+        orbist_trace::skip!("Account identity stays out of shell notification traces");
         match self.workspace.choose_login(self.session.active(), mode) {
             Ok(()) => {
+                self.outcome(
+                    tr!("First mate login changed. Existing tasks are kept.").to_owned(),
+                    Severity::Success,
+                    cx,
+                );
                 if let Some(account) = account {
                     self.workspace
                         .sources()
                         .change_account(account, AccountChange::FirstMate);
                 }
             }
-            Err(error) => self.set_notice(Some(error), cx),
+            Err(error) => self.outcome(error, Severity::Error, cx),
         }
         self.refresh(window, cx);
         cx.notify();
