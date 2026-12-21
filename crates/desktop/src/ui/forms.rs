@@ -14,6 +14,8 @@ pub struct Forms {
     pub destination: Entity<InputState>,
     pub recovery_kit: Entity<InputState>,
     pub search: Entity<InputState>,
+    pub key_search: Entity<InputState>,
+    pub settings_search: Entity<InputState>,
     pub what: Entity<InputState>,
     pub only_if: Entity<InputState>,
     pub time: Entity<InputState>,
@@ -26,6 +28,7 @@ pub struct Forms {
     pub search_provider: Entity<InputState>,
     pub search_endpoint: Entity<InputState>,
     pub search_api_key: Entity<InputState>,
+    pub media_draft_kind: Option<orbist_protocol::MediaKind>,
     pub cap: Entity<InputState>,
     pub rename: Entity<InputState>,
     pub tag: Entity<InputState>,
@@ -53,6 +56,8 @@ impl Forms {
             destination: input(tr!("Destination ID"), false),
             recovery_kit: input(tr!("Recovery kit"), true),
             search: input(tr!("Search automations"), false),
+            key_search: input(tr!("Search keys"), false),
+            settings_search: input(tr!("Find a setting"), false),
             what: input(tr!("What should happen"), false),
             only_if: input(tr!("Optional condition"), false),
             time: input("08:30", false),
@@ -65,6 +70,7 @@ impl Forms {
             search_provider: input(tr!("Service name"), false),
             search_endpoint: input(tr!("Endpoint URL (optional)"), false),
             search_api_key: input(tr!("API key (optional)"), true),
+            media_draft_kind: None,
             cap: input("0", false),
             rename: input(tr!("Project name"), false),
             tag: input(tr!("New tag"), false),
@@ -86,6 +92,20 @@ impl Forms {
                     cx.notify();
                 }
             })];
+        subscriptions.push(
+            cx.subscribe_in(&self.settings_search, window, |_, _, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
+        );
+        subscriptions.push(
+            cx.subscribe_in(&self.key_search, window, |_, _, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
+        );
         subscriptions.push(cx.subscribe_in(
             &self.import_source,
             window,
@@ -126,6 +146,43 @@ impl Forms {
         );
         subscriptions
     }
+}
+
+fn rule_preview(draft: &RuleDraft, zone: &str, now: u64) -> String {
+    orbist_trace::skip!("Preview a draft using the production scheduler without executing it");
+    let text = sentence(&draft.when, &draft.what, &draft.only_if);
+    let next = if matches!(draft.when.as_str(), "issue" | "pull_request") {
+        tr!("Runs when a matching event arrives.").to_owned()
+    } else if !draft
+        .when
+        .split_once(" at ")
+        .and_then(|(_, time)| time.split_once(':'))
+        .is_some_and(|(hour, minute)| {
+            hour.parse::<u8>().is_ok_and(|hour| hour < 24)
+                && minute.parse::<u8>().is_ok_and(|minute| minute < 60)
+        })
+    {
+        tr!("No occurrence found. Check the time and time zone.").to_owned()
+    } else {
+        let rule = orbist_engine::desktop::Rule {
+            id: 0,
+            name: String::new(),
+            project: None,
+            when: draft.when.clone(),
+            what: draft.what.clone(),
+            only_if: draft.only_if.clone(),
+            minutes: draft.minutes,
+            zone: zone.to_owned(),
+            approved: None,
+        };
+        let runs = orbist_engine::desktop::next_runs(&rule, now, 3);
+        if runs.is_empty() {
+            tr!("No occurrence found. Check the time and time zone.").to_owned()
+        } else {
+            tr!("Next: {next}", next = runs.join(", "))
+        }
+    };
+    format!("{text} · {next}")
 }
 
 impl Shell {
@@ -184,16 +241,13 @@ impl Shell {
     }
 
     fn rule_draft(&self, index: usize, cx: &Context<Self>) -> Option<(RuleDraft, bool)> {
+        orbist_trace::skip!("Read draft rule fields into a canonical schedule draft");
         let rule = self.sources().rules().into_iter().nth(index)?;
         let read = |field: &Entity<InputState>| field.read(cx).value().trim().to_owned();
         let (frequency, _) = rule.schedule();
         let time = read(&self.forms.time);
         let draft = RuleDraft {
-            when: if time.is_empty() {
-                frequency.to_owned()
-            } else {
-                tr!("{frequency} at {time}", frequency = frequency, time = time)
-            },
+            when: crate::sources::format_schedule(frequency, &time),
             what: read(&self.forms.what),
             only_if: read(&self.forms.only_if),
             minutes: read(&self.forms.minutes).parse().unwrap_or(rule.minutes),
@@ -251,11 +305,13 @@ impl Shell {
             }
             Intent::PreviewRule(index) => {
                 let (draft, _) = self.rule_draft(*index, cx)?;
-                Some(Intent::ShowPreview(sentence(
-                    &draft.when,
-                    &draft.what,
-                    &draft.only_if,
-                )))
+                let zone = self.sources().rules().into_iter().nth(*index)?.zone;
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()
+                    .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
+                    .unwrap_or_default();
+                Some(Intent::ShowPreview(rule_preview(&draft, &zone, now)))
             }
             Intent::SaveRule(index) => {
                 let (draft, _) = self.rule_draft(*index, cx)?;
@@ -319,15 +375,17 @@ impl Shell {
             Intent::ConnectEndpoint => {
                 let base = self.forms.base.read(cx).value().trim().to_owned();
                 let key = self.forms.api_key.read(cx).value().to_string();
-                self.forms
-                    .api_key
-                    .update(cx, |input, cx| input.set_value("", window, cx));
+                let result = match self.pages.pi_provider {
+                    Some(provider) => self.sources().pi_key(provider, key),
+                    None => self.sources().custom_endpoint(&base, key),
+                };
+                if result.is_ok() {
+                    self.forms
+                        .api_key
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                }
                 self.pages.vault_notice = Some(
-                    match self.pages.pi_provider {
-                        Some(provider) => self.sources().pi_key(provider, key),
-                        None => self.sources().custom_endpoint(&base, key),
-                    }
-                    .map_or_else(|error| error, |()| tr!("Connected · key saved").into()),
+                    result.map_or_else(|error| error, |()| tr!("Connected · key saved").into()),
                 );
                 None
             }
@@ -335,12 +393,17 @@ impl Shell {
                 let name = self.forms.secret_name.read(cx).value().trim().to_owned();
                 let value = self.forms.secret_value.read(cx).value().to_string();
                 if name.is_empty() || value.is_empty() {
+                    self.pages.settings_error =
+                        Some(tr!("Enter a secret name and value.").to_owned());
                     return None;
                 }
-                for field in [&self.forms.secret_name, &self.forms.secret_value] {
-                    field.update(cx, |input, cx| input.set_value("", window, cx));
+                let result = self.sources().add_secret(&name, &value);
+                if result.is_ok() {
+                    for field in [&self.forms.secret_name, &self.forms.secret_value] {
+                        field.update(cx, |input, cx| input.set_value("", window, cx));
+                    }
                 }
-                self.pages.settings_error = self.sources().add_secret(&name, &value).err();
+                self.pages.settings_error = result.err();
                 None
             }
             Intent::SaveSearchService => {
@@ -360,14 +423,8 @@ impl Shell {
                     .to_owned();
                 let api_key = self.forms.search_api_key.read(cx).value().trim().to_owned();
                 if name.is_empty() {
+                    self.pages.settings_error = Some(tr!("Enter a service name.").to_owned());
                     return None;
-                }
-                for field in [
-                    &self.forms.search_provider,
-                    &self.forms.search_endpoint,
-                    &self.forms.search_api_key,
-                ] {
-                    field.update(cx, |input, cx| input.set_value("", window, cx));
                 }
                 Some(Intent::ConfigureSearchService {
                     name,
@@ -387,17 +444,137 @@ impl Shell {
 
     pub(super) fn settings_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::skip!("Settings keyboard shortcut dispatch");
-        if self.pages.tab != SettingsTab::Automation || !self.root_focus.is_focused(window) {
+        if !self.root_focus.is_focused(window) {
             return;
         }
-        match key {
-            "n" => self.run_setting(&Intent::CreateRule, window, cx),
-            "/" => {
+        match (self.pages.tab, key) {
+            (SettingsTab::Automation, "n") => self.run_setting(&Intent::CreateRule, window, cx),
+            (SettingsTab::Automation, "/") => {
                 self.forms
                     .search
                     .update(cx, |input, cx| input.focus(window, cx));
             }
+            (_, "/") => {
+                self.forms
+                    .settings_search
+                    .update(cx, |input, cx| input.focus(window, cx));
+            }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        fixture::FixtureWorkspace,
+        ui::{self, Motion},
+    };
+    use std::rc::Rc;
+
+    #[test]
+    fn schedule_preview_uses_draft_time_and_zone() {
+        orbist_trace::skip!("Test calendar previews with fixed fixture times");
+        let draft = RuleDraft {
+            when: "every day at 08:30".into(),
+            what: "check status".into(),
+            only_if: String::new(),
+            minutes: 30,
+        };
+        let preview = rule_preview(&draft, "UTC", 1_735_689_600_000);
+        assert!(preview.contains("2025-01-01 08:30 UTC"), "{preview}");
+        assert!(preview.contains("2025-01-03 08:30 UTC"), "{preview}");
+        let invalid = RuleDraft {
+            when: "every day at 99:00".into(),
+            ..draft
+        };
+        assert!(rule_preview(&invalid, "UTC", 1_735_689_600_000).contains("No occurrence found"));
+    }
+
+    #[gpui::test]
+    fn media_draft_stays_for_same_kind_and_clears_for_another(cx: &mut gpui::TestAppContext) {
+        orbist_trace::skip!("Exercise local draft isolation with fixture credentials");
+        cx.update(ui::init);
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            Shell::new(
+                Rc::new(FixtureWorkspace::sample()),
+                Motion::Frozen(0.0),
+                window,
+                cx,
+            )
+        });
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.show_settings(SettingsTab::Models, window, cx);
+                shell.run_setting(
+                    &Intent::MediaForm(Some(orbist_protocol::MediaKind::Search)),
+                    window,
+                    cx,
+                );
+                shell
+                    .forms
+                    .search_api_key
+                    .update(cx, |input, cx| input.set_value("sample-key", window, cx));
+                shell.show_settings(SettingsTab::Usage, window, cx);
+                shell.show_settings(SettingsTab::Models, window, cx);
+                shell.run_setting(
+                    &Intent::MediaForm(Some(orbist_protocol::MediaKind::Search)),
+                    window,
+                    cx,
+                );
+                assert_eq!(
+                    shell.forms.search_api_key.read(cx).value().as_ref(),
+                    "sample-key"
+                );
+                shell.run_setting(
+                    &Intent::MediaForm(Some(orbist_protocol::MediaKind::Image)),
+                    window,
+                    cx,
+                );
+                assert!(shell.forms.search_api_key.read(cx).value().is_empty());
+                shell
+                    .forms
+                    .api_key
+                    .update(cx, |input, cx| input.set_value("sample-key", window, cx));
+                shell
+                    .forms
+                    .secret_value
+                    .update(cx, |input, cx| input.set_value("sample-key", window, cx));
+                shell.run_setting(&Intent::WorkspaceSwitch("default".into()), window, cx);
+                assert_eq!(shell.forms.api_key.read(cx).value().as_ref(), "sample-key");
+                shell.run_setting(&Intent::WorkspaceSwitch("other".into()), window, cx);
+                assert!(shell.forms.api_key.read(cx).value().is_empty());
+                assert!(shell.forms.secret_value.read(cx).value().is_empty());
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn failed_custom_connection_keeps_draft_for_retry(cx: &mut gpui::TestAppContext) {
+        orbist_trace::skip!("Exercise failed credential entry with a fixture key");
+        cx.update(ui::init);
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            Shell::new(
+                Rc::new(FixtureWorkspace::sample()),
+                Motion::Frozen(0.0),
+                window,
+                cx,
+            )
+        });
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.forms.base.update(cx, |input, cx| {
+                    input.set_value("https://example.invalid/v1", window, cx);
+                });
+                shell
+                    .forms
+                    .api_key
+                    .update(cx, |input, cx| input.set_value("sample-key", window, cx));
+                shell.secret_entry(&Intent::ConnectEndpoint, window, cx);
+                assert_eq!(shell.pages.vault_notice.as_deref(), Some("Preview only"));
+                assert_eq!(shell.forms.api_key.read(cx).value().as_ref(), "sample-key");
+            });
+        });
     }
 }

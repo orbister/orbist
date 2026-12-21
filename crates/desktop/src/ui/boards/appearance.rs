@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, BoxShadow, Context, Div, IntoElement, ParentElement, StatefulInteractiveElement,
-    Styled, div, hsla, point, px,
+    AnyElement, BoxShadow, Context, Div, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, div, hsla, point, px,
 };
 
 use super::super::Shell;
@@ -375,6 +375,59 @@ fn music(now: &Appearance, cx: &mut Context<Shell>) -> Div {
     ])
 }
 
+fn appearance_preview(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render representative controls using the current appearance");
+    section(
+        tr!("Preview"),
+        super::card()
+            .p(px(16.0))
+            .gap(px(10.0))
+            .child(
+                div()
+                    .text_size(size_of(16.0))
+                    .text_color(theme::text())
+                    .child(tr!("Review is ready")),
+            )
+            .child(super::quiet(tr!(
+                "Sample task · Your changes appear here as you adjust appearance."
+            )))
+            .children(shell.appearance_undo.as_ref().map(|_| {
+                button("undo-appearance", tr!("Undo appearance change"))
+                    .child(tr!("Undo appearance change"))
+                    .focusable()
+                    .tab_stop(true)
+                    .focus(|style| style.border_2().border_color(theme::accent()))
+                    .on_action(cx.listener(|shell, _: &super::super::Open, window, cx| {
+                        shell.undo_appearance(window, cx);
+                        cx.stop_propagation();
+                    }))
+                    .on_click(cx.listener(|shell, _, window, cx| shell.undo_appearance(window, cx)))
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .px(px(10.0))
+                            .py(px(6.0))
+                            .rounded(px(8.0))
+                            .bg(theme::accent_fill())
+                            .text_color(theme::accent())
+                            .child(tr!("Ready")),
+                    )
+                    .child(
+                        div()
+                            .font_family(theme::mono())
+                            .text_color(theme::muted())
+                            .child("ORB-123 · 2m"),
+                    ),
+            ),
+    )
+}
+
 pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     let now = shell.sources().appearance();
     orbist_trace::skip!("Display the local download status and retry control");
@@ -416,6 +469,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     (
         Head::new(tr!("Appearance"), tr!("Size, color, fonts and sound.")),
         vec![
+            appearance_preview(shell, cx),
             section(tr!("Language"), language),
             section(tr!("Appearance"), looks),
             section(tr!("Theme"), themes(now.theme, cx)),

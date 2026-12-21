@@ -112,84 +112,20 @@ pub fn act(
         .justify_center()
         .opacity(0.45);
     }
-    let keyboard = matches!(
-        &intent,
-        Intent::NextLanguage
-            | Intent::PreviewImportHome
-            | Intent::ImportHome
-            | Intent::ClearImportPreview
-            | Intent::ImportLocal(_)
-            | Intent::EditMcp(..)
-            | Intent::SaveMcp
-            | Intent::RunMcp(..)
-            | Intent::ConfirmMcp
-            | Intent::Policy(..)
-            | Intent::CheckIntegration(..)
-            | Intent::ShowCommand(..)
-            | Intent::ShowActions(..)
-            | Intent::SignIn(_)
-            | Intent::RevokeAlways(_)
-            | Intent::EditAccount(..)
-            | Intent::Account(..)
-            | Intent::SaveAccount
-            | Intent::CancelAccount
-            | Intent::CustomEndpoint(_)
-            | Intent::ConnectEndpoint
-            | Intent::ReadCode(..)
-            | Intent::Limit(..)
-            | Intent::EditLimit(..)
-            | Intent::Preset(..)
-            | Intent::RenameDevice(..)
-            | Intent::AddressDevice(..)
-            | Intent::Device(..)
-            | Intent::OpenSignInUrl(_)
-            | Intent::CopySignIn(_)
-            | Intent::System1(_)
-            | Intent::General(_)
-            | Intent::PromptPurge
-            | Intent::PromptReset
-            | Intent::PromptRemoval(_)
-            | Intent::ConfirmPurge
-            | Intent::ConfirmReset
-            | Intent::ConfirmRemoval(_)
-            | Intent::CancelDestructive
-            | Intent::Update(_)
-            | Intent::Fleet(_)
-            | Intent::SavingsSource(_)
-            | Intent::Cloud(_)
-            | Intent::ReviewConfiguration(..)
-            | Intent::Configuration(..)
-            | Intent::InvitePhone
-            | Intent::RevokeInvites
-            | Intent::CopyInvite(_)
-            | Intent::Open(
-                SettingsTab::General
-                    | SettingsTab::Projects
-                    | SettingsTab::Automation
-                    | SettingsTab::Intelligence
-                    | SettingsTab::PersonalCloud
-                    | SettingsTab::Devices
-                    | SettingsTab::DeviceHealth(_)
-                    | SettingsTab::MachineSetup(_)
-            )
-    ) || matches!(&intent, Intent::Menu(name) if name == tr!("Decision & extraction chain") || name == crate::pages::PHONE_DIALOG);
     let id = if matches!(intent, Intent::NextLanguage) {
         SharedString::from("language-change")
     } else {
         label.clone()
     };
+    let action = intent.clone();
     button(id, label)
-        .when(keyboard, |button| {
-            let action = intent.clone();
-            button
-                .on_action(cx.listener(move |shell, _: &super::Open, window, cx| {
-                    shell.run_setting(&action, window, cx);
-                    cx.stop_propagation();
-                }))
-                .focusable()
-                .tab_stop(true)
-                .focus(|style| style.border_2().border_color(theme::accent()))
-        })
+        .on_action(cx.listener(move |shell, _: &super::Open, window, cx| {
+            shell.run_setting(&action, window, cx);
+            cx.stop_propagation();
+        }))
+        .focusable()
+        .tab_stop(true)
+        .focus(|style| style.border_2().border_color(theme::accent()))
         .on_click(cx.listener(move |shell, _, window, cx| {
             shell.run_setting(&intent, window, cx);
         }))
@@ -464,6 +400,7 @@ pub fn dropdown(
     state: &PageState,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    orbist_trace::skip!("Render a dropdown; dispatched actions record changes");
     let open = state.menu.as_deref() == Some(name);
     let list = open.then(|| {
         popup(options.into_iter().map(|(option, intent)| {
@@ -480,14 +417,17 @@ pub fn dropdown(
     });
     div()
         .relative()
-        .flex_none()
+        .min_w_0()
+        .max_w_full()
         .child(
             act(
                 format!("{name}: {current}"),
                 Intent::Menu(name.to_owned()),
                 cx,
             )
-            .h(px(30.0))
+            .min_h(px(30.0))
+            .min_w_0()
+            .max_w_full()
             .px(px(12.0))
             .gap(px(8.0))
             .rounded(px(8.0))
@@ -495,7 +435,7 @@ pub fn dropdown(
             .border_color(theme::hairline_strong())
             .font_family(theme::mono())
             .text_size(size_of(12.5))
-            .child(current.to_owned())
+            .child(div().min_w_0().child(current.to_owned()))
             .child(icon("down", 12.0, theme::quiet())),
         )
         .children(list)

@@ -230,6 +230,25 @@ fn settings_state(name: &str) -> Option<State> {
             ..open(Overlay::Settings)
         });
     }
+    if let Some(rule) = name.strip_prefix("settings-schedule-preview") {
+        let long = rule == "-long";
+        return Some(State {
+            workspace: FixtureWorkspace::crowded(),
+            prepare: Some(if long {
+                |shell, window, cx| {
+                    crate::locale::choose("Deutsch");
+                    shell.show_settings(SettingsTab::AutomationRule(0), window, cx);
+                    shell.run_setting(&Intent::PreviewRule(0), window, cx);
+                }
+            } else {
+                |shell, window, cx| {
+                    shell.show_settings(SettingsTab::AutomationRule(0), window, cx);
+                    shell.run_setting(&Intent::PreviewRule(0), window, cx);
+                }
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
     if let Some(tab) = settings_tab(name) {
         let mut state = open(Overlay::Settings);
         state.tab = Some(tab);
