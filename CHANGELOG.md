@@ -19,6 +19,9 @@
 
 ### Desktop
 
+- Keyboard settings name shortcut conflicts and let you reassign a key or test it safely. Panels previews changes on this computer and adapts to narrow windows.
+- Settings search, automation tabs, draft status, conditions and weekday labels follow the selected language.
+
 #### Features
 
 - **Skills replace Runbooks with safe dry-run previews** — Runbooks migrate once into skills preserving enabled states (keeping legacy records readable for older peers). View, copy (with duplicate notice instead of a role refusal), create, edit, delete, validate, dry-run preview steps without side effects, and open the skills folder without needing a connected account.

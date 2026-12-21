@@ -96,6 +96,17 @@ impl Forms {
         }
     }
 
+    pub(super) fn translate_placeholders(&self, window: &mut Window, cx: &mut Context<Shell>) {
+        orbist_trace::skip!("Update field hints without replacing draft text or subscriptions");
+        for (field, hint) in [
+            (&self.settings_search, tr!("Find a setting")),
+            (&self.only_if, tr!("Optional condition")),
+            (&self.key_search, tr!("Search keys")),
+        ] {
+            field.update(cx, |input, cx| input.set_placeholder(hint, window, cx));
+        }
+    }
+
     pub fn watch(&self, window: &mut Window, cx: &mut Context<Shell>) -> Vec<Subscription> {
         orbist_trace::skip!("Subscribe to edits without logging private form values");
         let mut subscriptions =
