@@ -11,9 +11,16 @@ UninstallDisplayIcon={app}\orbist.exe
 
 [Files]
 Source: "{#Binary}"; DestDir: "{app}"; DestName: "orbist.exe"; Flags: ignoreversion
+Source: "..\install\install.ps1"; DestDir: "{app}"; DestName: "install-voice-deps.ps1"; Flags: ignoreversion
 
 [Icons]
 Name: "{userprograms}\Orbist"; Filename: "{app}\orbist.exe"
+
+[Tasks]
+Name: "voicedeps"; Description: "Install desktop Talk dependencies (ffmpeg, ffplay, whisper-cli)"; Flags: unchecked
+
+[Run]
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\install-voice-deps.ps1"" -VoiceDepsOnly -InstallVoiceDeps -Yes -Prefix ""{app}"""; Tasks: voicedeps; StatusMsg: "Provisioning desktop Talk dependencies..."; Flags: waituntilterminated
 
 [Code]
 procedure UpdatePath(Install: Boolean);

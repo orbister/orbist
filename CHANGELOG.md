@@ -47,6 +47,7 @@
 
 #### Improvements
 
+- **Provision desktop Talk dependencies from the installer** — Desktop installers check for `ffmpeg`, `ffplay` and `whisper-cli`, provision missing tools with `--install-voice-deps` (`-InstallVoiceDeps` on Windows) or report them as pending approval while keeping Orbist installed.
 - **Check release downloads** — Source releases include SHA-256 checksums. Installers explain how to build the libraries while desktop binaries are pending.
 - **Choose stable or nightly when installing** — The install command asks which channel you want. Pass a channel to skip the question.
 

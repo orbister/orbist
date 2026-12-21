@@ -89,17 +89,26 @@ def deb(args, stage, output):
         "Maintainer: Orbist <noreply@github.com>\n"
         "Depends: libc6 (>= 2.31), libgcc-s1, libstdc++6, libfontconfig1, libfreetype6, "
         "libwayland-client0, libx11-xcb1, libxcb1, libxkbcommon0, libxkbcommon-x11-0\n"
+        "Recommends: ffmpeg\n"
         "Description: Orbist desktop application\n"
     )
     for source, destination in (
         (args.binary, LAYOUT["linux"]["binary"]),
         (PACKAGING / "linux/orbist.desktop", "share/" + LAYOUT["linux"]["desktop"]),
         (ROOT / "crates/desktop/assets/brand/app-icon.svg", "share/" + LAYOUT["linux"]["icon"]),
+        (PACKAGING / "install/install.sh", "share/orbist/install-voice-deps.sh"),
     ):
         path = stage / "usr" / destination
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, path)
-        path.chmod(0o755 if source == args.binary else 0o644)
+        path.chmod(0o755 if source in (args.binary, PACKAGING / "install/install.sh") else 0o644)
+    voice_cmd = stage / "usr/bin/orbist-install-voice-deps"
+    voice_cmd.write_text(
+        "#!/bin/sh\n"
+        'exec /usr/share/orbist/install-voice-deps.sh --voice-deps-only --install-voice-deps --yes "$@"\n',
+        encoding="utf-8",
+    )
+    voice_cmd.chmod(0o755)
     subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "--build", stage, output], check=True)
 
 
@@ -130,9 +139,19 @@ def dmg(args, stage, output):
             subprocess.run(["sips", "-z", pixels, pixels, icon, "--out",
                             icons / f"icon_{size}x{size}{suffix}.png"], check=True)
     subprocess.run(["iconutil", "-c", "icns", icons, "-o", contents / "Resources/Orbist.icns"], check=True)
+    shutil.copyfile(PACKAGING / "install/install.sh", contents / "Resources/install-voice-deps.sh")
+    (contents / "Resources/install-voice-deps.sh").chmod(0o755)
     if args.signed:
         sign(args, app)
     (image / "Applications").symlink_to("/Applications")
+    voice_cmd = image / "Install Talk Dependencies.command"
+    voice_cmd.write_text(
+        "#!/bin/sh\n"
+        'exec "$(dirname "$0")/Orbist.app/Contents/Resources/install-voice-deps.sh" '
+        '--voice-deps-only --install-voice-deps --yes "$@"\n',
+        encoding="utf-8",
+    )
+    voice_cmd.chmod(0o755)
     # hdiutil can underestimate the image size ("No space left on device") and
     # intermittently fails with "Resource busy" on hosted macOS runners.
     staged = sum(path.lstat().st_size for path in image.rglob("*") if path.is_file() and not path.is_symlink())
