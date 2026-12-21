@@ -127,6 +127,7 @@ run_check() {
 
 run_check 'Git whitespace' check_whitespace
 run_check 'Git conflicts' check_conflicts
+run_check 'TOML syntax' python3 -B scripts/check-toml
 run_check 'Skill symlink' check_skill_symlink
 run_check 'Product and design references' python3 scripts/check-spec
 if [[ ${GITHUB_ACTIONS:-} != true || -z ${CHECK_BASE:-} || $CHECK_BASE =~ ^0+$ ]] ||
