@@ -220,6 +220,26 @@ fn routing_shows_stable_unassigned_levels_and_simulator(cx: &mut TestAppContext)
     );
 }
 
+#[test]
+fn simulation_with_no_models_has_no_route() {
+    use orbist_desktop::sources::ModelSource;
+
+    let workspace = FixtureWorkspace::every_state();
+    {
+        let mut models = workspace.settings_data.models.borrow_mut();
+        models.available_models.clear();
+        for level in &mut models.levels {
+            level.preferred = "Unassigned".to_owned();
+        }
+    }
+    let result = workspace.settings_data.simulate_route("Build", "Medium", "Build")
+        .expect("simulation");
+    assert_eq!(result.rule, "No eligible route");
+    assert!(result.model.is_none());
+    assert!(result.account.is_none());
+    assert!(result.computer.is_none());
+}
+
 #[cfg(unix)]
 #[gpui::test]
 fn live_routing_shows_empty_levels_and_creates_slot_on_first_pick(cx: &mut TestAppContext) {
