@@ -752,22 +752,39 @@ fn output(outcome: Result<Value, String>) -> LocalReply {
     outcome.map_or_else(|reason| LocalReply::Refused { reason }, LocalReply::Output)
 }
 
-fn open_skills_folder(data: &Path) -> Result<Value, String> {
+fn skills_folder_program(platform: work::Platform) -> &'static str {
+    orbist_trace::skip!("Maps platform to its default file manager executable");
+    match platform {
+        work::Platform::MacOs => "open",
+        work::Platform::Windows => "explorer",
+        work::Platform::Linux => "xdg-open",
+    }
+}
+
+fn skills_folder_command(platform: work::Platform, absolute_dir: &Path) -> std::process::Command {
+    orbist_trace::skip!("Builds the file manager command for an absolute skills folder");
+    let mut command = std::process::Command::new(skills_folder_program(platform));
+    command.arg(absolute_dir);
+    command
+}
+
+fn open_skills_folder_with(
+    data: &Path,
+    platform: work::Platform,
+    disabled: bool,
+    opener: impl FnOnce(&mut std::process::Command) -> std::io::Result<()>,
+) -> Result<Value, String> {
     let dir = work::ensure_personal_skills_dir(data).map_err(text)?;
-    let path = dir.to_string_lossy().into_owned();
-    let skip_spawn = cfg!(test) || std::env::var_os("ORBIST_DISABLE_SYSTEM_OPEN").is_some();
-    if skip_spawn {
+    let abs_dir = std::path::absolute(&dir).map_err(text)?;
+    let path = abs_dir.to_string_lossy().into_owned();
+    if disabled {
         orbist_trace::event!("skills.folder_opened", "spawned": false);
         return Ok(json!({ "path": path, "opened": false, "note": "Folder ready" }));
     }
-    #[cfg(target_os = "macos")]
-    let launched = std::process::Command::new("open").arg(&dir).spawn();
-    #[cfg(target_os = "windows")]
-    let launched = std::process::Command::new("explorer").arg(&dir).spawn();
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let launched = std::process::Command::new("xdg-open").arg(&dir).spawn();
-    match launched {
-        Ok(_) => {
+    let program = skills_folder_program(platform);
+    let mut command = skills_folder_command(platform, &abs_dir);
+    match opener(&mut command) {
+        Ok(()) => {
             orbist_trace::event!("skills.folder_opened", "spawned": true);
             Ok(json!({ "path": path, "opened": true }))
         }
@@ -776,10 +793,18 @@ fn open_skills_folder(data: &Path) -> Result<Value, String> {
             Ok(json!({
                 "path": path,
                 "opened": false,
-                "note": format!("Could not open file manager: {err}")
+                "note": format!("Could not open file manager ({program}): {err}")
             }))
         }
     }
+}
+
+fn open_skills_folder(data: &Path) -> Result<Value, String> {
+    orbist_trace::skip!("Delegates to open_skills_folder_with which traces the open outcome");
+    let disabled = cfg!(test) || std::env::var_os("ORBIST_DISABLE_SYSTEM_OPEN").is_some();
+    open_skills_folder_with(data, work::Platform::current(), disabled, |command| {
+        command.spawn().map(drop)
+    })
 }
 
 #[allow(clippy::too_many_lines)]
@@ -2003,4 +2028,146 @@ fn config_view(home: &Coordinator, data: &Path, node: &NodeKey) -> Result<Value,
     Ok(
         json!({"target":node,"references":references,"free_mib":free_mib,"settings":resolved,"revision":config,"last_contact_ms":last,"sign_in":sign_in}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io;
+
+    struct RelativeDirGuard(PathBuf);
+
+    impl Drop for RelativeDirGuard {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
+    #[test]
+    fn skills_folder_command_uses_exact_program_per_platform_with_spaces_and_dashes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = tempfile::tempdir()?;
+        let data = temp.path().join("-skills with spaces");
+        let expected_dir = std::path::absolute(data.join("skills"))?;
+        let cases = [
+            (work::Platform::Linux, "xdg-open"),
+            (work::Platform::MacOs, "open"),
+            (work::Platform::Windows, "explorer"),
+        ];
+        for (platform, expected_program) in cases {
+            let mut captured_program = None;
+            let mut captured_args = Vec::new();
+            let reply = open_skills_folder_with(&data, platform, false, |command| {
+                captured_program = Some(command.get_program().to_owned());
+                captured_args = command.get_args().map(ToOwned::to_owned).collect();
+                Ok(())
+            })?;
+            assert_eq!(
+                captured_program.as_deref(),
+                Some(std::ffi::OsStr::new(expected_program))
+            );
+            assert_eq!(captured_args, vec![expected_dir.as_os_str().to_owned()]);
+            assert!(Path::new(&captured_args[0]).is_absolute());
+            assert_eq!(
+                reply,
+                json!({
+                    "path": expected_dir.to_string_lossy(),
+                    "opened": true,
+                })
+            );
+        }
+        assert!(expected_dir.is_dir());
+        Ok(())
+    }
+
+    #[test]
+    fn skills_folder_relative_path_with_leading_dash_and_spaces_is_absolutized()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let relative = PathBuf::from(format!("-orbist skills test {}", std::process::id()));
+        let _guard = RelativeDirGuard(relative.clone());
+        assert!(!relative.is_absolute());
+        assert!(relative.to_string_lossy().starts_with('-'));
+        assert!(relative.to_string_lossy().contains(' '));
+        let expected_dir = std::path::absolute(relative.join("skills"))?;
+        let mut captured_args = Vec::new();
+        let reply = open_skills_folder_with(&relative, work::Platform::Linux, false, |command| {
+            captured_args = command.get_args().map(ToOwned::to_owned).collect();
+            Ok(())
+        })?;
+        assert_eq!(captured_args.len(), 1);
+        let launched = Path::new(&captured_args[0]);
+        assert!(launched.is_absolute());
+        assert!(!launched.to_string_lossy().starts_with('-'));
+        assert_eq!(launched, expected_dir.as_path());
+        assert_eq!(reply["path"], json!(expected_dir.to_string_lossy()));
+        assert_eq!(reply["opened"], json!(true));
+        Ok(())
+    }
+
+    #[test]
+    fn skills_folder_disabled_skips_opener_and_returns_absolute_path()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = tempfile::tempdir()?;
+        let data = temp.path().join("skills host");
+        let expected_dir = std::path::absolute(data.join("skills"))?;
+        let mut called = false;
+        let reply = open_skills_folder_with(&data, work::Platform::Linux, true, |_| {
+            called = true;
+            Err(io::Error::other("opener must not run when disabled"))
+        })?;
+        assert!(!called);
+        assert_eq!(
+            reply,
+            json!({
+                "path": expected_dir.to_string_lossy(),
+                "opened": false,
+                "note": "Folder ready",
+            })
+        );
+        assert!(expected_dir.is_dir());
+        Ok(())
+    }
+
+    #[test]
+    fn skills_folder_opener_failure_returns_useful_error()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = tempfile::tempdir()?;
+        let data = temp.path().join("-failing skills dir");
+        let expected_dir = std::path::absolute(data.join("skills"))?;
+        let cases = [
+            (work::Platform::Linux, "xdg-open"),
+            (work::Platform::MacOs, "open"),
+            (work::Platform::Windows, "explorer"),
+        ];
+        for (platform, expected_program) in cases {
+            let reply = open_skills_folder_with(&data, platform, false, |_| {
+                Err(io::Error::new(io::ErrorKind::NotFound, "missing opener"))
+            })?;
+            assert_eq!(reply["path"], json!(expected_dir.to_string_lossy()));
+            assert_eq!(reply["opened"], json!(false));
+            let note = reply["note"].as_str().ok_or("missing note")?;
+            assert!(note.contains("Could not open file manager"), "{note}");
+            assert!(note.contains(expected_program), "{note}");
+            assert!(note.contains("missing opener"), "{note}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn skills_folder_creation_failure_returns_error_and_skips_opener()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = tempfile::tempdir()?;
+        let blocker = temp.path().join("skills");
+        std::fs::write(&blocker, "occupied")?;
+        let mut called = false;
+        let result = open_skills_folder_with(temp.path(), work::Platform::Linux, false, |_| {
+            called = true;
+            Ok(())
+        });
+        assert!(!called);
+        let error = result.err().ok_or("expected folder creation error")?;
+        assert!(!error.is_empty());
+        assert_eq!(std::fs::read_to_string(&blocker)?, "occupied");
+        Ok(())
+    }
 }
