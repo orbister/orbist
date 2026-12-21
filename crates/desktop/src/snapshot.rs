@@ -199,15 +199,25 @@ fn appearance_or_general_state(name: &str) -> Option<State> {
             shell.run_setting(&Intent::Theme(2), window, cx);
             shell.run_setting(&Intent::OpenThemeBuilder(None), window, cx);
         }),
-        "settings-appearance-long" => (SettingsTab::Appearance, |_, _, _| {
-            crate::locale::choose("Deutsch");
-        }),
+        "settings-appearance-long" => {
+            let mut state = open(Overlay::Settings);
+            state.tab = Some(SettingsTab::Appearance);
+            let mut appearance = state.workspace.settings_data.appearance();
+            "Deutsch".clone_into(&mut appearance.language);
+            state.workspace.settings_data.set_appearance(appearance);
+            return Some(state);
+        }
         "settings-appearance-150" => (SettingsTab::Appearance, |shell, window, cx| {
             shell.run_setting(&Intent::Size(150), window, cx);
         }),
-        "settings-general-long" => (SettingsTab::General, |_, _, _| {
-            crate::locale::choose("Deutsch");
-        }),
+        "settings-general-long" => {
+            let mut state = open(Overlay::Settings);
+            state.tab = Some(SettingsTab::General);
+            let mut appearance = state.workspace.settings_data.appearance();
+            "Deutsch".clone_into(&mut appearance.language);
+            state.workspace.settings_data.set_appearance(appearance);
+            return Some(state);
+        }
         "settings-general-150" => (SettingsTab::General, |shell, window, cx| {
             shell.run_setting(&Intent::Size(150), window, cx);
         }),

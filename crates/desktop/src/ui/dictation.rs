@@ -49,6 +49,13 @@ impl Dictation {
         }
     }
 
+    pub fn refresh_locale(&self, window: &mut Window, cx: &mut Context<Shell>) {
+        orbist_trace::skip!("Updates the masked API key placeholder when locale changes");
+        self.key.update(cx, |input, cx| {
+            input.set_placeholder(tr!("Optional · blank keeps key for same URL"), window, cx);
+        });
+    }
+
     pub fn settings(&self, cx: &mut Context<Shell>) -> AnyElement {
         orbist_trace::skip!("Settings display excludes stored keys");
         let rows = [

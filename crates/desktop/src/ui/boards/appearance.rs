@@ -640,7 +640,7 @@ fn themes_section(shell: &Shell, now: &Appearance, cx: &mut Context<Shell>) -> A
             let current = custom_active.is_none() && index == now.theme;
             Some(theme_tile(
                 format!("theme-{index}"),
-                (*name).to_owned(),
+                crate::locale::shown(name).to_owned(),
                 palette,
                 current,
                 Intent::Theme(index),
@@ -751,14 +751,19 @@ fn looks(now: &Appearance, cx: &mut Context<Shell>) -> Div {
     let cards = CARD_SIZES
         .iter()
         .enumerate()
-        .map(|(index, name)| ((*name).to_owned(), Intent::CardSize(index)))
+        .map(|(index, name)| {
+            (
+                crate::locale::shown(name).to_owned(),
+                Intent::CardSize(index),
+            )
+        })
         .collect();
     let card_size = segmented(tr!("Default card size"), cards, now.card_size, cx);
     divided([
         line("type", tr!("Size"), "", vec![size]),
         row(tr!(
             "Default card size, {a0} chosen",
-            a0 = pick(&CARD_SIZES, now.card_size)
+            a0 = crate::locale::shown(pick(&CARD_SIZES, now.card_size))
         ))
         .child(leading("cards"))
         .child(titled(tr!("Default card size"), ""))
@@ -815,7 +820,7 @@ fn fonts(now: &Appearance, cx: &mut Context<Shell>) -> Div {
         font(
             "book",
             tr!("Reading font"),
-            pick(&READING_FONTS, now.reading_font),
+            crate::locale::shown(pick(&READING_FONTS, now.reading_font)),
             1,
             cx,
         ),
@@ -913,8 +918,8 @@ fn appearance_preview(shell: &Shell, now: &Appearance, cx: &mut Context<Shell>) 
         .custom_theme
         .as_deref()
         .and_then(|slug| shell.themes_catalog.find(slug).map(|c| c.name.as_str()))
-        .or_else(|| THEMES.get(now.theme).copied())
-        .unwrap_or(THEMES[0]);
+        .or_else(|| THEMES.get(now.theme).map(|name| crate::locale::shown(name)))
+        .unwrap_or_else(|| crate::locale::shown(THEMES[0]));
     let mut actions: Vec<AnyElement> = vec![
         outline(
             tr!("Restore defaults"),
@@ -1015,7 +1020,7 @@ fn appearance_preview(shell: &Shell, now: &Appearance, cx: &mut Context<Shell>) 
                                 "{} · {theme_label} · {}% · {}",
                                 tr!("ORB-123 · 2m"),
                                 now.scale,
-                                pick(&CARD_SIZES, now.card_size)
+                                crate::locale::shown(pick(&CARD_SIZES, now.card_size))
                             )),
                     ),
             )

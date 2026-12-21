@@ -63,9 +63,12 @@ fn toggle(
     orbist_trace::skip!("Draws a switch or the reason the control is unavailable");
     let (name, label, first) = row;
     let control = match &state.unsupported {
-        Some(reason) => boards::label(format!("{label}: {reason}"))
-            .child(mono(reason.clone(), 12.0).text_color(theme::muted()))
-            .into_any_element(),
+        Some(reason) => {
+            let reason = rust_i18n::t!(reason.as_str()).into_owned();
+            boards::label(format!("{label}: {reason}"))
+                .child(mono(reason, 12.0).text_color(theme::muted()))
+                .into_any_element()
+        }
         None => boards::switch(label, state.on, Intent::General(choice(!state.on)), cx),
     };
     line(name, label, None, first, vec![control])

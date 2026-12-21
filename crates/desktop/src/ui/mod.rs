@@ -798,6 +798,12 @@ impl Shell {
         }
     }
 
+    pub fn refresh_locale(&self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Refreshes cached placeholders after a locale change");
+        self.forms.refresh_locale(window, cx);
+        self.dictation.refresh_locale(window, cx);
+    }
+
     fn apply_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::skip!("Restoring saved appearance during shell initialization");
         self.apply_theme(window, cx);
@@ -2697,6 +2703,9 @@ impl Shell {
                 cx.set_reduce_motion(self.toolbar.system_reduced || reduced);
             }
             Effect::None => {}
+        }
+        if matches!(intent, Intent::NextLanguage) {
+            self.refresh_locale(window, cx);
         }
         if workspace_changed && self.pages.settings_error.is_none() {
             self.clear_scoped_secrets(window, cx);
