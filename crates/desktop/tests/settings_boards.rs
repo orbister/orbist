@@ -326,9 +326,14 @@ fn replacement_is_masked_and_requires_confirmation(cx: &mut TestAppContext) {
         cx,
         &["Replace NPM_TOKEN? Affected use: codex may use it for FM3K-121"],
     );
+    assert!(common::containment_problems(cx, "Replacement").is_empty());
     click(cx, "New value");
     type_into(cx, "private-canary");
-    assert!(!seen(cx, "private-canary"));
+    assert!(
+        common::laid_out(cx)
+            .iter()
+            .all(|(label, _)| !label.contains("private-canary"))
+    );
     click(cx, "Cancel");
     assert!(!seen(cx, "Confirm replacement"));
     click(cx, "NPM_TOKEN: Replace");
@@ -344,7 +349,11 @@ fn replacement_is_masked_and_requires_confirmation(cx: &mut TestAppContext) {
             "NPM_TOKEN: codex may use it for FM3K-121",
         ],
     );
-    assert!(!seen(cx, "private-canary"));
+    assert!(
+        common::laid_out(cx)
+            .iter()
+            .all(|(label, _)| !label.contains("private-canary"))
+    );
     assert!(!seen(cx, "PROD_DB_URL: Replace"));
 }
 

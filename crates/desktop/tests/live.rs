@@ -3263,3 +3263,42 @@ fn check_drift_button_discovers_preserves_and_clears_findings(cx: &mut TestAppCo
     assert!(!common::seen(cx, reason));
     assert_eq!(drift_cards(&first).len(), 0);
 }
+
+#[test]
+fn replacement_requires_review_and_keeps_last_working_credential_on_failure() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let service = home(folder.path());
+    let name = "DEPLOY_TOKEN";
+    service.add_secret(name, "working-canary").expect("add");
+    service.settle();
+    let before = service.secrets().secrets;
+    let entry = before
+        .iter()
+        .find(|secret| secret.name == name)
+        .expect("listed");
+    assert!(entry.available);
+    for rejected in [
+        service.add_secret(name, "rejected-canary"),
+        service.replace_secret(name, "stale use", "rejected-canary"),
+    ] {
+        let message = rejected.expect_err("must not overwrite");
+        assert!(!message.contains("canary"));
+        assert!(
+            service
+                .secret_value(name)
+                .is_some_and(|value| value == "working-canary")
+        );
+    }
+    service
+        .replace_secret(name, &entry.use_note, "replacement-canary")
+        .expect("confirmed");
+    service.settle();
+    assert!(
+        service
+            .secret_value(name)
+            .is_some_and(|value| value == "replacement-canary")
+    );
+    let after = service.secrets();
+    assert!(!format!("{after:?}").contains("canary"));
+    assert_eq!(before, after.secrets);
+}

@@ -808,6 +808,7 @@ mod credential_tests {
                 for field in [
                     &shell.forms.api_key,
                     &shell.forms.secret_value,
+                    &shell.forms.replacement,
                     &shell.forms.search_api_key,
                 ] {
                     field.update(cx, |input, cx| input.set_value("sample-key", window, cx));
@@ -816,6 +817,7 @@ mod credential_tests {
                 for field in [
                     &shell.forms.api_key,
                     &shell.forms.secret_value,
+                    &shell.forms.replacement,
                     &shell.forms.search_api_key,
                 ] {
                     assert!(field.read(cx).value().is_empty());
