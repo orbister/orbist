@@ -167,7 +167,7 @@ fn summary(integration: &Integration, state: &PageState, cx: &mut Context<Shell>
         )
     });
     row(said)
-        .flex_nowrap()
+        .flex_wrap()
         .child(tile(glyph(integration), theme::muted()))
         .child(
             label(tr!("{name} is {health}", name = name, health = health)).child(mark(
@@ -177,7 +177,13 @@ fn summary(integration: &Integration, state: &PageState, cx: &mut Context<Shell>
             )),
         )
         .child(div().text_size(size_of(14.0)).child(name.clone()))
-        .child(mono(shown, 12.0).flex_1().text_color(theme::quiet()))
+        .child(mono(health, 12.0).text_color(color))
+        .child(
+            mono(shown, 12.0)
+                .flex_1()
+                .min_w_0()
+                .text_color(theme::quiet()),
+        )
         .children(command)
         .child(div().flex().gap(px(4.0)).children(dots))
         .child(
@@ -559,9 +565,20 @@ fn identity(who: &Identity, cx: &mut Context<Shell>) -> AnyElement {
     );
     div()
         .flex()
+        .flex_wrap()
         .gap(px(16.0))
-        .child(div().flex_1().child(section(tr!("Commit identity"), mine)))
-        .child(div().flex_1().child(section(tr!("Orbist inbox"), inbox)))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(360.0))
+                .child(section(tr!("Commit identity"), mine)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(360.0))
+                .child(section(tr!("Orbist inbox"), inbox)),
+        )
         .into_any_element()
 }
 

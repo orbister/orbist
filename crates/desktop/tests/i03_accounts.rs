@@ -32,9 +32,7 @@ fn models_and_usage_explain_routes_and_cost(cx: &mut TestAppContext) {
             "Allowance: about 40% left, estimated",
         ],
     );
-    show_settings(&shell, cx, SettingsTab::Models);
     assert_seen(cx, &["low: gpt-5.5-mini first, then claude-haiku-5-5"]);
-    show_settings(&shell, cx, SettingsTab::Routing);
     click(cx, "Routing mode: Preview");
     let mode = shell.read_with(cx, |shell, _| shell.sources().models().routing_mode);
     assert_eq!(mode, 1);
@@ -55,7 +53,7 @@ fn models_and_usage_explain_routes_and_cost(cx: &mut TestAppContext) {
 fn claude_chip_opens_sign_in_without_prefilling_the_composer(cx: &mut TestAppContext) {
     let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Intelligence);
     click(cx, "Add account: Claude");
-    assert_seen(cx, &["Claude", "Starting…", "Tab: Accounts"]);
+    assert_seen(cx, &["Claude", "Starting…", "Accounts"]);
     assert_eq!(
         shell.read_with(cx, orbist_desktop::ui::Shell::composer_text),
         ""

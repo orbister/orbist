@@ -42,7 +42,7 @@ fn appearance_has_the_boards_sections(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn intelligence_is_one_page_with_tabs(cx: &mut TestAppContext) {
+fn intelligence_pages_preserve_controls(cx: &mut TestAppContext) {
     let (_shell, cx) = open_settings(
         cx,
         FixtureWorkspace::every_state(),
@@ -53,8 +53,8 @@ fn intelligence_is_one_page_with_tabs(cx: &mut TestAppContext) {
         &[
             "Accounts as of 09:40",
             "Refresh",
-            "Computer: This computer",
-            "Computer: studio-mac",
+            "Provider: Claude",
+            "Provider: Codex",
             "Claude · Personal pace: 48% used, 44% expected, on pace or ahead, resets 3h 10m",
             "Antigravity · Personal pace: 74% used, 40% expected, behind, resets 2d",
             "Claude · Personal: active",
@@ -74,26 +74,32 @@ fn intelligence_is_one_page_with_tabs(cx: &mut TestAppContext) {
     assert!(!seen(cx, "Codex · Work: More"));
     click(cx, "Refresh");
     assert_seen(cx, &["Accounts as of just now"]);
-    click(cx, "Tab: Models");
+    click(cx, "Token optimization");
     assert_seen(
         cx,
         &[
             "System 1 & Decisions",
             "Web search: Built in",
             "Helper: Image generation",
-            "Task Plan",
+        ],
+    );
+    click(cx, "Routing");
+    assert_seen(cx, &["Task Plan", "medium model: claude-sonnet-5-5"]);
+    click(cx, "medium model: claude-sonnet-5-5");
+    click(cx, "medium model option: gpt-5.5");
+    assert_seen(cx, &["medium model: gpt-5.5"]);
+    click(cx, "Limits & safeguards");
+    assert_seen(
+        cx,
+        &[
             "Ask before spending more than $5.00",
             "Global instructions and skills: research-notes (User), release-checklist (Project)",
         ],
     );
-    click(cx, "medium model: claude-sonnet-5-5");
-    click(cx, "medium model option: gpt-5.5");
-    assert_seen(cx, &["medium model: gpt-5.5"]);
     click(cx, "Usage reporting, on");
     assert_seen(cx, &["Usage reporting, off"]);
     click(cx, "Summarize at: Each model's limit");
     assert_seen(cx, &["Summarize at Each model's limit"]);
-    click(cx, "Tab: Limits");
     assert_seen(
         cx,
         &[
@@ -111,6 +117,8 @@ fn usage_has_the_boards_sections(cx: &mut TestAppContext) {
     assert_seen(
         cx,
         &[
+            "Today · UTC: 394k tokens · $0.98, estimated",
+            "Last 7 days · UTC: 3.1M tokens · $7.72, estimated",
             "Show usage as: Tokens",
             "Work: All",
             "Wrapped",
@@ -204,6 +212,17 @@ fn automation_rule_is_an_editable_form(cx: &mut TestAppContext) {
             "Delete",
         ],
     );
+    let before = shell.read_with(cx, |shell, _| shell.sources().rules()[0].clone());
+    click(cx, "Preview");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().rules()[0].clone()),
+        before
+    );
+    assert!(
+        common::laid_out(cx)
+            .iter()
+            .any(|(label, _)| label.starts_with("Preview: ") && label.contains("Next: "))
+    );
     click(cx, "Only if");
     type_into(cx, "the build is green");
     click(cx, "Turn on");
@@ -222,6 +241,23 @@ fn automation_rule_is_an_editable_form(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn changing_schedule_keeps_other_unsaved_rule_fields(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(
+        cx,
+        FixtureWorkspace::every_state(),
+        SettingsTab::AutomationRule(0),
+    );
+    click(cx, "Only if");
+    type_into(cx, "the build is green");
+    click(cx, "Frequency: every day");
+    click(cx, "Frequency option: every Monday");
+    click(cx, "Save draft");
+    let rule = shell.read_with(cx, |shell, _| shell.sources().rules()[0].clone());
+    assert_eq!(rule.only_if, "the build is green");
+    assert!(rule.when.starts_with("every Monday"));
+}
+
+#[gpui::test]
 fn integrations_expand_to_permissions_and_offer_more(cx: &mut TestAppContext) {
     let (_shell, cx) = open_settings(
         cx,
@@ -237,6 +273,11 @@ fn integrations_expand_to_permissions_and_offer_more(cx: &mut TestAppContext) {
             "Notes to yourself: 12 notes",
             "Delete Google content: 1.2 GB",
         ],
+    );
+    assert!(
+        common::laid_out(cx)
+            .iter()
+            .any(|(label, _)| label == "text:failing")
     );
     click(cx, "GitHub: Actions");
     assert_seen(cx, &["GitHub Create issues, off"]);

@@ -8,7 +8,7 @@ use super::super::common::{heading, icon, keycap, mono, size_of};
 use super::{Head, act, card, divided, field, label, outline, row, section, titled};
 use crate::cues::Cue;
 use crate::model::Provider;
-use crate::pages::Intent;
+use crate::pages::{Intent, PageState};
 use crate::sources::{Secret, SecretBoard};
 use crate::theme;
 
@@ -99,11 +99,18 @@ fn agent(note: &str) -> &'static str {
         .map_or("marks/codex.svg", Provider::mark_path)
 }
 
-fn secret(secret: &Secret, cx: &mut Context<Shell>) -> AnyElement {
+fn secret(secret: &Secret, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Render credential labels without values");
     let used = secret.use_note != UNUSED;
     let name = secret.name.clone();
-    row(format!("{name}: {}", secret.use_note))
+    let menu = format!("end-secret:{name}");
+    let confirming = state.menu.as_deref() == Some(menu.as_str());
+    let warning = tr!(
+        "End access for {name}? Affected use: {use_note}",
+        name = name,
+        use_note = secret.use_note
+    );
+    let line = row(format!("{name}: {}", secret.use_note))
         .child(icon("secrets", 16.0, theme::quiet()))
         .child(
             div()
@@ -159,11 +166,37 @@ fn secret(secret: &Secret, cx: &mut Context<Shell>) -> AnyElement {
             outline(
                 tr!("{name}: End access", name = name),
                 tr!("End access"),
-                Intent::EndAccess(name),
+                Intent::Menu(menu.clone()),
                 cx,
             )
             .when(!used, |button| button.text_color(theme::idle())),
         )
+        .into_any_element();
+    div()
+        .flex()
+        .flex_col()
+        .child(line)
+        .children(confirming.then(|| {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .p(px(12.0))
+                .child(label(warning.clone()).child(super::quiet(warning)))
+                .child(outline(
+                    tr!("{name}: Cancel ending access", name = name),
+                    tr!("Cancel"),
+                    Intent::Menu(menu),
+                    cx,
+                ))
+                .child(outline(
+                    tr!("{name}: Confirm ending access", name = name),
+                    tr!("End access"),
+                    Intent::EndAccess(name),
+                    cx,
+                ))
+        }))
         .into_any_element()
 }
 
@@ -238,6 +271,7 @@ fn history(confirm: Option<bool>, board: &SecretBoard, cx: &mut Context<Shell>) 
     card()
         .p(px(16.0))
         .flex_row()
+        .flex_wrap()
         .items_center()
         .gap(px(12.0))
         .child(
@@ -293,7 +327,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         .secrets
         .iter()
         .filter(|entry| !entry.protected)
-        .map(|entry| secret(entry, cx))
+        .map(|entry| secret(entry, &shell.pages, cx))
         .collect();
     let protected = board
         .secrets
