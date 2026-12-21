@@ -1969,7 +1969,6 @@ _version: 1
 "event {confirmed} of {tip}": "event {confirmed} of {tip}"
 "Close notification: {message}": "Close notification: {message}"
 "Notifications (Alt+T)": "Notifications (Alt+T)"
-"{count} more": "{count} more"
 "View all": "View all"
 "Information": "Information"
 "Warning": "Warning"
