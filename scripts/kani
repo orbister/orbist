@@ -42,6 +42,18 @@ trap 'rm -f "$log"' EXIT
 cargo kani "${packages[@]}" -j "$jobs" \
     -Z async-lib -Z stubbing -Z unstable-options --harness-timeout "$timeout" --output-format terse "$@" 2>&1 | tee "$log"
 status=("${PIPESTATUS[@]}")
+awk '
+    { sub(/^Thread [0-9]+: /, "") }
+    /^Checking harness / { harness = $3; sub(/\.\.\.$/, "", harness); clean = 0; covers = 0 }
+    /^ *\*\* 0 of [0-9]+ failed/ { clean = 1 }
+    /^ *\*\* .*cover/ { covers = 1 }
+    /^VERIFICATION:- FAILED$/ && clean && !covers {
+        print "Solver stopped without a result for " harness " (likely the CI memory limit). Shrink or split it."
+    }
+    /^thread .* panicked at kani-driver\/src\/cbmc_output_parser\.rs/ {
+        print "Kani could not read the solver output for " harness " (likely the CI memory limit). Shrink or split it."
+    }
+' "$log" >&2
 if (( status[0] != 0 )); then
     printf 'Kani failed (exit %s).\n' "${status[0]}" >&2
     exit "${status[0]}"

@@ -78,3 +78,17 @@ block=${good%"$summary"}
 pair="$block${block/Thread 0/Thread 1}Complete - 2 successfully verified harnesses, 0 failures, 2 total."
 inventory=$'probe\nextra' expect 1 "$pair"
 inventory=$'extra\nprobe' expect 0 "${pair/probe/extra}"
+
+exhausted=$(fixture="Checking harness model::proofs::large...
+
+VERIFICATION RESULT:
+ ** 0 of 9 failed
+
+VERIFICATION:- FAILED
+Checking harness model::proofs::crashed...
+
+thread '<unnamed>' (1) panicked at kani-driver/src/cbmc_output_parser.rs:473:25:" cargo_status=1 "$runner" 2>&1) && exit 1
+grep -Fq 'Solver stopped without a result for model::proofs::large (likely the CI memory limit)' <<< "$exhausted"
+grep -Fq 'Kani could not read the solver output for model::proofs::crashed (likely the CI memory limit)' <<< "$exhausted"
+covered=$(fixture="${output/SUCCESSFUL/FAILED}" cargo_status=1 "$runner" 2>&1) && exit 1
+if grep -q 'memory limit' <<< "$covered"; then exit 1; fi

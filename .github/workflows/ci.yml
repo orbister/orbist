@@ -394,7 +394,7 @@ jobs:
 
       - name: Verify the proofs
         run: |
-          ulimit -v 5242880
+          ulimit -v 12582912
           scripts/kani --group "$GROUP"
         env:
           KANI_JOBS: "1"

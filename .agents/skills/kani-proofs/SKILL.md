@@ -49,6 +49,7 @@ State the contract, not the implementation. Good: a deny at any level always win
 - Timeout: shrink sizes, split cases, or use a symbolic scalar instead of a collection. Do not raise the timeout in CI to hide growth.
 - Kani 0.68.0 models `<`, `<=`, `>` and `>=` on `bool`, and on tuples containing `bool`, wrongly: `true >= false` fails. `Ord::cmp` is correct. Write `!before || now` instead, and do not trust a proof of code that uses those operators on bools. Recheck when the pin moves.
 - Unsatisfied cover: the assumptions exclude the case. Fix the assumptions.
+- Solver memory: CI runs one solver at a time under `ulimit -v 12582912` (12 GiB). Terse output hides CBMC's "ran out of memory" message, so a harness shows `VERIFICATION:- FAILED` with `0 of N failed` and no cover line, `CBMC failed with status 6`, or a Kani driver panic in `cbmc_output_parser.rs` that aborts the rest of the group. `scripts/kani` names these harnesses. Reproduce with the same `ulimit -v` and `--verbose`, which prints the formula size. Split or shrink the harness; do not raise the limit to hide growth.
 
 ## What a proof does and does not show
 
