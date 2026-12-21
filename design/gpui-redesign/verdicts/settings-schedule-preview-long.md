@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 84
 Majors: 0
-Desktop tree: `6c9ea0dc1a341eaee585485148e41bd22f10075b`
+Desktop tree: `9cfa56559cee2928276fa1751f1aae3a30fbed08`
 
 Judged against design.md Settings > Automation preview with `Morning review` preview expanded in Deutsch at 1280×1080.
 
