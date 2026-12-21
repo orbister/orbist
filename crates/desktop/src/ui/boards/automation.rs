@@ -551,7 +551,7 @@ fn exact(rule: &Rule, state: &PageState) -> AnyElement {
             .gap(px(12.0))
             .text_size(size_of(13.0))
             .child(div().w(px(120.0)).flex_none().child(heading(name)))
-            .child(div().flex_1().child(value))
+            .child(div().flex_1().min_w_0().child(value))
     };
     card()
         .p(px(16.0))

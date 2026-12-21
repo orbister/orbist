@@ -471,3 +471,29 @@ fn the_containment_check_reports_text_outside_its_card() {
     broken.push(("text:wide".to_owned(), bounds(110.0, 320.0, 500.0, 20.0)));
     assert_eq!(escaping(&broken, column).len(), 1);
 }
+
+#[gpui::test]
+fn the_schedule_preview_stays_inside_its_card(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(
+        cx,
+        FixtureWorkspace::crowded(),
+        SettingsTab::AutomationRule(0),
+    );
+    click(cx, "Preview");
+    cx.run_until_parked();
+    assert_seen(cx, &["Next:"]);
+    let mut problems = Vec::new();
+    for language in ["English", "Deutsch"] {
+        orbist_desktop::locale::choose(language);
+        common::show_settings(&shell, cx, SettingsTab::AutomationRule(0));
+        for width in [1440.0, MINIMUM_WINDOW.0] {
+            cx.simulate_resize(size(px(width), px(9000.0)));
+            problems.extend(common::containment_problems(
+                cx,
+                &format!("schedule preview, {language} at {width}"),
+            ));
+        }
+    }
+    orbist_desktop::locale::choose("English");
+    assert!(problems.is_empty(), "{problems:#?}");
+}
