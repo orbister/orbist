@@ -537,13 +537,15 @@ fn a_suspended_home_wakes_as_a_follower_and_never_takes_authority_back() {
     signal(&home, Signal::STOP);
     let taken = generation(&standby, "leading");
     assert!(taken > 1);
+    // The election is durable now. Recovery can need the second data voter
+    // before the new leader opens its local socket.
+    signal(&home, Signal::CONT);
     standby.line_starting("listening ");
-    eprintln!("spare Status during suspension");
+    eprintln!("spare Status after election");
     assert!(matches!(
         Client::connect(&dir.join("spare")).call(&LocalRequest::Status),
         LocalReply::Status(_)
     ));
-    signal(&home, Signal::CONT);
 
     let followed = generation(&home, "following");
     assert!(followed >= taken, "{followed} < {taken}");
