@@ -2170,6 +2170,67 @@ fn devices_pause_blocks_queued_work_after_restart() {
     });
 }
 
+#[gpui::test]
+fn custom_api_requires_connect_and_keeps_rejected_credentials_private(cx: &mut TestAppContext) {
+    orbist_trace::skip!("Use a loopback endpoint and inspect trace output without logging keys");
+    use std::io::{BufRead, BufReader, Write};
+    let folder = tempfile::tempdir().expect("home");
+    let first = home(folder.path());
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("loopback");
+    let base = format!("http://{}/v1", listener.local_addr().expect("address"));
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
+    common::show_settings(&shell, cx, SettingsTab::Intelligence);
+    click(cx, "Add account: Custom API");
+    click(cx, "Base URL");
+    type_into(cx, &base);
+    click(cx, "API key");
+    type_into(cx, "canary-key");
+    listener.set_nonblocking(true).expect("nonblocking");
+    assert_eq!(
+        listener.accept().expect_err("no implicit probe").kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    listener.set_nonblocking(false).expect("blocking");
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("request");
+        let mut lines = BufReader::new(&stream).lines().map_while(Result::ok);
+        assert_eq!(lines.next().as_deref(), Some("GET /v1/models HTTP/1.1"));
+        assert!(
+            lines
+                .take_while(|line| !line.is_empty())
+                .any(|line| line.eq_ignore_ascii_case("Authorization: Bearer canary-key"))
+        );
+        stream.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 10\r\nConnection: close\r\n\r\ncanary-key").expect("reply");
+    });
+    let mut events = orbist_trace::subscribe();
+    click(cx, "Connect");
+    assert_seen(cx, &["Could not connect to the models endpoint"]);
+    server.join().expect("verification");
+    assert!(
+        common::laid_out(cx)
+            .iter()
+            .all(|(label, _)| !label.contains("canary-key"))
+    );
+    assert!(first.intelligence().accounts.is_empty());
+    assert_eq!(
+        first
+            .custom_endpoint(&base, String::new())
+            .expect_err("failed key was not saved"),
+        "Enter an API key"
+    );
+    let mut observed = false;
+    while !events.is_empty() {
+        let Ok(event) = events.try_recv() else {
+            continue;
+        };
+        observed |= event["event"] == "endpoint.connect";
+        assert!(!event.to_string().contains("canary-key"));
+    }
+    assert!(observed);
+}
+
 #[test]
 fn custom_api_reuses_a_vault_key_only_for_its_reviewed_base() {
     use std::io::{BufRead, BufReader, Write};
