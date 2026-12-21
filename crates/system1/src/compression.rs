@@ -10,6 +10,10 @@ fn plain(bytes: &[u8]) -> Option<&str> {
     .then_some(s)
 }
 fn normalized(s: &str) -> String {
+    orbist_trace::skip!("Normalizes output without recording its contents");
+    if s.is_ascii() && !s.contains('\x1b') {
+        return s.trim().to_ascii_lowercase();
+    }
     let mut chars = s.trim().chars().peekable();
     let mut clean = String::new();
     while let Some(c) = chars.next() {
@@ -22,22 +26,19 @@ fn normalized(s: &str) -> String {
     clean
 }
 fn diagnostic(line: &str) -> bool {
-    [
-        "error",
-        "warn",
-        "fail",
-        "panic",
-        "fatal",
-        "backtrace",
-        "traceback",
-        "exception",
-        "stack",
-        "caused by",
-        "assert",
-        " at ",
-    ]
-    .iter()
-    .any(|s| line.contains(s))
+    orbist_trace::skip!("Classifies diagnostic lines without recording output");
+    line.contains("error")
+        || line.contains("warn")
+        || line.contains("fail")
+        || line.contains("panic")
+        || line.contains("fatal")
+        || line.contains("backtrace")
+        || line.contains("traceback")
+        || line.contains("exception")
+        || line.contains("stack")
+        || line.contains("caused by")
+        || line.contains("assert")
+        || line.contains(" at ")
         || line.as_bytes().windows(2).any(|pair| {
             pair[0] == b':' && pair[1].is_ascii_digit()
                 || pair[0].is_ascii_digit() && pair[1] == b':'
@@ -45,6 +46,7 @@ fn diagnostic(line: &str) -> bool {
 }
 #[must_use]
 pub fn compress(original: &Output, target_bytes: u32, spans: Option<&[Range<u32>]>) -> Output {
+    orbist_trace::skip!("Keeps mandatory lines without logging private command output");
     let (Some(out), Some(err)) = (plain(&original.stdout), plain(&original.stderr)) else {
         return original.clone();
     };
@@ -52,7 +54,17 @@ pub fn compress(original: &Output, target_bytes: u32, spans: Option<&[Range<u32>
     if out.len() + err.len() <= target {
         return original.clone();
     }
-    let lines = [out, err].map(|s| s.split_inclusive('\n').collect::<Vec<_>>());
+    let stdout: Vec<_> = out.split_inclusive('\n').collect();
+    let stderr: Vec<_> = err.split_inclusive('\n').collect();
+    compress_lines([&stdout, &stderr], original.exit, target, spans)
+}
+fn compress_lines(
+    lines: [&[&str]; 2],
+    exit: Option<i32>,
+    target: usize,
+    spans: Option<&[Range<u32>]>,
+) -> Output {
+    orbist_trace::skip!("Selects output lines without recording their text");
     let count = lines[0].len() + lines[1].len();
     let spans = spans.filter(|rs| valid_ranges(rs) && rs.iter().all(|r| r.end as usize <= count));
     let mut remaining = target;
@@ -90,7 +102,8 @@ pub fn compress(original: &Output, target_bytes: u32, spans: Option<&[Range<u32>
     }
     let mut mask = keep.into_iter();
     let [stdout, stderr] = lines.map(|v| {
-        v.into_iter()
+        v.iter()
+            .copied()
             .filter(|_| mask.next() == Some(true))
             .collect::<String>()
             .into_bytes()
@@ -98,7 +111,7 @@ pub fn compress(original: &Output, target_bytes: u32, spans: Option<&[Range<u32>
     Output {
         stdout,
         stderr,
-        exit: original.exit,
+        exit,
     }
 }
 #[must_use]
@@ -195,20 +208,29 @@ mod proofs {
     }
 
     #[kani::proof]
+    #[kani::unwind(4)]
+    fn compress__nonempty_head_survives_zero_target() {
+        let original = output(b"a", b"");
+        assert_eq!(super::compress(&original, 0, None), original);
+    }
+
+    #[kani::proof]
     #[kani::unwind(9)]
-    fn compress__head_tail_and_diagnostics_survive_a_zero_target() {
+    fn compress_lines__head_tail_and_diagnostics_survive_a_zero_target() {
         let original = output(b"a\nwarn\nb", b"e");
-        let result = super::compress(&original, 0, None);
+        let result =
+            super::compress_lines([&["a\n", "warn\n", "b"], &["e"]], original.exit, 0, None);
         assert_eq!(result, original);
     }
 
     #[kani::proof]
-    #[kani::unwind(13)]
-    fn compress__valid_spans_cannot_replace_mandatory_lines() {
+    #[kani::unwind(6)]
+    fn compress_lines__valid_spans_cannot_replace_mandatory_lines() {
         let original = output(b"a\nx\nb", b"");
         let keep = kani::any();
         let spans = [if keep { 1..2 } else { 2..1 }];
-        let result = super::compress(&original, 0, Some(&spans));
+        let result =
+            super::compress_lines([&["a\n", "x\n", "b"], &[]], original.exit, 0, Some(&spans));
         assert_eq!(result.exit, original.exit);
         assert!(result.stderr.is_empty());
         assert_eq!(
