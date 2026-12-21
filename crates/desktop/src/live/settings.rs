@@ -299,7 +299,9 @@ impl Home {
     }
 
     fn account_identity(&self, id: &str) -> Result<String, String> {
-        orbist_trace::skip!("Looks up the private account identity matching the displayed row label");
+        orbist_trace::skip!(
+            "Looks up the private account identity matching the displayed row label"
+        );
         self.accounts()
             .into_iter()
             .find(|account| format!("{:?} · {}", account.sign_in.harness, account.label) == id)
@@ -3238,6 +3240,69 @@ impl Home {
     }
 }
 
+fn matching_spends(
+    enriched: Vec<EnrichedSpend>,
+    chosen_work: Option<&(String, NavigationTarget)>,
+    chosen_account: Option<&str>,
+    chosen_model: Option<&str>,
+    chosen_computer: Option<&str>,
+) -> Vec<EnrichedSpend> {
+    orbist_trace::skip!("Apply all Usage filters before aggregation");
+    enriched
+        .into_iter()
+        .filter(|item| {
+            let work_ok = chosen_work.is_none_or(|(_, target)| item.work_target == Some(*target));
+            work_ok
+                && desktop::usage_filter_matches(
+                    None,
+                    chosen_account,
+                    chosen_model,
+                    chosen_computer,
+                    None,
+                    &item.account_label,
+                    &item.model,
+                    &item.computer,
+                )
+        })
+        .collect()
+}
+
+fn usage_breakdown(used: &Used) -> CostBreakdown {
+    orbist_trace::skip!("Separate reported charges from estimated costs");
+    CostBreakdown {
+        subscription_tokens: used.tokens.to_string(),
+        reported_api_cost: used
+            .reported_money
+            .map_or_else(|| "—".to_owned(), format_micros),
+        estimated_api_cost: used
+            .estimated_money
+            .map_or_else(|| "—".to_owned(), format_micros),
+    }
+}
+
+fn usage_work(period: &[EnrichedSpend], total: u64) -> Vec<WorkShare> {
+    orbist_trace::skip!("Project shares of the filtered spend");
+    grouped(
+        &period
+            .iter()
+            .map(|item| {
+                (
+                    item.work_name
+                        .clone()
+                        .unwrap_or_else(|| tr!("Other work").to_owned()),
+                    item.spend.cost,
+                )
+            })
+            .collect::<Vec<_>>(),
+    )
+    .into_iter()
+    .map(|(name, cost)| WorkShare {
+        name,
+        share: share(cost, total),
+    })
+    .collect()
+}
+
 impl UsageSource for Home {
     fn usage_filtered(&self, days: u16, filter: UsageFilter) -> UsageBoard {
         orbist_trace::skip!("Read-only usage listing filtered by work, account, model, computer");
@@ -3252,34 +3317,17 @@ impl UsageSource for Home {
         let (filter_accounts, filter_models, filter_computers) =
             collect_usage_filter_options(&enriched, &providers, &all_quotas, &local_computer);
         let chosen_work = filter.work.checked_sub(1).and_then(|i| targets.get(i));
-        let chosen_account = (filter.account > 0)
-            .then(|| filter_accounts.get(filter.account).map(String::as_str))
-            .flatten();
-        let chosen_model = (filter.model > 0)
-            .then(|| filter_models.get(filter.model).map(String::as_str))
-            .flatten();
-        let chosen_computer = (filter.computer > 0)
-            .then(|| filter_computers.get(filter.computer).map(String::as_str))
-            .flatten();
+        let chosen_account = UsageFilter::selected(&filter_accounts, filter.account);
+        let chosen_model = UsageFilter::selected(&filter_models, filter.model);
+        let chosen_computer = UsageFilter::selected(&filter_computers, filter.computer);
 
-        let selected: Vec<EnrichedSpend> = enriched
-            .into_iter()
-            .filter(|item| {
-                let work_ok =
-                    chosen_work.is_none_or(|(_, target)| item.work_target == Some(*target));
-                work_ok
-                    && desktop::usage_filter_matches(
-                        None,
-                        chosen_account,
-                        chosen_model,
-                        chosen_computer,
-                        None,
-                        &item.account_label,
-                        &item.model,
-                        &item.computer,
-                    )
-            })
-            .collect();
+        let selected = matching_spends(
+            enriched,
+            chosen_work,
+            chosen_account,
+            chosen_model,
+            chosen_computer,
+        );
         let selected_raw: Vec<desktop::Spend> =
             selected.iter().map(|item| item.spend.clone()).collect();
         let (today_amount, week_amount, incomplete_dates) = recent_usage(&selected_raw, now);
@@ -3321,29 +3369,8 @@ impl UsageSource for Home {
             &providers,
         );
         let used = Used::of(&period_raw);
-        let total = used.tokens;
-        let breakdown = CostBreakdown {
-            subscription_tokens: used.tokens.to_string(),
-            reported_api_cost: used
-                .reported_money
-                .map_or_else(|| "—".to_owned(), format_micros),
-            estimated_api_cost: used
-                .estimated_money
-                .map_or_else(|| "—".to_owned(), format_micros),
-        };
-        let works = grouped(
-            &period
-                .iter()
-                .map(|item| {
-                    (
-                        item.work_name
-                            .clone()
-                            .unwrap_or_else(|| tr!("Other work").to_owned()),
-                        item.spend.cost,
-                    )
-                })
-                .collect::<Vec<_>>(),
-        );
+        let breakdown = usage_breakdown(&used);
+        let work = usage_work(&period, used.tokens);
         let charged = costs_by(&period_raw, &|spend| spend.charge.clone()).len();
         let records = self.link.records();
         UsageBoard {
@@ -3363,13 +3390,7 @@ impl UsageSource for Home {
             breakdown,
             quotas,
             daily: daily(&period_raw, days),
-            work: works
-                .into_iter()
-                .map(|(name, cost)| WorkShare {
-                    name,
-                    share: share(cost, total),
-                })
-                .collect(),
+            work,
             models: filtered_model_spends(&period, &records),
             recent: filtered_recent_tasks(&period, chosen_work.is_some()),
             shortages: kept_providers
@@ -3705,9 +3726,10 @@ impl IntelligenceSource for Home {
                 mirror.remote,
                 mirror.starting.clone(),
                 view.map_or_else(Vec::new, |view| view.sign_ins.clone()),
-                view.and_then(|view| view.cloud.as_deref()).is_some_and(|cloud| {
-                    cloud.network == orbist_protocol::cloud::NetworkMode::Offline
-                }),
+                view.and_then(|view| view.cloud.as_deref())
+                    .is_some_and(|cloud| {
+                        cloud.network == orbist_protocol::cloud::NetworkMode::Offline
+                    }),
             )
         };
         let claude_polling = report(
@@ -3894,7 +3916,10 @@ impl IntelligenceSource for Home {
     fn refresh_account(&self, id: &str) -> Result<(), String> {
         orbist_trace::event!("desktop.refresh_account");
         let identity = self.account_identity(id)?;
-        match self.link.request(LocalRequest::RefreshAccount { identity })? {
+        match self
+            .link
+            .request(LocalRequest::RefreshAccount { identity })?
+        {
             LocalReply::Done => {
                 self.settle();
                 Ok(())

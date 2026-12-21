@@ -5,7 +5,7 @@ use gpui::{
 
 use super::super::Shell;
 use super::super::common::mark;
-use super::super::common::{control, heading, icon, mono, size_of};
+use super::super::common::{control, heading, mono, size_of};
 use super::{Head, act, card, divided, dropdown, link, row, section, segmented};
 use crate::cues::Cue;
 use crate::model::Provider;
@@ -163,10 +163,9 @@ fn controls(
         .px(px(14.0))
         .rounded(px(10.0))
         .border_1()
-        .border_color(theme::accent())
-        .bg(theme::accent_fill())
-        .text_size(size_of(13.0))
-        .child(icon("star", 13.0, theme::accent()))
+        .border_color(theme::quiet())
+        .text_color(theme::muted())
+        .text_size(size_of(12.0))
         .child(tr!("Wrapped"));
     div()
         .flex()
@@ -594,11 +593,10 @@ fn went(board: &UsageBoard) -> AnyElement {
 
 fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     orbist_trace::skip!("Render-only per-model usage breakdown");
-    let selected_model = if view.model < board.models.len() {
-        view.model
-    } else {
-        0
-    };
+    let selected_model = board
+        .models
+        .get(view.model)
+        .or_else(|| board.models.first());
     let rows: Vec<_> = board
         .models
         .iter()
@@ -638,7 +636,7 @@ fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<A
                     .rounded_full()
                     .bg(theme::hover())
                     .child(div().h_full().w(part(model.share)).rounded_full().bg(
-                        if index == selected_model {
+                        if Some(model) == selected_model {
                             theme::accent()
                         } else {
                             theme::muted()
@@ -662,7 +660,7 @@ fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<A
         },
         divided(rows),
     )];
-    if let Some(model) = board.models.get(selected_model) {
+    if let Some(model) = selected_model {
         let details = [
             tr!("Input"),
             tr!("Output"),

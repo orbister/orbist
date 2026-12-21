@@ -2068,3 +2068,6 @@ _version: 1
 "mise": "mise"
 "npm": "npm"
 "{count} active · protected": "{count} активных · защищено"
+"using quota faster than planned": "расход быстрее плана"
+"in {time}": "через {time}"
+"resets {time}": "сброс {time}"

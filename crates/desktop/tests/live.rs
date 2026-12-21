@@ -730,6 +730,8 @@ fn usage_excludes_other_workspace_tasks_before_aggregation_and_filtering() {
     first
         .switch_workspace("isolated")
         .expect("switch workspace");
+    first.settle();
+    assert_eq!(first.active_workspace(), "isolated");
     first.seed(|engine| {
         let task = work::submit(
             engine,
@@ -755,8 +757,8 @@ fn usage_excludes_other_workspace_tasks_before_aggregation_and_filtering() {
     let private = first.usage(30, 0);
     assert_eq!(private.total.tokens, "600");
     assert_eq!(private.total.cost_kind, CostKind::Unknown);
-    assert!(private.incomplete_dates);
-    assert!(private.today.is_none());
+    assert!(!private.incomplete_dates);
+    assert_eq!(private.today.expect("dated spend").tokens, "600");
     assert_eq!(private.recent.len(), 1);
     first.switch_workspace("default").expect("return");
     first.settle();
@@ -879,7 +881,7 @@ fn account_allowance_reaches_the_status_bar_meter(cx: &mut TestAppContext) {
         cx,
         &[
             "Codex · Codex-team quota unknown",
-            "Claude · Claude-team pace: 75% used, 56% expected, behind, resets in 2h 10m",
+            "Claude · Claude-team pace: 75% used, 56% expected, using quota faster than planned, resets in 2h 10m",
         ],
     );
     assert_eq!(claude.method, "Subscription");
@@ -2523,6 +2525,7 @@ esac
     ] {
         common::show_settings(&shell, cx, SettingsTab::Intelligence);
         click(cx, &format!("Claude · {id}: More"));
+        click(cx, &format!("Claude · {id}: Advanced"));
         click(cx, &format!("Claude · {id}: {field}"));
         click(cx, field);
         type_into(cx, value);

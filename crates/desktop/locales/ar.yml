@@ -2119,3 +2119,6 @@ _version: 1
 "mise": "mise"
 "npm": "npm"
 "{count} active · protected": "{count} نشط · محمي"
+"using quota faster than planned": "استهلاك الحصة أسرع من المخطط"
+"in {time}": "خلال {time}"
+"resets {time}": "تتجدد {time}"

@@ -2049,3 +2049,6 @@ _version: 1
 "mise": "mise"
 "npm": "npm"
 "{count} active · protected": "{count} 個活躍 · 已保護"
+"using quota faster than planned": "額度消耗快於計畫"
+"in {time}": "{time}後"
+"resets {time}": "{time}重設"

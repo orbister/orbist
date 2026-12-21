@@ -218,18 +218,25 @@ fn row_menu(account: &Account, state: &PageState, cx: &mut Context<Shell>) -> An
             change(AccountChange::AcceptIdentity),
         ));
     }
-    entries.extend(edits().map(|(field, name, _)| {
-        (
-            edit_glyph(field),
-            name,
-            Intent::EditAccount(id.clone(), field),
-        )
-    }));
-    entries.push((
-        "integrations",
-        tr!("Disconnect"),
-        change(AccountChange::Disconnect),
-    ));
+    let advanced = format!("advanced-{id}");
+    if state.menu.as_deref() == Some(&advanced) {
+        entries.clear();
+        entries.push(("back", tr!("Back"), Intent::Menu(tr!("menu {id}", id = id))));
+        entries.extend(edits().map(|(field, name, _)| {
+            (
+                edit_glyph(field),
+                name,
+                Intent::EditAccount(id.clone(), field),
+            )
+        }));
+        entries.push((
+            "integrations",
+            tr!("Disconnect"),
+            change(AccountChange::Disconnect),
+        ));
+    } else {
+        entries.push(("sliders", tr!("Advanced"), Intent::Menu(advanced)));
+    }
     div()
         .flex()
         .flex_wrap()
@@ -297,6 +304,14 @@ fn account_details(account: &Account, others: &str) -> String {
     details
 }
 
+fn reset_label(time: Option<&str>) -> String {
+    orbist_trace::skip!("Label a relative reset only when the time is known");
+    time.map_or_else(
+        || tr!("time unknown").to_owned(),
+        |time| tr!("resets {time}", time = time),
+    )
+}
+
 fn pace_description(account: &Account, id: &str, reset: &str) -> String {
     orbist_trace::skip!("Formats the spoken quota reading");
     match (account.used, account.expected) {
@@ -306,7 +321,7 @@ fn pace_description(account: &Account, id: &str, reset: &str) -> String {
             a0 = used,
             a1 = expected,
             standing = if account.behind() {
-                tr!("behind")
+                tr!("using quota faster than planned")
             } else {
                 tr!("on pace or ahead")
             },
@@ -489,8 +504,8 @@ pub(super) fn window_row(id_prefix: &str, window: &QuotaWindowView) -> AnyElemen
             }),
     )
     .child(
-        mono(reset, 11.5)
-            .w(size_of(136.0))
+        mono(reset_label(window.reset.as_deref()), 11.5)
+            .min_w(size_of(136.0))
             .flex_none()
             .text_color(theme::quiet()),
     )
@@ -581,14 +596,14 @@ fn account_identity_block(account: &Account) -> AnyElement {
                     })
                 }))
                 .children(
-                    show_origin
-                        .then(|| mono(origin_label(account.origin), 11.0).text_color(theme::quiet())),
+                    show_origin.then(|| {
+                        mono(origin_label(account.origin), 11.0).text_color(theme::quiet())
+                    }),
                 )
                 .children(
-                    account
-                        .auth_method
-                        .as_deref()
-                        .map(|method| mono(auth_method_label(method), 11.0).text_color(theme::muted())),
+                    account.auth_method.as_deref().map(|method| {
+                        mono(auth_method_label(method), 11.0).text_color(theme::muted())
+                    }),
                 )
                 .children(
                     account
@@ -718,7 +733,10 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
     orbist_trace::skip!("Draws account metadata without recording identities");
     let spoken = pace_description(account, &id, &reset);
     let menu = tr!("menu {id}", id = id);
-    let open = state.menu.as_deref() == Some(menu.as_str());
+    let open = state
+        .menu
+        .as_deref()
+        .is_some_and(|name| name == menu || name == format!("advanced-{id}"));
     let has_windows = !account.windows.is_empty();
     div()
         .flex()
@@ -753,8 +771,8 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
                     .into_any_element()
                 }))
                 .children((!has_windows).then(|| {
-                    mono(reset, 12.0)
-                        .w(px(84.0))
+                    mono(reset_label(account.reset.as_deref()), 12.0)
+                        .min_w(size_of(136.0))
                         .flex_none()
                         .text_color(theme::quiet())
                         .into_any_element()
@@ -808,13 +826,24 @@ fn legend() -> AnyElement {
     control(
         "legend",
         gpui::Role::Image,
-        tr!("Pace legend: pace, on pace or ahead, behind"),
+        format!(
+            "{} · {} · {}",
+            tr!("pace"),
+            tr!("on pace or ahead"),
+            tr!("using quota faster than planned")
+        ),
     )
     .flex()
+    .flex_wrap()
     .gap(px(20.0))
     .child(key(theme::accent(), 2.0, 14.0, tr!("pace")))
     .child(key(theme::accent(), 10.0, 5.0, tr!("on pace or ahead")))
-    .child(key(theme::ember(), 10.0, 5.0, tr!("behind")))
+    .child(key(
+        theme::ember(),
+        10.0,
+        5.0,
+        tr!("using quota faster than planned"),
+    ))
     .into_any_element()
 }
 
@@ -1275,11 +1304,13 @@ fn claude_polling_section(board: &IntelligenceBoard, cx: &mut Context<Shell>) ->
     ];
     if board.offline {
         rows.push(
-            row(tr!("Offline mode pauses usage polling. Saved readings stay visible as stale."))
-                .child(quiet(tr!(
-                    "Offline mode pauses usage polling. Saved readings stay visible as stale."
-                )))
-                .into_any_element(),
+            row(tr!(
+                "Offline mode pauses usage polling. Saved readings stay visible as stale."
+            ))
+            .child(quiet(tr!(
+                "Offline mode pauses usage polling. Saved readings stay visible as stale."
+            )))
+            .into_any_element(),
         );
     }
     section(tr!("Claude usage polling"), divided(rows))

@@ -706,6 +706,14 @@ pub struct UsageFilter {
 }
 
 impl UsageFilter {
+    pub(crate) fn selected(options: &[String], index: usize) -> Option<&str> {
+        orbist_trace::skip!("The first option includes all values");
+        options
+            .get(index)
+            .filter(|_| index != 0)
+            .map(String::as_str)
+    }
+
     #[must_use]
     pub fn is_unfiltered(self) -> bool {
         orbist_trace::skip!("Pure check for the default scope");

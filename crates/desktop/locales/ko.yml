@@ -2068,3 +2068,6 @@ _version: 1
 "mise": "mise"
 "npm": "npm"
 "{count} active · protected": "{count}개 활성 · 보호됨"
+"using quota faster than planned": "계획보다 빠른 할당량 소진"
+"in {time}": "{time} 후"
+"resets {time}": "{time} 초기화"

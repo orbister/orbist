@@ -2121,3 +2121,6 @@ _version: 1
 "mise": "mise"
 "npm": "npm"
 "{count} active · protected": "{count} aktiv · geschützt"
+"using quota faster than planned": "Verbrauch schneller als geplant"
+"in {time}": "in {time}"
+"resets {time}": "Zurücksetzung {time}"

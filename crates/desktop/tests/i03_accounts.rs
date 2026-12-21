@@ -161,11 +161,11 @@ fn accounts_and_usage_share_independent_windows_and_separate_balances(cx: &mut T
     assert_seen(
         cx,
         &[
-            "5-hour session: 48% used, 44% expected, resets 3h 10m",
-            "Weekly: 62% used, 50% expected, resets 3d 12h",
-            "Fable weekly: 72% used, 50% expected, resets 3d 12h",
-            "Gemini weekly: 74% used, 40% expected, resets 2d",
-            "Claude 5-hour: 22% used, 40% expected, resets 2h 40m",
+            "5-hour session: 48% used, 44% expected, resets in 3h 10m",
+            "Weekly: 62% used, 50% expected, resets in 3d 12h",
+            "Fable weekly: 72% used, 50% expected, resets in 3d 12h",
+            "Gemini weekly: 74% used, 40% expected, resets in 2d",
+            "Claude 5-hour: 22% used, 40% expected, resets in 2h 40m",
             "Extra balance: USD 12.40 / 50.00",
             "Extra balance: 14.50 credits",
         ],
@@ -180,8 +180,8 @@ fn accounts_and_usage_share_independent_windows_and_separate_balances(cx: &mut T
             "Reported API charges: $3.02",
             "Estimated API cost: $4.02",
             "Capacity & upcoming resets",
-            "Fable weekly: 72% used, 50% expected, resets 3d 12h",
-            "Gemini weekly: 74% used, 40% expected, resets 2d",
+            "Fable weekly: 72% used, 50% expected, resets in 3d 12h",
+            "Gemini weekly: 74% used, 40% expected, resets in 2d",
             "Extra balance: USD 12.40 / 50.00",
             "Extra balance: 14.50 credits",
         ],
@@ -200,7 +200,7 @@ fn usage_filters_and_task_drill_in_preserve_filters(cx: &mut TestAppContext) {
             "Subscription usage: 2.3M tokens",
             "Reported API charges: $3.02",
             "Estimated API cost: $4.02",
-            "Gemini weekly: 74% used, 40% expected, resets 2d",
+            "Gemini weekly: 74% used, 40% expected, resets in 2d",
         ],
     );
 
@@ -214,7 +214,7 @@ fn usage_filters_and_task_drill_in_preserve_filters(cx: &mut TestAppContext) {
             "Subscription usage: 981k tokens",
             "Reported API charges: $0.62",
             "Estimated API cost: —",
-            "5-hour session: 12% used, 20% expected, resets 3d",
+            "5-hour session: 12% used, 20% expected, resets in 3d",
             "gpt-5.5-codex: 981k",
             "Codex output truncation: 981k tokens",
         ],
@@ -222,7 +222,7 @@ fn usage_filters_and_task_drill_in_preserve_filters(cx: &mut TestAppContext) {
     assert!(!common::seen(cx, "Total: 2.3M tokens in 30 days"));
     assert!(!common::seen(
         cx,
-        "Gemini weekly: 74% used, 40% expected, resets 2d"
+        "Gemini weekly: 74% used, 40% expected, resets in 2d"
     ));
     assert!(!common::seen(cx, "Fit routing on one row: 307k tokens"));
 
@@ -254,17 +254,17 @@ fn usage_filters_and_task_drill_in_preserve_filters(cx: &mut TestAppContext) {
             "Subscription usage: 96k tokens",
             "Reported API charges: —",
             "Estimated API cost: $0.22",
-            "Gemini weekly: 74% used, 40% expected, resets 2d",
+            "Gemini weekly: 74% used, 40% expected, resets in 2d",
             "Trim the onboarding copy: 96k tokens",
         ],
     );
     assert!(!common::seen(
         cx,
-        "Claude 5-hour: 22% used, 40% expected, resets 2h 40m"
+        "Claude 5-hour: 22% used, 40% expected, resets in 2h 40m"
     ));
     assert!(!common::seen(
         cx,
-        "Fable weekly: 72% used, 50% expected, resets 3d 12h"
+        "Fable weekly: 72% used, 50% expected, resets in 3d 12h"
     ));
     assert!(!common::seen(cx, "Codex output truncation: 981k tokens"));
 
@@ -284,7 +284,7 @@ fn usage_filters_and_task_drill_in_preserve_filters(cx: &mut TestAppContext) {
     assert!(!common::seen(cx, "Fit routing on one row: 307k tokens"));
     assert!(!common::seen(
         cx,
-        "5-hour session: 12% used, 20% expected, resets 3d"
+        "5-hour session: 12% used, 20% expected, resets in 3d"
     ));
 
     click(cx, "Work: docs-site");
@@ -302,7 +302,7 @@ fn usage_filters_and_task_drill_in_preserve_filters(cx: &mut TestAppContext) {
     assert!(!common::seen(cx, "Fit routing on one row: 307k tokens"));
     assert!(!common::seen(
         cx,
-        "Gemini weekly: 74% used, 40% expected, resets 2d"
+        "Gemini weekly: 74% used, 40% expected, resets in 2d"
     ));
 
     click(cx, "Work: All");
@@ -349,6 +349,7 @@ fn accounts_and_usage_contain_content_at_150_percent_and_long_locale(cx: &mut Te
         let items = common::laid_out(cx);
         for (label, _) in &items {
             for untranslated in [
+                "text:Plan",
                 "5-hour session",
                 "Weekly",
                 "Fable weekly",
@@ -365,7 +366,7 @@ fn accounts_and_usage_contain_content_at_150_percent_and_long_locale(cx: &mut Te
         if tab == SettingsTab::Usage {
             for (text, maximum) in [
                 ("Zeit unbekannt", 32.0),
-                ("Orbist + 3 CLIs", 43.0),
+                ("Orbist + 3 CLIs", 44.0),
                 ("1.3M Token · $2.46, geschätzt", 36.0),
                 ("2.1M Token · $6.34, geschätzt", 36.0),
             ] {

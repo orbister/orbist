@@ -1365,6 +1365,15 @@ fn fixture_usage_tasks() -> Vec<FixtureUsageTask> {
             reported: false,
             days_ago: 2,
         },
+    ]
+    .into_iter()
+    .chain(other_usage_tasks())
+    .collect()
+}
+
+fn other_usage_tasks() -> Vec<FixtureUsageTask> {
+    orbist_trace::skip!("Static preview rows for additional accounts");
+    vec![
         FixtureUsageTask {
             task: task_spend(
                 "FM3K-121",
@@ -1605,11 +1614,39 @@ fn filtered_fixture_work_shares(period: &[&FixtureUsageTask]) -> Vec<WorkShare> 
     shares
 }
 
+fn fixture_breakdown(period: &[&FixtureUsageTask]) -> CostBreakdown {
+    orbist_trace::skip!("Sum only the filtered fixture period");
+    let total_tokens: u64 = period.iter().map(|t| t.tokens).sum();
+    let reported_micros: u64 = period
+        .iter()
+        .filter(|t| t.reported)
+        .map(|t| t.cost_micros)
+        .sum();
+    let estimated_micros: u64 = period
+        .iter()
+        .filter(|t| !t.reported)
+        .map(|t| t.cost_micros)
+        .sum();
+    CostBreakdown {
+        subscription_tokens: format_compact_tokens(total_tokens),
+        reported_api_cost: if reported_micros > 0 {
+            format_fixture_micros(reported_micros)
+        } else {
+            "—".to_owned()
+        },
+        estimated_api_cost: if estimated_micros > 0 {
+            format_fixture_micros(estimated_micros)
+        } else {
+            "—".to_owned()
+        },
+    }
+}
+
 impl UsageSource for FixtureSettings {
     fn works(&self) -> Vec<String> {
         orbist_trace::skip!("Translate the fixture scope without renaming projects");
         let mut works = owned(&WORKS);
-        works[0] = tr!("All").to_owned();
+        tr!("All").clone_into(&mut works[0]);
         works
     }
 
@@ -1622,15 +1659,9 @@ impl UsageSource for FixtureSettings {
         let chosen_work = (filter.work > 0)
             .then(|| WORKS.get(filter.work).copied())
             .flatten();
-        let chosen_account = (filter.account > 0)
-            .then(|| filter_accounts.get(filter.account).map(String::as_str))
-            .flatten();
-        let chosen_model = (filter.model > 0)
-            .then(|| filter_models.get(filter.model).map(String::as_str))
-            .flatten();
-        let chosen_computer = (filter.computer > 0)
-            .then(|| filter_computers.get(filter.computer).map(String::as_str))
-            .flatten();
+        let chosen_account = UsageFilter::selected(&filter_accounts, filter.account);
+        let chosen_model = UsageFilter::selected(&filter_models, filter.model);
+        let chosen_computer = UsageFilter::selected(&filter_computers, filter.computer);
 
         let selected: Vec<&FixtureUsageTask> = all_tasks
             .iter()
@@ -1662,17 +1693,6 @@ impl UsageSource for FixtureSettings {
             .copied()
             .filter(|item| item.days_ago < days)
             .collect();
-        let total_tokens: u64 = period.iter().map(|t| t.tokens).sum();
-        let reported_micros: u64 = period
-            .iter()
-            .filter(|t| t.reported)
-            .map(|t| t.cost_micros)
-            .sum();
-        let estimated_micros: u64 = period
-            .iter()
-            .filter(|t| !t.reported)
-            .map(|t| t.cost_micros)
-            .sum();
         let quotas = filter_fixture_quotas(
             board_accounts,
             &period,
@@ -1706,19 +1726,7 @@ impl UsageSource for FixtureSettings {
             total: fixture_amount(&period, 1),
             per_day: fixture_amount(&period, u64::from(days)),
             per_task: fixture_amount(&period, u64::try_from(period.len()).unwrap_or(1)),
-            breakdown: CostBreakdown {
-                subscription_tokens: format_compact_tokens(total_tokens),
-                reported_api_cost: if reported_micros > 0 {
-                    format_fixture_micros(reported_micros)
-                } else {
-                    "—".to_owned()
-                },
-                estimated_api_cost: if estimated_micros > 0 {
-                    format_fixture_micros(estimated_micros)
-                } else {
-                    "—".to_owned()
-                },
-            },
+            breakdown: fixture_breakdown(&period),
             quotas,
             daily: filtered_fixture_daily(days, &period),
             work: filtered_fixture_work_shares(&period),
@@ -1868,7 +1876,7 @@ fn fixture_window(
         remaining_amount: format!("{used}% used"),
         unit: "%".to_owned(),
         expected,
-        reset: reset.map(str::to_owned),
+        reset: reset.map(|time| tr!("in {time}", time = time)),
         stale: false,
         exhausted: remaining == 0,
     }
@@ -1993,7 +2001,7 @@ fn sample_account(
         first_mate: false,
         used: Some(used),
         expected: Some(expected),
-        reset: reset.map(str::to_owned),
+        reset: reset.map(|time| tr!("in {time}", time = time)),
         windows: fixture_account_windows(provider, used, expected, reset),
         balances,
         machines: owned(machines),

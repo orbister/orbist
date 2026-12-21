@@ -2068,3 +2068,6 @@ _version: 1
 "mise": "mise"
 "npm": "npm"
 "{count} active · protected": "{count} activa(s) · protegida"
+"using quota faster than planned": "consumo más rápido de lo previsto"
+"in {time}": "en {time}"
+"resets {time}": "se reinicia {time}"

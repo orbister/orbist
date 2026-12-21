@@ -55,21 +55,24 @@ fn intelligence_pages_preserve_controls(cx: &mut TestAppContext) {
             "Refresh",
             "Provider: Claude",
             "Provider: Codex",
-            "Claude · Personal pace: 48% used, 44% expected, on pace or ahead, resets 3h 10m",
-            "Antigravity · Personal pace: 74% used, 40% expected, behind, resets 2d",
+            "Claude · Personal pace: 48% used, 44% expected, on pace or ahead, resets in 3h 10m",
+            "Antigravity · Personal pace: 74% used, 40% expected, using quota faster than planned, resets in 2d",
             "Claude · Personal: active",
             "Add account: Custom API",
             "First mate model: claude-sonnet-5-5",
         ],
     );
     click(cx, "Codex · Work: More");
+    click(cx, "Codex · Work: Advanced");
     assert_seen(
         cx,
         &["Codex · Work: Disconnect", "Codex · Work: Bind crewmate"],
     );
+    click(cx, "Codex · Work: Back");
     click(cx, "Codex · Work: Make active");
     assert_seen(cx, &["Codex · Work: active"]);
     click(cx, "Codex · Work: More");
+    click(cx, "Codex · Work: Advanced");
     click(cx, "Codex · Work: Disconnect");
     assert!(!seen(cx, "Codex · Work: More"));
     click(cx, "Refresh");
@@ -434,7 +437,10 @@ fn accounts_show_origins_models_polling_and_shared_routing_limits(cx: &mut TestA
     );
     click(cx, "Claude · Personal: More");
     click(cx, "Claude · Personal: Inspect models");
-    assert_seen(cx, &["Claude · Personal: Available models", "claude-sonnet-5-5"]);
+    assert_seen(
+        cx,
+        &["Claude · Personal: Available models", "claude-sonnet-5-5"],
+    );
     click(cx, "Claude · Personal: More");
     click(cx, "Claude · Personal: Hide models");
     assert!(!seen(cx, "Claude · Personal: Available models"));
@@ -448,6 +454,9 @@ fn accounts_show_origins_models_polling_and_shared_routing_limits(cx: &mut TestA
     click(cx, "Limits & safeguards");
     assert_seen(
         cx,
-        &["Account concurrency", "Claude · Personal: concurrency cap 3"],
+        &[
+            "Account concurrency",
+            "Claude · Personal: concurrency cap 3",
+        ],
     );
 }

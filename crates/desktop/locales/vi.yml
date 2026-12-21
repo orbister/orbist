@@ -2068,3 +2068,6 @@ _version: 1
 "mise": "mise"
 "npm": "npm"
 "{count} active · protected": "{count} đang hoạt động · được bảo vệ"
+"using quota faster than planned": "dùng hạn mức nhanh hơn dự kiến"
+"in {time}": "sau {time}"
+"resets {time}": "đặt lại {time}"
