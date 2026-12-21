@@ -898,7 +898,13 @@ fn shortage(shortage: &Shortage) -> AnyElement {
             .flex()
             .gap(px(10.0))
             .text_size(size_of(12.5))
-            .child(div().w(size_of(112.0)).flex_none().text_color(theme::quiet()).child(name))
+            .child(
+                div()
+                    .w(size_of(112.0))
+                    .flex_none()
+                    .text_color(theme::quiet())
+                    .child(name),
+            )
             .child(div().flex_1().min_w(px(0.0)).child(value))
     });
     card()

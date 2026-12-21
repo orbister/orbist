@@ -378,7 +378,8 @@ fn accounts_and_usage_contain_content_at_150_percent_and_long_locale(cx: &mut Te
                 ("claude-sonnet-5-5", "composer-2"),
             ] {
                 assert_eq!(
-                    bounds(text).size.height, bounds(peer).size.height,
+                    bounds(text).size.height,
+                    bounds(peer).size.height,
                     "{text} wrapped"
                 );
             }
