@@ -51,6 +51,8 @@ scripts/worktree-env "$HOME/orca/workspaces/orbist" "$HOME/dev/orbist-worktrees"
 
 The shared Git post-checkout hook copies to new worktrees below these roots, including SO runs. It leaves existing files and hooks alone. Older branches also need `/.env` and `/.env.worktree-*` in Git's shared `info/exclude` if their ignore rules lack them. Run `scripts/worktree-env-test` for disposable tests. Copies do not sync or load automatically.
 
+Development builds keep file and line numbers in backtraces but no variable information. Set `CARGO_PROFILE_DEV_DEBUG=2` before using a debugger. This rebuilds the target.
+
 On the configured Linux workstation, Cargo uses separate targets and a shared sccache. The two `heavy` slots each allow six CPU cores. The user timers `disk-clean.timer` and `cargo-target-prune.timer` handle idle build output, clean merged SO worktrees and stale incremental cache. Check `disk-clean clean --dry-run` before manual cleanup.
 
 ## Instruction to merge
