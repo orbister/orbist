@@ -22,6 +22,9 @@ unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
 
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package.stateright]
 opt-level = 3
 

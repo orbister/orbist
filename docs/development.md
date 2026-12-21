@@ -51,16 +51,28 @@ scripts/worktree-env "$HOME/orca/workspaces/orbist" "$HOME/dev/orbist-worktrees"
 
 The shared Git post-checkout hook copies to new worktrees below these roots, including SO runs. It leaves existing files and hooks alone. Older branches also need `/.env` and `/.env.worktree-*` in Git's shared `info/exclude` if their ignore rules lack them. Run `scripts/worktree-env-test` for disposable tests. Copies do not sync or load automatically.
 
+Development builds keep file and line numbers in backtraces but no variable information. Set `CARGO_PROFILE_DEV_DEBUG=2` before using a debugger. This rebuilds the target.
+
 On the configured Linux workstation, Cargo uses separate targets and a shared sccache. The two `heavy` slots each allow six CPU cores. The user timers `disk-clean.timer` and `cargo-target-prune.timer` handle idle build output, clean merged SO worktrees and stale incremental cache. Check `disk-clean clean --dry-run` before manual cleanup.
 
 ## Instruction to merge
 
 1. Coordinator records the UTC timestamp of the first implementation instruction. Fetch and sync with `origin/main` before SO fanout and again before opening the PR.
-2. SO agents run affected tests and return results with their commits. The coordinator owns integration. Run `heavy scripts/check --quick` locally before costly integration.
+2. SO agents run affected tests and `scripts/check --push`, which covers the lint failures CI reports most, before each push to a PR branch. They return results with their commits. The coordinator owns integration. Run `heavy scripts/check --quick` locally before costly integration.
 3. After final sync and edits, the coordinator runs `CHECK_BASE=origin/main scripts/check --local` once on the integrated result to include PR whitespace. With `flock`, this takes the shared repository lock before requesting a `heavy` slot. Without `heavy`, it runs the same full checks directly. Omit the quick check prefix if `heavy` is unavailable. Report failures and use targeted diagnostics. Keep full CI coverage unchanged.
 4. Share the ready PR immediately. While responsible, run `gh pr checks --watch --fail-fast` and surface blockers promptly. Merge only with explicit authorization and all required checks passing on the reviewed head. Never bypass checks.
 
 Target half the elapsed time from instruction to merge. Run `scripts/pr-cycle PR=UTC_ISO_TIMESTAMP ...` with PR numbers and recorded starts for each cohort. Compare mean totals for completed PRs of the same scope, including all wait time. Report open PRs separately.
+
+## Evidence checks
+
+`cargo xtask verdicts` fails when a verdict added or changed on a branch records a `Desktop tree` that no commit on that branch has, or when later commits on the branch changed interface files. Changes merged from main do not count. Verdicts already on main are only counted.
+
+`cargo xtask locales` fails when text in a language file is missing or still English, when a key appears twice and when view code shows text outside the locale files. List names and words that are the same in a language in `crates/desktop/tests/i02_same.allow` as `de,fr: Information`, or `*: Codex` for every language. `i02_untranslated.allow` holds the gaps that existed when the check was added. Remove entries as they are translated and do not add any.
+
+`cargo xtask layout-tests` fails when a desktop test asserts nothing but a guessed minimum size, such as `assert!(column.size.width > px(100.0))`. Compare elements with each other or use `common::containment_problems`.
+
+The [pull request body check](../.github/workflows/pr-body.yml) runs on ready PRs and again on every body edit. It fails when captures predate interface changes or do not name their commit, when a closing line names an issue with unticked criteria and when a finished issue has no closing line. Run `python3 scripts/pr_body.py NUMBER` to check a draft.
 
 ## CI workflow
 
@@ -68,7 +80,7 @@ Target half the elapsed time from instruction to merge. Run `scripts/pr-cycle PR
 
 For the Rust suites, only `README.md` and `docs/development.md` are ignored. Other paths outside known crates, manifests, fixtures, assets, unknown or empty diffs and all non-PR events select everything. Several tests embed files from docs or other crates. Review these inputs before expanding the allowlist. Reproduce a selection with `GITHUB_EVENT_NAME=pull_request CHECK_BASE=origin/main python3 scripts/ci_tests.py --scope`. The required `check` job demands successful scope and lint, success for each selected job and a skipped result for each excluded job. Superseded PRs cancel. Main runs have independent concurrency groups.
 
-Lint runs the script tests, dependency licenses and `scripts/check --ci-lint`, including formatting, Rust comments, trace coverage, strict scenario coverage, visual verdicts and Clippy. Only workspace tests move to the matrix. Linux app covers desktop and headless. Linux core covers the remaining workspace. On macOS and Windows, app runs headless, store and native installers. macOS core tests engine, and its fleet job tests fleet, net and protocol. Windows core tests engine, net and protocol, with a separate job for fleet.
+Lint runs the script tests, dependency licenses and `scripts/check --ci-lint`, including formatting, Rust comments, trace coverage, strict scenario coverage, locale text, visual verdicts and Clippy. Only workspace tests move to the matrix. Linux app covers desktop and headless. Linux core covers the remaining workspace. On macOS and Windows, app runs headless, store and native installers. macOS core tests engine, and its fleet job tests fleet, net and protocol. Windows core tests engine, net and protocol, with a separate job for fleet.
 
 Cargo uses the runner's available parallelism by default. [Nextest](../.config/nextest.toml) uses one thread per available CPU, schedules long enrollment cases early, serializes account binaries and runs without retries or fail-fast. Manual live journeys use one thread. Each suite also runs Cargo doctests with the same packages and features. Windows compiles all desktop test targets and tests library pipe timeouts with bundled LLD. Shipped Windows releases still use the default MSVC linker.
 
