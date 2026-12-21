@@ -2104,3 +2104,6 @@ _version: 1
 "Ask your first mate…": "Frag deinen ersten Offizier…"
 "{minutes} min": "{minutes} Min."
 "Each model's limit": "Modellgrenze"
+"Check saved key": "Gespeicherten Schlüssel prüfen"
+"Configure a provider in system1-providers.json on this computer first.": "Richte zuerst auf diesem Computer einen Anbieter in system1-providers.json ein."
+"Estimated cost at $1 per million tokens · ${before} → ${after}": "Geschätzte Kosten bei 1 $ pro Million Tokens · ${before} → ${after}"

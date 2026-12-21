@@ -2102,3 +2102,6 @@ _version: 1
 "Ask your first mate…": "اطلب من مساعدك الأول…"
 "{minutes} min": "{minutes} د"
 "Each model's limit": "حد كل نموذج"
+"Check saved key": "تحقق من المفتاح المحفوظ"
+"Configure a provider in system1-providers.json on this computer first.": "اضبط مقدّم خدمة في system1-providers.json على هذا الكمبيوتر أولًا."
+"Estimated cost at $1 per million tokens · ${before} → ${after}": "التكلفة المقدّرة بدولار لكل مليون رمز · ${before} → ${after}"

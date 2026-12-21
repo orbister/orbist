@@ -364,23 +364,18 @@ impl Shell {
             return;
         };
         let board = self.sources().models();
-        let current_machine = board
-            .system1
-            .as_ref()
-            .map_or_default(|s| s.machine.as_str());
-        if current_machine != setup.machine {
+        let provider = &setup.provider;
+        if !board.system1.as_ref().is_some_and(|s| {
+            s.machine == setup.machine && s.project == setup.project && s.revision == setup.revision
+        }) || !board.eligible_providers().any(|p| p == provider)
+        {
             self.pages.system1_setup = None;
+            self.pages.settings_error = Some(tr!("Choose an eligible provider first.").to_owned());
             self.forms
                 .system1_key
                 .update(cx, |input, cx| input.set_value("", window, cx));
             return;
         }
-        let Some(provider) = board.system1_providers.get(setup.provider_index) else {
-            if let Some(active) = &mut self.pages.system1_setup {
-                active.error = Some(tr!("Choose an eligible provider first.").to_owned());
-            }
-            return;
-        };
         if key.is_empty() {
             if let Some(active) = &mut self.pages.system1_setup {
                 active.error = Some(tr!("Enter your API key to continue.").to_owned());
@@ -503,13 +498,11 @@ impl Shell {
                 self.budget_entry(intent, window, cx);
                 None
             }
-            Intent::System1(config) if !config.enabled => {
-                self.forms
-                    .system1_key
-                    .update(cx, |input, cx| input.set_value("", window, cx));
-                None
-            }
-            Intent::System1CancelSetup | Intent::System1SetupProvider(_) => {
+            Intent::System1(_)
+            | Intent::Close
+            | Intent::Open(_)
+            | Intent::System1CancelSetup
+            | Intent::System1SetupProvider(_) => {
                 self.forms
                     .system1_key
                     .update(cx, |input, cx| input.set_value("", window, cx));

@@ -80,14 +80,43 @@ mod recorded {
     use gpui::TestAppContext;
     use orbist_desktop::live::{Home, LiveWorkspace};
     use orbist_desktop::pages::SettingsTab;
+    use orbist_desktop::sources::ModelSource;
     use orbist_domain::projects::NavigationTarget;
     use orbist_engine::execution::Programs;
+    use orbist_engine::execution::provider::ProviderStatus;
     use orbist_protocol::{LocalReply, LocalRequest, LocalView, MachineView};
     use orbist_system1::{Config, Overrides, Scope, Snapshot, Target, resolve};
 
     use crate::common::{assert_seen, click, open_with, press, served::Served, show_settings};
 
+    #[derive(Default)]
+    struct Vault {
+        providers: Vec<ProviderStatus>,
+        writes: Vec<String>,
+        locked: bool,
+    }
+
+    impl Vault {
+        fn save(&mut self, name: String) -> LocalReply {
+            self.writes.push(name.clone());
+            if self.locked {
+                self.locked = false;
+                return LocalReply::Refused {
+                    reason: "Unlock the vault and retry.".into(),
+                };
+            }
+            let provider = self
+                .providers
+                .iter_mut()
+                .find(|p| p.key == name)
+                .expect("known key");
+            provider.token_present = true;
+            LocalReply::Done
+        }
+    }
+
     struct RecordedServer {
+        vault: Arc<Mutex<Vault>>,
         socket: std::path::PathBuf,
         thread: Option<JoinHandle<()>>,
     }
@@ -97,6 +126,8 @@ mod recorded {
             let socket = dir.join("local.sock");
             let listener = UnixListener::bind(&socket).expect("bind recorded socket");
             let state = Arc::new(Mutex::new(initial));
+            let vault = Arc::new(Mutex::new(Vault::default()));
+            let secrets = Arc::clone(&vault);
             let thread = thread::spawn(move || {
                 for incoming in listener.incoming() {
                     let Ok(mut stream) = incoming else {
@@ -115,6 +146,13 @@ mod recorded {
                     let reply = match request {
                         LocalRequest::View => LocalReply::View(Box::new(view.clone())),
                         LocalRequest::Records { .. } => LocalReply::Records { records: vec![] },
+                        LocalRequest::System1Providers => LocalReply::Output(
+                            serde_json::to_value(&secrets.lock().expect("vault").providers)
+                                .expect("provider statuses"),
+                        ),
+                        LocalRequest::SaveSystem1Token { key_name, .. } => {
+                            secrets.lock().expect("vault").save(key_name)
+                        }
                         LocalRequest::ReadSystem1 { .. } => {
                             let snap = state.lock().expect("state lock").clone();
                             LocalReply::System1(snap)
@@ -143,6 +181,7 @@ mod recorded {
             });
             Self {
                 socket,
+                vault,
                 thread: Some(thread),
             }
         }
@@ -332,6 +371,118 @@ mod recorded {
         );
     }
 
+    fn setup_home(path: &Path, ready: bool, locked: bool) -> (RecordedServer, Rc<Home>) {
+        let mut snapshot = initial_snapshot();
+        snapshot.effective.enabled = false;
+        snapshot.effective.chain = vec![Target::OpenRouterJev, Target::CheapestSlotted];
+        snapshot.overrides.chain = Some(snapshot.effective.chain.clone());
+        let server = RecordedServer::start(path, snapshot, recorded_view());
+        let provider = |target, name: &str, token_present| ProviderStatus {
+            target,
+            key: name.into(),
+            model: name.into(),
+            configured: true,
+            valid: true,
+            token_present,
+        };
+        *server.vault.lock().expect("vault") = Vault {
+            providers: vec![
+                provider(Target::CloudflareClef, "wrong", true),
+                provider(Target::OpenRouterJev, "openrouter", ready),
+                provider(Target::CheapestSlotted, "slotted", false),
+            ],
+            locked,
+            writes: Vec::new(),
+        };
+        let home = Home::connect(&path.join("client"), path).expect("connect");
+        home.set_system1_scope(Scope::Computer {
+            machine: "studio-mac".into(),
+        });
+        home.settle();
+        (server, home)
+    }
+
+    #[gpui::test]
+    fn existing_eligible_key_enables_by_keyboard_without_overwriting_it(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (server, home) = setup_home(dir.path(), true, false);
+        let (shell, cx) = open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&home))));
+        press(cx, "enter");
+        show_settings(&shell, cx, SettingsTab::Models);
+        crate::common::tab_to(cx, "Enable System 1, off");
+        press(cx, "enter");
+        assert_seen(
+            cx,
+            &[
+                "Applied revision 4 · Pending revision 5",
+                "Enable System 1, on",
+            ],
+        );
+        assert!(server.vault.lock().expect("vault").writes.is_empty());
+    }
+
+    #[gpui::test]
+    fn wrong_provider_cancellation_and_locked_vault_retry(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (server, home) = setup_home(dir.path(), false, true);
+        let (shell, cx) = open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&home))));
+        press(cx, "enter");
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
+        show_settings(&shell, cx, SettingsTab::Models);
+        click(cx, "Check saved key");
+        assert_seen(cx, &["No eligible key saved yet. Local rules stay active."]);
+        click(cx, "Enable System 1, off");
+        assert_seen(
+            cx,
+            &[
+                "Setup pending",
+                "Enter your OpenRouter TypeSafe Jev API key to finish setup.",
+            ],
+        );
+        crate::common::type_into(cx, "cancel-this-draft");
+        click(cx, "Enable System 1, on");
+        click(cx, "Enable System 1, off");
+        click(cx, "Save and enable");
+        assert!(server.vault.lock().expect("vault").writes.is_empty());
+        click(cx, "API key");
+        crate::common::type_into(cx, "replace-this-draft");
+        click(cx, "System 1 provider: OpenRouter TypeSafe Jev");
+        click(cx, "System 1 provider option: Cheapest slotted · slotted");
+        click(cx, "Save and enable");
+        assert!(server.vault.lock().expect("vault").writes.is_empty());
+        click(cx, "API key");
+        crate::common::type_into(cx, "example-token");
+        click(cx, "Save and enable");
+        assert_seen(cx, &["Setup pending", "Applied revision 4"]);
+        cx.simulate_accessibility_activation();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let tree = cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .expect("tree");
+        assert!(tree.contains("Unlock the vault and retry."));
+        assert!(!tree.contains("example-token"));
+        click(cx, "Save and enable");
+        assert_seen(cx, &["Applied revision 4 · Pending revision 5"]);
+        assert_eq!(
+            server.vault.lock().expect("vault").writes,
+            ["slotted", "slotted"]
+        );
+    }
+
+    #[test]
+    fn saving_a_credential_alone_does_not_enable_optimization() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (server, home) = setup_home(dir.path(), false, false);
+        home.save_system1_token("openrouter", "example-token")
+            .expect("saved");
+        let board = home.models();
+        let snapshot = board.system1.expect("settings");
+        assert!(!snapshot.effective.enabled && snapshot.pending.is_none());
+        assert_eq!(snapshot.revision, 4);
+        assert_eq!(server.vault.lock().expect("vault").writes, ["openrouter"]);
+        assert!(!format!("{snapshot:?}").contains("example-token"));
+    }
+
     #[gpui::test]
     fn edit_decisions_over_embedded_service(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -356,7 +507,7 @@ mod recorded {
         assert_seen(
             cx,
             &[
-                "System 1 requires an available API token for a configured provider",
+                "Configure a provider in system1-providers.json on this computer first.",
                 "Enable System 1, off",
                 "Applied revision 0",
                 "Connection check",

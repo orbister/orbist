@@ -2105,3 +2105,6 @@ _version: 1
 "Ask your first mate…": "Ask your first mate…"
 "{minutes} min": "{minutes} min"
 "Each model's limit": "Each model's limit"
+"Check saved key": "Check saved key"
+"Configure a provider in system1-providers.json on this computer first.": "Configure a provider in system1-providers.json on this computer first."
+"Estimated cost at $1 per million tokens · ${before} → ${after}": "Estimated cost at $1 per million tokens · ${before} → ${after}"

@@ -2357,9 +2357,18 @@ impl ModelSource for Home {
                 serde_json::from_value::<Vec<execution::provider::ProviderStatus>>(value)
                     .unwrap_or_default()
                     .into_iter()
+                    .filter(|p| p.configured && p.valid)
                     .map(|p| crate::sources::System1ProviderOption {
                         target: decision_target(p.target),
-                        label: format!("{:?}", p.target),
+                        label: match decision_target(p.target) {
+                            DecisionTarget::Clef => "Cloudflare Clef".into(),
+                            DecisionTarget::Clairic => "Cloudflare Clairic".into(),
+                            DecisionTarget::Jev => "OpenRouter TypeSafe Jev".into(),
+                            DecisionTarget::Gemini => "Google Gemini Decision 1".into(),
+                            DecisionTarget::CheapestSlotted => {
+                                format!("{} · {}", tr!("Cheapest slotted"), p.model)
+                            }
+                        },
                         key_name: p.key,
                         token_present: p.token_present,
                         valid: p.valid,

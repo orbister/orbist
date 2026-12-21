@@ -1036,8 +1036,8 @@ fn decisions(
 fn connection_check_row(state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Renders local System 1 connection check row");
     let test_btn = outline(
-        tr!("Test connection"),
-        tr!("Test connection"),
+        tr!("Check saved key"),
+        tr!("Check saved key"),
         Intent::System1TestConnection,
         cx,
     );
@@ -1075,13 +1075,9 @@ fn system1_key_setup(
     cx: &mut Context<Shell>,
 ) -> Option<AnyElement> {
     orbist_trace::skip!("Renders masked API key setup without exposing key contents");
-    let has_ready = board.system1_providers.iter().any(|p| p.token_present);
+    let has_ready = board.eligible_providers().any(|p| p.token_present);
     if let Some(setup) = &state.system1_setup {
-        let provider = board
-            .system1_providers
-            .get(setup.provider_index)
-            .or_else(|| board.system1_providers.first());
-        let provider_label = provider.map_or(tr!("provider"), |p| p.label.as_str());
+        let provider_label = setup.provider.label.as_str();
         let prompt = tr!(
             "Enter your {provider} API key to finish setup.",
             provider = provider_label
@@ -1093,12 +1089,10 @@ fn system1_key_setup(
             .px(px(16.0))
             .py(px(12.0))
             .child(label(prompt.clone()).text_size(size_of(13.0)).child(prompt));
-        if board.system1_providers.len() > 1 {
+        if board.eligible_providers().count() > 1 {
             let options = board
-                .system1_providers
-                .iter()
-                .enumerate()
-                .map(|(i, p)| (p.label.clone(), Intent::System1SetupProvider(i)))
+                .eligible_providers()
+                .map(|p| (p.label.clone(), Intent::System1SetupProvider(p.clone())))
                 .collect();
             content = content.child(dropdown(
                 tr!("System 1 provider"),
@@ -1141,7 +1135,7 @@ fn system1_key_setup(
         );
         return Some(content.into_any_element());
     }
-    if !has_ready && !board.system1_providers.is_empty() {
+    if !has_ready {
         return Some(system1_disabled_key_row());
     }
     None
@@ -1346,6 +1340,11 @@ fn sample_comparison(config: Option<&System1Config>) -> AnyElement {
     } else {
         tr!("System 1 is off · 18,400 → 18,400 tokens (baseline)").to_owned()
     };
+    let cost = tr!(
+        "Estimated cost at $1 per million tokens · ${before} → ${after}",
+        before = "0.0184",
+        after = format!("0.{:04}", after_tokens / 100)
+    );
     let mut changes = Vec::new();
     if saved_compress > 0 {
         changes.push(tr!("Compressed build logs (diagnostics preserved)"));
@@ -1368,6 +1367,7 @@ fn sample_comparison(config: Option<&System1Config>) -> AnyElement {
                 delta_text,
             ))
             .into_any_element(),
+        row(cost.clone()).child(quiet(cost)).into_any_element(),
         row(tools_text)
             .child(titled(tr!("MCP tools").to_owned(), tools_text.to_owned()))
             .into_any_element(),

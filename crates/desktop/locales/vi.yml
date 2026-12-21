@@ -2051,3 +2051,6 @@ _version: 1
 "Ask your first mate…": "Nhờ thuyền phó…"
 "{minutes} min": "{minutes} phút"
 "Each model's limit": "Giới hạn của mô hình"
+"Check saved key": "Kiểm tra khóa đã lưu"
+"Configure a provider in system1-providers.json on this computer first.": "Trước tiên hãy cấu hình nhà cung cấp trong system1-providers.json trên máy này."
+"Estimated cost at $1 per million tokens · ${before} → ${after}": "Chi phí ước tính với giá 1 USD mỗi triệu token · ${before} → ${after}"

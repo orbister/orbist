@@ -248,7 +248,7 @@ pub enum Intent {
     Reasoning(ModelSlot, usize),
     Summarize(usize),
     System1(System1Config),
-    System1SetupProvider(usize),
+    System1SetupProvider(crate::sources::System1ProviderOption),
     System1SaveAndEnable,
     System1CancelSetup,
     System1TestConnection,
@@ -405,7 +405,9 @@ impl HomeImport {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct System1Setup {
     pub machine: String,
-    pub provider_index: usize,
+    pub project: Option<String>,
+    pub revision: u64,
+    pub provider: crate::sources::System1ProviderOption,
     pub pending_config: System1Config,
     pub error: Option<String>,
 }
@@ -740,15 +742,26 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
     match intent {
         Intent::Fleet(action) => state.settings_error = sources.fleet_action(action).err(),
         Intent::System1(config) => {
-            if config.enabled
-                && let Some(snapshot) = sources.models().system1
-            {
-                let providers = sources.models().system1_providers;
-                let ready = providers.iter().any(|p| p.token_present);
-                if !ready && !providers.is_empty() {
+            state.system1_test = None;
+            if config.enabled {
+                let board = sources.models();
+                if let Some(snapshot) = &board.system1
+                    && !snapshot
+                        .pending
+                        .as_ref()
+                        .unwrap_or(&snapshot.effective)
+                        .enabled
+                    && !board.eligible_providers().any(|p| p.token_present)
+                {
+                    let Some(provider) = board.eligible_providers().next() else {
+                        state.settings_error = Some(tr!("Configure a provider in system1-providers.json on this computer first.").to_owned());
+                        return Effect::None;
+                    };
                     state.system1_setup = Some(System1Setup {
-                        machine: snapshot.machine,
-                        provider_index: 0,
+                        machine: snapshot.machine.clone(),
+                        project: snapshot.project.clone(),
+                        revision: snapshot.revision,
+                        provider: provider.clone(),
                         pending_config: config.clone(),
                         error: None,
                     });
@@ -766,9 +779,9 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
                 state.system1_setup = None;
             }
         }
-        Intent::System1SetupProvider(index) => {
+        Intent::System1SetupProvider(provider) => {
             if let Some(setup) = &mut state.system1_setup {
-                setup.provider_index = *index;
+                setup.provider.clone_from(provider);
                 setup.error = None;
             }
         }

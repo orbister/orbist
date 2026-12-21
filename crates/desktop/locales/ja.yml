@@ -2051,3 +2051,6 @@ _version: 1
 "Ask your first mate…": "一等航海士に依頼…"
 "{minutes} min": "{minutes} 分"
 "Each model's limit": "各モデルの上限"
+"Check saved key": "保存したキーを確認"
+"Configure a provider in system1-providers.json on this computer first.": "まずこのコンピューターの system1-providers.json でプロバイダーを設定してください。"
+"Estimated cost at $1 per million tokens · ${before} → ${after}": "100万トークンあたり1ドルでの推定費用 · ${before} → ${after}"

@@ -587,6 +587,21 @@ pub struct SharingPreview {
     pub disclosures: Vec<(String, String)>,
 }
 
+impl ModelBoard {
+    pub(crate) fn eligible_providers(&self) -> impl Iterator<Item = &System1ProviderOption> {
+        orbist_trace::skip!(
+            "Only configured and valid targets in the selected chain can enable optimization"
+        );
+        let config = self
+            .system1
+            .as_ref()
+            .map(|s| s.pending.as_ref().unwrap_or(&s.effective));
+        self.system1_providers.iter().filter(move |p| {
+            p.valid && config.is_some_and(|config| config.chain.contains(&p.target))
+        })
+    }
+}
+
 pub trait ModelSource {
     fn edit_system1(&self, config: &System1Config) -> Result<(), String>;
     fn models(&self) -> ModelBoard;
@@ -607,7 +622,7 @@ pub trait ModelSource {
     fn test_system1_local(&self) -> Result<String, String> {
         orbist_trace::skip!("Safe local-only check without sending samples to paid services");
         let board = self.models();
-        let ready = board.system1_providers.iter().any(|p| p.token_present);
+        let ready = board.eligible_providers().any(|p| p.token_present);
         if ready {
             Ok(tr!("Key found locally. No sample was sent to any provider.").to_owned())
         } else {

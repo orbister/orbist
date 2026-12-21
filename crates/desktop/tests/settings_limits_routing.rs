@@ -178,7 +178,7 @@ fn system1_setup_wizard_handles_missing_key_and_cancel(cx: &mut TestAppContext) 
     );
     click(cx, "Cancel");
     assert_seen(cx, &["Enable System 1, off", "API key (off until setup)"]);
-    click(cx, "Test connection");
+    click(cx, "Check saved key");
     assert_seen(cx, &["No eligible key saved yet. Local rules stay active."]);
     let _ = shell;
 }

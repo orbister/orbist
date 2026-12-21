@@ -2359,6 +2359,13 @@ impl Shell {
             }
             Effect::None => {}
         }
+        if self.pages.system1_setup.is_some()
+            && matches!(intent, Intent::System1(_) | Intent::System1SetupProvider(_))
+        {
+            self.forms
+                .system1_key
+                .update(cx, |input, cx| input.focus(window, cx));
+        }
         if workspace_changed && self.pages.settings_error.is_none() {
             self.clear_scoped_secrets(window, cx);
         }

@@ -2032,3 +2032,6 @@ _version: 1
 "Ask your first mate…": "向大副提问…"
 "{minutes} min": "{minutes} 分钟"
 "Each model's limit": "各模型的上限"
+"Check saved key": "检查已保存的密钥"
+"Configure a provider in system1-providers.json on this computer first.": "请先在此计算机的 system1-providers.json 中配置提供商。"
+"Estimated cost at $1 per million tokens · ${before} → ${after}": "按每百万令牌 1 美元估算费用 · ${before} → ${after}"

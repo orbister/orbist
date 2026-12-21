@@ -64,7 +64,9 @@ struct Choice {
 impl Shell {
     pub(super) fn clear_scoped_secrets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::skip!("Clear credential drafts without recording their contents");
+        self.pages.system1_setup = None;
         for field in [
+            &self.forms.system1_key,
             &self.forms.api_key,
             &self.forms.secret_value,
             &self.forms.search_api_key,
