@@ -299,7 +299,7 @@ mod tests {
                 field.update(cx, |input, cx| {
                     input.set_value("", window, cx);
                     input.focus(window, cx);
-                })
+                });
             });
             cx.run_until_parked();
             cx.simulate_input("http");
