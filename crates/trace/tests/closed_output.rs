@@ -59,6 +59,9 @@ fn shipped_code_never_uses_the_panicking_print_macros() -> Result<(), Box<dyn Er
             continue;
         }
         sources(&folder.join("src"), &mut found)?;
+        if folder.join("examples").is_dir() {
+            sources(&folder.join("examples"), &mut found)?;
+        }
     }
     assert!(found.len() > 100, "{}", found.len());
     let mut offenders = Vec::new();

@@ -31,7 +31,7 @@ pub(crate) fn start() -> Result<(Recording, Child), &'static str> {
     } else {
         ("pulse", "default".to_owned())
     };
-    let mut child = Command::new("ffmpeg")
+    let mut child = Command::new(super::resolve_tool("ffmpeg"))
         .args([
             "-hide_banner",
             "-loglevel",

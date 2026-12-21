@@ -374,7 +374,7 @@ fn create(home: &mut Coordinator, agent: &str, wanted: Create) -> Result<Value, 
         target,
         capture: Capture::Typed(wanted.text),
     };
-    let receipt = work::submit(home, PRINCIPAL, &command)
+    let receipt = work::submit_at(home, PRINCIPAL, &command, Some(crate::view::millis()))
         .map_err(text)?
         .ok_or_else(|| "nothing was asked".to_owned())?;
     orbist_trace::event!("tool.task_created", "task": receipt.task.0);

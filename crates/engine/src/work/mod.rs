@@ -77,6 +77,7 @@ pub use drift::{
     spec_drift, store_drift,
 };
 pub(crate) use evidence::definition;
+pub(crate) use evidence::verified_ms;
 pub use evidence::{
     Resume, criteria, evidence, finish_task, finish_verified, finished_tasks, intend_edit,
     record_check, require, resume_point,

@@ -3,8 +3,9 @@ pub mod local;
 
 use crate::flows::Download;
 use sha2::{Digest, Sha256};
+use std::ffi::OsStr;
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 
@@ -102,9 +103,115 @@ pub fn download(path: std::path::PathBuf) -> Receiver<Download> {
     receive
 }
 
+fn is_executable_file(path: &Path) -> bool {
+    orbist_trace::skip!("Pure filesystem probe inside resolve_tool_in");
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata()
+            .is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn resolve_tool_in(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    orbist_trace::skip!("Pure directory search used by resolve_tool");
+    for dir in dirs {
+        #[cfg(windows)]
+        {
+            let with_exe = dir.join(format!("{name}.exe"));
+            if is_executable_file(&with_exe) {
+                return Some(with_exe);
+            }
+        }
+        let candidate = dir.join(name);
+        if is_executable_file(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn tool_search_dirs(
+    path_var: Option<&OsStr>,
+    exe: Option<&Path>,
+    home: Option<&OsStr>,
+    local_appdata: Option<&OsStr>,
+    user_profile: Option<&OsStr>,
+) -> Vec<PathBuf> {
+    orbist_trace::skip!("Pure directory list builder used by resolve_tool");
+    let _ = (home, local_appdata, user_profile);
+    let mut dirs = Vec::new();
+    if let Some(path_var) = path_var {
+        dirs.extend(std::env::split_paths(path_var));
+    }
+    if let Some(parent) = exe.and_then(Path::parent) {
+        dirs.push(parent.to_path_buf());
+        dirs.push(parent.join("bin"));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        dirs.push(PathBuf::from("/opt/homebrew/bin"));
+        dirs.push(PathBuf::from("/usr/local/bin"));
+        if let Some(home) = home {
+            dirs.push(PathBuf::from(home).join(".local/bin"));
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(home) = home {
+            dirs.push(PathBuf::from(home).join(".local/bin"));
+        }
+        dirs.push(PathBuf::from("/home/linuxbrew/.linuxbrew/bin"));
+        dirs.push(PathBuf::from("/usr/local/bin"));
+    }
+    #[cfg(windows)]
+    {
+        if let Some(local) = local_appdata {
+            let local = PathBuf::from(local);
+            dirs.push(local.join("Orbist").join("bin"));
+            dirs.push(local.join("Programs").join("Orbist"));
+            dirs.push(local.join("Microsoft").join("WinGet").join("Links"));
+        }
+        if let Some(profile) = user_profile {
+            dirs.push(PathBuf::from(profile).join("scoop").join("shims"));
+        }
+        dirs.push(PathBuf::from(r"C:\ProgramData\chocolatey\bin"));
+    }
+    dirs
+}
+
+pub(crate) fn resolve_tool(name: &str) -> PathBuf {
+    let path_var = std::env::var_os("PATH");
+    let exe = std::env::current_exe().ok();
+    let home = std::env::var_os("HOME");
+    let local_appdata = std::env::var_os("LOCALAPPDATA");
+    let user_profile = std::env::var_os("USERPROFILE");
+    let dirs = tool_search_dirs(
+        path_var.as_deref(),
+        exe.as_deref(),
+        home.as_deref(),
+        local_appdata.as_deref(),
+        user_profile.as_deref(),
+    );
+    let resolved = resolve_tool_in(name, &dirs);
+    orbist_trace::event!(
+        "desktop.audio_tool_resolved",
+        "tool": name,
+        "found": resolved.is_some()
+    );
+    resolved.unwrap_or_else(|| PathBuf::from(name))
+}
+
 fn synth(volume: u8) -> Command {
     orbist_trace::skip!("Notice and music share local device gain");
-    let mut cmd = Command::new("ffplay");
+    let mut cmd = Command::new(resolve_tool("ffplay"));
     cmd.args(["-nodisp", "-autoexit", "-loglevel", "error", "-volume"])
         .arg(volume.min(100).to_string())
         .args(["-f", "lavfi", "-i"])
@@ -163,6 +270,7 @@ impl Drop for Music {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     #[test]
     fn full_disk_preserves_progress_and_retry_checks_content() -> io::Result<()> {
         let data = vec![7; 65536];
@@ -176,6 +284,99 @@ mod tests {
             <[u8; 32]>::from(Sha256::digest(&data))
         );
         assert_eq!(retry, data);
+        Ok(())
+    }
+
+    #[test]
+    fn resolve_tool_finds_executable_in_fallback_directory() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let first = dir.path().join("first");
+        let second = dir.path().join("second");
+        fs::create_dir_all(&first)?;
+        fs::create_dir_all(&second)?;
+
+        let tool_name = if cfg!(windows) {
+            "whisper-cli.exe"
+        } else {
+            "whisper-cli"
+        };
+        let non_exec = first.join(tool_name);
+        fs::write(&non_exec, b"not executable")?;
+        let found = second.join(tool_name);
+        fs::write(&found, b"#!/bin/sh\nexit 0\n")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&non_exec, fs::Permissions::from_mode(0o644))?;
+            fs::set_permissions(&found, fs::Permissions::from_mode(0o755))?;
+        }
+
+        let resolved = resolve_tool_in("whisper-cli", &[first, second]);
+        #[cfg(unix)]
+        assert_eq!(resolved, Some(found));
+        #[cfg(windows)]
+        assert_eq!(resolved, Some(non_exec));
+
+        assert_eq!(
+            resolve_tool_in("orbist-nonexistent-audio-tool", &[dir.path().to_path_buf()]),
+            None
+        );
+        assert_eq!(
+            resolve_tool("orbist-nonexistent-audio-tool"),
+            PathBuf::from("orbist-nonexistent-audio-tool")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn production_tool_search_dirs_cover_exe_and_platform_fallbacks() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let app_dir = dir.path().join("app");
+        let app_bin = app_dir.join("bin");
+        let home_dir = dir.path().join("home");
+        let local_bin = home_dir.join(".local").join("bin");
+        fs::create_dir_all(&app_bin)?;
+        fs::create_dir_all(&local_bin)?;
+        let exe = app_dir.join("orbist");
+
+        let dirs = tool_search_dirs(
+            None,
+            Some(&exe),
+            Some(home_dir.as_os_str()),
+            Some(dir.path().as_os_str()),
+            Some(home_dir.as_os_str()),
+        );
+        assert!(dirs.contains(&app_dir));
+        assert!(dirs.contains(&app_bin));
+        #[cfg(target_os = "macos")]
+        {
+            assert!(dirs.contains(&PathBuf::from("/opt/homebrew/bin")));
+            assert!(dirs.contains(&local_bin));
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            assert!(dirs.contains(&local_bin));
+            assert!(dirs.contains(&PathBuf::from("/home/linuxbrew/.linuxbrew/bin")));
+        }
+        #[cfg(windows)]
+        {
+            assert!(dirs.contains(&dir.path().join("Microsoft").join("WinGet").join("Links")));
+            assert!(dirs.contains(&home_dir.join("scoop").join("shims")));
+        }
+
+        let tool_name = if cfg!(windows) {
+            "whisper-cli.exe"
+        } else {
+            "whisper-cli"
+        };
+        let bundled = app_bin.join(tool_name);
+        fs::write(&bundled, b"#!/bin/sh\nexit 0\n")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&bundled, fs::Permissions::from_mode(0o755))?;
+        }
+        assert_eq!(resolve_tool_in("whisper-cli", &dirs), Some(bundled));
         Ok(())
     }
 }

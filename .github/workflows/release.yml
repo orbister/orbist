@@ -571,6 +571,13 @@ jobs:
         env:
           ORBIST_RELEASE: '1'
         run: cargo test --locked -p xtask --test n08_release
+      - name: Verify release matrix and report signing status
+        env:
+          SIGNED: ${{ needs.check.outputs.signed }}
+          APK: ${{ needs.android.outputs.enabled }}
+        run: |
+          python3 scripts/verify-release-matrix.py --dir dist --version "$VERSION" \
+            --signed "$SIGNED" --apk "${APK:-false}" --markdown-out "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release

@@ -347,6 +347,11 @@ pub fn delegate(
         .map_err(|_| ReplicaError::Unreplicated)
 }
 
+pub(super) fn delegated(home: &Coordinator, task: &str) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only role lookup from durable task delegation");
+    Ok(origin(home, task)?.is_some())
+}
+
 fn origin(home: &Coordinator, task: &str) -> Result<Option<Origin>, ReplicaError> {
     orbist_trace::skip!("Read-only lookup of the stored delegation origin");
     journal::get(home, &format!("{ORIGIN}{task}"))
@@ -726,7 +731,7 @@ pub(super) fn place(
     if !work::project_enabled(home, project)? {
         return hold(home, run, "Project access has been revoked.");
     }
-    let mode = super::login_mode(home, &task.target.conversation().0)?;
+    let mode = host::role_mode(home, &task, &project.0.to_string())?;
     let workers = candidates(home, now, &run.task)?;
     let holders = lease_holders(home)?;
     let policy = execution::limits::policy(&Journal(home), &task.id.0)?;
@@ -779,7 +784,30 @@ pub(super) fn place(
     let attempt = next_attempt(home, &task.id).ok_or(ReplicaError::Contested)?;
     let profile = choices[node.0.as_str()];
     let order = task_order(home, &policy, &task, node, profile, attempt)?;
+    if !admit_order(home, &task, &order)? {
+        return hold(
+            home,
+            run,
+            "Account unavailable for this project or workspace.",
+        );
+    }
     dispatch(home, run, order)
+}
+
+fn admit_order(
+    home: &mut Coordinator,
+    task: &work::Task,
+    order: &Order,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Placement records the dispatch after scope and workspace admission");
+    let account = &order.profile.account;
+    execution::set_task_project(
+        &mut Journal(home),
+        &task.id.0,
+        &order.profile.project.to_string(),
+    )?;
+    Ok(execution::in_scope(&Journal(home), account, &task.id.0)?
+        && host::admit_workspace(home, account, &task.workspace, &task.id.0)?)
 }
 
 fn dispatch(home: &mut Coordinator, run: &Run, order: Order) -> Result<bool, ReplicaError> {
