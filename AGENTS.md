@@ -5,6 +5,7 @@ Keep capability changes in the spec and [acceptance map](docs/acceptance.md) wit
 Before resolving a spec issue, record prior art in the issue or PR, for every aspect it touches (UI, UX and core engine): first "How do Orca, t3code, GOAT 2 and Infinitary resolve it?", then "Which way fits our philosophy?" judged against the priority order in [the product spec](docs/product.md). Decide on quality alone; implementation difficulty is not a reason to pick a weaker design.
 Analyze the reference source at its latest `main`: shallow clones live in `~/dev/refs/{orca,t3code,goat,infinitary-apps}` (`stablyai/orca`, `pingdotgg/t3code`, `goat-si/goat`, `infinitary-labs/infinitary-apps`). Refresh with `git -C ~/dev/refs/<repo> fetch --depth 1 origin HEAD && git -C ~/dev/refs/<repo> reset --hard FETCH_HEAD`, or clone with `--depth 1` if missing. Cite file paths with the commit you read.
 Follow [the GPUI design](design/gpui-redesign/design.md) for UI changes. Keep the interactive preview aligned with current behavior and preserve the imported canvas as a reference.
+Before handing off UI work, open every `cargo xtask snapshot` capture yourself, including a long-locale and 150% scale state. Check for text overflow, clipping, overlap, missing chrome, untranslated strings and ragged wrapping. Cover each fixed layout defect with a containment test.
 Keep changes small and preserve existing product and saved-data behavior.
 Follow [debug trace coverage](docs/development.md#debug-trace-coverage) for runtime Rust changes.
 
