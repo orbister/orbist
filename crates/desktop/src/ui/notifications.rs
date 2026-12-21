@@ -113,8 +113,6 @@ fn remaining(budget: Duration, started: Option<Instant>, now: Instant) -> Durati
 const STACK_BOTTOM: f32 = 68.;
 const STACK_GAP: f32 = 12.;
 
-/// Width and height the toast stack may use without covering the composer.
-/// `composer` is its (right, bottom) edge in window coordinates.
 fn stack_room(width: f32, height: f32, composer: Option<(f32, f32)>) -> Option<(f32, f32)> {
     orbist_trace::skip!("Pure geometry that keeps toasts clear of the composer");
     let (right, bottom) = composer?;
@@ -570,7 +568,6 @@ impl Shell {
         }
         let expanded = stack.hovered || focused || stack.expanded;
         let limit = visible(count, expanded);
-        super::probe::note("notifications");
         let (width, height) = self.notification_room(window);
         let panel = div()
             .id("notifications")
@@ -595,30 +592,7 @@ impl Shell {
                 shell.notifications.hovered = *hovered;
                 cx.notify();
             }))
-            .children((count > limit).then(|| {
-                let label = if expanded {
-                    tr!("View all").to_owned()
-                } else {
-                    tr!("{count} more", count = count - 1)
-                };
-                button("expand-notifications", label.clone())
-                    .focusable()
-                    .tab_stop(true)
-                    .focus(|s| s.bg(theme::hover()))
-                    .bg(theme::raised())
-                    .flex_shrink_0()
-                    .p(px(6.))
-                    .child(label)
-                    .child(keycap(keycap_for("alt-t")))
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        if expanded {
-                            shell.show_history(window, cx);
-                        } else {
-                            shell.notifications.expanded = true;
-                        }
-                        cx.notify();
-                    }))
-            }));
+            .children((count > limit).then(|| expand_button(expanded, count, cx)));
         let view = panel
             .children(
                 stack
@@ -645,6 +619,7 @@ impl Shell {
     }
     fn notification_room(&self, window: &Window) -> (gpui::Pixels, gpui::Pixels) {
         orbist_trace::skip!("Pure geometry that keeps toasts clear of the composer");
+        super::probe::note("notifications");
         let view = window.viewport_size();
         let composer = self.notifications.composer.get();
         stack_room(
@@ -1045,6 +1020,32 @@ fn toast_body(t: &Toast, message: String, cx: &mut Context<Shell>) -> AnyElement
             }),
         )
         .child(body)
+        .into_any_element()
+}
+fn expand_button(expanded: bool, count: usize, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render the collapsed-count or View all control");
+    let label = if expanded {
+        tr!("View all").to_owned()
+    } else {
+        tr!("{count} more", count = count - 1)
+    };
+    button("expand-notifications", label.clone())
+        .focusable()
+        .tab_stop(true)
+        .focus(|s| s.bg(theme::hover()))
+        .bg(theme::raised())
+        .flex_shrink_0()
+        .p(px(6.))
+        .child(label)
+        .child(keycap(keycap_for("alt-t")))
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            if expanded {
+                shell.show_history(window, cx);
+            } else {
+                shell.notifications.expanded = true;
+            }
+            cx.notify();
+        }))
         .into_any_element()
 }
 fn action(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
