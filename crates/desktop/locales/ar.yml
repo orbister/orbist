@@ -2052,3 +2052,6 @@ _version: 1
 "Integration cannot be reached": "تعذر الوصول إلى التكامل"
 "Integration account changed — check and reconnect": "تغيّر حساب التكامل — تحقق وأعد التوصيل"
 "Invalid JSON arguments": "وسائط JSON غير صالحة"
+
+"{title} · device verification": "{title} · التحقق من الجهاز"
+"Ask your first mate…": "اطلب من مساعدك الأول…"

@@ -1982,3 +1982,6 @@ _version: 1
 "Integration cannot be reached": "无法访问此集成"
 "Integration account changed — check and reconnect": "集成账户已更改 — 请检查并重新连接"
 "Invalid JSON arguments": "无效的 JSON 参数"
+
+"{title} · device verification": "{title} · 设备验证"
+"Ask your first mate…": "向大副提问…"

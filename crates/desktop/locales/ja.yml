@@ -2001,3 +2001,6 @@ _version: 1
 "Integration cannot be reached": "連携先に到達できません"
 "Integration account changed — check and reconnect": "連携アカウントが変更されました — 確認して再接続してください"
 "Invalid JSON arguments": "JSON 引数が無効です"
+
+"{title} · device verification": "{title} · デバイス検証"
+"Ask your first mate…": "一等航海士に依頼…"

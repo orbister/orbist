@@ -15,6 +15,7 @@ use crate::keys::Command;
 use crate::model::ServiceNotice;
 use crate::pages::{Intent, SettingsTab};
 use crate::session::{Overlay, Panel, Stage};
+use crate::sources::AppearanceSource;
 use crate::ui::{self, Motion, Shell};
 
 type Prepare = fn(&mut Shell, &mut Window, &mut Context<Shell>);
@@ -334,6 +335,16 @@ fn state(name: &str) -> anyhow::Result<State> {
             ..main_state()
         },
         "panel-tasks" => prepared(|shell, _, cx| shell.toggle_panel(Panel::Tasks, cx)),
+        "composer-placement-codex" => {
+            prepared(|shell, _, cx| shell.select_cloud_provider(Some("Codex"), cx))
+        }
+        "composer-placement-vi" => {
+            let state = prepared(|shell, _, cx| shell.select_cloud_provider(Some("Codex"), cx));
+            let mut appearance = state.workspace.settings_data.appearance();
+            "Tiếng Việt".clone_into(&mut appearance.language);
+            state.workspace.settings_data.set_appearance(appearance);
+            state
+        }
         _ => bail!("unknown fixture state {name}"),
     })
 }

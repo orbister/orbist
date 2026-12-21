@@ -1982,3 +1982,6 @@ _version: 1
 "Integration cannot be reached": "無法連線至此整合"
 "Integration account changed — check and reconnect": "整合帳戶已變更 — 請檢查並重新連線"
 "Invalid JSON arguments": "無效的 JSON 參數"
+
+"{title} · device verification": "{title} · 裝置驗證"
+"Ask your first mate…": "向大副提問…"

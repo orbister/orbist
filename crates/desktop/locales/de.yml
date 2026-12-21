@@ -2054,3 +2054,6 @@ _version: 1
 "Integration cannot be reached": "Integration nicht erreichbar"
 "Integration account changed — check and reconnect": "Integrationskonto geändert — prüfen und erneut verbinden"
 "Invalid JSON arguments": "Ungültige JSON-Argumente"
+
+"{title} · device verification": "{title} · Geräteprüfung"
+"Ask your first mate…": "Frag deinen ersten Offizier…"

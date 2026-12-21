@@ -176,6 +176,37 @@ def updates(page):
             expect(page.get_by_text("Update history", exact=True)).to_be_visible()
 
 
+def composer_placement(page):
+    expect(page.locator("#composer")).to_have_attribute("placeholder", "Ask your first mate…")
+    expect(page.locator("#composer")).to_have_css("text-overflow", "ellipsis")
+    bar = page.locator("#composer-placement")
+    advice = bar.locator("#placement-advice").bounding_box()
+    choices = bar.locator("#placement-choices")
+    group = choices.bounding_box()
+    assert advice["y"] + advice["height"] <= group["y"]
+    assert abs(advice["x"] + advice["width"] / 2 - group["x"] - group["width"] / 2) < 1
+    right = group["x"]
+    for label in ("Device", "Cloud · Claude", "Cloud · Codex"):
+        button = choices.get_by_role("button", name=label, exact=True)
+        expect(button).to_be_visible()
+        expect(button).to_have_text(label)
+        box = button.bounding_box()
+        assert box["y"] == group["y"] and box["x"] == right
+        right = box["x"] + box["width"] + 10
+    expect(bar.get_by_role("button", name="Device", exact=True)).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#placement-sandbox")).to_be_hidden()
+    bar.get_by_role("button", name="Cloud · Codex", exact=True).click()
+    expect(bar.get_by_role("button", name="Cloud · Codex", exact=True)).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#placement-sandbox")).to_be_visible()
+    expect(page.locator("#placement-sandbox > div")).to_have_text([
+        "Codex cloud · device verification",
+        "provider sandbox · no Orbist hooks",
+        "Uses configured GitHub checkout",
+    ])
+    bar.get_by_role("button", name="Device", exact=True).click()
+    expect(page.locator("#placement-sandbox")).to_be_hidden()
+
+
 def keyboard(page):
     page.fill("#composer", "Recall a sent task")
     page.press("#composer", "Enter")
@@ -430,7 +461,7 @@ def participation(page):
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=which("chromium"))
-        for journey in (settings_navigation, narrow_navigation_real_fonts, settings_search, keyboard_search, appearance_preview, automation_preview, connection_recovery, secret_confirmation, unavailable_remote_pages, device_scope, updates, keyboard, legacy, managed_limits, configuration, preferences, move, stop, devices, approval, participation):
+        for journey in (settings_navigation, narrow_navigation_real_fonts, settings_search, keyboard_search, appearance_preview, automation_preview, connection_recovery, secret_confirmation, unavailable_remote_pages, composer_placement, device_scope, updates, keyboard, legacy, managed_limits, configuration, preferences, move, stop, devices, approval, participation):
             errors = []
             page = start(browser, errors)
             try:

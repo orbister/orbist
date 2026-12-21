@@ -2001,3 +2001,6 @@ _version: 1
 "Integration cannot be reached": "연동 대상에 연결할 수 없습니다"
 "Integration account changed — check and reconnect": "연동 계정이 변경되었습니다 — 확인 후 다시 연결하세요"
 "Invalid JSON arguments": "잘못된 JSON 인수"
+
+"{title} · device verification": "{title} · 기기 검증"
+"Ask your first mate…": "일등 항해사에게 요청…"

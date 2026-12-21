@@ -2001,3 +2001,6 @@ _version: 1
 "Integration cannot be reached": "Não foi possível alcançar a integração"
 "Integration account changed — check and reconnect": "A conta da integração mudou — verifique e reconecte"
 "Invalid JSON arguments": "Argumentos JSON inválidos"
+
+"{title} · device verification": "{title} · verificação do dispositivo"
+"Ask your first mate…": "Peça ao seu imediato…"

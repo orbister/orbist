@@ -2055,3 +2055,6 @@ _version: 1
 "Integration cannot be reached": "Integration cannot be reached"
 "Integration account changed — check and reconnect": "Integration account changed — check and reconnect"
 "Invalid JSON arguments": "Invalid JSON arguments"
+
+"{title} · device verification": "{title} · device verification"
+"Ask your first mate…": "Ask your first mate…"
