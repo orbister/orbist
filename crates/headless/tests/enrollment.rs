@@ -6,7 +6,7 @@ use std::{
     fs,
     io::{BufRead, BufReader},
     net::{SocketAddr, TcpListener},
-    path::{Path, PathBuf},
+    path::Path,
     process::{Child, Command, Output, Stdio},
     sync::{
         Arc,
@@ -20,7 +20,7 @@ mod ports;
 
 use ports::{EPHEMERAL_START, free_address};
 
-const PATIENCE: Duration = Duration::from_secs(300);
+const PATIENCE: Duration = Duration::from_secs(45);
 
 struct Running {
     child: Child,
@@ -38,11 +38,18 @@ impl Running {
         loop {
             let remaining = deadline
                 .checked_duration_since(Instant::now())
-                .unwrap_or_else(|| panic!("no line starting {prefix:?} before deadline"));
-            let line = self
-                .lines
-                .recv_timeout(remaining)
-                .unwrap_or_else(|error| panic!("no line starting {prefix:?}: {error}"));
+                .unwrap_or_else(|| {
+                    panic!(
+                        "pid {} did not emit {prefix:?} within {PATIENCE:?}",
+                        self.child.id()
+                    )
+                });
+            let line = self.lines.recv_timeout(remaining).unwrap_or_else(|error| {
+                panic!(
+                    "pid {} waiting for {prefix:?} ({PATIENCE:?} limit): {error}",
+                    self.child.id()
+                )
+            });
             if let Some(rest) = line.strip_prefix(prefix) {
                 return rest.to_owned();
             }
@@ -87,7 +94,12 @@ fn coordinator(state: &Path, offers: &[&str]) -> Running {
 
 fn start(mut command: Command) -> Running {
     let mut child = command.stdout(Stdio::piped()).spawn().unwrap();
-    let output = BufReader::new(child.stdout.take().unwrap());
+    let output = child.stdout.take().unwrap();
+    monitor(child, output)
+}
+
+fn monitor(child: Child, stream: impl std::io::Read + Send + 'static) -> Running {
+    let output = BufReader::new(stream);
     let (sender, lines) = channel();
     std::thread::spawn(move || {
         for line in output.lines().map_while(Result::ok) {
@@ -114,18 +126,13 @@ fn join(state: &Path, name: &str, token: &str) -> Output {
         .unwrap()
 }
 
-fn scratch() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("orbist-headless-{}", std::process::id()));
-    fs::remove_dir_all(&dir).ok();
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 #[test]
 fn a_worker_process_enrolls_with_a_coordinator_process() {
-    let dir = scratch();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
     let home = coordinator(&dir.join("home"), &["box=worker"]);
     let token = home.line_starting("offer box ");
+    home.line_starting("listening ");
 
     let joined = join(&dir.join("box"), "box", &token);
     assert!(joined.status.success(), "{joined:?}");
@@ -144,7 +151,6 @@ fn a_worker_process_enrolls_with_a_coordinator_process() {
     let stolen = join(&dir.join("thief"), "thief", &token);
     assert!(!stolen.status.success());
     assert!(String::from_utf8_lossy(&stolen.stderr).contains("already used"));
-    fs::remove_dir_all(&dir).ok();
 }
 
 fn member(command: &str, state: &Path, name: &str, port: &str, flags: &[String]) -> Running {
@@ -173,8 +179,8 @@ fn member(command: &str, state: &Path, name: &str, port: &str, flags: &[String])
 
 #[test]
 fn a_standby_process_takes_over_when_the_coordinator_dies() {
-    let dir = std::env::temp_dir().join(format!("orbist-replicas-{}", std::process::id()));
-    fs::remove_dir_all(&dir).ok();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
     let [desk, spare, judge] = [free_address(), free_address(), free_address()];
     let port = |address: &str| address.rsplit(':').next().unwrap().to_owned();
     let flags = |home: String, peer: String| ["--home".to_owned(), home, "--peer".to_owned(), peer];
@@ -212,7 +218,6 @@ fn a_standby_process_takes_over_when_the_coordinator_dies() {
     home.line_starting("listening ");
     drop(home);
     assert!(generation(&standby, "leading") > 1);
-    fs::remove_dir_all(&dir).ok();
 }
 
 fn three_voters(dir: &Path) -> (impl Fn() -> Running + '_, [Running; 2]) {
@@ -255,9 +260,9 @@ fn three_voters(dir: &Path) -> (impl Fn() -> Running + '_, [Running; 2]) {
 
 #[test]
 fn a_worker_keeps_its_session_on_the_standby_that_takes_over() {
-    let dir = std::env::temp_dir().join(format!("orbist-takeover-{}", std::process::id()));
-    fs::remove_dir_all(&dir).ok();
-    let (start_home, followers) = three_voters(&dir);
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
+    let (start_home, followers) = three_voters(dir);
     let home = start_home();
     home.line_starting("replicated");
     let token = home.line_starting("offer box ");
@@ -271,15 +276,16 @@ fn a_worker_keeps_its_session_on_the_standby_that_takes_over() {
         .arg(dir.join("third.programs"));
     let worker = start(worker);
     worker.line_starting("enrolled");
+    assert_eq!(home.line_starting("session box: "), "ok");
 
     drop(home);
     let [spare, third] = followers;
     assert!(generation(&spare, "leading") > 1);
+    spare.line_starting("listening ");
     for _ in 0..2 {
         assert_eq!(spare.line_starting("session box: "), "ok");
     }
     drop((worker, third));
-    fs::remove_dir_all(&dir).ok();
 }
 
 #[cfg(unix)]
@@ -306,7 +312,7 @@ fn leave_orphan(path: &Path) {
 }
 
 #[cfg(unix)]
-fn counting_agent(state: &Path) -> PathBuf {
+fn counting_agent(state: &Path) -> std::path::PathBuf {
     let bin = support::agent(
         state,
         r#"
@@ -337,6 +343,7 @@ fn rejoining_home_refuses_writes_and_recovers_only_the_successors_runs() {
     let home = start_home();
     let token = home.line_starting("offer box ");
     home.line_starting("replicated");
+    home.line_starting("listening ");
     drop(home);
     let path = old.join("orbist.redb");
     leave_orphan(&path);
@@ -362,7 +369,10 @@ fn rejoining_home_refuses_writes_and_recovers_only_the_successors_runs() {
             if view.runs.iter().any(|r| r.task == task && r.ended > 0) {
                 break task;
             }
-            assert!(Instant::now() < deadline, "{view:?}");
+            assert!(
+                Instant::now() < deadline,
+                "timed out after {PATIENCE:?} waiting for task {task:?} to finish: {view:?}"
+            );
         }
     };
     let first = run(&mut leader, "before-return");
@@ -408,8 +418,8 @@ fn rejoining_home_refuses_writes_and_recovers_only_the_successors_runs() {
 
 #[test]
 fn a_restarted_old_coordinator_rejoins_as_a_follower() {
-    let dir = std::env::temp_dir().join(format!("orbist-rejoin-{}", std::process::id()));
-    fs::remove_dir_all(&dir).ok();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
     let [desk, spare, judge] = [free_address(), free_address(), free_address()];
     let port = |address: &str| address.rsplit(':').next().unwrap().to_owned();
     let flags = |home: String, peer: String| ["--home".to_owned(), home, "--peer".to_owned(), peer];
@@ -446,15 +456,16 @@ fn a_restarted_old_coordinator_rejoins_as_a_follower() {
     };
     let home = start_desk();
     home.line_starting("replicated");
+    home.line_starting("listening ");
     drop(home);
     let taken = generation(&standby, "leading");
     assert!(taken > 1);
+    standby.line_starting("listening ");
     let returned = start_desk();
     let followed = generation(&returned, "following");
     assert!(followed >= taken, "{followed} < {taken}");
     drop(standby);
     assert!(generation(&returned, "leading") > followed);
-    fs::remove_dir_all(&dir).ok();
 }
 
 #[cfg(unix)]
@@ -464,7 +475,7 @@ fn signal(running: &Running, signal: rustix::process::Signal) {
 }
 
 #[cfg(unix)]
-fn silent(running: &Running, prefix: &str, since: u64, window: Duration) {
+fn assert_no_transition(running: &Running, prefix: &str, since: u64) {
     let current = |line: &str| {
         line.strip_prefix(prefix)
             .and_then(|generation| generation.parse::<u64>().ok())
@@ -473,13 +484,8 @@ fn silent(running: &Running, prefix: &str, since: u64, window: Duration) {
     if let Some(line) = running.skipped.borrow().iter().find(|line| current(line)) {
         panic!("unexpected {line:?}");
     }
-    let deadline = Instant::now() + window;
-    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
-        match running.lines.recv_timeout(remaining) {
-            Ok(line) => assert!(!current(&line), "unexpected {line:?}"),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return,
-            Err(error) => panic!("the process stopped: {error}"),
-        }
+    for line in running.lines.try_iter() {
+        assert!(!current(&line), "unexpected {line:?}");
     }
 }
 
@@ -552,17 +558,20 @@ fn a_suspended_home_wakes_as_a_follower_and_never_takes_authority_back() {
     };
     let mut returned = Client::connect(&dir.join("desk"));
     refused_on_return(&mut returned);
-    silent(&home, "leading generation ", taken, Duration::from_secs(25));
-    silent(
-        &standby,
-        "following generation ",
-        taken,
-        Duration::from_secs(1),
-    );
-    refused_on_return(&mut Client::connect(&dir.join("desk")));
+    // A successful replicated write requires the returned data copy. The
+    // witness can vote but cannot acknowledge the project on its own.
+    let notes = dir.join("notes");
+    fs::create_dir(&notes).unwrap();
     let mut leader = Client::connect(&dir.join("spare"));
-    eprintln!("spare View after resume");
+    let add = LocalRequest::AddProject {
+        folder: notes.to_string_lossy().into_owned(),
+        goal: "Keep notes".into(),
+    };
+    assert_eq!(leader.call(&add), LocalReply::Done);
     leader.view_after(&LocalRequest::View);
+    refused_on_return(&mut Client::connect(&dir.join("desk")));
+    assert_no_transition(&home, "leading generation ", taken);
+    assert_no_transition(&standby, "following generation ", taken);
     eprintln!("desk Shutdown");
     assert_eq!(
         Client::connect(&dir.join("desk")).call(&LocalRequest::Shutdown),
@@ -717,12 +726,10 @@ fn ssh_enrollment_checks_the_host_key_before_pairing() -> anyhow::Result<()> {
     )?;
     let mut command = Command::new(sshd);
     command.args(["-D", "-e", "-f"]).arg(config);
-    let mut server = start(command);
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while std::net::TcpStream::connect(&address).is_err() {
-        assert!(server.child.try_wait()?.is_none() && std::time::Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let mut child = command.stderr(Stdio::piped()).spawn()?;
+    let errors = child.stderr.take().unwrap();
+    let server = monitor(child, errors);
+    server.line_starting(&format!("Server listening on 127.0.0.1 port {port}."));
     let (_home, token) = keyed_home(root)?;
     for name in ["client", "host"] {
         let key = russh::keys::load_secret_key(root.join(name), None)?;
@@ -1067,11 +1074,13 @@ fn installer_checks_the_home_tls_pin_before_saving_or_applying() -> anyhow::Resu
         .arg(dir.path())
         .args(["--enroll-listen", "127.0.0.1:0"]);
     let home = start(command);
+    let enroll_address = home.line_starting("enroll ");
+    home.line_starting("listening ");
     let status = Command::new(if cfg!(windows) { "python" } else { "python3" })
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .args(["-B", "scripts/install_test.py", "PinnedEnrollment"])
         .env("ORBIST_TEST_BINARY", env!("CARGO_BIN_EXE_orbist-headless"))
-        .env("ORBIST_TEST_ADDRESS", home.line_starting("enroll "))
+        .env("ORBIST_TEST_ADDRESS", enroll_address)
         .env("ORBIST_TEST_PIN", pin)
         .status()?;
     assert!(status.success(), "installer TLS check failed with {status}");

@@ -25,5 +25,9 @@ filter = '''binary(=enrollment) | binary(=n08_fleet_peers)
 priority = 90
 
 [[profile.ci.overrides]]
+filter = 'binary(=enrollment)'
+slow-timeout = { period = "25s", terminate-after = 2, grace-period = "5s" }
+
+[[profile.ci.overrides]]
 filter = 'binary(=model) | binary(=rollout) | binary(=n06_service_loss) | binary(=n08_installers)'
 priority = 80
