@@ -2616,7 +2616,7 @@ fn live_observe_shows_duration_calls_freeze_and_corpus(cx: &mut TestAppContext) 
     .remove(0)
     .id
     .0;
-    first.seed(move |engine| {
+    let received = first.seed(move |engine| {
         spend(&mut desktop::Journal(engine), "work account", &task, 400).expect("a charge");
         desktop::record_turn(
             engine,
@@ -2644,6 +2644,10 @@ fn live_observe_shows_duration_calls_freeze_and_corpus(cx: &mut TestAppContext) 
             },
         )
         .expect("a turn");
+        work::history(engine, NavigationTarget::Project(ProjectId(1)))
+            .expect("recorded conversation")[0]
+            .received_at_ms
+            .expect("intake timestamp")
     });
 
     let (shell, cx) = window(cx, &first);
@@ -2667,8 +2671,15 @@ fn live_observe_shows_duration_calls_freeze_and_corpus(cx: &mut TestAppContext) 
     assert_seen(cx, &["Start freeze recording"]);
     assert!(first.freeze_status().contains("stalls"));
     click(cx, "Export corpus");
-    assert_seen(cx, &["Export corpus: Exported 1 events"]);
-    assert!(folder.path().join("home").join("corpus.json").is_file());
+    let bytes = fs::read(folder.path().join("home").join("corpus.json")).expect("published corpus");
+    let corpus: serde_json::Value = serde_json::from_slice(&bytes).expect("corpus JSON");
+    let events = corpus["events"].as_array().expect("diagnostic events");
+    assert_eq!(events[0]["kind"], "dispatch");
+    assert_eq!(events[0]["at"], received);
+    assert_seen(
+        cx,
+        &[&format!("Export corpus: Exported {} events", events.len())],
+    );
 }
 
 #[gpui::test]

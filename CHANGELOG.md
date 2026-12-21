@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Diagnostics
+
+- Observe now exports recorded times and stable task IDs. Replay a corpus offline with `cargo run -p orbist-engine --example replay -- PATH/corpus.json`.
+
 ### Crew
 
 #### Fixes

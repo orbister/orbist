@@ -17,8 +17,8 @@ pub(crate) mod runner;
 pub use routes::{RouteDetails, latest_route, route_details};
 
 pub use activity::{
-    CostKind, DailyUsage, HostProcesses, Member, Spend, Trace, check_jobs, jobs, members,
-    remove_job, spends, traces, usage_by_day,
+    CostKind, DailyUsage, HostProcesses, Member, Spend, Trace, check_jobs, diagnostic_events, jobs,
+    members, remove_job, spends, traces, usage_by_day,
 };
 pub use approvals::{
     Approval, Ruled, approve_proxy, decide, decide_approval, decide_approval_always,

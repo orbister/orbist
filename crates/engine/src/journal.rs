@@ -11,6 +11,25 @@ pub(crate) fn put<V: Serialize>(key: String, value: &V) -> Result<Change, Replic
     }))
 }
 
+pub(crate) fn recorded_ms() -> Option<u64> {
+    orbist_trace::skip!("Wall clock for timestamps persisted with diagnostic source records");
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis()
+        .try_into()
+        .ok()
+}
+
+pub(crate) fn timed_put<V: Serialize>(key: String, value: &V) -> Result<Change, ReplicaError> {
+    orbist_trace::skip!("The caller traces the transaction that inserts this immutable record");
+    let mut change = put(key, value)?;
+    if let Change::Put(record) = &mut change {
+        record.updated_at = recorded_ms().unwrap_or_default();
+    }
+    Ok(change)
+}
+
 pub(crate) fn delete(key: String) -> Change {
     Change::Delete {
         scope: Scope::Engine,

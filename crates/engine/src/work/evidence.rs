@@ -15,6 +15,8 @@ struct Trail {
     intended: Option<String>,
     spec: Option<String>,
     finished: bool,
+    #[serde(default)]
+    verified_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,8 +97,12 @@ pub fn finish_task(
     task: &TaskId,
     spec: Option<&str>,
 ) -> Result<(), Refusal> {
+    orbist_trace::event!("task.finish_requested", "task": task.0);
     update(home, task, |trail| {
         trail.spec = spec.map(str::to_owned);
+        if !trail.finished {
+            trail.verified_ms = journal::recorded_ms();
+        }
         trail.finished = true;
     })
 }
@@ -128,6 +134,11 @@ pub fn evidence(home: &Coordinator, task: &TaskId) -> Result<Vec<String>, Replic
         .chain(trail.checks)
         .chain(trail.spec)
         .collect())
+}
+
+pub(crate) fn verified_ms(home: &Coordinator, task: &TaskId) -> Result<Option<u64>, ReplicaError> {
+    orbist_trace::skip!("Read-only verification timestamp for corpus export");
+    Ok(trail(home, task)?.verified_ms)
 }
 
 pub fn finished_tasks(home: &Coordinator) -> Result<Vec<String>, ReplicaError> {
