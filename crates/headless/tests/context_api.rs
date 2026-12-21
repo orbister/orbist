@@ -212,7 +212,6 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
         LocalReply::Done
     );
 
-    // Keep task settlement from creating the spec before the empty-base publish.
     assert_eq!(
         client.call(&LocalRequest::Fleet(fleet::Action::LivingSpec {
             project: 1,
@@ -272,7 +271,6 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
             .any(|a| a.name == "shot.png" && a.missing)
     );
 
-    // Force the project run to settle after location selection but before publication.
     let mut watcher = Client::connect(&state);
     watcher.send(&LocalRequest::Watch);
     loop {
