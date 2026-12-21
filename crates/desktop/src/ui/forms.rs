@@ -398,6 +398,67 @@ impl Shell {
         }
     }
 
+    fn save_search_service(&mut self, cx: &mut Context<Self>) -> Option<Intent> {
+        orbist_trace::skip!("Reads search service form fields without tracing secrets");
+        let name = self
+            .forms
+            .search_provider
+            .read(cx)
+            .value()
+            .trim()
+            .to_owned();
+        let endpoint = self
+            .forms
+            .search_endpoint
+            .read(cx)
+            .value()
+            .trim()
+            .to_owned();
+        let api_key = self.forms.search_api_key.read(cx).value().trim().to_owned();
+        if name.is_empty() {
+            self.pages.settings_error = Some(tr!("Enter a service name.").to_owned());
+            return None;
+        }
+        Some(Intent::ConfigureSearchService {
+            name,
+            endpoint,
+            api_key: (!api_key.is_empty()).then_some(api_key),
+        })
+    }
+
+    fn budget_entry(&mut self, intent: &Intent, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Handles inline budget editor field updates");
+        match intent {
+            Intent::EditBudget => {
+                let current = self.sources().models().ask_above.unwrap_or_default();
+                self.forms
+                    .budget
+                    .update(cx, |input, cx| input.set_value(current, window, cx));
+            }
+            Intent::CancelBudget | Intent::ClearBudget => {
+                self.forms
+                    .budget
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+            }
+            Intent::SaveBudget => {
+                let raw = self.forms.budget.read(cx).value().trim().to_owned();
+                match self.sources().set_budget(&raw) {
+                    Ok(()) => {
+                        self.pages.budget_editing = false;
+                        self.pages.budget_error = None;
+                        self.forms
+                            .budget
+                            .update(cx, |input, cx| input.set_value("", window, cx));
+                    }
+                    Err(error) => {
+                        self.pages.budget_error = Some(error);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn secret_entry(
         &mut self,
         intent: &Intent,
@@ -424,33 +485,11 @@ impl Shell {
                 None
             }
             Intent::SaveAccount => self.save_account(cx),
-            Intent::EditBudget => {
-                let current = self.sources().models().ask_above.unwrap_or_default();
-                self.forms
-                    .budget
-                    .update(cx, |input, cx| input.set_value(current, window, cx));
-                None
-            }
-            Intent::CancelBudget | Intent::ClearBudget => {
-                self.forms
-                    .budget
-                    .update(cx, |input, cx| input.set_value("", window, cx));
-                None
-            }
-            Intent::SaveBudget => {
-                let raw = self.forms.budget.read(cx).value().trim().to_owned();
-                match self.sources().set_budget(&raw) {
-                    Ok(()) => {
-                        self.pages.budget_editing = false;
-                        self.pages.budget_error = None;
-                        self.forms
-                            .budget
-                            .update(cx, |input, cx| input.set_value("", window, cx));
-                    }
-                    Err(error) => {
-                        self.pages.budget_error = Some(error);
-                    }
-                }
+            Intent::EditBudget
+            | Intent::CancelBudget
+            | Intent::ClearBudget
+            | Intent::SaveBudget => {
+                self.budget_entry(intent, window, cx);
                 None
             }
             Intent::System1(config) if !config.enabled => {
@@ -509,32 +548,7 @@ impl Shell {
                 self.pages.settings_error = result.err();
                 None
             }
-            Intent::SaveSearchService => {
-                let name = self
-                    .forms
-                    .search_provider
-                    .read(cx)
-                    .value()
-                    .trim()
-                    .to_owned();
-                let endpoint = self
-                    .forms
-                    .search_endpoint
-                    .read(cx)
-                    .value()
-                    .trim()
-                    .to_owned();
-                let api_key = self.forms.search_api_key.read(cx).value().trim().to_owned();
-                if name.is_empty() {
-                    self.pages.settings_error = Some(tr!("Enter a service name.").to_owned());
-                    return None;
-                }
-                Some(Intent::ConfigureSearchService {
-                    name,
-                    endpoint,
-                    api_key: (!api_key.is_empty()).then_some(api_key),
-                })
-            }
+            Intent::SaveSearchService => self.save_search_service(cx),
             Intent::CopySecret(name) => {
                 if let Some(value) = self.sources().secret_value(name) {
                     cx.write_to_clipboard(ClipboardItem::new_string(value));
