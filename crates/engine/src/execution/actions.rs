@@ -392,7 +392,6 @@ pub fn mcp_request_checked(
         }
     };
     let reply = converse_checked(&mut child, method, params, patience);
-    // EOF can precede a waitable exit. Reap even when the child already exited.
     drop(child.kill());
     let status = child.wait().ok().and_then(|status| status.code());
     if let Some(reply) = reply {
