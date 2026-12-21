@@ -248,9 +248,7 @@ pub enum HookResult {
 mod compression;
 pub use compression::{compress, prune, relevance};
 #[cfg(not(kani))]
-use std::collections::BTreeSet as SelectionSet;
-#[cfg(kani)]
-use std::vec::Vec as SelectionSet;
+use std::collections::BTreeSet;
 
 impl Default for Config {
     fn default() -> Self {
@@ -509,37 +507,36 @@ pub fn select<'a>(
         return vec![];
     }
     #[cfg(not(kani))]
-    let lowercase = str::to_lowercase;
-    #[cfg(kani)]
-    let lowercase = |text: &str| {
-        assert!(text.len() == 1 && text.as_bytes()[0].is_ascii_alphanumeric());
-        String::from(char::from(text.as_bytes()[0].to_ascii_lowercase()))
-    };
-    let prompt = lowercase(prompt);
+    let prompt = prompt.to_lowercase();
     #[cfg(not(kani))]
-    let terms = {
-        let mut terms = SelectionSet::new();
+    let score = {
+        let mut terms = BTreeSet::new();
         terms.extend(prompt.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-'));
-        terms
+        move |s: &Skill| {
+            let mut matches = BTreeSet::new();
+            matches.extend(
+                s.keywords
+                    .iter()
+                    .chain([&s.category])
+                    .map(|v| v.to_lowercase())
+                    .filter(|v| terms.contains(v.as_str())),
+            );
+            matches.len()
+        }
     };
     #[cfg(kani)]
-    let terms = [prompt.as_str()];
+    let score = |s: &Skill| {
+        assert!(s.keywords.is_empty());
+        assert!(prompt.len() == 1 && prompt.as_bytes()[0].is_ascii_alphanumeric());
+        assert!(s.category.len() == 1 && s.category.is_ascii());
+        usize::from(prompt.eq_ignore_ascii_case(&s.category))
+    };
     let mut ranked: Vec<_> = bank
         .skills
         .iter()
         .filter(|s| approved.is_none_or(|ids| ids.contains(&s.id)))
         .filter_map(|s| {
-            let mut matches = SelectionSet::new();
-            matches.extend(
-                s.keywords
-                    .iter()
-                    .chain([&s.category])
-                    .map(|v| lowercase(v))
-                    .filter(|v| terms.contains(&v.as_str())),
-            );
-            #[cfg(kani)]
-            assert!(matches.len() <= 1);
-            let score = matches.len();
+            let score = score(s);
             (score > 0).then_some((std::cmp::Reverse(score), s))
         })
         .collect();
