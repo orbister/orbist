@@ -965,6 +965,14 @@ pub(crate) fn probe_discovery(home: &mut Coordinator) {
             };
             if let mdns_sd::ServiceEvent::ServiceResolved(info) = event {
                 let fullname = info.get_fullname().to_owned();
+                let Some(node_key) = info
+                    .get_property_val_str("node")
+                    .map(str::trim)
+                    .filter(|raw| desktop::fleet::pairing::is_valid_node_key(raw))
+                    .map(str::to_owned)
+                else {
+                    continue;
+                };
                 let address = info
                     .get_addresses_v4()
                     .into_iter()
@@ -976,7 +984,7 @@ pub(crate) fn probe_discovery(home: &mut Coordinator) {
                     continue;
                 }
                 let name = info.get_hostname().trim_end_matches('.').to_owned();
-                let node = NodeKey(fullname.clone());
+                let node = NodeKey(node_key.clone());
                 if node == local_node {
                     continue;
                 }
@@ -987,11 +995,11 @@ pub(crate) fn probe_discovery(home: &mut Coordinator) {
                     continue;
                 }
                 home.report_discovered(orbist_protocol::fleet::DiscoveredDevice {
-                    id: fullname.clone(),
-                    name,
+                    id: node_key.clone(),
+                    name: if name.is_empty() { fullname } else { name },
                     address,
                     transport: "LAN".to_owned(),
-                    fingerprint: fullname,
+                    fingerprint: node_key,
                 });
             }
         }
@@ -1012,18 +1020,20 @@ fn fleet_reply(home: &mut Coordinator, data: &Path, request: &LocalRequest) -> O
         LocalRequest::AuthorizeDevice {
             name,
             profile,
-            address: _,
+            address,
             fingerprint,
         } => Some(data_reply(
-            desktop::fleet::pairing::authorize(
+            desktop::fleet::pairing::authorize_with_transport(
                 home,
                 data,
                 name,
                 *profile,
+                address.as_deref(),
                 fingerprint.as_deref(),
+                None,
                 now_ms,
             )
-            .map(|view| {
+            .map(|(view, _)| {
                 if let Some(fp) = fingerprint.as_deref()
                     && !fp.trim().is_empty()
                 {

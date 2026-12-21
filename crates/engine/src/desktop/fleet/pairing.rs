@@ -32,6 +32,27 @@ struct PairingRecord {
     paired_node: Option<NodeKey>,
     #[serde(default)]
     token_file: Option<String>,
+    #[serde(default)]
+    target_address: Option<String>,
+}
+
+#[must_use]
+pub fn is_valid_node_key(raw: &str) -> bool {
+    orbist_trace::skip!("Pure node key syntax validation without tracing key material");
+    let trimmed = raw.trim();
+    if trimmed.len() < 8 || trimmed.len() > 128 {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("._orbist._tcp")
+        || lower.ends_with(".local.")
+        || Path::new(&lower)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("local"))
+    {
+        return false;
+    }
+    trimmed.bytes().all(|b| b.is_ascii_graphic())
 }
 
 fn hex_of(bytes: &[u8]) -> String {
@@ -87,9 +108,32 @@ pub fn authorize(
     fingerprint: Option<&str>,
     now_ms: u64,
 ) -> Result<PairingView, String> {
+    let (view, _) =
+        authorize_with_transport(home, data, name, profile, None, fingerprint, None, now_ms)?;
+    Ok(view)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn authorize_with_transport(
+    home: &mut Coordinator,
+    data: &Path,
+    name: &str,
+    profile: Profile,
+    target_address: Option<&str>,
+    fingerprint: Option<&str>,
+    lan_join_command: Option<&str>,
+    now_ms: u64,
+) -> Result<(PairingView, orbist_protocol::PairingOffer), String> {
     let device_name = name.trim();
     if device_name.is_empty() {
         return Err("Choose a computer name before authorizing.".to_owned());
+    }
+    if let Some(fp) = fingerprint.map(str::trim).filter(|fp| !fp.is_empty())
+        && !is_valid_node_key(fp)
+    {
+        return Err(
+            "Discovered peer did not advertise a valid node key; refusing DNS name pin.".to_owned(),
+        );
     }
     if let Some(existing) = journal::get::<PairingRecord>(home, PAIRING_KEY).map_err(super::text)? {
         remove_token_file(existing.token_file.as_deref());
@@ -107,11 +151,17 @@ pub fn authorize(
             pin,
         )
         .map_err(super::text)?;
-    let token = offer.to_token().map_err(super::text)?;
     let offer_hex = hex_of(&offer.offer_id);
-    let token_path = write_token_file(data, &offer_hex, &token)?;
-    let join_command =
-        format!("orbist --headless worker --name {device_name} --join-file {token_path}");
+    let (join_command, token_file) = if let Some(cmd) = lan_join_command {
+        (cmd.to_owned(), None)
+    } else {
+        let token = offer.to_token().map_err(super::text)?;
+        let token_path = write_token_file(data, &offer_hex, &token)?;
+        (
+            format!("orbist --headless worker --name {device_name} --join-file {token_path}"),
+            Some(token_path),
+        )
+    };
     let compare_phrase = phrase_for(&offer.offer_id);
     let record = PairingRecord {
         offer_id: offer.offer_id,
@@ -123,24 +173,35 @@ pub fn authorize(
         compare_phrase: compare_phrase.clone(),
         revoked: false,
         paired_node: None,
-        token_file: Some(token_path),
+        token_file,
+        target_address: target_address
+            .map(str::trim)
+            .filter(|addr| !addr.is_empty())
+            .map(str::to_owned),
     };
     super::commit(
         home,
         journal::put(PAIRING_KEY.to_owned(), &record).map_err(super::text)?,
     )
     .map_err(super::text)?;
-    orbist_trace::event!("fleet.device_authorized", "device": device_name);
-    Ok(PairingView {
-        offer_id: offer_hex,
-        device_name: device_name.to_owned(),
-        profile,
-        status: PairingStatus::Waiting,
-        expires_at_ms,
-        join_command,
-        compare_phrase,
-        progress: format!("Waiting for {device_name}"),
-    })
+    orbist_trace::event!(
+        "fleet.device_authorized",
+        "device": device_name,
+        "remote_lan": lan_join_command.is_some()
+    );
+    Ok((
+        PairingView {
+            offer_id: offer_hex,
+            device_name: device_name.to_owned(),
+            profile,
+            status: PairingStatus::Waiting,
+            expires_at_ms,
+            join_command,
+            compare_phrase,
+            progress: format!("Waiting for {device_name}"),
+        },
+        offer,
+    ))
 }
 
 pub fn cancel(home: &mut Coordinator, offer_id: &str) -> Result<(), String> {
@@ -220,4 +281,20 @@ pub fn view(home: &Coordinator, now_ms: u64) -> Result<Option<PairingView>, Repl
         compare_phrase: record.compare_phrase,
         progress,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_valid_node_key;
+
+    #[test]
+    fn rejects_mdns_names_as_node_keys() {
+        assert!(!is_valid_node_key("orbist-1234._orbist._tcp.local."));
+        assert!(!is_valid_node_key("builder.local"));
+        assert!(!is_valid_node_key("builder.local."));
+        assert!(!is_valid_node_key("short"));
+        assert!(!is_valid_node_key("key with spaces"));
+        assert!(is_valid_node_key("0123456789abcdef0123456789abcdef"));
+        assert!(is_valid_node_key("node-builder-linux"));
+    }
 }

@@ -1314,9 +1314,8 @@ async fn coordinate<T: Transport>(
         &mut service,
     )
     .await?;
-    let pairing =
-        pairing::listen(directory, transport.local_address(), agents.pairing.clone()).await?;
-    let mut joining = std::pin::pin!(pairing::next(pairing.as_ref()));
+    let mut pairing =
+        pairing::open(directory, transport.local_address(), agents.pairing.clone()).await?;
     orbist_trace::out!("listening {}", transport.local_address());
     let mut accepting = std::pin::pin!(transport.accept());
     let mut beat = tokio::time::interval(HEARTBEAT_INTERVAL);
@@ -1325,9 +1324,8 @@ async fn coordinate<T: Transport>(
     loop {
         let mut heartbeat = false;
         tokio::select! {
-            request = &mut joining => {
+            request = pairing::next(pairing.as_mut()) => {
                 request?.issue(&mut coordinator)?;
-                joining.set(pairing::next(pairing.as_ref()));
             }
             accepted = &mut accepting => {
                 accepting.set(transport.accept());
@@ -1365,6 +1363,83 @@ async fn coordinate<T: Transport>(
                     .await
                 {
                     orbist_trace::err!("remote: cannot listen: {error}");
+                }
+                if caller.origin() == "local"
+                    && let LocalRequest::AuthorizeDevice {
+                        name,
+                        profile,
+                        address,
+                        fingerprint,
+                    } = &request
+                {
+                    let outcome = match pairing::ensure_for_desktop(
+                        &mut pairing,
+                        directory,
+                        transport.local_address(),
+                        agents.pairing.clone(),
+                        address.as_deref(),
+                    )
+                    .await
+                    {
+                        Ok(advertised) => {
+                            let mut secret = [0u8; 16];
+                            if let Err(err) = getrandom::fill(&mut secret) {
+                                Err(err.to_string())
+                            } else {
+                                let join_cmd = pairing::encode_join_command(name, advertised, secret);
+                                let now_ms = crate::view::millis();
+                                orbist_engine::desktop::fleet::pairing::authorize_with_transport(
+                                    &mut coordinator,
+                                    directory,
+                                    name,
+                                    *profile,
+                                    address.as_deref(),
+                                    fingerprint.as_deref(),
+                                    Some(&join_cmd),
+                                    now_ms,
+                                )
+                                .map(|(view, offer)| {
+                                    if let Some(handle) = pairing.as_ref() {
+                                        let pin = fingerprint
+                                            .as_deref()
+                                            .map(str::trim)
+                                            .filter(|fp| !fp.is_empty())
+                                            .map(|fp| orbist_protocol::NodeKey(fp.to_owned()));
+                                        handle.arm_desktop_offer(
+                                            secret,
+                                            pin,
+                                            tokio::time::Instant::now() + OFFER_LIFETIME,
+                                            offer,
+                                        );
+                                    }
+                                    if let Some(fp) = fingerprint
+                                        .as_deref()
+                                        .map(str::trim)
+                                        .filter(|fp| !fp.is_empty())
+                                    {
+                                        drop(
+                                            orbist_engine::desktop::fleet::config::set_member_profile(
+                                                &mut coordinator,
+                                                &orbist_protocol::NodeKey(fp.to_owned()),
+                                                *profile,
+                                            ),
+                                        );
+                                    }
+                                    LocalReply::Pairing(Box::new(view))
+                                })
+                            }
+                        }
+                        Err(err) => Err(err.to_string()),
+                    };
+                    let _ = reply.send(outcome.unwrap_or_else(|reason| LocalReply::Refused { reason }));
+                    continue;
+                }
+                if matches!(
+                    request,
+                    LocalRequest::CancelPairing { .. } | LocalRequest::RevokePairing { .. }
+                ) && let Some(handle) = pairing.as_ref()
+                {
+                    handle.clear_desktop_offer();
                 }
                 service.handle_as(&mut coordinator, request, reply, &caller);
                 continue;

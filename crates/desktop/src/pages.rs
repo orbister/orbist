@@ -215,6 +215,7 @@ pub enum Intent {
     InvitePhone,
     RevokeInvites,
     CopyInvite(String),
+    SelectDiscovered(String),
     Choose(Profile),
     Authorize,
     CancelPairing,
@@ -417,6 +418,7 @@ pub struct PageState {
     pub destructive: Option<DestructivePrompt>,
     pub usage: UsageView,
     pub rule: RuleView,
+    pub selected_discovered: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -484,6 +486,7 @@ impl Default for PageState {
             destructive: None,
             usage: UsageView::default(),
             rule: RuleView::default(),
+            selected_discovered: None,
         }
     }
 }
@@ -724,21 +727,31 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             state.menu = Some(PHONE_DIALOG.to_owned());
         }
         Intent::RevokeInvites => sources.revoke_invites(),
+        Intent::SelectDiscovered(id) => {
+            state.selected_discovered = Some(id.clone());
+            state.settings_error = None;
+        }
         Intent::Choose(profile) => pairing(sources, |enrollment| enrollment.request(*profile)),
         Intent::Authorize => {
             let board = sources.devices();
-            if let Some(profile) = board.enrollment.and_then(|item| item.chosen) {
-                let candidate = board.discovered.into_iter().next();
-                let name = candidate
-                    .as_ref()
-                    .map_or("worker", |item| item.name.as_str());
-                let addr = candidate.as_ref().map(|item| item.address.as_str());
-                let fp = candidate.as_ref().map(|item| item.fingerprint.as_str());
-                if let Err(err) = sources.authorize_pairing(name, profile.into(), addr, fp) {
-                    state.settings_error = Some(err);
+            match choose_discovered(&board.discovered, state.selected_discovered.as_deref()) {
+                Ok(candidate) => {
+                    if let Some(profile) = board.enrollment.and_then(|item| item.chosen) {
+                        let name = candidate.map_or("worker", |item| item.name.as_str());
+                        let addr = candidate.map(|item| item.address.as_str());
+                        let fp = candidate.map(|item| item.fingerprint.as_str());
+                        if let Err(err) = sources.authorize_pairing(name, profile.into(), addr, fp)
+                        {
+                            state.settings_error = Some(err);
+                            return Effect::None;
+                        }
+                    }
+                    pairing(sources, Enrollment::authorize);
+                }
+                Err(reason) => {
+                    state.settings_error = Some(reason.to_owned());
                 }
             }
-            pairing(sources, Enrollment::authorize);
         }
         Intent::CancelPairing => {
             if let Some(pair) = sources.devices().pairing
@@ -1033,4 +1046,63 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::ToggleRecoveryGuide => {}
     }
     Effect::None
+}
+
+pub(crate) fn choose_discovered<'a>(
+    discovered: &'a [orbist_protocol::fleet::DiscoveredDevice],
+    selected: Option<&str>,
+) -> Result<Option<&'a orbist_protocol::fleet::DiscoveredDevice>, &'static str> {
+    orbist_trace::skip!("Pure target selection for pairing authorization across list reorders");
+    if discovered.is_empty() {
+        return Ok(None);
+    }
+    if let Some(id) = selected {
+        return discovered
+            .iter()
+            .find(|item| item.id == id)
+            .map(Some)
+            .ok_or(tr!(
+                "Selected computer is no longer available — refresh and choose again."
+            ));
+    }
+    if discovered.len() == 1 {
+        return Ok(Some(&discovered[0]));
+    }
+    Err(tr!("Choose which computer to authorize first."))
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::choose_discovered;
+    use orbist_protocol::fleet::DiscoveredDevice;
+
+    fn dev(id: &str, name: &str) -> DiscoveredDevice {
+        DiscoveredDevice {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            address: "192.168.1.10:47624".to_owned(),
+            transport: "LAN".to_owned(),
+            fingerprint: id.to_owned(),
+        }
+    }
+
+    #[test]
+    fn requires_explicit_target_when_multiple_discovered_and_survives_reorder() {
+        let a = dev("key-aaaaaaaa", "alpha");
+        let b = dev("key-bbbbbbbb", "beta");
+        assert!(choose_discovered(&[a.clone(), b.clone()], None).is_err());
+        assert_eq!(
+            choose_discovered(&[a.clone(), b.clone()], Some("key-bbbbbbbb"))
+                .unwrap()
+                .map(|d| d.id.as_str()),
+            Some("key-bbbbbbbb")
+        );
+        assert_eq!(
+            choose_discovered(&[b, a], Some("key-bbbbbbbb"))
+                .unwrap()
+                .map(|d| d.id.as_str()),
+            Some("key-bbbbbbbb")
+        );
+        assert!(choose_discovered(&[dev("key-cccccccc", "gamma")], Some("key-bbbbbbbb")).is_err());
+    }
 }

@@ -904,18 +904,24 @@ fn pairing_countdown(expires_at_ms: u64) -> String {
 }
 
 #[allow(clippy::too_many_lines)]
-fn pairing(board: &DeviceBoard, cx: &mut Context<Shell>) -> Option<AnyElement> {
+fn pairing(board: &DeviceBoard, state: &PageState, cx: &mut Context<Shell>) -> Option<AnyElement> {
     orbist_trace::skip!("Renders device discovery and pairing section");
     let enrollment = board.enrollment?;
     let chosen = enrollment.chosen.map(|profile| profile.explain().0);
     let line = |spoken: String, title: String, text: String| row(spoken).child(titled(title, text));
     let mut rows: Vec<AnyElement> = Vec::new();
     for candidate in &board.discovered {
+        let is_selected = state.selected_discovered.as_deref() == Some(candidate.id.as_str())
+            || (state.selected_discovered.is_none() && board.discovered.len() == 1);
         let subtitle = format!(
             "{} · {} · {}",
             candidate.address,
             candidate.transport,
-            tr!("Untrusted until authorized")
+            if is_selected {
+                tr!("Selected")
+            } else {
+                tr!("Untrusted until authorized")
+            }
         );
         rows.push(
             line(
@@ -923,6 +929,16 @@ fn pairing(board: &DeviceBoard, cx: &mut Context<Shell>) -> Option<AnyElement> {
                 candidate.name.clone(),
                 subtitle,
             )
+            .child(outline(
+                format!("{}: {}", candidate.name, tr!("Select")),
+                if is_selected {
+                    tr!("Selected")
+                } else {
+                    tr!("Select")
+                },
+                Intent::SelectDiscovered(candidate.id.clone()),
+                cx,
+            ))
             .into_any_element(),
         );
     }
@@ -1497,7 +1513,7 @@ pub fn view(
     }
     body.extend(super::fleet::devices(&fleet, cx));
     body.push(adders(shell, cx));
-    body.extend(pairing(&board, cx));
+    body.extend(pairing(&board, state, cx));
     if !board.connections.is_empty() {
         body.push(section(
             tr!("Connections from other devices"),
