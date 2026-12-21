@@ -198,6 +198,35 @@ fn read_token(remove: bool) -> io::Result<Option<String>> {
     })
 }
 
+fn announce_worker(
+    node: &NodeArgs,
+    join: Option<&str>,
+) -> Result<Option<phone::nearby::Announcement>, RunError> {
+    orbist_trace::skip!(
+        "The public worker fingerprint is printed for confirmation before reading stdin"
+    );
+    let mut announced = None;
+    if join == Some("-") {
+        let directory = state::directory(node.state.clone(), "worker")?;
+        let key = remote::fingerprint(&directory)?;
+        orbist_trace::err!("Worker fingerprint: {}", &key[..12]);
+        if node.kind == NodeKind::System && node.tailnet.is_none() {
+            let addresses: Vec<_> = phone::advertised(
+                ([0, 0, 0, 0], 0).into(),
+                std::net::Ipv4Addr::UNSPECIFIED.into(),
+                phone::interfaces(),
+            )
+            .into_iter()
+            .map(|a| a.ip())
+            .collect();
+            if !addresses.is_empty() {
+                announced = phone::nearby::Announcement::worker(&key, &addresses).ok();
+            }
+        }
+    }
+    Ok(announced)
+}
+
 pub(crate) async fn run(
     cli: Cli,
     service_prefix: &[&str],
@@ -296,25 +325,7 @@ pub(crate) async fn run(
             join_file,
             once,
         } => {
-            let mut announced = None;
-            if join.as_deref() == Some("-") {
-                let directory = state::directory(node.state.clone(), "worker")?;
-                let key = remote::fingerprint(&directory)?;
-                orbist_trace::err!("Worker fingerprint: {}", &key[..12]);
-                if node.kind == NodeKind::System && node.tailnet.is_none() {
-                    let addresses: Vec<_> = phone::advertised(
-                        ([0, 0, 0, 0], 0).into(),
-                        std::net::Ipv4Addr::UNSPECIFIED.into(),
-                        phone::interfaces(),
-                    )
-                    .into_iter()
-                    .map(|a| a.ip())
-                    .collect();
-                    if !addresses.is_empty() {
-                        announced = phone::nearby::Announcement::worker(&key, &addresses).ok();
-                    }
-                }
-            }
+            let announced = announce_worker(&node, join.as_deref())?;
             let token = token::resolve(join, join_file.as_deref(), node.name.as_deref())?;
             drop(announced);
             let via_code = token.starts_with("L.");

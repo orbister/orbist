@@ -1090,13 +1090,15 @@ mod discovery_tests {
         assert!(choose_discovered(&[a.clone(), b.clone()], None).is_err());
         assert_eq!(
             choose_discovered(&[a.clone(), b.clone()], Some("key-bbbbbbbb"))
-                .unwrap()
+                .ok()
+                .flatten()
                 .map(|d| d.id.as_str()),
             Some("key-bbbbbbbb")
         );
         assert_eq!(
             choose_discovered(&[b, a], Some("key-bbbbbbbb"))
-                .unwrap()
+                .ok()
+                .flatten()
                 .map(|d| d.id.as_str()),
             Some("key-bbbbbbbb")
         );

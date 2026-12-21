@@ -166,7 +166,7 @@ pub(super) fn advertised_addr(transport_addr: SocketAddr, target_address: Option
 
 #[must_use]
 pub(super) fn encode_join_code(address: SocketAddr, secret: [u8; 16]) -> String {
-    orbist_trace::skip!("Encodes an ephemeral LAN rendezvous code without secrets");
+    orbist_trace::skip!("The temporary LAN credential must stay out of diagnostic traces");
     let mut payload = secret.to_vec();
     payload.extend(address.port().to_be_bytes());
     match address.ip() {
