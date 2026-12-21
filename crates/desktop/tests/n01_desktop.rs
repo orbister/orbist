@@ -37,7 +37,7 @@ fn render_native_rest(cx: &mut TestAppContext) {
             "Activity",
             "Claude quota 62% used",
             "Branch main",
-            "Computer this computer",
+            "Computer This computer",
         ],
     );
 }
