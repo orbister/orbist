@@ -232,6 +232,10 @@
   .scenario { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--void); }
   #toasts { position: fixed; bottom: 41px; right: 14px; width: min(380px, calc(100% - 28px)); max-height: 55vh; overflow: auto; z-index: 5; display: grid; gap: 6px; }
   body:has(dialog[open]) #toasts { display: none; }
+  #bell { position: relative; }
+  #unread { position: absolute; top: -2px; right: -2px; border-radius: 8px; background: var(--cyan); color: var(--void); padding: 0 4px; font: 11px/15px var(--mono); }
+  #notice-list .toast { touch-action: auto; }
+  #notice-list .row { gap: 6px; }
   #toast-tools { justify-content: end; gap: 6px; }
   .toast { padding: 10px 14px; border-radius: 8px; border: 1px solid var(--edge); background: var(--raised); color: var(--ink); overflow-wrap: anywhere; touch-action: pan-y; }
   .toast .row { gap: 6px; }
@@ -377,6 +381,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 </head>
 <body>
 <svg class="sr-only" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M5 10a7 7 0 0 1 14 0q0 5 2 7H3q2-2 2-7m5 10q2 2 4 0"/></symbol>
   <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></symbol>
   <symbol id="i-warning" viewBox="0 0 24 24"><path d="M12 3 2 21h20ZM12 10v4m0 3v.5"/></symbol>
   <symbol id="i-error" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m-6 0 6-6"/></symbol>
@@ -428,6 +433,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <span class="grow"></span>
       <div class="top-actions">
         <button class="plain fleet-link" type="button" id="open-devices" aria-label="Devices" title="Open Devices"><svg class="i" aria-hidden="true"><use href="#i-devices"/></svg><span class="action-text">Devices</span></button>
+        <button class="icon-button" id="bell" aria-label="Notifications" title="Notifications · Alt+T" aria-haspopup="dialog"><svg class="i" aria-hidden="true"><use href="#i-bell"/></svg><span id="unread" hidden></span></button>
         <button class="icon-button" type="button" id="open-motion" aria-label="Motion controls" title="Motion controls"><svg class="i" aria-hidden="true"><use href="#i-orbit"/></svg></button>
         <button class="icon-button" type="button" id="open-keys" aria-label="Keyboard shortcuts" title="Keyboard shortcuts">?</button>
         <button class="plain" type="button" id="open-search" aria-label="Search" title="Search"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><kbd data-key="K"></kbd></button>
@@ -786,13 +792,56 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   let toastOrigin, collapsed = false;
   const more = $("more-toasts");
   function focusToasts() {
-    if (!stack.contains(document.activeElement)) toastOrigin = document.activeElement;
+    if (!stack.contains(document.activeElement) && document.activeElement !== document.body) toastOrigin = document.activeElement;
     collapsed = false;
     pending[0]?.card.querySelector("button").focus();
     refreshToasts();
   }
   more.onclick = focusToasts;
-  $("view-all").onclick = () => modal("Notifications", pending.map(item => `<p class="toast">${notificationText(item)}</p>`).join(""));
+  const recentNotices = [];
+  const pinned = new Set();
+  const entries = () => [...[...pinned].reverse(), ...recentNotices.filter(item => !pinned.has(item))];
+  function refreshHistory() {
+    const items = entries();
+    const unread = items.filter(item => !item.read).length;
+    $("unread").hidden = !unread;
+    $("unread").textContent = unread;
+    $("bell").setAttribute("aria-label", `Notifications, ${unread} unread`);
+    const list = $("notice-list");
+    if (!overlay.open || !list) return;
+    const focused = list.contains(document.activeElement) ? document.activeElement : null;
+    const filter = $("notice-filter").value;
+    const rows = items.filter(item => filter === "All" || filter === (item.read ? "Read" : "Unread"));
+    list.replaceChildren();
+    for (const active of [true, false]) {
+      const group = rows.filter(item => pinned.has(item) === active);
+      if (!group.length) continue;
+      const heading = document.createElement("h3");
+      heading.textContent = active ? "Unresolved" : "Recent";
+      list.append(heading);
+      for (const item of group) {
+        const row = document.createElement("article");
+        row.className = "toast small";
+        row.innerHTML = `<div class="row wrap muted">${item.time.toLocaleTimeString()} · ${item.read ? "Read" : "Unread"} · ×${item.count}</div>
+          ${notificationText(item)}
+          <div class="row wrap">${item.actions}<button class="plain" id="read-${item.id}">Mark ${item.read ? "unread" : "read"}</button></div>`;
+        row.querySelector(".plain").onclick = () => { item.read = !item.read; refreshHistory(); };
+        list.append(row);
+      }
+    }
+    if (!rows.length) list.textContent = "No notifications.";
+    if (focused) ($(focused.id) || list.querySelector("button") || $("notice-filter")).focus();
+  }
+  function openNotifications() {
+    modal("Notifications", `<div class="stack"><div class="row wrap">
+      <label>Status <select id="notice-filter"><option>All</option><option>Unread</option><option>Read</option></select></label>
+      <button class="button" id="read-all">Mark all read</button></div>
+      <div class="stack" id="notice-list"></div></div>`, { kind: "notifications", focus: "notice-filter" });
+    $("notice-filter").onchange = refreshHistory;
+    $("read-all").onclick = () => { entries().forEach(item => item.read = true); refreshHistory(); };
+    refreshHistory();
+  }
+  $("bell").onclick = $("view-all").onclick = openNotifications;
   stack.onfocusin = event => {
     if (!stack.contains(event.relatedTarget) && event.relatedTarget) toastOrigin = event.relatedTarget;
     collapsed = false;
@@ -801,12 +850,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   function refreshToasts() {
     const paused = document.hidden || $("overlay").open || stack.matches(":hover, :focus-within");
     const expanded = !collapsed && stack.matches(":hover, :focus-within");
+    const focused = pending.find(item => item.card.contains(document.activeElement));
+    const visible = pending.slice(0, expanded ? 3 : 1);
+    if (expanded && focused && !visible.includes(focused)) visible[2] = focused;
     $("toast-tools").hidden = pending.length < 2;
-    more.textContent = `+${pending.length - 1} more · Alt+T`;
+    more.textContent = `+${Math.max(0, pending.length - 1)} more · Alt+T`;
     more.setAttribute("aria-expanded", expanded);
     $("view-all").hidden = pending.length <= 3 || !expanded;
-    for (const [index, item] of pending.entries()) {
-      item.card.hidden = index >= (expanded ? 3 : 1);
+    for (const item of pending) {
+      item.card.hidden = !visible.includes(item);
       if (item.timer) {
         clearTimeout(item.timer);
         item.remaining -= performance.now() - item.started;
@@ -825,7 +877,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const focused = item.card.contains(document.activeElement);
     item.card.remove();
     if (focused) {
-      if (pending.length) focusToasts();
+      if (pending.length) pending[0].card.querySelector("button").focus();
       else toastOrigin?.focus();
     }
     refreshToasts();
@@ -844,8 +896,21 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ${detail ? `<details><summary>Details</summary>${escape(detail)}</details>` : ""}
     </div>`;
   }
-  function notify(message, actions = "", severity = "Information", title = "Workspace update", source = "Orbist", detail = "") {
-    const item = { message, severity, title, source, detail, remaining: 8000 };
+  let noticeId = 0;
+  function notify(message, { event, target, actions = "", severity = "Information", title, source = "Orbist", detail = "", pin = false } = {}) {
+    const previous = event && entries().find(item => item.event === event && item.target === target);
+    const item = previous || { id: ++noticeId, count: 0 };
+    if (previous) {
+      dismiss(previous);
+      if (recentNotices.includes(item)) recentNotices.splice(recentNotices.indexOf(item), 1);
+    }
+    if (!previous || (!pinned.has(previous) && previous.severity !== "Progress")) item.count++;
+    Object.assign(item, { event, target, actions, severity, title, source, detail, message, read: false, time: new Date(), remaining: 8000, timer: 0 });
+    recentNotices.unshift(item);
+    if (recentNotices.length > 50) recentNotices.pop();
+    pinned.delete(item);
+    if (pin) pinned.add(item);
+    refreshHistory();
     const card = document.createElement("article");
     card.className = "toast";
     card.innerHTML = `<div class="row">${notificationText(item)}
@@ -879,9 +944,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     if (live.childElementCount > 50) live.firstChild.remove();
     return item;
   }
-  function announce(message, visible = false) {
-    if (visible) notify(message);
-    else $("announcer").textContent = message;
+  function announce(message) {
+    $("announcer").textContent = message;
   }
 
   const project = (id = state.active, board = state) => board.projects.find(item => item.id === id);
@@ -1301,20 +1365,20 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       });
       document.querySelectorAll("[data-clear]").forEach(button => {
         button.onclick = () => {
-          if (window.confirm(button.dataset.clear + "? Preview only.")) announce("Simulation only. Nothing removed.", true);
+          if (window.confirm(button.dataset.clear + "? Preview only.")) notify("Simulation only. Nothing removed.", { title: "Preview reset", event: "reset" });
         };
       });
       for (const [id, action] of [["reset-app", "Reset"], ["remove-app", "Uninstall"]]) {
         $(id).onclick = () => {
           const extra = action === "Uninstall" ? ", app, launcher and icons" : "";
-          if (window.confirm(`${action} Orbist? Orbist will quit and remove local data, settings, traces, leases, Orbist credentials and autostart${extra}. Projects, checkouts and provider logins are kept. Preview only.`)) announce(`${action} simulated. Nothing removed.`, true);
+          if (window.confirm(`${action} Orbist? Orbist will quit and remove local data, settings, traces, leases, Orbist credentials and autostart${extra}. Projects, checkouts and provider logins are kept. Preview only.`)) notify(`${action} simulated. Nothing removed.`, { title: "Preview reset", event: "reset" });
         };
       }
       $("release-channel").onchange = event => { state.releaseChannel = event.target.value; save(); };
       $("auto-update").onchange = event => { state.autoUpdate = event.target.checked; save(); };
       $("check-updates").onclick = () => {
-        if (updated) return announce(`Orbist ${updateVersion} is up to date.`, true);
-        if (state.dismissedUpdate === updateVersion) return announce(`Orbist ${updateVersion} was dismissed.`, true);
+        if (updated) return notify(`Orbist ${updateVersion} is up to date.`, { title: "Update check", event: "update" });
+        if (state.dismissedUpdate === updateVersion) return notify(`Orbist ${updateVersion} was dismissed.`, { title: "Update dismissed", event: "dismiss" });
         updateFailure = "";
         showUpdate();
         if (state.autoUpdate && !updateReady) installUpdate();
@@ -1415,7 +1479,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     drafts.delete(state.active);
     renderStage();
     $("composer").focus();
-    notify("The first mate will pick up your request.", "", "Information", "Request queued", "First mate");
+    notify("The first mate will pick up your request.", { title: "Request queued", severity: "Information", source: "First mate", event: "request", target: state.active });
   });
   function queueAsk(mate, text) {
     mate.requests ||= [];
@@ -1609,7 +1673,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       state.accounts = { ...state.accounts, [provider]: button.dataset.account };
       save();
       $("overlay").close();
-      notify("New tasks use this account. Running tasks keep their account.", "", "Information", "Account selected", provider);
+      notify("New tasks use this account. Running tasks keep their account.", { title: "Account selected", severity: "Information", source: provider, event: "account", target: provider });
     }));
   }
   document.querySelectorAll(".quota-switch").forEach(button => button.addEventListener("click", () => openAccounts(button.dataset.provider)));
@@ -1747,6 +1811,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ...state.projects.map(item => [item.name + " first mate", "switch", item.id, item.id === "global" ? "pin" : "folder"]),
       ["Add project", "add", "", "plus"], ["Crew board", "board", "", "board"], ["Conversation", "history", "", "history"], ["Devices", "devices", "", "devices"], ["Settings", "settings", "", "settings"],
       ["First run · Another computer · One already running", "connect-desktop", "", "devices"],
+      ["Simulate notification burst", "notice-burst", "", "bell"],
       ["Simulate service loss", "service-lost", "", "devices"], ["Simulate tailnet failure", "service-fallback", "", "devices"], ["Simulate unsent write", "service-unsent", "", "devices"]
     ];
     const query = $("search-input").value.trim().toLowerCase();
@@ -1765,16 +1830,24 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   let serviceState = "", serviceConfirming = false, serviceTimer = 0;
   let serviceToast, unsentToast;
   function resolveUnsent() {
+    if (!unsentToast) return;
     dismiss(unsentToast);
+    pinned.delete(unsentToast);
+    unsentToast.actions = "";
+    unsentToast.message = "No pending message remains.";
+    refreshHistory();
     unsentToast = null;
   }
   function showService(next, confirming = false) {
     const button = (action, label) => `<button class="button" type="button" data-action="${action}">${label}${action === "service-retry" ? " <kbd>Alt+R</kbd>" : ""}</button>`;
     if (next === "unsent") {
-      unsentToast ||= notify(serviceTexts.unsent, button("unsent-retry", "Retry") + button("unsent-copy", "Copy") + button("unsent-discard", "Discard"), "Warning", "Message not sent", "First mate");
+      unsentToast ||= notify(serviceTexts.unsent, {
+        title: "Message not sent", source: "First mate", severity: "Warning", pin: true,
+        actions: button("unsent-retry", "Retry") + button("unsent-copy", "Copy") + button("unsent-discard", "Discard")
+      });
       return;
     }
-    dismiss(serviceToast);
+    if (serviceState === next && serviceConfirming === confirming) return;
     clearTimeout(serviceTimer);
     serviceState = next;
     serviceConfirming = confirming;
@@ -1783,13 +1856,20 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const actions = next !== "fallback" ? "" : confirming ? button("service-retry", "Pause and retry") + button("service-keep", "Keep running") : button("service-retry", "Retry");
     const titles = { lost: "Service disconnected", restarting: "Restart in progress", fallback: "Tailnet unavailable" };
     const level = { lost: "Error", restarting: "Progress", fallback: "Warning" };
-    serviceToast = text && notify(text, actions, level[next], confirming ? "Pause work?" : titles[next], "This computer",
-      next === "fallback" ? "Tailscale is logged out." : "");
+    serviceToast = notify(text || "The service is available again.", {
+      event: "service", target: "local", source: "This computer", actions, pin: !!next,
+      severity: level[next] || "Success", title: confirming ? "Pause work?" : titles[next] || "Reconnected",
+      detail: next === "fallback" ? "Tailscale is logged out." : ""
+    });
     if (next === "lost") serviceTimer = setTimeout(() => showService("restarting"), 2000);
     if (next === "restarting") serviceTimer = setTimeout(() => showService(""), 2000);
   }
   function retryService() {
     const working = Object.values(team).some(item => item.state === "working");
+    const visible = overlay.open
+      ? $("notice-list")?.querySelector('[data-action="service-retry"]')
+      : pending.includes(serviceToast) && !serviceToast.card.hidden;
+    if (working && serviceConfirming && !visible) serviceConfirming = false;
     showService(working && !serviceConfirming ? "fallback" : "restarting", working && !serviceConfirming);
   }
 
@@ -2218,7 +2298,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     recordCloud(event);
     renderCloud();
     focusAfterClose($(target));
-    notify(event, "", "Success", "Cloud settings updated", "Cloud");
+    notify(event, { title: "Cloud settings updated", severity: "Success", source: "Cloud", event: "cloud", target });
   }
 
   const steps = ["Verify identity", "Apply template", "Verify tools", "Ready"];
@@ -2234,7 +2314,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     if (cardStatus) cardStatus.textContent = setupStatus();
   }
   $("add-computer").onclick = () => {
-    if (!fleet().coordinator) return notify("Restore a coordinator before pairing.", "", "Warning", "Pairing unavailable", "Devices");
+    if (!fleet().coordinator) return notify("Restore a coordinator before pairing.", { title: "Pairing unavailable", severity: "Warning", source: "Devices", event: "pairing", target: "Devices" });
     state.hostExpires ||= Date.now() + 300000;
     save();
     const minutes = Math.ceil((state.hostExpires - Date.now()) / 60000);
@@ -2258,7 +2338,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("deny-host").onclick = () => {
       clearRequest();
       overlay.close();
-      announce("Cedar request denied.", true);
+      notify("Cedar request denied.", { title: "Pairing declined", event: "decline" });
     };
     $("pair").onclick = () => {
       if (Date.now() >= state.hostExpires) {
@@ -2608,7 +2688,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("desktop-link").onsubmit = event => {
       event.preventDefault();
       overlay.close();
-      announce("Preview connected as Worker.", true);
+      notify("Preview connected as Worker.", { title: "Device connected", event: "connect" });
     };
   }
   function decideDesktop(allow) {
@@ -2625,6 +2705,17 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     },
     "allow-desktop": () => decideDesktop(true),
     "refuse-desktop": () => decideDesktop(false),
+    "notice-burst": () => {
+      overlay.close();
+      for (let index = 1; index <= 9; index++) {
+        notify("The worker is available for new tasks.", {
+          title: "Connected", severity: "Success", source: "Worker " + index, event: "connected", target: index
+        });
+      }
+      notify("New tasks on this computer cannot use this account.", {
+        title: "Claude sign-in expired", severity: "Error", source: "This computer", event: "expired", target: "Claude"
+      });
+    },
     "service-lost": () => { $("overlay").close(); showService("lost"); },
     "service-fallback": () => { $("overlay").close(); showService("fallback"); },
     "service-retry": retryService,
@@ -2665,24 +2756,24 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
     if (event.target.closest("#add-phone")) openPhoneInvite();
     if (event.target.closest("#revoke-invite")) {
-      announce("The link was revoked.", true);
+      notify("The link was revoked.", { title: "Invitation revoked", event: "revoke" });
       overlay.close();
     }
-    if (event.target.closest("#copy-invite")) announce("Invite link copied.", true);
-    if (event.target.closest("#new-invite")) announce("A new one-use link replaced the shown one.", true);
+    if (event.target.closest("#copy-invite")) notify("Invite link copied.", { title: "Invitation copied", event: "copy" });
+    if (event.target.closest("#new-invite")) notify("A new one-use link replaced the shown one.", { title: "Invitation replaced", event: "replace" });
     if (event.target.closest("#apply-revision")) {
       state.revisionApplied = true;
       save();
       renderDevices();
       $("device-list").querySelector("[aria-pressed=true]").focus();
-      announce("Build host applied configuration r18.", true);
+      notify("Build host applied configuration r18.", { title: "Configuration applied", event: "config" });
     }
     if (event.target.closest("#wake-laptop")) {
       laptopAwake = true;
       reconcilePreferences();
       renderDevices();
       $("worker-mode").focus();
-      notify("Queued changes can now sync.", "", "Success", "Reconnected", "MacBook Air");
+      notify("Queued changes can now sync.", { title: "Reconnected", severity: "Success", source: "MacBook Air", event: "reconnect", target: "MacBook Air" });
     }
   });
 
@@ -2743,13 +2834,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       state.projects.push({ id, name, color: Math.floor(Math.random()*6), mark: Math.floor(Math.random()*6), folder, repos, spec, repo: repos[0], purpose: values.get("purpose").trim(), crew: [],
         history: [["First mate", `I’m ready to work in ${folder}. ${repos.length ? "Git actions target " + repos[0] + " by default." : "This folder uses snapshots and has Git features disabled."}`]] });
       goToMate(id);
-      notify("Switch to the new project in the tab bar.", "", "Success", "Project added");
+      notify("Switch to the new project in the tab bar.", { title: "Project added", severity: "Success", source: "Orbist", event: "project", target: state.active });
     }
     if (form.id === "decision-form") {
       recordDecision(state, choices[Number(values.get("decision"))]);
       renderStage();
       focusAfterClose($("stage-history"));
-      notify("The task has landed.", "", "Success", "Decision recorded", "ORB-24");
+      notify("The task has landed.", { title: "Decision recorded", severity: "Success", source: "ORB-24", event: "decision", target: "ORB-24" });
     }
     if (form.id === "worker-form") reviewWorker(values.get("mode"), values.get("trust"));
   });
@@ -2771,7 +2862,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       save();
       renderDevices();
       focusAfterClose($("worker-mode"));
-      notify(queued ? "Changes will apply on reconnect." : "New settings are in use.", "", queued ? "Progress" : "Success", "Worker preferences", "Devices");
+      notify(queued ? "Changes will apply on reconnect." : "New settings are in use.", { title: "Worker preferences", severity: queued ? "Progress" : "Success", source: "Devices", event: "worker", target: id });
     });
   }
 
@@ -2820,19 +2911,20 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   $("open-switcher").setAttribute("aria-label", "Switch first mate " + keyPrefix + ".");
   document.addEventListener("keydown", event => {
     if (event.defaultPrevented || event.isComposing) return;
-    if (!overlay.open && pending.length && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.altKey && event.code === "KeyT") {
+    if (!overlay.open && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.altKey && event.code === "KeyT") {
       event.preventDefault();
-      focusToasts();
+      if (pending.length) focusToasts();
+      else openNotifications();
       return;
     }
-    if (event.key === "Escape" && stack.contains(event.target)) {
+    if (!overlay.open && event.key === "Escape" && (stack.contains(event.target) || stack.matches(":hover"))) {
       event.preventDefault();
       collapsed = true;
-      (toastOrigin?.isConnected ? toastOrigin : $("open-keys")).focus();
+      if (stack.contains(event.target)) (toastOrigin?.isConnected ? toastOrigin : $("bell")).focus();
       refreshToasts();
       return;
     }
-    if (event.altKey && event.code === "KeyR" && serviceState === "fallback") {
+    if (event.altKey && event.code === "KeyR" && serviceState === "fallback" && (!overlay.open || overlayKind === "notifications")) {
       event.preventDefault();
       retryService();
       return;
