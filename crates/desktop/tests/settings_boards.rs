@@ -326,7 +326,10 @@ fn replacement_is_masked_and_requires_confirmation(cx: &mut TestAppContext) {
         cx,
         &["Replace NPM_TOKEN? Affected use: codex may use it for FM3K-121"],
     );
-    assert!(common::containment_problems(cx, "Replacement").is_empty());
+    assert_eq!(
+        common::containment_problems(cx, "Replacement"),
+        Vec::<String>::new()
+    );
     click(cx, "New value");
     type_into(cx, "private-canary");
     assert!(
