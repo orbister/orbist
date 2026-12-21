@@ -2904,10 +2904,13 @@ fn format_minor(minor: i64, exponent: u8) -> String {
 
 fn format_balance(balance: &execution::ExtraBalance) -> String {
     orbist_trace::skip!("Formats an extra usage or credit balance separately from percentages");
+    let unit = match balance.currency.as_deref().unwrap_or(&balance.unit) {
+        "credits" => tr!("credits"),
+        unit => unit,
+    };
     if balance.unlimited {
-        return tr!("unlimited {unit}", unit = balance.unit);
+        return tr!("unlimited {unit}", unit = unit);
     }
-    let unit = balance.currency.as_deref().unwrap_or(&balance.unit);
     match (
         balance.spent_minor,
         balance.limit_minor,

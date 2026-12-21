@@ -408,7 +408,7 @@ height = 2000
 [[state]]
 name = "settings-custom-api"
 width = 1280
-height = 2650
+height = 3250
 design = "Settings"
 
 [[state.board]]
@@ -419,7 +419,7 @@ height = 1200
 [[state]]
 name = "settings-intelligence"
 width = 1280
-height = 2350
+height = 3000
 design = "Settings"
 
 [[state.board]]
@@ -430,7 +430,7 @@ height = 1200
 [[state]]
 name = "settings-intelligence-long"
 width = 1280
-height = 2650
+height = 3030
 design = "Settings"
 
 [[state.board]]
@@ -441,7 +441,7 @@ height = 1200
 [[state]]
 name = "settings-intelligence-150"
 width = 1280
-height = 3550
+height = 4400
 design = "Settings"
 
 [[state.board]]
@@ -474,7 +474,7 @@ height = 1660
 [[state]]
 name = "settings-usage"
 width = 1280
-height = 2800
+height = 2920
 design = "Settings"
 
 [[state.board]]
@@ -485,7 +485,7 @@ height = 1560
 [[state]]
 name = "settings-usage-drill"
 width = 1280
-height = 2700
+height = 1780
 design = "Settings"
 
 [[state.board]]
@@ -496,7 +496,7 @@ height = 1560
 [[state]]
 name = "settings-usage-long"
 width = 1280
-height = 3100
+height = 3000
 design = "Settings"
 
 [[state.board]]
@@ -507,7 +507,7 @@ height = 1560
 [[state]]
 name = "settings-usage-150"
 width = 1280
-height = 3900
+height = 4120
 design = "Settings"
 
 [[state.board]]
@@ -518,7 +518,7 @@ height = 1560
 [[state]]
 name = "settings-usage-savings"
 width = 1280
-height = 1560
+height = 2920
 design = "Settings"
 
 [[state.board]]

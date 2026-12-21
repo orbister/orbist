@@ -1153,10 +1153,10 @@ fn amount(tokens: &str, cost: &str) -> Amount {
 fn date(ago: u16) -> String {
     let day = 14_i32 - i32::from(ago);
     match day {
-        1.. => format!("Dec {day}"),
-        -29..=0 => format!("Nov {}", 30 + day),
-        -60..=-30 => format!("Oct {}", 61 + day),
-        _ => format!("Sep {}", 91 + day),
+        1.. => format!("12-{day:02}"),
+        -29..=0 => format!("11-{:02}", 30 + day),
+        -60..=-30 => format!("10-{:02}", 61 + day),
+        _ => format!("09-{:02}", 91 + day),
     }
 }
 
@@ -1316,7 +1316,7 @@ fn fixture_usage_tasks() -> Vec<FixtureUsageTask> {
         FixtureUsageTask {
             task: task_spend(
                 "FM3K-112",
-                "Fit routing on one row",
+                tr!("Fit routing on one row"),
                 "Codex",
                 ("Work", "gpt-5.5-codex", "this computer"),
                 amount("307k", "$1.84"),
@@ -1332,7 +1332,7 @@ fn fixture_usage_tasks() -> Vec<FixtureUsageTask> {
         FixtureUsageTask {
             task: task_spend(
                 "FM3K-108",
-                "Compact record routing",
+                tr!("Compact record routing"),
                 "Claude",
                 ("Personal", "claude-sonnet-5-5", "this computer"),
                 Amount {
@@ -1352,7 +1352,7 @@ fn fixture_usage_tasks() -> Vec<FixtureUsageTask> {
         FixtureUsageTask {
             task: task_spend(
                 "FM3K-097",
-                "Fix session copy symlinks",
+                tr!("Fix session copy symlinks"),
                 "Cursor",
                 ("Pro", "composer-2", "home-server"),
                 amount("77k", "$0.31"),
@@ -1377,7 +1377,7 @@ fn other_usage_tasks() -> Vec<FixtureUsageTask> {
         FixtureUsageTask {
             task: task_spend(
                 "FM3K-121",
-                "Codex output truncation",
+                tr!("Codex output truncation"),
                 "Codex",
                 ("Studio", "gpt-5.5-codex", "studio-mac"),
                 Amount {
@@ -1397,7 +1397,7 @@ fn other_usage_tasks() -> Vec<FixtureUsageTask> {
         FixtureUsageTask {
             task: task_spend(
                 "FM3K-104",
-                "Linked tool usage",
+                tr!("Linked tool usage"),
                 "Claude",
                 ("Team seat", "claude-sonnet-5-5", "studio-mac"),
                 amount("184k", "$0.95"),
@@ -1982,7 +1982,7 @@ fn sample_account(
     orbist_trace::skip!("Builds one static sample account with windows and extra balance");
     let balances = match provider {
         "Claude" if name == "Personal" => vec!["USD 12.40 / 50.00".to_owned()],
-        "Codex" if name == "Work" => vec!["14.50 credits".to_owned()],
+        "Codex" if name == "Work" => vec![format!("14.50 {}", tr!("credits"))],
         _ => Vec::new(),
     };
     Account {
@@ -2080,7 +2080,7 @@ fn intelligence() -> IntelligenceBoard {
         account(
             "Pi",
             "OpenRouter",
-            "credit $18",
+            &tr!("credit {amount}", amount = "$18"),
             (22, 30),
             None,
             &["this computer"],

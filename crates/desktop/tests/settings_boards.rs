@@ -129,7 +129,7 @@ fn usage_has_the_boards_sections(cx: &mut TestAppContext) {
             "Total: 2.3M tokens in 30 days",
             "Per day: 75k",
             "Per task: 323k",
-            "Dec 14: 1.3M",
+            "12-14: 1.3M",
             "First mate: 29%",
             "gpt-5.5-codex: 1.3M",
             "Cache write: 86k",
