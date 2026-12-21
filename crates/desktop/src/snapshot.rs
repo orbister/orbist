@@ -182,15 +182,31 @@ fn record_state(name: &str) -> State {
     state
 }
 
-fn preview_skill(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
+fn preview_skill(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>, german: bool) {
     orbist_trace::skip!("Prepares a static workflow preview for offscreen rendering");
     shell.show_settings(SettingsTab::Runbooks, window, cx);
     shell.run_setting(&Intent::NewSkill, window, cx);
     shell.forms.skill_name.update(cx, |input, cx| {
-        input.set_value("Release verification", window, cx);
+        input.set_value(
+            if german {
+                "Freigabe prüfen"
+            } else {
+                "Release verification"
+            },
+            window,
+            cx,
+        );
     });
     shell.forms.skill_body.update(cx, |input, cx| {
-        input.set_value("1. Read {{input}}\n2. git push origin main", window, cx);
+        input.set_value(
+            if german {
+                "1. {{input}} lesen\n2. git push origin main"
+            } else {
+                "1. Read {{input}}\n2. git push origin main"
+            },
+            window,
+            cx,
+        );
     });
     shell.forms.skill_sample.update(cx, |input, cx| {
         input.set_value("PR #42", window, cx);
@@ -227,10 +243,10 @@ fn settings_state(name: &str) -> Option<State> {
             prepare: Some(if long {
                 |shell, window, cx| {
                     crate::locale::choose("Deutsch");
-                    preview_skill(shell, window, cx);
+                    preview_skill(shell, window, cx, true);
                 }
             } else {
-                preview_skill
+                |shell, window, cx| preview_skill(shell, window, cx, false)
             }),
             ..open(Overlay::Settings)
         });
