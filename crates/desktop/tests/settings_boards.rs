@@ -278,7 +278,9 @@ fn automation_offers_only_the_transition_for_its_state(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn new_automation_opens_unsaved_draft_and_confirms_discard(cx: &mut TestAppContext) {
-    let (shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Automation);
+    let workspace = FixtureWorkspace::every_state();
+    let create_calls = workspace.settings_data.create_rule_calls.clone();
+    let (shell, cx) = open_settings(cx, workspace, SettingsTab::Automation);
     cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
     let initial = shell.read_with(cx, |shell, _| shell.sources().rules().len());
     click(cx, "New automation");
@@ -286,6 +288,7 @@ fn new_automation_opens_unsaved_draft_and_confirms_discard(cx: &mut TestAppConte
         shell.read_with(cx, |shell, _| shell.sources().rules().len()),
         initial
     );
+    assert_eq!(create_calls.get(), 0);
     assert_seen(
         cx,
         &[
@@ -312,12 +315,18 @@ fn new_automation_opens_unsaved_draft_and_confirms_discard(cx: &mut TestAppConte
         shell.read_with(cx, |shell, _| shell.sources().rules().len()),
         initial
     );
+    assert_eq!(create_calls.get(), 0);
     click(cx, "Auto (let Orbist decide), on");
     assert_seen(cx, &["Fall back to Auto if unavailable, off"]);
     let save = common::center_of(cx, "Save draft");
     cx.simulate_click(save, gpui::Modifiers::default());
     cx.simulate_click(save, gpui::Modifiers::default());
     cx.run_until_parked();
+    assert_eq!(
+        create_calls.get(),
+        1,
+        "double-clicking Save draft must send exactly one create request from the draft"
+    );
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.sources().rules().len()),
         initial + 1
@@ -333,7 +342,10 @@ fn new_automation_opens_unsaved_draft_and_confirms_discard(cx: &mut TestAppConte
 fn automation_failed_save_preserves_the_draft_and_escape_requests_confirmation(
     cx: &mut TestAppContext,
 ) {
-    let (shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Automation);
+    let workspace = FixtureWorkspace::every_state();
+    let create_error = workspace.settings_data.create_rule_error.clone();
+    let create_calls = workspace.settings_data.create_rule_calls.clone();
+    let (shell, cx) = open_settings(cx, workspace, SettingsTab::Automation);
     cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
     let initial = shell.read_with(cx, |shell, _| shell.sources().rules().len());
     click(cx, "New automation");
@@ -341,15 +353,30 @@ fn automation_failed_save_preserves_the_draft_and_escape_requests_confirmation(
     type_into(cx, "Remember this");
     click(cx, "Save draft");
     assert_seen(cx, &["Name is required", "Save draft"]);
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    assert_seen(cx, &["Discard draft?"]);
-    click(cx, "Discard draft");
-    assert_seen(cx, &["New automation"]);
+    assert_eq!(create_calls.get(), 1);
+    *create_error.borrow_mut() = Some("Service refused: rule limit reached".to_owned());
+    click(cx, "Automation name");
+    type_into(cx, "Nightly audit");
+    click(cx, "Save draft");
+    assert_seen(cx, &["Service refused: rule limit reached", "Save draft"]);
+    assert_eq!(create_calls.get(), 2);
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.sources().rules().len()),
         initial
     );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_seen(cx, &["Discard draft?"]);
+    click(cx, "Keep editing");
+    click(cx, "Save draft");
+    assert_eq!(create_calls.get(), 3);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().rules().len()),
+        initial + 1
+    );
+    let saved = shell.read_with(cx, |shell, _| shell.sources().rules()[initial].clone());
+    assert_eq!(saved.name, "Nightly audit");
+    assert_eq!(saved.what, "Remember this");
 }
 
 #[gpui::test]
@@ -359,16 +386,31 @@ fn changing_rule_placement_clears_approval_and_simulates_without_side_effects(
     let (shell, cx) = open_settings(
         cx,
         FixtureWorkspace::every_state(),
-        SettingsTab::AutomationRule(0),
+        SettingsTab::AutomationRule(1),
     );
     cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
+    let before = shell.read_with(cx, |shell, _| shell.sources().rules()[1].approved.clone());
+    assert!(
+        before.is_some(),
+        "test must start from an already approved rule"
+    );
     assert_seen(cx, &["Auto (let Orbist decide), on"]);
     click(cx, "Auto (let Orbist decide), on");
     assert_seen(cx, &["Fall back to Auto if unavailable, off"]);
-    let approved = shell.read_with(cx, |shell, _| shell.sources().rules()[0].approved.clone());
+    let approved = shell.read_with(cx, |shell, _| shell.sources().rules()[1].approved.clone());
     assert!(approved.is_none(), "changing placement must clear approval");
+    let count = shell.read_with(cx, |shell, _| shell.sources().rules().len());
     click(cx, "Simulate");
     assert_seen(cx, &["Simulation (no side effects)"]);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().rules().len()),
+        count
+    );
+    assert!(
+        shell
+            .read_with(cx, |shell, _| shell.sources().rules()[1].approved.clone())
+            .is_none()
+    );
 }
 
 #[gpui::test]

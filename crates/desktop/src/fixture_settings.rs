@@ -35,6 +35,8 @@ pub struct FixtureSettings {
     forge: RefCell<crate::sources::ForgeBoard>,
     secrets: RefCell<SecretBoard>,
     pub end_access_error: RefCell<Option<String>>,
+    pub create_rule_calls: std::rc::Rc<std::cell::Cell<usize>>,
+    pub create_rule_error: std::rc::Rc<RefCell<Option<String>>>,
     integrations: RefCell<Vec<Integration>>,
     panels: RefCell<Vec<PanelEntry>>,
     runbooks: RefCell<Vec<Runbook>>,
@@ -584,6 +586,8 @@ impl Default for FixtureSettings {
                 reads: vec![8, 3, 14, 6, 4, 19, 11, 2, 7, 16, 5, 9, 4, 13],
             }),
             end_access_error: RefCell::new(None),
+            create_rule_calls: std::rc::Rc::new(std::cell::Cell::new(0)),
+            create_rule_error: std::rc::Rc::new(RefCell::new(None)),
             integrations: RefCell::new(integrations()),
             panels: RefCell::new(default_panels()),
             runbooks: RefCell::new(runbooks()),
@@ -1838,9 +1842,13 @@ impl AutomationSource for FixtureSettings {
         fallback_to_auto: bool,
     ) -> Result<usize, String> {
         orbist_trace::skip!("In-memory automation draft creation");
+        self.create_rule_calls.set(self.create_rule_calls.get() + 1);
         let trimmed = name.trim();
         if trimmed.is_empty() {
             return Err("Name is required".to_owned());
+        }
+        if let Some(error) = self.create_rule_error.borrow_mut().take() {
+            return Err(error);
         }
         let mut rules = self.rules.borrow_mut();
         rules.push(Rule {

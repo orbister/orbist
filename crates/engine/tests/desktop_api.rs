@@ -13,7 +13,7 @@ use orbist_engine::desktop::{
     dismiss_proposal, identity_of, integrations, jobs, members, note_run, pause_runner_rule,
     pending_proposals, projects, propose_runbook, record_decision, record_turn, remove_integration,
     remove_job, remove_rule, remove_secret, retry_rule_run, rule_runs, rules, run_rules, runbooks,
-    save_identity, save_project, save_rule, save_secret, secrets, simulate_rule, slots, spends,
+    save_identity, save_project, save_rule, save_rule_at, save_secret, secrets, simulate_rule, slots, spends,
     traces, turns, usage_by_day,
 };
 use orbist_engine::execution::{
@@ -653,6 +653,88 @@ fn approved_rules_run_on_time_and_on_events_once() {
                 true
             ),
         ]
+    );
+}
+
+#[test]
+fn save_rule_at_clears_approval_when_placement_or_fallback_changes() {
+    let path = scratch("desktop-rule-save-clears-approval");
+    let mut engine = home(&path);
+    let now = 1_767_571_200_000;
+    let base = Rule {
+        id: 0,
+        name: "Daily audit".to_owned(),
+        project: None,
+        when: "every day at 08:30".to_owned(),
+        what: "Audit repo".to_owned(),
+        only_if: String::new(),
+        minutes: 30,
+        zone: "UTC".to_owned(),
+        approved: Some("When every day at 08:30, Audit repo".to_owned()),
+        placement: RulePlacement::Auto,
+        fallback_to_auto: false,
+    };
+    let id = save_rule_at(&mut engine, &base, Some(now)).unwrap();
+    let saved = rules(&engine)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == id)
+        .unwrap();
+    assert!(saved.approved.is_some());
+
+    save_rule_at(&mut engine, &saved, Some(now)).unwrap();
+    let unchanged = rules(&engine)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == id)
+        .unwrap();
+    assert!(unchanged.approved.is_some());
+
+    let pinned = Rule {
+        placement: RulePlacement::Pinned {
+            device: "workstation".to_owned(),
+            harness: "codex".to_owned(),
+            account: Some("acct".to_owned()),
+            model: None,
+        },
+        ..unchanged
+    };
+    save_rule_at(&mut engine, &pinned, Some(now)).unwrap();
+    let after_pin = rules(&engine)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == id)
+        .unwrap();
+    assert!(
+        after_pin.approved.is_none(),
+        "changing rule placement must clear approval"
+    );
+
+    let reapproved = Rule {
+        approved: Some(after_pin.declared()),
+        ..after_pin
+    };
+    save_rule_at(&mut engine, &reapproved, Some(now)).unwrap();
+    let reapproved_saved = rules(&engine)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == id)
+        .unwrap();
+    assert!(reapproved_saved.approved.is_some());
+
+    let toggled_fallback = Rule {
+        fallback_to_auto: true,
+        ..reapproved_saved
+    };
+    save_rule_at(&mut engine, &toggled_fallback, Some(now)).unwrap();
+    let after_fallback = rules(&engine)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == id)
+        .unwrap();
+    assert!(
+        after_fallback.approved.is_none(),
+        "changing fallback_to_auto must clear approval"
     );
 }
 
