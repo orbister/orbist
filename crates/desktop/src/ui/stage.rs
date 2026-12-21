@@ -562,7 +562,7 @@ fn composer(
         .debug_selector(|| "composer".to_owned())
         .left(px(100.0))
         .top(px(560.0))
-        .w(px(560.0))
+        .min_w(px(560.0))
         .h(px(48.0))
         .child(
             canvas(

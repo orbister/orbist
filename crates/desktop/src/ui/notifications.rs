@@ -75,7 +75,7 @@ struct Toast {
     running: Option<Instant>,
 }
 
-fn device_label(device: &str) -> String {
+pub(super) fn device_label(device: &str) -> String {
     orbist_trace::skip!("Translate only the fixed local-device label, never other names");
     if device.eq_ignore_ascii_case("this computer") {
         tr!("This computer").to_owned()
@@ -117,7 +117,7 @@ fn stack_room(width: f32, height: f32, composer: Option<(f32, f32)>) -> Option<(
     orbist_trace::skip!("Pure geometry that keeps toasts clear of the composer");
     let (right, bottom) = composer?;
     let beside = width - 24. - (right + STACK_GAP);
-    if beside >= 260. {
+    if beside >= 200. {
         return Some((beside.min(360.), height - 94.));
     }
     let below = height - bottom - STACK_GAP - STACK_BOTTOM;

@@ -471,13 +471,19 @@ pub fn status_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         control(
             "computer",
             Role::Label,
-            tr!("Computer {a0}", a0 = shell.workspace.computer()),
+            tr!(
+                "Computer {a0}",
+                a0 = super::notifications::device_label(shell.workspace.computer())
+            ),
         )
         .flex()
         .items_center()
         .gap(px(6.0))
         .child(dot(theme::accent(), 6.0))
-        .child(mono(shell.workspace.computer().to_owned(), 11.0)),
+        .child(mono(
+            super::notifications::device_label(shell.workspace.computer()),
+            11.0,
+        )),
     );
     let right = div().flex().items_center().gap(px(16.0)).children(
         shell

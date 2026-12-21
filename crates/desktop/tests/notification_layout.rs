@@ -6,7 +6,9 @@ use orbist_desktop::fixture::FixtureWorkspace;
 use orbist_desktop::flows::Scale;
 
 fn problems(cx: &mut gpui::VisualTestContext, what: &str) -> Vec<String> {
-    let _ = laid_out(cx);
+    for _ in 0..3 {
+        let _ = laid_out(cx);
+    }
     let items = laid_out(cx);
     let find = |name: &str| items.iter().find(|(l, _)| l == name).map(|(_, b)| *b);
     let (Some(stack), Some(composer)) = (find("notifications"), find("composer")) else {
