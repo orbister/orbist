@@ -201,7 +201,7 @@ fn surface_urgent_events_and_review_a_resized_burst(cx: &mut TestAppContext) {
                     cx,
                 );
             }
-        })
+        });
     });
     cx.simulate_resize(gpui::size(gpui::px(640.), gpui::px(480.)));
     assert_seen(cx, &["9 more", "Notice 9"]);
