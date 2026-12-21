@@ -511,3 +511,28 @@ fn the_schedule_preview_stays_inside_its_card(cx: &mut TestAppContext) {
     orbist_desktop::locale::choose("English");
     assert!(problems.is_empty(), "{problems:#?}");
 }
+
+#[gpui::test]
+fn german_integration_summary_keeps_the_count_and_target_readable(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::crowded(), SettingsTab::Appearance);
+    click(cx, "Size: 150%");
+    orbist_desktop::locale::choose("Deutsch");
+    common::show_settings(&shell, cx, SettingsTab::Integrations);
+    cx.simulate_resize(size(px(1280.0), px(4000.0)));
+    let items = laid_out(cx);
+    let problems = common::containment_problems(cx, "German integrations");
+    orbist_desktop::locale::choose("English");
+    assert_eq!(problems, Vec::<String>::new());
+    assert!(
+        items
+            .iter()
+            .any(|(text, bounds)| text == "text:3 von 5" && bounds.size.height < px(40.0))
+    );
+    assert!(
+        items
+            .iter()
+            .any(|(text, bounds)| text.contains("home-server")
+                && text.starts_with("text:")
+                && bounds.size.width >= px(180.0))
+    );
+}

@@ -110,7 +110,7 @@ fn settings_tab(name: &str) -> Option<SettingsTab> {
         "settings-automation" => SettingsTab::Automation,
         "settings-automation-rule" => SettingsTab::AutomationRule(0),
         "settings-integrations" | "settings-integrations-long" => SettingsTab::Integrations,
-        "settings-secrets" | "settings-secrets-long" => SettingsTab::Secrets,
+        "settings-secrets" | "settings-secrets-locked-long" => SettingsTab::Secrets,
         "settings-devices" | "settings-devices-long" => SettingsTab::Devices,
         "settings-personal-cloud" => SettingsTab::PersonalCloud,
         "settings-device-health" => SettingsTab::DeviceHealth(1),
@@ -232,11 +232,19 @@ fn settings_state(name: &str) -> Option<State> {
         if name.ends_with("-long") {
             state.workspace = FixtureWorkspace::crowded();
         }
-        if matches!(name, "settings-integrations-long" | "settings-secrets-long") {
-            state.prepare = Some(|shell, window, cx| {
-                crate::locale::choose("Deutsch");
-                shell.set_scale(crate::flows::Scale::Percent(150), window, cx);
-            });
+        if name == "settings-secrets-locked-long" {
+            state.workspace.settings_data.lock_keyring();
+        }
+        if matches!(
+            name,
+            "settings-integrations-long" | "settings-secrets-locked-long"
+        ) {
+            use crate::sources::AppearanceSource;
+            let settings = &state.workspace.settings_data;
+            let mut appearance = settings.appearance();
+            "Deutsch".clone_into(&mut appearance.language);
+            appearance.scale = 150;
+            settings.set_appearance(appearance);
         }
         return Some(state);
     }

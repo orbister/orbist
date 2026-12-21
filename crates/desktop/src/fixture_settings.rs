@@ -441,6 +441,11 @@ fn feedback() -> Feedback {
 }
 
 impl FixtureSettings {
+    pub fn lock_keyring(&self) {
+        orbist_trace::skip!("Simulate unavailable storage without changing the real vault");
+        self.secrets.borrow_mut().unlocked = false;
+    }
+
     pub fn set_refusals(&self, refusals: &[Constraint]) {
         orbist_trace::skip!("Sets example refusal messages");
         self.devices.borrow_mut().refusals = refusal_rows(refusals);
@@ -1396,7 +1401,14 @@ fn recent_tasks() -> Vec<TaskSpend> {
 
 impl SecretSource for FixtureSettings {
     fn secrets(&self) -> SecretBoard {
-        self.secrets.borrow().clone()
+        orbist_trace::skip!("Return simulated reference availability without credentials");
+        let mut board = self.secrets.borrow().clone();
+        if !board.unlocked {
+            for entry in &mut board.secrets {
+                entry.available = false;
+            }
+        }
+        board
     }
     fn end_access(&self, name: &str) -> Result<(), String> {
         orbist_trace::skip!("Update fixture metadata without touching credentials");

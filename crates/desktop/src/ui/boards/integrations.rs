@@ -283,14 +283,15 @@ fn summary(integration: &Integration, state: &PageState, cx: &mut Context<Shell>
         .child(
             mono(shown, 12.0)
                 .flex_1()
-                .min_w_0()
+                .min_w(px(180.0))
                 .text_color(theme::quiet()),
         )
         .children(command)
         .child(div().flex().gap(px(4.0)).children(dots))
         .child(
             mono(tr!("{on} of {total}", on = on, total = total), 12.0)
-                .w(px(48.0))
+                .flex_none()
+                .whitespace_nowrap()
                 .text_color(theme::quiet()),
         )
         .child(

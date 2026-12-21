@@ -505,7 +505,7 @@ width = 1280
 height = 1100
 
 [[state]]
-name = "settings-secrets-long"
+name = "settings-secrets-locked-long"
 width = 1280
 height = 1100
 design = "Settings"

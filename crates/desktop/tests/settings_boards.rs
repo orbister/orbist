@@ -454,3 +454,28 @@ fn project_page_renames_tags_and_sets_rigor(cx: &mut TestAppContext) {
     let count = shell.read_with(cx, |shell, _| shell.sources().projects().len());
     assert_eq!(count, 2);
 }
+
+#[gpui::test]
+fn locked_keyring_refuses_replacement_without_disclosing_the_draft(cx: &mut TestAppContext) {
+    let workspace = FixtureWorkspace::every_state();
+    workspace.settings_data.lock_keyring();
+    let (_, cx) = open_settings(cx, workspace, SettingsTab::Secrets);
+    assert_seen(cx, &["Keyring: system keyring · locked"]);
+    click(cx, "NPM_TOKEN: Replace");
+    click(cx, "New value");
+    type_into(cx, "locked-canary");
+    click(cx, "Confirm replacement");
+    assert_seen(
+        cx,
+        &[
+            "Unavailable",
+            "Confirm replacement",
+            "NPM_TOKEN: codex may use it for FM3K-121",
+        ],
+    );
+    assert!(
+        common::laid_out(cx)
+            .iter()
+            .all(|(label, _)| !label.contains("locked-canary"))
+    );
+}
