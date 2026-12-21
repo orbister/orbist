@@ -560,7 +560,6 @@ pub fn list_skills(
     let mut skills = Vec::new();
     let mut seen = BTreeSet::new();
 
-    // 1. Always-on built-in recovery/config skill
     skills.push(SkillRecord {
         slug: "orbist-config".to_owned(),
         name: "orbist-config".to_owned(),
@@ -574,7 +573,6 @@ pub fn list_skills(
     });
     seen.insert((0u64, "orbist-config".to_owned()));
 
-    // 2. Built-in skills (formerly built-in runbooks)
     for &(name, icon, steps, default_enabled, experimental) in &BUILT_IN {
         let slug = runbook_to_skill_slug(name);
         let enabled = built_in_skill_enabled(home, name, default_enabled)?;
@@ -592,7 +590,6 @@ pub fn list_skills(
         seen.insert((0u64, slug));
     }
 
-    // 3. Personal & project journal skills (includes migrated runbooks)
     let journal_skills: Vec<SkillRecord> = journal::list(home, SKILL_PREFIX)?;
     for mut record in journal_skills {
         let pid = record.project.unwrap_or(0);
@@ -611,7 +608,6 @@ pub fn list_skills(
         skills.push(record);
     }
 
-    // 4. Legacy un-migrated runbook fallback (read-only view before migration)
     for (key, book) in journal::entries::<Runbook>(home, RUNBOOK_PREFIX)? {
         let Some(rest) = key.strip_prefix(RUNBOOK_PREFIX) else {
             continue;
@@ -646,7 +642,6 @@ pub fn list_skills(
         });
     }
 
-    // 5. Personal SKILL.md files on disk under data/skills
     let personal_dir = personal_skills_dir(data);
     if let Ok(entries) = fs::read_dir(personal_dir) {
         for entry in entries.flatten() {
@@ -889,7 +884,6 @@ pub fn toggle_skill(
             &updated,
         )?);
     }
-    // Keep legacy built-in runbook toggle in sync for older peers
     if project == 0
         && let Some(&(name, _, steps, _, _)) = BUILT_IN
             .iter()

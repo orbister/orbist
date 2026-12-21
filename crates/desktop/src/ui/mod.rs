@@ -246,7 +246,7 @@ pub struct Shell {
     new_folder: Entity<InputState>,
     new_goal: Entity<InputState>,
     wording: Entity<InputState>,
-    forms: Forms,
+    pub(crate) forms: Forms,
     recording: Option<Command>,
     key_test_mode: bool,
     key_test_result: Option<String>,

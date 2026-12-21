@@ -332,7 +332,6 @@ fn runbooks_migrate_once_into_skills_and_duplicate_copy_returns_already_exists()
     let data = path.join("data");
     let alpha = ProjectId(1);
 
-    // Seed legacy built-in toggle (disabled), personal runbook, and project runbook
     work::enable_runbook(&mut home, ProjectId(0), "Rigor levels", false).unwrap();
     work::copy_runbook(&mut home, ProjectId(0), "Delivery judgment", ProjectId(0)).unwrap();
     assert!(matches!(
@@ -341,7 +340,6 @@ fn runbooks_migrate_once_into_skills_and_duplicate_copy_returns_already_exists()
     ));
     work::save_runbook(&mut home, alpha, "Release notes", "1. Draft changelog").unwrap();
 
-    // Migrate once
     let migrated = work::migrate_runbooks_to_skills(&mut home, &data).unwrap();
     assert!(migrated >= 3);
     assert_eq!(
@@ -349,7 +347,6 @@ fn runbooks_migrate_once_into_skills_and_duplicate_copy_returns_already_exists()
         0
     );
 
-    // Every former runbook appears as a skill with exact enabled state
     let skills = work::list_skills(&home, &data, Some(alpha.0)).unwrap();
     let rigor = skills.iter().find(|s| s.slug == "rigor-levels").unwrap();
     assert!(!rigor.enabled);
@@ -362,13 +359,11 @@ fn runbooks_migrate_once_into_skills_and_duplicate_copy_returns_already_exists()
     assert!(release.enabled);
     assert_eq!(release.project, Some(alpha.0));
 
-    // Legacy runbook record stays readable for older peers
     assert_eq!(
         work::applicable(&home, alpha).unwrap(),
         ["Release notes: 1. Draft changelog"]
     );
 
-    // Personal SKILL.md was materialized on disk and shows up in skill_bank
     assert!(
         work::personal_skills_dir(&data)
             .join("my-delivery-judgment")
@@ -387,13 +382,11 @@ fn runbooks_migrate_once_into_skills_and_duplicate_copy_returns_already_exists()
     assert!(bank.iter().any(|s| s.name == "release-notes"));
     assert!(!bank.iter().any(|s| s.name == "rigor-levels"));
 
-    // Duplicate built-in skill copy returns AlreadyExists (never OutOfScope)
     assert!(matches!(
         work::copy_built_in_skill(&mut home, &data, "Delivery judgment", 0),
         Err(work::MemoryError::AlreadyExists(ref name)) if name == "My Delivery judgment"
     ));
 
-    // Save, toggle, delete work cleanly
     let saved = work::save_skill(
         &mut home,
         &data,

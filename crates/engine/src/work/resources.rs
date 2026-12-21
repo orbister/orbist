@@ -28,7 +28,6 @@ pub fn skill_bank(
     }];
     let mut disabled =
         super::skills::disabled_skill_slugs(home, orbist_domain::projects::ProjectId(0))?;
-    // Built-in skills migrated from BUILT_IN runbooks
     for &(name, _, _, default_enabled, _) in &super::memory::BUILT_IN {
         if super::skills::built_in_skill_enabled(home, name, default_enabled)? {
             offered.push(Skill {

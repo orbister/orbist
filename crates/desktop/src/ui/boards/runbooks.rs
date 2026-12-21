@@ -211,7 +211,7 @@ fn notice_banner(notice: &SkillNotice, cx: &mut Context<Shell>) -> AnyElement {
                     border,
                 ))
                 .child(
-                    div()
+                    label(notice.message.clone())
                         .min_w_0()
                         .text_size(size_of(13.0))
                         .child(notice.message.clone()),

@@ -172,14 +172,12 @@ fn runbooks_show_the_whole_shelf(cx: &mut TestAppContext) {
 fn skills_view_copy_duplicate_new_edit_delete_and_dry_run_work_without_an_account(
     cx: &mut TestAppContext,
 ) {
-    let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Runbooks);
+    let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Runbooks);
     cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
-    // View works without an account
     click(cx, "Delivery judgment: View");
     assert_seen(cx, &["Skill preview", "Close viewer"]);
     click(cx, "Close viewer");
 
-    // Copy shows feedback and opens editor; second copy shows already exists, never role refusal
     click(cx, "Delivery judgment: Make your own");
     assert_seen(cx, &["Copied as My Delivery judgment", "Edit skill"]);
     click(cx, "Cancel edit");
@@ -187,7 +185,6 @@ fn skills_view_copy_duplicate_new_edit_delete_and_dry_run_work_without_an_accoun
     assert_seen(cx, &["My Delivery judgment already exists", "Open"]);
     assert!(!seen(cx, "outside the granted device or role"));
 
-    // New skill, Validate, dry-run Preview (missing sample fails with Retry), save, and delete
     click(cx, "New skill");
     click(cx, "Skill name");
     type_into(cx, "Deploy check");
@@ -196,24 +193,30 @@ fn skills_view_copy_duplicate_new_edit_delete_and_dry_run_work_without_an_accoun
     click(cx, "Preview steps");
     assert_seen(
         cx,
-        &["Retry preview", "Recent results", "No side effects ran"],
+        &[
+            "Retry preview",
+            "Recent results",
+            "Deploy check: Failed · step 1 · Dry run failed: 1 issue(s) found. No side effects ran.",
+        ],
     );
     click(cx, "Sample input for dry run");
     type_into(cx, "PR #42");
-    click(cx, "Preview steps");
-    assert_seen(cx, &["Read PR #42", "requires approval", "Passed"]);
+    click(cx, "Retry preview");
+    assert_seen(
+        cx,
+        &[
+            "1: Read PR #42",
+            "Deploy check: Passed · Dry run passed: 2 steps (1 would require approval). No side effects ran.",
+        ],
+    );
     click(cx, "Save skill");
     assert_seen(cx, &["Saved Deploy check"]);
     click(cx, "Delete skill");
     click(cx, "Confirm delete skill");
     assert_seen(cx, &["Skill deleted"]);
 
-    // Open folder reports status instead of doing nothing silently
     click(cx, "Open folder");
-    let notice = shell.read_with(cx, |shell, _| {
-        shell.pages.skill.notice.as_ref().map(|n| n.message.clone())
-    });
-    assert!(notice.is_some());
+    assert_seen(cx, &["Folder ready: ~/.local/state/orbist/skills"]);
 }
 
 #[gpui::test]
@@ -226,25 +229,24 @@ fn projects_validate_readiness_and_isolate_drafts_across_switch(cx: &mut TestApp
     cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
     assert_seen(cx, &["Readiness", "Validate project"]);
     click(cx, "Validate project");
-    // Type an unsaved draft into Project 0 and switch to Project 1
     click(cx, "Name: Edit");
     click(cx, "Project name");
     type_into(cx, "leaked-draft");
-    let before = shell.read_with(cx, |shell, cx| {
-        shell.forms.rename.read(cx).value().to_string()
-    });
-    assert_eq!(before, "leaked-draft");
     let second = shell.read_with(cx, |shell, _| {
         shell.sources().projects()[1].project.name.clone()
     });
     click(cx, "Back: Projects");
     click(cx, &format!("{second}: Open"));
-    let after = shell.read_with(cx, |shell, cx| {
-        shell.forms.rename.read(cx).value().to_string()
-    });
-    assert!(
-        after.is_empty(),
-        "draft leaked across project switch: {after}"
+    click(cx, "Name: Edit");
+    click(cx, "Project name");
+    type_into(cx, "isolated");
+    click(cx, "Name: Rename");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().projects()[1]
+            .project
+            .name
+            .clone()),
+        "isolated"
     );
 }
 
