@@ -47,6 +47,7 @@ pub fn task_job_scope(task: &str) -> String {
     format!("task/{task}")
 }
 
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionCleanupInput {
     pub running: bool,
@@ -87,6 +88,7 @@ impl fmt::Display for SessionCleanupRefusal {
     }
 }
 
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionCleanupPlan {
     pub stop_local_process: bool,
@@ -333,6 +335,7 @@ fn all_task_history_keys(
     Ok(keys.into_iter().collect())
 }
 
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskDeletionPreview {
     pub task: String,

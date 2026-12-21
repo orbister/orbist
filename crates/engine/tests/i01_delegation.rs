@@ -907,8 +907,8 @@ fn session_cleanup_terminates_only_exact_registered_process_tree() {
         "unrelated sibling process must remain running"
     );
     assert!(HostProcesses.identity(sibling_pid).is_some());
-    let _ = sibling.kill();
-    let _ = sibling.wait();
+    drop(sibling.kill());
+    drop(sibling.wait());
 }
 
 #[test]

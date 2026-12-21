@@ -571,7 +571,11 @@ impl Service {
                             .send(Report::Started(started_task, pid, identity, recorded_tx))
                             .is_ok()
                         {
-                            let _ = recorded_rx.recv();
+                            if let Err(error) = recorded_rx.recv() {
+                                orbist_trace::err!(
+                                    "dropped spawned-process acknowledgement: {error}"
+                                );
+                            }
                         }
                     },
                 );

@@ -983,7 +983,9 @@ pub(crate) fn clean_session(
             updated_at: now,
             value,
         });
-        let _ = home.commit_with(None, &[change]);
+        if let Err(error) = home.commit_with(None, &[change]) {
+            orbist_trace::err!("cannot store cleanup receipt for {task}: {error}");
+        }
     }
     if !remote_offline && let Some(worker) = outcome.queued_remote.as_ref() {
         drop(work::dispatch_pending_remote_cleanups(

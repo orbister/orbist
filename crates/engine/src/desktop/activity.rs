@@ -139,10 +139,10 @@ fn linux_proc_stat(pid: u32) -> Option<(char, u32, u32, u64)> {
     let close = stat.rfind(')')?;
     let mut fields = stat.get(close + 1..)?.split_whitespace();
     let state = fields.next()?.chars().next()?;
-    let ppid = fields.next()?.parse::<u32>().ok()?;
-    let pgid = fields.next()?.parse::<u32>().ok()?;
+    let parent = fields.next()?.parse::<u32>().ok()?;
+    let group = fields.next()?.parse::<u32>().ok()?;
     let started = fields.nth(16)?.parse::<u64>().ok()?;
-    Some((state, ppid, pgid, started))
+    Some((state, parent, group, started))
 }
 
 #[cfg(target_os = "linux")]
@@ -249,7 +249,11 @@ fn terminate_linux_tree(pid: u32) -> bool {
         if linux_pid_alive(target, started)
             && let Some(raw) = i32::try_from(target).ok().and_then(Pid::from_raw)
         {
-            let _ = kill_process(raw, Signal::TERM);
+            if let Err(error) = kill_process(raw, Signal::TERM)
+                && error != rustix::io::Errno::SRCH
+            {
+                orbist_trace::err!("cannot signal pid {target} with TERM: {error}");
+            }
         }
     }
     let term_deadline = Instant::now() + Duration::from_millis(500);
@@ -264,7 +268,11 @@ fn terminate_linux_tree(pid: u32) -> bool {
             if linux_pid_alive(target, started)
                 && let Some(raw) = i32::try_from(target).ok().and_then(Pid::from_raw)
             {
-                let _ = kill_process(raw, Signal::KILL);
+                if let Err(error) = kill_process(raw, Signal::KILL)
+                    && error != rustix::io::Errno::SRCH
+                {
+                    orbist_trace::err!("cannot signal pid {target} with KILL: {error}");
+                }
             }
         }
         let kill_deadline = Instant::now() + Duration::from_millis(300);
@@ -294,15 +302,15 @@ fn unix_ps_snapshot() -> std::collections::BTreeMap<u32, (u32, u32, bool)> {
         let Some(pid) = parts.next().and_then(|s| s.parse::<u32>().ok()) else {
             continue;
         };
-        let Some(ppid) = parts.next().and_then(|s| s.parse::<u32>().ok()) else {
+        let Some(parent) = parts.next().and_then(|s| s.parse::<u32>().ok()) else {
             continue;
         };
-        let Some(pgid) = parts.next().and_then(|s| s.parse::<u32>().ok()) else {
+        let Some(group) = parts.next().and_then(|s| s.parse::<u32>().ok()) else {
             continue;
         };
         let stat = parts.next().unwrap_or_default();
         let alive = !stat.starts_with('Z') && !stat.starts_with('X');
-        map.insert(pid, (ppid, pgid, alive));
+        map.insert(pid, (parent, group, alive));
     }
     map
 }
@@ -376,7 +384,11 @@ fn terminate_unix_tree(pid: u32) -> bool {
         if is_still_alive(target, id)
             && let Some(raw) = i32::try_from(target).ok().and_then(Pid::from_raw)
         {
-            let _ = kill_process(raw, Signal::TERM);
+            if let Err(error) = kill_process(raw, Signal::TERM)
+                && error != rustix::io::Errno::SRCH
+            {
+                orbist_trace::err!("cannot signal pid {target} with TERM: {error}");
+            }
         }
     }
     let term_deadline = Instant::now() + Duration::from_millis(500);
@@ -388,7 +400,11 @@ fn terminate_unix_tree(pid: u32) -> bool {
             if is_still_alive(target, id)
                 && let Some(raw) = i32::try_from(target).ok().and_then(Pid::from_raw)
             {
-                let _ = kill_process(raw, Signal::KILL);
+                if let Err(error) = kill_process(raw, Signal::KILL)
+                    && error != rustix::io::Errno::SRCH
+                {
+                    orbist_trace::err!("cannot signal pid {target} with KILL: {error}");
+                }
             }
         }
         let kill_deadline = Instant::now() + Duration::from_millis(300);
