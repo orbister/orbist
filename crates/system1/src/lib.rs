@@ -513,11 +513,6 @@ pub fn select<'a>(
         .iter()
         .filter(|s| approved.is_none_or(|ids| ids.contains(&s.id)))
         .filter_map(|s| {
-            if s.keywords.is_empty() {
-                return terms
-                    .contains(s.category.to_lowercase().as_str())
-                    .then_some((std::cmp::Reverse(1), s));
-            }
             let mut matches = BTreeSet::new();
             matches.extend(
                 s.keywords
