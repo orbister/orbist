@@ -949,6 +949,40 @@ impl LiveWorkspace {
         })
     }
 
+    fn pool_or_delivery_request(
+        &self,
+        card: &Card,
+        id: &str,
+        answer: &str,
+    ) -> Option<(&'static str, LocalRequest)> {
+        orbist_trace::skip!("Maps pool switch and delivery card answers to local requests");
+        if card.chip == Chip::Attention
+            && let Some(task) = id.strip_prefix("pool/")
+            && let Some(account) = answer.strip_prefix("Switch to ")
+        {
+            return Some((
+                "switch_account",
+                LocalRequest::SwitchHeldAccount {
+                    task: task.to_owned(),
+                    account: account.to_owned(),
+                },
+            ));
+        }
+        if card.chip == Chip::Merge
+            && let Some(task) = id.strip_prefix("delivery/")
+        {
+            return Some((
+                "deliver",
+                LocalRequest::Deliver {
+                    task: task.to_owned(),
+                    update: self.updates.get(id).cloned().unwrap_or_default(),
+                    action: answer.to_owned(),
+                },
+            ));
+        }
+        None
+    }
+
     fn approval_request(id: String, answer: &str) -> (&'static str, LocalRequest) {
         orbist_trace::skip!("decide traces the selected approval action");
         if answer == "Always for this project" {
@@ -1452,40 +1486,6 @@ impl Workspace for LiveWorkspace {
         let result = save_copy(Path::new(folder), name, &into);
         orbist_trace::event!("desktop.artifact_save", "mate": mate, "ok": result.is_ok());
         result
-    }
-
-    fn pool_or_delivery_request(
-        &self,
-        card: &Card,
-        id: &str,
-        answer: &str,
-    ) -> Option<(&'static str, LocalRequest)> {
-        orbist_trace::skip!("Maps pool switch and delivery card answers to local requests");
-        if card.chip == Chip::Attention
-            && let Some(task) = id.strip_prefix("pool/")
-            && let Some(account) = answer.strip_prefix("Switch to ")
-        {
-            return Some((
-                "switch_account",
-                LocalRequest::SwitchHeldAccount {
-                    task: task.to_owned(),
-                    account: account.to_owned(),
-                },
-            ));
-        }
-        if card.chip == Chip::Merge
-            && let Some(task) = id.strip_prefix("delivery/")
-        {
-            return Some((
-                "deliver",
-                LocalRequest::Deliver {
-                    task: task.to_owned(),
-                    update: self.updates.get(id).cloned().unwrap_or_default(),
-                    action: answer.to_owned(),
-                },
-            ));
-        }
-        None
     }
 
     fn decide(&self, card: &Card, answer: &str, replies: bool) -> Result<(), String> {
