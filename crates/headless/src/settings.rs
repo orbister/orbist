@@ -981,12 +981,12 @@ pub(crate) fn clean_session(
         && !outcome.history_deleted
     {
         let value = serde_json::to_value(&outcome).map_err(text)?;
-        let change = orbist_store::Change::Put {
+        let change = orbist_store::Change::Put(orbist_store::Record {
             scope: orbist_store::Scope::Engine,
             key,
+            updated_at: now,
             value,
-            at: now,
-        };
+        });
         drop(home.commit_with(None, &[change]));
     }
     if !remote_offline

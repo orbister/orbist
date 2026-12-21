@@ -1137,37 +1137,47 @@ fn session_cleanup_preserves_unresolved_jobs_on_unsupported_identity_and_protect
     );
 
     // Pinned canvas note must block deletion via is_pinned_for_cleanup
-    desktop::pin_note(&mut coord, &task_cp.0, "summary", "keep me").unwrap();
+    let note = orbist_protocol::PinnedNoteView {
+        id: "note-cp".into(),
+        task: task_cp.0.clone(),
+        mate: "global".into(),
+        title: "Pinned".into(),
+        summary: "keep me".into(),
+        links: Vec::new(),
+        files: Vec::new(),
+        pr: None,
+    };
+    desktop::pin_note(&mut coord, &note).unwrap();
     assert!(work::is_pinned_for_cleanup(&coord, &task_cp).unwrap());
     let preview_pinned =
         work::preview_task_deletion(&coord, &task_cp, false, None, false).unwrap();
     assert!(preview_pinned.pinned);
 
     // Unpin note, add Scope::Checkpoints records, verify preview & deletion remove only task_cp
-    desktop::unpin_note(&mut coord, &task_cp.0).unwrap();
+    desktop::unpin_note(&mut coord, &note.id).unwrap();
     assert!(!work::is_pinned_for_cleanup(&coord, &task_cp).unwrap());
     coord
         .commit_with(
             None,
             &[
-                Change::Put {
+                Change::Put(orbist_store::Record {
                     scope: Scope::Checkpoints,
                     key: task_cp.0.clone(),
+                    updated_at: 1,
                     value: serde_json::json!({"captured_at": 1}),
-                    at: 1,
-                },
-                Change::Put {
+                }),
+                Change::Put(orbist_store::Record {
                     scope: Scope::Checkpoints,
                     key: format!("{}@00000000000000000001", task_cp.0),
+                    updated_at: 1,
                     value: serde_json::json!({"captured_at": 1}),
-                    at: 1,
-                },
-                Change::Put {
+                }),
+                Change::Put(orbist_store::Record {
                     scope: Scope::Checkpoints,
                     key: task_other.0.clone(),
+                    updated_at: 1,
                     value: serde_json::json!({"captured_at": 1}),
-                    at: 1,
-                },
+                }),
             ],
         )
         .unwrap();

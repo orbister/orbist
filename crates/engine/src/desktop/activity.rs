@@ -249,7 +249,7 @@ fn terminate_linux_tree(pid: u32) -> bool {
         if linux_pid_alive(target, started)
             && let Some(raw) = i32::try_from(target).ok().and_then(Pid::from_raw)
         {
-            drop(kill_process(raw, Signal::TERM));
+            let _ = kill_process(raw, Signal::TERM);
         }
     }
     let term_deadline = Instant::now() + Duration::from_millis(500);
@@ -266,7 +266,7 @@ fn terminate_linux_tree(pid: u32) -> bool {
             if linux_pid_alive(target, started)
                 && let Some(raw) = i32::try_from(target).ok().and_then(Pid::from_raw)
             {
-                drop(kill_process(raw, Signal::KILL));
+                let _ = kill_process(raw, Signal::KILL);
             }
         }
         let kill_deadline = Instant::now() + Duration::from_millis(300);
@@ -379,7 +379,7 @@ fn terminate_unix_tree(pid: u32) -> bool {
         if is_still_alive(target, id)
             && let Some(raw) = i32::try_from(target).ok().and_then(Pid::from_raw)
         {
-            drop(kill_process(raw, Signal::TERM));
+            let _ = kill_process(raw, Signal::TERM);
         }
     }
     let term_deadline = Instant::now() + Duration::from_millis(500);
@@ -393,7 +393,7 @@ fn terminate_unix_tree(pid: u32) -> bool {
             if is_still_alive(target, id)
                 && let Some(raw) = i32::try_from(target).ok().and_then(Pid::from_raw)
             {
-                drop(kill_process(raw, Signal::KILL));
+                let _ = kill_process(raw, Signal::KILL);
             }
         }
         let kill_deadline = Instant::now() + Duration::from_millis(300);
