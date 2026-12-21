@@ -174,16 +174,18 @@ fn notice_banner(notice: &SkillNotice, cx: &mut Context<Shell>) -> AnyElement {
     } else {
         theme::accent()
     };
-    let action = notice.action_label.clone().zip(notice.action_slug.clone()).map(
-        |(action_label, slug)| {
+    let action = notice
+        .action_label
+        .clone()
+        .zip(notice.action_slug.clone())
+        .map(|(action_label, slug)| {
             let intent = if notice.open_editor {
                 Intent::EditSkill(slug)
             } else {
                 Intent::ViewSkill(slug)
             };
             outline(action_label.clone(), action_label, intent, cx)
-        },
-    );
+        });
     card()
         .border_color(border)
         .p(px(12.0))
@@ -300,7 +302,9 @@ fn viewer_card(skill: &SkillItem, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 fn editor_card(shell: &Shell, editor: &SkillEditor, cx: &mut Context<Shell>) -> AnyElement {
-    orbist_trace::skip!("Renders skill editor with validation and side-effect-free dry-run preview");
+    orbist_trace::skip!(
+        "Renders skill editor with validation and side-effect-free dry-run preview"
+    );
     let projects = shell.sources().projects();
     let mut scope_options = vec![(tr!("Personal").to_owned(), Intent::SkillScope(0))];
     if let Some(current_project) = projects.first() {
@@ -311,14 +315,9 @@ fn editor_card(shell: &Shell, editor: &SkillEditor, cx: &mut Context<Shell>) -> 
     }
     let scope_idx = usize::from(editor.project != 0);
     let mut actions = vec![
-        outline(
-            tr!("Save skill"),
-            tr!("Save"),
-            Intent::SaveSkill,
-            cx,
-        )
-        .border_color(theme::accent())
-        .into_any_element(),
+        outline(tr!("Save skill"), tr!("Save"), Intent::SaveSkill, cx)
+            .border_color(theme::accent())
+            .into_any_element(),
         outline(
             tr!("Validate skill"),
             tr!("Validate"),

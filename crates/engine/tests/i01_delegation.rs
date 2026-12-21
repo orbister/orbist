@@ -344,7 +344,10 @@ fn runbooks_migrate_once_into_skills_and_duplicate_copy_returns_already_exists()
     // Migrate once
     let migrated = work::migrate_runbooks_to_skills(&mut home, &data).unwrap();
     assert!(migrated >= 3);
-    assert_eq!(work::migrate_runbooks_to_skills(&mut home, &data).unwrap(), 0);
+    assert_eq!(
+        work::migrate_runbooks_to_skills(&mut home, &data).unwrap(),
+        0
+    );
 
     // Every former runbook appears as a skill with exact enabled state
     let skills = work::list_skills(&home, &data, Some(alpha.0)).unwrap();

@@ -520,6 +520,7 @@ fn assign(home: &mut Coordinator, wanted: &Assign) -> Result<Value, String> {
 }
 
 fn runbook(home: &mut Coordinator, agent: &str, name: &str) -> Result<Value, String> {
+    orbist_trace::skip!("Read-only MCP lookup of enabled runbook or migrated skill");
     let (target, _) = known(home, agent)?;
     if let Some(book) = desktop::runbooks(home)
         .map_err(text)?

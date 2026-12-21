@@ -816,8 +816,10 @@ fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> L
             steps,
         } => work::save_runbook(home, ProjectId(project), &name, &steps).map_err(text),
         LocalRequest::ListSkills { project } => {
-            let _ = work::migrate_runbooks_to_skills(home, data);
-            let folder = work::personal_skills_dir(data).to_string_lossy().into_owned();
+            drop(work::migrate_runbooks_to_skills(home, data));
+            let folder = work::personal_skills_dir(data)
+                .to_string_lossy()
+                .into_owned();
             return output(
                 work::list_skills(home, data, project)
                     .map(|skills| json!({ "skills": skills, "folder": folder }))

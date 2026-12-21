@@ -1063,6 +1063,22 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::EditMcp(..)
         | Intent::SaveMcp
         | Intent::Policy(..)
+        | Intent::ViewSkill(_)
+        | Intent::CloseSkillView
+        | Intent::NewSkill
+        | Intent::EditSkill(_)
+        | Intent::CancelSkillEdit
+        | Intent::SaveSkill
+        | Intent::SkillScope(_)
+        | Intent::PromptDeleteSkill
+        | Intent::ConfirmDeleteSkill(..)
+        | Intent::CancelDeleteSkill
+        | Intent::ToggleSkill(..)
+        | Intent::ValidateSkill
+        | Intent::PreviewSkill
+        | Intent::OpenSkillsFolder
+        | Intent::ValidateProject(_)
+        | Intent::ProjectRecovery(..)
         | Intent::RunMcp(..)
         | Intent::ConfirmMcp
         | Intent::NeedsAccount

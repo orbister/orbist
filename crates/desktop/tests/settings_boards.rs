@@ -194,7 +194,10 @@ fn skills_view_copy_duplicate_new_edit_delete_and_dry_run_work_without_an_accoun
     click(cx, "Steps or instructions");
     type_into(cx, "1. Read {{input}}\n2. git push origin main");
     click(cx, "Preview steps");
-    assert_seen(cx, &["Retry preview", "Recent results", "No side effects ran"]);
+    assert_seen(
+        cx,
+        &["Retry preview", "Recent results", "No side effects ran"],
+    );
     click(cx, "Sample input for dry run");
     type_into(cx, "PR #42");
     click(cx, "Preview steps");
@@ -208,12 +211,7 @@ fn skills_view_copy_duplicate_new_edit_delete_and_dry_run_work_without_an_accoun
     // Open folder reports status instead of doing nothing silently
     click(cx, "Open folder");
     let notice = shell.read_with(cx, |shell, _| {
-        shell
-            .pages
-            .skill
-            .notice
-            .as_ref()
-            .map(|n| n.message.clone())
+        shell.pages.skill.notice.as_ref().map(|n| n.message.clone())
     });
     assert!(notice.is_some());
 }
@@ -244,7 +242,10 @@ fn projects_validate_readiness_and_isolate_drafts_across_switch(cx: &mut TestApp
     let after = shell.read_with(cx, |shell, cx| {
         shell.forms.rename.read(cx).value().to_string()
     });
-    assert!(after.is_empty(), "draft leaked across project switch: {after}");
+    assert!(
+        after.is_empty(),
+        "draft leaked across project switch: {after}"
+    );
 }
 
 #[gpui::test]

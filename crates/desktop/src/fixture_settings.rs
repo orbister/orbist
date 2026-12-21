@@ -1773,7 +1773,7 @@ impl RunbookSource for FixtureSettings {
     }
     fn copy_runbook(&self, name: &str) {
         orbist_trace::skip!("Preview copies are confined to the fixture");
-        let _ = self.copy_runbook_result(name);
+        drop(self.copy_runbook_result(name));
     }
     fn copy_runbook_result(&self, name: &str) -> Result<String, String> {
         orbist_trace::skip!("Preview copies check for duplicates and stay in memory");
@@ -1801,6 +1801,7 @@ impl RunbookSource for FixtureSettings {
     }
 
     fn toggle_runbook(&self, name: &str) {
+        orbist_trace::skip!("In-memory fixture toggle for skill/runbook");
         let slug = orbist_engine::work::runbook_to_skill_slug(name);
         for runbook in self.runbooks.borrow_mut().iter_mut() {
             if runbook.name == name
@@ -1817,7 +1818,7 @@ impl RunbookSource for FixtureSettings {
             if orbist_engine::work::runbook_to_skill_slug(&runbook.name) == slug
                 || runbook.name == slug
             {
-                    runbook.on = enabled;
+                runbook.on = enabled;
             }
         }
         Ok(())
@@ -1848,10 +1849,9 @@ impl RunbookSource for FixtureSettings {
             description.trim().to_owned()
         };
         let mut books = self.runbooks.borrow_mut();
-        if let Some(existing) = books
-            .iter_mut()
-            .find(|b| b.yours && orbist_engine::work::runbook_to_skill_slug(&b.name) == validation.slug)
-        {
+        if let Some(existing) = books.iter_mut().find(|b| {
+            b.yours && orbist_engine::work::runbook_to_skill_slug(&b.name) == validation.slug
+        }) {
             existing.name = trimmed.clone();
             existing.hint = hint.clone();
             existing.on = enabled;
@@ -1889,9 +1889,9 @@ impl RunbookSource for FixtureSettings {
 
     fn delete_skill(&self, _project: u64, slug: &str) -> Result<(), String> {
         orbist_trace::skip!("Fixture skill delete removes from in-memory list");
-        self.runbooks.borrow_mut().retain(|b| {
-            !b.yours || orbist_engine::work::runbook_to_skill_slug(&b.name) != slug
-        });
+        self.runbooks
+            .borrow_mut()
+            .retain(|b| !b.yours || orbist_engine::work::runbook_to_skill_slug(&b.name) != slug);
         Ok(())
     }
     fn proposal(&self) -> Option<Vec<Fact>> {

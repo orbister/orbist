@@ -26,7 +26,8 @@ pub fn skill_bank(
         name: "orbist-config".into(),
         source: Source::BuiltIn,
     }];
-    let mut disabled = super::skills::disabled_skill_slugs(home, orbist_domain::projects::ProjectId(0))?;
+    let mut disabled =
+        super::skills::disabled_skill_slugs(home, orbist_domain::projects::ProjectId(0))?;
     // Built-in skills migrated from BUILT_IN runbooks
     for &(name, _, _, default_enabled, _) in &super::memory::BUILT_IN {
         if super::skills::built_in_skill_enabled(home, name, default_enabled)? {
@@ -59,13 +60,18 @@ pub fn skill_bank(
             }
         }
     };
-    for skill in super::skills::enabled_journal_skills(home, orbist_domain::projects::ProjectId(0))? {
+    for skill in super::skills::enabled_journal_skills(home, orbist_domain::projects::ProjectId(0))?
+    {
         offered.push(Skill {
             name: skill.slug,
             source: Source::Personal,
         });
     }
-    discover_dir(&mut offered, &super::skills::personal_skills_dir(data), &Source::Personal);
+    discover_dir(
+        &mut offered,
+        &super::skills::personal_skills_dir(data),
+        &Source::Personal,
+    );
     if let Some(folder) = std::env::home_dir() {
         discover(&mut offered, &folder, &Source::Personal);
     }
@@ -132,6 +138,7 @@ pub struct Skill {
 
 #[must_use]
 pub fn resolve_skills(offered: &[Skill], disabled_in_project: &BTreeSet<String>) -> Vec<Skill> {
+    orbist_trace::skip!("Pure skill precedence resolution");
     let listed: BTreeSet<&str> = offered
         .iter()
         .filter(|skill| skill.source == Source::Personal)

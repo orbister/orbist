@@ -2313,18 +2313,16 @@ impl Shell {
             }
             Intent::ProjectRecovery(index, target) => {
                 orbist_trace::event!("desktop.project_recovery", "project": *index, "target": *target);
+                let sources = self.workspace.sources();
                 match *target {
-                    "accounts" => self.pages.open(SettingsTab::Intelligence, self.sources()),
-                    "devices" => self.pages.open(SettingsTab::Devices, self.sources()),
+                    "accounts" => self.pages.open(SettingsTab::Intelligence, sources),
+                    "devices" => self.pages.open(SettingsTab::Devices, sources),
                     "folder" => {
-                        self.pages.open(SettingsTab::Projects, self.sources());
+                        self.pages.open(SettingsTab::Projects, sources);
                         self.pages.menu = Some(boards::projects::FOLDER_FORM.to_owned());
                     }
-                    "repository" => {
-                        self.pages.open(SettingsTab::ProjectPage(*index), self.sources());
-                    }
-                    "cap" => {
-                        self.pages.open(SettingsTab::ProjectPage(*index), self.sources());
+                    "repository" | "cap" => {
+                        self.pages.open(SettingsTab::ProjectPage(*index), sources);
                     }
                     _ => {}
                 }
@@ -2495,10 +2493,10 @@ impl Shell {
                 let summary = if ok {
                     tr!("Validation passed").to_owned()
                 } else {
-                    validation
-                        .errors
-                        .first()
-                        .map_or_else(|| tr!("Validation failed").to_owned(), |e| e.message.clone())
+                    validation.errors.first().map_or_else(
+                        || tr!("Validation failed").to_owned(),
+                        |e| e.message.clone(),
+                    )
                 };
                 let slug = validation.slug.clone();
                 self.pages.skill.last_validation = Some(validation);

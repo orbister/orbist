@@ -3406,7 +3406,10 @@ impl RunbookSource for Home {
                 .get("skills")
                 .and_then(|v| serde_json::from_value::<Vec<work::SkillRecord>>(v.clone()).ok())
                 .unwrap_or_default(),
-            _ => report(work::list_skills(&self.coordinator(), &self.folder, project), "list skills"),
+            _ => report(
+                work::list_skills(&self.coordinator(), &self.folder, project),
+                "list skills",
+            ),
         };
         records
             .into_iter()
@@ -3457,7 +3460,7 @@ impl RunbookSource for Home {
     fn copy_runbook(&self, name: &str) {
         orbist_trace::skip!("Copy is recorded by the coordinator");
         if let Err(err) = self.copy_runbook_result(name) {
-            report::<()>(Err(err), "copy skill");
+            report(Err(err), "copy skill");
         }
     }
 

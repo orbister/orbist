@@ -1553,7 +1553,10 @@ mod readiness_tests {
         let broken = evaluate_project_readiness(false, 0, 0, 1, None, true, 0, false);
         assert!(!broken.ok);
         let targets: Vec<&str> = broken.issues.iter().map(|i| i.recovery_target).collect();
-        assert_eq!(targets, ["folder", "repository", "accounts", "cap", "devices"]);
+        assert_eq!(
+            targets,
+            ["folder", "repository", "accounts", "cap", "devices"]
+        );
 
         let no_workers = evaluate_project_readiness(true, 1, 1, 0, None, false, 0, false);
         assert_eq!(no_workers.issues.len(), 1);

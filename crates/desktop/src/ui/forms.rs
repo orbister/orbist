@@ -87,11 +87,10 @@ impl Forms {
             private_instructions: input(tr!("Private rules on this computer"), false),
             skill_name: input(tr!("Skill name"), false),
             skill_description: input(tr!("Short description"), false),
-            skill_body: cx.new(|cx| {
-                InputState::new(window, cx)
-                    .multi_line(true)
-                    .placeholder(tr!("Steps or instructions (use {{input}} for sample data)"))
-            }),
+            skill_body: input(
+                tr!("Steps or instructions (use {{input}} for sample data)"),
+                false,
+            ),
             skill_sample: input(tr!("Sample input for dry run"), false),
         }
     }

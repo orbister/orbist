@@ -218,8 +218,17 @@ pub fn classify_step_risk(step: &str) -> &'static str {
         return "network";
     }
     let writes = [
-        "write", "edit", "delete", "remove", "rm ", "modify", "commit", "save ", "create ",
-        "overwrite", "install",
+        "write",
+        "edit",
+        "delete",
+        "remove",
+        "rm ",
+        "modify",
+        "commit",
+        "save ",
+        "create ",
+        "overwrite",
+        "install",
     ];
     if writes.iter().any(|word| lower.contains(word)) {
         return "writes";
@@ -300,7 +309,9 @@ pub fn validate_skill(name: &str, description: &str, body: &str) -> SkillValidat
                 .to_owned(),
             step_index: None,
         });
-    } else if trimmed_name.contains('/') || trimmed_name.contains('\\') || trimmed_name.contains("..")
+    } else if trimmed_name.contains('/')
+        || trimmed_name.contains('\\')
+        || trimmed_name.contains("..")
     {
         errors.push(SkillIssue {
             field: "name".to_owned(),
@@ -352,10 +363,7 @@ pub fn preview_skill(
         let mut rendered = text.clone();
         if text.contains("{{input}}") || text.contains("{{sample}}") {
             if sample.is_empty() {
-                let message = format!(
-                    "Step {} needs sample input for {{{{input}}}}",
-                    index + 1
-                );
+                let message = format!("Step {} needs sample input for {{{{input}}}}", index + 1);
                 errors.push(SkillIssue {
                     field: "sample".to_owned(),
                     message: message.clone(),
@@ -452,7 +460,7 @@ fn remove_personal_skill_file(data: &Path, slug: &str) {
     }
     let dir = personal_skills_dir(data).join(slug);
     if dir.is_dir() {
-        let _ = fs::remove_dir_all(dir);
+        drop(fs::remove_dir_all(dir));
     }
 }
 
@@ -497,17 +505,13 @@ pub fn migrate_runbooks_to_skills(
         let is_built_in = project_id == 0 && BUILT_IN.iter().any(|entry| entry.0 == book.name);
         if is_built_in {
             let ek = skill_enabled_key(ProjectId(0), &slug);
-            if seen_keys.insert(ek.clone())
-                && journal::get::<bool>(home, &ek)?.is_none()
-            {
+            if seen_keys.insert(ek.clone()) && journal::get::<bool>(home, &ek)?.is_none() {
                 changes.push(journal::put(ek, &book.enabled)?);
                 migrated += 1;
             }
         } else {
             let sk = skill_key(ProjectId(project_id), &slug);
-            if seen_keys.insert(sk.clone())
-                && journal::get::<SkillRecord>(home, &sk)?.is_none()
-            {
+            if seen_keys.insert(sk.clone()) && journal::get::<SkillRecord>(home, &sk)?.is_none() {
                 let record = SkillRecord {
                     slug: slug.clone(),
                     name: book.name.clone(),
@@ -540,12 +544,13 @@ pub fn migrate_runbooks_to_skills(
     changes.push(journal::put(MIGRATED_RUNBOOKS_KEY.to_owned(), &true)?);
     home.commit_with(None, &changes)?;
     for record in files_to_write {
-        let _ = write_personal_skill_file(data, &record);
+        drop(write_personal_skill_file(data, &record));
     }
     orbist_trace::event!("skills.runbooks_migrated", "count": migrated);
     Ok(migrated)
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn list_skills(
     home: &Coordinator,
     data: &Path,
@@ -597,7 +602,9 @@ pub fn list_skills(
         {
             continue;
         }
-        if let Some(enabled) = journal::get::<bool>(home, &skill_enabled_key(ProjectId(pid), &record.slug))? {
+        if let Some(enabled) =
+            journal::get::<bool>(home, &skill_enabled_key(ProjectId(pid), &record.slug))?
+        {
             record.enabled = enabled;
         }
         seen.insert((pid, record.slug.clone()));
@@ -654,8 +661,8 @@ pub fn list_skills(
                 continue;
             };
             let (name, description, body) = parse_skill_md(&raw, &slug);
-            let enabled =
-                journal::get::<bool>(home, &skill_enabled_key(ProjectId(0), &slug))?.unwrap_or(true);
+            let enabled = journal::get::<bool>(home, &skill_enabled_key(ProjectId(0), &slug))?
+                .unwrap_or(true);
             seen.insert((0, slug.clone()));
             skills.push(SkillRecord {
                 slug,
@@ -681,7 +688,8 @@ pub(crate) fn enabled_journal_skills(
     orbist_trace::skip!("Read-only lookup of enabled journal skills for launch context");
     let mut out = Vec::new();
     for mut record in journal::list::<SkillRecord>(home, &skill_prefix(project))? {
-        if let Some(enabled) = journal::get::<bool>(home, &skill_enabled_key(project, &record.slug))?
+        if let Some(enabled) =
+            journal::get::<bool>(home, &skill_enabled_key(project, &record.slug))?
         {
             record.enabled = enabled;
         }
@@ -810,9 +818,11 @@ pub fn copy_built_in_skill(
     let exists_journal =
         journal::get::<SkillRecord>(home, &skill_key(ProjectId(target_project), &copy_slug))?
             .is_some();
-    let exists_legacy =
-        journal::get::<Runbook>(home, &runbook_key_pub(ProjectId(target_project), &copy_name))?
-            .is_some();
+    let exists_legacy = journal::get::<Runbook>(
+        home,
+        &runbook_key_pub(ProjectId(target_project), &copy_name),
+    )?
+    .is_some();
     let exists_disk = target_project == 0
         && personal_skills_dir(data)
             .join(&copy_slug)
@@ -870,8 +880,14 @@ pub fn toggle_skill(
     if let Some(existing) =
         journal::get::<SkillRecord>(home, &skill_key(ProjectId(project), &slug))?
     {
-        let updated = SkillRecord { enabled, ..existing };
-        changes.push(journal::put(skill_key(ProjectId(project), &slug), &updated)?);
+        let updated = SkillRecord {
+            enabled,
+            ..existing
+        };
+        changes.push(journal::put(
+            skill_key(ProjectId(project), &slug),
+            &updated,
+        )?);
     }
     // Keep legacy built-in runbook toggle in sync for older peers
     if project == 0
@@ -900,10 +916,7 @@ mod tests {
     #[test]
     fn slug_and_validation_reject_reserved_and_bad_names() {
         assert_eq!(runbook_to_skill_slug("Rigor levels"), "rigor-levels");
-        assert_eq!(
-            runbook_to_skill_slug("My Rigor levels!"),
-            "my-rigor-levels"
-        );
+        assert_eq!(runbook_to_skill_slug("My Rigor levels!"), "my-rigor-levels");
         assert!(!is_valid_skill_slug("orbist-config"));
         assert!(!is_valid_skill_slug("../escape"));
         assert!(!is_valid_skill_slug(""));
@@ -924,7 +937,11 @@ mod tests {
 
     #[test]
     fn skill_md_round_trips_frontmatter_and_body() {
-        let md = render_skill_md("Release check", "Check \"all\" gates", "1. Run tests\n2. Check");
+        let md = render_skill_md(
+            "Release check",
+            "Check \"all\" gates",
+            "1. Run tests\n2. Check",
+        );
         let (name, desc, body) = parse_skill_md(&md, "fallback");
         assert_eq!(name, "Release check");
         assert_eq!(desc, "Check \"all\" gates");

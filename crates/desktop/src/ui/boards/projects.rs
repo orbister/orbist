@@ -165,6 +165,7 @@ fn project_row(
     fleet: &orbist_protocol::fleet::View,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    orbist_trace::skip!("Renders one project row with readiness badge from current state");
     let project = &settings.project;
     let name = project.name.clone();
     let readiness = project_readiness(settings, fleet);
