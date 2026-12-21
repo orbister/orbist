@@ -2,6 +2,7 @@
 
 Read [the product spec](docs/product.md) and refer to [Infinitary](https://github.com/infinitary-labs/infinitary-apps) for inherited behavior.
 Keep capability changes in the spec and [acceptance map](docs/acceptance.md) with links to the tests and outstanding journeys.
+Before resolving a spec issue, record prior art in the issue or PR, for every aspect it touches (UI, UX and core engine): first "How do Orca, t3code and GOAT 2 resolve it?" (cite source paths at the pinned refs in [external providers](docs/external-providers.md), or the installed Orca bundle), then "Which way fits our philosophy?" judged against the priority order in [the product spec](docs/product.md). Decide on quality alone; implementation difficulty is not a reason to pick a weaker design.
 Follow [the GPUI design](design/gpui-redesign/design.md) for UI changes. Keep the interactive preview aligned with current behavior and preserve the imported canvas as a reference.
 Keep changes small and preserve existing product and saved-data behavior.
 Follow [debug trace coverage](docs/development.md#debug-trace-coverage) for runtime Rust changes.
