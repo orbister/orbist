@@ -726,10 +726,10 @@ mod proofs {
         let kind = kani::any();
         let requested = kani::any();
         let same = kani::any();
-        let grants = SetupGrants {
-            allow_local_workspace: true,
-            consented_steps: BTreeMap::from([("a".into(), BTreeSet::from([kind]))]),
-        };
+        let mut grants = SetupGrants::local_only();
+        let mut kinds = BTreeSet::new();
+        assert!(kinds.insert(kind));
+        assert!(grants.consented_steps.insert("a".into(), kinds).is_none());
         assert_eq!(
             grants.has_consent(if same { "a" } else { "b" }, requested),
             same && kind == requested
