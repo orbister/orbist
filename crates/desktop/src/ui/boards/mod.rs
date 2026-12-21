@@ -1,5 +1,6 @@
 mod appearance;
 mod automation;
+mod cli_versions;
 pub(super) mod cloud;
 mod devices;
 mod fleet;

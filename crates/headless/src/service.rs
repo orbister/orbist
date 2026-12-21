@@ -674,6 +674,20 @@ impl Service {
         });
     }
 
+    pub(crate) fn allows_network(&self) -> bool {
+        orbist_trace::skip!("Read-only check of current network gate mode");
+        self.cloud.network_gate.allows_network()
+    }
+
+    pub(crate) fn cli_host(&self) -> crate::cli_versions::RealCliHost {
+        orbist_trace::skip!("Constructs a per-request CLI version host adapter");
+        crate::cli_versions::RealCliHost::new(
+            self.programs.clone(),
+            Arc::clone(&self.quota_transport),
+            self.cloud.network_gate.allows_network(),
+        )
+    }
+
     fn refresh_quota(&mut self, home: &mut Coordinator) -> LocalReply {
         if !self.cloud.network_gate.allows_network() {
             mark_quota_stale(home);
@@ -1517,6 +1531,14 @@ impl Service {
                 enabled,
                 interval_seconds,
             } => self.set_claude_usage_polling(home, enabled, interval_seconds),
+            LocalRequest::CliVersions => crate::cli_versions::list(home),
+            LocalRequest::CheckCliVersions => crate::cli_versions::check(self, home),
+            LocalRequest::UpdateCli { host, harness } => {
+                crate::cli_versions::update(self, home, &host, &harness)
+            }
+            LocalRequest::RecheckCli { host, harness } => {
+                crate::cli_versions::recheck(self, home, &host, &harness)
+            }
             LocalRequest::StartAccountSignIn { provider, device } => {
                 self.start_account_login(home, &provider, device, "owner")
             }

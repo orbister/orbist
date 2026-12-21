@@ -3,6 +3,7 @@ mod actions;
 mod adapters;
 mod agents;
 mod binding;
+pub mod cli_versions;
 mod comparison;
 mod custody;
 mod debug;
@@ -79,8 +80,8 @@ pub use disclosure::{
 pub use drivers::{
     AttemptStampRequest, DiscoveryError, ExecutionLocation, Installed, RuntimeStamp, Workspace,
     attempt_stamp, capture_attempt_stamp, discover, discovered, discoveries, driver_command,
-    driver_name, native_offer, normalize_cli_version, probe_harness_version, record_attempt_stamp,
-    record_discovery, record_reported, reports,
+    driver_name, native_offer, normalize_cli_version, probe_harness_version,
+    probe_harness_version_fresh, record_attempt_stamp, record_discovery, record_reported, reports,
 };
 pub(crate) use effects::pending_effects;
 pub use effects::{

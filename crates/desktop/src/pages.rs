@@ -245,6 +245,9 @@ pub enum Intent {
     RefreshAccount(String),
     ReconnectAccount(String),
     InspectModels(String),
+    CheckCliVersions,
+    UpdateCli(String, String),
+    RecheckCli(String, String),
     RoutingMode(usize),
     RunLimits(Box<orbist_engine::execution::limits::Limits>),
     Menu(String),
@@ -898,6 +901,15 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         }
         Intent::ClaudePolling(enabled, interval) => {
             state.settings_error = sources.set_claude_polling(*enabled, *interval).err();
+        }
+        Intent::CheckCliVersions => {
+            state.settings_error = sources.check_cli_versions().err();
+        }
+        Intent::UpdateCli(host, harness) => {
+            state.settings_error = sources.update_cli(host, harness).err();
+        }
+        Intent::RecheckCli(host, harness) => {
+            state.settings_error = sources.recheck_cli(host, harness).err();
         }
         Intent::CustomEndpoint(provider) => {
             state.custom_endpoint = !state.custom_endpoint || state.pi_provider != *provider;

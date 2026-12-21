@@ -493,6 +493,10 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::ContextUsage
         | LocalRequest::DecideRoute { .. }
         | LocalRequest::RefreshQuota
+        | LocalRequest::CliVersions
+        | LocalRequest::CheckCliVersions
+        | LocalRequest::UpdateCli { .. }
+        | LocalRequest::RecheckCli { .. }
         | LocalRequest::StoreCredential { .. }
         | LocalRequest::PiKey { .. }
         | LocalRequest::CustomEndpoint { .. }
@@ -4005,6 +4009,16 @@ fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
         LocalRequest::SetClaudeUsagePolling {
             enabled: false,
             interval_seconds: 300,
+        },
+        LocalRequest::CliVersions,
+        LocalRequest::CheckCliVersions,
+        LocalRequest::UpdateCli {
+            host: "builder".into(),
+            harness: "claude".into(),
+        },
+        LocalRequest::RecheckCli {
+            host: "builder".into(),
+            harness: "claude".into(),
         },
         LocalRequest::PinNote {
             note: orbist_protocol::PinnedNoteView {

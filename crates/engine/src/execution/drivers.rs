@@ -113,6 +113,14 @@ pub fn probe_harness_version(programs: &Programs, harness: Harness) -> Option<St
 }
 
 #[must_use]
+pub fn probe_harness_version_fresh(programs: &Programs, harness: Harness) -> Option<String> {
+    orbist_trace::skip!("Uncached version probe used after CLI updates and manual rechecks");
+    let (program, _) = driver_command(harness)?;
+    let path = programs.resolve(program)?;
+    version_of(&path, programs)
+}
+
+#[must_use]
 pub fn discover(programs: &Programs) -> Vec<Installed> {
     orbist_trace::skip!("Read-only harness discovery from the cached probe");
     Harness::ALL

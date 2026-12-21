@@ -3781,6 +3781,116 @@ impl IntelligenceSource for Home {
         report(self.send(&LocalRequest::RefreshQuota), "refresh accounts");
     }
 
+    fn cli_versions(&self) -> Vec<crate::sources::CliVersionRow> {
+        orbist_trace::skip!("Read-only projection of per-host CLI version statuses");
+        let coordinator = self.coordinator();
+        let local_name = coordinator.identity().device_name.clone();
+        let remote = self.link.mirror().remote;
+        let Ok(rows) = desktop::cli_versions::cli_statuses(&coordinator) else {
+            return Vec::new();
+        };
+        rows.into_iter()
+            .map(|row| {
+                let harness = execution::cli_versions::harness_key(row.harness).to_owned();
+                let local = !remote && row.host == local_name;
+                crate::sources::CliVersionRow {
+                    host: row.host,
+                    harness,
+                    provider: format!("{:?}", row.harness),
+                    installed: row.installed,
+                    available: row.available,
+                    install_method: row.install_method.label().to_owned(),
+                    update_available: row.update_available,
+                    runnable: row.update_plan.runnable,
+                    manual_command: row.update_plan.manual_command,
+                    note: row.update_plan.note,
+                    active_sessions: row.active_sessions,
+                    last_error: row.last_error,
+                    login_ok: row.login_ok,
+                    models_checked: row.models_checked,
+                    quota_checked: row.quota_checked,
+                    broken_routes: row
+                        .broken_routes
+                        .into_iter()
+                        .map(|route| crate::sources::BrokenRouteView {
+                            slot: route.slot,
+                            model: route.model,
+                            reason: format!("{:?}", route.reason),
+                        })
+                        .collect(),
+                    recheck_pending: row.recheck_pending,
+                    local,
+                }
+            })
+            .collect()
+    }
+
+    fn check_cli_versions(&self) -> Result<(), String> {
+        orbist_trace::event!("desktop.check_cli_versions");
+        match self.link.request(LocalRequest::CheckCliVersions)? {
+            LocalReply::Output(_) | LocalReply::Done => {
+                self.settle();
+                Ok(())
+            }
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Err("CLI version check failed".into()),
+        }
+    }
+
+    fn update_cli(&self, host: &str, harness: &str) -> Result<(), String> {
+        orbist_trace::event!("desktop.update_cli", "host": host, "harness": harness);
+        match self.link.request(LocalRequest::UpdateCli {
+            host: host.to_owned(),
+            harness: harness.to_owned(),
+        })? {
+            LocalReply::Output(value) => {
+                self.settle();
+                let updated = value
+                    .get("updated")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
+                if updated {
+                    return Ok(());
+                }
+                let reason = value
+                    .get("status")
+                    .and_then(|status| status.get("last_error"))
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|text| !text.is_empty())
+                    .map(str::to_owned);
+                match value.get("gate").and_then(serde_json::Value::as_str) {
+                    Some("offline") => Err("Network access is disabled in offline mode".into()),
+                    Some("manual_only") => Err("Manual update required".into()),
+                    _ if value.get("gate").and_then(|g| g.get("busy")).is_some() => {
+                        Err("Finish active sessions to update".into())
+                    }
+                    _ => reason.map_or(Ok(()), Err),
+                }
+            }
+            LocalReply::Done => {
+                self.settle();
+                Ok(())
+            }
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Err("CLI update failed".into()),
+        }
+    }
+
+    fn recheck_cli(&self, host: &str, harness: &str) -> Result<(), String> {
+        orbist_trace::event!("desktop.recheck_cli", "host": host, "harness": harness);
+        match self.link.request(LocalRequest::RecheckCli {
+            host: host.to_owned(),
+            harness: harness.to_owned(),
+        })? {
+            LocalReply::Output(_) | LocalReply::Done => {
+                self.settle();
+                Ok(())
+            }
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Err("CLI recheck failed".into()),
+        }
+    }
+
     fn refresh_account(&self, id: &str) -> Result<(), String> {
         orbist_trace::event!("desktop.refresh_account");
         let identity = self.account_identity(id)?;

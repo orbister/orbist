@@ -938,6 +938,35 @@ pub struct ForgeBoard {
     pub sign_ins: Vec<orbist_protocol::AccountSignInView>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BrokenRouteView {
+    pub slot: String,
+    pub model: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CliVersionRow {
+    pub host: String,
+    pub harness: String,
+    pub provider: String,
+    pub installed: Option<String>,
+    pub available: Option<String>,
+    pub install_method: String,
+    pub update_available: bool,
+    pub runnable: bool,
+    pub manual_command: String,
+    pub note: Option<String>,
+    pub active_sessions: usize,
+    pub last_error: Option<String>,
+    pub login_ok: Option<bool>,
+    pub models_checked: bool,
+    pub quota_checked: bool,
+    pub broken_routes: Vec<BrokenRouteView>,
+    pub recheck_pending: bool,
+    pub local: bool,
+}
+
 pub trait IntelligenceSource {
     fn account_sign_in(&self, request: SignIn) -> Result<(), String>;
     fn intelligence(&self) -> IntelligenceBoard;
@@ -954,6 +983,22 @@ pub trait IntelligenceSource {
     }
     fn set_claude_polling(&self, _enabled: bool, _interval_seconds: u64) -> Result<(), String> {
         orbist_trace::skip!("Only a connected service persists Claude polling policy");
+        Err("Connect to the Orbist service".into())
+    }
+    fn cli_versions(&self) -> Vec<CliVersionRow> {
+        orbist_trace::skip!("Default empty CLI version list for sources without host probes");
+        Vec::new()
+    }
+    fn check_cli_versions(&self) -> Result<(), String> {
+        orbist_trace::skip!("Only a connected service checks host CLI versions");
+        Err("Connect to the Orbist service".into())
+    }
+    fn update_cli(&self, _host: &str, _harness: &str) -> Result<(), String> {
+        orbist_trace::skip!("Only a connected service updates host CLIs");
+        Err("Connect to the Orbist service".into())
+    }
+    fn recheck_cli(&self, _host: &str, _harness: &str) -> Result<(), String> {
+        orbist_trace::skip!("Only a connected service rechecks host CLIs");
         Err("Connect to the Orbist service".into())
     }
     fn configure_account(

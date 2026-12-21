@@ -3,6 +3,7 @@ mod approvals;
 mod cards;
 mod catalog;
 mod checkpoints;
+pub mod cli_versions;
 mod commands;
 mod decisions;
 pub mod fleet;

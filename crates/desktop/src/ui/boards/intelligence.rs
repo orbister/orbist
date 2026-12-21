@@ -1433,6 +1433,10 @@ fn accounts_tab(
         }
     }
     body.push(section(tr!("First mate"), mate(&board, state, cx)));
+    body.push(super::cli_versions::section_view(
+        &shell.sources().cli_versions(),
+        cx,
+    ));
     (head, body)
 }
 

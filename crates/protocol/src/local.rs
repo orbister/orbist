@@ -469,6 +469,16 @@ pub enum LocalRequest {
         enabled: bool,
         interval_seconds: u64,
     },
+    CliVersions,
+    CheckCliVersions,
+    UpdateCli {
+        host: String,
+        harness: String,
+    },
+    RecheckCli {
+        host: String,
+        harness: String,
+    },
     StartAccountSignIn {
         provider: String,
         #[serde(default)]
