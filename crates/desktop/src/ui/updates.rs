@@ -281,7 +281,10 @@ impl Shell {
                 Some(Banner::Changed(upgrade)) => {
                     if updates::dismiss_notice().is_err() {
                         state.banner = Some(Banner::Changed(upgrade));
-                        self.notice = Some(tr!("Could not save dismissal. Try again.").to_owned());
+                        self.set_notice(
+                            Some(tr!("Could not save dismissal. Try again.").to_owned()),
+                            cx,
+                        );
                     }
                 }
                 Some(Banner::Failed(_)) => {}

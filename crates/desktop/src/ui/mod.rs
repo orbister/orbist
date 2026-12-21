@@ -11,6 +11,7 @@ mod figures;
 mod first_run;
 mod forms;
 mod general_page;
+mod notifications;
 pub mod probe;
 mod provider;
 mod search_panel;
@@ -251,6 +252,7 @@ pub struct Shell {
     scale: Scale,
     inbox: Inbox,
     notice: Option<String>,
+    notifications: notifications::Stack,
     zoom: u16,
     missing: HashSet<String>,
     expanded_commands: HashSet<String>,
@@ -380,6 +382,7 @@ impl Shell {
             scale: Scale::Percent(100),
             inbox: Inbox::default(),
             notice: None,
+            notifications: notifications::Stack::new(window, cx),
             zoom: 100,
             missing: HashSet::new(),
             expanded_commands: HashSet::new(),
@@ -1020,6 +1023,7 @@ impl Shell {
     }
 
     fn record(&mut self, card: &Card) {
+        orbist_trace::skip!("Card decisions and failures can contain private text");
         let Some(answer) = self.deck.answer(&card.id) else {
             return;
         };
@@ -1033,7 +1037,9 @@ impl Shell {
         };
         let answer = answer.unwrap_or_default();
         if let Err(error) = self.workspace.decide(card, &answer, replies) {
-            self.notice = Some(tr!("That card has changed: {error}", error = error));
+            let text = tr!("That card has changed: {error}", error = error);
+            self.notifications.message(text.clone());
+            self.notice = Some(text);
         }
     }
 
@@ -1227,13 +1233,16 @@ impl Shell {
         else {
             return;
         };
-        self.notice = Some(
-            match self.workspace.save_artifact(self.session.active(), &name) {
-                Ok(path) => tr!("Saved to {path}", path = path.display()),
-                Err(error) => error,
-            },
+        orbist_trace::skip!("Saved paths are private");
+        self.set_notice(
+            Some(
+                match self.workspace.save_artifact(self.session.active(), &name) {
+                    Ok(path) => tr!("Saved to {path}", path = path.display()),
+                    Err(error) => error,
+                },
+            ),
+            cx,
         );
-        cx.notify();
     }
 
     #[must_use]
@@ -1524,6 +1533,10 @@ impl Shell {
     }
 
     pub fn set_notice(&mut self, notice: Option<String>, cx: &mut Context<Self>) {
+        orbist_trace::skip!("The stack records arrivals without their contents");
+        if let Some(text) = &notice {
+            self.notifications.message(text.clone());
+        }
         self.notice = notice;
         cx.notify();
     }
@@ -2823,7 +2836,7 @@ impl Render for Shell {
                 Stage::Viewer(index) => Some(stages::viewer(self, *index, cx)),
                 _ => None,
             })
-            .children(views::notices(self, cx))
+            .children(self.render_notifications(window, cx))
             .children(self.toolbar_popup(cx))
     }
 }

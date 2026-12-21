@@ -1967,3 +1967,4 @@ _version: 1
 "Votes could not be verified. Reconnect the voters and try again.": "Votes could not be verified. Reconnect the voters and try again."
 "Reconnect a majority of voters and try again.": "Reconnect a majority of voters and try again."
 "event {confirmed} of {tip}": "event {confirmed} of {tip}"
+"Close notification: {message}": "Close notification: {message}"

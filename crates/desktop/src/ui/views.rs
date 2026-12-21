@@ -4,14 +4,14 @@ use gpui::{
 };
 use gpui_component::input::Input;
 
+use super::Shell;
 use super::common::mark;
 use super::common::{button, control, dot, heading, heading_in, icon, keycap, mono, size_of};
 use super::draw::tesseract;
 use super::stage::{crew_pod, glow, state_color};
 use super::stages;
-use super::{RETRY_KEY, Shell};
 use crate::cues::Cue;
-use crate::keys::{Command, keycap_for, labelled};
+use crate::keys::{Command, labelled};
 use crate::model::{CrewState, Crewmate, Event};
 use crate::session::{Overlay, Panel, Stage};
 use crate::theme;
@@ -570,155 +570,6 @@ fn event_rail(events: Vec<Event>) -> gpui::Div {
                 .bg(theme::hairline_strong()),
         )
         .children(rows)
-}
-
-fn action(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
-    button(id, label)
-        .text_size(size_of(12.5))
-        .text_color(theme::ember())
-        .child(label)
-}
-
-fn unsent_actions(keyed: bool, cx: &mut Context<Shell>) -> Vec<AnyElement> {
-    let retry = action("resend", tr!("Retry"))
-        .on_click(cx.listener(|shell, _, _, cx| shell.resend(cx)))
-        .children(keyed.then(|| keycap(keycap_for(RETRY_KEY))));
-    vec![
-        retry.into_any_element(),
-        action("copy-unsent", tr!("Copy"))
-            .on_click(cx.listener(|shell, _, _, cx| shell.copy_unsent(cx)))
-            .into_any_element(),
-        action("discard-unsent", tr!("Discard"))
-            .on_click(cx.listener(|shell, _, _, cx| shell.discard_unsent(cx)))
-            .into_any_element(),
-    ]
-}
-
-fn reconnect_actions(cx: &mut Context<Shell>) -> Vec<AnyElement> {
-    orbist_trace::skip!("Builds the button whose click is traced by reconnect_service");
-    vec![
-        action("reconnect-service", tr!("Reconnect"))
-            .on_click(cx.listener(|shell, _, window, cx| shell.reconnect_service(window, cx)))
-            .into_any_element(),
-    ]
-}
-
-fn service_actions(asking: bool, cx: &mut Context<Shell>) -> Vec<AnyElement> {
-    let action = |id, label| action(id, label);
-    let cap = || keycap(keycap_for(RETRY_KEY));
-    let retry = cx.listener(|shell, _, _, cx| shell.retry_service(cx));
-    if !asking {
-        return vec![
-            action("retry-service", tr!("Retry"))
-                .child(cap())
-                .on_click(retry)
-                .into_any_element(),
-        ];
-    }
-    vec![
-        action("confirm-retry", tr!("Pause and retry"))
-            .child(cap())
-            .on_click(retry)
-            .into_any_element(),
-        action("keep-running", tr!("Keep running"))
-            .on_click(cx.listener(|shell, _, _, cx| shell.keep_running(cx)))
-            .into_any_element(),
-    ]
-}
-
-pub fn notices(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
-    orbist_trace::skip!("Renders existing notices and service status on each frame");
-    let mut lines: Vec<(String, gpui::Hsla)> = shell
-        .inbox
-        .urgent
-        .iter()
-        .map(|fact| (fact.spoken(), theme::lava()))
-        .collect();
-    let received = !(shell.inbox.urgent.is_empty()
-        && shell.inbox.digest.is_empty()
-        && shell.inbox.backlog.is_empty());
-    if received {
-        lines.push((shell.inbox.announcement(), theme::muted()));
-    }
-    lines.extend(shell.notice.clone().map(|text| (text, theme::ember())));
-    let service = shell.workspace.service();
-    let actions = service.as_ref().map_or_default(|service| {
-        if service.retry {
-            service_actions(
-                shell.pages.confirming_retry && !service.pauses.is_empty(),
-                cx,
-            )
-        } else if service.reconnect {
-            reconnect_actions(cx)
-        } else {
-            Vec::new()
-        }
-    });
-    lines.extend(service.map(|service| {
-        let asking = shell.pages.confirming_retry && !service.pauses.is_empty();
-        let text = if asking {
-            tr!(
-                "Retrying restarts the service and pauses this work until it is back: {work}",
-                work = service.pauses.join(", ")
-            )
-            .to_owned()
-        } else {
-            service.text
-        };
-        (text, theme::ember())
-    }));
-    let unsent = shell.workspace.unsent();
-    let service_retry = !actions.is_empty();
-    let held = unsent
-        .as_ref()
-        .map_or_default(|_| unsent_actions(!service_retry, cx));
-    lines.extend(unsent.map(|unsent| {
-        let words: String = unsent.words.chars().take(120).collect();
-        (
-            tr!("Not sent: {words}", words = words).to_owned(),
-            theme::ember(),
-        )
-    }));
-    let waiting = shell.workspace.notices();
-    if lines.is_empty() && waiting.is_empty() {
-        return None;
-    }
-    let followable = waiting.into_iter().enumerate().map(|(index, notice)| {
-        let id = notice.id;
-        button(("notice-link", index), notice.text.clone())
-            .text_size(size_of(12.5))
-            .text_color(theme::ember())
-            .child(notice.text)
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.follow_notice(&id, window, cx);
-            }))
-    });
-    let rows = lines.into_iter().enumerate().map(|(index, (text, color))| {
-        control(("notice", index), Role::Alert, text.clone())
-            .text_size(size_of(12.5))
-            .text_color(color)
-            .child(text)
-    });
-    Some(
-        div()
-            .absolute()
-            .right(px(72.0))
-            .bottom(px(44.0))
-            .px(px(10.0))
-            .py(px(8.0))
-            .rounded(px(12.0))
-            .border_1()
-            .border_color(theme::hairline_strong())
-            .bg(theme::raised())
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .children(rows)
-            .children(followable)
-            .child(div().flex().gap(px(12.0)).children(actions))
-            .children((!held.is_empty()).then(|| div().flex().gap(px(12.0)).children(held)))
-            .into_any_element(),
-    )
 }
 
 fn recovery_facts(recovery: &crate::model::StoreRecovery) -> AnyElement {
