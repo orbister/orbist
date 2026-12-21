@@ -427,3 +427,21 @@ pub fn resolve_step(
     );
     Ok(())
 }
+
+pub fn has_plan_dependents(home: &Coordinator, task: &TaskId) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only scan of plan steps to detect tasks depending on this task");
+    for (entry_key, crew) in journal::entries::<Crew>(home, "plan/")? {
+        if entry_key.starts_with("plan/review/") {
+            continue;
+        }
+        for id in crew.plan.ids() {
+            if id != task
+                && let Some(step) = crew.plan.step(id)
+                && step.parents.contains(task)
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}

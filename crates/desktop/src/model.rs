@@ -333,6 +333,10 @@ pub struct Unsent {
     pub words: String,
 }
 
+pub use orbist_engine::work::{
+    SessionCleanupOutcome as SessionCleanupResult, TaskDeletionPreview as SessionCleanupPreview,
+};
+
 pub trait Workspace {
     fn navigation(&self) -> Option<&orbist_engine::desktop::Navigation> {
         orbist_trace::skip!("Fixture has no live desktop commands");
@@ -480,6 +484,50 @@ pub trait Workspace {
 
     fn decide(&self, _card: &Card, _answer: &str, _replies: bool) -> Result<(), String> {
         Ok(())
+    }
+
+    fn preview_clean_session(&self, task: &str) -> Result<SessionCleanupPreview, String> {
+        orbist_trace::skip!("Fixture preview for session cleanup dialog");
+        Ok(SessionCleanupPreview {
+            task: task.to_owned(),
+            turns: 3,
+            desktop_turns: 2,
+            inbox_messages: 1,
+            checkpoints: 1,
+            records: 8,
+            pinned: false,
+            has_dependents: false,
+            running: self
+                .first_mates()
+                .iter()
+                .flat_map(|mate| &mate.crew)
+                .any(|crew| crew.key == task && crew.state == CrewState::Working),
+            remote_worker: None,
+            remote_offline: false,
+        })
+    }
+
+    fn clean_session(
+        &self,
+        task: &str,
+        options: orbist_protocol::SessionCleanupOptions,
+    ) -> Result<SessionCleanupResult, String> {
+        orbist_trace::skip!("Fixture session cleanup result");
+        if options.delete_history && !options.delete_history_confirmed {
+            return Err(
+                "Confirm deleting the transcript and history before proceeding.".to_owned(),
+            );
+        }
+        Ok(SessionCleanupResult {
+            task: task.to_owned(),
+            stopped_pids: Vec::new(),
+            unresolved_pids: Vec::new(),
+            queued_remote: None,
+            session_forgotten: options.forget_session,
+            closed: options.close_task && !options.delete_history,
+            history_deleted: options.delete_history,
+            deleted_records: if options.delete_history { 8 } else { 0 },
+        })
     }
 
     fn notices(&self) -> Vec<Notice> {

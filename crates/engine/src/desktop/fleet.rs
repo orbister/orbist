@@ -1116,7 +1116,8 @@ fn device_control(
             DeviceControl::Configure { .. }
             | DeviceControl::SignInCodex
             | DeviceControl::Reclaim { .. }
-            | DeviceControl::LimitConcurrency { .. },
+            | DeviceControl::LimitConcurrency { .. }
+            | DeviceControl::CleanSession { .. },
             _,
         ) => return None,
     })

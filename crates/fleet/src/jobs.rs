@@ -17,9 +17,24 @@ pub struct Job {
 }
 
 pub trait Processes {
+    fn supports_identity(&self) -> bool {
+        orbist_trace::skip!("Default capability check for process identity verification");
+        true
+    }
+
     fn identity(&self, pid: u32) -> Option<Identity>;
 
+    fn confirmed_exited(&self, _pid: u32) -> bool {
+        orbist_trace::skip!("Missing process information alone cannot establish exit");
+        false
+    }
+
     fn terminate(&mut self, pid: u32) -> bool;
+
+    fn terminate_registered(&mut self, pid: u32, _identity: &Identity) -> bool {
+        orbist_trace::skip!("Process tables without native handles use the verified table entry");
+        self.terminate(pid)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,17 +82,25 @@ pub fn cleanup_matching(
         if job.scope != scope || pid.is_some_and(|p| p != job.pid) || job.pid == 0 {
             continue;
         }
+        if !processes.supports_identity() {
+            cleanup.unresolved.push(job.pid);
+            continue;
+        }
         match processes.identity(job.pid) {
             Some(running) if running != job.identity => {
                 cleanup.unresolved.push(job.pid);
                 continue;
             }
-            Some(_) if !processes.terminate(job.pid) => {
+            Some(_) if !processes.terminate_registered(job.pid, &job.identity) => {
                 cleanup.unresolved.push(job.pid);
                 continue;
             }
             Some(_) => cleanup.terminated.push(job.pid),
-            None => {}
+            None if processes.confirmed_exited(job.pid) => {}
+            None => {
+                cleanup.unresolved.push(job.pid);
+                continue;
+            }
         }
         settled.push(Change::Delete {
             scope: Scope::Engine,

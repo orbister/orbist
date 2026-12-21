@@ -141,6 +141,7 @@ fn an_agent_uses_the_declared_actions_over_stdio() {
             "task_create",
             "task_status",
             "task_assign",
+            "task_clean",
             "crew_launch",
             "crew_steer",
             "approval_request",
@@ -445,4 +446,360 @@ fn check_missing_criteria(actions: &mut Actions) {
         assert_eq!(error["isError"], true);
         assert!(error.to_string().contains("criteria"));
     }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn mcp_task_clean_cleans_session_and_requires_human_approval_for_history_deletion() {
+    use orbist_protocol::CrewStatus;
+
+    let dir = scratch("mcp-clean");
+    let bin = agent(
+        &dir,
+        r#"read line
+printf '{"type":"result","is_error":true,"session_id":"s-mcp-fail","result":"failed"}\n'
+"#,
+    );
+    let state = dir.join("home");
+    let (_home, _) = coordinator(&state, &bin, &[]);
+    let mut client = Client::connect(&state);
+    let target = match client.call(&LocalRequest::Submit(Intent::Ask {
+        request: RequestId("mcp-clean-1".into()),
+        target: NavigationTarget::Global,
+        capture: Capture::Typed("mcp failed task".into()),
+    })) {
+        LocalReply::Accepted { task } => task,
+        other => panic!("expected accepted task, got {other:?}"),
+    };
+    let sibling = match client.call(&LocalRequest::Submit(Intent::Ask {
+        request: RequestId("mcp-clean-2".into()),
+        target: NavigationTarget::Global,
+        capture: Capture::Typed("mcp sibling task".into()),
+    })) {
+        LocalReply::Accepted { task } => task,
+        other => panic!("expected accepted task, got {other:?}"),
+    };
+    client.until(|v| {
+        v.runs
+            .iter()
+            .filter(|r| matches!(r.status, CrewStatus::Landed | CrewStatus::Failed))
+            .count()
+            >= 2
+    });
+
+    let mut actions = Actions::start(&state, &target);
+
+    let bad_bool = actions.call(
+        "task_clean",
+        &json!({ "task": target, "stop_process": "yes" }),
+    );
+    assert_eq!(bad_bool["isError"], true);
+
+    let refused = actions.call(
+        "task_clean",
+        &json!({ "task": target, "delete_history": true }),
+    );
+    assert_eq!(refused["isError"], true);
+
+    let cleaned = said(&actions.call("task_clean", &json!({ "task": target })));
+    assert_eq!(cleaned["closed"], json!(true));
+    assert_eq!(cleaned["session_forgotten"], json!(true));
+    assert_eq!(cleaned["history_deleted"], json!(false));
+
+    actions.post(
+        "tools/call",
+        &json!({
+            "name": "task_clean",
+            "arguments": {
+                "task": target,
+                "delete_history": true,
+                "confirm_delete_history": true
+            }
+        }),
+    );
+    let pending = client.until(|view| !view.approvals.is_empty());
+    let approval = pending.approvals[0].clone();
+    assert!(
+        approval.summary.contains(&target)
+            || approval
+                .command
+                .as_deref()
+                .is_some_and(|cmd| cmd.contains(&target)),
+        "approval must be bound to target task {target}: {approval:?}"
+    );
+    assert_eq!(
+        client.call(&LocalRequest::Approve {
+            lifetime: orbist_protocol::local::ApprovalLifetime::Once,
+            approval: approval.id,
+            allow: false,
+        }),
+        LocalReply::Done
+    );
+    let denied = actions.response();
+    assert_eq!(denied["result"]["isError"], true);
+    let view_after_deny = client.view_after(&LocalRequest::View);
+    assert!(
+        view_after_deny.mates[0]
+            .history
+            .iter()
+            .any(|text| text.contains("mcp failed task"))
+    );
+
+    actions.post(
+        "tools/call",
+        &json!({
+            "name": "task_clean",
+            "arguments": {
+                "task": target,
+                "delete_history": true,
+                "confirm_delete_history": true
+            }
+        }),
+    );
+    let pending2 = client.until(|view| !view.approvals.is_empty());
+    assert_eq!(
+        client.call(&LocalRequest::Approve {
+            lifetime: orbist_protocol::local::ApprovalLifetime::Once,
+            approval: pending2.approvals[0].id.clone(),
+            allow: true,
+        }),
+        LocalReply::Done
+    );
+    let approved = actions.response();
+    let deleted = said(&approved["result"]);
+    assert_eq!(deleted["history_deleted"], json!(true));
+    let view_after_approve = client.view_after(&LocalRequest::View);
+    assert!(
+        !view_after_approve.mates[0]
+            .history
+            .iter()
+            .any(|text| text.contains("mcp failed task"))
+    );
+    assert!(
+        view_after_approve.mates[0]
+            .history
+            .iter()
+            .any(|text| text.contains("mcp sibling task"))
+    );
+    assert!(
+        view_after_approve.mates[0]
+            .crew
+            .iter()
+            .any(|c| c.task == sibling)
+    );
+}
+
+fn probe_history_decision(state: &Path) {
+    let requests: Vec<LocalRequest> =
+        serde_json::from_slice(&fs::read(state.join("requests")).unwrap()).unwrap();
+    let mut client = Client::connect(state);
+    let replies: Vec<_> = requests
+        .iter()
+        .map(|request| client.call(request))
+        .collect();
+    let label = if std::env::var_os("DETACHED").is_some() {
+        "detached"
+    } else {
+        "attached"
+    };
+    let temp = state.join(format!("{label}.tmp"));
+    fs::write(&temp, serde_json::to_vec(&replies).unwrap()).unwrap();
+    fs::rename(temp, state.join(label)).unwrap();
+}
+
+fn verify_managed_history_requests(dir: &Path, client: &mut Client, target: &str, approval: &str) {
+    let state = dir.join("home");
+    let approve = LocalRequest::Approve {
+        approval: approval.into(),
+        allow: true,
+        lifetime: orbist_protocol::local::ApprovalLifetime::Once,
+    };
+    let delete = LocalRequest::CleanSession {
+        task: target.into(),
+        request_id: None,
+        options: orbist_protocol::SessionCleanupOptions {
+            delete_history: true,
+            delete_history_confirmed: true,
+            ..Default::default()
+        },
+    };
+    let requests = [
+        approve.clone(),
+        LocalRequest::Keyed {
+            key: "approve".into(),
+            request: Box::new(approve),
+        },
+        delete.clone(),
+        LocalRequest::Keyed {
+            key: "delete".into(),
+            request: Box::new(delete),
+        },
+    ];
+    fs::write(
+        state.join("requests"),
+        serde_json::to_vec(&requests).unwrap(),
+    )
+    .unwrap();
+    let helper = format!(
+        "ORBIST_HISTORY_CLIENT='{}' '{}' --exact mcp_agent_cannot_approve_its_own_history_deletion </dev/null >/dev/null",
+        state.display(),
+        std::env::current_exe().unwrap().display()
+    );
+    agent(
+        dir,
+        &format!("read line\n{helper}\n/bin/sh -c \"DETACHED=1 {helper} &\"\nread reply\n"),
+    );
+    assert!(matches!(
+        client.call(&LocalRequest::Submit(Intent::Ask {
+            request: RequestId("history-probe".into()),
+            target: NavigationTarget::Global,
+            capture: Capture::Typed("guarded action".into()),
+        })),
+        LocalReply::Accepted { .. }
+    ));
+    for label in ["attached", "detached"] {
+        let view = client.until(|_| state.join(label).is_file());
+        assert!(view.approvals.iter().any(|waiting| waiting.id == approval));
+        let replies: Vec<LocalReply> =
+            serde_json::from_slice(&fs::read(state.join(label)).unwrap()).unwrap();
+        assert_eq!(replies.len(), requests.len());
+        assert!(
+            replies.iter().all(
+                |reply| matches!(reply, LocalReply::Refused {reason} if reason.contains("person"))
+            ),
+            "{label} {replies:?}"
+        );
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn mcp_agent_cannot_approve_its_own_history_deletion() {
+    use orbist_protocol::{CrewStatus, local::ApprovalLifetime};
+
+    if let Some(state) = std::env::var_os("ORBIST_HISTORY_CLIENT") {
+        probe_history_decision(Path::new(&state));
+        return;
+    }
+    let dir = scratch("self-app");
+    let bin = agent(
+        &dir,
+        r#"read line
+printf '{"type":"result","is_error":true,"session_id":"s-self-approve","result":"failed"}\n'
+"#,
+    );
+    let state = dir.join("home");
+    let (_home, _) = coordinator(&state, &bin, &[]);
+    let mut client = Client::connect(&state);
+    let target = match client.call(&LocalRequest::Submit(Intent::Ask {
+        request: RequestId("mcp-self-1".into()),
+        target: NavigationTarget::Global,
+        capture: Capture::Typed("self-approve target history".into()),
+    })) {
+        LocalReply::Accepted { task } => task,
+        other => panic!("expected accepted task, got {other:?}"),
+    };
+    client.until(|v| {
+        v.runs.iter().any(|r| {
+            r.task == target && matches!(r.status, CrewStatus::Landed | CrewStatus::Failed)
+        })
+    });
+
+    let mut actions = Actions::start(&state, &target);
+
+    let listed = actions.request("tools/list", &json!({}));
+    let names: Vec<&str> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        !names
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case("approve"))
+    );
+    assert!(!names.iter().any(|name| name.contains("approve_")));
+    assert_eq!(
+        actions.call("approve", &json!({ "allow": true }))["isError"],
+        true
+    );
+    assert_eq!(
+        actions.call("Approve", &json!({ "allow": true }))["isError"],
+        true
+    );
+
+    let spoofed_summary = format!("task_clean/delete_history/{target}");
+    actions.post(
+        "tools/call",
+        &json!({ "name": "approval_request", "arguments": { "summary": spoofed_summary } }),
+    );
+    let decoy = client.until(|view| !view.approvals.is_empty());
+    assert_eq!(
+        client.call(&LocalRequest::Approve {
+            lifetime: ApprovalLifetime::Once,
+            approval: decoy.approvals[0].id.clone(),
+            allow: true,
+        }),
+        LocalReply::Done
+    );
+    assert_eq!(said(&actions.response()["result"])["allowed"], true);
+
+    actions.post(
+        "tools/call",
+        &json!({
+            "name": "task_clean",
+            "arguments": {
+                "task": target,
+                "delete_history": true,
+                "confirm_delete_history": true,
+                "approved": true,
+                "human_approved": true
+            }
+        }),
+    );
+    let pending = client.until(|view| !view.approvals.is_empty());
+    let approval = pending.approvals[0].clone();
+    assert!(
+        approval.summary.contains(&target)
+            || approval
+                .command
+                .as_deref()
+                .is_some_and(|cmd| cmd.contains(&target)),
+        "expected task-bound human approval for {target}, got {approval:?}"
+    );
+    verify_managed_history_requests(&dir, &mut client, &target, &approval.id);
+    let view_while_pending = client.view_after(&LocalRequest::View);
+    assert!(
+        view_while_pending.mates[0]
+            .history
+            .iter()
+            .any(|text| text.contains("self-approve target history")),
+        "history must not be deleted before human approval"
+    );
+
+    assert_eq!(
+        client.call(&LocalRequest::Approve {
+            lifetime: ApprovalLifetime::AlwaysV1,
+            approval: approval.id,
+            allow: true,
+        }),
+        LocalReply::Done
+    );
+    let deleted = said(&actions.response()["result"]);
+    assert_eq!(deleted["history_deleted"], json!(true));
+
+    let perms = match client.call(&LocalRequest::ReadPermissions) {
+        LocalReply::Output(value) => value,
+        other => panic!("expected Output reply for ReadPermissions, got {other:?}"),
+    };
+    let grants = perms["grants"].as_array().unwrap();
+    assert!(
+        !grants.iter().any(|grant| {
+            grant["summary"]
+                .as_str()
+                .is_some_and(|s| s.contains("task_clean/delete_history"))
+        }),
+        "AlwaysV1 must be clamped to Once for history deletion: {perms}"
+    );
 }

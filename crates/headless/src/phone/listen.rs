@@ -603,6 +603,7 @@ mod tests {
             backlogged: false,
             steps: Vec::new(),
             copy_path: None,
+            closed: false,
         };
         let mut view = empty_view();
         view.mates.push(MateView {

@@ -153,6 +153,7 @@ impl NetworkGate {
 pub(crate) struct Caller {
     pub(crate) name: String,
     role: Option<Role>,
+    pub(crate) peer: orbist_engine::execution::LocalPeer,
 }
 
 const REFUSED: &str = "This device may not do that";
@@ -174,7 +175,14 @@ pub(crate) fn permits(role: Role, request: &Request) -> bool {
 impl Caller {
     #[must_use]
     pub(crate) fn owner() -> Self {
+        orbist_trace::skip!("Internal calls do not originate from a local socket");
+        Self::local(orbist_engine::execution::LocalPeer::Owner)
+    }
+
+    pub(crate) fn local(peer: orbist_engine::execution::LocalPeer) -> Self {
+        orbist_trace::skip!("Keep OS caller classification separate from application identity");
         Self {
+            peer,
             name: "owner".into(),
             role: None,
         }
@@ -189,7 +197,9 @@ impl Caller {
             String::from("desktop-")
         };
         name.extend(digest[..12].iter().map(|byte| format!("{byte:02x}")));
+        orbist_trace::skip!("Paired callers are authorized by the enrollment gate");
         Self {
+            peer: orbist_engine::execution::LocalPeer::Owner,
             name,
             role: Some(role),
         }
@@ -217,7 +227,7 @@ impl Caller {
         {
             Ok(Self {
                 name: name.into(),
-                role: None,
+                ..Self::owner()
             })
         } else {
             Err("Unknown caller")

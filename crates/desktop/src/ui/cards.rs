@@ -544,7 +544,7 @@ fn action_button(
         })
         .text_color(if inert { theme::quiet() } else { theme::text() })
         .text_size(size_of(13.0))
-        .children(glyph(&name).map(|glyph| icon(glyph, 14.0, theme::text())))
+        .children(glyph(&action.label).map(|glyph| icon(glyph, 14.0, theme::text())))
         .child(name)
         .children(cap.map(keycap))
         .on_click(cx.listener(move |shell, _, window, cx| shell.act(index, window, cx)))
@@ -552,6 +552,7 @@ fn action_button(
 }
 
 fn footer(shell: &Shell, card: &Card, inert: bool, cx: &mut Context<Shell>) -> gpui::Div {
+    orbist_trace::skip!("Renders card action buttons; handlers record actions");
     let mut actions = card
         .actions
         .iter()
@@ -591,7 +592,12 @@ fn footer(shell: &Shell, card: &Card, inert: bool, cx: &mut Context<Shell>) -> g
             Figure::Prototype { .. } | Figure::Tradeoff { .. }
         );
     let leading = if spread {
-        let fix = actions.split_off(actions.len().saturating_sub(1));
+        let count = if card.actions.iter().any(|a| a.label == "Clean up session…") {
+            2
+        } else {
+            1
+        };
+        let fix = actions.split_off(actions.len().saturating_sub(count));
         std::mem::replace(&mut actions, fix)
     } else {
         Vec::new()
@@ -1421,7 +1427,28 @@ pub fn detail(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
                 )
                 .children(steps)
                 .child(mono(facts.join(" · "), 12.0).text_color(theme::quiet()))
-                .child(div().flex().justify_end().child(close(cx)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .child({
+                            let task = crew.key.clone();
+                            button("detail-clean-session", tr!("Clean up session…"))
+                                .px(px(10.0))
+                                .py(px(6.0))
+                                .border_1()
+                                .border_color(theme::hairline())
+                                .text_size(size_of(12.5))
+                                .child(icon("trash", 13.0, theme::muted()))
+                                .child(tr!("Clean up session…"))
+                                .on_click(cx.listener(move |shell, _, _, cx| {
+                                    shell.open_cleanup_dialog(task.clone(), cx);
+                                }))
+                        })
+                        .child(close(cx)),
+                )
         }
         None => sheet(560.0)
             .child(tr!("This task is no longer here."))
@@ -1435,4 +1462,287 @@ pub fn detail(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
     .mt(px(160.0))
     .child(body);
     scrim().child(dialog).into_any_element()
+}
+
+fn cleanup_row(
+    id: &'static str,
+    checked: bool,
+    title: &str,
+    hint: &str,
+    option: super::CleanupOption,
+    danger: bool,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Renders one checkbox row in the session cleanup confirmation dialog");
+    let border = if danger && checked {
+        theme::lava()
+    } else if checked {
+        theme::accent()
+    } else {
+        theme::hairline()
+    };
+    let fill = if danger && checked {
+        theme::lava().opacity(0.14)
+    } else if checked {
+        theme::accent_wash()
+    } else {
+        theme::clear()
+    };
+    button(id, title)
+        .role(Role::CheckBox)
+        .aria_toggled(checked.into())
+        .aria_description(hint.to_owned())
+        .w_full()
+        .p(px(10.0))
+        .border_1()
+        .border_color(border)
+        .bg(fill)
+        .flex()
+        .items_start()
+        .gap(px(10.0))
+        .child(
+            div()
+                .flex_none()
+                .mt(px(2.0))
+                .size(px(16.0))
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(border)
+                .flex()
+                .items_center()
+                .justify_center()
+                .children(checked.then(|| {
+                    icon(
+                        "check",
+                        12.0,
+                        if danger {
+                            theme::lava()
+                        } else {
+                            theme::accent()
+                        },
+                    )
+                })),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .text_size(size_of(13.0))
+                        .text_color(if danger { theme::lava() } else { theme::text() })
+                        .child(title.to_owned()),
+                )
+                .child(
+                    div()
+                        .text_size(size_of(12.0))
+                        .text_color(theme::muted())
+                        .child(hint.to_owned()),
+                ),
+        )
+        .on_click(cx.listener(move |shell, _, _, cx| shell.toggle_cleanup_option(option, cx)))
+        .into_any_element()
+}
+
+#[allow(clippy::too_many_lines)]
+pub fn cleanup_dialog(dialog: &super::CleanupDialog, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders the session cleanup confirmation sheet");
+    let opts = dialog.options;
+    let preview = &dialog.preview;
+    let mut warnings = Vec::new();
+    if preview.running {
+        warnings.push((
+            true,
+            tr!("Task is still running. Stop it before cleaning up its session.").to_owned(),
+        ));
+    }
+    if preview.remote_offline && opts.stop_process {
+        warnings.push((
+            false,
+            tr!(
+                "Remote computer is offline. Process cleanup will be queued and applied once on reconnect."
+            )
+            .to_owned(),
+        ));
+    }
+    if opts.delete_history && preview.pinned {
+        warnings.push((
+            true,
+            tr!("Task is pinned. Unpin it before deleting its transcript and history.").to_owned(),
+        ));
+    }
+    if opts.delete_history && preview.has_dependents {
+        warnings.push((
+            true,
+            tr!(
+                "Other tasks depend on this task. Resolve those dependencies before deleting its history."
+            )
+            .to_owned(),
+        ));
+    }
+    if let Some(error) = &dialog.error {
+        warnings.push((true, error.clone()));
+    }
+
+    let confirm_label = if opts.delete_history {
+        tr!("Delete and clean up")
+    } else {
+        tr!("Clean up session")
+    };
+    let mut body = sheet(560.0)
+        .child(
+            div()
+                .text_size(size_of(16.0))
+                .child(tr!("Clean up session")),
+        )
+        .child(mono(dialog.title.clone(), 12.0).text_color(theme::muted()))
+        .child(cleanup_row(
+            "cleanup-stop-process",
+            opts.stop_process,
+            tr!("Stop leftover process"),
+            tr!("End registered agent and child processes for this task"),
+            super::CleanupOption::StopProcess,
+            false,
+            cx,
+        ))
+        .child(cleanup_row(
+            "cleanup-forget-session",
+            opts.forget_session,
+            tr!("Forget resumable session"),
+            tr!("Drop the stored provider session so Retry starts fresh"),
+            super::CleanupOption::ForgetSession,
+            false,
+            cx,
+        ))
+        .child(cleanup_row(
+            "cleanup-close-task",
+            opts.close_task,
+            tr!("Remove from stage and lists"),
+            tr!("Close the task while keeping it in history"),
+            super::CleanupOption::CloseTask,
+            false,
+            cx,
+        ))
+        .child(cleanup_row(
+            "cleanup-delete-history",
+            opts.delete_history,
+            tr!("Delete transcript and history"),
+            tr!("Permanently delete transcript, turns and history on every synced peer"),
+            super::CleanupOption::DeleteHistory,
+            true,
+            cx,
+        ));
+
+    if opts.delete_history {
+        let summary = tr!(
+            "Permanent deletion on every synced peer · Records {records} · Turns {turns} · Messages {messages} · Checkpoints {checkpoints}",
+            records = preview.records,
+            turns = preview.turns + preview.desktop_turns,
+            messages = preview.inbox_messages,
+            checkpoints = preview.checkpoints
+        );
+        body = body
+            .child(
+                div()
+                    .p(px(10.0))
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(theme::lava().opacity(0.6))
+                    .bg(theme::lava().opacity(0.08))
+                    .text_size(size_of(12.0))
+                    .text_color(theme::lava())
+                    .child(summary),
+            )
+            .child(cleanup_row(
+                "cleanup-confirm-delete",
+                opts.delete_history_confirmed,
+                tr!("Confirm permanent deletion of transcript and history"),
+                tr!("Permanently delete transcript, turns and history on every synced peer"),
+                super::CleanupOption::ConfirmDeleteHistory,
+                true,
+                cx,
+            ));
+    }
+
+    for (index, (is_error, text)) in warnings.into_iter().enumerate() {
+        let color = if is_error {
+            theme::lava()
+        } else {
+            theme::accent()
+        };
+        body = body.child(
+            control(("cleanup-warning", index), Role::Status, text.clone())
+                .p(px(8.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(color.opacity(0.5))
+                .bg(color.opacity(0.08))
+                .text_size(size_of(12.0))
+                .text_color(color)
+                .child(text),
+        );
+    }
+
+    body = body.child(
+        div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(8.0))
+            .pt(px(6.0))
+            .child(
+                button("cleanup-cancel", tr!("Cancel"))
+                    .px(px(12.0))
+                    .py(px(6.0))
+                    .border_1()
+                    .border_color(theme::hairline())
+                    .text_size(size_of(13.0))
+                    .child(tr!("Cancel"))
+                    .on_click(cx.listener(|shell, _, _, cx| shell.close_cleanup_dialog(cx))),
+            )
+            .child(
+                button("cleanup-confirm", confirm_label)
+                    .px(px(12.0))
+                    .py(px(6.0))
+                    .border_1()
+                    .border_color(if opts.delete_history {
+                        theme::lava()
+                    } else {
+                        theme::accent()
+                    })
+                    .bg(if opts.delete_history {
+                        theme::lava().opacity(0.16)
+                    } else {
+                        theme::accent_wash()
+                    })
+                    .text_size(size_of(13.0))
+                    .child(confirm_label)
+                    .when(!dialog.can_confirm(), |button| {
+                        button.opacity(0.5).cursor_default()
+                    })
+                    .when(dialog.can_confirm(), |button| {
+                        button.on_click(cx.listener(|shell, _, window, cx| {
+                            shell.confirm_cleanup_dialog(window, cx);
+                        }))
+                    }),
+            ),
+    );
+
+    let wrapper = control(
+        "session-cleanup-dialog",
+        Role::Dialog,
+        tr!("Clean up session…"),
+    )
+    .max_h(relative(1.0))
+    .overflow_y_scroll()
+    .child(body.flex_none());
+    scrim()
+        .occlude()
+        .items_center()
+        .p(px(16.0))
+        .child(wrapper)
+        .into_any_element()
 }

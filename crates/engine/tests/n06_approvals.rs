@@ -1184,3 +1184,23 @@ echo '{{"type":"result","session_id":"session-recorded","result":"done"}}'
         }
     }
 }
+
+#[test]
+fn history_deletion_never_reuses_an_earlier_allow() {
+    let path = scratch("fresh-deletion");
+    let mut home = home(&path);
+    let task = started(&mut home);
+    let ask = Ask {
+        tool: format!("task_clean/delete_history/{task}"),
+        detail: "reviewed preview".into(),
+    };
+    let Ruled::Waiting(first) = request_approval(&mut home, &task, &ask).unwrap() else {
+        panic!("history deletion needs confirmation");
+    };
+    assert!(decide_waiting(&mut home, &first, true).unwrap());
+    let Ruled::Waiting(second) = request_approval(&mut home, &task, &ask).unwrap() else {
+        panic!("even an identical deletion request needs fresh confirmation");
+    };
+    assert_ne!(first.id, second.id);
+    assert!(second.deletes_history());
+}

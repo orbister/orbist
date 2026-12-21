@@ -20,6 +20,15 @@ pub(super) async fn connect(directory: &Path) -> io::Result<UnixStream> {
     Ok(stream)
 }
 
+pub(super) fn peer_pid(stream: &UnixStream) -> Option<u32> {
+    orbist_trace::skip!("Kernel peer credentials stay private to the approval check");
+    #[cfg(target_os = "macos")]
+    let pid = nix::sys::socket::getsockopt(stream, nix::sys::socket::sockopt::LocalPeerPid).ok()?;
+    #[cfg(not(target_os = "macos"))]
+    let pid = stream.peer_cred().ok()?.pid()?;
+    u32::try_from(pid).ok()
+}
+
 pub(super) struct Listener {
     listener: UnixListener,
     owner: u32,
