@@ -258,7 +258,7 @@ async fn accept_proven(
     orbist_trace::skip!(
         "Only the first valid proof survives. Dropping the rest cancels all handshakes"
     );
-    let attempts = stream::iter(0..MAX_ATTEMPTS)
+    let mut attempts = stream::iter(0..MAX_ATTEMPTS)
         .map(|_| exchange(tls, key, expires, pin))
         .buffer_unordered(CONCURRENT)
         .filter_map(std::future::ready);
