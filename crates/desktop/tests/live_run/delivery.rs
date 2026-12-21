@@ -29,7 +29,7 @@ fn recording_programs(root: &Path) {
         r#"
 read line
 case "$CLAUDE_CONFIG_DIR" in
-  */team) echo "$CLAUDE_CONFIG_DIR" >> "$0.reviews"; reply=APPROVE ;;
+  */team|*/another) echo "$CLAUDE_CONFIG_DIR" >> "$0.reviews"; reply=APPROVE ;;
   *) echo checked > task.txt
      /usr/bin/git add task.txt
      /usr/bin/git -c user.name=agent -c user.email=agent@example.org commit -qm change || exit 1
@@ -165,10 +165,12 @@ fn act(home: &Served, label: &str, evidence: &str) {
     });
 }
 
-#[test]
-fn detached_pr_review_and_sha_guard_are_live_cards() {
-    let dir = tempfile::tempdir().expect("workspace");
-    let home = prepare(dir.path());
+fn claim_review(root: &Path) -> (Served, fs::File) {
+    let home = prepare(root);
+    home.seed(|engine| {
+        execution::set_account_metric(&mut desktop::Journal(engine), "team", "cap", "1")
+    })
+    .expect("one slot");
     home.account_sign_in(SignIn::Forge {
         forge: "github".into(),
         existing: true,
@@ -189,7 +191,7 @@ fn detached_pr_review_and_sha_guard_are_live_cards() {
                     .is_some_and(|a| a.label == "Independent review")
         })
     });
-    let gate = dir.path().join("bin/gh.gate");
+    let gate = root.join("bin/gh.gate");
     assert!(
         Command::new("mkfifo")
             .arg(&gate)
@@ -197,13 +199,53 @@ fn detached_pr_review_and_sha_guard_are_live_cards() {
             .expect("gate")
             .success()
     );
-    let mut permit = fs::OpenOptions::new()
+    let permit = fs::OpenOptions::new()
         .read(true)
         .write(true)
         .open(&gate)
         .expect("open gate");
     act(&home, "Independent review", "pull/42");
-    await_state(&home, |_| dir.path().join("bin/gh.claimed").exists());
+    await_state(&home, |_| root.join("bin/gh.claimed").exists());
+    (home, permit)
+}
+
+#[test]
+fn pending_review_reserves_its_only_account_slot_across_restart() {
+    use execution::forge::live;
+    use orbist_domain::tasks::TaskId;
+    let dir = tempfile::tempdir().expect("workspace");
+    let (home, mut permit) = claim_review(dir.path());
+    drop(home);
+    std::io::Write::write_all(&mut permit, b"continue\n").expect("release old worker");
+    let reopened = open(dir.path());
+    reopened.seed(|engine| {
+        let release = live::releases(engine).expect("journal").remove(0);
+        assert!(release.pending);
+        assert_eq!(release.step, live::Step::Review);
+        assert_eq!(release.reviewing, "team");
+        execution::reset_allowance(&mut desktop::Journal(engine), "team", 100).expect("fresh");
+        let team = desktop::accounts(engine)
+            .expect("accounts")
+            .into_iter()
+            .find(|a| a.sign_in.identity == "team")
+            .expect("team");
+        assert!(
+            desktop::review_available(engine, &team, &release.task, "default")
+                .expect("own reservation")
+        );
+        let other = TaskId("other".into());
+        assert!(!desktop::review_available(engine, &team, &other, "default").expect("cap"));
+        execution::set_account_metric(&mut desktop::Journal(engine), "team", "cap", "2")
+            .expect("another slot");
+        assert!(desktop::review_available(engine, &team, &other, "default").expect("free slot"));
+    });
+    assert!(!dir.path().join("bin/claude.reviews").exists());
+}
+
+#[test]
+fn detached_pr_review_and_sha_guard_are_live_cards() {
+    let dir = tempfile::tempdir().expect("workspace");
+    let (home, mut permit) = claim_review(dir.path());
     home.seed(|engine| execution::set_use_on(&mut desktop::Journal(engine), "team", &["2"]))
         .expect("revoke before spawn");
     std::io::Write::write_all(&mut permit, b"continue\n").expect("continue");
@@ -212,7 +254,7 @@ fn detached_pr_review_and_sha_guard_are_live_cards() {
             .iter()
             .any(|c| c.lead.contains("No eligible independent reviewer"))
     });
-    fs::remove_file(gate).expect("remove gate");
+    fs::remove_file(dir.path().join("bin/gh.gate")).expect("remove gate");
     assert!(!dir.path().join("bin/claude.reviews").exists());
     home.seed(|engine| execution::set_use_on(&mut desktop::Journal(engine), "team", &["1"]))
         .expect("restore scope");
@@ -439,10 +481,33 @@ fn interrupted_claim_cannot_repeat_an_external_write() {
 }
 
 #[test]
-fn private_patch_waits_for_an_eligible_reviewer_then_launches_once() {
+fn private_patch_skips_another_projects_account_even_when_retrying() {
+    use execution::{Authentication, Host, Probe};
+    struct Restricted;
+    impl Host for Restricted {
+        fn probe(&mut self, harness: Harness) -> Option<Probe> {
+            SignedIn.probe(harness)
+        }
+        fn authenticate(&mut self, _: Harness, _: Method) -> Authentication {
+            Authentication::Identity("another".into())
+        }
+    }
     let dir = tempfile::tempdir().expect("workspace");
     let home = local(dir.path(), 1);
     let log = dir.path().join("bin/claude.reviews");
+    home.seed(|engine| {
+        let mut journal = desktop::Journal(engine);
+        connect(
+            &mut journal,
+            &mut Restricted,
+            &Scrubber::new(Vec::new()).expect("scrubber"),
+            Harness::Claude,
+            Method::Subscription,
+        )
+        .expect("restricted login");
+        execution::reset_allowance(&mut journal, "another", 100).expect("fresh");
+        execution::set_use_on(&mut journal, "another", &["2"]).expect("restricted to project two");
+    });
     home.seed(|engine| execution::set_use_on(&mut desktop::Journal(engine), "team", &["2"]))
         .expect("another project");
     assert!(LiveWorkspace::new(Rc::clone(&home)).ask("project/1", "commit change"));
@@ -489,6 +554,15 @@ fn private_patch_waits_for_an_eligible_reviewer_then_launches_once() {
 
 #[test]
 fn delegated_launch_and_first_mate_keep_separate_bindings() {
+    check_delegation(true);
+}
+
+#[test]
+fn unbound_crewmate_uses_auto_without_inheriting_first_mate_binding() {
+    check_delegation(false);
+}
+
+fn check_delegation(bound: bool) {
     use orbist_domain::projects::NavigationTarget;
     use orbist_engine::work;
     use orbist_protocol::{Capture, Command as Ask, RequestId};
@@ -501,8 +575,19 @@ fn delegated_launch_and_first_mate_keep_separate_bindings() {
         .choose_login("project/1", "Auto")
         .expect("automatic");
     home.settle();
-    home.seed(|engine| {
-        for (role, account) in [("first-mate", "system-claude"), ("crewmate", "team")] {
+    home.seed(move |engine| {
+        let mut roles = vec![("first-mate", "system-claude")];
+        if bound {
+            roles.push(("crewmate", "team"));
+            execution::set_account_metric(
+                &mut desktop::Journal(engine),
+                "team",
+                "reserve",
+                "interactive",
+            )
+            .expect("explicit crew pin only");
+        }
+        for (role, account) in roles {
             execution::bind_role(
                 &mut desktop::Journal(engine),
                 &format!("1/{role}"),
