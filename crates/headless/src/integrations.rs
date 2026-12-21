@@ -701,11 +701,13 @@ esac
         assert_eq!(status[0].diagnostic, Some(Diagnostic::MissingDependency));
         assert!(invoke(&home, data, "dep", "read", &json!({}), true).is_err());
 
-        std::fs::write(&program, "#!/bin/sh\nexit 127\n").unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
-        check(&mut home, data, "dep").unwrap();
-        let status = work::integration_statuses(&home).unwrap();
-        assert_eq!(status[0].diagnostic, Some(Diagnostic::MissingDependency));
+        for code in [126, 127] {
+            std::fs::write(&program, format!("#!/bin/sh\nexit {code}\n")).unwrap();
+            check(&mut home, data, "dep").unwrap();
+            let status = work::integration_statuses(&home).unwrap();
+            assert_eq!(status[0].diagnostic, Some(Diagnostic::MissingDependency));
+        }
 
         std::fs::write(
             &program,

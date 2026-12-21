@@ -392,17 +392,12 @@ pub fn mcp_request_checked(
         }
     };
     let reply = converse_checked(&mut child, method, params, patience);
-    let exited_missing_dep = child
-        .try_wait()
-        .ok()
-        .flatten()
-        .and_then(|status| status.code())
-        .is_some_and(|code| matches!(code, 126 | 127));
+    // EOF can precede a waitable exit. Reap even when the child already exited.
     drop(child.kill());
-    drop(child.wait());
+    let status = child.wait().ok().and_then(|status| status.code());
     if let Some(reply) = reply {
         Ok(reply)
-    } else if exited_missing_dep {
+    } else if matches!(status, Some(126 | 127)) {
         Err(McpTransportError::MissingDependency)
     } else {
         Err(McpTransportError::Unreachable)
