@@ -1,10 +1,11 @@
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
+use orbist_engine::execution::cli_versions::{BrokenRoute, BrokenRouteReason};
 
 use super::super::Shell;
 use super::super::common::{control, heading, icon, mono, size_of};
 use super::{divided, outline, quiet, row, section};
 use crate::pages::Intent;
-use crate::sources::{BrokenRouteView, CliVersionRow};
+use crate::sources::CliVersionRow;
 use crate::theme;
 
 fn method_label(raw: &str) -> &'static str {
@@ -21,14 +22,13 @@ fn method_label(raw: &str) -> &'static str {
     }
 }
 
-fn route_reason_label(raw: &str) -> &'static str {
+fn route_reason_label(raw: BrokenRouteReason) -> &'static str {
     orbist_trace::skip!("Maps broken route reason codes to localized labels");
     match raw {
-        "ModelUnlisted" => tr!("Model unlisted"),
-        "AccountMissing" => tr!("Account missing"),
-        "CliMissing" => tr!("CLI missing"),
-        "LoginRequired" => tr!("Login required"),
-        _ => tr!("Unknown"),
+        BrokenRouteReason::ModelUnlisted => tr!("Model unlisted"),
+        BrokenRouteReason::AccountMissing => tr!("Account missing"),
+        BrokenRouteReason::CliMissing => tr!("CLI missing"),
+        BrokenRouteReason::LoginRequired => tr!("Login required"),
     }
 }
 
@@ -48,14 +48,14 @@ fn version_line(entry: &CliVersionRow) -> String {
     }
 }
 
-fn broken_route_line(host: &str, route: &BrokenRouteView) -> AnyElement {
+fn broken_route_line(host: &str, route: &BrokenRoute) -> AnyElement {
     orbist_trace::skip!("Renders one broken route warning without changing model selection");
     let title = tr!(
         "Broken route: {slot} ({model})",
         slot = route.slot,
         model = route.model
     );
-    let reason = route_reason_label(&route.reason);
+    let reason = route_reason_label(route.reason);
     let spoken = format!("{title} · {reason}");
     control(
         gpui::SharedString::from(format!(
@@ -363,7 +363,7 @@ mod tests {
             install_method: "Direct".into(),
             update_available: true,
             runnable: true,
-            manual_command: "claude update".into(),
+            manual_command: String::new(),
             note: None,
             active_sessions: 0,
             last_error: None,

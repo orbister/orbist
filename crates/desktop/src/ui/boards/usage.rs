@@ -882,6 +882,7 @@ fn recent(filtered: &[TaskSpend], view: UsageView, cx: &mut Context<Shell>) -> A
 }
 
 fn shortage(shortage: &Shortage) -> AnyElement {
+    orbist_trace::skip!("Lay out shortage advice from the existing usage projection");
     let resets = shortage
         .resets
         .clone()

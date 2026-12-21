@@ -1151,6 +1151,7 @@ fn amount(tokens: &str, cost: &str) -> Amount {
 }
 
 fn date(ago: u16) -> String {
+    orbist_trace::skip!("Format a synthetic calendar day in the sample usage chart");
     let day = 14_i32 - i32::from(ago);
     match day {
         1.. => format!("12-{day:02}"),

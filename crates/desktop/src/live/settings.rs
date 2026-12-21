@@ -3820,15 +3820,7 @@ impl IntelligenceSource for Home {
                     login_ok: row.login_ok,
                     models_checked: row.models_checked,
                     quota_checked: row.quota_checked,
-                    broken_routes: row
-                        .broken_routes
-                        .into_iter()
-                        .map(|route| crate::sources::BrokenRouteView {
-                            slot: route.slot,
-                            model: route.model,
-                            reason: format!("{:?}", route.reason),
-                        })
-                        .collect(),
+                    broken_routes: row.broken_routes,
                     recheck_pending: row.recheck_pending,
                     local,
                 }

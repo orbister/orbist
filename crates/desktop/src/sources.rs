@@ -947,13 +947,6 @@ pub struct ForgeBoard {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BrokenRouteView {
-    pub slot: String,
-    pub model: String,
-    pub reason: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CliVersionRow {
     pub host: String,
     pub harness: String,
@@ -970,7 +963,7 @@ pub struct CliVersionRow {
     pub login_ok: Option<bool>,
     pub models_checked: bool,
     pub quota_checked: bool,
-    pub broken_routes: Vec<BrokenRouteView>,
+    pub broken_routes: Vec<orbist_engine::execution::cli_versions::BrokenRoute>,
     pub recheck_pending: bool,
     pub local: bool,
 }
