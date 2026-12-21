@@ -357,6 +357,8 @@ fn rule(entry: &Entry, approved: bool) -> Rule {
         icon: entry.icon,
         minutes: 30,
         zone: "Europe/Berlin".to_owned(),
+        placement: orbist_engine::desktop::RulePlacement::Auto,
+        fallback_to_auto: false,
     };
     if approved {
         rule.approved = Some(rule.declared());
@@ -1823,6 +1825,69 @@ impl AutomationSource for FixtureSettings {
             draft.what.clear();
             rules.push(draft);
         }
+    }
+    fn create_rule_draft(
+        &self,
+        name: &str,
+        project: Option<&str>,
+        draft: &RuleDraft,
+        zone: &str,
+        placement: &orbist_engine::desktop::RulePlacement,
+        fallback_to_auto: bool,
+    ) -> Result<usize, String> {
+        orbist_trace::skip!("In-memory automation draft creation");
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err("Name is required".to_owned());
+        }
+        let mut rules = self.rules.borrow_mut();
+        rules.push(Rule {
+            name: trimmed.to_owned(),
+            project: project.unwrap_or("orbist").to_owned(),
+            when: draft.when.clone(),
+            what: draft.what.clone(),
+            only_if: draft.only_if.clone(),
+            next_run: draft.when.clone(),
+            approved: None,
+            paused: false,
+            icon: "clock",
+            minutes: draft.minutes,
+            zone: zone.to_owned(),
+            placement: placement.clone(),
+            fallback_to_auto,
+        });
+        Ok(rules.len() - 1)
+    }
+    fn set_rule_placement(
+        &self,
+        index: usize,
+        placement: &orbist_engine::desktop::RulePlacement,
+        fallback_to_auto: bool,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("In-memory rule placement update clears approval");
+        let Some(rule) = self.rules.borrow_mut().get_mut(index) else {
+            return Err("No such rule".to_owned());
+        };
+        if rule.placement != *placement || rule.fallback_to_auto != fallback_to_auto {
+            rule.placement = placement.clone();
+            rule.fallback_to_auto = fallback_to_auto;
+            rule.approved = None;
+        }
+        Ok(())
+    }
+    fn available_rule_devices(&self) -> Vec<(String, String, Vec<String>)> {
+        orbist_trace::skip!("In-memory paired computers and configured agents");
+        let default_agents = vec!["claude".to_owned(), "codex".to_owned(), "agy".to_owned()];
+        let fleet = self.fleet.borrow();
+        let mut out: Vec<_> = fleet
+            .workers
+            .iter()
+            .map(|w| (w.id.0.clone(), w.name.clone(), default_agents.clone()))
+            .collect();
+        if out.is_empty() {
+            out.push(("studio-mac".to_owned(), "studio-mac".to_owned(), default_agents));
+        }
+        out
     }
     fn pause_rule(&self, index: usize, paused: bool) {
         orbist_trace::skip!("In-memory pause sample");

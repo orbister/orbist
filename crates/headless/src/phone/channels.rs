@@ -599,7 +599,22 @@ fn read(
                 } else {
                     "enabled"
                 };
-                rows.push(json!({"id":rule.id.to_string(),"name":rule.name,"when":rule.when,"state":state,"spec":{"kind":"every","minutes":rule.minutes},"nextFire":null}));
+                let placement = match &rule.placement {
+                    desktop::RulePlacement::Auto => json!({"kind": "auto"}),
+                    desktop::RulePlacement::Pinned {
+                        device,
+                        harness,
+                        account,
+                        model,
+                    } => json!({
+                        "kind": "pinned",
+                        "device": device,
+                        "harness": harness,
+                        "account": account,
+                        "model": model,
+                    }),
+                };
+                rows.push(json!({"id":rule.id.to_string(),"name":rule.name,"when":rule.when,"state":state,"spec":{"kind":"every","minutes":rule.minutes},"nextFire":null,"placement":placement,"fallbackToAuto":rule.fallback_to_auto}));
             }
             json!({"rules":rows,"paused":paused})
         }

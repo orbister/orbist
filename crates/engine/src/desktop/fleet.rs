@@ -633,7 +633,7 @@ fn missing_candidate_reason(
     )
 }
 
-fn candidates(
+pub(super) fn candidates(
     home: &mut Coordinator,
     now: u64,
     task: &str,
@@ -704,7 +704,16 @@ pub(super) fn place(
     let NavigationTarget::Project(project) = task.target else {
         return Ok(false);
     };
-    let choice = placement(home, project)?;
+    let rule_pin = journal::get::<super::RulePlacement>(
+        home,
+        &format!("desktop/rule-placement/{}", run.task),
+    )?;
+    let choice = match rule_pin {
+        Some(super::RulePlacement::Pinned { device, .. }) => {
+            Placement::Worker(orbist_protocol::NodeKey(device))
+        }
+        _ => placement(home, project)?,
+    };
     let required =
         journal::get::<Vec<String>>(home, &format!("desktop/rule-actions/{}", run.task))?
             .unwrap_or_default();

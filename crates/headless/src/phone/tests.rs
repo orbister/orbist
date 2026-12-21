@@ -2519,6 +2519,8 @@ async fn advertised_phone_channels_check_grants_and_pause_durably() {
                     minutes: 60,
                     zone: "UTC".into(),
                     approved: None,
+                    placement: desktop::RulePlacement::Auto,
+                    fallback_to_auto: false,
                 },
             )
             .unwrap();

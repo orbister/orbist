@@ -998,6 +998,16 @@ pub struct Rule {
     pub icon: &'static str,
     pub minutes: u16,
     pub zone: String,
+    pub placement: orbist_engine::desktop::RulePlacement,
+    pub fallback_to_auto: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuleHistoryEntry {
+    pub occurrence: String,
+    pub day: String,
+    pub note: String,
+    pub failed: bool,
 }
 
 impl Rule {
@@ -1093,6 +1103,143 @@ pub const ZONES: [&str; 3] = ["Europe/Berlin", "UTC", "America/New_York"];
 
 pub trait AutomationSource {
     fn create_rule(&self);
+    #[allow(clippy::too_many_arguments)]
+    fn create_rule_draft(
+        &self,
+        _name: &str,
+        _project: Option<&str>,
+        _draft: &RuleDraft,
+        _zone: &str,
+        _placement: &orbist_engine::desktop::RulePlacement,
+        _fallback_to_auto: bool,
+    ) -> Result<usize, String> {
+        orbist_trace::skip!("Default draft creation delegates to create_rule");
+        self.create_rule();
+        Ok(self.rules().len().saturating_sub(1))
+    }
+    fn set_rule_placement(
+        &self,
+        _rule: usize,
+        _placement: &orbist_engine::desktop::RulePlacement,
+        _fallback_to_auto: bool,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("Default automation source stores no rule placement");
+        Ok(())
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn simulate_rule(
+        &self,
+        _rule: Option<usize>,
+        when: &str,
+        what: &str,
+        only_if: &str,
+        zone: &str,
+        _project: Option<&str>,
+        placement: &orbist_engine::desktop::RulePlacement,
+        fallback_to_auto: bool,
+    ) -> orbist_engine::desktop::RuleSimulation {
+        orbist_trace::skip!("Pure fixture simulation with zero side effects");
+        let temp = orbist_engine::desktop::Rule {
+            id: 0,
+            name: "Draft".to_owned(),
+            project: None,
+            when: when.to_owned(),
+            what: what.to_owned(),
+            only_if: only_if.to_owned(),
+            minutes: 30,
+            zone: zone.to_owned(),
+            approved: None,
+            placement: placement.clone(),
+            fallback_to_auto,
+        };
+        let is_scheduled = temp.when.starts_with("every ");
+        let now_ms = fleet_time();
+        let next_runs = if is_scheduled {
+            orbist_engine::desktop::next_runs(&temp, now_ms, 3)
+        } else {
+            Vec::new()
+        };
+        let valid_schedule = !is_scheduled || !next_runs.is_empty();
+        let devices = self.available_rule_devices();
+        let target_state = match placement {
+            orbist_engine::desktop::RulePlacement::Auto => {
+                orbist_engine::desktop::PinnedTargetState::Ready
+            }
+            orbist_engine::desktop::RulePlacement::Pinned { device, .. } => {
+                if devices.iter().any(|(id, name, _)| id == device || name == device) {
+                    orbist_engine::desktop::PinnedTargetState::Ready
+                } else {
+                    orbist_engine::desktop::PinnedTargetState::Removed
+                }
+            }
+        };
+        let decision = orbist_engine::desktop::decide_rule_placement(
+            &orbist_engine::desktop::RulePlacementInput {
+                rule_placement: placement,
+                fallback_to_auto,
+                project_pinned: false,
+                target_state,
+            },
+        );
+        let mut warnings = Vec::new();
+        if !valid_schedule {
+            warnings.push("Schedule is invalid — no upcoming runs found.".to_owned());
+        }
+        let (placement_summary, held_reason) = match decision {
+            orbist_engine::desktop::RulePlacementDecision::RunPinned {
+                device, harness, ..
+            } => (format!("Pinned to {device} ({harness})"), None),
+            orbist_engine::desktop::RulePlacementDecision::RunAuto { note: Some(n) } => {
+                warnings.push(n.clone());
+                (n, None)
+            }
+            orbist_engine::desktop::RulePlacementDecision::RunAuto { note: None } => {
+                ("Auto (Orbist decides)".to_owned(), None)
+            }
+            orbist_engine::desktop::RulePlacementDecision::FollowProjectPin => {
+                ("Follows project pin".to_owned(), None)
+            }
+            orbist_engine::desktop::RulePlacementDecision::Hold { reason } => {
+                (reason.clone(), Some(reason))
+            }
+        };
+        orbist_engine::desktop::RuleSimulation {
+            valid_schedule,
+            next_runs,
+            declared: temp.declared(),
+            placement_summary,
+            held_reason,
+            requires_approval: true,
+            warnings,
+        }
+    }
+    fn retry_run(&self, _rule: usize, _occurrence: &str) -> Result<(), String> {
+        orbist_trace::skip!("Default automation source cannot retry runs");
+        Ok(())
+    }
+    fn rule_history_entries(&self, rule: usize) -> Vec<RuleHistoryEntry> {
+        orbist_trace::skip!("Default projection of history tuples");
+        self.history(rule)
+            .into_iter()
+            .enumerate()
+            .map(|(i, (day, note))| {
+                let lower = note.to_ascii_lowercase();
+                RuleHistoryEntry {
+                    occurrence: format!("run-{i}"),
+                    day,
+                    failed: lower.contains("fail")
+                        || lower.contains("wait")
+                        || lower.contains("removed")
+                        || lower.contains("held"),
+                    note,
+                }
+            })
+            .collect()
+    }
+    fn available_rule_devices(&self) -> Vec<(String, String, Vec<String>)> {
+        orbist_trace::skip!("Default empty device list for rule placement picker");
+        Vec::new()
+    }
     fn pause_rule(&self, index: usize, paused: bool);
     fn all_paused(&self) -> bool {
         orbist_trace::skip!("Read fixture pause state");

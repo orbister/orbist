@@ -241,6 +241,73 @@ fn automation_rule_is_an_editable_form(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn new_automation_opens_unsaved_draft_and_confirms_discard(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Automation);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
+    let initial = shell.read_with(cx, |shell, _| shell.sources().rules().len());
+    // Button opens draft without adding a rule
+    click(cx, "New automation");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().rules().len()),
+        initial
+    );
+    assert_seen(
+        cx,
+        &["Nothing is saved until you click Save draft.", "Save draft"],
+    );
+    // Untouched Back discards silently
+    click(cx, "Back");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().rules().len()),
+        initial
+    );
+    // Edited Back asks Discard draft?
+    click(cx, "New automation");
+    click(cx, "Automation name");
+    type_into(cx, "Nightly audit");
+    click(cx, "Back");
+    assert_seen(cx, &["Discard draft?", "Keep editing", "Discard draft"]);
+    click(cx, "Keep editing");
+    assert_seen(cx, &["Save draft"]);
+    // Simulate runs with zero side effects
+    click(cx, "Simulate");
+    assert_seen(cx, &["Simulation (no side effects)"]);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().rules().len()),
+        initial
+    );
+    // Toggle Auto off reveals Computer, Agent and Fall back to Auto
+    click(cx, "Auto (let Orbist decide), on");
+    assert_seen(cx, &["Fall back to Auto if unavailable, off"]);
+    // Save creates exactly one rule and stays in its editor
+    click(cx, "Save draft");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().rules().len()),
+        initial + 1
+    );
+    assert_seen(cx, &["Saved automation draft", "Tab: Setup"]);
+}
+
+#[gpui::test]
+fn changing_rule_placement_clears_approval_and_simulates_without_side_effects(
+    cx: &mut TestAppContext,
+) {
+    let (shell, cx) = open_settings(
+        cx,
+        FixtureWorkspace::every_state(),
+        SettingsTab::AutomationRule(0),
+    );
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
+    assert_seen(cx, &["Auto (let Orbist decide), on"]);
+    click(cx, "Auto (let Orbist decide), on");
+    assert_seen(cx, &["Fall back to Auto if unavailable, off"]);
+    let approved = shell.read_with(cx, |shell, _| shell.sources().rules()[0].approved.clone());
+    assert!(approved.is_none(), "changing placement must clear approval");
+    click(cx, "Simulate");
+    assert_seen(cx, &["Simulation (no side effects)"]);
+}
+
+#[gpui::test]
 fn changing_schedule_keeps_other_unsaved_rule_fields(cx: &mut TestAppContext) {
     let (shell, cx) = open_settings(
         cx,

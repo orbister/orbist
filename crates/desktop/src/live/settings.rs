@@ -3612,6 +3612,215 @@ impl AutomationSource for Home {
             "create automation",
         );
     }
+    fn create_rule_draft(
+        &self,
+        name: &str,
+        project: Option<&str>,
+        draft: &RuleDraft,
+        zone: &str,
+        placement: &orbist_engine::desktop::RulePlacement,
+        fallback_to_auto: bool,
+    ) -> Result<usize, String> {
+        orbist_trace::skip!("Service records new automation draft and returns its id");
+        let project_id = project.and_then(|wanted| {
+            self.listed_projects()
+                .into_iter()
+                .find(|p| p.settings.name == wanted)
+                .map(|p| p.id.0)
+        });
+        let (device, harness, account, model) = match placement {
+            orbist_engine::desktop::RulePlacement::Auto => (None, None, None, None),
+            orbist_engine::desktop::RulePlacement::Pinned {
+                device,
+                harness,
+                account,
+                model,
+            } => (
+                Some(device.clone()),
+                Some(harness.clone()),
+                account.clone(),
+                model.clone(),
+            ),
+        };
+        let reply = self.link.request(LocalRequest::EditRule {
+            rule: 0,
+            edit: RuleEdit::CreateDraft {
+                name: name.to_owned(),
+                project: project_id,
+                when: draft.when.clone(),
+                what: draft.what.clone(),
+                only_if: draft.only_if.clone(),
+                minutes: draft.minutes,
+                zone: zone.to_owned(),
+                device,
+                harness,
+                account,
+                model,
+                fallback_to_auto,
+            },
+        })?;
+        match reply {
+            LocalReply::Output(value) => {
+                let created_id = value.get("id").and_then(serde_json::Value::as_u64);
+                let idx = created_id
+                    .and_then(|id| self.kept_rules().iter().position(|r| r.id == id))
+                    .unwrap_or_else(|| self.kept_rules().len().saturating_sub(1));
+                Ok(idx)
+            }
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Ok(self.kept_rules().len().saturating_sub(1)),
+        }
+    }
+    fn set_rule_placement(
+        &self,
+        rule: usize,
+        placement: &orbist_engine::desktop::RulePlacement,
+        fallback_to_auto: bool,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("Service records rule placement and clears approval");
+        let Some(id) = self.kept_rules().into_iter().nth(rule).map(|r| r.id) else {
+            return Err("No such rule".to_owned());
+        };
+        let (device, harness, account, model) = match placement {
+            orbist_engine::desktop::RulePlacement::Auto => (None, None, None, None),
+            orbist_engine::desktop::RulePlacement::Pinned {
+                device,
+                harness,
+                account,
+                model,
+            } => (
+                Some(device.clone()),
+                Some(harness.clone()),
+                account.clone(),
+                model.clone(),
+            ),
+        };
+        match self.link.request(LocalRequest::EditRule {
+            rule: id,
+            edit: RuleEdit::Placement {
+                device,
+                harness,
+                account,
+                model,
+            },
+        })? {
+            LocalReply::Refused { reason } => return Err(reason),
+            _ => {}
+        }
+        match self.link.request(LocalRequest::EditRule {
+            rule: id,
+            edit: RuleEdit::FallbackToAuto(fallback_to_auto),
+        })? {
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Ok(()),
+        }
+    }
+    fn simulate_rule(
+        &self,
+        rule: Option<usize>,
+        when: &str,
+        what: &str,
+        only_if: &str,
+        zone: &str,
+        project: Option<&str>,
+        placement: &orbist_engine::desktop::RulePlacement,
+        fallback_to_auto: bool,
+    ) -> orbist_engine::desktop::RuleSimulation {
+        orbist_trace::skip!("Service simulates rule without creating tasks or side effects");
+        let rule_id = rule
+            .and_then(|idx| self.kept_rules().into_iter().nth(idx))
+            .map_or(0, |r| r.id);
+        let project_id = project.and_then(|wanted| {
+            self.listed_projects()
+                .into_iter()
+                .find(|p| p.settings.name == wanted)
+                .map(|p| p.id.0)
+        });
+        let (device, harness, account, model) = match placement {
+            orbist_engine::desktop::RulePlacement::Auto => (None, None, None, None),
+            orbist_engine::desktop::RulePlacement::Pinned {
+                device,
+                harness,
+                account,
+                model,
+            } => (
+                Some(device.clone()),
+                Some(harness.clone()),
+                account.clone(),
+                model.clone(),
+            ),
+        };
+        if let Ok(LocalReply::Output(val)) = self.link.request(LocalRequest::SimulateRule {
+            rule: rule_id,
+            when: Some(when.to_owned()),
+            what: Some(what.to_owned()),
+            only_if: Some(only_if.to_owned()),
+            zone: Some(zone.to_owned()),
+            project: project_id,
+            device,
+            harness,
+            account,
+            model,
+            fallback_to_auto,
+        }) && let Ok(sim) = serde_json::from_value(val)
+        {
+            return sim;
+        }
+        orbist_engine::desktop::RuleSimulation {
+            valid_schedule: false,
+            next_runs: Vec::new(),
+            declared: crate::sources::sentence(when, what, only_if),
+            placement_summary: "Simulation unavailable".to_owned(),
+            held_reason: None,
+            requires_approval: true,
+            warnings: vec!["Could not contact the service to simulate.".to_owned()],
+        }
+    }
+    fn retry_run(&self, rule: usize, occurrence: &str) -> Result<(), String> {
+        orbist_trace::skip!("Service clears held/failed run occurrence for safe retry");
+        let Some(id) = self.kept_rules().into_iter().nth(rule).map(|r| r.id) else {
+            return Err("No such rule".to_owned());
+        };
+        match self.link.request(LocalRequest::EditRule {
+            rule: id,
+            edit: RuleEdit::RetryRun(occurrence.to_owned()),
+        })? {
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Ok(()),
+        }
+    }
+    fn rule_history_entries(&self, rule: usize) -> Vec<crate::sources::RuleHistoryEntry> {
+        orbist_trace::skip!("Read-only history projection with occurrence IDs and failure status");
+        let Some(id) = self.kept_rules().into_iter().nth(rule).map(|r| r.id) else {
+            return Vec::new();
+        };
+        report(desktop::rule_runs(&self.coordinator(), id), "load rule history")
+            .into_iter()
+            .map(|run| {
+                let note = run.note.unwrap_or_default();
+                let failed = run.task.is_none();
+                let day = jiff::Timestamp::from_millisecond(i64::try_from(run.at).unwrap_or(0))
+                    .map(|t| t.strftime("%Y-%m-%d %H:%M").to_string())
+                    .unwrap_or_else(|_| run.occurrence.clone());
+                crate::sources::RuleHistoryEntry {
+                    occurrence: run.occurrence,
+                    day,
+                    note,
+                    failed,
+                }
+            })
+            .collect()
+    }
+    fn available_rule_devices(&self) -> Vec<(String, String, Vec<String>)> {
+        orbist_trace::skip!("Lists paired computers and configured agents for rule placement");
+        let fleet = self.fleet();
+        let default_agents = vec!["claude".to_owned(), "codex".to_owned(), "agy".to_owned()];
+        fleet
+            .workers
+            .into_iter()
+            .map(|w| (w.id.0, w.name, default_agents.clone()))
+            .collect()
+    }
     fn pause_rule(&self, index: usize, paused: bool) {
         orbist_trace::skip!("Runner records per-rule pause");
         self.edit_kept(index, RuleEdit::Pause(paused));
@@ -3684,6 +3893,8 @@ impl AutomationSource for Home {
                     icon: "clock",
                     minutes: rule.minutes,
                     zone: rule.zone,
+                    placement: rule.placement,
+                    fallback_to_auto: rule.fallback_to_auto,
                 }
             })
             .collect()

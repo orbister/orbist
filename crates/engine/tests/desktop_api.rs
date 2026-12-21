@@ -349,6 +349,8 @@ fn secrets_are_references_and_rules_survive_a_restart() {
         minutes: 5,
         zone: "UTC".into(),
         approved: None,
+        placement: RulePlacement::Auto,
+        fallback_to_auto: false,
     };
     let saved = save_rule(&mut engine, &rule).unwrap();
     save_rule(
@@ -587,6 +589,8 @@ fn approved_rules_run_on_time_and_on_events_once() {
         minutes: 8 * 60 + 30,
         zone: "Europe/Berlin".to_owned(),
         approved: approved.then(|| format!("When {when}, Do {name}")),
+        placement: RulePlacement::Auto,
+        fallback_to_auto: false,
     };
     let morning = save_rule(&mut engine, &rule("review", "every day at 08:30", true)).unwrap();
     let unsupported = rule(
@@ -649,6 +653,67 @@ fn approved_rules_run_on_time_and_on_events_once() {
             ),
         ]
     );
+}
+
+#[test]
+fn simulate_rule_has_no_side_effects_and_pinned_removed_holds_without_firing() {
+    let path = scratch("desktop-rule-placement");
+    let mut engine = home(&path);
+    let monday = 1_767_571_200_000;
+    let pinned_rule = Rule {
+        id: 0,
+        name: "Nightly".to_owned(),
+        project: None,
+        when: "every day at 08:30".to_owned(),
+        what: "Audit repo".to_owned(),
+        only_if: String::new(),
+        minutes: 30,
+        zone: "UTC".to_owned(),
+        approved: Some("When every day at 08:30, Audit repo".to_owned()),
+        placement: RulePlacement::Pinned {
+            device: "missing-box".to_owned(),
+            harness: "codex".to_owned(),
+            account: None,
+            model: None,
+        },
+        fallback_to_auto: true,
+    };
+    let id = save_rule(&mut engine, &pinned_rule).unwrap();
+    let saved = rules(&engine).unwrap().into_iter().find(|r| r.id == id).unwrap();
+
+    // Simulate is read-only: creates no runs and reports removed-computer hold
+    let sim = simulate_rule(&engine, &saved, monday);
+    assert!(sim.valid_schedule);
+    assert_eq!(sim.next_runs.len(), 3);
+    assert_eq!(
+        sim.held_reason.as_deref(),
+        Some("Pinned computer removed: choose another or switch to Auto")
+    );
+    assert!(rule_runs(&engine, id).unwrap().is_empty());
+
+    // Invalid schedule is flagged without side effects
+    let bad = Rule {
+        when: "every day at 99:99".to_owned(),
+        ..saved.clone()
+    };
+    let bad_sim = simulate_rule(&engine, &bad, monday);
+    assert!(!bad_sim.valid_schedule);
+    assert!(bad_sim.next_runs.is_empty());
+
+    // Runner holds removed pinned computer even with fallback_to_auto=true and starts no task
+    let _ = run_rules(&mut engine, monday, &[]).unwrap();
+    let due_time = monday + 9 * 3_600_000;
+    let runs = run_rules(&mut engine, due_time, &[]).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0].task.is_none());
+    assert_eq!(
+        runs[0].note.as_deref(),
+        Some("Pinned computer removed: choose another or switch to Auto")
+    );
+
+    // Retry clears the held occurrence safely without bypassing approval
+    retry_rule_run(&mut engine, id, &runs[0].occurrence).unwrap();
+    assert!(rule_runs(&engine, id).unwrap().is_empty());
 }
 
 #[test]

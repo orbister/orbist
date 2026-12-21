@@ -469,7 +469,7 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
             role.access() == Access::Work && key.choices().contains(value)
         }
         LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. } => true,
-        LocalRequest::EditRule { .. }
+        LocalRequest::EditRule { .. } | LocalRequest::SimulateRule { .. }
         | LocalRequest::RemoveRule { .. }
         | LocalRequest::Shutdown
         | LocalRequest::ShutdownIfIdle { .. }

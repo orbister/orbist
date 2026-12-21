@@ -7,7 +7,7 @@ use orbist_fleet::{Coordinator, ReplicaError};
 use orbist_protocol::{Capture, Command, RequestId};
 use serde::{Deserialize, Serialize};
 
-use super::{Rule, rules};
+use super::{Rule, RulePlacement, rules};
 use crate::{journal, work};
 
 const ACTOR: &str = "automation";
@@ -138,7 +138,11 @@ fn due(
     Ok(scheduled
         .into_iter()
         .chain(heard)
-        .filter(|(occurrence, _)| known.iter().all(|run| run.occurrence != *occurrence))
+        .filter(|(occurrence, _)| {
+            known
+                .iter()
+                .all(|run| run.occurrence != *occurrence || run.task.is_none())
+        })
         .collect())
 }
 
@@ -162,6 +166,232 @@ fn start(
     Ok(work::submit(home, ACTOR, &command)?.map(|submitted| submitted.task))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinnedTargetState {
+    Ready,
+    ExplicitOnly,
+    Paused,
+    Offline,
+    Unavailable,
+    OutOfQuota,
+    Removed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RulePlacementInput<'a> {
+    pub rule_placement: &'a RulePlacement,
+    pub fallback_to_auto: bool,
+    pub project_pinned: bool,
+    pub target_state: PinnedTargetState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RulePlacementDecision {
+    FollowProjectPin,
+    RunAuto {
+        note: Option<String>,
+    },
+    RunPinned {
+        device: String,
+        harness: String,
+        account: Option<String>,
+        model: Option<String>,
+        explicit_only_override: bool,
+    },
+    Hold {
+        reason: String,
+    },
+}
+
+/// Pure placement decision for an automation rule.
+/// Precedence: rule pin -> project pin -> Auto.
+/// Target computer Pause policy always wins; ExplicitOnly accepts a rule pin;
+/// a removed pinned computer never fires or falls back silently.
+#[must_use]
+pub fn decide_rule_placement(input: &RulePlacementInput<'_>) -> RulePlacementDecision {
+    orbist_trace::skip!("Pure placement decision; caller records the outcome");
+    let RulePlacement::Pinned {
+        device,
+        harness,
+        account,
+        model,
+    } = input.rule_placement
+    else {
+        return if input.project_pinned {
+            RulePlacementDecision::FollowProjectPin
+        } else {
+            RulePlacementDecision::RunAuto { note: None }
+        };
+    };
+    match input.target_state {
+        PinnedTargetState::Removed => RulePlacementDecision::Hold {
+            reason: "Pinned computer removed: choose another or switch to Auto".to_owned(),
+        },
+        PinnedTargetState::Paused => RulePlacementDecision::Hold {
+            reason: format!("Waiting for {device}: paused"),
+        },
+        PinnedTargetState::Ready => RulePlacementDecision::RunPinned {
+            device: device.clone(),
+            harness: harness.clone(),
+            account: account.clone(),
+            model: model.clone(),
+            explicit_only_override: false,
+        },
+        PinnedTargetState::ExplicitOnly => RulePlacementDecision::RunPinned {
+            device: device.clone(),
+            harness: harness.clone(),
+            account: account.clone(),
+            model: model.clone(),
+            explicit_only_override: true,
+        },
+        PinnedTargetState::Offline
+        | PinnedTargetState::Unavailable
+        | PinnedTargetState::OutOfQuota => {
+            let reason = match input.target_state {
+                PinnedTargetState::Offline => "offline",
+                PinnedTargetState::OutOfQuota => "out of quota",
+                _ => "unavailable",
+            };
+            if input.fallback_to_auto {
+                RulePlacementDecision::RunAuto {
+                    note: Some(format!("Fell back to Auto: {device} {reason}")),
+                }
+            } else {
+                RulePlacementDecision::Hold {
+                    reason: format!("Waiting for {device}: {reason}"),
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleSimulation {
+    pub valid_schedule: bool,
+    pub next_runs: Vec<String>,
+    pub declared: String,
+    pub placement_summary: String,
+    pub held_reason: Option<String>,
+    pub requires_approval: bool,
+    pub warnings: Vec<String>,
+}
+
+fn target_state_for_device(home: &Coordinator, device: &str, now: u64) -> PinnedTargetState {
+    orbist_trace::skip!("Read-only target availability check for rule placement");
+    let Some(worker) = super::fleet::candidates(home, now, "")
+        .ok()
+        .and_then(|workers| {
+            workers
+                .into_iter()
+                .find(|w| w.id.0 == device || w.name == device)
+        })
+    else {
+        return PinnedTargetState::Removed;
+    };
+    if worker.mode == orbist_protocol::fleet::Participation::Paused {
+        return PinnedTargetState::Paused;
+    }
+    if let Some(reason) = &worker.reason {
+        let lower = reason.to_ascii_lowercase();
+        if lower.contains("offline") || lower.contains("disconnected") {
+            return PinnedTargetState::Offline;
+        }
+        if lower.contains("quota") || lower.contains("allowance") {
+            return PinnedTargetState::OutOfQuota;
+        }
+        return PinnedTargetState::Unavailable;
+    }
+    if worker.mode == orbist_protocol::fleet::Participation::ExplicitOnly {
+        return PinnedTargetState::ExplicitOnly;
+    }
+    PinnedTargetState::Ready
+}
+
+#[must_use]
+pub fn simulate_rule(home: &Coordinator, rule: &Rule, now: u64) -> RuleSimulation {
+    orbist_trace::skip!("Read-only dry-run simulation of an automation rule; zero side effects");
+    let is_scheduled = rule.when.starts_with("every ");
+    let upcoming = if is_scheduled {
+        next_runs(rule, now, 3)
+    } else {
+        Vec::new()
+    };
+    let valid_schedule = !is_scheduled || !upcoming.is_empty();
+    let project_pinned = rule
+        .project
+        .and_then(|id| super::fleet::placement(home, ProjectId(id)).ok())
+        .is_some_and(|p| matches!(p, orbist_protocol::fleet::Placement::Worker(_)));
+    let target_state = match &rule.placement {
+        RulePlacement::Auto => PinnedTargetState::Ready,
+        RulePlacement::Pinned { device, .. } => target_state_for_device(home, device, now),
+    };
+    let decision = decide_rule_placement(&RulePlacementInput {
+        rule_placement: &rule.placement,
+        fallback_to_auto: rule.fallback_to_auto,
+        project_pinned,
+        target_state,
+    });
+    let mut warnings = Vec::new();
+    if !valid_schedule {
+        warnings.push("Schedule is invalid — no upcoming runs found.".to_owned());
+    }
+    let (placement_summary, held_reason) = match decision {
+        RulePlacementDecision::FollowProjectPin => {
+            ("Follows project pin".to_owned(), None)
+        }
+        RulePlacementDecision::RunAuto { note: Some(note) } => {
+            warnings.push(note.clone());
+            (note, None)
+        }
+        RulePlacementDecision::RunAuto { note: None } => ("Auto (Orbist decides)".to_owned(), None),
+        RulePlacementDecision::RunPinned {
+            device,
+            harness,
+            explicit_only_override,
+            ..
+        } => {
+            let label = if explicit_only_override {
+                format!("Pinned to {device} ({harness}, explicit-only allowed)")
+            } else {
+                format!("Pinned to {device} ({harness})")
+            };
+            (label, None)
+        }
+        RulePlacementDecision::Hold { reason } => (reason.clone(), Some(reason)),
+    };
+    let required = rule.requirements();
+    let pin_node = match &rule.placement {
+        RulePlacement::Pinned { device, .. } => Some(device.as_str()),
+        RulePlacement::Auto => None,
+    };
+    if !required.is_empty()
+        && !supported_on(home, rule.project, &required, pin_node).unwrap_or(false)
+    {
+        warnings.push("Required actions are not supported on the target.".to_owned());
+    }
+    let requires_approval = rule.approved.as_deref() != Some(rule.declared().as_str());
+    RuleSimulation {
+        valid_schedule,
+        next_runs: upcoming,
+        declared: rule.declared(),
+        placement_summary,
+        held_reason,
+        requires_approval,
+        warnings,
+    }
+}
+
+pub fn retry_rule_run(
+    home: &mut Coordinator,
+    rule_id: u64,
+    occurrence: &str,
+) -> Result<(), ReplicaError> {
+    let key = run_key(rule_id, occurrence);
+    commit(home, &[journal::delete(key)])?;
+    orbist_trace::event!("rule.run_retried", "rule": rule_id, "occurrence": occurrence);
+    Ok(())
+}
+
 pub fn run_rules(
     home: &mut Coordinator,
     now: u64,
@@ -175,18 +405,87 @@ pub fn run_rules(
         }
         let paused: Option<bool> = journal::get(home, &format!("{PAUSES}{}", rule.id))?;
         let mut changes = Vec::new();
+        let mut held_due = false;
         if !held && paused != Some(true) {
             let due = due(home, &rule, now, events)?;
+            let project_pinned = rule
+                .project
+                .and_then(|id| super::fleet::placement(home, ProjectId(id)).ok())
+                .is_some_and(|p| matches!(p, orbist_protocol::fleet::Placement::Worker(_)));
             for (occurrence, at) in due {
                 let required = rule.requirements();
-                if !declaration_matches(home, &rule) || !supported(home, rule.project, &required)? {
+                let target_state = match &rule.placement {
+                    RulePlacement::Auto => PinnedTargetState::Ready,
+                    RulePlacement::Pinned { device, .. } => {
+                        target_state_for_device(home, device, now)
+                    }
+                };
+                let decision = decide_rule_placement(&RulePlacementInput {
+                    rule_placement: &rule.placement,
+                    fallback_to_auto: rule.fallback_to_auto,
+                    project_pinned,
+                    target_state,
+                });
+                let (effective_placement, pin_node, note) = match decision {
+                    RulePlacementDecision::Hold { reason } => {
+                        held_due = true;
+                        let run = RuleRun {
+                            rule: rule.id,
+                            at,
+                            task: None,
+                            note: Some(reason.clone()),
+                            occurrence,
+                        };
+                        changes.push(journal::put(run_key(rule.id, &run.occurrence), &run)?);
+                        orbist_trace::event!(
+                            "rule.held",
+                            "rule": rule.id,
+                            "occurrence": run.occurrence,
+                        );
+                        ran.push(run);
+                        break;
+                    }
+                    RulePlacementDecision::RunPinned {
+                        device,
+                        harness,
+                        account,
+                        model,
+                        ..
+                    } => {
+                        let pin = RulePlacement::Pinned {
+                            device: device.clone(),
+                            harness,
+                            account,
+                            model,
+                        };
+                        (
+                            Some(pin),
+                            Some(device),
+                            Some(format!("Pinned to {device}")),
+                        )
+                    }
+                    RulePlacementDecision::RunAuto { note } => (
+                        None,
+                        None,
+                        note.or_else(|| Some("Scheduled by approved automation".into())),
+                    ),
+                    RulePlacementDecision::FollowProjectPin => (
+                        None,
+                        None,
+                        Some("Scheduled by approved automation".into()),
+                    ),
+                };
+                if !declaration_matches(home, &rule)
+                    || !supported_on(home, rule.project, &required, pin_node.as_deref())?
+                {
+                    held_due = true;
                     break;
                 }
                 let run = RuleRun {
                     rule: rule.id,
                     at,
                     task: start(home, &rule, &occurrence)?,
-                    note: Some("Scheduled by approved automation".into()),
+                    note,
                     occurrence,
                 };
                 if let Some(task) = &run.task
@@ -196,6 +495,12 @@ pub fn run_rules(
                         changes.push(journal::put(
                             format!("desktop/rule-actions/{}", task.0),
                             &required,
+                        )?);
+                    }
+                    if let Some(pin) = &effective_placement {
+                        changes.push(journal::put(
+                            format!("desktop/rule-placement/{}", task.0),
+                            pin,
                         )?);
                     }
                     changes.extend(super::host::queue_changes(&task.0, None)?);
@@ -210,7 +515,9 @@ pub fn run_rules(
                 ran.push(run);
             }
         }
-        changes.push(journal::put(format!("{CURSORS}{}", rule.id), &now)?);
+        if !held_due {
+            changes.push(journal::put(format!("{CURSORS}{}", rule.id), &now)?);
+        }
         commit(home, &changes)?;
     }
     Ok(ran)
@@ -314,6 +621,28 @@ impl Rule {
     }
 }
 
+pub(super) fn supported_on(
+    home: &Coordinator,
+    project: Option<u64>,
+    required: &[&str],
+    pinned_device: Option<&str>,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!(
+        "Validate the complete action list against rule pin, project pin, or home"
+    );
+    if required.is_empty() {
+        return Ok(true);
+    }
+    if let Some(device) = pinned_device {
+        let node = orbist_protocol::NodeKey(device.to_owned());
+        let capabilities = home.capabilities(&node);
+        return Ok(
+            work::admit_rule(required, &capabilities.iter().map(String::as_str).collect()).is_ok(),
+        );
+    }
+    supported(home, project, required)
+}
+
 pub(super) fn supported(
     home: &Coordinator,
     project: Option<u64>,
@@ -354,6 +683,8 @@ mod calendar_preview_tests {
             minutes: 30,
             zone: "America/New_York".into(),
             approved: None,
+            placement: RulePlacement::Auto,
+            fallback_to_auto: false,
         };
         let runs = next_runs(&rule, 1_741_392_000_000, 3);
         assert_eq!(
@@ -372,5 +703,169 @@ mod calendar_preview_tests {
             next_runs(&invalid, 1_741_392_000_000, 3),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn saved_rule_without_placement_loads_as_auto_with_fallback_off() {
+        let legacy = serde_json::json!({
+            "id": 7,
+            "name": "Legacy",
+            "project": null,
+            "when": "every day at 09:00",
+            "what": "Check",
+            "only_if": "",
+            "minutes": 30,
+            "zone": "UTC",
+            "approved": null
+        });
+        let rule: Rule = serde_json::from_value(legacy).unwrap();
+        assert_eq!(rule.placement, RulePlacement::Auto);
+        assert!(!rule.fallback_to_auto);
+    }
+
+    #[test]
+    fn rule_placement_decision_enforces_precedence_fallback_and_policy() {
+        let pinned = RulePlacement::Pinned {
+            device: "workstation".into(),
+            harness: "codex".into(),
+            account: Some("work".into()),
+            model: None,
+        };
+        // Rule pin overrides project pin and accepts ExplicitOnly
+        assert_eq!(
+            decide_rule_placement(&RulePlacementInput {
+                rule_placement: &pinned,
+                fallback_to_auto: false,
+                project_pinned: true,
+                target_state: PinnedTargetState::ExplicitOnly,
+            }),
+            RulePlacementDecision::RunPinned {
+                device: "workstation".into(),
+                harness: "codex".into(),
+                account: Some("work".into()),
+                model: None,
+                explicit_only_override: true,
+            }
+        );
+        // Paused ALWAYS holds even with fallback on
+        assert!(matches!(
+            decide_rule_placement(&RulePlacementInput {
+                rule_placement: &pinned,
+                fallback_to_auto: true,
+                project_pinned: false,
+                target_state: PinnedTargetState::Paused,
+            }),
+            RulePlacementDecision::Hold { .. }
+        ));
+        // Removed ALWAYS holds with the exact message even with fallback on
+        assert_eq!(
+            decide_rule_placement(&RulePlacementInput {
+                rule_placement: &pinned,
+                fallback_to_auto: true,
+                project_pinned: false,
+                target_state: PinnedTargetState::Removed,
+            }),
+            RulePlacementDecision::Hold {
+                reason: "Pinned computer removed: choose another or switch to Auto".into(),
+            }
+        );
+        // Offline with fallback off holds; with fallback on runs Auto with note
+        assert!(matches!(
+            decide_rule_placement(&RulePlacementInput {
+                rule_placement: &pinned,
+                fallback_to_auto: false,
+                project_pinned: false,
+                target_state: PinnedTargetState::Offline,
+            }),
+            RulePlacementDecision::Hold { reason } if reason.contains("Waiting for workstation")
+        ));
+        assert!(matches!(
+            decide_rule_placement(&RulePlacementInput {
+                rule_placement: &pinned,
+                fallback_to_auto: true,
+                project_pinned: false,
+                target_state: PinnedTargetState::OutOfQuota,
+            }),
+            RulePlacementDecision::RunAuto { note: Some(n) } if n.contains("Fell back to Auto")
+        ));
+        // Auto rule follows project pin when present
+        assert_eq!(
+            decide_rule_placement(&RulePlacementInput {
+                rule_placement: &RulePlacement::Auto,
+                fallback_to_auto: false,
+                project_pinned: true,
+                target_state: PinnedTargetState::Ready,
+            }),
+            RulePlacementDecision::FollowProjectPin
+        );
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    #[kani::proof]
+    fn rule_placement_never_bypasses_removed_or_paused_targets() {
+        let fallback: bool = kani::any();
+        let project_pinned: bool = kani::any();
+        let state_idx: u8 = kani::any();
+        kani::assume(state_idx < 7);
+        let target_state = match state_idx {
+            0 => PinnedTargetState::Ready,
+            1 => PinnedTargetState::ExplicitOnly,
+            2 => PinnedTargetState::Paused,
+            3 => PinnedTargetState::Offline,
+            4 => PinnedTargetState::Unavailable,
+            5 => PinnedTargetState::OutOfQuota,
+            _ => PinnedTargetState::Removed,
+        };
+        let pinned = RulePlacement::Pinned {
+            device: "w".into(),
+            harness: "codex".into(),
+            account: None,
+            model: None,
+        };
+        let decision = decide_rule_placement(&RulePlacementInput {
+            rule_placement: &pinned,
+            fallback_to_auto: fallback,
+            project_pinned,
+            target_state,
+        });
+        match target_state {
+            PinnedTargetState::Removed | PinnedTargetState::Paused => {
+                assert!(matches!(decision, RulePlacementDecision::Hold { .. }));
+            }
+            PinnedTargetState::Ready => {
+                assert!(matches!(
+                    decision,
+                    RulePlacementDecision::RunPinned {
+                        explicit_only_override: false,
+                        ..
+                    }
+                ));
+            }
+            PinnedTargetState::ExplicitOnly => {
+                assert!(matches!(
+                    decision,
+                    RulePlacementDecision::RunPinned {
+                        explicit_only_override: true,
+                        ..
+                    }
+                ));
+            }
+            PinnedTargetState::Offline
+            | PinnedTargetState::Unavailable
+            | PinnedTargetState::OutOfQuota => {
+                if fallback {
+                    assert!(matches!(
+                        decision,
+                        RulePlacementDecision::RunAuto { note: Some(_) }
+                    ));
+                } else {
+                    assert!(matches!(decision, RulePlacementDecision::Hold { .. }));
+                }
+            }
+        }
     }
 }

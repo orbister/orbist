@@ -371,6 +371,21 @@ pub fn remove_secret(home: &mut Coordinator, name: &str) -> Result<(), ReplicaEr
     commit(home, &[journal::delete(format!("{SECRETS}{name}"))])
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RulePlacement {
+    #[default]
+    Auto,
+    Pinned {
+        device: String,
+        harness: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
     pub id: u64,
@@ -382,6 +397,10 @@ pub struct Rule {
     pub minutes: u16,
     pub zone: String,
     pub approved: Option<String>,
+    #[serde(default)]
+    pub placement: RulePlacement,
+    #[serde(default)]
+    pub fallback_to_auto: bool,
 }
 
 pub fn rules(home: &Coordinator) -> Result<Vec<Rule>, ReplicaError> {

@@ -200,6 +200,45 @@ fn settings_state(name: &str) -> Option<State> {
             ..open(Overlay::Settings)
         });
     }
+    if name == "settings-automation-draft" || name == "settings-automation-draft-long" {
+        let long = name.ends_with("-long");
+        return Some(State {
+            workspace: if long {
+                FixtureWorkspace::crowded()
+            } else {
+                FixtureWorkspace::every_state()
+            },
+            prepare: Some(if long {
+                |shell, window, cx| {
+                    crate::locale::choose("Deutsch");
+                    shell.show_settings(SettingsTab::Automation, window, cx);
+                    shell.run_setting(&Intent::NewRuleDraft, window, cx);
+                    shell.run_setting(&Intent::SetRuleAuto(usize::MAX, false), window, cx);
+                    shell.run_setting(&Intent::SimulateRule(usize::MAX), window, cx);
+                }
+            } else {
+                |shell, window, cx| {
+                    shell.show_settings(SettingsTab::Automation, window, cx);
+                    shell.run_setting(&Intent::NewRuleDraft, window, cx);
+                    shell.run_setting(&Intent::SetRuleAuto(usize::MAX, false), window, cx);
+                    shell.run_setting(&Intent::SimulateRule(usize::MAX), window, cx);
+                }
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    if name == "settings-automation-150" {
+        return Some(State {
+            workspace: FixtureWorkspace::every_state(),
+            prepare: Some(|shell, window, cx| {
+                shell.set_scale(crate::flows::Scale::Percent(150), window, cx);
+                shell.show_settings(SettingsTab::AutomationRule(0), window, cx);
+                shell.run_setting(&Intent::SetRuleAuto(0, false), window, cx);
+                shell.run_setting(&Intent::SimulateRule(0), window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
     if let Some(rule) = name.strip_prefix("settings-schedule-preview") {
         let long = rule == "-long";
         return Some(State {

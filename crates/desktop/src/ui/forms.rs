@@ -16,6 +16,7 @@ pub struct Forms {
     pub search: Entity<InputState>,
     pub key_search: Entity<InputState>,
     pub settings_search: Entity<InputState>,
+    pub rule_name: Entity<InputState>,
     pub what: Entity<InputState>,
     pub only_if: Entity<InputState>,
     pub time: Entity<InputState>,
@@ -58,6 +59,7 @@ impl Forms {
             search: input(tr!("Search automations"), false),
             key_search: input(tr!("Search keys"), false),
             settings_search: input(tr!("Find a setting"), false),
+            rule_name: input(tr!("Automation name"), false),
             what: input(tr!("What should happen"), false),
             only_if: input(tr!("Optional condition"), false),
             time: input("08:30", false),
@@ -174,6 +176,8 @@ fn rule_preview(draft: &RuleDraft, zone: &str, now: u64) -> String {
             minutes: draft.minutes,
             zone: zone.to_owned(),
             approved: None,
+            placement: orbist_engine::desktop::RulePlacement::Auto,
+            fallback_to_auto: false,
         };
         let runs = orbist_engine::desktop::next_runs(&rule, now, 3);
         if runs.is_empty() {
@@ -448,7 +452,7 @@ impl Shell {
             return;
         }
         match (self.pages.tab, key) {
-            (SettingsTab::Automation, "n") => self.run_setting(&Intent::CreateRule, window, cx),
+            (SettingsTab::Automation, "n") => self.run_setting(&Intent::NewRuleDraft, window, cx),
             (SettingsTab::Automation, "/") => {
                 self.forms
                     .search

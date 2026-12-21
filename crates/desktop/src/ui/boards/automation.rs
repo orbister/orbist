@@ -2,6 +2,7 @@ use gpui::{
     AnyElement, Context, IntoElement, ParentElement, Role, SharedString, Styled, div,
     prelude::FluentBuilder, px,
 };
+use orbist_engine::desktop::RulePlacement;
 
 use super::super::Shell;
 use super::super::common::mark;
@@ -10,7 +11,7 @@ use super::{
     Head, act, card, divided, dropdown, field, label, outline, row, section, switch, tile, titled,
 };
 use crate::cues::{Cue, RuleState};
-use crate::pages::{Intent, PageState, SettingsTab};
+use crate::pages::{Intent, PageState, RuleDraftState, SettingsTab};
 use crate::sources::{FREQUENCIES, Rule, ZONES};
 use crate::theme;
 
@@ -33,6 +34,27 @@ fn pill(text: &str) -> AnyElement {
         .border_color(theme::hairline())
         .text_color(theme::muted())
         .into_any_element()
+}
+
+fn is_invalid_schedule(rule: &Rule) -> bool {
+    orbist_trace::skip!("Pure check for scheduled rule with no valid upcoming occurrences");
+    if !rule.when.starts_with("every ") {
+        return false;
+    }
+    let temp = orbist_engine::desktop::Rule {
+        id: 0,
+        name: String::new(),
+        project: None,
+        when: rule.when.clone(),
+        what: rule.what.clone(),
+        only_if: rule.only_if.clone(),
+        minutes: rule.minutes,
+        zone: rule.zone.clone(),
+        approved: None,
+        placement: rule.placement.clone(),
+        fallback_to_auto: rule.fallback_to_auto,
+    };
+    orbist_engine::desktop::next_runs(&temp, crate::sources::fleet_time(), 1).is_empty()
 }
 
 fn entry(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
@@ -229,10 +251,324 @@ fn service_section(
     Some(section(tr!("Background services"), divided(rows)))
 }
 
+fn placement_controls(
+    shell: &Shell,
+    rule_index: usize,
+    placement: &RulePlacement,
+    fallback_to_auto: bool,
+    state: &PageState,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Renders Auto vs Pinned rule placement independent of Settings scope");
+    let is_auto = matches!(placement, RulePlacement::Auto);
+    let mut content = div().flex().flex_col().gap(px(10.0)).child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(10.0))
+            .child(titled(
+                tr!("Auto (let Orbist decide)"),
+                tr!("Independent of Settings device selection"),
+            ))
+            .child(switch(
+                tr!("Auto (let Orbist decide)"),
+                is_auto,
+                Intent::SetRuleAuto(rule_index, !is_auto),
+                cx,
+            )),
+    );
+    if let RulePlacement::Pinned {
+        device, harness, ..
+    } = placement
+    {
+        let devices = shell.sources().available_rule_devices();
+        let selected_device = devices.iter().find(|(id, name, _)| id == device || name == device);
+        let removed = selected_device.is_none();
+        let device_options: Vec<(String, Intent)> = devices
+            .iter()
+            .map(|(id, name, _)| (name.clone(), Intent::SetRuleDevice(rule_index, id.clone())))
+            .collect();
+        let agent_names = selected_device
+            .map(|(_, _, agents)| agents.clone())
+            .unwrap_or_else(|| vec!["claude".to_owned(), "codex".to_owned(), "agy".to_owned()]);
+        let agent_options: Vec<(String, Intent)> = agent_names
+            .iter()
+            .map(|a| (a.clone(), Intent::SetRuleAgent(rule_index, a.clone())))
+            .collect();
+        let device_label = selected_device.map_or(device.as_str(), |(_, name, _)| name.as_str());
+        content = content
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(dropdown(
+                        tr!("Computer"),
+                        device_label,
+                        device_options,
+                        state,
+                        cx,
+                    ))
+                    .child(dropdown(
+                        tr!("Agent"),
+                        harness,
+                        agent_options,
+                        state,
+                        cx,
+                    )),
+            )
+            .when(removed, |el| {
+                el.child(
+                    div()
+                        .text_size(size_of(12.5))
+                        .text_color(theme::lava())
+                        .child(tr!(
+                            "Pinned computer removed: choose another or switch to Auto"
+                        )),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.0))
+                    .child(titled(
+                        tr!("Fall back to Auto if unavailable"),
+                        tr!("Runs on Auto with a note when offline or out of quota"),
+                    ))
+                    .child(switch(
+                        tr!("Fall back to Auto if unavailable"),
+                        fallback_to_auto,
+                        Intent::SetRuleFallback(rule_index, !fallback_to_auto),
+                        cx,
+                    )),
+            );
+    }
+    content.into_any_element()
+}
+
+fn simulation_card(sim: &orbist_engine::desktop::RuleSimulation) -> AnyElement {
+    orbist_trace::skip!("Renders dry-run rule simulation without side effects");
+    let color = if !sim.valid_schedule || sim.held_reason.is_some() {
+        theme::lava()
+    } else if !sim.warnings.is_empty() {
+        theme::ember()
+    } else {
+        theme::accent()
+    };
+    let mut rows = vec![
+        row(format!("{}: {}", tr!("Placement"), sim.placement_summary))
+            .min_h(px(36.0))
+            .child(titled(tr!("Placement"), sim.placement_summary.clone()))
+            .into_any_element(),
+        row(format!("{}: {}", tr!("Exact text"), sim.declared))
+            .min_h(px(36.0))
+            .child(titled(tr!("Exact text"), sim.declared.clone()))
+            .into_any_element(),
+    ];
+    if !sim.next_runs.is_empty() {
+        let joined = sim.next_runs.join(", ");
+        rows.push(
+            row(format!("{}: {joined}", tr!("Upcoming runs")))
+                .min_h(px(36.0))
+                .child(titled(tr!("Upcoming runs"), joined))
+                .into_any_element(),
+        );
+    }
+    if sim.requires_approval {
+        rows.push(
+            row(tr!("Approval required before running").to_owned())
+                .min_h(px(36.0))
+                .child(titled(
+                    tr!("Approval"),
+                    tr!("Requires exact-text approval before running"),
+                ))
+                .into_any_element(),
+        );
+    }
+    for warning in &sim.warnings {
+        rows.push(
+            row(warning.clone())
+                .min_h(px(36.0))
+                .child(icon("alert", 15.0, color))
+                .child(div().flex_1().text_size(size_of(12.5)).text_color(color).child(warning.clone()))
+                .into_any_element(),
+        );
+    }
+    section(tr!("Simulation (no side effects)"), divided(rows))
+}
+
+fn draft_editor(
+    shell: &Shell,
+    draft: &RuleDraftState,
+    state: &PageState,
+    cx: &mut Context<Shell>,
+) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!("Renders unsaved automation draft editor before writing anything");
+    let head = Head::new(
+        tr!("New automation"),
+        tr!("Nothing is saved until you click Save draft."),
+    );
+    let projects: Vec<String> = shell
+        .sources()
+        .projects()
+        .into_iter()
+        .map(|settings| settings.project.name)
+        .collect();
+    let project_options: Vec<(String, Intent)> = projects
+        .iter()
+        .map(|name| (name.clone(), Intent::SetRule(usize::MAX, crate::sources::RuleChoice::Project(name.clone()))))
+        .collect();
+    let freq_options: Vec<(String, Intent)> = FREQUENCIES
+        .iter()
+        .map(|name| ((*name).to_owned(), Intent::SetRule(usize::MAX, crate::sources::RuleChoice::Frequency((*name).to_owned()))))
+        .collect();
+    let zone_options: Vec<(String, Intent)> = ZONES
+        .iter()
+        .map(|name| ((*name).to_owned(), Intent::SetRule(usize::MAX, crate::sources::RuleChoice::Zone((*name).to_owned()))))
+        .collect();
+    let when = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(10.0))
+        .child(dropdown(tr!("Frequency"), &draft.frequency, freq_options, state, cx))
+        .child(div().text_color(theme::quiet()).child(tr!("at")))
+        .child(field(tr!("Time"), &shell.forms.time).w(px(110.0)))
+        .child(dropdown(tr!("Time zone"), &draft.zone, zone_options, state, cx))
+        .into_any_element();
+    let form_card = card()
+        .p(px(16.0))
+        .gap(px(14.0))
+        .child(formed(
+            tr!("Name"),
+            field(tr!("Automation name"), &shell.forms.rule_name).flex_1().into_any_element(),
+        ))
+        .child(formed(tr!("When"), when))
+        .child(formed(
+            tr!("What happens"),
+            field(tr!("What happens"), &shell.forms.what).flex_1().into_any_element(),
+        ))
+        .child(formed(
+            tr!("Only if"),
+            field(tr!("Only if"), &shell.forms.only_if).flex_1().into_any_element(),
+        ))
+        .child(formed(
+            tr!("Project"),
+            dropdown(tr!("Project"), &draft.project, project_options, state, cx),
+        ))
+        .child(div().h(px(1.0)).bg(theme::hairline()))
+        .child(formed(
+            tr!("Runs on"),
+            placement_controls(
+                shell,
+                usize::MAX,
+                &draft.placement,
+                draft.fallback_to_auto,
+                state,
+                cx,
+            ),
+        ))
+        .into_any_element();
+
+    let mut body = Vec::new();
+    if let Some(error) = &draft.error {
+        body.push(
+            card()
+                .border_color(theme::lava())
+                .p(px(12.0))
+                .child(div().text_size(size_of(13.0)).text_color(theme::lava()).child(error.clone()))
+                .into_any_element(),
+        );
+    }
+    if draft.confirm_discard {
+        body.push(
+            card()
+                .border_color(theme::ember())
+                .p(px(12.0))
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(px(10.0))
+                .child(div().text_size(size_of(13.0)).child(tr!("Discard draft?")))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.0))
+                        .child(outline(
+                            tr!("Keep editing"),
+                            tr!("Keep editing"),
+                            Intent::KeepRuleDraft,
+                            cx,
+                        ))
+                        .child(
+                            outline(
+                                tr!("Discard draft"),
+                                tr!("Discard"),
+                                Intent::DiscardRuleDraft,
+                                cx,
+                            )
+                            .border_color(theme::danger_edge())
+                            .text_color(theme::lava()),
+                        ),
+                )
+                .into_any_element(),
+        );
+    }
+    body.push(form_card);
+    if let Some(sim) = &state.rule.simulation {
+        body.push(simulation_card(sim));
+    }
+    let save_label = if draft.in_flight {
+        tr!("Saving…")
+    } else {
+        tr!("Save draft")
+    };
+    body.push(
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(px(10.0))
+            .child(outline(
+                tr!("Back"),
+                tr!("Back"),
+                Intent::BackFromRuleDraft,
+                cx,
+            ))
+            .child(outline(
+                tr!("Simulate"),
+                tr!("Simulate"),
+                Intent::SimulateRule(usize::MAX),
+                cx,
+            ))
+            .child(
+                act(tr!("Save draft"), Intent::SaveRuleDraft, cx)
+                    .h(px(34.0))
+                    .px(px(16.0))
+                    .rounded(px(10.0))
+                    .border_1()
+                    .border_color(theme::accent())
+                    .bg(theme::accent_fill())
+                    .text_size(size_of(13.0))
+                    .child(save_label),
+            )
+            .into_any_element(),
+    );
+    (head, body)
+}
+
 pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     orbist_trace::skip!("Pure render of Automation settings board; actions dispatch intents");
+    if let Some(draft) = &state.rule.draft
+        && draft.active
+    {
+        return draft_editor(shell, draft, state, cx);
+    }
     let rules = shell.sources().rules();
-    orbist_trace::skip!("Render automation and inbox rows");
     let all_paused = shell.sources().all_paused();
     let mut head = Head::new(
         tr!("Automation"),
@@ -257,7 +593,7 @@ pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
         .flex()
         .items_center()
         .gap(px(8.0));
-    let new = act(tr!("New automation"), Intent::CreateRule, cx)
+    let new = act(tr!("New automation"), Intent::NewRuleDraft, cx)
         .h(px(34.0))
         .px(px(16.0))
         .rounded(px(10.0))
@@ -268,21 +604,120 @@ pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
         .child(icon("plus", 13.0, theme::text()))
         .child(tr!("New automation"))
         .child(keycap("N"));
-    let rows: Vec<_> = rules
-        .iter()
-        .enumerate()
-        .filter(|(_, rule)| rule.name.to_lowercase().contains(&wanted))
-        .map(|(index, rule)| entry(index, rule, cx))
-        .collect();
-    let mut body = vec![
+
+    // Lead with upcoming and failed runs
+    let mut failed_items = Vec::new();
+    let mut upcoming_items = Vec::new();
+    for (index, rule) in rules.iter().enumerate() {
+        for run in shell.sources().rule_history_entries(index) {
+            if run.failed {
+                failed_items.push((index, rule.name.clone(), run));
+            }
+        }
+        if rule.state() == "On" {
+            upcoming_items.push((index, rule.name.clone(), rule.next_run.clone()));
+        }
+    }
+    let mut body = Vec::new();
+    if let Some(notice) = &state.rule.notice {
+        body.push(
+            card()
+                .border_color(theme::accent())
+                .p(px(12.0))
+                .child(div().text_size(size_of(13.0)).child(notice.clone()))
+                .into_any_element(),
+        );
+    }
+    body.push(
         div()
             .flex()
             .gap(px(10.0))
             .child(search)
             .child(new)
             .into_any_element(),
-        section(tr!("Automations"), divided(rows)),
-    ];
+    );
+    if !failed_items.is_empty() || !upcoming_items.is_empty() {
+        let mut rows = Vec::new();
+        for (index, name, run) in failed_items {
+            rows.push(
+                row(format!("{name}: {}", run.note))
+                    .min_h(px(36.0))
+                    .child(icon("alert", 15.0, theme::lava()))
+                    .child(titled(name.clone(), run.note))
+                    .child(outline(
+                        tr!("{name}: Retry", name = name),
+                        tr!("Retry"),
+                        Intent::RetryRuleRun(index, run.occurrence),
+                        cx,
+                    ))
+                    .into_any_element(),
+            );
+        }
+        for (index, name, next) in upcoming_items.into_iter().take(3) {
+            rows.push(
+                row(format!("{name}: {next}"))
+                    .min_h(px(36.0))
+                    .child(icon("clock", 15.0, theme::accent()))
+                    .child(titled(name.clone(), next))
+                    .child(outline(
+                        tr!("{a0}: Open", a0 = name),
+                        tr!("Open"),
+                        Intent::Open(SettingsTab::AutomationRule(index)),
+                        cx,
+                    ))
+                    .into_any_element(),
+            );
+        }
+        body.push(section(tr!("Upcoming & failed"), divided(rows)));
+    }
+
+    let filtered: Vec<_> = rules
+        .iter()
+        .enumerate()
+        .filter(|(_, rule)| rule.name.to_lowercase().contains(&wanted))
+        .collect();
+    let attention: Vec<_> = filtered
+        .iter()
+        .filter(|(_, r)| r.state() == "Changed, approve again" || is_invalid_schedule(r))
+        .map(|(i, r)| entry(*i, r, cx))
+        .collect();
+    let active: Vec<_> = filtered
+        .iter()
+        .filter(|(_, r)| r.state() == "On" && !is_invalid_schedule(r))
+        .map(|(i, r)| entry(*i, r, cx))
+        .collect();
+    let drafts: Vec<_> = filtered
+        .iter()
+        .filter(|(_, r)| r.state() == "Draft" && !is_invalid_schedule(r))
+        .map(|(i, r)| entry(*i, r, cx))
+        .collect();
+    let paused: Vec<_> = filtered
+        .iter()
+        .filter(|(_, r)| r.state() == "Paused")
+        .map(|(i, r)| entry(*i, r, cx))
+        .collect();
+    if !attention.is_empty() {
+        body.push(section(tr!("Needs attention"), divided(attention)));
+    }
+    if !active.is_empty() {
+        body.push(section(tr!("Active"), divided(active)));
+    }
+    if !drafts.is_empty() {
+        body.push(section(tr!("Automations"), divided(drafts)));
+    }
+    if !paused.is_empty() {
+        body.push(section(tr!("Paused"), divided(paused)));
+    }
+    if filtered.is_empty() {
+        body.push(section(
+            tr!("Automations"),
+            card()
+                .p(px(16.0))
+                .child(div().text_size(size_of(13.0)).text_color(theme::quiet()).child(tr!("No matching automations.")))
+                .into_any_element(),
+        ));
+    }
+
     let inbox = shell.sources().inbox();
     if !inbox.is_empty() {
         body.push(section(
@@ -427,10 +862,19 @@ fn form(
         .child(heading(tr!("Minutes between runs")))
         .child(field(tr!("Minutes between runs"), &shell.forms.minutes).w(px(80.0)))
         .into_any_element();
+    let invalid = is_invalid_schedule(rule);
     card()
         .p(px(16.0))
         .gap(px(16.0))
         .child(formed(tr!("When"), when))
+        .when(invalid, |el| {
+            el.child(
+                div()
+                    .text_size(size_of(12.5))
+                    .text_color(theme::lava())
+                    .child(tr!("Schedule is invalid — check the time and time zone.")),
+            )
+        })
         .child(formed(
             tr!("What happens"),
             field(tr!("What happens"), &shell.forms.what)
@@ -445,6 +889,18 @@ fn form(
         ))
         .child(div().h(px(1.0)).bg(theme::hairline()))
         .child(formed(tr!("Project"), minutes))
+        .child(div().h(px(1.0)).bg(theme::hairline()))
+        .child(formed(
+            tr!("Runs on"),
+            placement_controls(
+                shell,
+                index,
+                &rule.placement,
+                rule.fallback_to_auto,
+                state,
+                cx,
+            ),
+        ))
         .into_any_element()
 }
 
@@ -597,6 +1053,12 @@ fn actions(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
             cx,
         ))
         .child(outline(
+            tr!("Simulate"),
+            tr!("Simulate"),
+            Intent::SimulateRule(index),
+            cx,
+        ))
+        .child(outline(
             tr!("Save draft"),
             tr!("Save draft"),
             Intent::SaveRule(index),
@@ -619,8 +1081,8 @@ fn actions(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
-fn history(shell: &Shell, index: usize) -> AnyElement {
-    let runs = shell.sources().history(index);
+fn history(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElement {
+    let runs = shell.sources().rule_history_entries(index);
     if runs.is_empty() {
         return label(tr!("No runs yet"))
             .text_size(size_of(13.0))
@@ -628,11 +1090,29 @@ fn history(shell: &Shell, index: usize) -> AnyElement {
             .child(tr!("No runs yet"))
             .into_any_element();
     }
-    divided(runs.into_iter().map(|(day, what)| {
-        row(format!("{day}: {what}"))
-            .child(mono(day, 12.0).w(px(80.0)).text_color(theme::quiet()))
-            .child(div().text_size(size_of(13.0)).child(what))
-            .into_any_element()
+    divided(runs.into_iter().map(|run| {
+        let mut line = row(format!("{}: {}", run.day, run.note))
+            .child(mono(run.day, 12.0).w(px(120.0)).text_color(theme::quiet()))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(size_of(13.0))
+                    .text_color(if run.failed {
+                        theme::lava()
+                    } else {
+                        theme::text()
+                    })
+                    .child(run.note),
+            );
+        if run.failed {
+            line = line.child(outline(
+                tr!("Retry"),
+                tr!("Retry"),
+                Intent::RetryRuleRun(index, run.occurrence),
+                cx,
+            ));
+        }
+        line.into_any_element()
     }))
     .into_any_element()
 }
@@ -655,8 +1135,17 @@ pub fn rule(
             .into_any_element(),
     ];
     let mut body = vec![tabs(state.rule.tab, cx)];
+    if let Some(notice) = &state.rule.notice {
+        body.push(
+            card()
+                .border_color(theme::accent())
+                .p(px(12.0))
+                .child(div().text_size(size_of(13.0)).child(notice.clone()))
+                .into_any_element(),
+        );
+    }
     match state.rule.tab {
-        1 => body.push(history(shell, index)),
+        1 => body.push(history(shell, index, cx)),
         2 => {
             let notes = shell.sources().notes(index);
             body.push(
@@ -670,6 +1159,9 @@ pub fn rule(
             body.push(form(shell, index, &rule, state, cx));
             body.push(section(tr!("Next 7 days"), week(&rule)));
             body.push(exact(&rule, state));
+            if let Some(sim) = &state.rule.simulation {
+                body.push(simulation_card(sim));
+            }
             body.push(actions(index, &rule, cx));
         }
     }

@@ -306,6 +306,17 @@ pub enum Intent {
     ApproveWording(String),
     DismissProposal,
     CreateRule,
+    NewRuleDraft,
+    BackFromRuleDraft,
+    DiscardRuleDraft,
+    KeepRuleDraft,
+    SaveRuleDraft,
+    SetRuleAuto(usize, bool),
+    SetRuleDevice(usize, String),
+    SetRuleAgent(usize, String),
+    SetRuleFallback(usize, bool),
+    SimulateRule(usize),
+    RetryRuleRun(usize, String),
     PauseRule(usize, bool),
     PauseAll,
     ResumeAll,
@@ -420,9 +431,26 @@ pub struct PageState {
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct RuleDraftState {
+    pub active: bool,
+    pub dirty: bool,
+    pub confirm_discard: bool,
+    pub in_flight: bool,
+    pub error: Option<String>,
+    pub project: String,
+    pub frequency: String,
+    pub zone: String,
+    pub placement: orbist_engine::desktop::RulePlacement,
+    pub fallback_to_auto: bool,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct RuleView {
     pub tab: usize,
     pub preview: Option<String>,
+    pub simulation: Option<orbist_engine::desktop::RuleSimulation>,
+    pub draft: Option<RuleDraftState>,
+    pub notice: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
