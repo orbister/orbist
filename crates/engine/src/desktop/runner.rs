@@ -190,7 +190,9 @@ pub struct RulePlacementInput<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RulePlacementDecision {
-    FollowProjectPin,
+    FollowProjectPin {
+        note: Option<String>,
+    },
     RunAuto {
         note: Option<String>,
     },
@@ -224,7 +226,13 @@ fn route(pinned: bool, project: bool, fallback: bool, state: PinnedTargetState) 
         PinnedTargetState::Removed | PinnedTargetState::Paused | PinnedTargetState::Workload => {
             Route::Hold
         }
-        _ if fallback => Route::Auto,
+        _ if fallback => {
+            if project {
+                Route::Project
+            } else {
+                Route::Auto
+            }
+        }
         _ => Route::Hold,
     }
 }
@@ -247,7 +255,7 @@ pub fn decide_rule_placement(input: &RulePlacementInput<'_>) -> RulePlacementDec
     } = input.rule_placement
     else {
         return if route == Route::Project {
-            RulePlacementDecision::FollowProjectPin
+            RulePlacementDecision::FollowProjectPin { note: None }
         } else {
             RulePlacementDecision::RunAuto { note: None }
         };
@@ -273,10 +281,13 @@ pub fn decide_rule_placement(input: &RulePlacementInput<'_>) -> RulePlacementDec
             model: model.clone(),
             explicit_only_override: input.target_state == PinnedTargetState::ExplicitOnly,
         },
+        Route::Project => RulePlacementDecision::FollowProjectPin {
+            note: Some(format!("Fell back to project placement: {device} {reason}")),
+        },
         Route::Auto => RulePlacementDecision::RunAuto {
             note: Some(format!("Fell back to Auto: {device} {reason}")),
         },
-        Route::Project | Route::Hold => RulePlacementDecision::Hold {
+        Route::Hold => RulePlacementDecision::Hold {
             reason: format!("Waiting for {device}: {reason}"),
         },
     }
@@ -314,12 +325,12 @@ fn admission(
     let decision = decide_rule_placement(&RulePlacementInput {
         rule_placement: &rule.placement,
         fallback_to_auto: rule.fallback_to_auto,
-        project_pinned: matches!(project, Placement::Worker(_)),
+        project_pinned: !matches!(project, Placement::Auto),
         target_state,
     });
     let node = match (&decision, project) {
         (RulePlacementDecision::RunPinned { device, .. }, _) => Some(NodeKey(device.clone())),
-        (RulePlacementDecision::FollowProjectPin, Placement::Worker(node)) => Some(node),
+        (RulePlacementDecision::FollowProjectPin { .. }, Placement::Worker(node)) => Some(node),
         _ => None,
     };
     let supported = supported_on(home, &rule.requirements(), node.as_ref());
@@ -349,7 +360,13 @@ pub fn simulate_rule(home: &Coordinator, rule: &Rule, now: u64) -> RuleSimulatio
         warnings.push("Schedule is invalid — no upcoming runs found.".to_owned());
     }
     let (placement_summary, held_reason) = match decision {
-        RulePlacementDecision::FollowProjectPin => ("Follows project pin".to_owned(), None),
+        RulePlacementDecision::FollowProjectPin { note: Some(note) } => {
+            warnings.push(note.clone());
+            (note, None)
+        }
+        RulePlacementDecision::FollowProjectPin { note: None } => {
+            ("Follows project pin".to_owned(), None)
+        }
         RulePlacementDecision::RunAuto { note: Some(note) } => {
             warnings.push(note.clone());
             (note, None)
@@ -457,11 +474,12 @@ fn run_pending(
                     RulePlacementDecision::RunPinned { device, .. } => {
                         (Some(&rule.placement), Some(format!("Pinned to {device}")))
                     }
-                    RulePlacementDecision::RunAuto { note: Some(note) } => {
+                    RulePlacementDecision::RunAuto { note: Some(note) }
+                    | RulePlacementDecision::FollowProjectPin { note: Some(note) } => {
                         (Some(&RulePlacement::Auto), Some(note))
                     }
                     RulePlacementDecision::RunAuto { note: None }
-                    | RulePlacementDecision::FollowProjectPin => {
+                    | RulePlacementDecision::FollowProjectPin { note: None } => {
                         (None, Some("Scheduled by approved automation".into()))
                     }
                 };
@@ -645,18 +663,21 @@ mod proof {
             _ => State::OutOfQuota,
         };
         let result = route(pinned, project, fallback, state);
-        assert!((result == Route::Project) == (!pinned && project));
-        assert!(
-            (result == Route::Pinned)
-                == (pinned && matches!(state, State::Ready | State::ExplicitOnly))
-        );
         let unavailable = matches!(
             state,
             State::Offline | State::Unavailable | State::OutOfQuota
         );
         assert!(
+            (result == Route::Project)
+                == ((!pinned && project) || (pinned && unavailable && fallback && project))
+        );
+        assert!(
+            (result == Route::Pinned)
+                == (pinned && matches!(state, State::Ready | State::ExplicitOnly))
+        );
+        assert!(
             (result == Route::Auto)
-                == ((!pinned && !project) || (pinned && unavailable && fallback))
+                == ((!pinned && !project) || (pinned && unavailable && fallback && !project))
         );
         if pinned && matches!(state, State::Removed | State::Paused | State::Workload) {
             assert!(result == Route::Hold);
@@ -789,7 +810,7 @@ mod calendar_preview_tests {
                 project_pinned: true,
                 target_state: PinnedTargetState::Ready,
             }),
-            RulePlacementDecision::FollowProjectPin
+            RulePlacementDecision::FollowProjectPin { note: None }
         );
     }
     #[test]
@@ -846,7 +867,12 @@ mod calendar_preview_tests {
                         PinnedTargetState::Offline
                         | PinnedTargetState::Unavailable
                         | PinnedTargetState::OutOfQuota => {
-                            if fallback {
+                            if fallback && project_pinned {
+                                assert!(matches!(
+                                    decision,
+                                    RulePlacementDecision::FollowProjectPin { note: Some(_) }
+                                ));
+                            } else if fallback {
                                 assert!(matches!(
                                     decision,
                                     RulePlacementDecision::RunAuto { note: Some(_) }

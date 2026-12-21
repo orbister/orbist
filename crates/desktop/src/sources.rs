@@ -1212,7 +1212,11 @@ pub trait AutomationSource {
             orbist_engine::desktop::RulePlacementDecision::RunAuto { note: None } => {
                 (Rule::AUTO_SUMMARY.to_owned(), None)
             }
-            orbist_engine::desktop::RulePlacementDecision::FollowProjectPin => {
+            orbist_engine::desktop::RulePlacementDecision::FollowProjectPin { note: Some(n) } => {
+                warnings.push(n.clone());
+                (n, None)
+            }
+            orbist_engine::desktop::RulePlacementDecision::FollowProjectPin { note: None } => {
                 ("Follows project pin".to_owned(), None)
             }
             orbist_engine::desktop::RulePlacementDecision::Hold { reason } => {

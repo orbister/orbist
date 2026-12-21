@@ -896,8 +896,7 @@ pub(super) fn place(
     };
     let choice = match &rule_pin {
         Some(RulePlacement::Pinned { device, .. }) => Placement::Worker(NodeKey(device.clone())),
-        Some(RulePlacement::Auto) => Placement::Auto,
-        None => placement(home, project)?,
+        Some(RulePlacement::Auto) | None => placement(home, project)?,
     };
     let pin = match &choice {
         Placement::Worker(node) => Some(node),

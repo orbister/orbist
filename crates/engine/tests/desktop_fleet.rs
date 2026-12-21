@@ -1547,7 +1547,7 @@ async fn automation_replays_once_on_reconnect_and_dispatches_only_the_pinned_pro
 }
 
 #[tokio::test]
-async fn automation_fallback_ignores_project_pin_and_exhausted_account() -> TestResult {
+async fn automation_fallback_respects_project_pin_and_excludes_exhausted_account() -> TestResult {
     let dir = tempfile::tempdir()?;
     let repo = dir.path().join("project");
     let network = MemoryNetwork::new();
@@ -1583,24 +1583,132 @@ async fn automation_fallback_ignores_project_pin_and_exhausted_account() -> Test
         0,
     )?;
     let event = desktop::RuleEvent {
-        name: rule.when,
+        name: rule.when.clone(),
         id: "two".into(),
     };
     let fired = desktop::run_rules(&mut coord, 5000, &[event])?;
     assert_eq!(fired.len(), 1);
+    assert!(fired[0].note.as_deref().unwrap().contains("Fell back"));
     assert!(
-        fired[0]
+        desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &Programs::none()))?.is_empty()
+    );
+    let batch = poll_worker(&mut coord, &home, &mut device, &worker, &poll(6000), 6000).await?;
+    assert!(
+        batch.order.is_none(),
+        "remote worker must not receive a task whose project is pinned to Here"
+    );
+    assert!(desktop::fleet::view(&coord, 6000)?.attempts.is_empty());
+
+    let here_task = fired[0].task.as_ref().ok_or("missing Here task")?;
+    orbist_engine::work::close_task(&mut coord, here_task, 6100)
+        .map_err(|err| format!("{err:?}"))?;
+
+    desktop::fleet::set_placement(&mut coord, project, &Placement::Auto, 6500)?;
+    let auto_event = desktop::RuleEvent {
+        name: rule.when,
+        id: "three".into(),
+    };
+    let fired_auto = desktop::run_rules(&mut coord, 7000, &[auto_event])?;
+    assert_eq!(fired_auto.len(), 1);
+    assert!(
+        fired_auto[0]
             .note
-            .as_ref()
+            .as_deref()
             .unwrap()
             .contains("Fell back to Auto")
     );
     assert!(
         desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &Programs::none()))?.is_empty()
     );
-    let batch = poll_worker(&mut coord, &home, &mut device, &worker, &poll(6000), 6000).await?;
+    let batch = poll_worker(&mut coord, &home, &mut device, &worker, &poll(7000), 7000).await?;
     let order = batch.order.ok_or("missing fallback order")?;
     assert_eq!(order.profile.account, available.account);
-    assert_eq!(Some(&order.attempt.task_id), fired[0].task.as_ref());
+    assert_eq!(Some(&order.attempt.task_id), fired_auto[0].task.as_ref());
+    Ok(())
+}
+
+#[tokio::test]
+async fn automation_fallback_holds_when_project_pinned_worker_is_unavailable() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let repo = dir.path().join("project");
+    let network = MemoryNetwork::new();
+    let home = network.bind(identity("home"), address(1));
+    let worker_b = network.bind(identity("worker-b"), address(2));
+    let node_b = worker_b.local_identity().node_key.clone();
+    let worker_c = network.bind(identity("worker-c"), address(3));
+    let node_c = worker_c.local_identity().node_key.clone();
+    let mut device_b = Device::new(DeviceKey::generate()?, Role::Worker);
+    let mut device_c = Device::new(DeviceKey::generate()?, Role::Worker);
+    let mut coord = Coordinator::restore(
+        home.local_identity().clone(),
+        home.local_address(),
+        Store::open(&dir.path().join("home.redb"))?,
+    )?;
+    let (project, repository) = register_git_project(&mut coord, &repo)?;
+    let rule = desktop::Rule {
+        fallback_to_auto: true,
+        ..approved_automation(project, &node_b)
+    };
+    commit_rule(&repo, &rule)?;
+    desktop::save_rule(&mut coord, &rule)?;
+    device_b.accept_offer(coord.issue_offer("worker-b", Role::Worker, LATER)?);
+    device_c.accept_offer(coord.issue_offer("worker-c", Role::Worker, LATER)?);
+    let available = profile_for(project.0, &repository);
+    let exhausted = Profile {
+        driver: "codex".into(),
+        account: "system-codex".into(),
+        ..available.clone()
+    };
+    let poll_b = |now| poll_with(vec![exhausted.clone(), available.clone()], 2, now, None);
+    let poll_c = |now| poll_with(vec![available.clone()], 1, now, None);
+    poll_worker(
+        &mut coord,
+        &home,
+        &mut device_b,
+        &worker_b,
+        &poll_b(5000),
+        5000,
+    )
+    .await?;
+    poll_worker(
+        &mut coord,
+        &home,
+        &mut device_c,
+        &worker_c,
+        &poll_c(5000),
+        5000,
+    )
+    .await?;
+    orbist_engine::execution::reset_allowance(
+        &mut desktop::Journal(&mut coord),
+        &exhausted.account,
+        0,
+    )?;
+    desktop::fleet::set_placement(
+        &mut coord,
+        project,
+        &Placement::Worker(node_c.clone()),
+        5100,
+    )?;
+    desktop::fleet::set_participation(&mut coord, &node_c, Participation::Paused)?;
+    let event = desktop::RuleEvent {
+        name: rule.when,
+        id: "four".into(),
+    };
+    let fired = desktop::run_rules(&mut coord, 6000, &[event])?;
+    assert_eq!(fired.len(), 1);
+    let task_id = fired[0].task.as_ref().ok_or("missing task")?.0.clone();
+    assert!(
+        desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &Programs::none()))?.is_empty()
+    );
+    let run = desktop::runs(&coord)?
+        .into_iter()
+        .find(|r| r.task == task_id)
+        .ok_or("missing run")?;
+    assert!(
+        run.detail.to_ascii_lowercase().contains("paused"),
+        "expected project-pinned worker pause reason, got: {}",
+        run.detail
+    );
     Ok(())
 }
