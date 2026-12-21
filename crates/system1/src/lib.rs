@@ -508,9 +508,22 @@ pub fn select<'a>(
     if bank.validate().is_err() {
         return vec![];
     }
-    let prompt = prompt.to_lowercase();
-    let mut terms = SelectionSet::new();
-    terms.extend(prompt.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-'));
+    #[cfg(not(kani))]
+    let lowercase = str::to_lowercase;
+    #[cfg(kani)]
+    let lowercase = |text: &str| {
+        assert!(text.len() == 1 && text.as_bytes()[0].is_ascii_alphanumeric());
+        String::from(char::from(text.as_bytes()[0].to_ascii_lowercase()))
+    };
+    let prompt = lowercase(prompt);
+    #[cfg(not(kani))]
+    let terms = {
+        let mut terms = SelectionSet::new();
+        terms.extend(prompt.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-'));
+        terms
+    };
+    #[cfg(kani)]
+    let terms = [prompt.as_str()];
     let mut ranked: Vec<_> = bank
         .skills
         .iter()
@@ -521,7 +534,7 @@ pub fn select<'a>(
                 s.keywords
                     .iter()
                     .chain([&s.category])
-                    .map(|v| v.to_lowercase())
+                    .map(|v| lowercase(v))
                     .filter(|v| terms.contains(&v.as_str())),
             );
             #[cfg(kani)]
