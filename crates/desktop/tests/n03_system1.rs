@@ -97,8 +97,8 @@ mod recorded {
     }
 
     impl Vault {
-        fn save(&mut self, name: String) -> LocalReply {
-            self.writes.push(name.clone());
+        fn save(&mut self, name: &str) -> LocalReply {
+            self.writes.push(name.to_owned());
             if self.locked {
                 self.locked = false;
                 return LocalReply::Refused {
@@ -151,7 +151,7 @@ mod recorded {
                                 .expect("provider statuses"),
                         ),
                         LocalRequest::SaveSystem1Token { key_name, .. } => {
-                            secrets.lock().expect("vault").save(key_name)
+                            secrets.lock().expect("vault").save(&key_name)
                         }
                         LocalRequest::ReadSystem1 { .. } => {
                             let snap = state.lock().expect("state lock").clone();
