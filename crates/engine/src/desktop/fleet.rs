@@ -561,26 +561,39 @@ fn rule_profile<'a>(
         {
             continue;
         }
-        let id = &profile.account;
-        let preview = execution::account_preview(home, id)?;
-        if execution::lease(&preview, id)?
-            .is_some_and(|lease| lease.holder != worker.id.0 && lease.holder != worker.name)
-            || journal::get::<Vec<String>>(home, &format!("use-on/{id}"))?
-                .is_some_and(|allowed| !allowed.contains(&project.0.to_string()))
-        {
-            continue;
+        match account_blocker(home, worker, profile, now)? {
+            None => return Ok(Ok(profile)),
+            Some(blocker) => reason = blocker,
         }
-        if execution::available(&preview, id, harness, now / 1000)?
-            && !matches!(
-                execution::allowance(&preview, id)?,
-                execution::Allowance::Fresh(0) | execution::Allowance::Stale(_)
-            )
-        {
-            return Ok(Ok(profile));
-        }
-        reason = PinnedTargetState::OutOfQuota;
     }
     Ok(Err(reason))
+}
+
+fn account_blocker(
+    home: &Coordinator,
+    worker: &fleet::Worker,
+    profile: &Profile,
+    now: u64,
+) -> Result<Option<PinnedTargetState>, ReplicaError> {
+    orbist_trace::skip!("Inspect leases, scope and quota without charging the selected account");
+    let id = &profile.account;
+    let preview = execution::account_preview(home, id)?;
+    if execution::lease(&preview, id)?
+        .is_some_and(|lease| lease.holder != worker.id.0 && lease.holder != worker.name)
+        || journal::get::<Vec<String>>(home, &format!("use-on/{id}"))?
+            .is_some_and(|allowed| !allowed.contains(&profile.project.to_string()))
+    {
+        return Ok(Some(PinnedTargetState::Unavailable));
+    }
+    if !execution::available(&preview, id, &profile.driver, now / 1000)?
+        || matches!(
+            execution::allowance(&preview, id)?,
+            execution::Allowance::Fresh(0) | execution::Allowance::Stale(_)
+        )
+    {
+        return Ok(Some(PinnedTargetState::OutOfQuota));
+    }
+    Ok(None)
 }
 
 pub(super) fn rule_target(
@@ -646,17 +659,35 @@ fn worker_candidate<'a>(
     project: ProjectId,
     repo: &str,
     mode: &str,
+    fallback_at: Option<u64>,
 ) -> Result<Option<&'a Profile>, ReplicaError> {
-    orbist_trace::skip!("Read the worker's acknowledged account preference");
+    orbist_trace::skip!(
+        "Read the worker's acknowledged account preference and recheck fallback quota"
+    );
     let settings = home.device_settings(&worker.id)?;
-    Ok(home
+    let Some((_, profiles, _, _)) = home
         .worker_profiles()
         .find(|(node, _, _, _)| *node == &worker.id)
-        .and_then(|(_, profiles, _, _)| candidate(profiles, &settings, project, repo, mode)))
+    else {
+        return Ok(None);
+    };
+    if let Some(now) = fallback_at {
+        let mut eligible = Vec::new();
+        for profile in profiles {
+            if profile.project == project.0
+                && profile.repository == repo
+                && account_blocker(home, worker, profile, now)?.is_none()
+            {
+                eligible.push(profile);
+            }
+        }
+        return Ok(candidate(eligible, &settings, project, repo, mode));
+    }
+    Ok(candidate(profiles, &settings, project, repo, mode))
 }
 
 fn candidate<'a>(
-    profiles: &'a [Profile],
+    profiles: impl IntoIterator<Item = &'a Profile>,
     settings: &DeviceSettings,
     project: ProjectId,
     repo: &str,
@@ -669,7 +700,7 @@ fn candidate<'a>(
         .get(&SettingKey::Reference)
         .and_then(|value| value.reference());
     profiles
-        .iter()
+        .into_iter()
         .filter(|p| {
             p.project == project.0
                 && p.repository == repo
@@ -932,7 +963,14 @@ pub(super) fn place(
             };
             Some(profile)
         } else {
-            worker_candidate(home, worker, project, &repository, &mode)?
+            worker_candidate(
+                home,
+                worker,
+                project,
+                &repository,
+                &mode,
+                rule_pin.as_ref().map(|_| now),
+            )?
         };
         if let Some(profile) = candidate {
             if leased_elsewhere(&holders, profile, worker) {

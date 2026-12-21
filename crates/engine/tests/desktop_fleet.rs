@@ -1545,3 +1545,62 @@ async fn automation_replays_once_on_reconnect_and_dispatches_only_the_pinned_pro
     assert_eq!(Some(&order.attempt.task_id), fired[0].task.as_ref());
     Ok(())
 }
+
+#[tokio::test]
+async fn automation_fallback_ignores_project_pin_and_exhausted_account() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let repo = dir.path().join("project");
+    let network = MemoryNetwork::new();
+    let home = network.bind(identity("home"), address(1));
+    let worker = network.bind(identity("worker-b"), address(2));
+    let node = worker.local_identity().node_key.clone();
+    let mut device = Device::new(DeviceKey::generate()?, Role::Worker);
+    let mut coord = Coordinator::restore(
+        home.local_identity().clone(),
+        home.local_address(),
+        Store::open(&dir.path().join("home.redb"))?,
+    )?;
+    let (project, repository) = register_git_project(&mut coord, &repo)?;
+    let rule = desktop::Rule {
+        fallback_to_auto: true,
+        ..approved_automation(project, &node)
+    };
+    commit_rule(&repo, &rule)?;
+    desktop::save_rule(&mut coord, &rule)?;
+    desktop::fleet::set_placement(&mut coord, project, &Placement::Here, 5000)?;
+    device.accept_offer(coord.issue_offer("worker-b", Role::Worker, LATER)?);
+    let available = profile_for(project.0, &repository);
+    let exhausted = Profile {
+        driver: "codex".into(),
+        account: "system-codex".into(),
+        ..available.clone()
+    };
+    let poll = |now| poll_with(vec![exhausted.clone(), available.clone()], 2, now, None);
+    poll_worker(&mut coord, &home, &mut device, &worker, &poll(5000), 5000).await?;
+    orbist_engine::execution::reset_allowance(
+        &mut desktop::Journal(&mut coord),
+        &exhausted.account,
+        0,
+    )?;
+    let event = desktop::RuleEvent {
+        name: rule.when,
+        id: "two".into(),
+    };
+    let fired = desktop::run_rules(&mut coord, 5000, &[event])?;
+    assert_eq!(fired.len(), 1);
+    assert!(
+        fired[0]
+            .note
+            .as_ref()
+            .unwrap()
+            .contains("Fell back to Auto")
+    );
+    assert!(
+        desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &Programs::none()))?.is_empty()
+    );
+    let batch = poll_worker(&mut coord, &home, &mut device, &worker, &poll(6000), 6000).await?;
+    let order = batch.order.ok_or("missing fallback order")?;
+    assert_eq!(order.profile.account, available.account);
+    assert_eq!(Some(&order.attempt.task_id), fired[0].task.as_ref());
+    Ok(())
+}

@@ -73,7 +73,7 @@ fn plan(
     let holders = lease_holders(home).map_err(text)?;
     let policy =
         super::execution::limits::policy(&super::Journal(home), &task.id.0).map_err(text)?;
-    let profile = worker_candidate(home, &worker, project, &repo, &mode)
+    let profile = worker_candidate(home, &worker, project, &repo, &mode, None)
         .map_err(text)?
         .ok_or("Approve this Git project and provider on the destination first.")?;
     if holders
