@@ -17,7 +17,7 @@ enum Source {
     Urgent(usize),
     Summary,
     Card(String),
-    Service,
+    Service(String),
     Unsent(String),
 }
 
@@ -52,7 +52,7 @@ impl Source {
                 tr!("Unsent message"),
                 tr!("Message not sent. Your draft is kept."),
             ),
-            Self::Service => (
+            Self::Service(_) => (
                 tr!("Service"),
                 tr!("Review service status before retrying."),
             ),
@@ -90,8 +90,7 @@ pub(super) struct Stack {
     previous: Option<FocusHandle>,
     expanded: bool,
     all: bool,
-    entries: Vec<Toast>,
-    sequence: usize,
+    feed: Feed,
     focus: FocusHandle,
     hovered: bool,
     drag: Option<(usize, gpui::Pixels)>,
@@ -101,7 +100,7 @@ pub(super) struct Stack {
 impl Stack {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
         orbist_trace::skip!("Initializes transient presentation state and focus listeners");
-        let focus = cx.focus_handle();
+        let focus = cx.focus_handle().tab_stop(true);
         cx.observe_window_activation(window, |_, _, cx| cx.notify())
             .detach();
         cx.on_focus_in(&focus, window, |_, _, cx| cx.notify())
@@ -112,19 +111,134 @@ impl Stack {
             previous: None,
             expanded: false,
             all: false,
-            entries: vec![],
-            sequence: 0,
+            feed: Feed::default(),
             focus,
             hovered: false,
             drag: None,
             timer: None,
         }
     }
-    pub(super) fn message(&mut self, text: String, severity: Severity) {
-        orbist_trace::skip!("Each explicit message is a distinct occurrence");
-        self.observe(Source::Message, text, severity);
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Topic {
+    General,
+    Service,
+    Move,
+    Outbox,
+    Task,
+    Completed,
+    Inbox,
+    Account,
+    Save,
+    Purge,
+    Delete,
+    Settings,
+    Copy,
+}
+impl Topic {
+    fn label(self) -> &'static str {
+        orbist_trace::skip!("Only translated allowlisted labels enter notification history");
+        match self {
+            Self::General => tr!("Notification"),
+            Self::Service => tr!("Service"),
+            Self::Move => tr!("Home moved"),
+            Self::Outbox => tr!("Message not sent. Your draft is kept."),
+            Self::Task => tr!("Task"),
+            Self::Completed => tr!("Completed"),
+            Self::Inbox => tr!("Inbox"),
+            Self::Account => tr!("First mate login changed. Existing tasks are kept."),
+            Self::Save => tr!("Save"),
+            Self::Purge => tr!("Task data purged."),
+            Self::Delete => tr!("Local data deleted."),
+            Self::Settings => tr!("Settings"),
+            Self::Copy => tr!("Copy"),
+        }
     }
-    fn observe(&mut self, source: Source, text: String, severity: Severity) {
+}
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Filter {
+    #[default]
+    All,
+    Unread,
+    Read,
+    Pinned,
+}
+struct Receipt {
+    id: usize,
+    topic: Topic,
+    severity: Severity,
+    time: jiff::Timestamp,
+    repeats: usize,
+    unread: bool,
+    pinned: bool,
+}
+impl Receipt {
+    fn matches(&self, filter: Filter) -> bool {
+        orbist_trace::skip!("Pure history filter");
+        match filter {
+            Filter::All => true,
+            Filter::Unread => self.unread,
+            Filter::Read => !self.unread,
+            Filter::Pinned => self.pinned,
+        }
+    }
+}
+#[derive(Default)]
+struct Feed {
+    entries: Vec<Toast>,
+    sequence: usize,
+    history: Vec<Receipt>,
+    filter: Filter,
+}
+impl Feed {
+    fn record(&mut self, id: usize, topic: Topic, severity: Severity, pinned: bool) {
+        orbist_trace::skip!("Preserve only safe event metadata, independent of active payloads");
+        let repeats = if let Some(i) = self.history.iter().position(|h| h.id == id) {
+            self.history.remove(i).repeats + 1
+        } else {
+            1
+        };
+        self.history.push(Receipt {
+            id,
+            topic,
+            severity,
+            time: jiff::Timestamp::now(),
+            repeats,
+            unread: true,
+            pinned,
+        });
+        self.trim();
+    }
+    fn trim(&mut self) {
+        orbist_trace::skip!("Retain the last fifty records plus older active recovery controls");
+        let mut older = self.history.len().saturating_sub(50);
+        self.history.retain(|h| {
+            let keep = older == 0 || h.pinned;
+            older = older.saturating_sub(1);
+            keep
+        });
+    }
+    fn finish(&mut self) {
+        orbist_trace::skip!("Drop resolved payloads and actions while retaining safe receipts");
+        self.entries.retain(|t| {
+            if !t.present
+                && let Some(h) = self.history.iter_mut().find(|h| h.id == t.id)
+            {
+                h.pinned = false;
+                if h.severity == Severity::Progress {
+                    h.severity = Severity::Success;
+                }
+            }
+            t.present
+        });
+        self.trim();
+    }
+    fn message(&mut self, text: String, severity: Severity, topic: Topic) {
+        orbist_trace::skip!("Each explicit message is a distinct occurrence");
+        self.observe(Source::Message, text, severity, topic);
+    }
+    fn observe(&mut self, source: Source, text: String, severity: Severity, topic: Topic) {
+        let pinned = matches!(source, Source::Service(_) | Source::Unsent(_));
         if source != Source::Message
             && let Some(t) = self.entries.iter_mut().find(|t| t.source == source)
         {
@@ -138,10 +252,13 @@ impl Stack {
             t.announced = false;
             t.remaining = LIFETIME;
             t.running = None;
+            let id = t.id;
+            self.record(id, topic, severity, pinned);
             return;
         }
         self.sequence += 1;
         orbist_trace::event!("desktop.notification_arrived","sequence":self.sequence);
+        self.record(self.sequence, topic, severity, pinned);
         self.entries.push(Toast {
             id: self.sequence,
             severity,
@@ -176,24 +293,47 @@ impl Stack {
     }
 }
 
+impl Stack {
+    pub(super) fn message(&mut self, text: String, severity: Severity, topic: Topic) {
+        orbist_trace::skip!("Forward shell outcome and fixed topic to the session feed");
+        self.feed.message(text, severity, topic);
+    }
+}
 impl Shell {
-    fn sync_notifications(&mut self) {
+    pub(super) fn sync_notifications(&mut self) {
         orbist_trace::skip!("Reconciles live conditions without logging private payloads");
         let stack = &mut self.notifications;
-        for t in &mut stack.entries {
+        for t in &mut stack.feed.entries {
             t.present = t.source == Source::Message;
         }
         if !(self.inbox.digest.is_empty()
             && self.inbox.backlog.is_empty()
             && self.inbox.urgent.is_empty())
         {
-            stack.observe(Source::Summary, self.inbox.announcement(), Severity::Info);
+            stack.feed.observe(
+                Source::Summary,
+                self.inbox.announcement(),
+                Severity::Info,
+                Topic::Inbox,
+            );
         }
         for (i, fact) in self.inbox.urgent.iter().enumerate() {
-            stack.observe(Source::Urgent(i), fact.spoken(), Severity::Error);
+            stack.feed.observe(
+                Source::Urgent(i),
+                fact.spoken(),
+                Severity::Error,
+                Topic::Inbox,
+            );
         }
         for notice in self.workspace.notices() {
-            stack.observe(Source::Card(notice.id), notice.text, Severity::Info);
+            let topic = if notice.id.starts_with("done/") {
+                Topic::Completed
+            } else {
+                Topic::Task
+            };
+            stack
+                .feed
+                .observe(Source::Card(notice.id), notice.text, Severity::Info, topic);
         }
         if let Some(s) = self.workspace.service() {
             let text = if self.pages.confirming_retry && !s.pauses.is_empty() {
@@ -204,25 +344,31 @@ impl Shell {
             } else {
                 s.text
             };
-            stack.observe(
-                Source::Service,
+            stack.feed.observe(
+                Source::Service(self.workspace.computer().to_owned()),
                 text,
                 if s.retry || s.reconnect {
                     Severity::Error
                 } else {
                     Severity::Progress
                 },
+                if s.reconnect {
+                    Topic::Move
+                } else {
+                    Topic::Service
+                },
             );
         }
         if let Some(u) = self.workspace.unsent() {
             let words: String = u.words.chars().take(120).collect();
-            stack.observe(
+            stack.feed.observe(
                 Source::Unsent(u.key),
                 tr!("Not sent: {words}", words = words),
                 Severity::Warning,
+                Topic::Outbox,
             );
         }
-        stack.entries.retain(|t| t.present);
+        stack.feed.finish();
     }
 
     pub(super) fn notification_key(
@@ -234,7 +380,11 @@ impl Shell {
         orbist_trace::skip!("Route only notification controls without recording keystrokes");
         let stack = &mut self.notifications;
         let focused = stack.focus.contains_focused(window, cx);
-        if key == "alt-t" && stack.entries.iter().any(|t| !t.remaining.is_zero()) {
+        if key == "alt-t" && !stack.feed.entries.iter().any(|t| !t.remaining.is_zero()) {
+            self.show_history(window, cx);
+            return true;
+        }
+        if key == "alt-t" && stack.feed.entries.iter().any(|t| !t.remaining.is_zero()) {
             if !focused {
                 stack.previous = window.focused(cx);
             }
@@ -257,9 +407,15 @@ impl Shell {
             } else {
                 window.focus_prev(cx);
             }
-        } else if stack.focus.is_focused(window) && matches!(key, "enter" | "space") {
-            if let Some(t) = stack.entries.iter().rev().find(|t| !t.remaining.is_zero()) {
-                stack.close(t.id);
+        } else if !stack.all && stack.focus.is_focused(window) && matches!(key, "enter" | "space") {
+            if let Some(t) = stack
+                .feed
+                .entries
+                .iter()
+                .rev()
+                .find(|t| !t.remaining.is_zero())
+            {
+                stack.feed.close(t.id);
             }
         } else {
             return false;
@@ -274,7 +430,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         orbist_trace::skip!("Render and schedule visible toast expiry without changing work");
-        self.sync_notifications();
+
         let stack = &mut self.notifications;
         let now = cx.background_executor().now();
         let paused = stack.hovered
@@ -282,7 +438,7 @@ impl Shell {
             || stack.expanded
             || stack.all
             || !window.is_window_active();
-        let deadline = stack.tick(now, paused);
+        let deadline = stack.feed.tick(now, paused);
         if deadline != stack.timer.as_ref().map(|t| t.0) {
             stack.timer = deadline.map(|at| {
                 (
@@ -291,13 +447,17 @@ impl Shell {
                         cx.background_executor()
                             .timer(at.saturating_duration_since(cx.background_executor().now()))
                             .await;
-                        let _ = shell.update(cx, |_, cx| cx.notify());
+                        let _updated = shell.update(cx, |_, cx| cx.notify());
                     }),
                 )
             });
         }
         let stack = &self.notifications;
+        if stack.all {
+            return Some(self.history(window, cx));
+        }
         let active = stack
+            .feed
             .entries
             .iter()
             .rev()
@@ -319,11 +479,7 @@ impl Shell {
             return None;
         }
         let expanded = stack.hovered || focused || stack.expanded;
-        let limit = if stack.all {
-            count
-        } else {
-            visible(count, expanded)
-        };
+        let limit = visible(count, expanded);
         let panel = div()
             .id("notifications")
             .track_focus(&stack.focus)
@@ -359,17 +515,29 @@ impl Shell {
                     .p(px(6.))
                     .child(label)
                     .child(keycap("Alt+T".to_owned()))
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.notifications.expanded = true;
-                        shell.notifications.all = expanded;
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        if expanded {
+                            shell.show_history(window, cx);
+                        } else {
+                            shell.notifications.expanded = true;
+                        }
                         cx.notify();
                     }))
             }));
         let view = panel
-            .children(active.take(limit).map(|t| self.toast(t, cx)))
+            .children(
+                stack
+                    .feed
+                    .entries
+                    .iter()
+                    .filter(|t| !t.remaining.is_zero())
+                    .skip(count - limit)
+                    .map(|t| self.toast(t, cx)),
+            )
             .into_any_element();
         for t in self
             .notifications
+            .feed
             .entries
             .iter_mut()
             .rev()
@@ -380,12 +548,229 @@ impl Shell {
         }
         Some(view)
     }
-    fn toast(&self, t: &Toast, cx: &mut Context<Self>) -> AnyElement {
-        orbist_trace::skip!("Render controls separately from the swipe surface");
-        let id = t.id;
+    pub(super) fn notification_bell(&self, cx: &mut Context<Self>) -> AnyElement {
+        orbist_trace::skip!("Show only unread totals in window chrome");
+        let unread = self
+            .notifications
+            .feed
+            .history
+            .iter()
+            .filter(|r| r.unread)
+            .count();
+        button("notifications-bell", tr!("Notifications (Alt+T)"))
+            .aria_description(format!("{} {unread}", tr!("Unread")))
+            .aria_keyshortcuts("Alt+T")
+            .aria_expanded(self.notifications.all)
+            .focusable()
+            .tab_stop(true)
+            .focus(|s| s.bg(theme::hover()))
+            .min_w(px(32.))
+            .h(px(32.))
+            .child(icon("bell", 15., theme::text()))
+            .children((unread > 0).then(|| unread.to_string()))
+            .on_click(cx.listener(|shell, _, window, cx| {
+                if shell.notifications.all {
+                    shell.notification_key("escape", window, cx);
+                } else {
+                    shell.show_history(window, cx);
+                }
+            }))
+            .into_any_element()
+    }
+
+    fn show_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.notification_history_opened");
+        let stack = &mut self.notifications;
+        if !stack.focus.contains_focused(window, cx) {
+            stack.previous = window.focused(cx);
+        }
+        stack.all = true;
+        stack.feed.filter = Filter::All;
+        stack.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn history_row(&self, r: &Receipt, cx: &mut Context<Self>) -> AnyElement {
+        orbist_trace::skip!("Render safe receipt metadata with live actions only");
+        let id = r.id;
+        let (severity, glyph) = r.severity.label();
+        let topic = r.topic.label();
+        let label = if r.unread {
+            tr!("Mark read")
+        } else {
+            tr!("Mark unread")
+        };
+        let live = self.notifications.feed.entries.iter().find(|t| t.id == id);
+        let actions = live.map_or_default(|t| self.recovery_actions(t, cx));
+        let when = r.time.strftime(tr!("%F %R UTC"));
+        let title = format!("{severity} · {topic}");
+        let status = if r.unread { tr!("Unread") } else { tr!("Read") };
+        let mut row = div()
+            .id(("receipt", id))
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .gap(px(6.))
+            .p(px(8.))
+            .border_t_1()
+            .border_color(theme::hairline_strong())
+            .child(
+                control(("receipt-title", id), Role::Label, title.clone())
+                    .flex()
+                    .gap(px(6.))
+                    .child(icon(glyph, 14., theme::text()))
+                    .child(title),
+            )
+            .child(format!("{when} · {status} · ×{}", r.repeats));
+        if let Some(t) = live {
+            if let Source::Card(key) = &t.source {
+                let key = key.clone();
+                row = row.child(
+                    button(
+                        ("review-card", id),
+                        tr!("Open the card to review this update."),
+                    )
+                    .focusable()
+                    .tab_stop(true)
+                    .focus(|s| s.bg(theme::hover()))
+                    .child(tr!("Open the card to review this update."))
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.notifications.all = false;
+                        shell.follow_notice(&key, window, cx);
+                    })),
+                );
+            }
+            if matches!(t.source, Source::Service(_)) && self.pages.confirming_retry {
+                row = row.child(t.text.clone());
+            }
+        }
+        row.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .children(actions)
+                .child(
+                    button(("read-receipt", id), label)
+                        .focusable()
+                        .tab_stop(true)
+                        .focus(|s| s.bg(theme::hover()))
+                        .child(label)
+                        .on_click(cx.listener(move |shell, _, _, cx| {
+                            if let Some(h) = shell
+                                .notifications
+                                .feed
+                                .history
+                                .iter_mut()
+                                .find(|h| h.id == id)
+                            {
+                                h.unread = !h.unread;
+                                cx.notify();
+                            }
+                        })),
+                ),
+        )
+        .into_any_element()
+    }
+
+    fn history(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        orbist_trace::skip!("History filtering never acknowledges or resolves live work");
+        let feed = &self.notifications.feed;
+        let mut view = div()
+            .id("notification-history")
+            .track_focus(&self.notifications.focus)
+            .role(Role::Group)
+            .aria_label(tr!("Notifications (Alt+T)"))
+            .absolute()
+            .right(px(24.))
+            .top(px(48.))
+            .w(px(410.).min(window.viewport_size().width - px(48.)))
+            .max_h(window.viewport_size().height - px(100.))
+            .overflow_y_scroll()
+            .occlude()
+            .flex()
+            .flex_col()
+            .bg(theme::raised())
+            .border_1()
+            .border_color(theme::hairline_strong())
+            .rounded(px(12.))
+            .p(px(12.))
+            .gap(px(8.))
+            .text_size(size_of(13.))
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .flex_wrap()
+                    .gap(px(10.))
+                    .child(tr!("Notifications (Alt+T)"))
+                    .child(
+                        action("read-all", tr!("Mark all read")).on_click(cx.listener(
+                            |shell, _, _, cx| {
+                                for h in &mut shell.notifications.feed.history {
+                                    h.unread = false;
+                                }
+                                cx.notify();
+                            },
+                        )),
+                    )
+                    .child(action("close-history", tr!("Close")).on_click(cx.listener(
+                        |shell, _, window, cx| {
+                            shell.notification_key("escape", window, cx);
+                        },
+                    ))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .flex_wrap()
+                    .gap(px(10.))
+                    .children(
+                        [
+                            (Filter::All, tr!("All")),
+                            (Filter::Unread, tr!("Unread")),
+                            (Filter::Read, tr!("Read")),
+                            (Filter::Pinned, tr!("Unresolved")),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, (filter, name))| {
+                            button(("notification-filter", i), name)
+                                .focusable()
+                                .tab_stop(true)
+                                .focus(|s| s.bg(theme::hover()))
+                                .aria_selected(feed.filter == filter)
+                                .child(name)
+                                .children(
+                                    (feed.filter == filter)
+                                        .then(|| icon("check", 12., theme::text())),
+                                )
+                                .on_click(cx.listener(move |shell, _, _, cx| {
+                                    shell.notifications.feed.filter = filter;
+                                    cx.notify();
+                                }))
+                        }),
+                    ),
+            );
+        for pinned in [true, false] {
+            let rows = feed
+                .history
+                .iter()
+                .rev()
+                .filter(|h| h.pinned == pinned && h.matches(feed.filter));
+            if pinned && rows.clone().next().is_some() {
+                view = view.child(tr!("Unresolved"));
+            }
+            view = view.children(rows.map(|h| self.history_row(h, cx)));
+        }
+        view.into_any_element()
+    }
+    fn recovery_actions(&self, t: &Toast, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        orbist_trace::skip!("Render only actions supported by current workspace state");
         let service = self.workspace.service();
-        let actions = match &t.source {
-            Source::Service => service.map_or_default(|s| {
+        match &t.source {
+            Source::Service(_) => service.map_or_default(|s| {
                 if s.retry {
                     service_actions(self.pages.confirming_retry && !s.pauses.is_empty(), cx)
                 } else if s.reconnect {
@@ -398,7 +783,12 @@ impl Shell {
                 unsent_actions(!service.is_some_and(|s| s.retry || s.reconnect), cx)
             }
             _ => vec![],
-        };
+        }
+    }
+    fn toast(&self, t: &Toast, cx: &mut Context<Self>) -> AnyElement {
+        orbist_trace::skip!("Render controls separately from the swipe surface");
+        let id = t.id;
+        let actions = self.recovery_actions(t, cx);
         let (label, glyph) = t.severity.label();
         let (source, impact) = t.source.description();
         let title = format!("{label} · {source}");
@@ -493,7 +883,7 @@ impl Shell {
                         .size(px(24.))
                         .child(icon("close", 14., theme::text()))
                         .on_click(cx.listener(move |shell, _, _, cx| {
-                            shell.notifications.close(id);
+                            shell.notifications.feed.close(id);
                             cx.stop_propagation();
                             cx.notify();
                         })),
@@ -512,8 +902,12 @@ impl Shell {
                     .aria_expanded(t.details)
                     .child(label)
                     .on_click(cx.listener(move |shell, _, _, cx| {
-                        if let Some(entry) =
-                            shell.notifications.entries.iter_mut().find(|e| e.id == id)
+                        if let Some(entry) = shell
+                            .notifications
+                            .feed
+                            .entries
+                            .iter_mut()
+                            .find(|e| e.id == id)
                         {
                             entry.details = !entry.details;
                             cx.notify();
@@ -532,7 +926,7 @@ impl Shell {
             if (start - x).abs() < px(56.) {
                 return;
             }
-            self.notifications.close(id);
+            self.notifications.feed.close(id);
             cx.stop_propagation();
             cx.notify();
         }
@@ -601,6 +995,128 @@ fn service_actions(asking: bool, cx: &mut Context<Shell>) -> Vec<AnyElement> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn notification_history_keeps_two_machines_and_drafts_pinned_beyond_fifty() {
+        let mut feed = Feed::default();
+        for machine in ["work", "studio"] {
+            for _ in 0..10 {
+                feed.observe(
+                    Source::Service(machine.into()),
+                    "same error".into(),
+                    Severity::Error,
+                    Topic::Service,
+                );
+            }
+        }
+        feed.observe(
+            Source::Unsent("private-key".into()),
+            "message body".into(),
+            Severity::Warning,
+            Topic::Outbox,
+        );
+        for id in 1..=3 {
+            feed.close(id);
+        }
+        for _ in 0..51 {
+            feed.message("https://private".into(), Severity::Info, Topic::General);
+        }
+        assert_eq!(feed.history.len(), 53);
+        assert_eq!(
+            feed.history
+                .iter()
+                .filter(|h| h.matches(Filter::Pinned))
+                .count(),
+            3
+        );
+        assert_eq!(
+            feed.history
+                .iter()
+                .filter(|h| h.matches(Filter::Unread))
+                .count(),
+            53
+        );
+        for h in &mut feed.history {
+            h.unread = false;
+            assert_eq!(h.repeats, 1);
+            assert!(!h.topic.label().contains("private"));
+        }
+        feed.history[0].unread = true;
+        assert_eq!(
+            feed.history
+                .iter()
+                .filter(|h| h.matches(Filter::Read))
+                .count(),
+            52
+        );
+        assert!(
+            feed.entries
+                .iter()
+                .take(3)
+                .all(|t| t.remaining.is_zero() && t.present)
+        );
+        assert!(Feed::default().history.is_empty());
+    }
+
+    #[test]
+    fn notification_recurrence_and_progress_do_not_restore_stale_actions() {
+        let mut feed = Feed::default();
+        let service = || Source::Service("computer".into());
+        feed.observe(
+            service(),
+            "connecting".into(),
+            Severity::Progress,
+            Topic::Service,
+        );
+        feed.observe(service(), "failed".into(), Severity::Error, Topic::Service);
+        assert_eq!(feed.history.len(), 1);
+        assert_eq!(feed.history[0].repeats, 2);
+        feed.close(1);
+        feed.observe(service(), "failed".into(), Severity::Error, Topic::Service);
+        assert!(feed.entries[0].remaining.is_zero());
+        feed.entries[0].present = false;
+        feed.finish();
+        assert!(!feed.history[0].pinned);
+        assert!(feed.entries.is_empty());
+        feed.observe(service(), "failed".into(), Severity::Error, Topic::Service);
+        assert_eq!(feed.history.len(), 2);
+        assert_eq!(feed.entries[0].id, 2);
+        assert_eq!(feed.entries[0].remaining, LIFETIME);
+    }
+
+    #[test]
+    fn notification_burst_promotes_without_charging_queued_time() {
+        let mut feed = Feed::default();
+        for n in 0..10 {
+            feed.message(
+                "長いお知らせ".repeat(45),
+                if n == 4 {
+                    Severity::Error
+                } else {
+                    Severity::Info
+                },
+                Topic::General,
+            );
+        }
+        let start = Instant::now();
+        for _ in 0..20 {
+            assert_eq!(feed.tick(start, false), Some(start + LIFETIME));
+        }
+        assert_eq!(feed.tick(start + Duration::from_secs(3), true), None);
+        assert_eq!(
+            feed.tick(start + Duration::from_secs(90), false),
+            Some(start + Duration::from_secs(95))
+        );
+        feed.tick(start + Duration::from_secs(95), false);
+        assert_eq!(feed.entries.last().expect("promoted toast").id, 9);
+        assert_eq!(
+            feed.entries.last().expect("promoted toast").remaining,
+            LIFETIME
+        );
+        feed.close(9);
+        feed.tick(start + Duration::from_secs(95), false);
+        assert_eq!(feed.entries.last().expect("promoted toast").id, 8);
+        assert_eq!(feed.history.len(), 10);
+    }
 
     #[test]
     fn notification_copy_does_not_echo_private_targets() {

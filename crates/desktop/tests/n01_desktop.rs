@@ -168,16 +168,21 @@ fn surface_urgent_events(cx: &mut TestAppContext) {
         cx.update(|_, cx| shell.update(cx, |shell, cx| shell.receive(event, cx)));
     }
     press(cx, "alt-t");
-    common::click(cx, "View all");
+
     assert_seen(
         cx,
         &[
             "Production incident: checkout is down, open the card",
             "Irreversible risk: a migration drops data, hold it",
             "Permission needed: publishing needs your approval",
-            "3 need you now, 0 completed, 0 in backlog",
+            "View all",
         ],
     );
+    common::click(
+        cx,
+        "Close notification: Permission needed: publishing needs your approval",
+    );
+    assert_seen(cx, &["3 need you now, 0 completed, 0 in backlog"]);
 }
 
 #[gpui::test]

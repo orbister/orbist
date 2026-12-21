@@ -112,6 +112,7 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .flex()
         .items_center()
         .gap(px(8.0))
+        .child(shell.notification_bell(cx))
         .child(shell.toolbar.button(Menu::Motion, cx))
         .child(shell.toolbar.button(Menu::Keys, cx))
         .child(

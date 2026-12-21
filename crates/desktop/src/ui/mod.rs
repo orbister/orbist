@@ -37,7 +37,7 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{Theme, ThemeMode};
 
 use self::forms::Forms;
-use self::notifications::Severity;
+use self::notifications::{Severity, Topic};
 use crate::cloud::Action as CloudAction;
 use crate::sources::{AccountChange, ProjectChange, Visibility};
 use orbist_protocol::cloud::SignInChoice;
@@ -798,7 +798,7 @@ impl Shell {
                 self.workspace.discard(&key);
             }
         }
-        self.outcome(failure.text, Severity::Error, cx);
+        self.outcome(failure.text, Severity::Error, Topic::Service, cx);
     }
 
     pub fn retry_service(&mut self, cx: &mut Context<Self>) {
@@ -1039,7 +1039,8 @@ impl Shell {
         let answer = answer.unwrap_or_default();
         if let Err(error) = self.workspace.decide(card, &answer, replies) {
             let text = tr!("That card has changed: {error}", error = error);
-            self.notifications.message(text.clone(), Severity::Error);
+            self.notifications
+                .message(text.clone(), Severity::Error, Topic::Task);
             self.notice = Some(text);
         }
     }
@@ -1239,9 +1240,10 @@ impl Shell {
             Ok(path) => self.outcome(
                 tr!("Saved to {path}", path = path.display()),
                 Severity::Success,
+                Topic::Save,
                 cx,
             ),
-            Err(error) => self.outcome(error, Severity::Error, cx),
+            Err(error) => self.outcome(error, Severity::Error, Topic::Save, cx),
         }
     }
 
@@ -1454,7 +1456,7 @@ impl Shell {
                     .update(cx, |field, cx| field.set_value("", window, cx));
                 cx.notify();
             }
-            Err(reason) => self.outcome(reason, Severity::Error, cx),
+            Err(reason) => self.outcome(reason, Severity::Error, Topic::Task, cx),
         }
     }
 
@@ -1532,9 +1534,9 @@ impl Shell {
         current
     }
 
-    fn outcome(&mut self, text: String, severity: Severity, cx: &mut Context<Self>) {
+    fn outcome(&mut self, text: String, severity: Severity, topic: Topic, cx: &mut Context<Self>) {
         orbist_trace::skip!("The stack records only a sequence number for private shell events");
-        self.notifications.message(text.clone(), severity);
+        self.notifications.message(text.clone(), severity, topic);
         self.notice = Some(text);
         cx.notify();
     }
@@ -1542,7 +1544,8 @@ impl Shell {
     pub fn set_notice(&mut self, notice: Option<String>, cx: &mut Context<Self>) {
         orbist_trace::skip!("The stack records arrivals without their contents");
         if let Some(text) = &notice {
-            self.notifications.message(text.clone(), Severity::Info);
+            self.notifications
+                .message(text.clone(), Severity::Info, Topic::General);
         }
         self.notice = notice;
         cx.notify();
@@ -1906,7 +1909,7 @@ impl Shell {
             }
             Intent::General(choice) => {
                 if let Err(error) = self.workspace.sources().set_general(*choice) {
-                    self.outcome(error, Severity::Error, cx);
+                    self.outcome(error, Severity::Error, Topic::Settings, cx);
                 }
                 cx.notify();
                 true
@@ -1924,9 +1927,14 @@ impl Shell {
                 {
                     Ok(_) => {
                         self.pages.destructive = None;
-                        self.outcome(tr!("Task data purged.").to_owned(), Severity::Success, cx);
+                        self.outcome(
+                            tr!("Task data purged.").to_owned(),
+                            Severity::Success,
+                            Topic::Purge,
+                            cx,
+                        );
                     }
-                    Err(error) => self.outcome(error, Severity::Error, cx),
+                    Err(error) => self.outcome(error, Severity::Error, Topic::Settings, cx),
                 }
                 self.refresh(window, cx);
                 cx.notify();
@@ -1948,7 +1956,9 @@ impl Shell {
                     }
                     match settings_page::remove_after_exit(*uninstall) {
                         Ok(()) => cx.quit(),
-                        Err(error) => self.outcome(error.to_string(), Severity::Error, cx),
+                        Err(error) => {
+                            self.outcome(error.to_string(), Severity::Error, Topic::Settings, cx)
+                        }
                     }
                 }
                 true
@@ -1973,9 +1983,14 @@ impl Shell {
                 match self.workspace.reset_data(&scopes, &scopes) {
                     Ok(()) => {
                         self.pages.destructive = None;
-                        self.outcome(tr!("Local data deleted.").to_owned(), Severity::Success, cx);
+                        self.outcome(
+                            tr!("Local data deleted.").to_owned(),
+                            Severity::Success,
+                            Topic::Delete,
+                            cx,
+                        );
                     }
-                    Err(error) => self.outcome(error, Severity::Error, cx),
+                    Err(error) => self.outcome(error, Severity::Error, Topic::Settings, cx),
                 }
                 self.refresh(window, cx);
                 cx.notify();
@@ -2762,6 +2777,7 @@ impl Shell {
                 self.outcome(
                     tr!("First mate login changed. Existing tasks are kept.").to_owned(),
                     Severity::Success,
+                    Topic::Account,
                     cx,
                 );
                 if let Some(account) = account {
@@ -2770,7 +2786,7 @@ impl Shell {
                         .change_account(account, AccountChange::FirstMate);
                 }
             }
-            Err(error) => self.outcome(error, Severity::Error, cx),
+            Err(error) => self.outcome(error, Severity::Error, Topic::Settings, cx),
         }
         self.refresh(window, cx);
         cx.notify();
@@ -2785,7 +2801,12 @@ impl Shell {
             }
             let address = stages::BROWSER_ADDRESS;
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(address.to_owned()));
-            self.set_notice(Some(tr!("Copied {command}", command = address)), cx);
+            self.outcome(
+                tr!("Copied {command}", command = address),
+                Severity::Success,
+                Topic::Copy,
+                cx,
+            );
             return;
         }
         self.composer.focus_handle(cx).focus(window, cx);
@@ -2800,6 +2821,7 @@ impl Render for Shell {
         if cx.reduce_motion() {
             self.changes.clear();
         }
+        self.sync_notifications();
         let body = if let Some(recovery) = self.workspace.store_recovery() {
             views::store_recovery(self, &recovery, cx)
         } else if self.session.in_first_run() {
