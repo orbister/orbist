@@ -741,6 +741,17 @@ fn session_cleanup_and_closed_crew_view_are_additive() -> serde_json::Result<()>
     let encoded_closed = serde_json::to_value(&closed_crew)?;
     assert_eq!(encoded_closed["closed"], json!(true));
 
+    let preview_req: LocalRequest = serde_json::from_value(json!({
+        "type": "preview_clean_session",
+        "body": { "task": "task-1" }
+    }))?;
+    assert_eq!(
+        preview_req,
+        LocalRequest::PreviewCleanSession {
+            task: "task-1".into(),
+        }
+    );
+
     let req: LocalRequest = serde_json::from_value(json!({
         "type": "clean_session",
         "body": { "task": "task-1" }
@@ -756,6 +767,9 @@ fn session_cleanup_and_closed_crew_view_are_additive() -> serde_json::Result<()>
 
     let control = orbist_protocol::DeviceControl::CleanSession {
         task: "task-1".into(),
+        stop_process: true,
+        forget_session: true,
+        attempt: None,
     };
     let encoded_control = serde_json::to_value(&control)?;
     assert_eq!(
@@ -765,6 +779,28 @@ fn session_cleanup_and_closed_crew_view_are_additive() -> serde_json::Result<()>
     assert_eq!(
         serde_json::from_value::<orbist_protocol::DeviceControl>(encoded_control)?,
         control
+    );
+
+    let scoped_control = orbist_protocol::DeviceControl::CleanSession {
+        task: "task-1".into(),
+        stop_process: false,
+        forget_session: true,
+        attempt: Some("att-2".into()),
+    };
+    let encoded_scoped = serde_json::to_value(&scoped_control)?;
+    assert_eq!(
+        encoded_scoped,
+        json!({
+            "clean_session": {
+                "task": "task-1",
+                "stop_process": false,
+                "attempt": "att-2"
+            }
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<orbist_protocol::DeviceControl>(encoded_scoped)?,
+        scoped_control
     );
     Ok(())
 }

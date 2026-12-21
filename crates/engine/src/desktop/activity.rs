@@ -132,7 +132,286 @@ fn unix_process_identity(pid: u32) -> Option<Identity> {
     })
 }
 
+#[cfg(target_os = "linux")]
+fn linux_proc_stat(pid: u32) -> Option<(char, u32, u32, u64)> {
+    orbist_trace::skip!("Reads /proc/<pid>/stat fields for verified process-tree cleanup");
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let close = stat.rfind(')')?;
+    let mut fields = stat.get(close + 1..)?.split_whitespace();
+    let state = fields.next()?.chars().next()?;
+    let ppid = fields.next()?.parse::<u32>().ok()?;
+    let pgid = fields.next()?.parse::<u32>().ok()?;
+    let started = fields.nth(16)?.parse::<u64>().ok()?;
+    Some((state, ppid, pgid, started))
+}
+
+#[cfg(target_os = "linux")]
+fn linux_pid_alive(pid: u32, started: u64) -> bool {
+    orbist_trace::skip!("Checks whether a specific process instance is still alive");
+    linux_proc_stat(pid)
+        .is_some_and(|(state, _, _, current)| current == started && !matches!(state, 'Z' | 'X'))
+}
+
+#[cfg(target_os = "linux")]
+fn linux_self_lineage() -> std::collections::BTreeSet<u32> {
+    orbist_trace::skip!("Collects current process and ancestors to exclude from cleanup signals");
+    let mut lineage = std::collections::BTreeSet::new();
+    let mut cursor = std::process::id();
+    while cursor != 0 && lineage.insert(cursor) {
+        cursor = linux_proc_stat(cursor).map_or(0, |(_, ppid, _, _)| ppid);
+    }
+    lineage
+}
+
+#[cfg(target_os = "linux")]
+fn linux_owned_tree(root: u32) -> Vec<(u32, u64)> {
+    use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+    orbist_trace::skip!("Collects verified descendants of a registered task process");
+    let Some((root_state, _, root_pgid, root_started)) = linux_proc_stat(root) else {
+        return Vec::new();
+    };
+    if matches!(root_state, 'Z' | 'X') {
+        return Vec::new();
+    }
+    let lineage = linux_self_lineage();
+    if lineage.contains(&root) {
+        return Vec::new();
+    }
+    let own_pgid = linux_proc_stat(std::process::id()).map(|(_, _, pgid, _)| pgid);
+    let dedicated_group = root_pgid == root && own_pgid != Some(root);
+
+    let mut children: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    let mut infos: BTreeMap<u32, (char, u32, u64)> = BTreeMap::new();
+    if let Ok(entries) = std::fs::read_dir("/proc") {
+        for entry in entries.flatten() {
+            let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+                continue;
+            };
+            if let Some((state, ppid, pgid, started)) = linux_proc_stat(pid) {
+                children.entry(ppid).or_default().push(pid);
+                infos.insert(pid, (state, pgid, started));
+            }
+        }
+    }
+
+    let mut visited = BTreeSet::new();
+    let mut queue = VecDeque::new();
+    let mut ordered = Vec::new();
+    visited.insert(root);
+    queue.push_back(root);
+    ordered.push((root, root_started));
+
+    if dedicated_group {
+        for (&pid, &(state, pgid, started)) in &infos {
+            if pgid == root
+                && !matches!(state, 'Z' | 'X')
+                && !lineage.contains(&pid)
+                && visited.insert(pid)
+            {
+                queue.push_back(pid);
+                ordered.push((pid, started));
+            }
+        }
+    }
+
+    while let Some(parent) = queue.pop_front() {
+        if let Some(kids) = children.get(&parent) {
+            for &kid in kids {
+                if lineage.contains(&kid) || !visited.insert(kid) {
+                    continue;
+                }
+                if let Some(&(state, _, started)) = infos.get(&kid)
+                    && !matches!(state, 'Z' | 'X')
+                {
+                    queue.push_back(kid);
+                    ordered.push((kid, started));
+                }
+            }
+        }
+    }
+    ordered.reverse();
+    ordered
+}
+
+#[cfg(target_os = "linux")]
+fn terminate_linux_tree(pid: u32) -> bool {
+    use rustix::process::{Pid, Signal, kill_process};
+    use std::collections::BTreeMap;
+    use std::time::{Duration, Instant};
+
+    orbist_trace::skip!("Terminates and verifies exit of a registered Linux process tree");
+    let mut tracked: BTreeMap<u32, u64> = linux_owned_tree(pid).into_iter().collect();
+    if tracked.is_empty() {
+        return true;
+    }
+    for (&target, &started) in &tracked {
+        if linux_pid_alive(target, started)
+            && let Some(raw) = i32::try_from(target).ok().and_then(Pid::from_raw)
+        {
+            drop(kill_process(raw, Signal::TERM));
+        }
+    }
+    let term_deadline = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < term_deadline
+        && tracked.iter().any(|(&p, &s)| linux_pid_alive(p, s))
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    for (p, s) in linux_owned_tree(pid) {
+        tracked.entry(p).or_insert(s);
+    }
+    if tracked.iter().any(|(&p, &s)| linux_pid_alive(p, s)) {
+        for (&target, &started) in &tracked {
+            if linux_pid_alive(target, started)
+                && let Some(raw) = i32::try_from(target).ok().and_then(Pid::from_raw)
+            {
+                drop(kill_process(raw, Signal::KILL));
+            }
+        }
+        let kill_deadline = Instant::now() + Duration::from_millis(300);
+        while Instant::now() < kill_deadline
+            && tracked.iter().any(|(&p, &s)| linux_pid_alive(p, s))
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    !tracked.iter().any(|(&p, &s)| linux_pid_alive(p, s))
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn unix_ps_snapshot() -> std::collections::BTreeMap<u32, (u32, u32, bool)> {
+    orbist_trace::skip!("Snapshots Unix process parent and group metadata via ps");
+    let mut map = std::collections::BTreeMap::new();
+    let Ok(out) = std::process::Command::new("ps")
+        .args(["-axo", "pid=,ppid=,pgid=,stat="])
+        .output()
+    else {
+        return map;
+    };
+    if !out.status.success() {
+        return map;
+    }
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let mut parts = line.split_whitespace();
+        let Some(pid) = parts.next().and_then(|s| s.parse::<u32>().ok()) else {
+            continue;
+        };
+        let Some(ppid) = parts.next().and_then(|s| s.parse::<u32>().ok()) else {
+            continue;
+        };
+        let Some(pgid) = parts.next().and_then(|s| s.parse::<u32>().ok()) else {
+            continue;
+        };
+        let stat = parts.next().unwrap_or_default();
+        let alive = !stat.starts_with('Z') && !stat.starts_with('X');
+        map.insert(pid, (ppid, pgid, alive));
+    }
+    map
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn terminate_unix_tree(pid: u32) -> bool {
+    use rustix::process::{Pid, Signal, kill_process};
+    use std::collections::{BTreeMap, BTreeSet, VecDeque};
+    use std::time::{Duration, Instant};
+
+    orbist_trace::skip!("Terminates and verifies exit of a registered Unix process tree");
+    let snap = unix_ps_snapshot();
+    let Some(&(_, root_pgid, root_alive)) = snap.get(&pid) else {
+        return true;
+    };
+    if !root_alive {
+        return true;
+    }
+    let mut lineage = BTreeSet::new();
+    let mut cursor = std::process::id();
+    while cursor != 0 && lineage.insert(cursor) {
+        cursor = snap.get(&cursor).map_or(0, |&(ppid, _, _)| ppid);
+    }
+    if lineage.contains(&pid) {
+        return false;
+    }
+    let own_pgid = snap.get(&std::process::id()).map(|&(_, pgid, _)| pgid);
+    let dedicated_group = root_pgid == pid && own_pgid != Some(pid);
+
+    let mut children: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    for (&p, &(ppid, _, _)) in &snap {
+        children.entry(ppid).or_default().push(p);
+    }
+    let mut visited = BTreeSet::new();
+    let mut queue = VecDeque::new();
+    visited.insert(pid);
+    queue.push_back(pid);
+    if dedicated_group {
+        for (&p, &(_, pgid, alive)) in &snap {
+            if pgid == pid && alive && !lineage.contains(&p) && visited.insert(p) {
+                queue.push_back(p);
+            }
+        }
+    }
+    while let Some(parent) = queue.pop_front() {
+        if let Some(kids) = children.get(&parent) {
+            for &kid in kids {
+                if !lineage.contains(&kid)
+                    && snap.get(&kid).is_some_and(|&(_, _, alive)| alive)
+                    && visited.insert(kid)
+                {
+                    queue.push_back(kid);
+                }
+            }
+        }
+    }
+    let tracked: BTreeMap<u32, Identity> = visited
+        .into_iter()
+        .filter_map(|p| unix_process_identity(p).map(|id| (p, id)))
+        .collect();
+    if tracked.is_empty() {
+        return true;
+    }
+    let is_still_alive = |target: u32, id: &Identity| {
+        unix_ps_snapshot()
+            .get(&target)
+            .is_some_and(|&(_, _, alive)| alive)
+            && unix_process_identity(target).as_ref() == Some(id)
+    };
+    for (&target, id) in &tracked {
+        if is_still_alive(target, id)
+            && let Some(raw) = i32::try_from(target).ok().and_then(Pid::from_raw)
+        {
+            drop(kill_process(raw, Signal::TERM));
+        }
+    }
+    let term_deadline = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < term_deadline
+        && tracked.iter().any(|(&p, id)| is_still_alive(p, id))
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if tracked.iter().any(|(&p, id)| is_still_alive(p, id)) {
+        for (&target, id) in &tracked {
+            if is_still_alive(target, id)
+                && let Some(raw) = i32::try_from(target).ok().and_then(Pid::from_raw)
+            {
+                drop(kill_process(raw, Signal::KILL));
+            }
+        }
+        let kill_deadline = Instant::now() + Duration::from_millis(300);
+        while Instant::now() < kill_deadline
+            && tracked.iter().any(|(&p, id)| is_still_alive(p, id))
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    !tracked.iter().any(|(&p, id)| is_still_alive(p, id))
+}
+
 impl Processes for HostProcesses {
+    fn supports_identity(&self) -> bool {
+        orbist_trace::skip!("Reports whether the host OS supports process-identity verification");
+        cfg!(unix)
+    }
+
     fn identity(&self, pid: u32) -> Option<Identity> {
         orbist_trace::skip!("Queries host process identity before scoped cleanup");
         #[cfg(target_os = "linux")]
@@ -151,27 +430,19 @@ impl Processes for HostProcesses {
     }
 
     fn terminate(&mut self, pid: u32) -> bool {
-        orbist_trace::skip!("Sends termination signal to a verified registered process tree");
-        #[cfg(unix)]
+        orbist_trace::skip!("Terminates a verified registered process tree and confirms exit");
+        #[cfg(target_os = "linux")]
         {
-            use rustix::process::{Pid, Signal, getpgid, kill_process, kill_process_group};
-            let own_pgid = getpgid(None).ok();
-            i32::try_from(pid)
-                .ok()
-                .and_then(Pid::from_raw)
-                .is_some_and(|target| {
-                    if getpgid(Some(target)) == Ok(target) && own_pgid != Some(target) {
-                        kill_process_group(target, Signal::TERM).is_ok()
-                            || kill_process(target, Signal::TERM).is_ok()
-                    } else {
-                        kill_process(target, Signal::TERM).is_ok()
-                    }
-                })
+            terminate_linux_tree(pid)
+        }
+        #[cfg(all(unix, not(target_os = "linux")))]
+        {
+            terminate_unix_tree(pid)
         }
         #[cfg(windows)]
         {
             std::process::Command::new("taskkill")
-                .args(["/T", "/PID", &pid.to_string()])
+                .args(["/T", "/F", "/PID", &pid.to_string()])
                 .status()
                 .is_ok_and(|status| status.success())
         }

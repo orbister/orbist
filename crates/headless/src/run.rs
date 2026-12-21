@@ -1532,10 +1532,32 @@ async fn follow_orders<T: Transport>(
                 orbist_trace::err!("cannot report concurrency limit: {error}");
             }
         }
-        DeviceControl::CleanSession { task } => {
-            orbist_trace::event!("worker.control_clean_session", "task": task.as_str());
+        DeviceControl::CleanSession {
+            task,
+            stop_process,
+            forget_session,
+            attempt,
+        } => {
+            orbist_trace::event!(
+                "worker.control_clean_session",
+                "task": task.as_str(),
+                "stop_process": stop_process,
+                "forget_session": forget_session,
+            );
             match worker {
-                Some(worker) => match worker.clean_session(&task, &mut orbist_engine::desktop::HostProcesses) {
+                Some(worker) => match worker.clean_session(
+                    &task,
+                    stop_process,
+                    forget_session,
+                    attempt.as_deref(),
+                    &mut orbist_engine::desktop::HostProcesses,
+                ) {
+                    Ok(cleanup) if !cleanup.unresolved.is_empty() => {
+                        device.report_control(
+                            order.id,
+                            Some(format!("unresolved pids: {:?}", cleanup.unresolved)),
+                        );
+                    }
                     Ok(cleanup) => {
                         let outcome = format!(
                             "cleaned:{}:{}",

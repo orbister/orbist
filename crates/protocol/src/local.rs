@@ -1213,7 +1213,8 @@ pub struct CrewView {
     pub closed: bool,
 }
 
-const fn default_true() -> bool {
+fn default_true() -> bool {
+    orbist_trace::skip!("Serde default helper for SessionCleanupOptions fields");
     true
 }
 

@@ -63,9 +63,9 @@ pub use cleanup::{
     SessionCleanupOutcome, SessionCleanupPlan, SessionCleanupRefusal, Target, TaskDeletionPreview,
     apply_pending_remote_cleanups, clean_task_session, confirm_cleanup, decide_registered_job,
     decide_remote_cleanup, delete_task_history, dispatch_pending_remote_cleanups,
-    forget_task_session, has_dependents, pending_cleanup, pending_remote_session_cleanups,
-    plan_session_cleanup, preview_task_deletion, queue_remote_session_cleanup, settle_cleanup,
-    task_job_scope,
+    forget_task_session, has_dependents, is_pinned_for_cleanup, pending_cleanup,
+    pending_remote_session_cleanups, plan_session_cleanup, preview_task_deletion,
+    queue_remote_session_cleanup, settle_cleanup, task_job_scope,
 };
 pub use conversations::{
     Session, instruct, instructions, replace_session, select, selected, session,

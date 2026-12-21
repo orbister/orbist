@@ -50,7 +50,7 @@ pub(crate) enum Report {
     Webhook(webhook::Delivery),
     Review(TaskId, u64, Sender<Result<(), Refusal>>),
     Authorize(String, Sender<Result<(), orbist_protocol::Refusal>>),
-    Started(String, u32, Option<orbist_fleet::Identity>),
+    Started(String, u32, Option<orbist_fleet::Identity>, Sender<bool>),
     Session(String, String),
     Observation(String, execution::limits::Observation),
     Ask(String, Ask, Sender<bool>),
@@ -120,7 +120,7 @@ impl Client for Reporter {
     }
 }
 
-type Waiter = Box<dyn FnOnce(bool)>;
+type Waiter = Box<dyn FnOnce(&mut Coordinator, bool)>;
 
 const STOPPED: &str = "stopped";
 const KEPT_KEYS: usize = 256;
@@ -566,7 +566,13 @@ impl Service {
                     },
                     move |pid| {
                         let identity = desktop::HostProcesses.identity(pid);
-                        drop(started_reports.send(Report::Started(started_task, pid, identity)));
+                        let (recorded_tx, recorded_rx) = channel();
+                        if started_reports
+                            .send(Report::Started(started_task, pid, identity, recorded_tx))
+                            .is_ok()
+                        {
+                            let _ = recorded_rx.recv();
+                        }
                     },
                 );
                 drop(reporter.reports.send(Report::Done(
@@ -851,8 +857,8 @@ impl Service {
                 self.take_quota(home, started, results);
                 Ok(())
             }
-            Report::Started(task, pid, identity) => {
-                if let Some(identity) = identity {
+            Report::Started(task, pid, identity, ack) => {
+                let recorded = if let Some(identity) = identity {
                     orbist_fleet::register_job(
                         &mut desktop::Journal(home),
                         &orbist_fleet::Job {
@@ -863,7 +869,12 @@ impl Service {
                     )
                 } else {
                     Ok(())
+                };
+                if let Err(error) = &recorded {
+                    orbist_trace::err!("cannot register task job for {task}: {error}");
                 }
+                ack.send(recorded.is_ok()).ok();
+                recorded
             }
             Report::Observation(task, event) => desktop::observation(home, &task, &event),
             Report::Session(task, session) => {
@@ -878,7 +889,7 @@ impl Service {
                 desktop::request_approval(home, &task, &ask).map(|ruled| match ruled {
                     Ruled::Waiting(approval) => {
                         self.waiting.entry(approval.id).or_default().push(Box::new(
-                            move |allowed| {
+                            move |_, allowed| {
                                 answer.send(allowed).ok();
                             },
                         ));
@@ -911,11 +922,13 @@ impl Service {
                 }
                 self.interrupt_approvals(&task);
                 self.stops.remove(&task);
-                drop(orbist_fleet::cleanup_jobs(
+                if let Err(error) = orbist_fleet::cleanup_jobs(
                     &mut desktop::Journal(home),
                     &mut desktop::HostProcesses,
                     &work::task_job_scope(&task),
-                ));
+                ) {
+                    orbist_trace::err!("cannot clean finished task job for {task}: {error}");
+                }
                 self.capture(home);
                 desktop::settle_run(home, self.setup(), &task, outcome)
                     .and_then(|()| delivery::stage(home, &task))
@@ -1072,6 +1085,9 @@ impl Service {
                     return self.request(home, &agent, &arguments, reply);
                 }
                 Ok(_) if !self.may_publish(home) => refused(&Refusal::StaleGeneration),
+                Ok(_) if name == tools::TASK_CLEAN => {
+                    return self.clean_via_mcp(home, &agent, &arguments, reply);
+                }
                 Ok(_) => tools::act(home, &agent, &name, arguments)
                     .map_or_else(|error| refused(&error), LocalReply::Output),
                 Err(error) => refused(&error),
@@ -1114,7 +1130,7 @@ impl Service {
                 self.waiting
                     .entry(approval.id)
                     .or_default()
-                    .push(Box::new(move |allowed| {
+                    .push(Box::new(move |_, allowed| {
                         reply.send(decided(allowed)).ok();
                     }));
                 self.advance(home);
@@ -1123,6 +1139,89 @@ impl Service {
                 reply
                     .send(decided(
                         matches!(ruled, Ruled::Allowed) && self.may_publish(home),
+                    ))
+                    .ok();
+            }
+            Err(error) => {
+                reply.send(refused(&error)).ok();
+            }
+        }
+    }
+
+    fn clean_via_mcp(
+        &mut self,
+        home: &mut Coordinator,
+        agent: &str,
+        arguments: &Value,
+        reply: oneshot::Sender<LocalReply>,
+    ) {
+        orbist_trace::skip!(
+            "Routes MCP task_clean through target-bound human approval when deleting history"
+        );
+        let parsed = match tools::parse_task_clean(home, agent, arguments) {
+            Ok(parsed) => parsed,
+            Err(error) => {
+                reply.send(refused(&error)).ok();
+                return;
+            }
+        };
+        if !parsed.options.delete_history {
+            let answered = settings::clean_session(home, &parsed.task, parsed.options, None)
+                .map_or_else(|error| refused(&error), LocalReply::Output);
+            self.advance(home);
+            self.publish_reply(home, reply, answered);
+            return;
+        }
+        let preview = match settings::preview_clean_session_details(home, &parsed.task) {
+            Ok(preview) => preview,
+            Err(error) => {
+                reply.send(refused(&error)).ok();
+                return;
+            }
+        };
+        let ask = Ask {
+            tool: format!("task_clean/delete_history/{}", parsed.task),
+            detail: format!(
+                "Permanently delete transcript and history for task {} on every synced peer (records={}, turns={}, messages={}, checkpoints={})",
+                parsed.task,
+                preview.records,
+                preview.turns + preview.desktop_turns,
+                preview.inbox_messages,
+                preview.checkpoints,
+            ),
+        };
+        match desktop::request_approval(home, agent, &ask) {
+            Ok(Ruled::Waiting(approval)) => {
+                let target_task = parsed.task;
+                let options = parsed.options;
+                self.waiting
+                    .entry(approval.id)
+                    .or_default()
+                    .push(Box::new(move |home, allowed| {
+                        let answered = if allowed {
+                            settings::clean_session(home, &target_task, options, None)
+                                .map_or_else(|error| refused(&error), LocalReply::Output)
+                        } else {
+                            refused(&"History deletion was denied by the user.")
+                        };
+                        reply.send(answered).ok();
+                    }));
+                self.advance(home);
+            }
+            Ok(Ruled::Allowed) => {
+                let answered = if self.may_publish(home) {
+                    settings::clean_session(home, &parsed.task, parsed.options, None)
+                        .map_or_else(|error| refused(&error), LocalReply::Output)
+                } else {
+                    refused(&Refusal::StaleGeneration)
+                };
+                self.advance(home);
+                self.publish_reply(home, reply, answered);
+            }
+            Ok(Ruled::Denied) => {
+                reply
+                    .send(refused(
+                        &"History deletion requires human approval bound to this task.",
                     ))
                     .ok();
             }
@@ -1632,8 +1731,9 @@ impl Service {
         match self.waiting.remove(id) {
             Some(waiters) => done(
                 desktop::decide(home, &approval, allow, lifetime, false).map(|allowed| {
+                    let permitted = allowed && self.may_publish(home);
                     for waiter in waiters {
-                        waiter(allowed && self.may_publish(home));
+                        waiter(home, permitted);
                     }
                 }),
             ),

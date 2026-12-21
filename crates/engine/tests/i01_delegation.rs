@@ -626,9 +626,11 @@ fn session_cleanup_stops_registered_process_forgets_session_closes_and_deletes_h
             running: true,
             pinned: false,
             has_dependents: false,
+            remote_assigned: false,
             remote_offline: false,
             options: SessionCleanupOptions::default(),
         },
+        None,
         None,
         "req-run",
         10,
@@ -643,9 +645,11 @@ fn session_cleanup_stops_registered_process_forgets_session_closes_and_deletes_h
             running: false,
             pinned: false,
             has_dependents: false,
+            remote_assigned: false,
             remote_offline: false,
             options: SessionCleanupOptions::default(),
         },
+        None,
         None,
         "req-1",
         10,
@@ -670,6 +674,7 @@ fn session_cleanup_stops_registered_process_forgets_session_closes_and_deletes_h
                 running: false,
                 pinned: false,
                 has_dependents: false,
+                remote_assigned: false,
                 remote_offline: false,
                 options: SessionCleanupOptions {
                     delete_history: true,
@@ -677,6 +682,7 @@ fn session_cleanup_stops_registered_process_forgets_session_closes_and_deletes_h
                     ..SessionCleanupOptions::default()
                 },
             },
+            None,
             None,
             "req-2",
             20,
@@ -692,6 +698,7 @@ fn session_cleanup_stops_registered_process_forgets_session_closes_and_deletes_h
                 running: false,
                 pinned: true,
                 has_dependents: false,
+                remote_assigned: false,
                 remote_offline: false,
                 options: SessionCleanupOptions {
                     delete_history: true,
@@ -699,6 +706,7 @@ fn session_cleanup_stops_registered_process_forgets_session_closes_and_deletes_h
                     ..SessionCleanupOptions::default()
                 },
             },
+            None,
             None,
             "req-3",
             20,
@@ -714,6 +722,7 @@ fn session_cleanup_stops_registered_process_forgets_session_closes_and_deletes_h
             running: false,
             pinned: false,
             has_dependents: false,
+            remote_assigned: false,
             remote_offline: false,
             options: SessionCleanupOptions {
                 delete_history: true,
@@ -721,6 +730,7 @@ fn session_cleanup_stops_registered_process_forgets_session_closes_and_deletes_h
                 ..SessionCleanupOptions::default()
             },
         },
+        None,
         None,
         "req-4",
         30,
@@ -758,10 +768,12 @@ fn session_cleanup_stops_registered_process_forgets_session_closes_and_deletes_h
             running: false,
             pinned: false,
             has_dependents: false,
+            remote_assigned: true,
             remote_offline: true,
             options: SessionCleanupOptions::default(),
         },
         Some("worker-offline"),
+        Some("att-remote-1"),
         "req-remote-1",
         40,
         &mut procs,
@@ -846,9 +858,11 @@ fn session_cleanup_terminates_only_exact_registered_process_tree() {
             running: false,
             pinned: false,
             has_dependents: false,
+            remote_assigned: false,
             remote_offline: false,
             options: SessionCleanupOptions::default(),
         },
+        None,
         None,
         "req-tree",
         10,
@@ -939,9 +953,11 @@ fn session_cleanup_remote_dispatch_exact_keys_and_fresh_retry() {
             running: false,
             pinned: false,
             has_dependents: false,
+            remote_assigned: false,
             remote_offline: false,
             options: SessionCleanupOptions::default(),
         },
+        None,
         None,
         "req-bad",
         1,
@@ -956,9 +972,11 @@ fn session_cleanup_remote_dispatch_exact_keys_and_fresh_retry() {
             running: false,
             pinned: false,
             has_dependents: false,
+            remote_assigned: false,
             remote_offline: false,
             options: SessionCleanupOptions::default(),
         },
+        None,
         None,
         "req-fresh",
         10,
@@ -999,10 +1017,12 @@ fn session_cleanup_remote_dispatch_exact_keys_and_fresh_retry() {
             running: false,
             pinned: false,
             has_dependents: false,
+            remote_assigned: true,
             remote_offline: true,
             options: SessionCleanupOptions::default(),
         },
         Some(&worker.0),
+        Some("att-b-1"),
         "req-remote-once",
         20,
         &mut procs,
@@ -1020,7 +1040,10 @@ fn session_cleanup_remote_dispatch_exact_keys_and_fresh_retry() {
     assert_eq!(
         ordered.order.action,
         DeviceControl::CleanSession {
-            task: task_b.0.clone()
+            task: task_b.0.clone(),
+            stop_process: true,
+            forget_session: true,
+            attempt: Some("att-b-1".into()),
         }
     );
     assert_eq!(ordered.state, orbist_fleet::ControlState::Waiting);
@@ -1029,4 +1052,158 @@ fn session_cleanup_remote_dispatch_exact_keys_and_fresh_retry() {
         work::preview_task_deletion(&coord, &TaskId("nonexistent".into()), false, None, false)
             .unwrap();
     assert_eq!(preview_missing.records, 0);
+}
+
+#[test]
+fn session_cleanup_preserves_unresolved_jobs_on_unsupported_identity_and_protects_pinned_notes_and_checkpoints()
+{
+    use orbist_engine::desktop::{self, Journal};
+    use orbist_fleet::{Identity, Job, Processes, register_job};
+    use orbist_protocol::SessionCleanupOptions;
+    use orbist_store::{Change, Scope};
+
+    struct UnsupportedProcesses;
+    impl Processes for UnsupportedProcesses {
+        fn supports_identity(&self) -> bool {
+            false
+        }
+        fn identity(&self, _pid: u32) -> Option<Identity> {
+            None
+        }
+        fn terminate(&mut self, _pid: u32) -> bool {
+            panic!("must not terminate without identity verification")
+        }
+    }
+
+    let mut coord = home(&scratch("cleanup-edge-guards"));
+    let target = NavigationTarget::Global;
+    let make_ask = |req: &str, text: &str| Command::Ask {
+        request: RequestId(req.into()),
+        target,
+        capture: Capture::Typed(text.into()),
+    };
+    let task_unverified = work::submit(&mut coord, "captain", &make_ask("e1", "unverified proc"))
+        .unwrap()
+        .unwrap()
+        .task;
+    let task_cp = work::submit(&mut coord, "captain", &make_ask("e2", "checkpointed task"))
+        .unwrap()
+        .unwrap()
+        .task;
+    let task_other = work::submit(&mut coord, "captain", &make_ask("e3", "unrelated task"))
+        .unwrap()
+        .unwrap()
+        .task;
+
+    register_job(
+        &mut Journal(&mut coord),
+        &Job {
+            pid: 9901,
+            identity: Identity {
+                started: 123,
+                command: "agent".into(),
+            },
+            scope: work::task_job_scope(&task_unverified.0),
+        },
+    )
+    .unwrap();
+    let mut unsupported = UnsupportedProcesses;
+    let outcome = work::clean_task_session(
+        &mut coord,
+        &task_unverified,
+        work::SessionCleanupInput {
+            running: false,
+            pinned: false,
+            has_dependents: false,
+            remote_assigned: false,
+            remote_offline: false,
+            options: SessionCleanupOptions::default(),
+        },
+        None,
+        None,
+        "req-unsup",
+        10,
+        &mut unsupported,
+    )
+    .unwrap();
+    assert_eq!(outcome.unresolved_pids, vec![9901]);
+    assert!(outcome.stopped_pids.is_empty());
+    assert!(
+        desktop::jobs(&coord)
+            .unwrap()
+            .iter()
+            .any(|job| job.pid == 9901 && job.scope == work::task_job_scope(&task_unverified.0)),
+        "unresolved job record must be preserved when host identity is unsupported"
+    );
+
+    // Pinned canvas note must block deletion via is_pinned_for_cleanup
+    desktop::pin_note(&mut coord, &task_cp.0, "summary", "keep me").unwrap();
+    assert!(work::is_pinned_for_cleanup(&coord, &task_cp).unwrap());
+    let preview_pinned =
+        work::preview_task_deletion(&coord, &task_cp, false, None, false).unwrap();
+    assert!(preview_pinned.pinned);
+
+    // Unpin note, add Scope::Checkpoints records, verify preview & deletion remove only task_cp
+    desktop::unpin_note(&mut coord, &task_cp.0).unwrap();
+    assert!(!work::is_pinned_for_cleanup(&coord, &task_cp).unwrap());
+    coord
+        .commit_with(
+            None,
+            &[
+                Change::Put {
+                    scope: Scope::Checkpoints,
+                    key: task_cp.0.clone(),
+                    value: serde_json::json!({"captured_at": 1}),
+                    at: 1,
+                },
+                Change::Put {
+                    scope: Scope::Checkpoints,
+                    key: format!("{}@00000000000000000001", task_cp.0),
+                    value: serde_json::json!({"captured_at": 1}),
+                    at: 1,
+                },
+                Change::Put {
+                    scope: Scope::Checkpoints,
+                    key: task_other.0.clone(),
+                    value: serde_json::json!({"captured_at": 1}),
+                    at: 1,
+                },
+            ],
+        )
+        .unwrap();
+    let preview_cp = work::preview_task_deletion(&coord, &task_cp, false, None, false).unwrap();
+    assert_eq!(preview_cp.checkpoints, 2);
+
+    let deleted = work::clean_task_session(
+        &mut coord,
+        &task_cp,
+        work::SessionCleanupInput {
+            running: false,
+            pinned: false,
+            has_dependents: false,
+            remote_assigned: false,
+            remote_offline: false,
+            options: SessionCleanupOptions {
+                stop_process: false,
+                forget_session: true,
+                close_task: false,
+                delete_history: true,
+                delete_history_confirmed: true,
+            },
+        },
+        None,
+        None,
+        "req-del-cp",
+        20,
+        &mut unsupported,
+    )
+    .unwrap();
+    assert!(deleted.history_deleted);
+    let remaining_cps: Vec<String> = coord
+        .records(Scope::Checkpoints)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.key)
+        .collect();
+    assert_eq!(remaining_cps, vec![task_other.0]);
 }

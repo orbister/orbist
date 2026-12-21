@@ -558,30 +558,63 @@ impl Worker {
     pub(crate) fn clean_session(
         &mut self,
         task: &str,
+        stop_process: bool,
+        forget_session: bool,
+        attempt: Option<&str>,
         processes: &mut impl orbist_fleet::Processes,
     ) -> io::Result<orbist_fleet::Cleanup> {
-        let scope = orbist_engine::work::task_job_scope(task);
-        let cleanup = orbist_fleet::cleanup_jobs(&mut self.pools, processes, &scope)
-            .map_err(io::Error::other)?;
-        let mut cleared = false;
-        for entry in self.runs.values_mut() {
-            if entry.attempt.task_id.0 == task && entry.session.take().is_some() {
-                cleared = true;
-            }
+        let has_active = self.active.keys().any(|id| id.task_id.0 == task)
+            || self
+                .runs
+                .values()
+                .any(|entry| entry.attempt.task_id.0 == task && entry.lifecycle != Lifecycle::Finished);
+        if has_active {
+            return Err(io::Error::other(
+                "task is still running on worker; stop it before cleaning up its session",
+            ));
         }
-        if cleared {
-            self.save()?;
+        if let Some(target_attempt) = attempt
+            && self.runs.values().any(|entry| {
+                entry.attempt.task_id.0 == task && entry.attempt.attempt_id.0.as_str() > target_attempt
+            })
+        {
+            return Err(io::Error::other(
+                "task has a newer attempt on worker; refusing stale session cleanup",
+            ));
+        }
+        let scope = orbist_engine::work::task_job_scope(task);
+        let cleanup = if stop_process {
+            orbist_fleet::cleanup_jobs(&mut self.pools, processes, &scope)
+                .map_err(io::Error::other)?
+        } else {
+            orbist_fleet::Cleanup::default()
+        };
+        let mut cleared = false;
+        if forget_session {
+            for entry in self.runs.values_mut() {
+                let matches_attempt = attempt.is_none_or(|a| entry.attempt.attempt_id.0 == a);
+                if entry.attempt.task_id.0 == task && matches_attempt && entry.session.take().is_some()
+                {
+                    cleared = true;
+                }
+            }
+            if cleared {
+                self.save()?;
+            }
         }
         orbist_trace::event!(
             "worker.session_cleaned",
             "task": task,
+            "stop_process": stop_process,
+            "forget_session": forget_session,
             "terminated": cleanup.terminated.len(),
             "unresolved": cleanup.unresolved.len(),
+            "cleared_session": cleared,
         );
         Ok(cleanup)
     }
 
-    fn register_task_job(&mut self, task: &str, pid: u32) {
+    fn register_task_job(&mut self, task: &str, pid: u32) -> io::Result<()> {
         use orbist_fleet::Processes as _;
         orbist_trace::skip!("Registers spawned worker process identity for exact scoped cleanup");
         if let Some(identity) = orbist_engine::desktop::HostProcesses.identity(pid) {
@@ -590,8 +623,9 @@ impl Worker {
                 identity,
                 scope: orbist_engine::work::task_job_scope(task),
             };
-            drop(orbist_fleet::register_job(&mut self.pools, &job));
+            orbist_fleet::register_job(&mut self.pools, &job).map_err(io::Error::other)?;
         }
+        Ok(())
     }
 
     fn start_process(
@@ -619,7 +653,12 @@ impl Worker {
                 }
             };
 
-        self.register_task_job(&order.attempt.task_id.0, pid);
+        if let Err(error) = self.register_task_job(&order.attempt.task_id.0, pid) {
+            orbist_trace::err!(
+                "cannot register worker task job for {}: {error}",
+                order.attempt.task_id.0
+            );
+        }
         let thread_id = format!("pid-{pid}");
         let run_id = if order.attempt.attempt_id.0.is_empty() {
             format!("run-{pid}")
@@ -780,7 +819,12 @@ impl Worker {
         else {
             return Ok(Some(RESUME_FAILED));
         };
-        self.register_task_job(&attempt.task_id.0, pid);
+        if let Err(error) = self.register_task_job(&attempt.task_id.0, pid) {
+            orbist_trace::err!(
+                "cannot register resumed worker task job for {}: {error}",
+                attempt.task_id.0
+            );
+        }
         if let Some(entry) = self.runs.get_mut(attempt) {
             drop(entry.control.record(
                 Status::Progress,
@@ -1192,4 +1236,126 @@ fn order_digest(order: &Order) -> io::Result<[u8; 32]> {
     let encoded = serde_json::to_vec(order)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     Ok(Sha256::digest(&encoded).into())
+}
+
+#[cfg(test)]
+mod clean_tests {
+    use super::*;
+    use orbist_domain::tasks::{AttemptId, TaskId};
+    use orbist_fleet::{Identity, Job, Processes, register_job};
+
+    #[derive(Default)]
+    struct FakeProcs {
+        running: BTreeMap<u32, Identity>,
+        killed: Vec<u32>,
+    }
+
+    impl Processes for FakeProcs {
+        fn identity(&self, pid: u32) -> Option<Identity> {
+            self.running.get(&pid).cloned()
+        }
+        fn terminate(&mut self, pid: u32) -> bool {
+            self.killed.push(pid);
+            self.running.remove(&pid).is_some()
+        }
+    }
+
+    fn entry(task: &str, attempt: &str, session: Option<&str>, lifecycle: Lifecycle) -> RunEntry {
+        let attempt_ref = AttemptRef {
+            task_id: TaskId(task.into()),
+            attempt_id: AttemptId(attempt.into()),
+        };
+        let scope = RunScope {
+            origin: "origin".into(),
+            task: task.into(),
+            run: attempt.into(),
+            worker: "worker-1".into(),
+        };
+        RunEntry {
+            limits: None,
+            attempt: attempt_ref,
+            origin: "origin".into(),
+            digest: [0; 32],
+            control: RunControl::new(scope),
+            started: None,
+            tokens: 0,
+            workspace: None,
+            handoff: false,
+            session: session.map(str::to_owned),
+            lifecycle,
+            profile: None,
+            instructions: Vec::new(),
+            recoveries: 0,
+            generation: None,
+            orphaned_at: None,
+            prepared: None,
+        }
+    }
+
+    #[test]
+    fn worker_clean_session_honors_options_active_refusal_and_attempt_binding() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = NodeKey("worker-1".into());
+        let mut worker =
+            Worker::open(dir.path(), &Programs::confined(dir.path().to_path_buf()), &node)
+                .unwrap();
+
+        let finished = entry("t-1", "att-1", Some("sess-1"), Lifecycle::Finished);
+        let key1 = finished.attempt.clone();
+        worker.runs.insert(key1.clone(), finished);
+
+        let id = Identity {
+            started: 42,
+            command: "claude".into(),
+        };
+        register_job(
+            &mut worker.pools,
+            &Job {
+                pid: 8801,
+                identity: id.clone(),
+                scope: orbist_engine::work::task_job_scope("t-1"),
+            },
+        )
+        .unwrap();
+        let mut procs = FakeProcs::default();
+        procs.running.insert(8801, id.clone());
+
+        // Stop-only stops process and preserves resume session
+        let stop_only = worker
+            .clean_session("t-1", true, false, Some("att-1"), &mut procs)
+            .unwrap();
+        assert_eq!(stop_only.terminated, vec![8801]);
+        assert_eq!(worker.runs[&key1].session.as_deref(), Some("sess-1"));
+
+        // Forget-only clears resume session without touching processes
+        register_job(
+            &mut worker.pools,
+            &Job {
+                pid: 8802,
+                identity: id.clone(),
+                scope: orbist_engine::work::task_job_scope("t-1"),
+            },
+        )
+        .unwrap();
+        procs.running.insert(8802, id);
+        let forget_only = worker
+            .clean_session("t-1", false, true, Some("att-1"), &mut procs)
+            .unwrap();
+        assert!(forget_only.terminated.is_empty());
+        assert!(procs.running.contains_key(&8802));
+        assert!(worker.runs[&key1].session.is_none());
+
+        // Newer attempt blocks stale cleanup order
+        let newer = entry("t-1", "att-2", Some("sess-2"), Lifecycle::Finished);
+        let key2 = newer.attempt.clone();
+        worker.runs.insert(key2.clone(), newer);
+        let stale = worker.clean_session("t-1", false, true, Some("att-1"), &mut procs);
+        assert!(stale.is_err());
+        assert_eq!(worker.runs[&key2].session.as_deref(), Some("sess-2"));
+
+        // Running attempt is refused
+        let running = entry("t-2", "att-1", Some("sess-run"), Lifecycle::Running);
+        worker.runs.insert(running.attempt.clone(), running);
+        assert!(worker.clean_session("t-2", true, true, None, &mut procs).is_err());
+    }
 }

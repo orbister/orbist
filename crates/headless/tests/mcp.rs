@@ -449,7 +449,7 @@ fn check_missing_criteria(actions: &mut Actions) {
 }
 
 #[test]
-fn mcp_task_clean_cleans_session_and_requires_confirmation_for_history_deletion() {
+fn mcp_task_clean_cleans_session_and_requires_human_approval_for_history_deletion() {
     use orbist_protocol::CrewStatus;
 
     let dir = scratch("mcp-clean");
@@ -470,21 +470,122 @@ printf '{"type":"result","is_error":true,"session_id":"s-mcp-fail","result":"fai
         LocalReply::Accepted { task } => task,
         other => panic!("expected accepted task, got {other:?}"),
     };
+    let sibling = match client.call(&LocalRequest::Submit(Intent::Ask {
+        request: RequestId("mcp-clean-2".into()),
+        target: NavigationTarget::Global,
+        capture: Capture::Typed("mcp sibling task".into()),
+    })) {
+        LocalReply::Accepted { task } => task,
+        other => panic!("expected accepted task, got {other:?}"),
+    };
     client.until(|v| {
         v.runs
             .iter()
-            .any(|r| r.task == target && matches!(r.status, CrewStatus::Landed | CrewStatus::Failed))
+            .filter(|r| matches!(r.status, CrewStatus::Landed | CrewStatus::Failed))
+            .count()
+            >= 2
     });
 
     let mut actions = Actions::start(&state, &target);
+
+    // Invalid boolean string must be rejected strictly instead of coerced to false
+    let bad_bool = actions.call(
+        "task_clean",
+        &json!({ "task": target, "stop_process": "yes" }),
+    );
+    assert_eq!(bad_bool["isError"], true);
+
+    // Missing confirmation must be refused before asking the human
     let refused = actions.call(
         "task_clean",
-        &json!({ "task": target, "delete_history": "true" }),
+        &json!({ "task": target, "delete_history": true }),
     );
     assert_eq!(refused["isError"], true);
 
+    // Ordinary cleanup (stop/forget/close, history kept) succeeds
     let cleaned = said(&actions.call("task_clean", &json!({ "task": target })));
     assert_eq!(cleaned["closed"], json!(true));
     assert_eq!(cleaned["session_forgotten"], json!(true));
     assert_eq!(cleaned["history_deleted"], json!(false));
+
+    // Destructive history deletion cannot be self-approved by MCP agent: it waits for human approval bound to target
+    actions.post(
+        "tools/call",
+        &json!({
+            "name": "task_clean",
+            "arguments": {
+                "task": target,
+                "delete_history": true,
+                "confirm_delete_history": true
+            }
+        }),
+    );
+    let pending = client.until(|view| !view.approvals.is_empty());
+    let approval = pending.approvals[0].clone();
+    assert!(
+        approval.summary.contains(&target) || approval.command.contains(&target),
+        "approval must be bound to target task {target}: {approval:?}"
+    );
+    // Deny first -> history stays intact
+    assert_eq!(
+        client.call(&LocalRequest::Approve {
+            lifetime: orbist_protocol::local::ApprovalLifetime::Once,
+            approval: approval.id,
+            allow: false,
+        }),
+        LocalReply::Done
+    );
+    let denied = actions.response();
+    assert_eq!(denied["result"]["isError"], true);
+    let view_after_deny = client.view_after(&LocalRequest::View);
+    assert!(
+        view_after_deny.mates[0]
+            .history
+            .iter()
+            .any(|text| text.contains("mcp failed task"))
+    );
+
+    // Ask again and approve once -> target history is deleted while sibling history is preserved
+    actions.post(
+        "tools/call",
+        &json!({
+            "name": "task_clean",
+            "arguments": {
+                "task": target,
+                "delete_history": true,
+                "confirm_delete_history": true
+            }
+        }),
+    );
+    let pending2 = client.until(|view| !view.approvals.is_empty());
+    assert_eq!(
+        client.call(&LocalRequest::Approve {
+            lifetime: orbist_protocol::local::ApprovalLifetime::Once,
+            approval: pending2.approvals[0].id.clone(),
+            allow: true,
+        }),
+        LocalReply::Done
+    );
+    let approved = actions.response();
+    let deleted = said(&approved["result"]);
+    assert_eq!(deleted["history_deleted"], json!(true));
+    let view_after_approve = client.view_after(&LocalRequest::View);
+    assert!(
+        !view_after_approve.mates[0]
+            .history
+            .iter()
+            .any(|text| text.contains("mcp failed task"))
+    );
+    assert!(
+        view_after_approve.mates[0]
+            .history
+            .iter()
+            .any(|text| text.contains("mcp sibling task"))
+    );
+    assert!(
+        view_after_approve.mates[0]
+            .crew
+            .iter()
+            .any(|c| c.task == sibling)
+    );
 }

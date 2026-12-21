@@ -564,18 +564,17 @@ fn mate(
         } else {
             desktop::task_cards(home, &task.id, run)?
         };
-        if !closed {
-            if let Some(question) = question {
-                push_question_card(home, view, &id, &key, question)?;
-            } else if let Some(approval) = approval {
-                push_approval_card(view, &id, &key, approval);
-            } else if matches!(status, CrewStatus::Landed | CrewStatus::Failed)
-                && !cards
-                    .iter()
-                    .any(|card| card.id.starts_with("checkpoint/") || card.id.starts_with("effect/"))
-            {
-                push_outcome_card(view, &id, &key, status, &note);
-            }
+        if let Some(question) = question {
+            push_question_card(home, view, &id, &key, question)?;
+        } else if let Some(approval) = approval {
+            push_approval_card(view, &id, &key, approval);
+        } else if !closed
+            && matches!(status, CrewStatus::Landed | CrewStatus::Failed)
+            && !cards
+                .iter()
+                .any(|card| card.id.starts_with("checkpoint/") || card.id.starts_with("effect/"))
+        {
+            push_outcome_card(view, &id, &key, status, &note);
         }
         let note = criteria_note(home, &task, note)?;
         view.cards.extend(cards);

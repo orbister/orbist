@@ -17,6 +17,11 @@ pub struct Job {
 }
 
 pub trait Processes {
+    fn supports_identity(&self) -> bool {
+        orbist_trace::skip!("Default capability check for process identity verification");
+        true
+    }
+
     fn identity(&self, pid: u32) -> Option<Identity>;
 
     fn terminate(&mut self, pid: u32) -> bool;
@@ -65,6 +70,10 @@ pub fn cleanup_matching(
         }
         let job: Job = serde_json::from_value(record.value)?;
         if job.scope != scope || pid.is_some_and(|p| p != job.pid) || job.pid == 0 {
+            continue;
+        }
+        if !processes.supports_identity() {
+            cleanup.unresolved.push(job.pid);
             continue;
         }
         match processes.identity(job.pid) {

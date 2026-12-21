@@ -26,6 +26,7 @@ pub(crate) struct Declared {
 }
 
 pub(crate) const APPROVAL: &str = "approval_request";
+pub(crate) const TASK_CLEAN: &str = "task_clean";
 pub(crate) const TOOL_DISCOVER: &str = "tool_discover";
 pub(crate) const TOOL_SCHEMA: &str = "tool_schema";
 const MCP_CATALOG_PREFIX: &str = "mcp-catalog/";
@@ -636,6 +637,70 @@ fn publish(home: &mut Coordinator, agent: &str, wanted: Report) -> Result<Value,
     Ok(json!({"task":agent,"released":released}))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ParsedTaskClean {
+    pub(crate) task: String,
+    pub(crate) options: orbist_protocol::SessionCleanupOptions,
+}
+
+fn strict_bool(arguments: &Value, name: &str, default: bool) -> Result<bool, String> {
+    orbist_trace::skip!("Pure strict boolean parser for MCP task_clean arguments");
+    match arguments.get(name) {
+        None | Some(Value::Null) => Ok(default),
+        Some(Value::Bool(value)) => Ok(*value),
+        Some(Value::String(text)) if text.eq_ignore_ascii_case("true") => Ok(true),
+        Some(Value::String(text)) if text.eq_ignore_ascii_case("false") => Ok(false),
+        Some(_) => Err(format!("invalid boolean for `{name}`")),
+    }
+}
+
+pub(crate) fn parse_task_clean(
+    home: &mut Coordinator,
+    agent: &str,
+    arguments: &Value,
+) -> Result<ParsedTaskClean, String> {
+    orbist_trace::skip!("Validates MCP task_clean arguments, caller mate scope, and eligibility");
+    let task = arguments
+        .get("task")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "missing field `task`".to_owned())?;
+    if task.is_empty() || task.contains('/') {
+        return Err("Invalid task ID.".to_owned());
+    }
+    let (target_mate, _) = known(home, task)?;
+    if agent != task {
+        let latest = view::read(home).map_err(text)?;
+        let caller_mate = latest
+            .mates
+            .iter()
+            .find(|mate| mate.id == agent)
+            .map(|mate| mate.target)
+            .or_else(|| {
+                latest.mates.iter().find_map(|mate| {
+                    mate.crew
+                        .iter()
+                        .any(|crew| crew.task == agent)
+                        .then_some(mate.target)
+                })
+            });
+        if caller_mate != Some(target_mate) {
+            return Err(format!("task {task} does not belong to your mate"));
+        }
+    }
+    let options = orbist_protocol::SessionCleanupOptions {
+        stop_process: strict_bool(arguments, "stop_process", true)?,
+        forget_session: strict_bool(arguments, "forget_session", true)?,
+        close_task: strict_bool(arguments, "close_task", true)?,
+        delete_history: strict_bool(arguments, "delete_history", false)?,
+        delete_history_confirmed: strict_bool(arguments, "confirm_delete_history", false)?,
+    };
+    crate::settings::check_clean_session(home, task, options)?;
+    Ok(ParsedTaskClean {
+        task: task.to_owned(),
+        options,
+    })
+}
+
 pub(crate) fn act(
     home: &mut Coordinator,
     agent: &str,
@@ -670,24 +735,15 @@ pub(crate) fn act(
             runbook(home, agent, &wanted.name)
         }
         "report_publish" => publish(home, agent, read(arguments)?),
-        "task_clean" => {
-            let task = arguments
-                .get("task")
-                .and_then(Value::as_str)
-                .ok_or_else(|| "missing field `task`".to_owned())?;
-            let flag = |name: &str, default: bool| match arguments.get(name) {
-                Some(Value::Bool(b)) => *b,
-                Some(Value::String(s)) => s.eq_ignore_ascii_case("true"),
-                _ => default,
-            };
-            let options = orbist_protocol::SessionCleanupOptions {
-                stop_process: flag("stop_process", true),
-                forget_session: flag("forget_session", true),
-                close_task: flag("close_task", true),
-                delete_history: flag("delete_history", false),
-                delete_history_confirmed: flag("confirm_delete_history", false),
-            };
-            crate::settings::clean_session(home, task, options, None)
+        TASK_CLEAN => {
+            let parsed = parse_task_clean(home, agent, &arguments)?;
+            if parsed.options.delete_history {
+                return Err(
+                    "History deletion via MCP requires human approval bound to this task."
+                        .to_owned(),
+                );
+            }
+            crate::settings::clean_session(home, &parsed.task, parsed.options, None)
         }
         TOOL_DISCOVER => {
             let wanted: Discover = read(arguments)?;

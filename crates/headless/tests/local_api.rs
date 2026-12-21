@@ -687,11 +687,16 @@ fn pinned_task_survives_retention_and_scrubbed_export_reopens() {
 #[test]
 fn failed_session_cleanup_via_local_api_and_cli() {
     let dir = scratch("session-clean");
+    let seen_args = dir.join("seen-args.log");
     let bin = agent(
         &dir,
-        r#"read line
-printf '{"type":"result","is_error":true,"session_id":"s-fail","result":"failed"}\n'
+        &format!(
+            r#"printf '%s\n' "$*" >> "{}"
+read line
+printf '{{"type":"result","is_error":true,"session_id":"s-fail","result":"failed"}}\n'
 "#,
+            seen_args.display()
+        ),
     );
     let state = dir.join("home");
     let (_home, _) = coordinator(&state, &bin, &[]);
@@ -763,6 +768,44 @@ printf '{"type":"result","is_error":true,"session_id":"s-fail","result":"failed"
             .iter()
             .any(|text| text.contains("failed cleanup target"))
     );
+
+    // Retry after cleanup starts a fresh provider session (no --resume s-fail)
+    let before_retry = std::fs::read_to_string(&seen_args).unwrap_or_default();
+    let before_lines = before_retry.lines().count();
+    assert_eq!(
+        client.call(&LocalRequest::Retry {
+            task: failed_task.clone(),
+            guidance: None,
+        }),
+        LocalReply::Done
+    );
+    client.until(|v| {
+        std::fs::read_to_string(&seen_args)
+            .map(|text| text.lines().count() > before_lines)
+            .unwrap_or(false)
+            && v.runs
+                .iter()
+                .all(|r| r.task != failed_task || matches!(r.status, CrewStatus::Landed | CrewStatus::Failed))
+    });
+    let after_retry = std::fs::read_to_string(&seen_args).unwrap_or_default();
+    let retry_line = after_retry.lines().last().unwrap_or_default();
+    assert!(
+        !retry_line.contains("--resume") && !retry_line.contains("s-fail"),
+        "retry after session cleanup must start a fresh session, got args: {retry_line}"
+    );
+
+    // Idempotent local replay with request_id returns cached outcome
+    let first_idempotent = client.call(&LocalRequest::CleanSession {
+        task: failed_task.clone(),
+        options: orbist_protocol::SessionCleanupOptions::default(),
+        request_id: Some("idem-1".into()),
+    });
+    let second_idempotent = client.call(&LocalRequest::CleanSession {
+        task: failed_task.clone(),
+        options: orbist_protocol::SessionCleanupOptions::default(),
+        request_id: Some("idem-1".into()),
+    });
+    assert_eq!(first_idempotent, second_idempotent);
 
     assert!(matches!(
         client.call(&LocalRequest::CleanSession {
