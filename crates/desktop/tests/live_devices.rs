@@ -728,6 +728,34 @@ fn verify_worker_tools(data: &std::path::Path) {
 }
 
 #[cfg(any(debug_assertions, feature = "alpha"))]
+fn assert_local_scoped_defaults(
+    shell: &Entity<Shell>,
+    cx: &mut VisualTestContext,
+    edits: &[(
+        SettingsTab,
+        &str,
+        &str,
+        orbist_protocol::control::SettingKey,
+        orbist_protocol::control::SettingValue,
+    )],
+) {
+    use orbist_protocol::control::SettingKey;
+    let local_name = local_device_name(shell, cx);
+    for (tab, before, _, key, _) in *edits {
+        show_settings(shell, cx, tab);
+        assert!(!seen(cx, "Device"));
+        if tab == SettingsTab::Routing {
+            assert!(!seen(cx, &format!("Editing {local_name}")));
+            assert!(seen(cx, "On this computer"));
+        }
+        assert_eq!(seen(cx, before), key != SettingKey::Routing);
+    }
+    show_settings(shell, cx, SettingsTab::Secrets);
+    assert!(!seen(cx, "Device"));
+    assert_seen(cx, &["Credential reference: Automatic"]);
+}
+
+#[cfg(any(debug_assertions, feature = "alpha"))]
 #[gpui::test]
 fn scoped_pages_change_worker_launch_and_show_its_receipt(cx: &mut TestAppContext) {
     use orbist_engine::desktop::{install_revision, installed_setting};
@@ -767,19 +795,7 @@ fn scoped_pages_change_worker_launch_and_show_its_receipt(cx: &mut TestAppContex
             SettingValue::ExplicitOnly,
         ),
     ];
-    let local_name = local_device_name(&shell, cx);
-    for (tab, before, _, key, _) in edits {
-        show_settings(&shell, cx, tab);
-        assert!(!seen(cx, "Device"));
-        if tab == SettingsTab::Routing {
-            assert!(!seen(cx, &format!("Editing {local_name}")));
-            assert!(seen(cx, "On this computer"));
-        }
-        assert_eq!(seen(cx, before), key != SettingKey::Routing);
-    }
-    show_settings(&shell, cx, SettingsTab::Secrets);
-    assert!(!seen(cx, "Device"));
-    assert_seen(cx, &["Credential reference: Automatic"]);
+    assert_local_scoped_defaults(&shell, cx, &edits);
     let (home, peer, mut studio, _) = enroll(&served);
     show_settings(&shell, cx, SettingsTab::Secrets);
     click(cx, "Device");
@@ -1260,34 +1276,7 @@ fn live_n02_discovery_pairing_route_and_revocation(cx: &mut TestAppContext) {
     assert!(status.is_none_or(|s| s.liveness == orbist_fleet::Liveness::Revoked));
 }
 
-#[gpui::test]
-fn live_n03_per_machine_effective_configuration_conflicts_and_revision_gating(
-    _cx: &mut TestAppContext,
-) {
-    let folder = tempfile::tempdir().expect("tempdir");
-    let served = Served::new(folder.path(), Programs::none());
-    let _ = enroll(&served);
-
-    let board = served.devices();
-    assert!(
-        !board.configurations.is_empty(),
-        "live fleet must project real per-machine configurations"
-    );
-
-    served.settle();
-    served.seed(|home| {
-        let config = home
-            .lookup(
-                orbist_store::Scope::Engine,
-                "desktop/machine_config/node-studio",
-            )
-            .expect("read studio configuration");
-        assert!(
-            config.is_none_or(|c| c.value["last_verified_ms"].is_null()),
-            "heartbeat without a receipt must not mark machine settings verified"
-        );
-    });
-
+fn assert_receipt_gating(served: &Served) {
     for key in ["Permission", "MCP", "Routing"] {
         assert!(
             served
@@ -1361,6 +1350,87 @@ fn live_n03_per_machine_effective_configuration_conflicts_and_revision_gating(
             .unwrap();
         assert_eq!(env_row.value, "workspace-write");
     });
+}
+
+fn assert_offline_conflict_and_revoke_retention(served: &Served) {
+    let pending_cfg = served
+        .edit_machine_setting("offline-worker", "Harness", "codex")
+        .expect("offline edit queues pending revision");
+    assert!(pending_cfg.pending_settings.contains(&"Harness".to_owned()));
+    let conflict_cfg = served
+        .edit_machine_setting("offline-worker", "Harness", "claude")
+        .expect("competing edit records conflict");
+    let harness_row = conflict_cfg
+        .settings
+        .iter()
+        .find(|s| s.key == "Harness")
+        .expect("harness setting");
+    assert!(harness_row.conflict.is_some());
+    let resolved = served
+        .resolve_setting_conflict("offline-worker", "Harness", true)
+        .expect("resolve conflict");
+    assert!(
+        resolved
+            .settings
+            .iter()
+            .find(|s| s.key == "Harness")
+            .is_some_and(|s| s.conflict.is_none() && s.value.contains("codex"))
+    );
+    let toggled = served
+        .set_standalone_homes("This computer", true)
+        .expect("toggle standalone homes opt-in");
+    assert!(toggled.standalone_homes);
+    let pending_revoke = served
+        .edit_machine_setting("offline-worker", "Environment", "custom-env")
+        .expect("queue edit on offline worker");
+    assert!(
+        pending_revoke
+            .pending_settings
+            .contains(&"Environment".to_owned())
+    );
+    served
+        .revoke_pairing("offline-worker")
+        .expect("revoke offline worker");
+    served.settle();
+    let retained = served.seed(|home| {
+        let all = orbist_engine::desktop::fleet::config::machine_configurations(home).unwrap();
+        all.into_iter().find(|cfg| cfg.machine == "offline-worker")
+    });
+    assert!(
+        retained.is_some_and(|cfg| cfg.pending_settings.contains(&"Environment".to_owned())),
+        "revoked worker must still show its unapplied pending revision"
+    );
+}
+
+#[gpui::test]
+fn live_n03_per_machine_effective_configuration_conflicts_and_revision_gating(
+    _cx: &mut TestAppContext,
+) {
+    let folder = tempfile::tempdir().expect("tempdir");
+    let served = Served::new(folder.path(), Programs::none());
+    let _ = enroll(&served);
+
+    let board = served.devices();
+    assert!(
+        !board.configurations.is_empty(),
+        "live fleet must project real per-machine configurations"
+    );
+
+    served.settle();
+    served.seed(|home| {
+        let config = home
+            .lookup(
+                orbist_store::Scope::Engine,
+                "desktop/machine_config/node-studio",
+            )
+            .expect("read studio configuration");
+        assert!(
+            config.is_none_or(|c| c.value["last_verified_ms"].is_null()),
+            "heartbeat without a receipt must not mark machine settings verified"
+        );
+    });
+
+    assert_receipt_gating(&served);
 
     let offline_node = NodeKey("node-offline-worker".to_owned());
     served.seed({
@@ -1395,57 +1465,7 @@ fn live_n03_per_machine_effective_configuration_conflicts_and_revision_gating(
         }
     });
 
-    let pending_cfg = served
-        .edit_machine_setting("offline-worker", "Harness", "codex")
-        .expect("offline edit queues pending revision");
-    assert!(pending_cfg.pending_settings.contains(&"Harness".to_owned()));
-
-    let conflict_cfg = served
-        .edit_machine_setting("offline-worker", "Harness", "claude")
-        .expect("competing edit records conflict");
-    let harness_row = conflict_cfg
-        .settings
-        .iter()
-        .find(|s| s.key == "Harness")
-        .expect("harness setting");
-    assert!(harness_row.conflict.is_some());
-
-    let resolved = served
-        .resolve_setting_conflict("offline-worker", "Harness", true)
-        .expect("resolve conflict");
-    assert!(
-        resolved
-            .settings
-            .iter()
-            .find(|s| s.key == "Harness")
-            .is_some_and(|s| s.conflict.is_none() && s.value.contains("codex"))
-    );
-
-    let toggled = served
-        .set_standalone_homes("This computer", true)
-        .expect("toggle standalone homes opt-in");
-    assert!(toggled.standalone_homes);
-
-    let pending_revoke = served
-        .edit_machine_setting("offline-worker", "Environment", "custom-env")
-        .expect("queue edit on offline worker");
-    assert!(
-        pending_revoke
-            .pending_settings
-            .contains(&"Environment".to_owned())
-    );
-    served
-        .revoke_pairing("offline-worker")
-        .expect("revoke offline worker");
-    served.settle();
-    let retained = served.seed(|home| {
-        let all = orbist_engine::desktop::fleet::config::machine_configurations(home).unwrap();
-        all.into_iter().find(|cfg| cfg.machine == "offline-worker")
-    });
-    assert!(
-        retained.is_some_and(|cfg| cfg.pending_settings.contains(&"Environment".to_owned())),
-        "revoked worker must still show its unapplied pending revision"
-    );
+    assert_offline_conflict_and_revoke_retention(&served);
 }
 
 fn studio_index(served: &Served) -> usize {
