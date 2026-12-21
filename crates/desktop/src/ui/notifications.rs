@@ -75,6 +75,15 @@ struct Toast {
     running: Option<Instant>,
 }
 
+fn device_label(device: &str) -> String {
+    orbist_trace::skip!("Translate only the fixed local-device label, never other names");
+    if device.eq_ignore_ascii_case("this computer") {
+        tr!("This computer").to_owned()
+    } else {
+        device.to_owned()
+    }
+}
+
 impl Toast {
     fn title(&self, label: &str, source: &str) -> String {
         orbist_trace::skip!("Build a localized heading without recording device names");
@@ -87,7 +96,7 @@ impl Toast {
         };
         match &self.source {
             Source::Service(device) if !device.trim().is_empty() => {
-                format!("{label} · {subject} · {device}")
+                format!("{label} · {subject} · {}", device_label(device))
             }
             _ => format!("{label} · {subject}"),
         }
@@ -99,6 +108,22 @@ fn remaining(budget: Duration, started: Option<Instant>, now: Instant) -> Durati
     started.map_or(budget, |start| {
         budget.saturating_sub(now.saturating_duration_since(start))
     })
+}
+
+const STACK_BOTTOM: f32 = 68.;
+const STACK_GAP: f32 = 12.;
+
+/// Width and height the toast stack may use without covering the composer.
+/// `composer` is its (right, bottom) edge in window coordinates.
+fn stack_room(width: f32, height: f32, composer: Option<(f32, f32)>) -> Option<(f32, f32)> {
+    orbist_trace::skip!("Pure geometry that keeps toasts clear of the composer");
+    let (right, bottom) = composer?;
+    let beside = width - 24. - (right + STACK_GAP);
+    if beside >= 260. {
+        return Some((beside.min(360.), height - 94.));
+    }
+    let below = height - bottom - STACK_GAP - STACK_BOTTOM;
+    Some(((width - 48.).clamp(0., 360.), below.max(56.)))
 }
 
 fn visible(count: usize, expanded: bool) -> usize {
@@ -115,6 +140,7 @@ pub(super) struct Stack {
     bell: FocusHandle,
     hovered: bool,
     drag: Option<(usize, gpui::Pixels)>,
+    pub(super) composer: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     timer: Option<(Instant, gpui::Task<()>)>,
 }
 
@@ -137,6 +163,7 @@ impl Stack {
             bell: cx.focus_handle().tab_stop(true),
             hovered: false,
             drag: None,
+            composer: std::rc::Rc::default(),
             timer: None,
         }
     }
@@ -193,6 +220,7 @@ struct Receipt {
     repeats: usize,
     unread: bool,
     pinned: bool,
+    target: Option<String>,
 }
 impl Receipt {
     fn matches(&self, filter: Filter) -> bool {
@@ -213,7 +241,14 @@ struct Feed {
     filter: Filter,
 }
 impl Feed {
-    fn record(&mut self, id: usize, topic: Topic, severity: Severity, pinned: bool) {
+    fn record(
+        &mut self,
+        id: usize,
+        topic: Topic,
+        severity: Severity,
+        pinned: bool,
+        target: Option<String>,
+    ) {
         orbist_trace::skip!("Preserve only safe event metadata, independent of active payloads");
         let repeats = if let Some(i) = self.history.iter().position(|h| h.id == id) {
             self.history.remove(i).repeats + 1
@@ -228,6 +263,7 @@ impl Feed {
             repeats,
             unread: true,
             pinned,
+            target,
         });
         self.trim();
     }
@@ -261,6 +297,10 @@ impl Feed {
     }
     fn observe(&mut self, source: Source, text: String, severity: Severity, topic: Topic) {
         let pinned = matches!(source, Source::Service(_) | Source::Unsent(_));
+        let target = match &source {
+            Source::Service(device) if !device.trim().is_empty() => Some(device_label(device)),
+            _ => None,
+        };
         if source != Source::Message
             && let Some(t) = self.entries.iter_mut().find(|t| t.source == source)
         {
@@ -276,12 +316,12 @@ impl Feed {
             t.remaining = LIFETIME;
             t.running = None;
             let id = t.id;
-            self.record(id, topic, severity, pinned);
+            self.record(id, topic, severity, pinned, target);
             return;
         }
         self.sequence += 1;
         orbist_trace::event!("desktop.notification_arrived","sequence":self.sequence);
-        self.record(self.sequence, topic, severity, pinned);
+        self.record(self.sequence, topic, severity, pinned, target);
         self.entries.push(Toast {
             topic,
             id: self.sequence,
@@ -530,8 +570,11 @@ impl Shell {
         }
         let expanded = stack.hovered || focused || stack.expanded;
         let limit = visible(count, expanded);
+        super::probe::note("notifications");
+        let (width, height) = self.notification_room(window);
         let panel = div()
             .id("notifications")
+            .debug_selector(|| "notifications".to_owned())
             .capture_any_mouse_down(|_, window, _| window.prevent_default())
             .track_focus(&stack.focus)
             .tab_group()
@@ -540,9 +583,9 @@ impl Shell {
             .aria_keyshortcuts(keycap_for("alt-t"))
             .absolute()
             .right(px(24.))
-            .bottom(px(44.))
-            .w(px(360.).min(window.viewport_size().width - px(48.)))
-            .max_h(window.viewport_size().height - px(94.))
+            .bottom(px(STACK_BOTTOM))
+            .w(width)
+            .max_h(height)
             .overflow_y_scroll()
             .occlude()
             .flex()
@@ -600,6 +643,20 @@ impl Shell {
         }
         Some(view)
     }
+    fn notification_room(&self, window: &Window) -> (gpui::Pixels, gpui::Pixels) {
+        orbist_trace::skip!("Pure geometry that keeps toasts clear of the composer");
+        let view = window.viewport_size();
+        let composer = self.notifications.composer.get();
+        stack_room(
+            view.width.into(),
+            view.height.into(),
+            composer.map(|c| (c.right().into(), c.bottom().into())),
+        )
+        .map_or_else(
+            || (px(360.).min(view.width - px(48.)), view.height - px(94.)),
+            |(w, h)| (px(w), px(h)),
+        )
+    }
     pub(super) fn notification_bell(&self, cx: &mut Context<Self>) -> AnyElement {
         orbist_trace::skip!("Show only unread totals in window chrome");
         let unread = self
@@ -654,7 +711,10 @@ impl Shell {
         let live = self.notifications.feed.entries.iter().find(|t| t.id == id);
         let actions = live.map_or_default(|t| self.recovery_actions(t, cx));
         let when = r.time.strftime(tr!("%F %R UTC"));
-        let title = format!("{severity} · {topic}");
+        let title = match &r.target {
+            Some(target) => format!("{severity} · {topic} · {target}"),
+            None => format!("{severity} · {topic}"),
+        };
         let status = if r.unread { tr!("Unread") } else { tr!("Read") };
         let mut row = div()
             .id(("receipt", id))
@@ -672,7 +732,11 @@ impl Shell {
                     .child(icon(glyph, 14., theme::text()))
                     .child(div().flex_1().min_w_0().child(title)),
             )
-            .child(format!("{when} · {status} · ×{}", r.repeats));
+            .child(if r.pinned {
+                format!("{when} · {status} · {} · ×{}", tr!("Unresolved"), r.repeats)
+            } else {
+                format!("{when} · {status} · ×{}", r.repeats)
+            });
         if let Some(t) = live
             && let Source::Card(key) = &t.source
         {
@@ -808,9 +872,6 @@ impl Shell {
                 .iter()
                 .rev()
                 .filter(|h| h.pinned == pinned && h.matches(feed.filter));
-            if pinned && rows.clone().next().is_some() {
-                view = view.child(tr!("Unresolved"));
-            }
             view = view.children(rows.map(|h| self.history_row(h, cx)));
         }
         view.into_any_element()
@@ -1236,6 +1297,28 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn notification_stack_never_enters_the_composer() {
+        for width in [640., 1100., 1440., 2200.] {
+            for right in [400., 700., 1000.] {
+                let (w, h) = stack_room(width, 900., Some((right, 700.))).unwrap_or_default();
+                let left = width - 24. - w;
+                let top = 900. - STACK_BOTTOM - h;
+                assert!(
+                    left >= right || top >= 700.,
+                    "{width} {right}: {left} {top}"
+                );
+            }
+        }
+        assert_eq!(stack_room(1000., 900., None), None);
+    }
+
+    #[test]
+    fn notification_local_device_is_translated_and_others_are_kept() {
+        assert_eq!(device_label("home-server"), "home-server");
+        assert_eq!(device_label("this computer"), tr!("This computer"));
+    }
+
     #[test]
     fn notification_burst_limit() {
         for count in 0..=10 {
