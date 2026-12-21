@@ -92,6 +92,7 @@ pub(super) struct Stack {
     all: bool,
     feed: Feed,
     focus: FocusHandle,
+    bell: FocusHandle,
     hovered: bool,
     drag: Option<(usize, gpui::Pixels)>,
     timer: Option<(Instant, gpui::Task<()>)>,
@@ -100,7 +101,7 @@ pub(super) struct Stack {
 impl Stack {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
         orbist_trace::skip!("Initializes transient presentation state and focus listeners");
-        let focus = cx.focus_handle().tab_stop(true);
+        let focus = cx.focus_handle();
         cx.observe_window_activation(window, |_, _, cx| cx.notify())
             .detach();
         cx.on_focus_in(&focus, window, |_, _, cx| cx.notify())
@@ -113,6 +114,7 @@ impl Stack {
             all: false,
             feed: Feed::default(),
             focus,
+            bell: cx.focus_handle().tab_stop(true),
             hovered: false,
             drag: None,
             timer: None,
@@ -300,6 +302,22 @@ impl Stack {
     }
 }
 impl Shell {
+    pub(super) fn show_retry_confirmation(&mut self) {
+        orbist_trace::skip!("Keep private work names in the live confirmation, outside history");
+        let stack = &mut self.notifications;
+        stack.all = false;
+        if let Some(index) = stack
+            .feed
+            .entries
+            .iter()
+            .position(|t| matches!(t.source, Source::Service(_)))
+        {
+            let mut service = stack.feed.entries.remove(index);
+            service.remaining = LIFETIME;
+            stack.feed.entries.push(service);
+        }
+    }
+
     pub(super) fn sync_notifications(&mut self) {
         orbist_trace::skip!("Reconciles live conditions without logging private payloads");
         let stack = &mut self.notifications;
@@ -371,6 +389,12 @@ impl Shell {
         stack.feed.finish();
     }
 
+    pub(super) fn notification_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+        orbist_trace::skip!("Prevent global Open from firing under notification controls");
+        self.notifications.bell.is_focused(window)
+            || self.notifications.focus.contains_focused(window, cx)
+    }
+
     pub(super) fn notification_key(
         &mut self,
         key: &str,
@@ -380,14 +404,12 @@ impl Shell {
         orbist_trace::skip!("Route only notification controls without recording keystrokes");
         let stack = &mut self.notifications;
         let focused = stack.focus.contains_focused(window, cx);
-        if key == "alt-t" && !stack.feed.entries.iter().any(|t| !t.remaining.is_zero()) {
-            self.show_history(window, cx);
-            return true;
-        }
-        if key == "alt-t" && stack.feed.entries.iter().any(|t| !t.remaining.is_zero()) {
-            if !focused {
-                stack.previous = window.focused(cx);
+        if key == "alt-t" {
+            if focused || !stack.feed.entries.iter().any(|t| !t.remaining.is_zero()) {
+                self.show_history(window, cx);
+                return true;
             }
+            stack.previous = window.focused(cx);
             stack.expanded = true;
             stack.focus.focus(window, cx);
         } else if key == "escape" && (focused || stack.expanded || stack.all) {
@@ -424,16 +446,12 @@ impl Shell {
         true
     }
 
-    pub(super) fn render_notifications(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        orbist_trace::skip!("Render and schedule visible toast expiry without changing work");
-
+    fn schedule_notifications(&mut self, window: &Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Keep a single timer for the next visible expiry");
         let stack = &mut self.notifications;
         let now = cx.background_executor().now();
-        let paused = stack.hovered
+        let paused = self.pages.confirming_retry
+            || stack.hovered
             || stack.focus.contains_focused(window, cx)
             || stack.expanded
             || stack.all
@@ -452,6 +470,16 @@ impl Shell {
                 )
             });
         }
+    }
+
+    pub(super) fn render_notifications(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        orbist_trace::skip!("Render and schedule visible toast expiry without changing work");
+
+        self.schedule_notifications(window, cx);
         let stack = &self.notifications;
         if stack.all {
             return Some(self.history(window, cx));
@@ -483,6 +511,7 @@ impl Shell {
         let panel = div()
             .id("notifications")
             .track_focus(&stack.focus)
+            .tab_group()
             .role(Role::Group)
             .aria_label(tr!("Notifications (Alt+T)"))
             .aria_keyshortcuts("Alt+T")
@@ -561,8 +590,7 @@ impl Shell {
             .aria_description(format!("{} {unread}", tr!("Unread")))
             .aria_keyshortcuts("Alt+T")
             .aria_expanded(self.notifications.all)
-            .focusable()
-            .tab_stop(true)
+            .track_focus(&self.notifications.bell)
             .focus(|s| s.bg(theme::hover()))
             .min_w(px(32.))
             .h(px(32.))
@@ -622,27 +650,24 @@ impl Shell {
                     .child(title),
             )
             .child(format!("{when} · {status} · ×{}", r.repeats));
-        if let Some(t) = live {
-            if let Source::Card(key) = &t.source {
-                let key = key.clone();
-                row = row.child(
-                    button(
-                        ("review-card", id),
-                        tr!("Open the card to review this update."),
-                    )
-                    .focusable()
-                    .tab_stop(true)
-                    .focus(|s| s.bg(theme::hover()))
-                    .child(tr!("Open the card to review this update."))
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.notifications.all = false;
-                        shell.follow_notice(&key, window, cx);
-                    })),
-                );
-            }
-            if matches!(t.source, Source::Service(_)) && self.pages.confirming_retry {
-                row = row.child(t.text.clone());
-            }
+        if let Some(t) = live
+            && let Source::Card(key) = &t.source
+        {
+            let key = key.clone();
+            row = row.child(
+                button(
+                    ("review-card", id),
+                    tr!("Open the card to review this update."),
+                )
+                .focusable()
+                .tab_stop(true)
+                .focus(|s| s.bg(theme::hover()))
+                .child(tr!("Open the card to review this update."))
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.notifications.all = false;
+                    shell.follow_notice(&key, window, cx);
+                })),
+            );
         }
         row.child(
             div()
@@ -679,6 +704,7 @@ impl Shell {
         let mut view = div()
             .id("notification-history")
             .track_focus(&self.notifications.focus)
+            .tab_group()
             .role(Role::Group)
             .aria_label(tr!("Notifications (Alt+T)"))
             .absolute()
@@ -800,28 +826,14 @@ impl Shell {
             Role::Status
         };
         let diagnostic = t.source == Source::Message && t.severity == Severity::Error;
-        let disclosure = diagnostic || t.text.len() > 150 || t.text.contains('\n');
+        let confirming = matches!(t.source, Source::Service(_)) && self.pages.confirming_retry;
+        let disclosure = !confirming && (diagnostic || t.text.len() > 150 || t.text.contains('\n'));
         let message = if disclosure && !t.details {
             impact.to_owned()
         } else {
             t.text.clone()
         };
-        let body = if let Source::Card(key) = &t.source {
-            let key = key.clone();
-            button(("notice-link", id), message.clone())
-                .focusable()
-                .tab_stop(true)
-                .focus(|s| s.bg(theme::hover()))
-                .child(message)
-                .on_click(
-                    cx.listener(move |shell, _, window, cx| shell.follow_notice(&key, window, cx)),
-                )
-                .into_any_element()
-        } else {
-            control(("notice", id), Role::Label, message.clone())
-                .child(message)
-                .into_any_element()
-        };
+        let body = toast_body(t, message, cx);
         div()
             .id(("toast", id))
             .flex_shrink_0()
@@ -843,51 +855,25 @@ impl Shell {
                     .child(title),
             )
             .child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(move |shell, e: &gpui::MouseDownEvent, _, _| {
-                                    shell.notifications.drag = Some((id, e.position.x))
-                                }),
-                            )
-                            .capture_any_mouse_up(cx.listener(
-                                move |shell, e: &gpui::MouseUpEvent, _, cx| {
-                                    shell.swipe(id, e.position.x, cx)
-                                },
-                            ))
-                            .on_mouse_up_out(
-                                gpui::MouseButton::Left,
-                                cx.listener(move |shell, e: &gpui::MouseUpEvent, _, cx| {
-                                    shell.swipe(id, e.position.x, cx)
-                                }),
-                            )
-                            .child(body),
+                div().flex().gap(px(8.)).child(body).child(
+                    button(
+                        ("close-notification", id),
+                        tr!(
+                            "Close notification: {message}",
+                            message = if diagnostic { source } else { &t.text }
+                        ),
                     )
-                    .child(
-                        button(
-                            ("close-notification", id),
-                            tr!(
-                                "Close notification: {message}",
-                                message = if diagnostic { source } else { &t.text }
-                            ),
-                        )
-                        .focusable()
-                        .tab_stop(true)
-                        .focus(|s| s.bg(theme::hover()))
-                        .size(px(24.))
-                        .child(icon("close", 14., theme::text()))
-                        .on_click(cx.listener(move |shell, _, _, cx| {
-                            shell.notifications.feed.close(id);
-                            cx.stop_propagation();
-                            cx.notify();
-                        })),
-                    ),
+                    .focusable()
+                    .tab_stop(true)
+                    .focus(|s| s.bg(theme::hover()))
+                    .size(px(24.))
+                    .child(icon("close", 14., theme::text()))
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        shell.notifications.feed.close(id);
+                        cx.stop_propagation();
+                        cx.notify();
+                    })),
+                ),
             )
             .children(disclosure.then(|| {
                 let label = if t.details {
@@ -931,6 +917,46 @@ impl Shell {
             cx.notify();
         }
     }
+}
+fn toast_body(t: &Toast, message: String, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Separate swipe capture from link activation and recovery controls");
+    let id = t.id;
+    let body = if let Source::Card(key) = &t.source {
+        let key = key.clone();
+        button(("notice-link", id), message.clone())
+            .focusable()
+            .tab_stop(true)
+            .focus(|s| s.bg(theme::hover()))
+            .child(message)
+            .on_click(
+                cx.listener(move |shell, _, window, cx| shell.follow_notice(&key, window, cx)),
+            )
+            .into_any_element()
+    } else {
+        control(("notice", id), Role::Label, message.clone())
+            .child(message)
+            .into_any_element()
+    };
+    div()
+        .flex_1()
+        .min_w_0()
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(move |shell, e: &gpui::MouseDownEvent, _, _| {
+                shell.notifications.drag = Some((id, e.position.x))
+            }),
+        )
+        .capture_any_mouse_up(cx.listener(move |shell, e: &gpui::MouseUpEvent, _, cx| {
+            shell.swipe(id, e.position.x, cx)
+        }))
+        .on_mouse_up_out(
+            gpui::MouseButton::Left,
+            cx.listener(move |shell, e: &gpui::MouseUpEvent, _, cx| {
+                shell.swipe(id, e.position.x, cx)
+            }),
+        )
+        .child(body)
+        .into_any_element()
 }
 fn action(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
     orbist_trace::skip!("Recovery controls record clicks through shell handlers");
@@ -1107,14 +1133,11 @@ mod tests {
             Some(start + Duration::from_secs(95))
         );
         feed.tick(start + Duration::from_secs(95), false);
-        assert_eq!(feed.entries.last().expect("promoted toast").id, 9);
-        assert_eq!(
-            feed.entries.last().expect("promoted toast").remaining,
-            LIFETIME
-        );
+        assert_eq!(feed.entries.last().map(|t| t.id), Some(9));
+        assert_eq!(feed.entries.last().map(|t| t.remaining), Some(LIFETIME));
         feed.close(9);
         feed.tick(start + Duration::from_secs(95), false);
-        assert_eq!(feed.entries.last().expect("promoted toast").id, 8);
+        assert_eq!(feed.entries.last().map(|t| t.id), Some(8));
         assert_eq!(feed.history.len(), 10);
     }
 

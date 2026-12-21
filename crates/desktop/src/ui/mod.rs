@@ -802,6 +802,7 @@ impl Shell {
     }
 
     pub fn retry_service(&mut self, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Service and outbox handlers record confirmed retries");
         let Some(service) = self.workspace.service().filter(|service| service.retry) else {
             self.resend(cx);
             return;
@@ -809,6 +810,7 @@ impl Shell {
         let pauses = !service.pauses.is_empty();
         if pauses && !self.pages.confirming_retry {
             self.pages.confirming_retry = true;
+            self.show_retry_confirmation();
         } else {
             self.pages.confirming_retry = false;
             self.workspace.retry_service();
@@ -2577,7 +2579,9 @@ impl Shell {
             cx.stop_propagation();
             return;
         }
-        if event.input_preference == gpui::InputPreference::CharacterInput {
+        if self.notification_focused(window, cx)
+            || event.input_preference == gpui::InputPreference::CharacterInput
+        {
             return;
         }
         if matches!(stroke.as_str(), "up" | "down") {

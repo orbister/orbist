@@ -167,8 +167,8 @@ fn surface_urgent_events(cx: &mut TestAppContext) {
     ] {
         cx.update(|_, cx| shell.update(cx, |shell, cx| shell.receive(event, cx)));
     }
+    assert_seen(cx, &["3 more"]);
     press(cx, "alt-t");
-
     assert_seen(
         cx,
         &[
@@ -183,6 +183,44 @@ fn surface_urgent_events(cx: &mut TestAppContext) {
         "Close notification: Permission needed: publishing needs your approval",
     );
     assert_seen(cx, &["3 need you now, 0 completed, 0 in backlog"]);
+}
+
+#[gpui::test]
+fn surface_urgent_events_and_review_a_resized_burst(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx, FixtureWorkspace::sample());
+    type_into(cx, "private draft");
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            for n in 0..10 {
+                shell.set_notice(
+                    Some(if n == 0 {
+                        "Lange Benachrichtigung ".repeat(24)
+                    } else {
+                        format!("Notice {n}")
+                    }),
+                    cx,
+                );
+            }
+        })
+    });
+    cx.simulate_resize(gpui::size(gpui::px(640.), gpui::px(480.)));
+    assert_seen(cx, &["9 more", "Notice 9"]);
+    assert!(composer_focused(&shell, cx));
+    press(cx, "alt-t");
+    assert_seen(cx, &["View all", "Notice 7", "Notice 8", "Notice 9"]);
+    press(cx, "enter");
+    assert_seen(cx, &["Notice 6", "Notice 7", "Notice 8"]);
+    common::click(cx, "View all");
+    assert_seen(cx, &["Mark all read", "Unresolved"]);
+    assert!(!seen(cx, "Notice 9"));
+    common::click(cx, "Mark all read");
+    assert_seen(cx, &["Mark unread"]);
+    press(cx, "escape");
+    assert!(composer_focused(&shell, cx));
+    assert_eq!(
+        shell.read_with(cx, orbist_desktop::ui::Shell::composer_text),
+        "private draft"
+    );
 }
 
 #[gpui::test]
