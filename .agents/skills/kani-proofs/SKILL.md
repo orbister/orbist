@@ -27,7 +27,7 @@ In packages with I/O, prove the actual decision or state transition with modeled
 - `scripts/kani --setup` installs the pinned version (`cargo install --locked kani-verifier --version 0.68.0`, then `cargo kani setup`). The pin lives only in `scripts/kani`.
 - `scripts/kani` checks the pin (exit 2 if wrong), validates the inventory and runs Kani on all core packages. Use Python 3.11 or newer to read the groups. A failed or timed-out case, empty run, inconsistent results or unsatisfied cover fails the runner. Kani alone can exit zero with an unsatisfied cover.
 - Focus on one group with `scripts/kani --group rules` or one case with `scripts/kani --group rules --harness budget_admit`. Extra arguments go to `cargo kani`. Use `--exact` with a fully qualified harness name.
-- On shared machines use `heavy scripts/kani`. Two solver jobs run by default. Use `KANI_JOBS=1` to reduce peak memory. List cases with `cargo --locked xtask proofs --list`. An unfiltered run fails if Kani misses or repeats a listed case. CI runs every group when Linux core is affected and requires success in `check`.
+- On shared machines use `heavy scripts/kani`. Two solver jobs run by default. Use `KANI_JOBS=1` to reduce peak memory. List cases with `cargo --locked xtask proofs --list`. An unfiltered run fails if Kani misses or repeats a listed case. CI runs every group when Linux core is affected and requires success in `check`. Each group is one CI job with a 45-minute limit; when a group approaches it, shard it by package (`connections-net`, `connections-remote`, `connections-cloud`). The `check` job requires every shard through the `proofs` matrix result.
 - `cargo --locked xtask proofs --all-functions` audits every source function across these packages. It exits nonzero and prints each function without a direct harness, including adapters and helpers outside the required contracts. Calling a function indirectly does not give it a direct harness.
 
 ## Writing a useful property
@@ -46,6 +46,7 @@ State the contract, not the implementation. Good: a deny at any level always win
 
 - Counterexample: run `heavy cargo kani -p CRATE --harness NAME -Z concrete-playback --concrete-playback print --output-format terse`. Playback refuses `-j`, so do not go through `scripts/kani`. The printed unit test holds the failing input bytes. Read the failing assertion and the inputs before touching code.
 - `unwinding assertion` failure: a loop or recursion exceeds the bound. Raise `#[kani::unwind]` or shrink the input; do not delete the assertion.
+- Timeout on a tiny harness: a loop with a symbolic bound (for example comparing a `&str` chosen from several literals) unwinds forever without `#[kani::unwind]`. Set the smallest bound above the longest compared length. Symbolic selectors that make string lengths symbolic multiply the cost; split them into concrete `foo__<case>` harnesses.
 - Timeout: shrink sizes, split cases, or use a symbolic scalar instead of a collection. Do not raise the timeout in CI to hide growth.
 - Kani 0.68.0 models `<`, `<=`, `>` and `>=` on `bool`, and on tuples containing `bool`, wrongly: `true >= false` fails. `Ord::cmp` is correct. Write `!before || now` instead, and do not trust a proof of code that uses those operators on bools. Recheck when the pin moves.
 - Unsatisfied cover: the assumptions exclude the case. Fix the assumptions.
