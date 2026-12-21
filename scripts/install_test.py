@@ -603,8 +603,9 @@ class CleanHost(Installer):
 
         dry = self.install("--voice-deps-only", "--dry-run")
         self.assertEqual(dry.returncode, 0, dry)
-        self.assertIn("-DBUILD_SHARED_LIBS=OFF", dry.stdout)
-        self.assertIn("--config Release --target whisper-cli", dry.stdout)
+        self.assertIn("-InstallVoiceDeps", dry.stdout)
+        self.assertIn("whisper.cpp v1.7.5", dry.stdout)
+        self.assertNotIn("&&", dry.stdout)
         self.assertNotIn("scoop install whisper-cpp", dry.stdout)
 
         provisioned = self.install("--voice-deps-only", "--yes", "--install-voice-deps")

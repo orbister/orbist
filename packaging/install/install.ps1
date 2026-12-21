@@ -127,7 +127,7 @@ function Get-VoiceDepsHint([string[]]$Missing) {
         if (Get-Command scoop -ErrorAction SilentlyContinue) {
             $hints += 'scoop install whisper-cpp'
         } elseif ((Get-Command git -ErrorAction SilentlyContinue) -and (Get-Command cmake -ErrorAction SilentlyContinue)) {
-            $hints += "git clone --depth 1 --branch v1.7.5 https://github.com/ggml-org/whisper.cpp && cmake -B whisper.cpp/build whisper.cpp -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON && cmake --build whisper.cpp/build --config Release --target whisper-cli (copy whisper-cli.exe to $bin)"
+            $hints += "rerun installer with -InstallVoiceDeps to build pinned whisper.cpp v1.7.5 into $bin (requires a C++ toolchain), or install whisper-cli from https://github.com/ggml-org/whisper.cpp/releases into $bin"
         } else {
             $hints += "install whisper-cli from https://github.com/ggml-org/whisper.cpp/releases into $bin"
         }
