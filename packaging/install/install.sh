@@ -6,6 +6,7 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 trusted_home=
 profile=
 install_tools=true
+install_voice_deps=ask
 enroll_home=
 pin=
 channel=
@@ -32,6 +33,8 @@ while [ "$#" -gt 0 ]; do
             esac
             shift ;;
         --no-install-tools) install_tools=false ;;
+        --install-voice-deps) install_voice_deps=yes ;;
+        --no-install-voice-deps) install_voice_deps=no ;;
         --dry-run) dry=true ;;
         --headless) headless=true ;;
         --modify-path) modify_path=yes ;;
@@ -42,10 +45,14 @@ while [ "$#" -gt 0 ]; do
 Usage: install.sh [--channel stable|nightly] [--version vX.Y.Z] [--headless]
                   [--prefix DIR] [--base-url URL] [--dry-run] [--yes] [--help]
                   [--modify-path | --no-modify-path]
+                  [--install-voice-deps | --no-install-voice-deps]
                   [--trusted-home REPO] [--profile PROFILE] [--no-install-tools]
                   [--enroll-home ADDRESS --pin FINGERPRINT]
 --trusted-home reconciles the selected profile and authorizes coding tool installs
 unless --no-install-tools is set or dependencies are declined interactively.
+--install-voice-deps installs missing desktop Talk dependencies (ffmpeg, ffplay
+and whisper-cli) using the host package manager. --no-install-voice-deps skips
+them and leaves a Pending approval notice. Headless installs skip voice deps.
 Installs to DIR/bin/orbist (default ~/.local/bin/orbist).
 Linux checks desktop libraries before replacement and adds a user menu entry
 (except on WSL without a display). Use --headless for servers.
@@ -189,11 +196,150 @@ headless_help() {
         echo "Check with systemctl --user status orbist.service"
     fi
 }
+missing_voice_deps() {
+    missing_voice=
+    for tool in ffmpeg ffplay whisper-cli; do
+        if ! command -v "$tool" >/dev/null 2>&1; then
+            missing_voice="${missing_voice:+$missing_voice }$tool"
+        fi
+    done
+}
+voice_deps_hint() {
+    need_ffmpeg=false
+    need_whisper=false
+    case " $1 " in *" ffmpeg "*|*" ffplay "*) need_ffmpeg=true ;; esac
+    case " $1 " in *" whisper-cli "*) need_whisper=true ;; esac
+    voice_hint=
+    if [ "$os" = macos ]; then
+        pkgs=
+        if "$need_ffmpeg"; then pkgs="ffmpeg"; fi
+        if "$need_whisper"; then pkgs="${pkgs:+$pkgs }whisper-cpp"; fi
+        voice_hint="brew install $pkgs"
+        return 0
+    fi
+    priv=
+    if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+        priv="sudo "
+    fi
+    if "$need_ffmpeg"; then
+        release_file=${ORBIST_OS_RELEASE:-/etc/os-release}
+        [ -r "$release_file" ] || release_file=/usr/lib/os-release
+        ff_cmd="install ffmpeg with your package manager"
+        if [ -r "$release_file" ]; then
+            ids=$(sed -n 's/^ID=//p; s/^ID_LIKE=//p' < "$release_file" | tr "\"'\n\t" ' ')
+            case " $ids " in
+                *" debian "*|*" ubuntu "*) ff_cmd="${priv}apt-get update && ${priv}apt-get install -y ffmpeg" ;;
+                *" fedora "*|*" rhel "*|*" centos "*) ff_cmd="${priv}dnf install -y ffmpeg" ;;
+                *" alpine "*) ff_cmd="${priv}apk add ffmpeg" ;;
+                *" arch "*) ff_cmd="${priv}pacman -S --needed ffmpeg" ;;
+            esac
+        elif command -v brew >/dev/null 2>&1; then
+            ff_cmd="brew install ffmpeg"
+        fi
+        voice_hint="$ff_cmd"
+    fi
+    if "$need_whisper"; then
+        if command -v brew >/dev/null 2>&1; then
+            wh_cmd="brew install whisper-cpp"
+        else
+            wh_cmd="brew install whisper-cpp (or build whisper-cli from https://github.com/ggml-org/whisper.cpp into $prefix/bin)"
+        fi
+        voice_hint="${voice_hint:+$voice_hint; }$wh_cmd"
+    fi
+}
+provision_voice_deps() {
+    "$headless" && return 0
+    missing_voice_deps
+    if [ -z "$missing_voice" ]; then
+        echo 'Voice dependencies ready: ffmpeg, ffplay, whisper-cli'
+        return 0
+    fi
+    voice_deps_hint "$missing_voice"
+    if [ "$install_voice_deps" != yes ]; then
+        printf 'Pending approval: desktop Talk dependencies missing (%s); Orbist remains installed. Rerun with --install-voice-deps or run: %s\n' \
+            "$missing_voice" "$voice_hint"
+        return 0
+    fi
+    before_missing=$missing_voice
+    need_ffmpeg=false
+    need_whisper=false
+    case " $before_missing " in *" ffmpeg "*|*" ffplay "*) need_ffmpeg=true ;; esac
+    case " $before_missing " in *" whisper-cli "*) need_whisper=true ;; esac
+    priv_cmd=
+    if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+        priv_cmd=sudo
+    fi
+    if "$need_ffmpeg"; then
+        echo 'Provisioning ffmpeg and ffplay...'
+        if [ "$os" = macos ]; then
+            if command -v brew >/dev/null 2>&1; then
+                brew install ffmpeg || true
+            fi
+        elif command -v apt-get >/dev/null 2>&1; then
+            if [ -n "$priv_cmd" ]; then
+                "$priv_cmd" apt-get update && "$priv_cmd" apt-get install -y ffmpeg || true
+            else
+                apt-get update && apt-get install -y ffmpeg || true
+            fi
+        elif command -v dnf >/dev/null 2>&1; then
+            if [ -n "$priv_cmd" ]; then "$priv_cmd" dnf install -y ffmpeg || true; else dnf install -y ffmpeg || true; fi
+        elif command -v apk >/dev/null 2>&1; then
+            if [ -n "$priv_cmd" ]; then "$priv_cmd" apk add ffmpeg || true; else apk add ffmpeg || true; fi
+        elif command -v pacman >/dev/null 2>&1; then
+            if [ -n "$priv_cmd" ]; then "$priv_cmd" pacman -S --needed --noconfirm ffmpeg || true; else pacman -S --needed --noconfirm ffmpeg || true; fi
+        elif command -v brew >/dev/null 2>&1; then
+            brew install ffmpeg || true
+        fi
+    fi
+    if "$need_whisper"; then
+        echo 'Provisioning whisper-cli...'
+        if command -v brew >/dev/null 2>&1; then
+            brew install whisper-cpp || true
+        elif command -v apt-get >/dev/null 2>&1 && command -v apt-cache >/dev/null 2>&1 && apt-cache show whisper.cpp >/dev/null 2>&1; then
+            if [ -n "$priv_cmd" ]; then "$priv_cmd" apt-get install -y whisper.cpp || true; else apt-get install -y whisper.cpp || true; fi
+        elif command -v dnf >/dev/null 2>&1 && dnf info whisper.cpp >/dev/null 2>&1; then
+            if [ -n "$priv_cmd" ]; then "$priv_cmd" dnf install -y whisper.cpp || true; else dnf install -y whisper.cpp || true; fi
+        elif command -v apk >/dev/null 2>&1 && apk info whisper.cpp >/dev/null 2>&1; then
+            if [ -n "$priv_cmd" ]; then "$priv_cmd" apk add whisper.cpp || true; else apk add whisper.cpp || true; fi
+        elif command -v pacman >/dev/null 2>&1 && pacman -Si whisper.cpp >/dev/null 2>&1; then
+            if [ -n "$priv_cmd" ]; then "$priv_cmd" pacman -S --needed --noconfirm whisper.cpp || true; else pacman -S --needed --noconfirm whisper.cpp || true; fi
+        fi
+    fi
+    missing_voice_deps
+    provisioned=
+    for tool in $before_missing; do
+        case " $missing_voice " in
+            *" $tool "*) ;;
+            *) provisioned="${provisioned:+$provisioned }$tool" ;;
+        esac
+    done
+    if [ -n "$provisioned" ]; then
+        printf 'Provisioned voice dependencies: %s\n' "$provisioned"
+    fi
+    if [ -n "$missing_voice" ]; then
+        voice_deps_hint "$missing_voice"
+        printf 'Pending approval: desktop Talk dependencies still missing (%s); Orbist remains installed. Run: %s\n' \
+            "$missing_voice" "$voice_hint"
+    fi
+}
 if "$dry"; then
     echo 'Dry run. Would download, verify SHA256 and install.'
     if "$desktop"; then
         echo "Would check shared libraries with staged orbist --version before replacing $target."
         if "$menu"; then echo "Would install $entry and $icon and refresh the application menu if available."; fi
+    fi
+    if ! "$headless"; then
+        missing_voice_deps
+        if [ -z "$missing_voice" ]; then
+            echo 'Voice dependencies ready: ffmpeg, ffplay, whisper-cli'
+        else
+            voice_deps_hint "$missing_voice"
+            if [ "$install_voice_deps" = yes ]; then
+                printf 'Would provision missing desktop Talk dependencies (%s): %s\n' "$missing_voice" "$voice_hint"
+            else
+                printf 'Missing desktop Talk dependencies (%s). Pass --install-voice-deps or run: %s\n' "$missing_voice" "$voice_hint"
+            fi
+        fi
     fi
     setup_path
     headless_help
@@ -515,3 +661,4 @@ fi
 if [ -z "$enroll_home" ]; then
     headless_help
 fi
+provision_voice_deps

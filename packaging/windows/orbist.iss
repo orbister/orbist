@@ -15,6 +15,12 @@ Source: "{#Binary}"; DestDir: "{app}"; DestName: "orbist.exe"; Flags: ignorevers
 [Icons]
 Name: "{userprograms}\Orbist"; Filename: "{app}\orbist.exe"
 
+[Tasks]
+Name: "voicedeps"; Description: "Install desktop Talk dependencies (FFmpeg) via winget"; Flags: unchecked
+
+[Run]
+Filename: "winget"; Parameters: "install -e --id Gyan.FFmpeg --accept-package-agreements --accept-source-agreements"; Tasks: voicedeps; StatusMsg: "Installing FFmpeg for desktop Talk..."; Flags: runhidden waituntilterminated skipifdoesntexist
+
 [Code]
 procedure UpdatePath(Install: Boolean);
 var

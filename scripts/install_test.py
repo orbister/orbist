@@ -277,6 +277,70 @@ class CleanHost(Installer):
         self.assertIn("Pending approval:", interactive.stdout)
         self.assertNotIn("--install-tools", (self.root / "calls").read_text())
 
+    @unittest.skipIf(WINDOWS, "Unix executable fixture")
+    def test_voice_dependencies_provisioning_and_decline(self):
+        tools = self.without_python()
+        for name in ("id", "python3"):
+            found = shutil.which(name)
+            if found and not (tools / name).exists():
+                (tools / name).symlink_to(found)
+        release = self.root / "os-release"
+        release.write_text("ID=debian\n")
+        self.env["ORBIST_OS_RELEASE"] = str(release)
+        manifest = self.both_builds()
+
+        dry = self.install("--dry-run", manifest=manifest)
+        self.assertEqual(dry.returncode, 0, dry)
+        self.assertIn("Missing desktop Talk dependencies (ffmpeg ffplay whisper-cli)", dry.stdout)
+        self.assertIn("--install-voice-deps", dry.stdout)
+
+        headless = self.install("--yes", "--headless", manifest=manifest)
+        self.installed(headless, BUILD + b"# headless")
+        self.assertNotIn("desktop Talk dependencies", headless.stdout)
+        self.assertNotIn("Voice dependencies", headless.stdout)
+        self.target.unlink()
+
+        declined = self.install("--yes", "--no-install-voice-deps", manifest=manifest)
+        self.installed(declined)
+        self.assertIn("Pending approval: desktop Talk dependencies missing (ffmpeg ffplay whisper-cli)", declined.stdout)
+        self.assertIn("--install-voice-deps", declined.stdout)
+
+        fake_bin = self.root / "fake-pkg-bin"
+        fake_bin.mkdir()
+        (fake_bin / "brew").write_text(
+            "#!/bin/sh\n"
+            f'echo "brew $*" >> "{self.root}/pkg.log"\n'
+            'case "$*" in\n'
+            f'  *"install ffmpeg"*) printf "#!/bin/sh\\nexit 0\\n" > "{fake_bin}/ffmpeg"; '
+            f'printf "#!/bin/sh\\nexit 0\\n" > "{fake_bin}/ffplay"; '
+            f'chmod +x "{fake_bin}/ffmpeg" "{fake_bin}/ffplay" ;;\n'
+            f'  *"install whisper-cpp"*) printf "#!/bin/sh\\nexit 0\\n" > "{fake_bin}/whisper-cli"; '
+            f'chmod +x "{fake_bin}/whisper-cli" ;;\n'
+            'esac\n'
+        )
+        (fake_bin / "brew").chmod(0o755)
+        self.env["PATH"] = f"{fake_bin}:{tools}"
+
+        provisioned = self.install("--yes", "--install-voice-deps", manifest=manifest)
+        self.installed(provisioned)
+        self.assertIn("Provisioned voice dependencies: ffmpeg ffplay whisper-cli", provisioned.stdout)
+        self.assertNotIn("Pending approval:", provisioned.stdout)
+        self.assertTrue((fake_bin / "ffmpeg").is_file())
+        self.assertTrue((fake_bin / "ffplay").is_file())
+        self.assertTrue((fake_bin / "whisper-cli").is_file())
+
+        ready = self.install("--yes", manifest=manifest)
+        self.installed(ready)
+        self.assertIn("Voice dependencies ready: ffmpeg, ffplay, whisper-cli", ready.stdout)
+        self.assertNotIn("Pending approval:", ready.stdout)
+
+        (fake_bin / "whisper-cli").unlink()
+        (fake_bin / "brew").write_text("#!/bin/sh\nexit 1\n")
+        (fake_bin / "brew").chmod(0o755)
+        partial = self.install("--yes", "--install-voice-deps", manifest=manifest)
+        self.installed(partial)
+        self.assertIn("Pending approval: desktop Talk dependencies still missing (whisper-cli)", partial.stdout)
+
     def test_consent(self):
         manifest = self.manifest(self.release())
         dry = self.install("--dry-run", "--headless", manifest=manifest)
