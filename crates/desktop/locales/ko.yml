@@ -2042,3 +2042,4 @@ _version: 1
 "network": "네트워크"
 "secrets": "비밀 정보"
 "{outcome} \u00b7 {count} steps \u00b7 No side effects ran": "{outcome} · {count}단계 · 변경 사항 없음"
+"{name} already exists": "{name}이(가) 이미 있습니다"

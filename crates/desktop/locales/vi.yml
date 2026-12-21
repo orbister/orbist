@@ -2042,3 +2042,4 @@ _version: 1
 "network": "mạng"
 "secrets": "bí mật"
 "{outcome} \u00b7 {count} steps \u00b7 No side effects ran": "{outcome} · {count} bước · Không thực hiện thay đổi"
+"{name} already exists": "{name} đã tồn tại"

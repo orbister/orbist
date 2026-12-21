@@ -2023,3 +2023,4 @@ _version: 1
 "network": "網路"
 "secrets": "密鑰"
 "{outcome} \u00b7 {count} steps \u00b7 No side effects ran": "{outcome} · {count} 步 · 未執行任何變更"
+"{name} already exists": "{name} 已存在"

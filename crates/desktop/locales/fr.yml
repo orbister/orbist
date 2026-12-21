@@ -2042,3 +2042,4 @@ _version: 1
 "network": "réseau"
 "secrets": "secrets"
 "{outcome} \u00b7 {count} steps \u00b7 No side effects ran": "{outcome} · {count} étapes · Aucune modification effectuée"
+"{name} already exists": "{name} existe déjà"

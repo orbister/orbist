@@ -2421,9 +2421,15 @@ impl Shell {
                     Err(err) => {
                         let copy_name = orbist_engine::work::copy_skill_name(name);
                         let slug = orbist_engine::work::runbook_to_skill_slug(&copy_name);
-                        let exists = err.contains("already exists");
+                        let exists = err
+                            == orbist_engine::work::MemoryError::AlreadyExists(copy_name.clone())
+                                .to_string();
                         self.pages.skill.notice = Some(crate::pages::SkillNotice {
-                            message: err,
+                            message: if exists {
+                                tr!("{name} already exists", name = copy_name)
+                            } else {
+                                err
+                            },
                             is_error: true,
                             action_label: exists.then(|| tr!("Open").to_owned()),
                             action_slug: exists.then_some(slug),
