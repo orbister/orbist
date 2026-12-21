@@ -7,7 +7,7 @@ node --experimental-sqlite "$(dirname "$0")/cloud/relay_test.mjs"
 TMP_CHECK=$(mktemp -d)
 export TMP_CHECK
 trap 'rm -rf "$TMP_CHECK"' EXIT
-unset ORBIST_CHECK_LOCKED FMT_STATUS TRACE_STATUS HOLD CI GITHUB_ACTIONS GITHUB_STEP_SUMMARY CHECK_BASE GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+unset ORBIST_CHECK_LOCKED FMT_STATUS TRACE_STATUS PROOFS_STATUS HOLD CI GITHUB_ACTIONS GITHUB_STEP_SUMMARY CHECK_BASE GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TEMPLATE_DIR=
 mkdir -p "$TMP_CHECK/main/scripts"
 cp "$(dirname "$0")/check" "$TMP_CHECK/main/scripts/"
@@ -28,6 +28,9 @@ cat > stub <<'STUB'
 echo "called ${0##*/} $*"
 if [[ $* == "--locked xtask trace-coverage" ]]; then
     exit "${TRACE_STATUS:-0}"
+fi
+if [[ $* == "--locked xtask proofs" ]]; then
+    exit "${PROOFS_STATUS:-0}"
 fi
 if [[ $1 == fmt ]]; then
     if [[ -n ${HOLD:-} ]]; then
@@ -65,20 +68,24 @@ called cargo --locked xtask reuse
 called cargo clippy --locked --workspace --all-targets --all-features --keep-going -- -D warnings
 called cargo test --locked --workspace --no-fail-fast
 CALLS
+# The three built-in checks cover whitespace, merge conflicts and skill symlinks.
+full_count=$(( $(wc -l < expected) + 3 ))
+lint_count=$((full_count - 1))
+quick_count=$((full_count - 2))
 check=main/scripts/check
 "$check" > full
-grep -qx '0 of 23 checks failed.' full
+grep -Fxq "0 of $full_count checks failed." full
 diff -u expected <(grep '^called ' full)
 mkdir unlocked
 ln -s "$(type -P false)" unlocked/flock
 PATH="$PWD/unlocked:$PATH" CI=true "$check" > ci
 diff -u expected <(grep '^called ' ci)
 GITHUB_ACTIONS=true "$check" --ci-lint > lint
-grep -qx '0 of 22 checks failed.' lint
+grep -Fxq "0 of $lint_count checks failed." lint
 diff -u <(sed '/^called cargo test/d' expected) <(grep '^called ' lint)
 PATH="$PWD/unlocked:$PATH" "$check" --quick > quick
 grep -q 'Quick checks only' quick
-grep -qx '0 of 21 checks failed.' quick
+grep -Fxq "0 of $quick_count checks failed." quick
 diff -u <(sed '/^called cargo clippy/,$d' expected) <(grep '^called ' quick)
 
 reject() {
@@ -96,18 +103,22 @@ reject --local --quick
 
 if TRACE_STATUS=8 "$check" --quick > uncovered 2>&1; then exit 1; fi
 grep -qxE 'FAIL Debug trace coverage \(exit 8\) \[[0-9]+s\]' uncovered
-grep -qx '1 of 21 checks failed.' uncovered
+grep -Fxq "1 of $quick_count checks failed." uncovered
+
+if PROOFS_STATUS=9 "$check" --quick > missing 2>&1; then exit 1; fi
+grep -qxE 'FAIL Kani proof coverage \(exit 9\) \[[0-9]+s\]' missing
+grep -Fxq "1 of $quick_count checks failed." missing
 
 if FMT_STATUS=7 "$check" > failed 2>&1; then exit 1; fi
 sed '/^called cargo --locked xtask no-comments/,$d' failed > early
 grep -qxE 'FAIL Rust format \(exit 7\) \[[0-9]+s\]' early
-grep -qx '1 of 23 checks failed.' failed
+grep -Fxq "1 of $full_count checks failed." failed
 diff -u expected <(grep '^called ' failed)
 
 mv main/.agents/skills/multidevice-test/SKILL.md unresolved
 if "$check" > dangling 2>&1; then exit 1; fi
 grep -q 'Skill symlink does not resolve to SKILL.md' dangling
-grep -qx '1 of 23 checks failed.' dangling
+grep -Fxq "1 of $full_count checks failed." dangling
 mv unresolved main/.agents/skills/multidevice-test/SKILL.md
 
 mv main/.agents/skills/kani-proofs/SKILL.md unresolved
@@ -157,12 +168,12 @@ STUB
     echo go 1<>release
     wait "$second"
     wait "$third"
-    grep -qx '0 of 23 checks failed.' second
+    grep -Fxq "0 of $full_count checks failed." second
     diff -u expected <(grep '^called ' second)
     status=0
     FMT_STATUS=7 "$check" --local > local-failed || status=$?
     [[ $status == 1 ]]
-    grep -qx '1 of 23 checks failed.' local-failed
+    grep -Fxq "1 of $full_count checks failed." local-failed
     printf '#!/bin/bash\nexec "$@" 9>&-\n' > heavy
     if "$check" --local > lost 2>&1; then exit 1; fi
     grep -q 'lock lost' lost
