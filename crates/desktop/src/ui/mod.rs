@@ -2267,6 +2267,11 @@ impl Shell {
             .or_else(|| self.drafted(intent, cx))
             .or_else(|| self.secret_entry(intent, window, cx));
         let intent = reworded.as_ref().unwrap_or(intent);
+        self.apply_setting(intent, window, cx);
+    }
+
+    fn apply_setting(&mut self, intent: &Intent, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Apply the prepared setting traced by run_setting");
         let workspace_changed = matches!(intent, Intent::WorkspaceSwitch(name) if name != &self.sources().active_workspace());
         match pages::apply(intent, self.workspace.sources(), &mut self.pages) {
             Effect::Size(scale) => self.set_scale(scale, window, cx),
@@ -2673,6 +2678,11 @@ impl Shell {
         {
             return;
         }
+        self.dispatch_shortcut(command, window, cx);
+    }
+
+    fn dispatch_shortcut(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Dispatch an already matched shortcut");
         match command {
             Command::Search => self.open_overlay(Overlay::Search, window, cx),
             Command::Cards => self.open_overlay(Overlay::Cards, window, cx),

@@ -138,7 +138,7 @@ pub fn click(cx: &mut VisualTestContext, label: &str) {
 
 pub fn tab_to(cx: &mut VisualTestContext, wanted: &str) {
     cx.simulate_accessibility_activation();
-    for _ in 0..160 {
+    let reached = (0..160).any(|_| {
         press(cx, "tab");
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let tree = cx
@@ -148,11 +148,9 @@ pub fn tab_to(cx: &mut VisualTestContext, wanted: &str) {
         let label = tree["gpui_focus"]
             .as_str()
             .and_then(|id| tree["nodes"][id]["aria"]["label"].as_str());
-        if label == Some(wanted) {
-            return;
-        }
-    }
-    panic!("{wanted:?} must be reachable by keyboard");
+        label == Some(wanted)
+    });
+    assert!(reached, "{wanted:?} must be reachable by keyboard");
 }
 
 pub const MINIMUM_WINDOW: (f32, f32) = (640.0, 480.0);

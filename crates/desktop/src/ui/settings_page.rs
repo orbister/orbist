@@ -138,10 +138,80 @@ fn child_entry(
     .into_any_element()
 }
 
+fn navigation_entries(
+    tab: &'static str,
+    glyph: &str,
+    open: SettingsTab,
+    title: &str,
+    cx: &mut Context<Shell>,
+) -> Vec<AnyElement> {
+    orbist_trace::skip!("Render one settings tab and its children");
+    let target = PLAIN_TABS
+        .iter()
+        .find(|(label, _)| *label == tab)
+        .map_or(SettingsTab::General, |(_, target)| *target);
+    let current = target == open;
+    let inside = target == open.group();
+    let entry = button(tab, crate::locale::shown(tab))
+        .role(Role::Tab)
+        .aria_selected(current)
+        .justify_start()
+        .min_h(px(34.0))
+        .py(px(2.0))
+        .px(px(10.0))
+        .rounded(px(8.0))
+        .text_size(size_of(13.5))
+        .text_color(if inside {
+            theme::text()
+        } else {
+            theme::quiet()
+        })
+        .bg(if current {
+            theme::raised()
+        } else {
+            theme::clear()
+        })
+        .child(icon(
+            glyph,
+            15.0,
+            if current {
+                theme::accent()
+            } else {
+                theme::quiet()
+            },
+        ))
+        .child(div().min_w_0().child(crate::locale::shown(tab)))
+        .children((tab == "Devices").then(|| dot(theme::ember(), 6.0)))
+        .focusable()
+        .tab_stop(true)
+        .focus(|style| style.border_2().border_color(theme::accent()))
+        .on_action(cx.listener(move |shell, _: &super::Open, window, cx| {
+            shell.run_setting(&Intent::Open(target), window, cx);
+            cx.stop_propagation();
+        }))
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            shell.run_setting(&Intent::Open(target), window, cx);
+        }))
+        .into_any_element();
+    let mut entries = vec![entry];
+    if inside && target != SettingsTab::Intelligence {
+        for child in target.children() {
+            let label = match child.crumb() {
+                Crumb::Named(label) => crate::locale::shown(label).to_owned(),
+                Crumb::Detail => title.to_owned(),
+            };
+            entries.push(child_entry(target, *child, &label, *child == open, cx));
+        }
+        if open != target && matches!(open.crumb(), Crumb::Detail) {
+            entries.push(child_entry(target, open, title, true, cx));
+        }
+    }
+    entries
+}
+
 fn navigation(shell: &Shell, title: &str, narrow: bool, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Renders the settings sidebar from the open page");
     let open = shell.pages.tab;
-    let chosen = open.group();
     let extra = developer_group(shell);
     let query = shell
         .forms
@@ -180,69 +250,7 @@ fn navigation(shell: &Shell, title: &str, narrow: bool, cx: &mut Context<Shell>)
                         || crate::locale::shown(name).to_lowercase().contains(&query)
                         || aliases.contains(&query)
                 })
-                .flat_map(|(tab, glyph)| {
-                    let target = PLAIN_TABS
-                        .iter()
-                        .find(|(label, _)| label == tab)
-                        .map_or(SettingsTab::General, |(_, target)| *target);
-                    let current = target == open;
-                    let inside = target == chosen;
-                    let entry = button(*tab, crate::locale::shown(tab))
-                        .role(Role::Tab)
-                        .aria_selected(current)
-                        .justify_start()
-                        .min_h(px(34.0))
-                        .py(px(2.0))
-                        .px(px(10.0))
-                        .rounded(px(8.0))
-                        .text_size(size_of(13.5))
-                        .text_color(if inside {
-                            theme::text()
-                        } else {
-                            theme::quiet()
-                        })
-                        .bg(if current {
-                            theme::raised()
-                        } else {
-                            theme::clear()
-                        })
-                        .child(icon(
-                            glyph,
-                            15.0,
-                            if current {
-                                theme::accent()
-                            } else {
-                                theme::quiet()
-                            },
-                        ))
-                        .child(div().min_w_0().child(crate::locale::shown(tab)))
-                        .children((*tab == "Devices").then(|| dot(theme::ember(), 6.0)))
-                        .focusable()
-                        .tab_stop(true)
-                        .focus(|style| style.border_2().border_color(theme::accent()))
-                        .on_action(cx.listener(move |shell, _: &super::Open, window, cx| {
-                            shell.run_setting(&Intent::Open(target), window, cx);
-                            cx.stop_propagation();
-                        }))
-                        .on_click(cx.listener(move |shell, _, window, cx| {
-                            shell.run_setting(&Intent::Open(target), window, cx);
-                        }))
-                        .into_any_element();
-                    let mut entries = vec![entry];
-                    if inside && target != SettingsTab::Intelligence {
-                        for child in target.children() {
-                            let label = match child.crumb() {
-                                Crumb::Named(label) => crate::locale::shown(label).to_owned(),
-                                Crumb::Detail => title.to_owned(),
-                            };
-                            entries.push(child_entry(target, *child, &label, *child == open, cx));
-                        }
-                        if open != target && matches!(open.crumb(), Crumb::Detail) {
-                            entries.push(child_entry(target, open, title, true, cx));
-                        }
-                    }
-                    entries
-                })
+                .flat_map(|(tab, glyph)| navigation_entries(tab, glyph, open, title, cx))
                 .collect::<Vec<_>>();
             if tabs.is_empty() {
                 return None;
@@ -266,8 +274,8 @@ fn navigation(shell: &Shell, title: &str, narrow: bool, cx: &mut Context<Shell>)
     let no_matches = groups.is_empty();
     let groups = div()
         .flex()
-        .when(narrow, |groups| groups.flex_wrap())
-        .when(!narrow, |groups| groups.flex_col())
+        .when(narrow, gpui::Styled::flex_wrap)
+        .when(!narrow, gpui::Styled::flex_col)
         .gap(px(if narrow { 12.0 } else { 20.0 }))
         .children(groups);
     div()
@@ -763,10 +771,8 @@ fn key_tools(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Div {
         .child(super::boards::field(tr!("Search keys"), &shell.forms.key_search).w(px(220.0)))
 }
 
-fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
-    orbist_trace::skip!("Static platform availability and shortcut rows");
-    let availability =
-        tr!("Showing cards over other apps is unavailable. Shortcuts work only in Orbist.");
+fn keyboard_filter(shell: &Shell, cx: &Context<Shell>) -> (String, bool) {
+    orbist_trace::skip!("Match shortcut search text");
     let query = shell
         .forms
         .key_search
@@ -781,6 +787,14 @@ fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         || tr!("Alt+M to record or accept, Alt+B to abandon")
             .to_lowercase()
             .contains(&query);
+    (query, talk_matches)
+}
+
+fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Static platform availability and shortcut rows");
+    let availability =
+        tr!("Showing cards over other apps is unavailable. Shortcuts work only in Orbist.");
+    let (query, talk_matches) = keyboard_filter(shell, cx);
     let groups: Vec<_> = KEY_GROUPS
         .into_iter()
         .filter_map(|(name, commands)| {
@@ -1280,7 +1294,7 @@ pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyE
                 .overflow_y_scroll()
                 .flex()
                 .when(narrow, |body| body.flex_col().justify_start())
-                .when(!narrow, |body| body.justify_center())
+                .when(!narrow, gpui::Styled::justify_center)
                 .items_start()
                 .gap(px(40.0))
                 .py(px(32.0))

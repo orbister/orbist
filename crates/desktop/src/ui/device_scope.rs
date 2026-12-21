@@ -371,6 +371,31 @@ pub(super) fn menu(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
     )
 }
 
+fn unavailable_page(body: gpui::Div, device: &Choice, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render the local device fallback");
+    let message = tr!(
+        "This page is unavailable on {name}. Choose this computer to continue.",
+        name = device.name
+    );
+    body.children((!device.online).then(|| div().child(tr!("Offline"))))
+        .child(control("remote-unavailable", Role::Label, message.clone()).child(message))
+        .child(
+            button("choose-local-page", tr!("Choose this computer"))
+                .child(tr!("Choose this computer"))
+                .focusable()
+                .tab_stop(true)
+                .focus(|style| style.border_2().border_color(theme::accent()))
+                .on_action(cx.listener(|shell, _: &super::Open, window, cx| {
+                    shell.select_scoped_device(None, window, cx);
+                    cx.stop_propagation();
+                }))
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.select_scoped_device(None, window, cx);
+                })),
+        )
+        .into_any_element()
+}
+
 pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     orbist_trace::skip!("Display resolved rows without exposing local editors on another computer");
     if title(shell).is_empty() {
@@ -444,29 +469,7 @@ pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
             SettingsTab::Models | SettingsTab::Limits | SettingsTab::Usage
         )
     {
-        let message = tr!(
-            "This page is unavailable on {name}. Choose this computer to continue.",
-            name = name
-        );
-        return Some(
-            body.children((!device.online).then(|| div().child(tr!("Offline"))))
-                .child(control("remote-unavailable", Role::Label, message.clone()).child(message))
-                .child(
-                    button("choose-local-page", tr!("Choose this computer"))
-                        .child(tr!("Choose this computer"))
-                        .focusable()
-                        .tab_stop(true)
-                        .focus(|style| style.border_2().border_color(theme::accent()))
-                        .on_action(cx.listener(|shell, _: &super::Open, window, cx| {
-                            shell.select_scoped_device(None, window, cx);
-                            cx.stop_propagation();
-                        }))
-                        .on_click(cx.listener(|shell, _, window, cx| {
-                            shell.select_scoped_device(None, window, cx)
-                        })),
-                )
-                .into_any_element(),
-        );
+        return Some(unavailable_page(body, device, cx));
     }
     let Some(config) = &shell.scope.config else {
         if shell.scope.error.is_none() {
@@ -544,12 +547,10 @@ fn health(
     body
 }
 
-fn rows(shell: &Shell, device: &Choice, mut body: gpui::Div, cx: &mut Context<Shell>) -> gpui::Div {
-    orbist_trace::skip!("Render only allowlisted fields on the selected page");
-    let view = &shell.scope.view;
-    let name = &device.name;
-    let keys: &[SettingKey] = match shell.pages.tab {
-        SettingsTab::Routing if device.node.is_some() => {
+fn scoped_keys(tab: SettingsTab, remote: bool) -> &'static [SettingKey] {
+    orbist_trace::skip!("List visible device settings");
+    match tab {
+        SettingsTab::Routing if remote => {
             &[SettingKey::Preset, SettingKey::Cap, SettingKey::Routing]
         }
         SettingsTab::Routing => &[SettingKey::Preset, SettingKey::Cap],
@@ -558,8 +559,14 @@ fn rows(shell: &Shell, device: &Choice, mut body: gpui::Div, cx: &mut Context<Sh
         SettingsTab::Observe => &[SettingKey::Diagnostics],
         SettingsTab::Secrets => &[SettingKey::Reference],
         _ => &[],
-    };
-    for &key in keys {
+    }
+}
+
+fn rows(shell: &Shell, device: &Choice, mut body: gpui::Div, cx: &mut Context<Shell>) -> gpui::Div {
+    orbist_trace::skip!("Render only allowlisted fields on the selected page");
+    let view = &shell.scope.view;
+    let name = &device.name;
+    for &key in scoped_keys(shell.pages.tab, device.node.is_some()) {
         let row = &view["settings"][format!("{key:?}")];
         let (Some(value), Some(source)) = (row["value"].as_str(), row["winner"].as_str()) else {
             body = body.child(tr!("unsupported"));
@@ -812,7 +819,7 @@ mod credential_tests {
                 ] {
                     assert!(field.read(cx).value().is_empty());
                 }
-            })
+            });
         });
     }
 }

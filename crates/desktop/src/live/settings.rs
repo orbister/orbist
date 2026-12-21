@@ -93,6 +93,18 @@ fn expand(folder: &str) -> PathBuf {
 }
 
 impl Home {
+    fn stale_as_of(&self, providers: &[desktop::Account]) -> Option<String> {
+        orbist_trace::skip!("Display latest stale quota timestamp");
+        providers
+            .iter()
+            .filter_map(|account| {
+                let standing = self.meter(&account.sign_in.identity).standing?;
+                matches!(standing.allowance, Allowance::Stale(_)).then_some(standing.read_at?)
+            })
+            .max()
+            .map(format_utc_time)
+    }
+
     fn shortage(&self, account: &desktop::Account) -> Option<Shortage> {
         orbist_trace::skip!("Derives shortage advice only from a confirmed zero");
 
@@ -2760,11 +2772,42 @@ fn format_utc_time(ms: u64) -> String {
     )
 }
 
+fn recent_usage(selected: &[desktop::Spend], now: u64) -> (Option<Amount>, Option<Amount>, bool) {
+    orbist_trace::skip!("Summarize recent usage for display");
+    let day = now / DAY;
+    let amount_since = |first: u64| {
+        let dated: Vec<_> = selected
+            .iter()
+            .filter(|spend| {
+                spend
+                    .at
+                    .is_some_and(|at| at <= now && (first..=day).contains(&(at / DAY)))
+            })
+            .collect();
+        (!dated.is_empty()).then(|| Used::of(dated).amount())
+    };
+    let today_amount = amount_since(day);
+    let week_amount = amount_since(day.saturating_sub(6));
+    let incomplete_dates = selected
+        .iter()
+        .any(|spend| spend.at.is_none_or(|at| at > now));
+    (today_amount, week_amount, incomplete_dates)
+}
+
+fn costs_by(
+    spends: &[desktop::Spend],
+    key: &dyn Fn(&desktop::Spend) -> String,
+) -> Vec<(String, u64)> {
+    orbist_trace::skip!("Group displayed usage costs");
+    grouped(
+        &spends
+            .iter()
+            .map(|spend| (key(spend), spend.cost))
+            .collect::<Vec<_>>(),
+    )
+}
+
 impl UsageSource for Home {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Usage board assembles related display data"
-    )]
     fn usage(&self, days: u16, work: usize) -> UsageBoard {
         orbist_trace::skip!("Read-only usage listing for display");
         let providers = self.accounts();
@@ -2797,36 +2840,14 @@ impl UsageSource for Home {
                     })
             })
             .collect();
-        let amount_since = |first: u64| {
-            let dated: Vec<_> = selected
-                .iter()
-                .filter(|spend| {
-                    spend
-                        .at
-                        .is_some_and(|at| at <= now && (first..=day).contains(&(at / DAY)))
-                })
-                .collect();
-            (!dated.is_empty()).then(|| Used::of(dated).amount())
-        };
-        let today_amount = amount_since(day);
-        let week_amount = amount_since(day.saturating_sub(6));
-        let incomplete_dates = selected
-            .iter()
-            .any(|spend| spend.at.is_none_or(|at| at > now));
+        let (today_amount, week_amount, incomplete_dates) = recent_usage(&selected, now);
         let spends: Vec<_> = selected
             .into_iter()
             .filter(|spend| spend.at.is_none_or(|at| at / DAY >= since))
             .collect();
         let used = Used::of(&spends);
         let total = used.tokens;
-        let by = |key: &dyn Fn(&desktop::Spend) -> String| {
-            grouped(
-                &spends
-                    .iter()
-                    .map(|spend| (key(spend), spend.cost))
-                    .collect::<Vec<_>>(),
-            )
-        };
+        let by = |key: &dyn Fn(&desktop::Spend) -> String| costs_by(&spends, key);
         let works = by(&|spend| {
             task(&spend.charge).map_or_else(|| tr!("Other work").to_owned(), |task| task.1.clone())
         });
@@ -2884,14 +2905,7 @@ impl UsageSource for Home {
                 .iter()
                 .filter_map(|account| self.shortage(account))
                 .collect(),
-            stale_as_of: providers
-                .iter()
-                .filter_map(|account| {
-                    let standing = self.meter(&account.sign_in.identity).standing?;
-                    matches!(standing.allowance, Allowance::Stale(_)).then_some(standing.read_at?)
-                })
-                .max()
-                .map(format_utc_time),
+            stale_as_of: self.stale_as_of(&providers),
         }
     }
 

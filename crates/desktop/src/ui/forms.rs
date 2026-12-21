@@ -526,7 +526,10 @@ mod tests {
                     window,
                     cx,
                 );
-                assert!(shell.forms.search_api_key.read(cx).value().to_string() == "sample-key");
+                assert_eq!(
+                    shell.forms.search_api_key.read(cx).value().as_ref(),
+                    "sample-key"
+                );
                 shell.run_setting(
                     &Intent::MediaForm(Some(orbist_protocol::MediaKind::Image)),
                     window,
@@ -542,11 +545,11 @@ mod tests {
                     .secret_value
                     .update(cx, |input, cx| input.set_value("sample-key", window, cx));
                 shell.run_setting(&Intent::WorkspaceSwitch("default".into()), window, cx);
-                assert!(shell.forms.api_key.read(cx).value().to_string() == "sample-key");
+                assert_eq!(shell.forms.api_key.read(cx).value().as_ref(), "sample-key");
                 shell.run_setting(&Intent::WorkspaceSwitch("other".into()), window, cx);
                 assert!(shell.forms.api_key.read(cx).value().is_empty());
                 assert!(shell.forms.secret_value.read(cx).value().is_empty());
-            })
+            });
         });
     }
 
@@ -565,7 +568,7 @@ mod tests {
         cx.update(|window, cx| {
             shell.update(cx, |shell, cx| {
                 shell.forms.base.update(cx, |input, cx| {
-                    input.set_value("https://example.invalid/v1", window, cx)
+                    input.set_value("https://example.invalid/v1", window, cx);
                 });
                 shell
                     .forms
@@ -573,8 +576,8 @@ mod tests {
                     .update(cx, |input, cx| input.set_value("sample-key", window, cx));
                 shell.secret_entry(&Intent::ConnectEndpoint, window, cx);
                 assert_eq!(shell.pages.vault_notice.as_deref(), Some("Preview only"));
-                assert!(shell.forms.api_key.read(cx).value().to_string() == "sample-key");
-            })
+                assert_eq!(shell.forms.api_key.read(cx).value().as_ref(), "sample-key");
+            });
         });
     }
 }

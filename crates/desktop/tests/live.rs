@@ -3185,9 +3185,7 @@ fn general_shows_live_choices_and_restores_them_after_restart(cx: &mut TestAppCo
                 "Remove the app: Uninstall Orbist…",
             ],
         );
-        press(cx, "tab");
-        press(cx, "tab");
-        press(cx, "tab");
+        common::tab_to(cx, "Notify me when my first mate needs me, on");
         press(cx, "enter");
         assert_seen(cx, &["Notify me when my first mate needs me, off"]);
         assert!(!shell.read_with(cx, |shell, _| shell.notify_enabled()));

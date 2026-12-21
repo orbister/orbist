@@ -368,6 +368,9 @@ mod calendar_preview_tests {
             when: "every day at 99:00".into(),
             ..rule
         };
-        assert!(next_runs(&invalid, 1_741_392_000_000, 3).is_empty());
+        assert_eq!(
+            next_runs(&invalid, 1_741_392_000_000, 3),
+            Vec::<String>::new()
+        );
     }
 }
