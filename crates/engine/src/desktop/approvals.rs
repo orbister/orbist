@@ -93,6 +93,7 @@ pub fn revoke_grant(home: &mut Coordinator, id: &str) -> Result<(), orbist_fleet
 
 const ASKED: &str = "desktop/asked";
 const APPROVALS: &str = "desktop/approval/";
+const DELETE_HISTORY: &str = "agent/task_clean/delete_history/";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Approval {
@@ -248,17 +249,16 @@ pub fn request_approval(
     if let Some(Kept { approval, allowed }) = earlier {
         orbist_trace::event!("approval.reused", "task": task, "approval_id": approval.id,
             "allowed": allowed);
-        return match allowed {
-            None => Ok(Ruled::Waiting(Box::new(approval))),
-            Some(allowed) => {
-                forget(home, &approval.id)?;
-                Ok(if allowed {
-                    Ruled::Allowed
-                } else {
-                    Ruled::Denied
-                })
-            }
+        let Some(allowed) = allowed else {
+            return Ok(Ruled::Waiting(Box::new(approval)));
         };
+        forget(home, &approval.id)?;
+        if !allowed {
+            return Ok(Ruled::Denied);
+        }
+        if !approval.deletes_history() {
+            return Ok(Ruled::Allowed);
+        }
     }
     let number: u64 = journal::get(home, ASKED)?.unwrap_or_default();
     let next = journal::put(ASKED.to_owned(), &(number + 1))?;
@@ -283,8 +283,8 @@ pub fn request_approval(
     };
     let id = format!("{task}/approval/{number}");
     match check(home, &id, &operation) {
-        Ok(()) => Ok(Ruled::Allowed),
-        Err(Refused::Order(_)) => {
+        Ok(()) if !operation.action.starts_with(DELETE_HISTORY) => Ok(Ruled::Allowed),
+        Ok(()) | Err(Refused::Order(_)) => {
             let approval = Approval {
                 id,
                 task: task.to_owned(),
@@ -329,10 +329,7 @@ pub fn decide(
         ApprovalLifetime::Once => Lifetime::Once,
         ApprovalLifetime::AlwaysV1
             if matches!(approval.risk.as_str(), "secrets" | "network")
-                || approval
-                    .operation
-                    .action
-                    .starts_with("agent/task_clean/delete_history/") =>
+                || approval.deletes_history() =>
         {
             Lifetime::Once
         }
@@ -368,6 +365,12 @@ fn executable(path: &str) -> Option<String> {
 }
 
 impl Approval {
+    #[must_use]
+    pub fn deletes_history(&self) -> bool {
+        orbist_trace::skip!("Checks the exact operation rather than the user-visible summary");
+        self.operation.action.starts_with(DELETE_HISTORY)
+    }
+
     pub fn current(&self, home: &mut Coordinator) -> bool {
         orbist_trace::skip!("Revalidates a reviewed command without tracing its arguments");
         let op = &self.operation;

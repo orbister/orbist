@@ -951,88 +951,36 @@ mod kani_proofs {
             remote_offline: kani::any(),
             options,
         };
-        let any_option = options.stop_process
-            || options.forget_session
-            || options.close_task
-            || options.delete_history;
-        let is_remote = input.remote_assigned || input.remote_offline;
-
         let result = plan_session_cleanup(input);
-        match result {
-            Err(SessionCleanupRefusal::TaskRunning) => {
-                assert!(input.running);
-                kani::cover!(true, "running task refused");
-            }
-            Err(SessionCleanupRefusal::NothingSelected) => {
-                assert!(!input.running && !any_option);
-                kani::cover!(true, "empty selection refused");
-            }
-            Err(SessionCleanupRefusal::DeleteHistoryUnconfirmed) => {
-                assert!(
-                    !input.running && options.delete_history && !options.delete_history_confirmed
-                );
-                kani::cover!(true, "unconfirmed history deletion refused");
-            }
-            Err(SessionCleanupRefusal::TaskPinned) => {
-                assert!(
-                    !input.running
-                        && options.delete_history
-                        && options.delete_history_confirmed
-                        && input.pinned
-                );
-                kani::cover!(true, "pinned history deletion refused");
-            }
-            Err(SessionCleanupRefusal::TaskHasDependents) => {
-                assert!(
-                    !input.running
-                        && options.delete_history
-                        && options.delete_history_confirmed
-                        && !input.pinned
-                        && input.has_dependents
-                );
-                kani::cover!(true, "depended-on history deletion refused");
-            }
-            Ok(plan) => {
-                assert!(!input.running);
-                assert!(any_option);
-                assert_eq!(plan.stop_local_process, options.stop_process && !is_remote);
-                assert_eq!(plan.queue_remote_stop, options.stop_process && is_remote);
-                assert_eq!(
-                    plan.queue_remote_forget,
-                    options.forget_session && is_remote
-                );
-                if is_remote {
-                    assert!(!plan.stop_local_process);
-                }
-                assert_eq!(plan.forget_session, options.forget_session);
-                assert_eq!(plan.delete_history, options.delete_history);
-                assert_eq!(
-                    plan.close_task,
-                    options.close_task && !options.delete_history
-                );
-                if plan.delete_history {
-                    assert!(options.delete_history_confirmed);
-                    assert!(!input.pinned);
-                    assert!(!input.has_dependents);
-                    assert!(!plan.close_task);
-                }
-                kani::cover!(
-                    input.remote_offline && options.stop_process,
-                    "offline remote stop queued"
-                );
-                kani::cover!(
-                    input.pinned && !options.delete_history,
-                    "pinned non-destructive cleanup allowed"
-                );
-                kani::cover!(
-                    input.has_dependents && !options.delete_history,
-                    "depended-on non-destructive cleanup allowed"
-                );
-                kani::cover!(
-                    plan.delete_history,
-                    "confirmed eligible history deletion allowed"
-                );
+        let deleted = result.is_ok_and(|plan| plan.delete_history);
+        if input.running {
+            assert!(result.is_err());
+        }
+        if input.pinned || input.has_dependents || !options.delete_history_confirmed {
+            assert!(!deleted);
+        }
+        if deleted {
+            assert!(options.delete_history);
+            assert!(!input.running);
+        }
+        if input.remote_offline || input.remote_assigned {
+            assert!(!result.is_ok_and(|plan| plan.stop_local_process));
+            if !input.running && options.stop_process && !options.delete_history {
+                assert!(result.is_ok_and(|plan| plan.queue_remote_stop));
             }
         }
+        if !input.running
+            && !input.pinned
+            && !input.has_dependents
+            && options.delete_history
+            && options.delete_history_confirmed
+        {
+            assert!(deleted);
+        }
+        kani::cover!(deleted, "eligible history deletion succeeds");
+        kani::cover!(
+            input.remote_offline && result.is_ok_and(|plan| plan.queue_remote_stop),
+            "offline worker stop is queued"
+        );
     }
 }

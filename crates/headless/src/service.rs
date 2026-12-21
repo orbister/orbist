@@ -1210,17 +1210,7 @@ impl Service {
                 ));
                 self.advance(home);
             }
-            Ok(Ruled::Allowed) => {
-                let answered = if self.may_publish(home) {
-                    settings::clean_session(home, &parsed.task, parsed.options, None)
-                        .map_or_else(|error| refused(&error), LocalReply::Output)
-                } else {
-                    refused(&Refusal::StaleGeneration)
-                };
-                self.advance(home);
-                self.publish_reply(home, reply, answered);
-            }
-            Ok(Ruled::Denied) => {
+            Ok(Ruled::Allowed | Ruled::Denied) => {
                 reply
                     .send(refused(
                         &"History deletion requires human approval bound to this task.",

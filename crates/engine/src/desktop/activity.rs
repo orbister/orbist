@@ -145,6 +145,16 @@ fn linux_proc_stat(pid: u32) -> Option<(char, u32, u32, u64)> {
     Some((state, parent, group, started))
 }
 
+#[cfg(unix)]
+fn unix_exited(pid: u32) -> bool {
+    use rustix::process::{Pid, test_kill_process};
+    orbist_trace::skip!("Only ESRCH proves absence when process metadata cannot be read");
+    i32::try_from(pid)
+        .ok()
+        .and_then(Pid::from_raw)
+        .is_some_and(|pid| test_kill_process(pid) == Err(rustix::io::Errno::SRCH))
+}
+
 #[cfg(target_os = "linux")]
 fn linux_pid_alive(pid: u32, started: u64) -> bool {
     orbist_trace::skip!("Checks whether a specific process instance is still alive");
@@ -235,15 +245,18 @@ fn linux_owned_tree(root: u32) -> Vec<(u32, u64)> {
 }
 
 #[cfg(target_os = "linux")]
-fn terminate_linux_tree(pid: u32) -> bool {
+fn terminate_linux_tree(pid: u32, expected: &Identity) -> bool {
     use rustix::process::{Pid, Signal, kill_process};
     use std::collections::BTreeMap;
     use std::time::{Duration, Instant};
 
     orbist_trace::skip!("Terminates and verifies exit of a registered Linux process tree");
     let mut tracked: BTreeMap<u32, u64> = linux_owned_tree(pid).into_iter().collect();
-    if tracked.is_empty() {
-        return true;
+    if tracked.get(&pid) != Some(&expected.started) {
+        return unix_exited(pid)
+            || linux_proc_stat(pid).is_some_and(|(state, _, _, started)| {
+                started == expected.started && matches!(state, 'Z' | 'X')
+            });
     }
     for (&target, &started) in &tracked {
         if linux_pid_alive(target, started)
@@ -258,8 +271,11 @@ fn terminate_linux_tree(pid: u32) -> bool {
     while Instant::now() < term_deadline && tracked.iter().any(|(&p, &s)| linux_pid_alive(p, s)) {
         std::thread::sleep(Duration::from_millis(10));
     }
-    for (p, s) in linux_owned_tree(pid) {
-        tracked.entry(p).or_insert(s);
+    let fresh = linux_owned_tree(pid);
+    if fresh.last() == Some(&(pid, expected.started)) {
+        for (p, s) in fresh {
+            tracked.entry(p).or_insert(s);
+        }
     }
     if tracked.iter().any(|(&p, &s)| linux_pid_alive(p, s)) {
         for (&target, &started) in &tracked {
@@ -277,7 +293,12 @@ fn terminate_linux_tree(pid: u32) -> bool {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
-    !tracked.iter().any(|(&p, &s)| linux_pid_alive(p, s))
+    tracked.iter().all(|(&pid, &started)| {
+        linux_proc_stat(pid).map_or_else(
+            || unix_exited(pid),
+            |(state, _, _, current)| current != started || matches!(state, 'Z' | 'X'),
+        )
+    })
 }
 
 #[cfg(all(unix, not(target_os = "linux")))]
@@ -312,7 +333,7 @@ fn unix_ps_snapshot() -> std::collections::BTreeMap<u32, (u32, u32, bool)> {
 }
 
 #[cfg(all(unix, not(target_os = "linux")))]
-fn terminate_unix_tree(pid: u32) -> bool {
+fn terminate_unix_tree(pid: u32, expected: &Identity) -> bool {
     use rustix::process::{Pid, Signal, kill_process};
     use std::collections::{BTreeMap, BTreeSet, VecDeque};
     use std::time::{Duration, Instant};
@@ -320,7 +341,7 @@ fn terminate_unix_tree(pid: u32) -> bool {
     orbist_trace::skip!("Terminates and verifies exit of a registered Unix process tree");
     let snap = unix_ps_snapshot();
     let Some(&(_, root_pgid, root_alive)) = snap.get(&pid) else {
-        return true;
+        return unix_exited(pid);
     };
     if !root_alive {
         return true;
@@ -363,12 +384,15 @@ fn terminate_unix_tree(pid: u32) -> bool {
             }
         }
     }
-    let tracked: BTreeMap<u32, Identity> = visited
+    let Some(tracked) = visited
         .into_iter()
-        .filter_map(|p| unix_process_identity(p).map(|id| (p, id)))
-        .collect();
-    if tracked.is_empty() {
-        return true;
+        .map(|p| unix_process_identity(p).map(|id| (p, id)))
+        .collect::<Option<BTreeMap<u32, Identity>>>()
+    else {
+        return false;
+    };
+    if tracked.get(&pid) != Some(expected) {
+        return false;
     }
     let is_still_alive = |target: u32, id: &Identity| {
         unix_ps_snapshot()
@@ -405,7 +429,13 @@ fn terminate_unix_tree(pid: u32) -> bool {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
-    !tracked.iter().any(|(&p, id)| is_still_alive(p, id))
+    let final_snapshot = unix_ps_snapshot();
+    tracked.keys().all(|&pid| {
+        unix_exited(pid)
+            || final_snapshot
+                .get(&pid)
+                .is_some_and(|&(_, _, alive)| !alive)
+    })
 }
 
 #[cfg(any(windows, test))]
@@ -454,7 +484,7 @@ fn snapshot_identity(
 #[cfg(any(windows, test))]
 fn should_terminate_instance(expected: &Identity, observed: Option<&Identity>) -> bool {
     orbist_trace::skip!("Pure check ensuring only the matching process instance is terminated");
-    observed == Some(expected)
+    expected.started != 0 && !expected.command.is_empty() && observed == Some(expected)
 }
 
 #[cfg(any(windows, test))]
@@ -470,7 +500,9 @@ fn owned_process_tree(
     let mut children: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     let mut identities: BTreeMap<u32, Identity> = BTreeMap::new();
     for (pid, parent, identity) in rows {
-        parents.insert(*pid, *parent);
+        if parents.insert(*pid, *parent).is_some() {
+            return None;
+        }
         if let Some(ppid) = *parent {
             children.entry(ppid).or_default().push(*pid);
         }
@@ -488,9 +520,10 @@ fn owned_process_tree(
     if lineage.contains(&root) {
         return None;
     }
-    let Some(root_id) = identities.get(&root).cloned() else {
-        return Some(Vec::new());
-    };
+    let root_id = identities.get(&root)?.clone();
+    if root_id.started == 0 || root_id.command.is_empty() {
+        return None;
+    }
 
     let mut visited = BTreeSet::new();
     let mut queue = VecDeque::new();
@@ -503,11 +536,19 @@ fn owned_process_tree(
         if let Some(kids) = children.get(&parent) {
             for &kid in kids {
                 if lineage.contains(&kid) || !visited.insert(kid) {
-                    continue;
+                    return None;
                 }
-                if let Some(kid_id) = identities.get(&kid).cloned() {
+                let kid_id = identities.get(&kid)?;
+                let parent_started = identities.get(&parent)?.started;
+                if kid_id.started == 0
+                    || kid_id.command.is_empty()
+                    || kid_id.started == parent_started
+                {
+                    return None;
+                }
+                if kid_id.started > parent_started {
                     queue.push_back(kid);
-                    ordered.push((kid, kid_id));
+                    ordered.push((kid, kid_id.clone()));
                 }
             }
         }
@@ -517,109 +558,95 @@ fn owned_process_tree(
 }
 
 #[cfg(windows)]
-fn windows_refresh_kind() -> sysinfo::ProcessRefreshKind {
-    orbist_trace::skip!("Selects Windows process metadata needed for identity verification");
-    sysinfo::ProcessRefreshKind::new()
-        .with_cmd(sysinfo::UpdateKind::Always)
-        .with_exe(sysinfo::UpdateKind::Always)
+fn windows_handle_identity(process: &winsafe::HPROCESS) -> Option<Identity> {
+    orbist_trace::skip!(
+        "The process image and creation time stay local to registered job matching"
+    );
+    let started = u64::from(process.GetProcessTimes().ok()?.0);
+    let image = process
+        .QueryFullProcessImageName(winsafe::co::PROCESS_NAME::WIN32)
+        .ok()?;
+    snapshot_identity(
+        started,
+        &[],
+        Some(std::path::Path::new(&image)),
+        std::ffi::OsStr::new(""),
+    )
 }
 
 #[cfg(windows)]
 fn windows_process_identity(pid: u32) -> Option<Identity> {
-    use sysinfo::{Pid, ProcessesToUpdate, System};
+    orbist_trace::skip!("Read precise creation time on a handle to the requested process");
+    let process =
+        winsafe::HPROCESS::OpenProcess(winsafe::co::PROCESS::QUERY_LIMITED_INFORMATION, false, pid)
+            .ok()?;
+    windows_handle_identity(&process)
+}
 
-    orbist_trace::skip!("Reads Windows process creation time and command via sysinfo");
-    if pid == 0 {
-        return None;
-    }
-    let target = Pid::from_u32(pid);
+#[cfg(windows)]
+fn windows_processes() -> sysinfo::System {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+    orbist_trace::skip!("Collect process ancestry without exposing arguments or environment");
     let mut system = System::new();
-    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[target]), windows_refresh_kind());
-    let proc = system.process(target)?;
-    snapshot_identity(proc.start_time(), proc.cmd(), proc.exe(), proc.name())
+    system.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
+    system
 }
 
 #[cfg(windows)]
 fn windows_snapshot_rows() -> Vec<(u32, Option<u32>, Identity)> {
-    use sysinfo::{ProcessesToUpdate, System};
-
-    orbist_trace::skip!("Snapshots Windows process table with creation times and commands");
-    let mut system = System::new();
-    system.refresh_processes_specifics(ProcessesToUpdate::All, windows_refresh_kind());
-    system
+    orbist_trace::skip!("Preserve unreadable rows so missing credentials cannot imply exit");
+    let cutoff = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |now| now.as_nanos() / 100 + 116_444_736_000_000_000);
+    windows_processes()
         .processes()
         .values()
-        .filter_map(|proc| {
-            let identity =
-                snapshot_identity(proc.start_time(), proc.cmd(), proc.exe(), proc.name())?;
-            let parent = proc.parent().map(sysinfo::Pid::as_u32);
-            Some((proc.pid().as_u32(), parent, identity))
+        .map(|process| {
+            let pid = process.pid().as_u32();
+            let parent = process.parent().map(sysinfo::Pid::as_u32);
+            let identity = windows_process_identity(pid)
+                .filter(|identity| u128::from(identity.started) <= cutoff)
+                .unwrap_or(Identity {
+                    started: 0,
+                    command: String::new(),
+                });
+            (pid, parent, identity)
         })
         .collect()
 }
 
 #[cfg(windows)]
-fn windows_kill_if_matches(target: u32, expected: &Identity) {
-    use sysinfo::{Pid, ProcessesToUpdate, System};
-
-    orbist_trace::skip!("Re-verifies Windows process identity before killing a single PID");
-    let pid = Pid::from_u32(target);
-    let mut system = System::new();
-    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), windows_refresh_kind());
-    let Some(proc) = system.process(pid) else {
-        return;
+fn terminate_windows_tree(pid: u32, registered: &Identity) -> bool {
+    use winsafe::{
+        HPROCESS,
+        co::{PROCESS, WAIT},
     };
-    let observed = snapshot_identity(proc.start_time(), proc.cmd(), proc.exe(), proc.name());
-    if should_terminate_instance(expected, observed.as_ref()) && !proc.kill() {
-        orbist_trace::err!("cannot terminate windows pid {target}");
-    }
-}
-
-#[cfg(windows)]
-fn windows_alive_matching(tracked: &std::collections::BTreeMap<u32, Identity>) -> bool {
-    orbist_trace::skip!("Checks whether any tracked Windows process instance is still alive");
-    tracked.iter().any(|(&target, expected)| {
-        should_terminate_instance(expected, windows_process_identity(target).as_ref())
-    })
-}
-
-#[cfg(windows)]
-fn terminate_windows_tree(pid: u32) -> bool {
-    use std::collections::BTreeMap;
-    use std::time::{Duration, Instant};
-
-    orbist_trace::skip!("Terminates and verifies exit of a registered Windows process tree");
-    let self_pid = std::process::id();
-    let Some(initial) = owned_process_tree(pid, self_pid, &windows_snapshot_rows()) else {
+    orbist_trace::skip!("Validate each handle before signaling and require a signaled exit");
+    let Some(tree) = owned_process_tree(pid, std::process::id(), &windows_snapshot_rows()) else {
         return false;
     };
-    if initial.is_empty() {
-        return true;
+    if !should_terminate_instance(registered, tree.last().map(|(_, identity)| identity)) {
+        return false;
     }
-    let mut tracked: BTreeMap<u32, Identity> = initial.iter().cloned().collect();
-    for (target, expected) in &initial {
-        windows_kill_if_matches(*target, expected);
-    }
-    let deadline = Instant::now() + Duration::from_millis(500);
-    while Instant::now() < deadline && windows_alive_matching(&tracked) {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    if let Some(root_expected) = tracked.get(&pid).cloned()
-        && should_terminate_instance(&root_expected, windows_process_identity(pid).as_ref())
-        && let Some(fresh) = owned_process_tree(pid, self_pid, &windows_snapshot_rows())
-    {
-        for (target, expected) in fresh {
-            tracked.entry(target).or_insert(expected);
+    let mut handles = Vec::new();
+    for (target, expected) in tree {
+        let access = PROCESS::QUERY_LIMITED_INFORMATION | PROCESS::TERMINATE | PROCESS::SYNCHRONIZE;
+        let Ok(process) = HPROCESS::OpenProcess(access, false, target) else {
+            return false;
+        };
+        if !should_terminate_instance(&expected, windows_handle_identity(&process).as_ref()) {
+            return false;
         }
-        for (&target, expected) in &tracked {
-            windows_kill_if_matches(target, expected);
-        }
-        let retry_deadline = Instant::now() + Duration::from_millis(300);
-        while Instant::now() < retry_deadline && windows_alive_matching(&tracked) {
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        handles.push(process);
     }
-    !windows_alive_matching(&tracked)
+    let mut stopped = true;
+    for process in &handles {
+        if process.WaitForSingleObject(Some(0)) != Ok(WAIT::OBJECT_0) {
+            process.TerminateProcess(1).ok();
+        }
+        stopped &= process.WaitForSingleObject(Some(800)) == Ok(WAIT::OBJECT_0);
+    }
+    stopped
 }
 
 impl Processes for HostProcesses {
@@ -649,19 +676,46 @@ impl Processes for HostProcesses {
         }
     }
 
-    fn terminate(&mut self, pid: u32) -> bool {
-        orbist_trace::skip!("Terminates a verified registered process tree and confirms exit");
-        #[cfg(target_os = "linux")]
+    fn confirmed_exited(&self, pid: u32) -> bool {
+        orbist_trace::skip!("Distinguish absent processes from unreadable identities");
+        #[cfg(unix)]
         {
-            terminate_linux_tree(pid)
-        }
-        #[cfg(all(unix, not(target_os = "linux")))]
-        {
-            terminate_unix_tree(pid)
+            unix_exited(pid)
         }
         #[cfg(windows)]
         {
-            terminate_windows_tree(pid)
+            let system = windows_processes();
+            system
+                .process(sysinfo::Pid::from_u32(std::process::id()))
+                .is_some()
+                && system.process(sysinfo::Pid::from_u32(pid)).is_none()
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = pid;
+            false
+        }
+    }
+
+    fn terminate(&mut self, pid: u32) -> bool {
+        orbist_trace::skip!("Refuse an unverifiable root before collecting descendants");
+        self.identity(pid)
+            .is_some_and(|id| self.terminate_registered(pid, &id))
+    }
+
+    fn terminate_registered(&mut self, pid: u32, expected: &Identity) -> bool {
+        orbist_trace::skip!("Terminates a verified registered process tree and confirms exit");
+        #[cfg(target_os = "linux")]
+        {
+            terminate_linux_tree(pid, expected)
+        }
+        #[cfg(all(unix, not(target_os = "linux")))]
+        {
+            terminate_unix_tree(pid, expected)
+        }
+        #[cfg(windows)]
+        {
+            terminate_windows_tree(pid, expected)
         }
         #[cfg(not(any(unix, windows)))]
         {
@@ -1029,10 +1083,53 @@ mod tests {
         ];
         assert_eq!(owned_process_tree(10, 20, &rows), None);
         assert_eq!(owned_process_tree(20, 20, &rows), None);
-        assert_eq!(owned_process_tree(999, 20, &rows), Some(Vec::new()));
+        assert_eq!(owned_process_tree(999, 20, &rows), None);
         let pids: Option<Vec<u32>> = owned_process_tree(30, 20, &rows)
             .map(|tree| tree.into_iter().map(|(pid, _)| pid).collect());
         assert_eq!(pids, Some(vec![32, 31, 30]));
+    }
+
+    #[test]
+    fn owned_process_tree_refuses_unreadable_root_or_descendant() {
+        let root = (30, Some(10), id(10, "agent"));
+        let unreadable = (31, Some(30), id(0, "unknown"));
+        assert_eq!(
+            owned_process_tree(31, 20, std::slice::from_ref(&unreadable)),
+            None
+        );
+        assert_eq!(owned_process_tree(30, 20, &[root, unreadable]), None);
+    }
+
+    #[test]
+    fn owned_process_tree_excludes_previous_parent_instances() {
+        let rows = [
+            (30, Some(10), id(100, "agent")),
+            (31, Some(30), id(99, "unrelated")),
+            (32, Some(31), id(102, "also unrelated")),
+            (33, Some(30), id(101, "child")),
+        ];
+        assert_eq!(
+            owned_process_tree(30, 20, &rows),
+            Some(vec![(33, id(101, "child")), (30, id(100, "agent"))])
+        );
+    }
+
+    #[test]
+    fn owned_process_tree_refuses_cycles_and_ambiguous_birth_order() {
+        let mut rows = [
+            (30, Some(31), id(10, "agent")),
+            (31, Some(30), id(11, "child")),
+        ];
+        assert_eq!(owned_process_tree(30, 20, &rows), None);
+        rows[0] = (30, Some(10), id(11, "agent"));
+        assert_eq!(owned_process_tree(30, 20, &rows), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn host_refuses_to_claim_it_stopped_itself() {
+        use orbist_fleet::Processes as _;
+        assert!(!super::HostProcesses.terminate(std::process::id()));
     }
 
     #[test]
@@ -1058,7 +1155,7 @@ mod tests {
         assert!(host.supports_identity());
         assert!(host.identity(std::process::id()).is_some());
         assert_eq!(host.identity(0), None);
-        assert!(!terminate_windows_tree(std::process::id()));
+        assert!(!HostProcesses.terminate(std::process::id()));
 
         let mut target = Command::new("cmd")
             .args(["/C", "ping -n 60 127.0.0.1 >nul"])
@@ -1079,10 +1176,12 @@ mod tests {
             command: target_id.command.clone(),
         };
         assert!(!should_terminate_instance(&mismatched, Some(&target_id)));
-        assert!(terminate_windows_tree(target.id()));
+        assert!(!terminate_windows_tree(target.id(), &mismatched));
+        assert!(target.try_wait().unwrap().is_none());
+        assert!(terminate_windows_tree(target.id(), &target_id));
         assert!(target.wait().is_ok());
         assert!(sibling.try_wait().unwrap().is_none());
-        drop(sibling.kill());
+        assert!(HostProcesses.terminate(sibling.id()));
         drop(sibling.wait());
     }
 }
