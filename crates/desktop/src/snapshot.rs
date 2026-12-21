@@ -203,7 +203,6 @@ fn settings_state(name: &str) -> Option<State> {
         let long = rule == "-long";
         return Some(State {
             workspace: FixtureWorkspace::crowded(),
-            tab: Some(SettingsTab::AutomationRule(0)),
             prepare: Some(if long {
                 |shell, window, cx| {
                     crate::locale::choose("Deutsch");
@@ -211,7 +210,10 @@ fn settings_state(name: &str) -> Option<State> {
                     shell.run_setting(&Intent::PreviewRule(0), window, cx);
                 }
             } else {
-                |shell, window, cx| shell.run_setting(&Intent::PreviewRule(0), window, cx)
+                |shell, window, cx| {
+                    shell.show_settings(SettingsTab::AutomationRule(0), window, cx);
+                    shell.run_setting(&Intent::PreviewRule(0), window, cx);
+                }
             }),
             ..open(Overlay::Settings)
         });

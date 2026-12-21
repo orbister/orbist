@@ -1025,6 +1025,15 @@ impl Rule {
 }
 
 #[must_use]
+pub fn format_schedule(frequency: &str, time: &str) -> String {
+    if time.is_empty() {
+        frequency.to_owned()
+    } else {
+        format!("{frequency} at {time}")
+    }
+}
+
+#[must_use]
 pub fn sentence(when: &str, what: &str, only_if: &str) -> String {
     if only_if.is_empty() {
         format!("When {when}, {what}")

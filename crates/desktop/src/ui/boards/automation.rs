@@ -538,6 +538,7 @@ fn week(rule: &Rule) -> AnyElement {
 }
 
 fn exact(rule: &Rule, state: &PageState) -> AnyElement {
+    orbist_trace::skip!("Render rule exact text, preview and state");
     let declared = rule.declared();
     let preview = state
         .rule

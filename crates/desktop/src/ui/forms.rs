@@ -246,11 +246,7 @@ impl Shell {
         let (frequency, _) = rule.schedule();
         let time = read(&self.forms.time);
         let draft = RuleDraft {
-            when: if time.is_empty() {
-                frequency.to_owned()
-            } else {
-                tr!("{frequency} at {time}", frequency = frequency, time = time)
-            },
+            when: crate::sources::format_schedule(frequency, &time),
             what: read(&self.forms.what),
             only_if: read(&self.forms.only_if),
             minutes: read(&self.forms.minutes).parse().unwrap_or(rule.minutes),

@@ -479,13 +479,16 @@ fn the_schedule_preview_stays_inside_its_card(cx: &mut TestAppContext) {
         FixtureWorkspace::crowded(),
         SettingsTab::AutomationRule(0),
     );
-    click(cx, "Preview");
-    cx.run_until_parked();
-    assert_seen(cx, &["Next:"]);
     let mut problems = Vec::new();
-    for language in ["English", "Deutsch"] {
+    for (language, preview_button, next_prefix) in [
+        ("English", "Preview", "Next:"),
+        ("Deutsch", "Vorschau", "Als Nächstes:"),
+    ] {
         orbist_desktop::locale::choose(language);
         common::show_settings(&shell, cx, SettingsTab::AutomationRule(0));
+        click(cx, preview_button);
+        cx.run_until_parked();
+        assert_seen(cx, &[next_prefix]);
         for width in [1440.0, MINIMUM_WINDOW.0] {
             cx.simulate_resize(size(px(width), px(9000.0)));
             problems.extend(common::containment_problems(
