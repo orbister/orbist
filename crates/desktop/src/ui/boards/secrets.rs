@@ -478,6 +478,16 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         ),
         vec![
             keyring(&board, cx),
+            if !board.unlocked {
+                let locked_note = tr!(
+                    "A copy may still be stored. Unlock the keyring or start Secret Service, then select Check again to manage or end access."
+                );
+                label(locked_note)
+                    .child(super::quiet(locked_note))
+                    .into_any_element()
+            } else {
+                div().into_any_element()
+            },
             label(notice.clone())
                 .child(super::quiet(notice))
                 .into_any_element(),

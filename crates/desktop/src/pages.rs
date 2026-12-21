@@ -883,7 +883,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         Intent::Account(id, change) => sources.change_account(id, *change),
         Intent::RunLimits(limits) => state.settings_error = sources.set_limits(limits).err(),
         Intent::EndAccess(name, usage) => {
-            state.settings_error = sources.end_access(name, usage).err()
+            state.settings_error = sources.end_access(name, usage).err();
         }
         Intent::RoutingMode(..)
         | Intent::Model(..)

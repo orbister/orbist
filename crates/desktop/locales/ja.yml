@@ -2024,3 +2024,4 @@ _version: 1
 "{title} · device verification": "{title} · デバイス検証"
 "Ask your first mate…": "一等航海士に依頼…"
 "Expiry unknown": "有効期限不明"
+"A copy may still be stored. Unlock the keyring or start Secret Service, then select Check again to manage or end access.": "コピーがまだ保存されている可能性があります。キーリングのロックを解除するか Secret Service を起動してから、「もう一度確認」を選んで管理またはアクセスを終了してください。"

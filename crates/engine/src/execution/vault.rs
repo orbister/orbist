@@ -205,6 +205,12 @@ impl DeviceVault {
         }
         for name in names {
             let record = self.storage(&name)?;
+            if matches!(record.authority, Authority::Removing) {
+                if self.finish_remove(&name, &record).is_err() {
+                    orbist_trace::event!("vault.inactive_cleanup_pending");
+                }
+                continue;
+            }
             match self.load_locked(&name, &record) {
                 Ok(Some(value)) => Scrubber::protect(&value),
                 Ok(None) => {}
@@ -254,6 +260,7 @@ impl DeviceVault {
         let marker = store.read_value(&source, 6)?;
         let sealed = store.read_value(&file, MAX_SEALED)?;
         let authority = match (marker.as_deref().map(Vec::as_slice), sealed) {
+            (Some(b"remove"), _) => Authority::Removing,
             (Some(b"native" | b"other"), stale) => {
                 if let Some(mut bytes) = stale {
                     sealed::open(&store.master(false)?, &entry, &mut bytes)?;
@@ -290,6 +297,7 @@ enum Authority {
     Unmarked,
     Native,
     Sealed(Option<SecretString>),
+    Removing,
 }
 
 struct Record {
@@ -322,7 +330,7 @@ fn startup_cleanup(authority: &Authority, pending_native: bool) -> (bool, bool) 
     match authority {
         Authority::Native => (true, false),
         Authority::Sealed(_) => (pending_native, pending_native),
-        Authority::Unmarked => (false, false),
+        Authority::Unmarked | Authority::Removing => (false, false),
     }
 }
 
@@ -334,6 +342,10 @@ fn startup_preserves_authoritative_slots() {
     assert_eq!(startup_cleanup(&Authority::Native, pending), (true, false));
     assert_eq!(
         startup_cleanup(&Authority::Unmarked, pending),
+        (false, false)
+    );
+    assert_eq!(
+        startup_cleanup(&Authority::Removing, pending),
         (false, false)
     );
     assert_eq!(
@@ -406,6 +418,10 @@ const MAX_SEALED: u64 = 64 * 1024 + 128;
 impl DeviceVault {
     fn load_locked(&self, name: &str, record: &Record) -> Result<Option<SecretString>, VaultError> {
         orbist_trace::skip!("Legacy migration verifies credentials under the vault lock");
+        if matches!(record.authority, Authority::Removing) {
+            self.finish_remove(name, record)?;
+            return Ok(None);
+        }
         if let Authority::Sealed(secret) = &record.authority {
             if record.legacy.is_some() {
                 record.store.remove(name)?;
@@ -439,6 +455,16 @@ impl DeviceVault {
         self.rotate(record, &secret)?;
         record.store.remove(name)?;
         Ok(Some(secret))
+    }
+
+    fn finish_remove(&self, name: &str, record: &Record) -> Result<(), VaultError> {
+        orbist_trace::skip!("Finish deleting revoked credential slots and metadata");
+        self.keyring
+            .remove(&record.inactive())
+            .and_then(|()| self.keyring.remove(&record.entry))?;
+        record.store.remove(name)?;
+        record.store.remove(&record.file)?;
+        record.store.remove(&record.source)
     }
 
     fn cleanup_inactive(&self, inactive: &str) -> bool {
@@ -513,6 +539,10 @@ impl DeviceVault {
 impl Vault for DeviceVault {
     fn contains(&self, name: &str) -> Result<bool, VaultError> {
         let record = self.storage(name)?;
+        if matches!(record.authority, Authority::Removing) {
+            self.finish_remove(name, &record)?;
+            return Ok(false);
+        }
         if let Authority::Sealed(secret) = &record.authority {
             return Ok(secret.is_some());
         }
@@ -538,6 +568,11 @@ impl Vault for DeviceVault {
         orbist_trace::skip!("Protect the new credential before storage or use");
         Scrubber::protect(secret);
         let mut record = self.storage(name)?;
+        if matches!(record.authority, Authority::Removing) {
+            self.finish_remove(name, &record)?;
+            drop(record);
+            record = self.storage(name)?;
+        }
         if record.legacy.is_some() {
             self.load_locked(name, &record)?;
             drop(record);
@@ -582,7 +617,8 @@ impl Vault for DeviceVault {
         name: &str,
         create: &dyn Fn() -> Result<SecretString, VaultError>,
     ) -> Result<SecretString, VaultError> {
-        let record = self.storage(name)?;
+        let mut record = self.storage(name)?;
+        let removing = matches!(record.authority, Authority::Removing);
         let headless = match self.load_locked(name, &record) {
             Ok(Some(secret)) => {
                 Scrubber::protect(&secret);
@@ -592,6 +628,10 @@ impl Vault for DeviceVault {
             Err(error) if record.headless(&error) => true,
             Err(error) => return Err(error),
         };
+        if removing {
+            drop(record);
+            record = self.storage(name)?;
+        }
         if name == super::spill::KEY_NAME {
             match self
                 .folder
@@ -616,6 +656,9 @@ impl Vault for DeviceVault {
 
     fn remove(&self, name: &str) -> Result<(), VaultError> {
         let record = self.storage(name)?;
+        if matches!(record.authority, Authority::Removing) {
+            return self.finish_remove(name, &record);
+        }
         orbist_trace::skip!("Remove both credential slots without recording identifiers");
         match self
             .keyring
@@ -623,6 +666,7 @@ impl Vault for DeviceVault {
             .and_then(|()| self.keyring.remove(&record.entry))
         {
             Ok(()) => {
+                record.store.write(&record.source, b"remove")?;
                 record.store.remove(name)?;
                 record.store.remove(&record.file)?;
                 record.store.remove(&record.source)

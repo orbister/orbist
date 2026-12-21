@@ -2024,3 +2024,4 @@ _version: 1
 "{title} · device verification": "{title} · vérification de l’appareil"
 "Ask your first mate…": "Demandez à votre second…"
 "Expiry unknown": "Expiration inconnue"
+"A copy may still be stored. Unlock the keyring or start Secret Service, then select Check again to manage or end access.": "Une copie peut encore être stockée. Déverrouillez le trousseau ou démarrez Secret Service, puis sélectionnez « Vérifier de nouveau » pour gérer ou mettre fin à l’accès."

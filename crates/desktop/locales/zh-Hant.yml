@@ -2005,3 +2005,4 @@ _version: 1
 "{title} · device verification": "{title} · 裝置驗證"
 "Ask your first mate…": "向大副提問…"
 "Expiry unknown": "到期時間未知"
+"A copy may still be stored. Unlock the keyring or start Secret Service, then select Check again to manage or end access.": "複本可能仍已儲存。請解鎖鑰匙圈或啟動 Secret Service，然後選擇「再檢查一次」以管理或結束存取。"

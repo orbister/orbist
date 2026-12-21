@@ -2024,3 +2024,4 @@ _version: 1
 "{title} · device verification": "{title} · проверка устройства"
 "Ask your first mate…": "Попросите старпома…"
 "Expiry unknown": "Срок действия неизвестен"
+"A copy may still be stored. Unlock the keyring or start Secret Service, then select Check again to manage or end access.": "Копия может всё ещё храниться. Разблокируйте связку ключей или запустите Secret Service, затем выберите «Проверить снова», чтобы управлять доступом или закрыть доступ."

@@ -472,6 +472,7 @@ fn locked_keyring_hides_credential_actions_until_retry(cx: &mut TestAppContext) 
         cx,
         &[
             "Keyring: system keyring · locked",
+            "A copy may still be stored. Unlock the keyring or start Secret Service, then select Check again to manage or end access.",
             "NPM_TOKEN: codex may use it for FM3K-121",
             "Expiry unknown",
         ],
@@ -495,6 +496,10 @@ fn locked_keyring_hides_credential_actions_until_retry(cx: &mut TestAppContext) 
             "Expiry unknown",
         ],
     );
+    assert!(!seen(
+        cx,
+        "A copy may still be stored. Unlock the keyring or start Secret Service, then select Check again to manage or end access."
+    ));
     #[cfg(unix)]
     assert_seen(cx, &["NPM_TOKEN: Check secret"]);
 }

@@ -334,4 +334,243 @@ mod tests {
             assert_eq!(open().load("key").unwrap().unwrap().expose_secret(), next);
         }
     }
+
+    #[test]
+    fn end_access_resumes_tombstone_cleanup_after_fault_at_each_step() {
+        use crate::execution::vault::store::{StoreFault, inject_fault};
+        for target in ["desktop-KEY", ".sealed-desktop-KEY", ".source-desktop-KEY"] {
+            for panic in [false, true] {
+                let data = tempfile::tempdir().unwrap();
+                let ring = Arc::new(Memory::default());
+                let open = || TaskVault {
+                    device: DeviceVault::with_keyring(data.path(), Box::new(ring.clone())),
+                    scope: "Settings",
+                };
+                open().store("KEY", &"original".into()).unwrap();
+                let store = Store::open(&open().device.folder).unwrap();
+                store.write("desktop-KEY", b"legacy").unwrap();
+                store.write(".sealed-desktop-KEY", b"stale").unwrap();
+                drop(store);
+                let result = {
+                    let _fault = inject_fault(StoreFault::Remove {
+                        name: target.to_owned(),
+                        panic,
+                    });
+                    std::panic::catch_unwind(|| open().remove("KEY"))
+                };
+                if panic {
+                    assert!(result.is_err(), "{target}");
+                } else {
+                    assert!(result.unwrap().is_err(), "{target}");
+                }
+                assert!(ring.secrets.lock().unwrap().is_empty(), "{target}");
+                assert_eq!(
+                    std::fs::read(open().device.folder.join(".source-desktop-KEY")).unwrap(),
+                    b"remove",
+                    "{target}"
+                );
+                open().device.protect_output().unwrap();
+                assert!(open().load("KEY").unwrap().is_none(), "{target}");
+                assert!(!open().contains("KEY").unwrap(), "{target}");
+                for leftover in ["desktop-KEY", ".sealed-desktop-KEY", ".source-desktop-KEY"] {
+                    assert!(!open().device.folder.join(leftover).exists(), "{leftover}");
+                }
+            }
+        }
+        let data = tempfile::tempdir().unwrap();
+        let ring = Arc::new(Memory::default());
+        let open = || TaskVault {
+            device: DeviceVault::with_keyring(data.path(), Box::new(ring.clone())),
+            scope: "Settings",
+        };
+        open().store("KEY", &"original".into()).unwrap();
+        {
+            let _fault = inject_fault(StoreFault::Write {
+                name: ".source-desktop-KEY".to_owned(),
+                panic: false,
+            });
+            assert!(open().remove("KEY").is_err());
+        }
+        let store = Store::open(&open().device.folder).unwrap();
+        store.write(".source-desktop-KEY", b"remove").unwrap();
+        drop(store);
+        let offline = DeviceVault::with_keyring(
+            data.path(),
+            Box::new(crate::execution::vault::tests::Broken),
+        );
+        offline.protect_output().unwrap();
+        assert!(offline.load("desktop-KEY").is_err());
+        assert!(offline.contains("desktop-KEY").is_err());
+        assert!(open().load("KEY").unwrap().is_none());
+        assert!(!open().device.folder.join(".source-desktop-KEY").exists());
+        let store = Store::open(&open().device.folder).unwrap();
+        store.write(".source-desktop-KEY", b"remove").unwrap();
+        drop(store);
+        open().store("KEY", &"fresh".into()).unwrap();
+        assert_eq!(
+            secrecy::ExposeSecret::expose_secret(&open().load("KEY").unwrap().unwrap()),
+            "fresh"
+        );
+        assert_eq!(
+            std::fs::read(open().device.folder.join(".source-desktop-KEY")).unwrap(),
+            b"native"
+        );
+    }
+
+    #[test]
+    fn replacement_handles_marker_write_and_sync_faults() {
+        use crate::execution::vault::store::{StoreFault, inject_fault};
+        use secrecy::ExposeSecret;
+        let data = tempfile::tempdir().unwrap();
+        let ring = Arc::new(Memory::default());
+        let open = || TaskVault {
+            device: DeviceVault::with_keyring(data.path(), Box::new(ring.clone())),
+            scope: "Settings",
+        };
+        open().store("KEY", &"original".into()).unwrap();
+        {
+            let _fault = inject_fault(StoreFault::Write {
+                name: ".source-desktop-KEY".to_owned(),
+                panic: false,
+            });
+            assert!(open().store("KEY", &"candidate".into()).is_err());
+        }
+        assert_eq!(ring.secrets.lock().unwrap().len(), 1);
+        assert_eq!(
+            open().load("KEY").unwrap().unwrap().expose_secret(),
+            "original"
+        );
+        let crash = {
+            let _fault = inject_fault(StoreFault::Write {
+                name: ".source-desktop-KEY".to_owned(),
+                panic: true,
+            });
+            std::panic::catch_unwind(|| open().store("KEY", &"candidate".into()))
+        };
+        assert!(crash.is_err());
+        assert_eq!(ring.secrets.lock().unwrap().len(), 2);
+        open().device.protect_output().unwrap();
+        assert_eq!(ring.secrets.lock().unwrap().len(), 1);
+        assert_eq!(
+            open().load("KEY").unwrap().unwrap().expose_secret(),
+            "original"
+        );
+        {
+            let _fault = inject_fault(StoreFault::Sync { fail: true });
+            open().store("KEY", &"second".into()).unwrap();
+            assert_eq!(ring.secrets.lock().unwrap().len(), 2);
+            open().device.protect_output().unwrap();
+            assert_eq!(ring.secrets.lock().unwrap().len(), 2);
+        }
+        open().device.protect_output().unwrap();
+        assert_eq!(ring.secrets.lock().unwrap().len(), 1);
+        assert_eq!(
+            open().load("KEY").unwrap().unwrap().expose_secret(),
+            "second"
+        );
+        #[cfg(unix)]
+        {
+            use crate::execution::vault::tests::Broken;
+            let data = tempfile::tempdir().unwrap();
+            let ring = Arc::new(Memory::default());
+            let offline = || DeviceVault::with_keyring(data.path(), Box::new(Broken));
+            let online = || DeviceVault::with_keyring(data.path(), Box::new(ring.clone()));
+            offline().store("key", &"sealed-v1".into()).unwrap();
+            {
+                let _fault = inject_fault(StoreFault::Write {
+                    name: ".source-key".to_owned(),
+                    panic: false,
+                });
+                assert!(online().store("key", &"native-v2".into()).is_err());
+            }
+            assert!(ring.secrets.lock().unwrap().is_empty());
+            assert_eq!(
+                offline().load("key").unwrap().unwrap().expose_secret(),
+                "sealed-v1"
+            );
+            {
+                let _fault = inject_fault(StoreFault::Sync { fail: true });
+                assert!(online().store("key", &"native-v2".into()).is_err());
+            }
+            assert!(ring.secrets.lock().unwrap().is_empty());
+            assert_eq!(
+                offline().load("key").unwrap().unwrap().expose_secret(),
+                "sealed-v1"
+            );
+            let store = Store::open(&online().folder).unwrap();
+            store.write(".source-key", b"staged").unwrap();
+            drop(store);
+            {
+                let _fault = inject_fault(StoreFault::Write {
+                    name: ".source-key".to_owned(),
+                    panic: false,
+                });
+                assert!(online().store("key", &"native-v2".into()).is_err());
+            }
+            assert!(ring.secrets.lock().unwrap().is_empty());
+            online().protect_output().unwrap();
+            assert_eq!(
+                std::fs::read(online().folder.join(".source-key")).unwrap(),
+                b"sealed"
+            );
+            assert_eq!(
+                offline().load("key").unwrap().unwrap().expose_secret(),
+                "sealed-v1"
+            );
+            let store = Store::open(&online().folder).unwrap();
+            store.write(".source-key", b"staged").unwrap();
+            drop(store);
+            {
+                let _fault = inject_fault(StoreFault::Sync { fail: true });
+                online().store("key", &"native-v2".into()).unwrap();
+                assert!(online().folder.join(".sealed-key").exists());
+            }
+            online().protect_output().unwrap();
+            assert!(!online().folder.join(".sealed-key").exists());
+            assert_eq!(
+                online().load("key").unwrap().unwrap().expose_secret(),
+                "native-v2"
+            );
+        }
+    }
+
+    #[test]
+    fn old_single_slot_layout_upgrades_and_downgrade_writes_are_ignored() {
+        use secrecy::ExposeSecret;
+        let data = tempfile::tempdir().unwrap();
+        let ring = Arc::new(Memory::default());
+        let open = || DeviceVault::with_keyring(data.path(), Box::new(ring.clone()));
+        let single_slot = open().entry("key");
+        ring.store(&single_slot, &"pre-marker".into()).unwrap();
+        assert!(!open().folder.join(".source-key").exists());
+        assert_eq!(
+            open().load("key").unwrap().unwrap().expose_secret(),
+            "pre-marker"
+        );
+        assert_eq!(
+            std::fs::read(open().folder.join(".source-key")).unwrap(),
+            b"native"
+        );
+        open().store("key", &"rotated".into()).unwrap();
+        assert_eq!(
+            std::fs::read(open().folder.join(".source-key")).unwrap(),
+            b"other"
+        );
+        assert!(!ring.secrets.lock().unwrap().contains_key(&single_slot));
+        ring.store(&single_slot, &"downgrade-stale".into()).unwrap();
+        assert_eq!(
+            open().load("key").unwrap().unwrap().expose_secret(),
+            "rotated"
+        );
+        open().protect_output().unwrap();
+        assert!(!ring.secrets.lock().unwrap().contains_key(&single_slot));
+        assert_eq!(ring.secrets.lock().unwrap().len(), 1);
+        assert_eq!(
+            open().load("key").unwrap().unwrap().expose_secret(),
+            "rotated"
+        );
+        for marker in [b"other".as_slice(), b"staged", b"remove"] {
+            assert!(!matches!(marker, b"native" | b"sealed"));
+        }
+    }
 }

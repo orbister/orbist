@@ -1822,7 +1822,10 @@ fn credential_writes_keep_values_out_of_sync_and_recovery_records() {
         let mut view = current(&service);
         view.sync.policy.secrets = Some(Id::new(7).unwrap());
         let snapshot = Runtime::snapshot(&view);
-        assert!(!snapshot.is_empty());
+        assert_ne!(
+            snapshot,
+            [] as [(orbist_cloud::Category, serde_json::Value); 0]
+        );
         for (_, value) in snapshot {
             let text = value.to_string();
             assert!(!text.contains("private-canary") && !text.contains(name));
