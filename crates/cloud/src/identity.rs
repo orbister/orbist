@@ -98,12 +98,11 @@ impl Profile {
             issuer,
             subject: subject.subject.clone(),
         });
-        let display_name = claims
-            .login
-            .into_iter()
-            .chain([claims.email])
-            .find(|name| visible_name(name))
-            .unwrap_or_else(|| subject.subject.clone());
+        let display_name = match claims.login {
+            Some(login) if visible_name(&login) => login,
+            _ if visible_name(&claims.email) => claims.email,
+            _ => subject.subject.clone(),
+        };
         Ok(Some(IdentityView {
             subject,
             display_name,
@@ -271,20 +270,39 @@ mod proofs {
     #[kani::unwind(33)]
     #[kani::stub(crate::envelope::random, nonce)]
     #[kani::stub(super::visible_name, ascii_name)]
-    fn profile_sign_in__expiry_and_discovery_gate_publication() {
+    fn profile_sign_in__discovery_failure_never_publishes_a_subject() {
         let mut profile = Profile::default();
-        let fault = if kani::any() { 0 } else { 7 };
+        let now = kani::any();
+        let client = Client {
+            fault: 7,
+            expires: kani::any(),
+            discovered: Cell::new(false),
+        };
+        let result = profile.sign_in(SignIn::Provider(Issuer::GitHub), &client, "a", now);
+        assert_eq!(client.discovered.get(), now < client.expires);
+        assert!(result.is_err());
+        assert!(profile.signed_in.is_none());
+        kani::cover!(client.discovered.get() && result.is_err());
+        std::mem::forget((profile, result));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(33)]
+    #[kani::stub(crate::envelope::random, nonce)]
+    #[kani::stub(super::visible_name, ascii_name)]
+    fn profile_sign_in__only_unexpired_claims_publish_after_discovery() {
+        let mut profile = Profile::default();
         let now = kani::any();
         let expires = kani::any();
         let client = Client {
-            fault,
+            fault: 0,
             expires,
             discovered: Cell::new(false),
         };
         let result = profile.sign_in(SignIn::Provider(Issuer::GitHub), &client, "a", now);
         let discovered = now < expires;
         assert_eq!(client.discovered.get(), discovered);
-        assert_eq!(profile.signed_in.is_some(), fault == 0 && now < expires);
+        assert_eq!(profile.signed_in.is_some(), discovered);
         assert_eq!(result.is_ok(), profile.signed_in.is_some());
         if let Ok(Some(view)) = &result {
             assert_eq!(view.display_name, "l");
@@ -294,8 +312,7 @@ mod proofs {
             assert!(result.is_err());
         }
         kani::cover!(result.is_ok() && expires == u64::MAX);
-        kani::cover!(now == expires && fault == 0 && !discovered);
-        kani::cover!(discovered && result.is_err());
+        kani::cover!(now == expires && !discovered);
         std::mem::forget((profile, result));
     }
 }
