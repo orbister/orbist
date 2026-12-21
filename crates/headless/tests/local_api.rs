@@ -708,6 +708,10 @@ fn approval_requires_a_person_outside_the_managed_run() {
                 request: Box::new(approve(id.clone())),
             },
             LocalRequest::ApproveAlways { approval: id },
+            LocalRequest::EditRule {
+                rule: 1,
+                edit: orbist_protocol::local::RuleEdit::Approve("saved".into()),
+            },
         ];
         let mut replies = Vec::new();
         for request in requests {
@@ -718,7 +722,9 @@ fn approval_requires_a_person_outside_the_managed_run() {
         } else {
             "attached"
         };
-        fs::write(state.join(label), serde_json::to_vec(&replies).unwrap()).unwrap();
+        let output = state.join(format!("{label}.tmp"));
+        fs::write(&output, serde_json::to_vec(&replies).unwrap()).unwrap();
+        fs::rename(output, state.join(label)).unwrap();
         return;
     }
     let dir = scratch("local-approval-caller");
@@ -730,7 +736,7 @@ fn approval_requires_a_person_outside_the_managed_run() {
     );
     let script = ASKS.replace(
         "read reply",
-        &format!("{client_cmd}\n(/bin/sh -c \"DETACHED=1 {client_cmd} &\")\nread reply"),
+        &format!("(unset ORBIST_MANAGED_RUN; {client_cmd})\n(/bin/sh -c \"DETACHED=1 {client_cmd} &\")\nread reply"),
     );
     let bin = agent(&dir, &script);
     let (_home, _) = coordinator(&state, &bin, &[]);
