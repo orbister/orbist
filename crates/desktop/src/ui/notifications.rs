@@ -63,6 +63,7 @@ impl Source {
 }
 
 struct Toast {
+    topic: Topic,
     severity: Severity,
     details: bool,
     announced: bool,
@@ -250,6 +251,7 @@ impl Feed {
             }
             t.text = text;
             t.severity = severity;
+            t.topic = topic;
             t.details = false;
             t.announced = false;
             t.remaining = LIFETIME;
@@ -262,6 +264,7 @@ impl Feed {
         orbist_trace::event!("desktop.notification_arrived","sequence":self.sequence);
         self.record(self.sequence, topic, severity, pinned);
         self.entries.push(Toast {
+            topic,
             id: self.sequence,
             severity,
             details: false,
@@ -817,7 +820,19 @@ impl Shell {
         let actions = self.recovery_actions(t, cx);
         let (label, glyph) = t.severity.label();
         let (source, impact) = t.source.description();
-        let title = format!("{label} · {source}");
+        let subject = match t.topic {
+            Topic::Account => tr!("Account"),
+            Topic::Purge | Topic::Delete => tr!("This computer"),
+            Topic::Outbox => tr!("Unsent message"),
+            Topic::General => source,
+            topic => topic.label(),
+        };
+        let title = match &t.source {
+            Source::Service(device) if !device.trim().is_empty() => {
+                format!("{label} · {subject} · {device}")
+            }
+            _ => format!("{label} · {subject}"),
+        };
         let role = if t.announced {
             Role::Label
         } else if t.severity == Severity::Error {
@@ -826,6 +841,11 @@ impl Shell {
             Role::Status
         };
         let diagnostic = t.source == Source::Message && t.severity == Severity::Error;
+        let impact = if diagnostic && t.topic == Topic::Service {
+            tr!("Review service status before retrying.")
+        } else {
+            impact
+        };
         let confirming = matches!(t.source, Source::Service(_)) && self.pages.confirming_retry;
         let disclosure = !confirming && (diagnostic || t.text.len() > 150 || t.text.contains('\n'));
         let message = if disclosure && !t.details {
