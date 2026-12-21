@@ -1,4 +1,5 @@
 mod appearance;
+pub(super) use appearance::ThemeBuilder;
 mod automation;
 pub(super) mod cloud;
 mod devices;

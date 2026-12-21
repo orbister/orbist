@@ -15,6 +15,8 @@ pub const SIZES: [u16; 6] = [80, 90, 100, 110, 125, 150];
 #[allow(clippy::struct_excessive_bools)]
 pub struct Appearance {
     pub theme: usize,
+    #[serde(default)]
+    pub custom_theme: Option<String>,
     pub language: String,
     pub scale: u16,
     pub reduced_motion: bool,
@@ -31,6 +33,27 @@ pub struct Appearance {
     pub reading_font: usize,
     pub code_font: usize,
     pub style: usize,
+}
+
+impl Appearance {
+    /// Resets display preferences without changing language, sound or unrelated settings.
+    pub fn reset_display(&mut self) {
+        orbist_trace::skip!("Pure display-preference reset keeping language and sound");
+        self.theme = 0;
+        self.custom_theme = None;
+        self.scale = 100;
+        self.reduced_motion = false;
+        self.wash = 40;
+        self.crew_model_names = true;
+        self.side_by_side = true;
+        self.keep_maximized = false;
+        self.card_size = 0;
+        self.group_crew = true;
+        self.app_font = 0;
+        self.reading_font = 0;
+        self.code_font = 0;
+        self.style = 0;
+    }
 }
 
 pub const CARD_SIZES: [&str; 4] = ["Usual", "Wide", "Full", "Maximized"];

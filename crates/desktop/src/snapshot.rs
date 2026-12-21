@@ -190,6 +190,79 @@ fn settings_state(name: &str) -> Option<State> {
             ..open(Overlay::Settings)
         });
     }
+    if name == "settings-appearance-tokyo-night" {
+        return Some(State {
+            tab: Some(SettingsTab::Appearance),
+            prepare: Some(|shell, window, cx| {
+                shell.run_setting(&Intent::Theme(2), window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    if name == "settings-appearance-dracula" {
+        return Some(State {
+            tab: Some(SettingsTab::Appearance),
+            prepare: Some(|shell, window, cx| {
+                shell.run_setting(&Intent::Theme(3), window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    if name == "settings-appearance-catppuccin-mocha" {
+        return Some(State {
+            tab: Some(SettingsTab::Appearance),
+            prepare: Some(|shell, window, cx| {
+                shell.run_setting(&Intent::Theme(4), window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    if name == "settings-appearance-builder" {
+        return Some(State {
+            tab: Some(SettingsTab::Appearance),
+            prepare: Some(|shell, window, cx| {
+                shell.run_setting(&Intent::Theme(2), window, cx);
+                shell.run_setting(&Intent::OpenThemeBuilder(None), window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    if name == "settings-appearance-long" {
+        return Some(State {
+            tab: Some(SettingsTab::Appearance),
+            prepare: Some(|_, _, _| {
+                crate::locale::choose("Deutsch");
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    if name == "settings-appearance-150" {
+        return Some(State {
+            tab: Some(SettingsTab::Appearance),
+            prepare: Some(|shell, window, cx| {
+                shell.run_setting(&Intent::Size(150), window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    if name == "settings-general-long" {
+        return Some(State {
+            tab: Some(SettingsTab::General),
+            prepare: Some(|_, _, _| {
+                crate::locale::choose("Deutsch");
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    if name == "settings-general-150" {
+        return Some(State {
+            tab: Some(SettingsTab::General),
+            prepare: Some(|shell, window, cx| {
+                shell.run_setting(&Intent::Size(150), window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
     if name == "settings-devices-invite" {
         return Some(State {
             prepare: Some(|shell, window, cx| {

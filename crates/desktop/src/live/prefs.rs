@@ -41,6 +41,7 @@ impl Default for Prefs {
             recent: Vec::new(),
             appearance: Appearance {
                 theme: 0,
+                custom_theme: None,
                 language: "English".to_owned(),
                 scale: 100,
                 reduced_motion: false,

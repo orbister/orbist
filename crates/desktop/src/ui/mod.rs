@@ -250,6 +250,10 @@ pub struct Shell {
     key_test_mode: bool,
     key_test_result: Option<String>,
     appearance_undo: Option<(Intent, crate::sources::Appearance)>,
+    pub(super) themes_dir_override: Option<std::path::PathBuf>,
+    pub(super) themes_catalog: crate::themes::ThemeCatalog,
+    pub(super) theme_notice: Option<String>,
+    theme_builder: Option<boards::ThemeBuilder>,
     collision: Option<String>,
     scale: Scale,
     inbox: Inbox,
@@ -382,6 +386,10 @@ impl Shell {
             key_test_mode: false,
             key_test_result: None,
             appearance_undo: None,
+            themes_dir_override: None,
+            themes_catalog: crate::themes::load_dir(&crate::themes::themes_dir()),
+            theme_notice: None,
+            theme_builder: None,
             collision: None,
             scale: Scale::Percent(100),
             inbox: Inbox::default(),
@@ -397,6 +405,7 @@ impl Shell {
             _subscriptions: subscriptions,
         };
         shell.apply_appearance(window, cx);
+        shell.start_theme_watcher(cx);
         shell
     }
 
@@ -441,10 +450,335 @@ impl Shell {
             window.appearance(),
             WindowAppearance::Light | WindowAppearance::VibrantLight
         );
-        theme::set_light(theme::light_for(chosen, system_light));
+        let (palette, notice) = match appearance.custom_theme.as_deref() {
+            Some(slug) => {
+                if let Some(custom) = self.themes_catalog.find(slug) {
+                    (custom.palette, None)
+                } else if let Some(err) = self.themes_catalog.error_for(slug) {
+                    (
+                        crate::themes::DARK_PALETTE,
+                        Some(tr!(
+                            "Theme '{name}' is invalid ({reason}). Using Dark instead.",
+                            name = err.slug,
+                            reason = err.reason
+                        )),
+                    )
+                } else {
+                    (
+                        crate::themes::DARK_PALETTE,
+                        Some(tr!(
+                            "Theme '{name}' was not found. Using Dark instead.",
+                            name = slug
+                        )),
+                    )
+                }
+            }
+            None => (crate::themes::resolve_built_in(chosen, system_light), None),
+        };
+        self.theme_notice = notice;
+        theme::set_palette(palette);
         dress(Some(window), cx);
         window.refresh();
         cx.notify();
+    }
+
+    pub(super) fn themes_dir(&self) -> std::path::PathBuf {
+        orbist_trace::skip!("Resolves active themes folder with optional test override");
+        self.themes_dir_override
+            .clone()
+            .unwrap_or_else(crate::themes::themes_dir)
+    }
+
+    pub fn set_themes_dir(
+        &mut self,
+        dir: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("Configures an isolated themes directory and reloads it");
+        self.themes_dir_override = Some(dir);
+        self.reload_themes(window, cx);
+    }
+
+    pub fn reload_themes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Reloads theme files from disk without restarting");
+        let dir = self.themes_dir();
+        self.themes_catalog = crate::themes::load_dir(&dir);
+        self.apply_theme(window, cx);
+    }
+
+    fn start_theme_watcher(&self, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Polls theme folder signature so hand-edited themes reload live");
+        let dir = self.themes_dir();
+        cx.spawn(async move |shell, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(2))
+                    .await;
+                let keep_going = shell
+                    .update(cx, |shell, cx| {
+                        let current_dir = shell.themes_dir();
+                        let target_dir = if current_dir == dir { &dir } else { &current_dir };
+                        let sig = crate::themes::dir_signature(target_dir);
+                        if sig != shell.themes_catalog.signature {
+                            shell.themes_catalog = crate::themes::load_dir(target_dir);
+                            let appearance = shell.sources().appearance();
+                            if let Some(slug) = appearance.custom_theme.as_deref() {
+                                if let Some(custom) = shell.themes_catalog.find(slug) {
+                                    theme::set_palette(custom.palette);
+                                    shell.theme_notice = None;
+                                } else if let Some(err) = shell.themes_catalog.error_for(slug) {
+                                    theme::set_palette(crate::themes::DARK_PALETTE);
+                                    shell.theme_notice = Some(tr!(
+                                        "Theme '{name}' is invalid ({reason}). Using Dark instead.",
+                                        name = err.slug,
+                                        reason = err.reason
+                                    ));
+                                } else {
+                                    theme::set_palette(crate::themes::DARK_PALETTE);
+                                    shell.theme_notice = Some(tr!(
+                                        "Theme '{name}' was not found. Using Dark instead.",
+                                        name = slug
+                                    ));
+                                }
+                                dress(None, cx);
+                            }
+                            cx.notify();
+                        }
+                    })
+                    .is_ok();
+                if !keep_going {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn sync_theme_draft(&mut self, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Mirrors theme builder input fields into the live draft preview");
+        let Some(builder) = &mut self.theme_builder else {
+            return;
+        };
+        builder.draft.name = self.forms.theme_name.read(cx).value().to_string();
+        builder.draft.background = self.forms.theme_bg.read(cx).value().to_string();
+        builder.draft.surface = self.forms.theme_surface.read(cx).value().to_string();
+        builder.draft.raised = self.forms.theme_raised.read(cx).value().to_string();
+        builder.draft.text = self.forms.theme_text.read(cx).value().to_string();
+        builder.draft.muted = self.forms.theme_muted.read(cx).value().to_string();
+        builder.draft.accent = self.forms.theme_accent.read(cx).value().to_string();
+        builder.draft.danger = self.forms.theme_danger.read(cx).value().to_string();
+        builder.draft.hairline = self.forms.theme_hairline.read(cx).value().to_string();
+        builder.error = None;
+        cx.notify();
+    }
+
+    fn load_theme_into_forms(
+        &self,
+        seed: &crate::themes::ThemeSeed,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("Fills theme builder form inputs from a ThemeSeed");
+        let pairs = [
+            (&self.forms.theme_name, &seed.name),
+            (&self.forms.theme_bg, &seed.background),
+            (&self.forms.theme_surface, &seed.surface),
+            (&self.forms.theme_raised, &seed.raised),
+            (&self.forms.theme_text, &seed.text),
+            (&self.forms.theme_muted, &seed.muted),
+            (&self.forms.theme_accent, &seed.accent),
+            (&self.forms.theme_danger, &seed.danger),
+            (&self.forms.theme_hairline, &seed.hairline),
+        ];
+        for (field, value) in pairs {
+            let value = value.clone();
+            field.update(cx, |input, cx| input.set_value(value, window, cx));
+        }
+    }
+
+    fn handle_theme_intent(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        orbist_trace::skip!("Handles theme builder and custom theme actions");
+        match intent {
+            Intent::OpenThemeBuilder(editing) => {
+                let (slug, seed) = match editing
+                    .as_deref()
+                    .and_then(|slug| self.themes_catalog.find(slug))
+                {
+                    Some(custom) => (Some(custom.slug.clone()), custom.seed.clone()),
+                    None => (
+                        None,
+                        crate::themes::seed_from_palette(
+                            tr!("My Theme"),
+                            theme::active_palette(),
+                        ),
+                    ),
+                };
+                self.load_theme_into_forms(&seed, window, cx);
+                self.theme_builder = Some(boards::ThemeBuilder {
+                    editing_slug: slug,
+                    draft: seed,
+                    error: None,
+                });
+                cx.notify();
+                true
+            }
+            Intent::CloseThemeBuilder => {
+                self.theme_builder = None;
+                cx.notify();
+                true
+            }
+            Intent::ToggleThemeBase => {
+                if let Some(builder) = &mut self.theme_builder {
+                    builder.draft.light = !builder.draft.light;
+                    cx.notify();
+                }
+                true
+            }
+            Intent::SaveCustomTheme => {
+                let Some(builder) = self.theme_builder.clone() else {
+                    return true;
+                };
+                let dir = self.themes_dir();
+                let name = builder.draft.name.clone();
+                let result = match builder.editing_slug.as_deref() {
+                    Some(old_slug) => {
+                        let new_slug = crate::themes::sanitize_slug(&name);
+                        match new_slug {
+                            Ok(slug) if slug == old_slug => {
+                                crate::themes::save_theme(&dir, &name, &builder.draft)
+                                    .map(|(saved, _)| saved)
+                            }
+                            Ok(_) => crate::themes::save_theme(&dir, &name, &builder.draft).map(
+                                |(saved, _)| {
+                                    let _ = crate::themes::delete_theme(&dir, old_slug);
+                                    saved
+                                },
+                            ),
+                            Err(err) => Err(err),
+                        }
+                    }
+                    None => crate::themes::save_theme(&dir, &name, &builder.draft)
+                        .map(|(saved, _)| saved),
+                };
+                match result {
+                    Ok(slug) => {
+                        self.themes_catalog = crate::themes::load_dir(&dir);
+                        let mut appearance = self.sources().appearance();
+                        appearance.custom_theme = Some(slug);
+                        self.sources().set_appearance(appearance);
+                        self.theme_builder = None;
+                        self.apply_theme(window, cx);
+                    }
+                    Err(err) => {
+                        if let Some(state) = &mut self.theme_builder {
+                            state.error = Some(err);
+                        }
+                        cx.notify();
+                    }
+                }
+                true
+            }
+            Intent::RenameCustomTheme(slug) => {
+                if let Some(custom) = self.themes_catalog.find(slug).cloned() {
+                    self.load_theme_into_forms(&custom.seed, window, cx);
+                    self.theme_builder = Some(boards::ThemeBuilder {
+                        editing_slug: Some(custom.slug),
+                        draft: custom.seed,
+                        error: None,
+                    });
+                    cx.notify();
+                }
+                true
+            }
+            Intent::DuplicateCustomTheme(slug) => {
+                let dir = self.themes_dir();
+                match crate::themes::duplicate_theme(&dir, slug) {
+                    Ok(copy_slug) => {
+                        self.themes_catalog = crate::themes::load_dir(&dir);
+                        let mut appearance = self.sources().appearance();
+                        appearance.custom_theme = Some(copy_slug);
+                        self.sources().set_appearance(appearance);
+                        self.apply_theme(window, cx);
+                    }
+                    Err(err) => {
+                        self.theme_notice = Some(err);
+                        cx.notify();
+                    }
+                }
+                true
+            }
+            Intent::DeleteCustomTheme(slug) => {
+                let dir = self.themes_dir();
+                match crate::themes::delete_theme(&dir, slug) {
+                    Ok(()) => {
+                        self.themes_catalog = crate::themes::load_dir(&dir);
+                        let mut appearance = self.sources().appearance();
+                        if appearance.custom_theme.as_deref() == Some(slug.as_str()) {
+                            appearance.custom_theme = None;
+                            appearance.theme = 0;
+                            self.sources().set_appearance(appearance);
+                        }
+                        if self
+                            .theme_builder
+                            .as_ref()
+                            .and_then(|b| b.editing_slug.as_deref())
+                            == Some(slug.as_str())
+                        {
+                            self.theme_builder = None;
+                        }
+                        self.apply_theme(window, cx);
+                    }
+                    Err(err) => {
+                        self.theme_notice = Some(err);
+                        cx.notify();
+                    }
+                }
+                true
+            }
+            Intent::OpenThemesFolder => {
+                let dir = self.themes_dir();
+                let _ = std::fs::create_dir_all(&dir);
+                let target = format!("file://{}", dir.display());
+                open_url(target, cx);
+                true
+            }
+            Intent::AskEditTheme => {
+                let path_hint = self
+                    .theme_builder
+                    .as_ref()
+                    .and_then(|b| b.editing_slug.as_deref())
+                    .map_or_else(
+                        || self.themes_dir().display().to_string(),
+                        |slug| self.themes_dir().join(format!("{slug}.toml")).display().to_string(),
+                    );
+                let prompt = tr!(
+                    "Edit the theme file at {path}",
+                    path = path_hint
+                );
+                let intent = self.ask_setting(prompt);
+                if matches!(intent, Intent::NeedsAccount) {
+                    let message = tr!(
+                        "Connect an account in Intelligence → Accounts to ask a crewmate."
+                    )
+                    .to_owned();
+                    self.notice = Some(message.clone());
+                    if let Some(state) = &mut self.theme_builder {
+                        state.error = Some(message);
+                    }
+                    cx.notify();
+                } else {
+                    self.apply_setting(&intent, window, cx);
+                }
+                true
+            }
+            _ => false,
+        }
     }
 
     fn apply_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2195,6 +2529,8 @@ impl Shell {
         if matches!(
             intent,
             Intent::Theme(_)
+                | Intent::CustomTheme(_)
+                | Intent::ResetAppearance
                 | Intent::CardSize(_)
                 | Intent::NextFont(_)
                 | Intent::NextStyle
@@ -2202,6 +2538,9 @@ impl Shell {
                 | Intent::Wash(_)
         ) {
             self.appearance_undo = Some((intent.clone(), self.sources().appearance()));
+        }
+        if self.handle_theme_intent(intent, window, cx) {
+            return;
         }
         if matches!(intent, Intent::Open(_)) {
             self.key_test_mode = false;
@@ -2352,7 +2691,21 @@ impl Shell {
         };
         let mut current = self.sources().appearance();
         match intent {
-            Intent::Theme(_) => current.theme = previous.theme,
+            Intent::Theme(_) | Intent::CustomTheme(_) => {
+                current.theme = previous.theme;
+                current.custom_theme = previous.custom_theme;
+            }
+            Intent::ResetAppearance => {
+                let language = current.language;
+                let volume = current.volume;
+                let pause_when_away = current.pause_when_away;
+                let notice_sound = current.notice_sound;
+                current = previous;
+                current.language = language;
+                current.volume = volume;
+                current.pause_when_away = pause_when_away;
+                current.notice_sound = notice_sound;
+            }
             Intent::Size(_) => current.scale = previous.scale,
             Intent::Wash(_) => current.wash = previous.wash,
             Intent::CardSize(_) => current.card_size = previous.card_size,
@@ -2374,12 +2727,23 @@ impl Shell {
         orbist_trace::skip!("Applies an appearance choice run_setting already traced");
         if matches!(
             intent,
-            Intent::Theme(_) | Intent::NextFont(_) | Intent::NextStyle
+            Intent::Theme(_)
+                | Intent::CustomTheme(_)
+                | Intent::ResetAppearance
+                | Intent::NextFont(_)
+                | Intent::NextStyle
         ) {
             self.apply_theme(window, cx);
         }
-        if matches!(intent, Intent::CardSize(_)) {
+        if matches!(intent, Intent::CardSize(_) | Intent::ResetAppearance) {
             self.apply_card_size();
+        }
+        if matches!(intent, Intent::ResetAppearance) {
+            let scale = self.sources().appearance().scale;
+            self.set_scale(Scale::clamped(scale), window, cx);
+            cx.set_reduce_motion(
+                self.toolbar.system_reduced || self.sources().appearance().reduced_motion,
+            );
         }
     }
 

@@ -440,6 +440,11 @@ impl FixtureSettings {
         orbist_trace::skip!("Sets example refusal messages");
         self.devices.borrow_mut().refusals = refusal_rows(refusals);
     }
+
+    pub fn clear_accounts(&self) {
+        orbist_trace::skip!("Clears sample accounts for zero-account tests");
+        self.intelligence.borrow_mut().accounts.clear();
+    }
 }
 
 fn fleet_view() -> fleet::View {
@@ -505,6 +510,7 @@ impl Default for FixtureSettings {
             general: RefCell::new(preview_general()),
             appearance: RefCell::new(Appearance {
                 theme: 0,
+                custom_theme: None,
                 language: "English".to_owned(),
                 scale: 100,
                 reduced_motion: false,

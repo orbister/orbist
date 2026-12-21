@@ -1,11 +1,13 @@
 mod common;
 
-use common::{click, open_settings, show_settings};
+use common::{assert_seen, click, open_settings, show_settings};
 use gpui::TestAppContext;
 use orbist_desktop::deck::CardSize;
 use orbist_desktop::fixture::FixtureWorkspace;
+use orbist_desktop::locale;
 use orbist_desktop::pages::SettingsTab;
 use orbist_desktop::theme;
+use orbist_desktop::themes;
 
 #[gpui::test]
 fn the_chosen_card_size_font_and_style_are_applied(cx: &mut TestAppContext) {
@@ -39,4 +41,101 @@ fn undo_visual_change_keeps_unrelated_preferences(cx: &mut TestAppContext) {
     let appearance = shell.read_with(cx, |shell, _| shell.sources().appearance());
     assert_eq!(appearance.app_font, 0);
     assert!(appearance.reduced_motion);
+}
+
+#[gpui::test]
+fn restore_defaults_is_reversible_and_keeps_language_and_sound(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Appearance);
+    click(cx, "Theme: Tokyo Night");
+    click(cx, "Size: 125%");
+    click(cx, "App font: Change");
+    click(cx, "Volume: More");
+    let before_reset = shell.read_with(cx, |shell, _| shell.sources().appearance());
+    assert_eq!(before_reset.theme, 2);
+    assert_eq!(before_reset.scale, 125);
+    assert_eq!(before_reset.app_font, 1);
+
+    click(cx, "Restore defaults");
+    let reset = shell.read_with(cx, |shell, _| shell.sources().appearance());
+    assert_eq!(reset.theme, 0);
+    assert_eq!(reset.scale, 100);
+    assert_eq!(reset.app_font, 0);
+    assert_eq!(reset.language, before_reset.language);
+    assert_eq!(reset.volume, before_reset.volume);
+
+    click(cx, "Undo appearance change");
+    let restored = shell.read_with(cx, |shell, _| shell.sources().appearance());
+    assert_eq!(restored.theme, 2);
+    assert_eq!(restored.scale, 125);
+    assert_eq!(restored.app_font, 1);
+    assert_eq!(restored.volume, before_reset.volume);
+    theme::set_light(false);
+}
+
+#[gpui::test]
+fn make_my_own_opens_builder_saves_reloads_and_warns_without_account(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let dir = temp.path().to_path_buf();
+    let workspace = FixtureWorkspace::sample();
+    workspace.settings_data.clear_accounts();
+    let (shell, cx) = open_settings(cx, workspace, SettingsTab::Appearance);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.set_themes_dir(dir.clone(), window, cx);
+        });
+    });
+
+    click(cx, "Theme: Tokyo Night");
+    click(cx, "Theme: Make my own");
+    assert_seen(
+        cx,
+        &[
+            "Create custom theme",
+            "Live preview",
+            "Save theme",
+            "Ask a crewmate to edit this theme",
+        ],
+    );
+
+    // Asking a crewmate with no account shows an explicit notice instead of failing silently
+    click(cx, "Ask a crewmate to edit this theme");
+    assert_seen(
+        cx,
+        &["Connect an account in Intelligence → Accounts to ask a crewmate."],
+    );
+
+    // Save creates the TOML file and selects the new theme
+    click(cx, "Save theme");
+    let saved_path = dir.join("my-theme.toml");
+    assert!(saved_path.is_file(), "custom theme file should be written");
+    let saved = shell.read_with(cx, |shell, _| shell.sources().appearance());
+    assert_eq!(saved.custom_theme.as_deref(), Some("my-theme"));
+
+    // Invalid file triggers fallback to Dark with visible reason
+    std::fs::write(&saved_path, "background = bad-toml").expect("corrupt theme file");
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.reload_themes(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(theme::active_palette(), themes::DARK_PALETTE);
+    theme::set_light(false);
+}
+
+#[gpui::test]
+fn appearance_and_general_fit_long_locale_and_150_scale(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::crowded(), SettingsTab::Appearance);
+    click(cx, "Size: 150%");
+    cx.update(|window, cx| {
+        locale::choose("Deutsch");
+        window.draw(cx).clear(cx);
+    });
+    let column = cx.debug_bounds("settings-column").expect("settings column");
+    assert!(column.size.width > gpui::px(100.0));
+    show_settings(&shell, cx, SettingsTab::General);
+    let general_column = cx.debug_bounds("settings-column").expect("general column");
+    assert!(general_column.size.width > gpui::px(100.0));
+    locale::choose("English");
+    theme::set_light(false);
 }
