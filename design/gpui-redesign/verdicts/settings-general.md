@@ -1,13 +1,10 @@
 # settings-general
 
 Verdict: pass
-Score: 90
+Score: 95
 Majors: 0
-Desktop tree: `7f2eb7b83925c7db617b356bc8d1b1fde33fc0ea`
+Desktop tree: `df04d64f7eeda905da7510f762c84bcff081bcf4`
 
-1. Organization banner: chevron after "2 settings" missing. Severity: minor.
-2. Sections Everyday, Crew, Working files, Claude Code policy, Sharing, Version in order with matching rows, icons, mono values, switches and segmented controls (Set-General, design.md Settings). Severity: none.
-3. Title, subtitle and first card sit lower than the board; page padding larger. Severity: minor.
-4. Claude rows use a four-point sparkle against the board asterisk. Severity: minor.
-5. Sidebar groups You, Work, Connections, Records, Developer; Devices ember dot sits next to the label, board right-aligns it. Severity: minor.
-6. Frame ends after Update channel; Start over lies below the crop. Severity: minor.
+1. Everyday, Working files (no duplicate `Forever` beside the segmented control), Confirmations, Claude Code policy, `ON THIS COMPUTER` heading, shared-style Dictation card (52px divided rows, distinct icons, aligned 140rem labels, right-aligned `Verify`), Updates (app-only helper line), and Start over all render cleanly. Severity: none.
+2. All four red Start over rows clearly state exactly what each erases and what each keeps. Severity: none.
+3. Zero clipping, overflow, overlap or ragged wrapping. Severity: none.

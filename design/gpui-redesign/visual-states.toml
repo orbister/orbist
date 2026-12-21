@@ -756,7 +756,7 @@ height = 1720
 [[state]]
 name = "settings-appearance-builder"
 width = 1280
-height = 2000
+height = 2300
 design = "Settings"
 
 [[state.board]]
@@ -789,7 +789,7 @@ height = 1720
 [[state]]
 name = "settings-general-long"
 width = 1280
-height = 1720
+height = 2150
 design = "Settings"
 
 [[state.board]]
@@ -800,7 +800,7 @@ height = 1720
 [[state]]
 name = "settings-general-150"
 width = 1280
-height = 2000
+height = 2450
 design = "Settings"
 
 [[state.board]]

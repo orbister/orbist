@@ -1,10 +1,10 @@
 # settings-general-long
 
 Verdict: pass
-Score: 90
+Score: 95
 Majors: 0
-Desktop tree: `87f5efb2ef38153959b103f9ae4f551dcc7ed074`
+Desktop tree: `df04d64f7eeda905da7510f762c84bcff081bcf4`
 
-1. German locale renders General cleanly across Everyday, Working files, Claude Code policy, Dictation, Updates (including app-only helper line `Nur App-Updates. Anbieter-Updates befinden sich unter Konten.`) and Start over with zero clipping or overlap. Severity: none.
-2. Longer labels (`Arbeitsdateien einer geschlossenen Aufgabe behalten`, `Aufbewahrungsdauer für Arbeitsdateien`, `API-Schlüssel`, `Aufgabendaten endgültig löschen`) wrap cleanly without colliding with controls. Severity: none.
-3. Pre-existing English strings remain in `Find a setting`, `Mac only` and Dictation API key placeholder (`Optional · blank keeps key for same URL`). Severity: minor.
+1. German locale translates every visible string including `Eine Einstellung finden`, `Nur Mac`, `Optional · leer lassen, um den Schlüssel derselben URL zu behalten`, `Aufbewahrungsdauer für Arbeitsdateien`, `Basis-URL`, `Modell`, `API-Schlüssel`, and all four Start over erase/keep descriptions with zero English remaining. Severity: none.
+2. `Basis-URL`, `Modell`, `API-Schlüssel`, and `Aufbewahrungsdauer für Arbeitsdateien` stay single-line with no redundant `Unbegrenzt` readout and shared divided card styling in Dictation. Severity: none.
+3. All four Start over rows fit cleanly inside the 2150px viewport with zero clipping or overlap. Severity: none.
