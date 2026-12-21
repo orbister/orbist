@@ -840,6 +840,49 @@ fn account_allowance_reaches_the_status_bar_meter(cx: &mut TestAppContext) {
     assert_eq!(refreshed.as_of, format!("{as_of} · Refresh failed"));
 }
 
+#[test]
+fn stale_and_expired_quota_stay_distinct_from_zero_on_both_pages() {
+    use orbist_engine::execution::{Reading, apply_reading, mark_stale};
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    signed_in(&first, &[Harness::Claude, Harness::Codex]);
+    first.seed(|engine| {
+        let journal = &mut desktop::Journal(engine);
+        mark_stale(journal, "Claude-team").expect("stale");
+        apply_reading(
+            journal,
+            "Codex-team",
+            Ok(Some(Reading {
+                window: 1,
+                remaining: 0,
+                limit: Some(100),
+                resets_at: Some(2),
+                window_ms: Some(1),
+                percentage: true,
+            })),
+            1,
+        )
+        .expect("expired reading");
+    });
+    let accounts = first.intelligence().accounts;
+    let quotas = first.usage(7, 0).quotas;
+    assert_eq!(quotas.len(), 2);
+    for (account, quota) in accounts.iter().zip(&quotas) {
+        assert_eq!(account.windows, quota.windows);
+    }
+    let stale = &accounts[0].windows[0];
+    assert!(stale.stale);
+    assert_eq!(stale.used_percent, Some(75));
+    assert_eq!(stale.remaining_amount, "75% used");
+    let expired = &accounts[1].windows[0];
+    assert_eq!(
+        (expired.used_percent, expired.remaining_percent),
+        (None, None)
+    );
+    assert_eq!(expired.remaining_amount, "unavailable");
+    assert!(!expired.exhausted);
+}
+
 #[gpui::test]
 fn a_late_read_cannot_undo_a_live_shortage(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("a temporary folder");
@@ -2172,8 +2215,8 @@ fn devices_pause_blocks_queued_work_after_restart() {
 
 #[gpui::test]
 fn custom_api_requires_connect_and_keeps_rejected_credentials_private(cx: &mut TestAppContext) {
-    orbist_trace::skip!("Use a loopback endpoint and inspect trace output without logging keys");
     use std::io::{BufRead, BufReader, Write};
+    orbist_trace::skip!("Use a loopback endpoint and inspect trace output without logging keys");
     let folder = tempfile::tempdir().expect("home");
     let first = home(folder.path());
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("loopback");
@@ -2213,7 +2256,7 @@ fn custom_api_requires_connect_and_keeps_rejected_credentials_private(cx: &mut T
             .iter()
             .all(|(label, _)| !label.contains("canary-key"))
     );
-    assert!(first.intelligence().accounts.is_empty());
+    assert_eq!(first.intelligence().accounts, []);
     assert_eq!(
         first
             .custom_endpoint(&base, String::new())

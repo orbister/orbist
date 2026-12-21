@@ -3622,7 +3622,6 @@ fn remote_roles_cannot_submit_secrets_or_mutate_account_settings() {
             base: "https://example.org".into(),
             key: orbist_protocol::Credential("private".into()),
         },
-        // A remote peer cannot reuse the host's saved key either.
         LocalRequest::CustomEndpoint {
             base: "https://example.org".into(),
             key: orbist_protocol::Credential(String::new()),
