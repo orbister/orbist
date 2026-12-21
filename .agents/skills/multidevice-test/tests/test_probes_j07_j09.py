@@ -26,9 +26,10 @@ from lib.journeys import (  # noqa: E402
     extract_captures,
     find_unresolved_placeholders,
     load_journeys,
+    probe_source,
     resolve_journey,
 )
-from probes import j07, j09  # noqa: E402
+from probes import j07, j09, wire  # noqa: E402
 
 
 class FakeWireServer:
@@ -36,7 +37,7 @@ class FakeWireServer:
 
     def __init__(self, state_dir: Path, handler: Callable[[dict[str, Any]], dict[str, Any] | None]) -> None:
         self.state_dir = state_dir
-        self.sock_path = j07.local_socket(state_dir)
+        self.sock_path = wire.local_socket(state_dir)
         self.sock_path.parent.mkdir(parents=True, exist_ok=True)
         if self.sock_path.exists():
             self.sock_path.unlink()
@@ -70,9 +71,9 @@ class FakeWireServer:
             with conn:
                 conn.settimeout(5.0)
                 try:
-                    header = j07._recv_exact(conn, 4)
+                    header = wire._recv_exact(conn, 4)
                     length = struct.unpack("!I", header)[0]
-                    body = j07._recv_exact(conn, length)
+                    body = wire._recv_exact(conn, length)
                     req = json.loads(body.decode("utf-8"))
                     self.requests.append(req)
                     reply = self._handler(req)
@@ -219,7 +220,7 @@ class ProbeJ07Tests(unittest.TestCase):
             marker = root / "marker"
 
             # Execute via python3 -c <contents> exactly as the runner will.
-            source = (PROBES_DIR / "j07.py").read_text(encoding="utf-8")
+            source = probe_source("j07")
             p1 = subprocess.run(
                 [sys.executable, "-c", source, "setup-coord", str(coord_repo), str(coord_bin)],
                 capture_output=True,
@@ -413,7 +414,7 @@ class ProbeJ09Tests(unittest.TestCase):
             work_coord.mkdir()
             work_standby.mkdir()
 
-            source = (PROBES_DIR / "j09.py").read_text(encoding="utf-8")
+            source = probe_source("j09")
             subprocess.run(
                 [sys.executable, "-c", source, "setup-coord", str(coord_bin)],
                 check=True,
