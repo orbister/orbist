@@ -2045,3 +2045,6 @@ _version: 1
 "Session cleaned up; remote process stop queued for reconnect": "تم تنظيف الجلسة؛ أُدرج إيقاف العملية البعيدة في الانتظار لإعادة الاتصال"
 "Session cleaned up and history deleted": "تم تنظيف الجلسة وحذف السجل"
 "Could not stop processes {pids}. Check them on the worker.": "تعذّر إيقاف العمليات {pids}. تحقّق منها على جهاز التنفيذ."
+
+"{title} · device verification": "{title} · التحقق من الجهاز"
+"Ask your first mate…": "اطلب من مساعدك الأول…"

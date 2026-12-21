@@ -1994,3 +1994,6 @@ _version: 1
 "Session cleaned up; remote process stop queued for reconnect": "Session nettoyée ; l'arrêt du processus distant est en attente de reconnexion"
 "Session cleaned up and history deleted": "Session nettoyée et historique supprimé"
 "Could not stop processes {pids}. Check them on the worker.": "Impossible d’arrêter les processus {pids}. Vérifiez-les sur la machine de travail."
+
+"{title} · device verification": "{title} · vérification de l’appareil"
+"Ask your first mate…": "Demandez à votre second…"

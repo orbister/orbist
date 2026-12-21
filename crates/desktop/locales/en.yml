@@ -2048,3 +2048,6 @@ _version: 1
 "Session cleaned up; remote process stop queued for reconnect": "Session cleaned up; remote process stop queued for reconnect"
 "Session cleaned up and history deleted": "Session cleaned up and history deleted"
 "Could not stop processes {pids}. Check them on the worker.": "Could not stop processes {pids}. Check them on the worker."
+
+"{title} · device verification": "{title} · device verification"
+"Ask your first mate…": "Ask your first mate…"

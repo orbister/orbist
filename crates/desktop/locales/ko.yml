@@ -1994,3 +1994,6 @@ _version: 1
 "Session cleaned up; remote process stop queued for reconnect": "세션이 정리되었습니다. 원격 프로세스 중지가 재연결을 위해 대기열에 추가되었습니다"
 "Session cleaned up and history deleted": "세션이 정리되고 이력이 삭제되었습니다"
 "Could not stop processes {pids}. Check them on the worker.": "프로세스 {pids}을(를) 중지할 수 없습니다. 작업 컴퓨터에서 확인하세요."
+
+"{title} · device verification": "{title} · 기기 검증"
+"Ask your first mate…": "일등 항해사에게 요청…"

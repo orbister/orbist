@@ -1994,3 +1994,6 @@ _version: 1
 "Session cleaned up; remote process stop queued for reconnect": "Сеанс очищен; остановка удалённого процесса поставлена в очередь до переподключения"
 "Session cleaned up and history deleted": "Сеанс очищен, история удалена"
 "Could not stop processes {pids}. Check them on the worker.": "Не удалось остановить процессы {pids}. Проверьте их на рабочем компьютере."
+
+"{title} · device verification": "{title} · проверка устройства"
+"Ask your first mate…": "Попросите старпома…"

@@ -1975,3 +1975,6 @@ _version: 1
 "Session cleaned up; remote process stop queued for reconnect": "工作階段已清理；遠端程序停止已排入佇列等待重連"
 "Session cleaned up and history deleted": "工作階段已清理且歷史已刪除"
 "Could not stop processes {pids}. Check them on the worker.": "無法停止程序 {pids}。請在執行電腦上檢查。"
+
+"{title} · device verification": "{title} · 裝置驗證"
+"Ask your first mate…": "向大副提問…"

@@ -1994,3 +1994,6 @@ _version: 1
 "Session cleaned up; remote process stop queued for reconnect": "セッションをクリーンアップしました。リモートプロセスの停止は再接続時に実行されます"
 "Session cleaned up and history deleted": "セッションをクリーンアップし、履歴を削除しました"
 "Could not stop processes {pids}. Check them on the worker.": "プロセス {pids} を停止できませんでした。実行マシンで確認してください。"
+
+"{title} · device verification": "{title} · デバイス検証"
+"Ask your first mate…": "一等航海士に依頼…"

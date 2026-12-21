@@ -27,12 +27,13 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui::prelude::FluentBuilder;
 use gpui::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
     KeyBinding, KeyDownEvent, Keystroke, ModifiersChangedEvent, ParentElement, Render,
     ScrollHandle, Styled, Subscription, Window, WindowAppearance, actions, div, px,
 };
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Theme, ThemeMode};
 
 use self::forms::Forms;
@@ -350,11 +351,7 @@ impl Shell {
     ) -> Self {
         orbist_trace::skip!("Shell construction initializes view state before user actions");
         crate::locale::choose(&workspace.sources().appearance().language);
-        let composer = hinted(
-            tr!("give your first mate a task, or press Alt+M to talk"),
-            window,
-            cx,
-        );
+        let composer = hinted("", window, cx);
         let steering = hinted(tr!("Message to crewmate"), window, cx);
         let query = hinted(tr!("Search commands, cards and settings"), window, cx);
         let reply = hinted(tr!("Reply to your first mate…"), window, cx);
@@ -521,6 +518,68 @@ impl Shell {
     pub fn settings_tab(&self) -> SettingsTab {
         orbist_trace::skip!("Reads the open settings page");
         self.pages.tab
+    }
+
+    #[must_use]
+    pub fn selected_cloud_provider(&self) -> Option<&'static str> {
+        orbist_trace::skip!("Reads selected cloud provider for the active mate");
+        self.provider.selected_for(self.session.active())
+    }
+
+    pub(super) fn composer_input(&self, cx: &Context<Self>) -> gpui::Div {
+        orbist_trace::skip!("Render a localized, ellipsized hint without changing typed input");
+        let hint = tr!("Ask your first mate…");
+        probe::note("composer-input");
+        div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .text_size(common::size_of(13.5))
+            .debug_selector(|| "composer-input".to_owned())
+            .children(self.composer.read(cx).value().is_empty().then(|| {
+                div()
+                    .absolute()
+                    .top(px(0.))
+                    .left(px(0.))
+                    .size_full()
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .text_ellipsis()
+                            .text_color(theme::quiet())
+                            .when_some(probe::text(hint), |el, selector| {
+                                el.debug_selector(move || selector)
+                            })
+                            .child(hint),
+                    )
+            }))
+            .child(
+                Input::new(&self.composer)
+                    .appearance(false)
+                    .aria_label(tr!("give your first mate a task, or press Alt+M to talk")),
+            )
+    }
+
+    #[must_use]
+    pub fn placement_choice_color(&self, provider: Option<&'static str>) -> gpui::Hsla {
+        orbist_trace::skip!("Pure theme color lookup for composer placement buttons");
+        provider::choice_color(self.selected_cloud_provider(), provider)
+    }
+
+    #[cfg(feature = "snapshot")]
+    pub(crate) fn select_cloud_provider(
+        &mut self,
+        provider: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("Snapshot helper selects a composer placement choice");
+        self.provider.select(self.session.active(), provider);
+        cx.notify();
     }
 
     #[must_use]

@@ -1994,3 +1994,6 @@ _version: 1
 "Session cleaned up; remote process stop queued for reconnect": "Đã dọn dẹp phiên; lệnh dừng tiến trình từ xa đã xếp hàng chờ kết nối lại"
 "Session cleaned up and history deleted": "Đã dọn dẹp phiên và xóa lịch sử"
 "Could not stop processes {pids}. Check them on the worker.": "Không thể dừng các tiến trình {pids}. Hãy kiểm tra trên máy thực thi."
+
+"{title} · device verification": "{title} · xác minh trên thiết bị"
+"Ask your first mate…": "Nhờ thuyền phó…"

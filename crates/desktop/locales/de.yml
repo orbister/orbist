@@ -2047,3 +2047,6 @@ _version: 1
 "Session cleaned up; remote process stop queued for reconnect": "Sitzung bereinigt; das Beenden des entfernten Prozesses wurde für die Wiederverbindung eingereiht"
 "Session cleaned up and history deleted": "Sitzung bereinigt und Verlauf gelöscht"
 "Could not stop processes {pids}. Check them on the worker.": "Prozesse {pids} konnten nicht beendet werden. Prüfe sie auf dem Arbeitsrechner."
+
+"{title} · device verification": "{title} · Geräteprüfung"
+"Ask your first mate…": "Frag deinen ersten Offizier…"
