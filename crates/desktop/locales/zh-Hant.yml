@@ -2013,6 +2013,8 @@ _version: 1
 "Add repository": "新增儲存庫"
 "No AI account connected for this project": "此專案未連接 AI 帳戶"
 "Open Accounts": "開啟帳戶"
+"Sign in again": "重新登入"
+"Credentials expired for {names}. Sign in again in Accounts.": "{names} 的憑證已過期。請在「帳戶」中重新登入。"
 "Own cost limit is selected without a cap amount": "未填寫自訂費用上限金額"
 "Set cap": "設定上限"
 "Pinned computer is unavailable or not eligible": "固定的電腦無法使用或不符合條件"

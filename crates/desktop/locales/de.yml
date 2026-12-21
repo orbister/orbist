@@ -2084,6 +2084,8 @@ _version: 1
 "Add repository": "Repository hinzufügen"
 "No AI account connected for this project": "Kein KI-Konto für dieses Projekt verbunden"
 "Open Accounts": "Konten öffnen"
+"Sign in again": "Erneut anmelden"
+"Credentials expired for {names}. Sign in again in Accounts.": "Anmeldedaten für {names} abgelaufen. Melde dich unter Konten erneut an."
 "Own cost limit is selected without a cap amount": "Betrag für das eigene Kostenlimit fehlt"
 "Set cap": "Limit festlegen"
 "Pinned computer is unavailable or not eligible": "Angehefteter Computer ist nicht verfügbar oder ungeeignet"

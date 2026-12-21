@@ -2032,6 +2032,8 @@ _version: 1
 "Add repository": "Добавить репозиторий"
 "No AI account connected for this project": "Для проекта не подключена учётная запись ИИ"
 "Open Accounts": "Открыть учётные записи"
+"Sign in again": "Войти снова"
+"Credentials expired for {names}. Sign in again in Accounts.": "Срок действия учётных данных истёк для {names}. Войдите снова в разделе «Учётные записи»."
 "Own cost limit is selected without a cap amount": "Не указана сумма своего лимита затрат"
 "Set cap": "Задать лимит"
 "Pinned computer is unavailable or not eligible": "Закреплённый компьютер недоступен или не подходит"

@@ -80,6 +80,7 @@ pub enum ProjectReadinessIssueKind {
     MissingFolder,
     MissingRepository,
     NoAccounts,
+    ExpiredCredentials,
     NoEligibleComputer,
     PinnedWorkerUnavailable,
     UnsetCostCap,
@@ -89,6 +90,7 @@ pub enum ProjectReadinessIssueKind {
 pub struct ProjectReadinessIssue {
     pub kind: ProjectReadinessIssueKind,
     pub message: String,
+    pub detail: Option<String>,
     pub recovery_label: String,
     pub recovery_target: &'static str,
 }
@@ -105,6 +107,7 @@ pub fn evaluate_project_readiness(
     folder_exists: bool,
     repo_count: usize,
     accounts: u8,
+    expired_accounts: &[String],
     cost_limit: usize,
     cap: Option<u64>,
     pinned_unavailable: bool,
@@ -117,6 +120,7 @@ pub fn evaluate_project_readiness(
         issues.push(ProjectReadinessIssue {
             kind: ProjectReadinessIssueKind::MissingFolder,
             message: "Project folder is missing or unreadable".to_owned(),
+            detail: None,
             recovery_label: "Fix folder".to_owned(),
             recovery_target: "folder",
         });
@@ -125,6 +129,7 @@ pub fn evaluate_project_readiness(
         issues.push(ProjectReadinessIssue {
             kind: ProjectReadinessIssueKind::MissingRepository,
             message: "No Git repository configured for delivery".to_owned(),
+            detail: None,
             recovery_label: "Add repository".to_owned(),
             recovery_target: "repository",
         });
@@ -133,7 +138,18 @@ pub fn evaluate_project_readiness(
         issues.push(ProjectReadinessIssue {
             kind: ProjectReadinessIssueKind::NoAccounts,
             message: "No AI account connected for this project".to_owned(),
+            detail: None,
             recovery_label: "Open Accounts".to_owned(),
+            recovery_target: "accounts",
+        });
+    }
+    if !expired_accounts.is_empty() {
+        let names = expired_accounts.join(", ");
+        issues.push(ProjectReadinessIssue {
+            kind: ProjectReadinessIssueKind::ExpiredCredentials,
+            message: format!("Credentials expired for {names}. Sign in again in Accounts."),
+            detail: Some(names),
+            recovery_label: "Sign in again".to_owned(),
             recovery_target: "accounts",
         });
     }
@@ -141,6 +157,7 @@ pub fn evaluate_project_readiness(
         issues.push(ProjectReadinessIssue {
             kind: ProjectReadinessIssueKind::UnsetCostCap,
             message: "Own cost limit is selected without a cap amount".to_owned(),
+            detail: None,
             recovery_label: "Set cap".to_owned(),
             recovery_target: "cap",
         });
@@ -149,6 +166,7 @@ pub fn evaluate_project_readiness(
         issues.push(ProjectReadinessIssue {
             kind: ProjectReadinessIssueKind::PinnedWorkerUnavailable,
             message: "Pinned computer is unavailable or not eligible".to_owned(),
+            detail: None,
             recovery_label: "Open Devices".to_owned(),
             recovery_target: "devices",
         });
@@ -156,6 +174,7 @@ pub fn evaluate_project_readiness(
         issues.push(ProjectReadinessIssue {
             kind: ProjectReadinessIssueKind::NoEligibleComputer,
             message: "No eligible computer available for this project".to_owned(),
+            detail: None,
             recovery_label: "Open Devices".to_owned(),
             recovery_target: "devices",
         });
@@ -880,6 +899,7 @@ pub struct Account {
     pub machines: Vec<String>,
     pub active: bool,
     pub paused: bool,
+    pub credential_expired: bool,
 }
 
 impl Account {
@@ -1542,14 +1562,14 @@ mod readiness_tests {
 
     #[test]
     fn project_readiness_reports_missing_resources_and_recovery_targets() {
-        let ready = evaluate_project_readiness(true, 1, 2, 0, None, false, 1, false);
+        let ready = evaluate_project_readiness(true, 1, 2, &[], 0, None, false, 1, false);
         assert!(ready.ok);
         assert_eq!(ready.issues, Vec::new());
 
-        let local_ready = evaluate_project_readiness(true, 0, 1, 0, None, false, 0, true);
+        let local_ready = evaluate_project_readiness(true, 0, 1, &[], 0, None, false, 0, true);
         assert!(local_ready.ok);
 
-        let broken = evaluate_project_readiness(false, 0, 0, 1, None, true, 0, false);
+        let broken = evaluate_project_readiness(false, 0, 0, &[], 1, None, true, 0, false);
         assert!(!broken.ok);
         let targets: Vec<&str> = broken.issues.iter().map(|i| i.recovery_target).collect();
         assert_eq!(
@@ -1557,7 +1577,24 @@ mod readiness_tests {
             ["folder", "repository", "accounts", "cap", "devices"]
         );
 
-        let no_workers = evaluate_project_readiness(true, 1, 1, 0, None, false, 0, false);
+        let expired = vec!["Fake · Expired".to_owned()];
+        let expired_check =
+            evaluate_project_readiness(true, 1, 1, &expired, 0, None, false, 1, false);
+        assert!(!expired_check.ok);
+        assert_eq!(expired_check.issues.len(), 1);
+        assert_eq!(
+            expired_check.issues[0].kind,
+            ProjectReadinessIssueKind::ExpiredCredentials
+        );
+        assert_eq!(
+            expired_check.issues[0].detail.as_deref(),
+            Some("Fake · Expired")
+        );
+        assert!(expired_check.issues[0].message.contains("Fake · Expired"));
+        assert!(expired_check.issues[0].message.contains("Sign in again"));
+        assert_eq!(expired_check.issues[0].recovery_target, "accounts");
+
+        let no_workers = evaluate_project_readiness(true, 1, 1, &[], 0, None, false, 0, false);
         assert_eq!(no_workers.issues.len(), 1);
         assert_eq!(
             no_workers.issues[0].kind,

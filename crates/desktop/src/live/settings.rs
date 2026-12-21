@@ -3274,6 +3274,16 @@ impl IntelligenceSource for Home {
                     let standing = meter.standing;
                     latest = latest.max(standing.and_then(|value| value.read_at));
                     failed |= standing.is_none_or(|value| value.failed);
+                    let credential_expired = report(
+                        execution::pool_account(
+                            &desktop::Journal(&mut self.coordinator()),
+                            &account.sign_in.identity,
+                        ),
+                        "read account sign-in state",
+                    )
+                    .metrics
+                    .get("signed_in")
+                    .is_some_and(|value| value == "false");
                     Account {
                         provider: format!("{:?}", account.sign_in.harness),
                         name: account.label,
@@ -3296,6 +3306,7 @@ impl IntelligenceSource for Home {
                         machines: account.machines,
                         active: !account.paused,
                         paused: account.paused,
+                        credential_expired,
                     }
                 })
                 .collect(),

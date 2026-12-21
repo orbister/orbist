@@ -35,6 +35,8 @@ pub struct FixtureSettings {
     forge: RefCell<crate::sources::ForgeBoard>,
     secrets: RefCell<SecretBoard>,
     pub end_access_error: RefCell<Option<String>>,
+    pub device_config_supported: std::cell::Cell<bool>,
+    pub open_skills_folder_result: RefCell<Option<Result<(String, bool, Option<String>), String>>>,
     integrations: RefCell<Vec<Integration>>,
     panels: RefCell<Vec<PanelEntry>>,
     runbooks: RefCell<Vec<Runbook>>,
@@ -440,6 +442,33 @@ impl FixtureSettings {
         orbist_trace::skip!("Sets example refusal messages");
         self.devices.borrow_mut().refusals = refusal_rows(refusals);
     }
+
+    pub fn set_device_config_supported(&self, supported: bool) {
+        orbist_trace::skip!("Toggles fixture local device configuration support for tests");
+        self.device_config_supported.set(supported);
+    }
+
+    pub fn expire_account(&self, provider: &str, name: &str) {
+        orbist_trace::skip!("Marks a fixture provider account credential expired for tests");
+        for account in &mut self.intelligence.borrow_mut().accounts {
+            if account.provider == provider && account.name == name {
+                account.credential_expired = true;
+            }
+        }
+    }
+
+    pub fn clear_accounts(&self) {
+        orbist_trace::skip!("Removes fixture accounts to test offline no-account flows");
+        self.intelligence.borrow_mut().accounts.clear();
+    }
+
+    pub fn set_open_skills_folder_result(
+        &self,
+        result: Option<Result<(String, bool, Option<String>), String>>,
+    ) {
+        orbist_trace::skip!("Injects fixture skills folder opener outcome for tests");
+        *self.open_skills_folder_result.borrow_mut() = result;
+    }
 }
 
 fn fleet_view() -> fleet::View {
@@ -580,6 +609,8 @@ impl Default for FixtureSettings {
                 reads: vec![8, 3, 14, 6, 4, 19, 11, 2, 7, 16, 5, 9, 4, 13],
             }),
             end_access_error: RefCell::new(None),
+            device_config_supported: std::cell::Cell::new(true),
+            open_skills_folder_result: RefCell::new(None),
             integrations: RefCell::new(integrations()),
             panels: RefCell::new(default_panels()),
             runbooks: RefCell::new(runbooks()),
@@ -631,6 +662,24 @@ impl ProjectSource for FixtureSettings {
         self.projects
             .borrow_mut()
             .push(project(id, folder, goal, &[], (0, 0)));
+        Ok(())
+    }
+    fn add_repository(&self, project: usize, folder: &str) -> Result<(), String> {
+        orbist_trace::skip!("Adds an in-memory repository entry for fixture tests");
+        let name = folder.rsplit('/').next().unwrap_or(folder).trim();
+        if name.is_empty() {
+            return Err("Repository folder is required".to_owned());
+        }
+        let mut projects = self.projects.borrow_mut();
+        let Some(settings) = projects.get_mut(project) else {
+            return Ok(());
+        };
+        if !settings.project.repositories.iter().any(|r| r == name) {
+            settings.project.repositories.push(name.to_owned());
+        }
+        if settings.remote.is_empty() {
+            settings.remote = format!("github.com/octo-example/{name}");
+        }
         Ok(())
     }
     fn set_project_appearance(&self, index: usize, pair: [u8; 2]) {
@@ -769,6 +818,36 @@ fn preview_retirement_proposal(
 }
 
 impl DeviceSource for FixtureSettings {
+    fn device_request(
+        &self,
+        request: orbist_protocol::LocalRequest,
+    ) -> Option<crate::sources::DeviceReply> {
+        orbist_trace::skip!("Returns a local fixture device configuration for previews");
+        if !self.device_config_supported.get() {
+            return None;
+        }
+        let orbist_protocol::LocalRequest::DeviceConfig { device: None } = request else {
+            return None;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let revision = orbist_protocol::control::DeviceSettings::default();
+        let view = serde_json::json!({
+            "target": null,
+            "references": {},
+            "settings": {
+                "Permission": {"value": "Inherit", "winner": "Default", "policy_limit": null, "desired": null},
+                "Preset": {"value": "Balanced", "winner": "Default", "policy_limit": null, "desired": null},
+                "Cap": {"value": "2", "winner": "Default", "policy_limit": null, "desired": null},
+                "Routing": {"value": "Automatic", "winner": "Default", "policy_limit": null, "desired": null},
+                "Mcp": {"value": "Configured", "winner": "Default", "policy_limit": null, "desired": null},
+                "Diagnostics": {"value": "Normal", "winner": "Default", "policy_limit": null, "desired": null},
+            },
+            "revision": revision,
+        });
+        drop(tx.send(Ok(orbist_protocol::LocalReply::Output(view))));
+        Some(rx)
+    }
+
     fn fleet(&self) -> fleet::View {
         orbist_trace::skip!(
             "<FixtureSettings as DeviceSource>::fleet only builds view elements from current state and changes nothing"
@@ -1524,6 +1603,7 @@ fn intelligence() -> IntelligenceBoard {
             machines: owned(machines),
             active: false,
             paused: false,
+            credential_expired: false,
         }
     };
     let mut accounts = vec![
@@ -1770,6 +1850,13 @@ impl RunbookSource for FixtureSettings {
     fn skills_folder(&self) -> String {
         orbist_trace::skip!("Fixture personal skills folder path");
         "~/.local/state/orbist/skills".to_owned()
+    }
+    fn open_skills_folder(&self) -> Result<(String, bool, Option<String>), String> {
+        orbist_trace::skip!("Returns injected fixture folder outcome or default ready notice");
+        if let Some(result) = self.open_skills_folder_result.borrow().clone() {
+            return result;
+        }
+        Ok((self.skills_folder(), false, Some("Folder ready".to_owned())))
     }
     fn copy_runbook(&self, name: &str) {
         orbist_trace::skip!("Preview copies are confined to the fixture");

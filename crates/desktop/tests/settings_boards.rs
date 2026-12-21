@@ -4,6 +4,7 @@ use common::{assert_seen, click, open_settings, seen, type_into};
 use gpui::TestAppContext;
 use orbist_desktop::fixture::FixtureWorkspace;
 use orbist_desktop::pages::SettingsTab;
+use orbist_desktop::sources::IntelligenceSource;
 
 #[gpui::test]
 fn every_page_offers_a_way_back(cx: &mut TestAppContext) {
@@ -467,11 +468,128 @@ fn observe_joins_sessions_and_turns(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn skills_folder_error_is_visible_on_desktop(cx: &mut TestAppContext) {
+    let workspace = FixtureWorkspace::every_state();
+    workspace
+        .settings_data
+        .set_open_skills_folder_result(Some(Ok((
+            "~/.local/state/orbist/skills".to_owned(),
+            false,
+            Some("Could not open file manager (xdg-open): missing opener".to_owned()),
+        ))));
+    let (_shell, cx) = open_settings(cx, workspace, SettingsTab::Runbooks);
+    click(cx, "Open folder");
+    assert_seen(
+        cx,
+        &["Could not open file manager (xdg-open): missing opener: ~/.local/state/orbist/skills"],
+    );
+}
+
+#[gpui::test]
+fn every_skills_control_works_or_explains_itself_without_an_account(cx: &mut TestAppContext) {
+    let workspace = FixtureWorkspace::every_state();
+    workspace.settings_data.clear_accounts();
+    assert!(workspace.settings_data.intelligence().accounts.is_empty());
+    let (shell, cx) = open_settings(cx, workspace, SettingsTab::Runbooks);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2800.0)));
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().intelligence().accounts.len()),
+        0
+    );
+
+    click(cx, "Delivery judgment, on");
+    assert_seen(cx, &["Delivery judgment, off"]);
+    click(cx, "Delivery judgment, off");
+    assert_seen(cx, &["Delivery judgment, on"]);
+
+    click(cx, "Delivery judgment: View");
+    assert_seen(cx, &["Skill preview", "Close viewer"]);
+    click(cx, "Delivery judgment: Make your own");
+    assert_seen(cx, &["Copied as My Delivery judgment", "Edit skill"]);
+    click(cx, "Cancel edit");
+
+    click(cx, "Delivery judgment: Make your own");
+    assert_seen(cx, &["My Delivery judgment already exists", "Open"]);
+    assert!(!seen(cx, "outside the granted device or role"));
+    click(cx, "Open");
+    assert_seen(cx, &["Skill preview", "My Delivery judgment: Edit"]);
+    click(cx, "My Delivery judgment: Edit");
+    assert_seen(cx, &["Edit skill", "Cancel edit"]);
+    click(cx, "Cancel edit");
+
+    click(cx, "Weekly tidy, off");
+    assert_seen(cx, &["Weekly tidy, on"]);
+    click(cx, "Weekly tidy: View");
+    assert_seen(cx, &["Skill preview", "Close viewer"]);
+    click(cx, "Close viewer");
+    click(cx, "Weekly tidy: Edit");
+    assert_seen(cx, &["Edit skill", "Cancel edit"]);
+    click(cx, "Cancel edit");
+
+    click(cx, "New skill");
+    assert_seen(cx, &["Ask a crewmate to draft it · No accounts"]);
+    click(cx, "Scope: orbist");
+    click(cx, "Scope: Personal");
+    click(cx, "Save skill");
+    assert_seen(
+        cx,
+        &["Name is required; Add at least one step or instruction"],
+    );
+    click(cx, "Skill name");
+    type_into(cx, "Offline check");
+    click(cx, "Short description");
+    type_into(cx, "Runs without an account");
+    click(cx, "Steps or instructions");
+    type_into(cx, "1. Read {{input}}\n2. git push origin main");
+    click(cx, "Validate skill");
+    click(cx, "Preview steps");
+    assert_seen(
+        cx,
+        &[
+            "Retry preview",
+            "Recent results",
+            "Offline check: Failed · step 1 · 2 steps · No side effects ran",
+        ],
+    );
+    click(cx, "Sample input for dry run");
+    type_into(cx, "docs");
+    click(cx, "Retry preview");
+    assert_seen(
+        cx,
+        &[
+            "1: Read docs",
+            "Offline check: Passed · 2 steps · No side effects ran",
+        ],
+    );
+    click(cx, "Save skill");
+    assert_seen(cx, &["Saved Offline check"]);
+    click(cx, "Cancel edit");
+    click(cx, "Offline check: Edit");
+    click(cx, "Delete skill");
+    assert_seen(cx, &["Keep skill", "Confirm delete skill"]);
+    click(cx, "Keep skill");
+    assert_seen(cx, &["Save skill"]);
+    click(cx, "Delete skill");
+    click(cx, "Confirm delete skill");
+    assert_seen(cx, &["Skill deleted"]);
+    assert!(!seen(cx, "Offline check: View"));
+
+    click(cx, "Open folder");
+    assert_seen(cx, &["Folder ready: ~/.local/state/orbist/skills"]);
+
+    click(cx, "Rule wording");
+    type_into(cx, "Use sentence case offline");
+    click(cx, "Approval: Approve");
+    assert_seen(cx, &["Use sentence case offline, on"]);
+}
+
+#[gpui::test]
 fn projects_show_delivery_and_state_dots(cx: &mut TestAppContext) {
     let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Projects);
     assert_seen(
         cx,
         &[
+            "Tool permission: Inherit · Default",
             "orbist: 1 working, 1 waiting",
             "orbist delivers As a pull request",
             "Add: Find a repo",
@@ -481,8 +599,88 @@ fn projects_show_delivery_and_state_dots(cx: &mut TestAppContext) {
             "Close settings",
         ],
     );
+    assert!(!seen(cx, "unsupported"));
     click(cx, "Close settings");
     assert!(!seen(cx, "Settings page"));
+}
+
+#[gpui::test]
+fn creating_a_project_sets_up_assignment_and_access_in_one_flow(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let project_dir = temp.path().join("my-app");
+    std::fs::create_dir_all(&project_dir).expect("create project dir");
+    let folder = project_dir.to_string_lossy().into_owned();
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Projects);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(3600.0)));
+
+    click(cx, "Add: Folder on this computer");
+    click(cx, "Folder to add");
+    type_into(cx, &folder);
+    click(cx, "Goal of the project");
+    type_into(cx, "Ship the desktop app");
+    click(cx, "New project: Add project");
+    assert_seen(cx, &["my-app: Open"]);
+
+    click(cx, "my-app: Open");
+    click(cx, "Repository folder");
+    type_into(cx, &folder);
+    click(cx, "Add a repository: Add");
+    assert_seen(cx, &["Delivery target: my-app"]);
+
+    click(cx, "Delivery: Local merge");
+    click(cx, "Rigor: Careful");
+    click(cx, "Autonomy: Ask first");
+    click(cx, "Priority: High");
+    click(cx, "Ask before tools: On");
+    click(cx, "Open PR, off");
+    click(cx, "Check, off");
+    click(cx, "Cost limit: Own amount");
+    click(cx, "Project cap");
+    type_into(cx, "250");
+    click(cx, "Save project cap");
+    click(cx, "Validate project");
+    assert_seen(cx, &["Validated — ready to run"]);
+
+    let created = shell.read_with(cx, |shell, _| {
+        shell.sources().projects().pop().expect("created project")
+    });
+    assert_eq!(created.project.name, "my-app");
+    assert_eq!(created.project.goal, "Ship the desktop app");
+    assert_eq!(created.project.repositories, vec!["my-app"]);
+    assert_eq!(created.delivery, 1);
+    assert_eq!(created.rigor, 2);
+    assert_eq!(created.autonomy, 0);
+    assert_eq!(created.priority, "High");
+    assert!(created.ask_before_tools);
+    assert!(created.grants.contains(&"pr".to_owned()));
+    assert!(created.grants.contains(&"check".to_owned()));
+    assert_eq!(created.cost_limit, 1);
+    assert_eq!(created.cap, Some(250));
+}
+
+#[gpui::test]
+fn expired_credentials_show_what_expired_and_how_to_fix_it(cx: &mut TestAppContext) {
+    let workspace = FixtureWorkspace::every_state();
+    workspace.settings_data.expire_account("Claude", "Personal");
+    let (shell, cx) = open_settings(cx, workspace, SettingsTab::Projects);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
+    assert_seen(cx, &["1 issue(s)"]);
+
+    click(cx, "orbist: Open");
+    click(cx, "Validate project");
+    assert_seen(
+        cx,
+        &[
+            "Needs attention before running",
+            "Credentials expired for Claude · Personal. Sign in again in Accounts.",
+            "Sign in again",
+        ],
+    );
+    click(cx, "Sign in again");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.settings_tab()),
+        SettingsTab::Intelligence
+    );
 }
 
 #[gpui::test]

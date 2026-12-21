@@ -2082,6 +2082,8 @@ _version: 1
 "Add repository": "إضافة مستودع"
 "No AI account connected for this project": "لا يوجد حساب ذكاء اصطناعي متصل بالمشروع"
 "Open Accounts": "فتح الحسابات"
+"Sign in again": "سجّل الدخول مجددًا"
+"Credentials expired for {names}. Sign in again in Accounts.": "انتهت صلاحية بيانات الاعتماد لـ {names}. سجّل الدخول مجددًا في الحسابات."
 "Own cost limit is selected without a cap amount": "لم تحدد مبلغ سقف التكلفة المخصص"
 "Set cap": "تحديد السقف"
 "Pinned computer is unavailable or not eligible": "الحاسوب المثبت غير متاح أو غير مؤهل"

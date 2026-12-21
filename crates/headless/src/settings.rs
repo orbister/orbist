@@ -2129,8 +2129,8 @@ mod tests {
     }
 
     #[test]
-    fn skills_folder_opener_failure_returns_useful_error()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn skills_folder_opener_failure_returns_useful_error() -> Result<(), Box<dyn std::error::Error>>
+    {
         let temp = tempfile::tempdir()?;
         let data = temp.path().join("-failing skills dir");
         let expected_dir = std::path::absolute(data.join("skills"))?;

@@ -2032,6 +2032,8 @@ _version: 1
 "Add repository": "リポジトリを追加"
 "No AI account connected for this project": "このプロジェクトに AI アカウントが接続されていません"
 "Open Accounts": "アカウントを開く"
+"Sign in again": "再度サインイン"
+"Credentials expired for {names}. Sign in again in Accounts.": "{names} の認証情報の有効期限が切れました。アカウントで再度サインインしてください。"
 "Own cost limit is selected without a cap amount": "独自の費用上限額が未設定です"
 "Set cap": "上限を設定"
 "Pinned computer is unavailable or not eligible": "固定したコンピューターは利用できないか条件を満たしていません"

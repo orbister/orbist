@@ -2032,6 +2032,8 @@ _version: 1
 "Add repository": "저장소 추가"
 "No AI account connected for this project": "프로젝트에 연결된 AI 계정이 없습니다"
 "Open Accounts": "계정 열기"
+"Sign in again": "다시 로그인"
+"Credentials expired for {names}. Sign in again in Accounts.": "{names}의 자격 증명이 만료되었습니다. 계정에서 다시 로그인하세요."
 "Own cost limit is selected without a cap amount": "사용자 지정 비용 한도 금액이 없습니다"
 "Set cap": "한도 설정"
 "Pinned computer is unavailable or not eligible": "고정된 컴퓨터를 사용할 수 없거나 조건에 맞지 않습니다"

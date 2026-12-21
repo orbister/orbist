@@ -2032,6 +2032,8 @@ _version: 1
 "Add repository": "Thêm kho"
 "No AI account connected for this project": "Chưa kết nối tài khoản AI cho dự án này"
 "Open Accounts": "Mở Tài khoản"
+"Sign in again": "Đăng nhập lại"
+"Credentials expired for {names}. Sign in again in Accounts.": "Thông tin xác thực đã hết hạn cho {names}. Hãy đăng nhập lại trong Tài khoản."
 "Own cost limit is selected without a cap amount": "Chưa nhập số tiền giới hạn riêng"
 "Set cap": "Đặt giới hạn"
 "Pinned computer is unavailable or not eligible": "Máy đã ghim không khả dụng hoặc không đủ điều kiện"

@@ -2032,6 +2032,8 @@ _version: 1
 "Add repository": "Ajouter un dépôt"
 "No AI account connected for this project": "Aucun compte IA connecté pour ce projet"
 "Open Accounts": "Ouvrir les comptes"
+"Sign in again": "Se reconnecter"
+"Credentials expired for {names}. Sign in again in Accounts.": "Identifiants expirés pour {names}. Reconnectez-vous dans Comptes."
 "Own cost limit is selected without a cap amount": "Montant du plafond personnalisé manquant"
 "Set cap": "Fixer le plafond"
 "Pinned computer is unavailable or not eligible": "Ordinateur épinglé indisponible ou non admissible"

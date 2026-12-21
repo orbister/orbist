@@ -2085,6 +2085,8 @@ _version: 1
 "Add repository": "Add repository"
 "No AI account connected for this project": "No AI account connected for this project"
 "Open Accounts": "Open Accounts"
+"Sign in again": "Sign in again"
+"Credentials expired for {names}. Sign in again in Accounts.": "Credentials expired for {names}. Sign in again in Accounts."
 "Own cost limit is selected without a cap amount": "Own cost limit is selected without a cap amount"
 "Set cap": "Set cap"
 "Pinned computer is unavailable or not eligible": "Pinned computer is unavailable or not eligible"

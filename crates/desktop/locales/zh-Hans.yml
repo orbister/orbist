@@ -2013,6 +2013,8 @@ _version: 1
 "Add repository": "添加仓库"
 "No AI account connected for this project": "此项目未连接 AI 账户"
 "Open Accounts": "打开账户"
+"Sign in again": "重新登录"
+"Credentials expired for {names}. Sign in again in Accounts.": "{names} 的凭据已过期。请在“账户”中重新登录。"
 "Own cost limit is selected without a cap amount": "未填写自定义费用上限金额"
 "Set cap": "设置上限"
 "Pinned computer is unavailable or not eligible": "固定的计算机不可用或不符合条件"

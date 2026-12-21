@@ -51,9 +51,22 @@ fn count(value: u8, cue: Cue, color: Hsla) -> Option<gpui::Div> {
     })
 }
 
+fn expired_accounts(shell: &Shell) -> Vec<String> {
+    orbist_trace::skip!("Collects account IDs with expired credentials for readiness checks");
+    shell
+        .sources()
+        .intelligence()
+        .accounts
+        .into_iter()
+        .filter(|account| account.credential_expired)
+        .map(|account| account.id())
+        .collect()
+}
+
 fn project_readiness(
     settings: &ProjectSettings,
     fleet: &orbist_protocol::fleet::View,
+    expired: &[String],
 ) -> crate::sources::ProjectReadiness {
     orbist_trace::skip!("Evaluates project readiness for display and in-place validation");
     let folder = std::path::Path::new(&settings.project.folder);
@@ -91,6 +104,7 @@ fn project_readiness(
         folder_exists,
         settings.project.repositories.len(),
         settings.accounts,
+        expired,
         settings.cost_limit,
         settings.cap,
         pinned_unavailable,
@@ -103,11 +117,12 @@ fn readiness_section(
     index: usize,
     settings: &ProjectSettings,
     fleet: &orbist_protocol::fleet::View,
+    expired: &[String],
     validated: bool,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     orbist_trace::skip!("Renders project readiness checks and inline recovery actions");
-    let readiness = project_readiness(settings, fleet);
+    let readiness = project_readiness(settings, fleet, expired);
     let status = if readiness.ok {
         if validated {
             tr!("Validated — ready to run")
@@ -150,7 +165,16 @@ fn readiness_section(
             "accounts" => "user",
             _ => "hash",
         };
-        let message = crate::locale::shown(&issue.message);
+        let message = if issue.kind == crate::sources::ProjectReadinessIssueKind::ExpiredCredentials
+            && let Some(names) = issue.detail.as_deref()
+        {
+            tr!(
+                "Credentials expired for {names}. Sign in again in Accounts.",
+                names = names
+            )
+        } else {
+            crate::locale::shown(&issue.message).to_owned()
+        };
         let recovery = crate::locale::shown(&issue.recovery_label);
         rows.push(
             row(format!("{message}: {recovery}"))
@@ -172,12 +196,13 @@ fn project_row(
     index: usize,
     settings: &ProjectSettings,
     fleet: &orbist_protocol::fleet::View,
+    expired: &[String],
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     orbist_trace::skip!("Renders one project row with readiness badge from current state");
     let project = &settings.project;
     let name = project.name.clone();
-    let readiness = project_readiness(settings, fleet);
+    let readiness = project_readiness(settings, fleet, expired);
     let readiness_label = if readiness.ok {
         tr!("Ready").to_owned()
     } else {
@@ -421,12 +446,13 @@ fn workspace_section(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     orbist_trace::skip!("Renders projects and workspaces settings page from current state");
     let fleet = shell.sources().fleet();
+    let expired = expired_accounts(shell);
     let rows: Vec<_> = shell
         .sources()
         .projects()
         .iter()
         .enumerate()
-        .map(|(index, settings)| project_row(index, settings, &fleet, cx))
+        .map(|(index, settings)| project_row(index, settings, &fleet, &expired, cx))
         .collect();
     let home = shell.sources().projects_home();
     let lives = card().child(
@@ -1135,9 +1161,10 @@ pub fn page(
         tr!("Where its work lives and how changes leave it."),
     );
     let fleet = shell.sources().fleet();
+    let expired = expired_accounts(shell);
     let validated = shell.pages.validated_project == Some(index);
     let mut body = vec![
-        readiness_section(index, &settings, &fleet, validated, cx),
+        readiness_section(index, &settings, &fleet, &expired, validated, cx),
         section(tr!("Details"), details(shell, index, &settings, state, cx)),
     ];
     let git = !settings.project.repositories.is_empty();

@@ -2948,6 +2948,40 @@ fn end_saved_desktop_grant_with_listener_off(cx: &mut TestAppContext) {
 }
 
 #[test]
+fn signed_out_account_marks_credentials_expired_for_readiness() {
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    signed_in(&first, &[Harness::Claude]);
+    let account = desktop::accounts(&first.coordinator())
+        .expect("accounts")
+        .into_iter()
+        .next()
+        .expect("claude account");
+    let identity = account.sign_in.identity;
+    first
+        .seed(move |engine| {
+            let mut journal = desktop::Journal(engine);
+            orbist_engine::execution::set_account_metric(
+                &mut journal,
+                &identity,
+                "signed_in",
+                "false",
+            )
+        })
+        .expect("mark signed out");
+    let listed = first.intelligence().accounts;
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].credential_expired);
+    let expired = vec![listed[0].id()];
+    let readiness = orbist_desktop::sources::evaluate_project_readiness(
+        true, 1, 1, &expired, 0, None, false, 1, false,
+    );
+    assert!(!readiness.ok);
+    assert!(readiness.issues[0].message.contains(&listed[0].id()));
+    assert!(readiness.issues[0].message.contains("Sign in again"));
+}
+
+#[test]
 fn account_pool_controls_survive_refresh_and_clear() {
     use orbist_protocol::local::AccountSetting as Field;
     let folder = tempfile::tempdir().expect("temporary home");
