@@ -332,7 +332,7 @@ fn permit_until<T>(
     })
 }
 
-impl<T: Ord> BrainPermit<T> {
+impl<T: Ord + Copy> BrainPermit<T> {
     #[must_use]
     pub fn valid_at(&self, current_fence: Option<u64>, now: T, now_wall_ms: u64) -> bool {
         orbist_trace::skip!(

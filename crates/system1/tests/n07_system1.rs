@@ -161,8 +161,8 @@ fn approved_category_only_skill_requires_relevance_and_budget() {
     b.skills[1].keywords.clear();
     let ids = ["a".to_owned()];
     let approved = Some(ids.as_slice());
-    assert!(select(&b, "other", approved, 6).is_empty());
-    assert!(select(&b, "RUST", approved, 4).is_empty());
+    assert_eq!(select(&b, "other", approved, 6), Vec::<&Skill>::new());
+    assert_eq!(select(&b, "RUST", approved, 4), Vec::<&Skill>::new());
     assert_eq!(select(&b, "RUST", approved, 5), vec![&b.skills[1]]);
 }
 #[test]
