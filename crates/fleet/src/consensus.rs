@@ -2075,23 +2075,6 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(3)]
     #[kani::stub(super::Node::admit, witnessed_majority)]
-    fn node_on_vote_reply__probe_single_data_vote() {
-        let generation: u64 = kani::any();
-        kani::assume(generation > 1);
-        let mut node = candidate(generation);
-        let reply = VoteReply {
-            node: "a".into(),
-            generation,
-            ballot: Ballot::Granted,
-        };
-        assert!(node.on_vote_reply(&reply).unwrap());
-        kani::cover!(node.authority() == Some(u64::MAX));
-        forget(node);
-    }
-
-    #[kani::proof]
-    #[kani::unwind(3)]
-    #[kani::stub(super::Node::admit, witnessed_majority)]
     fn node_on_vote_reply__majority_data_voter() {
         let generation: u64 = kani::any();
         kani::assume(generation > 1);
@@ -2104,6 +2087,23 @@ mod proofs {
         assert!(node.on_vote_reply(&reply).unwrap());
         kani::cover!(node.authority() == Some(u64::MAX));
         assert_eq!(node.authority(), Some(generation));
+        forget(node);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    #[kani::stub(super::Node::admit, witnessed_majority)]
+    fn node_on_vote_reply__replayed_grant_after_election() {
+        let generation: u64 = kani::any();
+        kani::assume(generation > 1);
+        let mut node = candidate(generation);
+        let reply = VoteReply {
+            node: "a".into(),
+            generation,
+            ballot: Ballot::Granted,
+        };
+        let elected = node.on_vote_reply(&reply).unwrap();
+        kani::cover!(elected);
         assert!(!node.on_vote_reply(&reply).unwrap());
         forget(node);
     }

@@ -46,6 +46,7 @@ for cmd in python3 cargo sh; do ln -s stub "$cmd"; done
 export PATH="$PWD:$PATH"
 
 cat > expected <<'CALLS'
+called python3 -B scripts/check-toml
 called python3 scripts/check-spec
 called python3 scripts/check-mobile
 called python3 scripts/release-notes.py validate

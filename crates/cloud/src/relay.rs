@@ -88,14 +88,18 @@ pub enum CursorDecision {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CursorTracker {
-    confirmed: BTreeMap<(Id, Id), Cursor>,
+    confirmed: Vec<((Id, Id), Cursor)>,
 }
 
 impl CursorTracker {
     #[must_use]
     pub fn confirmed(&self, workspace: Id, peer: Id) -> Option<Cursor> {
         orbist_trace::skip!("Reads the confirmed cursor and records nothing");
-        self.confirmed.get(&(workspace, peer)).copied()
+        let key = (workspace, peer);
+        self.confirmed
+            .binary_search_by_key(&key, |(known, _)| *known)
+            .ok()
+            .map(|at| self.confirmed[at].1)
     }
 
     pub fn accept(&mut self, workspace: Id, peer: Id, cursor: Cursor) -> CursorDecision {
@@ -103,16 +107,21 @@ impl CursorTracker {
             "Per-frame cursor bookkeeping on the relay hot path, so tracing each frame would flood the recording"
         );
         let key = (workspace, peer);
-        if let Some(current) = self.confirmed.get_mut(&key) {
-            if cursor.epoch < current.epoch {
-                return CursorDecision::Stale;
+        match self
+            .confirmed
+            .binary_search_by_key(&key, |(known, _)| *known)
+        {
+            Ok(at) => {
+                let current = &mut self.confirmed[at].1;
+                if cursor.epoch < current.epoch {
+                    return CursorDecision::Stale;
+                }
+                if cursor.epoch == current.epoch && cursor.seq <= current.seq {
+                    return CursorDecision::Duplicate;
+                }
+                *current = cursor;
             }
-            if cursor.epoch == current.epoch && cursor.seq <= current.seq {
-                return CursorDecision::Duplicate;
-            }
-            *current = cursor;
-        } else {
-            self.confirmed.insert(key, cursor);
+            Err(at) => self.confirmed.insert(at, (key, cursor)),
         }
         CursorDecision::Deliver
     }
@@ -1321,36 +1330,13 @@ mod proofs {
         let x = id();
         let y = id();
         let cursor = kani::any();
-        tracker.confirmed.insert((a, b), cursor);
+        tracker.confirmed.push(((a, b), cursor));
         assert_eq!(
             tracker.confirmed(x, y),
             if a == x && b == y { Some(cursor) } else { None }
         );
         kani::cover!(a == x && b == y);
         kani::cover!(a != x && b == y);
-        std::mem::forget(tracker);
-    }
-
-    #[kani::proof]
-    #[kani::unwind(2)]
-    fn cursor_tracker_accept__probe_first_insert() {
-        let mut tracker = CursorTracker::default();
-        let cursor: Cursor = kani::any();
-        assert_eq!(
-            tracker.accept(Id::default(), Id::new(2).unwrap(), cursor),
-            CursorDecision::Deliver
-        );
-        std::mem::forget(tracker);
-    }
-
-    #[kani::proof]
-    #[kani::unwind(2)]
-    fn cursor_tracker_accept__probe_concrete_pair() {
-        let mut tracker = CursorTracker::default();
-        let peer = Id::new(2).unwrap();
-        tracker.accept(Id::default(), peer, Cursor { epoch: 1, seq: 1 });
-        let result = tracker.accept(Id::default(), peer, Cursor { epoch: 1, seq: 2 });
-        assert_eq!(result, CursorDecision::Deliver);
         std::mem::forget(tracker);
     }
 

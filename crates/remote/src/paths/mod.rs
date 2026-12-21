@@ -1067,7 +1067,7 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(2)]
+    #[kani::unwind(17)]
     fn order_direct_addresses__discard_port_zero() {
         let port = kani::any();
         let addr = SocketAddr::from(([10, 0, 0, 2], port));
@@ -1080,7 +1080,7 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(3)]
+    #[kani::unwind(17)]
     fn order_direct_addresses__local_first_and_duplicates_eliminated() {
         let lan = SocketAddr::from(([10, 0, 0, 1], 42));
         let other = if kani::any() {

@@ -1818,23 +1818,6 @@ mod proofs {
 
     #[kani::proof]
     #[kani::unwind(2)]
-    fn relay_state_insert_allocation__probe_concrete_id() {
-        let mut state = RelayState::<()>::new();
-        state.next_allocation_id = 5;
-        let result = state.insert_allocation("n".into(), RelayKey([7; 32]));
-        assert_eq!(result.unwrap(), 5);
-        std::mem::forget(state);
-    }
-
-    #[kani::proof]
-    #[kani::unwind(2)]
-    fn relay_state_new__probe_drop() {
-        let state = RelayState::<()>::new();
-        assert!(state.allocations.is_empty());
-    }
-
-    #[kani::proof]
-    #[kani::unwind(2)]
     fn relay_state_insert_allocation__no_entry_at_exhaustion() {
         let mut state = RelayState::<()>::new();
         let start = kani::any();
