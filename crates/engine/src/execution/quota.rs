@@ -475,6 +475,17 @@ pub fn spend(
     spend_at(journal, account, charge, amount, wall_clock())
 }
 
+pub(crate) fn shared_run_charged(
+    journal: &impl Durable,
+    account: &str,
+    workspace: &str,
+    run: &str,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only lookup of the original workspace admission across restarts");
+    let charge = serde_json::to_string(&("shared", workspace, run))?;
+    Ok(ledger(journal, account)?.charges.contains(&charge))
+}
+
 pub fn admit_shared_run(
     journal: &mut impl Durable,
     account: &str,
@@ -482,6 +493,7 @@ pub fn admit_shared_run(
     run: &str,
     at: u64,
 ) -> Result<bool, ReplicaError> {
+    orbist_trace::event!("quota.shared_admission");
     if journal.authority().is_none()
         || [account, workspace, run]
             .iter()

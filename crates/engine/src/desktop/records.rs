@@ -96,7 +96,7 @@ pub(super) fn turn_change(
 ) -> Result<orbist_store::Change, ReplicaError> {
     orbist_trace::skip!("Pure change assembly; record_turn records the committed turn");
     let position = turns(home, task)?.len();
-    journal::put(format!("{TURNS}{task}/{position:010}"), turn)
+    journal::timed_put(format!("{TURNS}{task}/{position:010}"), turn)
 }
 
 pub fn turns(home: &Coordinator, task: &str) -> Result<Vec<Turn>, ReplicaError> {

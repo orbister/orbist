@@ -56,6 +56,7 @@ called python3 -B -m unittest discover -s evals/system1
 called sh -n packaging/install/install.sh
 called python3 scripts/install_test.py
 called python3 scripts/package_test.py
+called python3 -B -m unittest scripts/verify_release_matrix_test.py
 called cargo fmt --all --check
 called cargo --locked xtask no-comments
 called cargo --locked xtask trace-coverage

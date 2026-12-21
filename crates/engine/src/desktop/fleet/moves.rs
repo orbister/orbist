@@ -3,7 +3,7 @@ use super::{
     attempts, children, fleet, follow_ups, lease_holders, next_attempt, project_folder, task_order,
     text, work, worker_candidate, workers,
 };
-use crate::desktop::{login_mode, runs, task_of};
+use crate::desktop::{runs, task_of};
 use orbist_fleet::transfer::{Move, Stage};
 use orbist_remote::handoff::{generate_handoff_id, sha256_hex};
 
@@ -69,7 +69,7 @@ fn plan(
     if original.order.profile.repository != repo {
         return Err("The source repository changed.".into());
     }
-    let mode = login_mode(home, &task.target.conversation().0).map_err(text)?;
+    let mode = super::host::role_mode(home, &task, &project.0.to_string()).map_err(text)?;
     let holders = lease_holders(home).map_err(text)?;
     let policy =
         super::execution::limits::policy(&super::Journal(home), &task.id.0).map_err(text)?;
@@ -170,6 +170,12 @@ pub(super) fn activate(home: &mut Coordinator, now: u64) -> Result<(), ReplicaEr
     orbist_trace::skip!("Dispatch records activation atomically with the completed move");
     for mut moving in Move::list(home)? {
         if moving.stage == Stage::Restored && recheck(home, &moving, now).is_ok() {
+            let Some(task) = task_of(home, &moving.source.task_id.0)? else {
+                continue;
+            };
+            if !super::admit_order(home, &task, &moving.successor)? {
+                continue;
+            }
             moving.stage = Stage::Finished;
             let change = moving.change()?;
             if let Err(reason) = home.dispatch_order(moving.successor, &[change]) {

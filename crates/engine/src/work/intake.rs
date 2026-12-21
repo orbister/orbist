@@ -246,7 +246,7 @@ pub(super) fn queued_task(
     };
     Ok(vec![
         journal::put(SEQUENCE.to_owned(), &number)?,
-        journal::put(format!("task/{number:020}"), &task)?,
+        journal::timed_put(format!("task/{number:020}"), &task)?,
     ])
 }
 

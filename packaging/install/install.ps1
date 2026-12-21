@@ -6,6 +6,9 @@ param(
     [string]$TrustedHome,
     [string]$Profile,
     [switch]$NoInstallTools,
+    [switch]$InstallVoiceDeps,
+    [switch]$NoInstallVoiceDeps,
+    [switch]$VoiceDepsOnly,
     [string]$EnrollHome,
     [string]$Pin,
     [string]$Prefix = "$env:LOCALAPPDATA\Orbist",
@@ -20,10 +23,16 @@ if ($Help) {
     Write-Output @'
 Usage: install.ps1 [-Channel stable|nightly] [-Version vX.Y.Z] [-Headless]
                    [-Prefix DIR] [-BaseUrl URL] [-DryRun] [-Yes] [-Help]
+                   [-InstallVoiceDeps | -NoInstallVoiceDeps] [-VoiceDepsOnly]
                    [-TrustedHome REPO] [-Profile PROFILE] [-NoInstallTools]
                    [-EnrollHome ADDRESS -Pin FINGERPRINT]
 -TrustedHome reconciles the selected profile and authorizes coding tool installs
 unless -NoInstallTools is set or dependencies are declined interactively.
+-InstallVoiceDeps installs missing desktop Talk dependencies (ffmpeg, ffplay
+and whisper-cli) via winget, choco or scoop. -NoInstallVoiceDeps skips them
+and leaves a Pending approval notice. -VoiceDepsOnly runs only the desktop Talk
+dependency check/provisioning without installing Orbist. Headless installs skip
+voice deps.
 Installs DIR\bin\orbist.exe under %LOCALAPPDATA%\Orbist by default.
 Asks for a channel unless -Channel, -Version or -Yes is given. The default is stable.
 Nightly also accepts stable releases. Pin a tag with -Version. -Yes skips confirmation.
@@ -33,7 +42,7 @@ or set ORBIST_MANIFEST_URL to a trusted manifest.
     return
 }
 $channelGiven = $PSBoundParameters -and $PSBoundParameters.ContainsKey('Channel')
-if (!$channelGiven -and !$Yes -and !$DryRun -and !$Version -and !$env:ORBIST_MANIFEST_URL) {
+if (!$VoiceDepsOnly -and !$channelGiven -and !$Yes -and !$DryRun -and !$Version -and !$env:ORBIST_MANIFEST_URL) {
     Write-Output 'Choose a channel:' '  1) stable   regular releases' '  2) nightly  newest builds'
     $Channel = switch (Read-Host 'Channel [1]') {
         { $_ -in '', '1', 'stable' } { 'stable'; break }
@@ -67,9 +76,186 @@ $manifest = $env:ORBIST_MANIFEST_URL
 if (!$manifest) { $manifest = "$($BaseUrl.TrimEnd('/'))/$release/update-manifest.json" }
 $bin = Join-Path $Prefix 'bin'
 $target = Join-Path $bin 'orbist.exe'
+function Get-MissingVoiceDeps {
+    $missing = @()
+    foreach ($tool in 'ffmpeg', 'ffplay', 'whisper-cli') {
+        if (!(Get-Command $tool -ErrorAction SilentlyContinue) -and
+            !(Test-Path -LiteralPath (Join-Path $bin "$tool.exe") -PathType Leaf) -and
+            !(Test-Path -LiteralPath (Join-Path $Prefix "$tool.exe") -PathType Leaf)) {
+            $missing += $tool
+        }
+    }
+    return ,$missing
+}
+
+function Update-SessionPath {
+    $current = @($env:PATH -split ';' | Where-Object { $_ })
+    $seen = @{}
+    foreach ($entry in $current) { $seen[$entry.TrimEnd('\').ToLowerInvariant()] = $true }
+    $candidates = @()
+    foreach ($scope in 'Machine', 'User') {
+        $val = [Environment]::GetEnvironmentVariable('Path', $scope)
+        if ($val) { $candidates += ($val -split ';') }
+    }
+    if ($env:LOCALAPPDATA) { $candidates += (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links') }
+    if ($env:USERPROFILE) { $candidates += (Join-Path $env:USERPROFILE 'scoop\shims') }
+    foreach ($entry in $candidates) {
+        if (!$entry) { continue }
+        $key = $entry.TrimEnd('\').ToLowerInvariant()
+        if (!$seen.ContainsKey($key) -and (Test-Path -LiteralPath $entry -PathType Container)) {
+            $current += $entry
+            $seen[$key] = $true
+        }
+    }
+    $env:PATH = $current -join ';'
+}
+
+function Get-VoiceDepsHint([string[]]$Missing) {
+    $hints = @()
+    if ($Missing -contains 'ffmpeg' -or $Missing -contains 'ffplay') {
+        if (Get-Command winget -ErrorAction SilentlyContinue) {
+            $hints += 'winget install -e --id Gyan.FFmpeg --accept-package-agreements --accept-source-agreements'
+        } elseif (Get-Command choco -ErrorAction SilentlyContinue) {
+            $hints += 'choco install ffmpeg -y'
+        } elseif (Get-Command scoop -ErrorAction SilentlyContinue) {
+            $hints += 'scoop install ffmpeg'
+        } else {
+            $hints += 'install FFmpeg (ffmpeg and ffplay) via winget, choco or scoop'
+        }
+    }
+    if ($Missing -contains 'whisper-cli') {
+        if (Get-Command scoop -ErrorAction SilentlyContinue) {
+            $hints += 'scoop install whisper-cpp'
+        } elseif ((Get-Command git -ErrorAction SilentlyContinue) -and (Get-Command cmake -ErrorAction SilentlyContinue)) {
+            $hints += "rerun installer with -InstallVoiceDeps to build pinned whisper.cpp v1.7.5 into $bin (requires a C++ toolchain), or install whisper-cli from https://github.com/ggml-org/whisper.cpp/releases into $bin"
+        } else {
+            $hints += "install whisper-cli from https://github.com/ggml-org/whisper.cpp/releases into $bin"
+        }
+    }
+    return ($hints -join '; ')
+}
+
+function Install-VoiceDependencies {
+    if ($Headless) { return }
+    $missing = Get-MissingVoiceDeps
+    if (!$missing.Count) {
+        Write-Output 'Voice dependencies ready: ffmpeg, ffplay, whisper-cli'
+        return
+    }
+    $hint = Get-VoiceDepsHint $missing
+    if (!$InstallVoiceDeps -or $NoInstallVoiceDeps) {
+        Write-Output "Pending approval: desktop Talk dependencies missing ($($missing -join ' ')); Orbist remains installed. Rerun with -InstallVoiceDeps or run: $hint"
+        return
+    }
+    $before = @($missing)
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        if ($before -contains 'ffmpeg' -or $before -contains 'ffplay') {
+            if (Get-Command winget -ErrorAction SilentlyContinue) {
+                Write-Output 'Provisioning ffmpeg and ffplay...'
+                & winget install -e --id Gyan.FFmpeg --accept-package-agreements --accept-source-agreements
+            } elseif (Get-Command choco -ErrorAction SilentlyContinue) {
+                Write-Output 'Provisioning ffmpeg and ffplay...'
+                & choco install ffmpeg -y
+            } elseif (Get-Command scoop -ErrorAction SilentlyContinue) {
+                Write-Output 'Provisioning ffmpeg and ffplay...'
+                & scoop install ffmpeg
+            }
+        }
+        if ($before -contains 'whisper-cli') {
+            if (Get-Command scoop -ErrorAction SilentlyContinue) {
+                Write-Output 'Provisioning whisper-cli...'
+                & scoop install whisper-cpp
+            } elseif ((Get-Command git -ErrorAction SilentlyContinue) -and (Get-Command cmake -ErrorAction SilentlyContinue)) {
+                Write-Output 'Provisioning whisper-cli from whisper.cpp source...'
+                $whisperCommit = '51c6961c7b64b406833f4b6a4a20e67142f69225'
+                $whWork = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
+                $whSrc = Join-Path $whWork 'src'
+                $whBuild = Join-Path $whWork 'build'
+                try {
+                    $null = New-Item -ItemType Directory -Path $whWork -Force
+                    & git clone --depth 1 --branch v1.7.5 https://github.com/ggml-org/whisper.cpp $whSrc
+                    if ($LASTEXITCODE -eq 0) {
+                        $head = (& git -C $whSrc rev-parse HEAD | Out-String).Trim()
+                        if ($LASTEXITCODE -eq 0 -and $head -ceq $whisperCommit) {
+                            & cmake -B $whBuild $whSrc -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON
+                            if ($LASTEXITCODE -eq 0) {
+                                & cmake --build $whBuild --config Release --target whisper-cli
+                                if ($LASTEXITCODE -eq 0) {
+                                    $built = @(
+                                        (Join-Path $whBuild 'bin\Release\whisper-cli.exe'),
+                                        (Join-Path $whBuild 'bin\whisper-cli.exe')
+                                    ) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+                                    if ($built) {
+                                        $null = New-Item -ItemType Directory -Path $bin -Force
+                                        Copy-Item -LiteralPath $built -Destination (Join-Path $bin 'whisper-cli.exe') -Force
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch {
+                    # Keep Orbist installed and surface remaining missing dependency as pending approval.
+                } finally {
+                    if (Test-Path -LiteralPath $whWork) {
+                        Remove-Item -LiteralPath $whWork -Recurse -Force -ErrorAction SilentlyContinue
+                    }
+                }
+            }
+        }
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+    Update-SessionPath
+    $remaining = Get-MissingVoiceDeps
+    $provisioned = @($before | Where-Object { $remaining -notcontains $_ })
+    if ($provisioned.Count) {
+        Write-Output "Provisioned voice dependencies: $($provisioned -join ' ')"
+    }
+    if ($remaining.Count) {
+        $remainingHint = Get-VoiceDepsHint $remaining
+        Write-Output "Pending approval: desktop Talk dependencies still missing ($($remaining -join ' ')); Orbist remains installed. Run: $remainingHint"
+    }
+}
+
+if ($VoiceDepsOnly) {
+    if ($DryRun) {
+        if (!$Headless) {
+            $missing = Get-MissingVoiceDeps
+            if (!$missing.Count) {
+                Write-Output 'Voice dependencies ready: ffmpeg, ffplay, whisper-cli'
+            } else {
+                $hint = Get-VoiceDepsHint $missing
+                if ($InstallVoiceDeps -and !$NoInstallVoiceDeps) {
+                    Write-Output "Would provision missing desktop Talk dependencies ($($missing -join ' ')): $hint"
+                } else {
+                    Write-Output "Missing desktop Talk dependencies ($($missing -join ' ')). Pass -InstallVoiceDeps or run: $hint"
+                }
+            }
+        }
+        return
+    }
+    Install-VoiceDependencies
+    return
+}
+
 Write-Output "Orbist $Channel windows/$arch headless=$Headless" "Manifest: $manifest" "Install to: $target"
 if ($DryRun) {
     Write-Output 'Dry run. Would download, verify SHA256 and install.'
+    if (!$Headless) {
+        $missing = Get-MissingVoiceDeps
+        if (!$missing.Count) {
+            Write-Output 'Voice dependencies ready: ffmpeg, ffplay, whisper-cli'
+        } else {
+            $hint = Get-VoiceDepsHint $missing
+            if ($InstallVoiceDeps -and !$NoInstallVoiceDeps) {
+                Write-Output "Would provision missing desktop Talk dependencies ($($missing -join ' ')): $hint"
+            } else {
+                Write-Output "Missing desktop Talk dependencies ($($missing -join ' ')). Pass -InstallVoiceDeps or run: $hint"
+            }
+        }
+    }
     return
 }
 if (!$Yes -and (Read-Host 'Install or replace Orbist? [y/N]') -notin 'y', 'yes') { throw 'Cancelled' }
@@ -216,6 +402,7 @@ try {
         }
     }
     if (!$EnrollHome -and $Headless) { $quoted = $target.Replace("'", "''"); Write-Output "Start the coordinator with & '$quoted' --headless coordinator" "Start a worker with & '$quoted' --headless worker --join-file <PAIRING_TOKEN_FILE>" "Pair separately after startup." }
+    Install-VoiceDependencies
 } finally {
     [Net.ServicePointManager]::SecurityProtocol = $protocol
     if ($stage) { [IO.File]::Delete($stage) }

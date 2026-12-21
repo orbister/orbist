@@ -59,10 +59,22 @@ class PackageTest(unittest.TestCase):
             info = subprocess.check_output(["dpkg-deb", "--info", deb], text=True)
             self.assertIn(f"Version: {version}\n", info)
             self.assertIn(f"Architecture: {cpu}\n", info)
+            self.assertIn("Recommends: ffmpeg\n", info)
             files = subprocess.check_output(["dpkg", "-c", deb], text=True)
             self.assertRegex(files, r"-rwxr-xr-x root/root .* ./usr/bin/orbist")
+            self.assertRegex(files, r"-rwxr-xr-x root/root .* ./usr/bin/orbist-install-voice-deps")
+            self.assertRegex(files, r"-rwxr-xr-x root/root .* ./usr/share/orbist/install-voice-deps.sh")
             self.assertIn("usr/share/applications/orbist.desktop", files)
             self.assertIn("usr/share/icons/hicolor/scalable/apps/orbist.svg", files)
+            extract = self.root / f"extract-{arch}"
+            subprocess.run(["dpkg-deb", "-x", deb, extract], check=True)
+            helper = extract / "usr/share/orbist/install-voice-deps.sh"
+            dry_helper = subprocess.run(
+                ["sh", str(helper), "--voice-deps-only", "--dry-run", "--prefix", str(self.root / f"p-{arch}")],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(dry_helper.returncode, 0, dry_helper.stderr)
+            self.assertFalse((self.root / f"p-{arch}").exists())
 
     def test_prerelease_archives(self):
         for tag in ("v1.2.3-nightly.20261217.12", "v1.2.3-alpha.1"):

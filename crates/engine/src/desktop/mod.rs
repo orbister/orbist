@@ -17,8 +17,8 @@ pub(crate) mod runner;
 pub use routes::{RouteDetails, latest_route, route_details};
 
 pub use activity::{
-    CostKind, DailyUsage, HostProcesses, Member, Spend, Trace, check_jobs, jobs, members,
-    remove_job, spends, traces, usage_by_day,
+    CostKind, DailyUsage, HostProcesses, Member, Spend, Trace, check_jobs, diagnostic_events, jobs,
+    members, remove_job, spends, traces, usage_by_day,
 };
 pub use approvals::{
     Approval, Ruled, approve_proxy, decide, decide_approval, decide_approval_always,
@@ -41,9 +41,10 @@ pub use commands::{
 pub use decisions::{Decision, answer, decisions, record_decision};
 pub(crate) use host::working;
 pub use host::{
-    Order, Run, RunState, Setup, choose_login, dispatch_recovery, drive, drive_checked, login_mode,
-    note_session, observation, prepare_runs, publish_report, queue_run, recover_runs, resume_pools,
-    runs, scrubbed, settle_run, system_logins, task_of,
+    Order, Run, RunState, Setup, admit_workspace, choose_login, dispatch_recovery, drive,
+    drive_checked, login_mode, note_session, observation, prepare_runs, publish_report, queue_run,
+    recover_runs, resume_pools, review_available, runs, scrubbed, settle_run, system_logins,
+    task_of,
 };
 pub use journal::Journal;
 pub use projects::{
