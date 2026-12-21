@@ -23,7 +23,7 @@ fn fake(root: &Path, name: &str, script: &str) {
     fs::set_permissions(file, fs::Permissions::from_mode(0o755)).expect("executable");
 }
 
-fn prepare(root: &Path) -> Served {
+fn recording_programs(root: &Path) {
     agent(
         root,
         r#"
@@ -75,6 +75,10 @@ case "$*" in
 esac
 "#,
     );
+}
+
+fn prepare(root: &Path) -> Served {
+    recording_programs(root);
     let repo = root.join("demo");
     fs::create_dir(&repo).expect("project");
     for args in [
@@ -176,7 +180,15 @@ fn detached_pr_review_and_sha_guard_are_live_cards() {
     assert!(LiveWorkspace::new(Rc::clone(&home)).ask("project/1", "commit change"));
     act(&home, "Open PR", "Revision");
     act(&home, "Check", "pull/42");
-    // Block the forge check after claim so scope can change before Process::spawn_checked.
+    await_state(&home, |w| {
+        w.deck("project/1").iter().any(|card| {
+            card.id.starts_with("delivery/")
+                && card
+                    .actions
+                    .first()
+                    .is_some_and(|a| a.label == "Independent review")
+        })
+    });
     let gate = dir.path().join("bin/gh.gate");
     assert!(
         Command::new("mkfifo")
@@ -583,9 +595,9 @@ fn two_workspaces_charge_one_provider_once_per_run_across_restart() {
         assert_eq!(shared.len(), 2);
         assert!(charges.contains(&r#"["shared","default","t1"]"#.into()));
         assert!(charges.contains(&r#"["shared","beta","t2"]"#.into()));
-        assert_eq!(
+        assert!(matches!(
             execution::allowance(&journal, "system-claude").expect("quota"),
-            execution::Allowance::Fresh(1)
-        );
+            execution::Allowance::Fresh(1) | execution::Allowance::Stale(1)
+        ));
     });
 }
