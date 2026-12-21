@@ -155,6 +155,7 @@ pub fn keep_route_job(
     task: &str,
     job: &RouteJob,
 ) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Saving a replacement route job invalidates its previous plan");
     journal.record(&[
         journal::put(format!("route-job/{task}"), job)?,
         journal::delete(format!("route-plan/{task}")),
