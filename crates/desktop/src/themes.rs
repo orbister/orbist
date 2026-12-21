@@ -556,7 +556,7 @@ pub const CATPPUCCIN_MOCHA_PALETTE: Palette = Palette {
     hover: 0x003b_3d52,
     text: 0x00cd_d6f4,
     muted: 0x00a6_adc8,
-    quiet: 0x0093_99b2,
+    quiet: 0x0096_9cb5,
     idle: 0x007f_849c,
     track: 0x003b_3d52,
     accent: 0x0089_b4fa,

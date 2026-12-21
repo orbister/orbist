@@ -82,7 +82,8 @@ fn literals(source: &str) -> Vec<Literal> {
         found.push(Literal {
             text,
             translated: before.ends_with("tr!("),
-            trace_reason: before.ends_with("orbist_trace::skip!("),
+            trace_reason: before.ends_with("orbist_trace::skip!(")
+                || before.ends_with("orbist_trace::err!("),
             line: source[..start].matches('\n').count() + 1,
         });
     }

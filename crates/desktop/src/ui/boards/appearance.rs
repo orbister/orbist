@@ -269,7 +269,7 @@ fn builder_preview(palette: Palette) -> AnyElement {
                 .justify_between()
                 .gap(px(8.0))
                 .child(
-                    div()
+                    label(tr!("Live preview"))
                         .text_size(size_of(13.0))
                         .text_color(rgb(palette.text))
                         .child(tr!("Live preview")),
@@ -493,7 +493,7 @@ fn theme_builder_panel(
                 .justify_between()
                 .gap(px(8.0))
                 .child(
-                    div()
+                    label(title)
                         .text_size(size_of(15.0))
                         .text_color(theme::text())
                         .child(title),
@@ -536,7 +536,7 @@ fn theme_builder_panel(
                 .child(contrast_line),
         )
         .children(builder.error.as_ref().map(|err| {
-            div()
+            label(err.clone())
                 .text_size(size_of(12.5))
                 .text_color(theme::lava())
                 .child(err.clone())
@@ -616,7 +616,7 @@ fn custom_theme_rows(shell: &Shell, now: &Appearance, cx: &mut Context<Shell>) -
 
 fn error_banner(message: String) -> AnyElement {
     orbist_trace::skip!("Renders an inline theme validation error banner");
-    div()
+    label(message.clone())
         .px(px(12.0))
         .py(px(8.0))
         .rounded(px(8.0))
@@ -994,7 +994,8 @@ fn appearance_preview(shell: &Shell, now: &Appearance, cx: &mut Context<Shell>) 
                             .text_size(size_of(12.5))
                             .text_color(theme::muted())
                             .child(format!(
-                                "ORB-123 · 2m · {theme_label} · {}% · {}",
+                                "{} · {theme_label} · {}% · {}",
+                                tr!("ORB-123 · 2m"),
                                 now.scale,
                                 pick(&CARD_SIZES, now.card_size)
                             )),

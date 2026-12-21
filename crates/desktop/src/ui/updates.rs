@@ -644,7 +644,7 @@ mod tests {
             assert!(
                 cx.debug_bounds(crate::locale::intern(tr!("Try again")))
                     .is_some(),
-                "inline retry missing for {failure:?}"
+                "{failure:?}"
             );
         }
         cx.update(|window, cx| {
@@ -658,7 +658,8 @@ mod tests {
         assert!(
             cx.debug_bounds(crate::locale::intern(tr!("Open release page")))
                 .is_some(),
-            "manual download button missing on unsupported build"
+            "{}",
+            tr!("Open release page")
         );
     }
 }
