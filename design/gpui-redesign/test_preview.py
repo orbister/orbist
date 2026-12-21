@@ -48,6 +48,11 @@ def limits_and_routing(page):
     page.select_option("#sim-model", "Claude")
     page.click("#simulate-route")
     expect(page.locator("#sim-result")).to_contain_text("Claude → Personal")
+    page.click("#sim-up")
+    page.select_option("#sim-model", "Unassigned")
+    page.select_option("#sim-fallback", "Codex")
+    page.click("#simulate-route")
+    expect(page.locator("#sim-result")).to_contain_text("Codex → Work")
 
 
 def narrow_navigation_real_fonts(page):

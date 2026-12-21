@@ -1243,6 +1243,7 @@ impl ModelSource for FixtureSettings {
         self.models.borrow_mut().routing_mode = mode;
     }
     fn set_model(&self, slot: ModelSlot, model: &str) {
+        orbist_trace::skip!("Update only the selected model slot in the fixture");
         let mut board = self.models.borrow_mut();
         let target = match slot {
             ModelSlot::Level(index) => board.levels.get_mut(index).map(|row| &mut row.preferred),
