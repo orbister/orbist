@@ -470,10 +470,15 @@ class RoundTests(unittest.TestCase):
             joined = " ".join(argv)
             if "remote-key" in joined:
                 return {"exit_code": 0, "stdout": "A" * 40 + "\n", "stderr": ""}
+            if argv[:2] == ["python3", "-c"] and argv[3] in ("coord", "worker"):
+                return {"exit_code": 0, "stdout": json.dumps({
+                    "worker_refused_coord_ref": True, "removed_ref_refused": True, "canary_leaks": 0,
+                    "device_cap_installed": "Two", "worker_has_coord_pi_ref": False,
+                }), "stderr": ""}
             if "python3 -c" in joined:
                 return {
                     "exit_code": 0,
-                    "stdout": "__MDT_BG_PID__=101\noffer c3 tok_1\nlistening 172.18.0.2:14000\n",
+                    "stdout": "__MDT_BG_PID__=101\noffer c3 tok_1\nenrolled\nlistening 172.18.0.2:14000\n",
                     "stderr": "",
                 }
             return {"exit_code": 0, "stdout": "enrolled\n", "stderr": ""}

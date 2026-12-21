@@ -10,7 +10,7 @@
     "{headless} remote-key"
   ],
   "needs_human": false,
-  "timeout_seconds": 420,
+  "timeout_seconds": 540,
   "steps": [
     {
       "id": "coord-remote-key",
@@ -178,21 +178,151 @@
       "timeout_seconds": 45
     },
     {
+      "id": "verify-replicated",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Wait for quorum replication with standby and witness, then commit a pre-failover workspace.",
+      "command": [
+        "probe:j08",
+        "replicated",
+        "/tmp/orbist-j08-{coordinator}-coord",
+        "{coordinator}",
+        "{standby}",
+        "{witness}",
+        "j08-pre-{coordinator}-{port_base}",
+        "60"
+      ],
+      "capture": {
+        "pre_generation": "\"pre_generation\":\\s*(?P<pre_generation>[0-9]+)",
+        "pre_commit_index": "\"pre_commit_index\":\\s*(?P<pre_commit_index>[0-9]+)"
+      },
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["\"phase\": \"replicated\""]
+      },
+      "timeout_seconds": 75
+    },
+    {
+      "id": "verify-standby-replica",
+      "action": "exec",
+      "host": "standby",
+      "description": "Verify standby is following (not leading) and holds the replicated pre-failover workspace.",
+      "command": [
+        "probe:j08",
+        "replica",
+        "/tmp/orbist-j08-{coordinator}-standby",
+        "{coordinator}",
+        "{standby}",
+        "j08-pre-{coordinator}-{port_base}",
+        "{pre_commit_index}",
+        "45"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["\"phase\": \"replica\""]
+      },
+      "timeout_seconds": 60
+    },
+    {
       "id": "partition-coordinator",
       "action": "netfault",
       "host": "coordinator",
       "peer": "standby",
-      "description": "Isolate active coordinator to trigger majority election with standby + witness.",
+      "description": "Isolate active coordinator from standby to trigger majority election with standby + witness.",
       "args": ["drop-peer", "{standby_ip}"],
       "ttl": 600
+    },
+    {
+      "id": "verify-standby-promoted",
+      "action": "exec",
+      "host": "standby",
+      "description": "Verify standby wins majority election with witness at a higher generation and retains pre-failover state.",
+      "command": [
+        "probe:j08",
+        "promoted",
+        "/tmp/orbist-j08-{coordinator}-standby",
+        "{coordinator}",
+        "{standby}",
+        "{witness}",
+        "{pre_generation}",
+        "j08-pre-{coordinator}-{port_base}",
+        "65"
+      ],
+      "capture": {
+        "new_generation": "\"new_generation\":\\s*(?P<new_generation>[0-9]+)"
+      },
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["\"phase\": \"promoted\""]
+      },
+      "timeout_seconds": 80
+    },
+    {
+      "id": "verify-old-home-fenced",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Verify deposed old coordinator refuses writes as fenced during partition.",
+      "command": [
+        "probe:j08",
+        "fenced",
+        "/tmp/orbist-j08-{coordinator}-coord",
+        "{standby}",
+        "j08-fenced-{coordinator}-{port_base}",
+        "45"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["\"phase\": \"fenced\""]
+      },
+      "timeout_seconds": 60
     },
     {
       "id": "heal-partition",
       "action": "netfault",
       "host": "coordinator",
       "peer": "standby",
-      "description": "Heal network partition after failover test.",
+      "description": "Heal network partition after failover and fencing verification.",
       "args": ["clear"]
+    },
+    {
+      "id": "verify-old-home-redirects",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Verify healed old coordinator stays fenced and redirects writes to the promoted leader.",
+      "command": [
+        "probe:j08",
+        "redirected",
+        "/tmp/orbist-j08-{coordinator}-coord",
+        "{standby}",
+        "j08-redirect-{coordinator}-{port_base}",
+        "45"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["\"phase\": \"redirected\""]
+      },
+      "timeout_seconds": 60
+    },
+    {
+      "id": "verify-post-failover-write",
+      "action": "exec",
+      "host": "standby",
+      "description": "Verify promoted leader accepts a post-failover write and replicates it to the healed old home.",
+      "command": [
+        "probe:j08",
+        "postwrite",
+        "/tmp/orbist-j08-{coordinator}-standby",
+        "{standby}",
+        "{new_generation}",
+        "j08-pre-{coordinator}-{port_base}",
+        "j08-post-{coordinator}-{port_base}",
+        "45"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["\"phase\": \"postwrite\""]
+      },
+      "timeout_seconds": 60
     },
     {
       "id": "collect-logs",
