@@ -350,88 +350,51 @@ impl Home {
         );
     }
 
-    fn reslot(&self, slot: ModelSlot, edit: impl FnOnce(&mut Model)) {
-        orbist_trace::skip!("Model selection dispatch records the change");
-        let slots = self.slots();
-        let chosen = match slot {
-            ModelSlot::Level(index) => crate::sources::LEVELS
-                .get(index)
-                .and_then(|level_name| {
-                    slots
-                        .iter()
-                        .find(|slot| slot.name.eq_ignore_ascii_case(level_name))
-                })
-                .or_else(|| {
-                    let extra = index.checked_sub(crate::sources::LEVELS.len())?;
-                    slots
-                        .iter()
-                        .filter(|slot| {
-                            slot.name != MATE_SLOT
-                                && !slot.name.eq_ignore_ascii_case("decisions")
-                                && !slot.name.ends_with("-fallback")
-                                && !crate::sources::LEVELS
-                                    .iter()
-                                    .any(|level| slot.name.eq_ignore_ascii_case(level))
-                                && !TASK_KINDS
-                                    .iter()
-                                    .any(|task| slot.name.eq_ignore_ascii_case(task))
-                        })
-                        .nth(extra)
-                }),
-            ModelSlot::Mate => slots.iter().find(|slot| slot.name == MATE_SLOT),
-            ModelSlot::Decisions => slots
-                .iter()
-                .find(|slot| slot.name.eq_ignore_ascii_case("decisions")),
-            ModelSlot::Task(index) => TASK_KINDS.get(index).and_then(|name| {
-                slots
-                    .iter()
-                    .find(|slot| slot.name.eq_ignore_ascii_case(name))
-            }),
-            ModelSlot::Image => slots
-                .iter()
-                .find(|slot| slot.name.eq_ignore_ascii_case("image")),
-        };
-        if let Some(chosen) = chosen {
-            let mut model = chosen.model.clone();
-            edit(&mut model);
-            self.select(&chosen.name, chosen.harness, &model);
-        } else if let ModelSlot::Level(index) = slot
-            && let Some(level_name) = crate::sources::LEVELS.get(index)
-        {
-            let accounts = self.accounts();
-            let harness = accounts
-                .iter()
-                .find(|a| a.first_mate)
-                .or_else(|| accounts.first())
-                .map_or(execution::Harness::Claude, |a| a.sign_in.harness);
-            let mut model = Model {
-                name: String::new(),
-                reasoning: None,
-                speed: None,
-            };
-            edit(&mut model);
-            if !model.name.trim().is_empty() {
-                self.select(&level_name.to_ascii_lowercase(), harness, &model);
+    fn listed_models(&self) -> Vec<(String, Harness, Model)> {
+        orbist_trace::skip!("Only offer models reported by a connected provider");
+        let mut choices = Vec::new();
+        let mut harnesses = Vec::new();
+        for account in self.accounts() {
+            let harness = account.sign_in.harness;
+            if account.paused || harnesses.contains(&harness) {
+                continue;
             }
-        } else if let ModelSlot::Task(index) = slot
-            && let Some(task_name) = TASK_KINDS.get(index)
-        {
-            let accounts = self.accounts();
-            let harness = accounts
-                .iter()
-                .find(|a| a.first_mate)
-                .or_else(|| accounts.first())
-                .map_or(execution::Harness::Claude, |a| a.sign_in.harness);
-            let mut model = Model {
-                name: String::new(),
-                reasoning: None,
-                speed: None,
-            };
-            edit(&mut model);
-            if !model.name.trim().is_empty() {
-                self.select(task_name, harness, &model);
+            harnesses.push(harness);
+            let models = report(
+                execution::listed_models(&desktop::Journal(&mut self.coordinator()), harness),
+                "read model listing",
+            );
+            for model in models {
+                choices.push((format!("{harness:?} · {}", model.name), harness, model));
             }
         }
+        choices
+    }
+
+    fn slot_name(&self, slot: ModelSlot) -> Option<String> {
+        orbist_trace::skip!(
+            "Resolve stable slot names before the first selection and on later edits"
+        );
+        let name = match slot {
+            ModelSlot::Level(i) | ModelSlot::Fallback(i) => {
+                let name = self.models().levels.get(i)?.name.clone();
+                if matches!(slot, ModelSlot::Fallback(_)) {
+                    format!("{name}-fallback")
+                } else {
+                    name
+                }
+            }
+            ModelSlot::Task(i) => (*TASK_KINDS.get(i)?).to_owned(),
+            ModelSlot::Mate => MATE_SLOT.to_owned(),
+            ModelSlot::Decisions => "decisions".to_owned(),
+            ModelSlot::Image => return None,
+        };
+        Some(
+            self.slots()
+                .into_iter()
+                .find(|s| s.name.eq_ignore_ascii_case(&name))
+                .map_or_else(|| name.to_ascii_lowercase(), |s| s.name),
+        )
     }
 
     fn proposed(&self) -> Option<desktop::Proposal> {
@@ -2424,15 +2387,39 @@ impl ModelSource for Home {
                     .unwrap_or_else(|| tr!("Default").to_owned()),
             });
         }
-        let has_accounts = !self.accounts().is_empty();
-        let available_models = if has_accounts {
-            crate::sources::MODELS
+        let mut available_models = self
+            .listed_models()
+            .into_iter()
+            .map(|(label, _, _)| label)
+            .collect::<Vec<_>>();
+        available_models.sort();
+        available_models.dedup();
+        let accounts = self.accounts();
+        let route_order = report(
+            execution::route_options(&desktop::Journal(&mut self.coordinator())),
+            "read routing priority",
+        )
+        .into_iter()
+        .map(|option| {
+            let account = accounts
                 .iter()
-                .map(|m| (*m).to_owned())
-                .collect()
-        } else {
-            Vec::new()
-        };
+                .find(|a| a.sign_in.identity == option.account)
+                .map_or_else(
+                    || orbist_protocol::account::mask_account(&option.account),
+                    |a| a.label.clone(),
+                );
+            let mode = if option.local {
+                tr!("Preferred model")
+            } else {
+                tr!("Upstream")
+            };
+            (
+                option.account,
+                format!("{mode} · {account} · {}", option.model),
+                option.local,
+            )
+        })
+        .collect();
         let tasks = TASK_KINDS
             .iter()
             .map(|name| crate::sources::TaskRoute {
@@ -2481,6 +2468,7 @@ impl ModelSource for Home {
             system1_providers,
             levels,
             available_models,
+            route_order,
             decisions: chosen("decisions"),
             decisions_uses: tr!("Task complexity and family").to_owned(),
             web_search,
@@ -2551,6 +2539,13 @@ impl ModelSource for Home {
             assumption: sim.assumption,
         })
     }
+    fn promote_route(&self, account: &str) -> Result<(), String> {
+        orbist_trace::skip!("The selected account ID goes only to the local routing service");
+        self.send(&LocalRequest::PromoteRoute {
+            account: account.to_owned(),
+        })
+    }
+
     fn set_routing_mode(&self, mode: usize) {
         orbist_trace::skip!("The engine records successful routing mode changes");
         if let Some(name) = crate::sources::ROUTING_MODES.get(mode) {
@@ -2573,13 +2568,35 @@ impl ModelSource for Home {
             );
             return;
         }
-        self.reslot(slot, |chosen| model.clone_into(&mut chosen.name));
+        if let Some(name) = self.slot_name(slot)
+            && let Some((_, harness, selected)) = self
+                .listed_models()
+                .into_iter()
+                .find(|(label, _, listed)| label == model || listed.name == model)
+        {
+            self.select(&name, harness, &selected);
+        }
     }
 
     fn set_reasoning(&self, slot: ModelSlot, reasoning: usize) {
-        self.reslot(slot, |chosen| {
-            chosen.reasoning = REASONING.get(reasoning).map(|level| level.to_lowercase());
-        });
+        orbist_trace::skip!("Only select reasoning variants present in the same provider catalog");
+        if let Some(name) = self.slot_name(slot)
+            && let Some(chosen) = self.slots().into_iter().find(|s| s.name == name)
+            && let Some(level) = REASONING.get(reasoning)
+            && let Some((_, harness, model)) =
+                self.listed_models()
+                    .into_iter()
+                    .find(|(_, harness, model)| {
+                        *harness == chosen.harness
+                            && model.name == chosen.model.name
+                            && model
+                                .reasoning
+                                .as_deref()
+                                .is_some_and(|r| r.eq_ignore_ascii_case(level))
+                    })
+        {
+            self.select(&name, harness, &model);
+        }
     }
 
     fn set_summarize(&self, choice: usize) {

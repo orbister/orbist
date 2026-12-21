@@ -1019,6 +1019,10 @@ fn models() -> ModelBoard {
             level("medium", "claude-sonnet-5-5", "gpt-5.5", "Medium"),
             level("high", "gpt-5.5", "claude-sonnet-5-5", "High"),
         ],
+        route_order: vec![
+            ("work".into(), "work · claude-sonnet-5-5".into(), true),
+            ("personal".into(), "personal · gpt-5.5".into(), true),
+        ],
         available_models: owned(&[
             "claude-haiku-5-5",
             "claude-sonnet-5-5",
@@ -1221,6 +1225,20 @@ impl ModelSource for FixtureSettings {
             outcome.map(|o| (o.executes.model, o.executes.account)),
         ))
     }
+    fn promote_route(&self, account: &str) -> Result<(), String> {
+        orbist_trace::skip!("Reorder fixture rules only");
+        let mut board = self.models.borrow_mut();
+        if let Some(at) = board
+            .route_order
+            .iter()
+            .position(|(id, _, _)| id == account)
+            && at > 0
+        {
+            board.route_order.swap(at - 1, at);
+        }
+        Ok(())
+    }
+
     fn set_routing_mode(&self, mode: usize) {
         self.models.borrow_mut().routing_mode = mode;
     }
@@ -1228,6 +1246,7 @@ impl ModelSource for FixtureSettings {
         let mut board = self.models.borrow_mut();
         let target = match slot {
             ModelSlot::Level(index) => board.levels.get_mut(index).map(|row| &mut row.preferred),
+            ModelSlot::Fallback(index) => board.levels.get_mut(index).map(|row| &mut row.fallback),
             ModelSlot::Task(index) => board.tasks.get_mut(index).map(|row| &mut row.model),
             ModelSlot::Decisions => Some(&mut board.decisions),
             ModelSlot::Image => Some(&mut board.image),

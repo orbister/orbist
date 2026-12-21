@@ -1249,13 +1249,13 @@ fn append_inventory(
 }
 
 #[derive(PartialEq, Eq)]
-enum Capacity {
+pub(super) enum Capacity {
     Busy,
     Spent,
     Ready,
 }
 
-fn account_capacity(
+pub(super) fn account_capacity(
     home: &mut Coordinator,
     account: &str,
     own_review: Option<&TaskId>,
@@ -1344,7 +1344,16 @@ fn route_launch(
         return refuse(home, run.clone(), "Account exhausted. No eligible sibling.").map(|()| None);
     };
     let decision = if mode == "Auto" && chosen == "Auto" {
-        execution::decide_route(&Journal(home), &run.task)?
+        let selected = super::routes::dispatch_route(home, &run.task)?;
+        if selected.is_none() && execution::route_job(&Journal(home), &run.task)?.is_some() {
+            return super::fleet::hold(
+                home,
+                run,
+                "No eligible route. Review Routing and account availability.",
+            )
+            .map(|_| None);
+        }
+        selected
     } else {
         None
     };

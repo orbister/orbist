@@ -2054,3 +2054,8 @@ _version: 1
 "Check saved key": "Kiểm tra khóa đã lưu"
 "Configure a provider in system1-providers.json on this computer first.": "Trước tiên hãy cấu hình nhà cung cấp trong system1-providers.json trên máy này."
 "Estimated cost at $1 per million tokens · ${before} → ${after}": "Chi phí ước tính với giá 1 USD mỗi triệu token · ${before} → ${after}"
+"Fallback": "Dự phòng"
+"{level} fallback": "Dự phòng cho {level}"
+"Account priority": "Thứ tự ưu tiên tài khoản"
+"Upstream": "Nhà cung cấp gốc"
+"Move up": "Đưa lên"

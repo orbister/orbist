@@ -292,6 +292,9 @@ pub enum LocalRequest {
         limits: Value,
     },
     ContextUsage,
+    PromoteRoute {
+        account: String,
+    },
     SetRoutingMode {
         mode: String,
     },

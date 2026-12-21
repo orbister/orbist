@@ -502,11 +502,10 @@ impl Service {
         }
     }
 
-    pub(crate) fn advance(&mut self, home: &mut Coordinator) {
-        orbist_trace::skip!("Service loop delegates to traced delivery and run transitions");
-        if let Some(freeze) = &mut self.freeze {
-            freeze.heartbeat(now_millis());
-        }
+    fn check_active_runs(&mut self, home: &mut Coordinator) {
+        orbist_trace::skip!(
+            "Budget monitoring and revocation record the reason for stopping a run"
+        );
         for (task, stop) in &self.stops {
             if !stop.load(Ordering::SeqCst) && desktop::monitor_budget(home, task).unwrap_or(true) {
                 stop.store(true, Ordering::SeqCst);
@@ -520,6 +519,14 @@ impl Service {
                 }
             }
         }
+    }
+
+    pub(crate) fn advance(&mut self, home: &mut Coordinator) {
+        orbist_trace::skip!("Service loop delegates to traced delivery and run transitions");
+        if let Some(freeze) = &mut self.freeze {
+            freeze.heartbeat(now_millis());
+        }
+        self.check_active_runs(home);
         for report in std::mem::take(&mut self.deferred) {
             self.take(home, report);
         }

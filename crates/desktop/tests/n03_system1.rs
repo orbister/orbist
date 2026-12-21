@@ -418,7 +418,7 @@ mod recorded {
                 "Enable System 1, on",
             ],
         );
-        assert!(server.vault.lock().expect("vault").writes.is_empty());
+        assert_eq!(server.vault.lock().expect("vault").writes.len(), 0);
     }
 
     #[gpui::test]
@@ -443,13 +443,13 @@ mod recorded {
         click(cx, "Enable System 1, on");
         click(cx, "Enable System 1, off");
         click(cx, "Save and enable");
-        assert!(server.vault.lock().expect("vault").writes.is_empty());
+        assert_eq!(server.vault.lock().expect("vault").writes.len(), 0);
         click(cx, "API key");
         crate::common::type_into(cx, "replace-this-draft");
         click(cx, "System 1 provider: OpenRouter TypeSafe Jev");
         click(cx, "System 1 provider option: Cheapest slotted · slotted");
         click(cx, "Save and enable");
-        assert!(server.vault.lock().expect("vault").writes.is_empty());
+        assert_eq!(server.vault.lock().expect("vault").writes.len(), 0);
         click(cx, "API key");
         crate::common::type_into(cx, "example-token");
         click(cx, "Save and enable");

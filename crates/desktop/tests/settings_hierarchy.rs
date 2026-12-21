@@ -229,7 +229,7 @@ fn settings_search_finds_pages_and_old_names(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn unsupported_device_settings_offer_keyboard_retry(cx: &mut TestAppContext) {
-    let (_, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Routing);
+    let (_, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Secrets);
     assert_seen(cx, &["unsupported", "Retry"]);
     common::tab_to(cx, "Retry");
     press(cx, "enter");

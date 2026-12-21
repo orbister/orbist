@@ -209,6 +209,15 @@ fn routing_shows_stable_unassigned_levels_and_simulator(cx: &mut TestAppContext)
             "Simulate a task",
         ],
     );
+    assert!(!common::seen(cx, "unsupported"));
+    assert!(!common::seen(cx, "Retry"));
+    assert!(!common::seen(cx, "Low reasoning: Medium"));
+    let controls = common::laid_out(cx);
+    for caption in ["Simulate task kind", "Simulate level", "Simulate stage"] {
+        common::bounds_of(&controls, &format!("text:{caption}"));
+    }
+    let problems = containment_problems(cx, "empty routing");
+    assert!(problems.is_empty(), "{problems:?}");
     click(cx, "Simulate");
     assert_seen(
         cx,

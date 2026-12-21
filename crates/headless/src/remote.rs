@@ -409,6 +409,7 @@ fn local_fleet_request(request: &LocalRequest) -> bool {
             | LocalRequest::ImportHome { .. }
             | LocalRequest::MachinePolicy { .. }
             | LocalRequest::SetRunLimits { .. }
+            | LocalRequest::PromoteRoute { .. }
             | LocalRequest::SetRoutingMode { .. }
             | LocalRequest::ChangeAccount { .. }
             | LocalRequest::SetProviderMode { .. }
@@ -3981,6 +3982,9 @@ fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
             limits: serde_json::json!({}),
         },
         LocalRequest::ContextUsage,
+        LocalRequest::PromoteRoute {
+            account: "account".into(),
+        },
         LocalRequest::SetRoutingMode {
             mode: "Active".into(),
         },

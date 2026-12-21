@@ -42,12 +42,19 @@ pub fn set_task_project(
 }
 
 pub fn in_scope(journal: &impl Durable, account: &str, task: &str) -> Result<bool, ReplicaError> {
-    let allowed: Option<Vec<String>> = journal::read(journal, &format!("use-on/{account}"))?;
-    let Some(allowed) = allowed else {
-        return Ok(true);
-    };
+    orbist_trace::skip!("Read the project bound to this task for account admission");
     let project: Option<String> = journal::read(journal, &format!("task-project/{task}"))?;
-    Ok(project.is_some_and(|project| allowed.contains(&project)))
+    allows_project(journal, account, project.as_deref())
+}
+
+pub(crate) fn allows_project(
+    journal: &impl Durable,
+    account: &str,
+    project: Option<&str>,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read the same project restriction without creating a simulation task");
+    let allowed: Option<Vec<String>> = journal::read(journal, &format!("use-on/{account}"))?;
+    Ok(allowed.is_none_or(|list| project.is_some_and(|p| list.iter().any(|name| name == p))))
 }
 
 pub fn list_account_models(

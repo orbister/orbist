@@ -537,6 +537,7 @@ pub struct ModelBoard {
     pub system1_providers: Vec<System1ProviderOption>,
     pub levels: Vec<Level>,
     pub available_models: Vec<String>,
+    pub route_order: Vec<(String, String, bool)>,
     pub decisions: String,
     pub decisions_uses: String,
     pub web_search: String,
@@ -558,6 +559,7 @@ pub struct ModelBoard {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModelSlot {
     Level(usize),
+    Fallback(usize),
     Task(usize),
     Decisions,
     Image,
@@ -605,6 +607,7 @@ impl ModelBoard {
 pub trait ModelSource {
     fn edit_system1(&self, config: &System1Config) -> Result<(), String>;
     fn models(&self) -> ModelBoard;
+    fn promote_route(&self, account: &str) -> Result<(), String>;
     fn set_routing_mode(&self, mode: usize);
     fn set_limits(&self, limits: &orbist_engine::execution::limits::Limits) -> Result<(), String>;
     fn set_budget(&self, raw: &str) -> Result<(), String> {

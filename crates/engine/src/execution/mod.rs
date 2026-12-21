@@ -81,8 +81,9 @@ pub use effects::{
 pub use endpoints::{Endpoint, EndpointError, EndpointProfile, Reviewed, open_reviewed};
 pub use explain::{
     Decision, RouteJob, RouteOption, add_route_option, decide_route, decide_route_at,
-    decide_route_with, keep_route_candidates, keep_route_job, record_route_usage, route_candidates,
-    route_job, route_options, routing_mode, set_routing_mode, tier_explanation, usage_report,
+    decide_route_with, keep_route_candidates, keep_route_job, promote_route, record_route_usage,
+    route_candidates, route_job, route_options, routing_mode, set_routing_mode, tier_explanation,
+    usage_report,
 };
 pub(crate) use explain::{choose_route, displayed_route};
 pub use forge::{
@@ -99,7 +100,7 @@ pub use lease::{
     Lease, LeaseError, RefreshAttempt, authorize_epoch, bar_device, begin_refresh, finish_refresh,
     import_login, lease, store_lease, transfer_lease,
 };
-pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
+pub use models::{Model, SlotError, launch_model, listed_models, refresh_models, select_model};
 pub use native::{
     Ask, AskSummary, Cause, Client, CutOff, DriveError, NativeLaunch, Opening, Process, RiskClass,
     SYSTEM1_SESSION_ENV, ToolServer, Turn, Wire, acp_ask, classify_risk, claude_ask,
@@ -151,6 +152,7 @@ pub use routing::{
     withdraw_account,
 };
 pub(crate) use routing::{capacity_key, check_destination, held, telemetry_key};
+pub(crate) use scope::allows_project;
 pub use scope::{
     RoleBinding, account_models, bind_role, in_scope, list_account_models, role_binding,
     set_task_project, set_use_on,

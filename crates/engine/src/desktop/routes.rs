@@ -257,87 +257,122 @@ pub struct RouteSimulation {
     pub assumption: String,
 }
 
-type SimCandidate = (String, String, Option<String>, Allowance);
-
-struct SimCandidates {
-    usable: Vec<SimCandidate>,
+struct RouteChoices {
+    options: Vec<execution::RouteOption>,
     rejected: Vec<(String, String)>,
 }
 
-fn simulation_candidates(
+fn rejection(
+    home: &mut Coordinator,
+    account: &super::Account,
+    task: Option<&str>,
+) -> Result<Option<&'static str>, ReplicaError> {
+    use orbist_domain::projects::NavigationTarget;
+    orbist_trace::skip!("Explain account restrictions using the same local capacity as launch");
+    let id = account.sign_in.identity.as_str();
+    if account.paused {
+        return Ok(Some("Paused"));
+    }
+    if let Some(withdrawal) = execution::withdrawn(&Journal(home), id)? {
+        return Ok(Some(withdrawal.reason()));
+    }
+    if matches!(account.allowance, Allowance::Fresh(0)) {
+        return Ok(Some("Quota exhausted"));
+    }
+    let in_scope = if let Some(task) = task {
+        execution::in_scope(&Journal(home), id, task)?
+    } else {
+        let project = match crate::work::selected(home, "local")? {
+            Some(NavigationTarget::Project(id)) => id.0.to_string(),
+            _ => "global".into(),
+        };
+        execution::allows_project(&Journal(home), id, Some(&project))?
+    };
+    if !in_scope {
+        return Ok(Some("Account not allowed for this project"));
+    }
+    if account.machines.is_empty() {
+        return Ok(Some("No eligible computer capacity"));
+    }
+    Ok(match host::account_capacity(home, id, None)? {
+        host::Capacity::Busy => Some("No eligible computer capacity"),
+        host::Capacity::Spent => Some("Account spending budget reached"),
+        host::Capacity::Ready => None,
+    })
+}
+
+fn route_choices(
     home: &mut Coordinator,
     connected: &[super::Account],
-    chosen_model: Option<&str>,
-) -> Result<SimCandidates, ReplicaError> {
-    orbist_trace::skip!("Collects eligible and rejected accounts for read-only route simulation");
+    task: Option<&str>,
+    kind: &str,
+    level: &str,
+) -> Result<RouteChoices, ReplicaError> {
+    orbist_trace::skip!("Resolve saved options or named slots in order without rotating accounts");
     let mut rejected = Vec::new();
     let mut usable = Vec::new();
     for account in connected {
-        let id = account.sign_in.identity.as_str();
-        if account.paused {
-            rejected.push((account.label.clone(), "Paused".to_owned()));
-            continue;
+        if let Some(reason) = rejection(home, account, task)? {
+            rejected.push((account.label.clone(), reason.to_owned()));
+        } else {
+            usable.push(&account.sign_in);
         }
-        if let Some(withdrawal) = execution::withdrawn(&Journal(home), id)? {
-            rejected.push((account.label.clone(), withdrawal.reason().to_owned()));
-            continue;
-        }
-        if matches!(account.allowance, Allowance::Fresh(0)) {
-            rejected.push((account.label.clone(), "Quota exhausted".to_owned()));
-            continue;
-        }
-        if account.machines.is_empty() {
-            rejected.push((
-                account.label.clone(),
-                "No eligible computer capacity".to_owned(),
-            ));
-            continue;
-        }
-        let model = chosen_model.unwrap_or("unassigned").to_owned();
-        usable.push((
-            id.to_owned(),
-            model,
-            account.machines.first().cloned(),
-            account.allowance,
-        ));
     }
-    Ok(SimCandidates { usable, rejected })
-}
-
-fn simulation_options(
-    journal: &Journal<'_>,
-    eligible: &[SimCandidate],
-    connected: &[super::Account],
-) -> Result<Vec<execution::RouteOption>, ReplicaError> {
-    orbist_trace::skip!(
-        "Keep saved priority order and exclude accounts rejected by local admission"
-    );
-    let mut options = execution::route_options(journal)?;
-    if !options.is_empty() {
+    let mut options = execution::route_options(&Journal(home))?;
+    if options.is_empty() {
+        let slots = super::slots(home)?;
+        for name in [kind, level, &format!("{level}-fallback"), "mate"] {
+            let Some(slot) = slots.iter().find(|s| {
+                s.name.eq_ignore_ascii_case(name) && !s.vanished && !s.model.name.trim().is_empty()
+            }) else {
+                continue;
+            };
+            for login in &usable {
+                if slot.harness == login.harness {
+                    options.push(execution::RouteOption {
+                        account: login.identity.clone(),
+                        model: slot.model.name.clone(),
+                        local: true,
+                    });
+                }
+            }
+        }
+        if let Some(first) = options.first().cloned() {
+            options.push(execution::RouteOption {
+                local: false,
+                ..first
+            });
+        }
+    } else {
         options.retain(|o| {
             !connected
                 .iter()
                 .any(|account| account.sign_in.identity == o.account)
-                || eligible.iter().any(|(id, _, _, _)| *id == o.account)
-        });
-        return Ok(options);
-    }
-    for (account, model, _, _) in eligible {
-        if model != "unassigned" {
-            options.push(execution::RouteOption {
-                account: account.clone(),
-                model: model.clone(),
-                local: true,
-            });
-        }
-    }
-    if let Some(first) = options.first().cloned() {
-        options.push(execution::RouteOption {
-            local: false,
-            ..first
+                || usable.iter().any(|login| login.identity == o.account)
         });
     }
-    Ok(options)
+    Ok(RouteChoices { options, rejected })
+}
+
+pub(super) fn dispatch_route(
+    home: &mut Coordinator,
+    task: &str,
+) -> Result<Option<execution::Decision>, ReplicaError> {
+    use orbist_routing::routes::Kind;
+    orbist_trace::skip!("Use the same ordered model slots as a new task preview");
+    let Some(job) = execution::route_job(&Journal(home), task)? else {
+        return Ok(None);
+    };
+    let connected = accounts(home)?;
+    let choices = route_choices(home, &connected, Some(task), "Build", &job.level)?;
+    execution::choose_route(
+        &Journal(home),
+        task,
+        host::now(),
+        &job,
+        Kind::Implementation,
+        &choices.options,
+    )
 }
 
 pub fn simulate_route(
@@ -362,20 +397,12 @@ pub fn simulate_route(
         budget: None,
         estimate: 0,
     };
-    let slots = super::slots(home)?;
-    let model = slots
-        .iter()
-        .find(|s| s.name.eq_ignore_ascii_case(level_name) && !s.vanished)
-        .or_else(|| slots.iter().find(|s| s.name == "mate" && !s.vanished))
-        .map(|s| s.model.name.as_str());
     let connected = accounts(home)?;
-    let SimCandidates {
-        usable,
+    let RouteChoices {
+        options,
         mut rejected,
-    } = simulation_candidates(home, &connected, model)?;
-    let journal = Journal(home);
-    let options = simulation_options(&journal, &usable, &connected)?;
-    let decision = execution::choose_route(&journal, "", host::now(), &job, kind, &options)?;
+    } = route_choices(home, &connected, None, task_kind, level_name)?;
+    let decision = execution::choose_route(&Journal(home), "", host::now(), &job, kind, &options)?;
     let mut simulation = RouteSimulation {
         rule: "No eligible route".to_owned(),
         level: level_name.to_owned(),
@@ -394,10 +421,10 @@ pub fn simulate_route(
         simulation.rule = format!("{task_kind} · {level_name} · {stage_name}");
         simulation.model = Some(decision.model);
         simulation.account = Some(decide_label(&connected, &decision.account));
-        simulation.computer = usable
+        simulation.computer = connected
             .iter()
-            .find(|(id, _, _, _)| id == &decision.account)
-            .and_then(|m| m.2.clone())
+            .find(|a| a.sign_in.identity == decision.account)
+            .and_then(|a| a.machines.first().cloned())
             .or_else(|| Some(home.identity().device_name.clone()));
         simulation.tier = decision.tier.unwrap_or_default();
         simulation.tier_reason = decision.tier_reason.unwrap_or_default();

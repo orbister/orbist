@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder, px,
-    relative, svg,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div,
+    prelude::FluentBuilder, px, relative, svg,
 };
 
 use super::super::Shell;
@@ -12,8 +12,8 @@ use super::{
 use crate::model::Provider;
 use crate::pages::{Intent, PageState, SettingsTab};
 use crate::sources::{
-    Account, AccountChange, DecisionTarget, IMAGE_MODELS, IntelligenceBoard, MODELS, ModelBoard,
-    ModelSlot, REASONING, ROUTING_MODES, SignIn, System1Config, System1Snapshot,
+    Account, AccountChange, DecisionTarget, IMAGE_MODELS, IntelligenceBoard, ModelBoard, ModelSlot,
+    REASONING, ROUTING_MODES, SignIn, System1Config, System1Snapshot,
 };
 use crate::theme;
 use orbist_protocol::local::AccountSetting as Field;
@@ -663,7 +663,12 @@ fn lined(
         .into_any_element()
 }
 
-fn mate(board: &IntelligenceBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+fn mate(
+    board: &IntelligenceBoard,
+    models: &ModelBoard,
+    state: &PageState,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
     orbist_trace::skip!("First mate settings reflect current accounts");
     if board.accounts.is_empty() {
         return super::card()
@@ -676,7 +681,7 @@ fn mate(board: &IntelligenceBoard, state: &PageState, cx: &mut Context<Shell>) -
     let model = dropdown(
         tr!("First mate model"),
         &board.mate_model,
-        models_list(&MODELS, ModelSlot::Mate),
+        catalog(models, ModelSlot::Mate),
         state,
         cx,
     );
@@ -849,24 +854,32 @@ fn accounts_tab(
             ));
         }
     }
-    body.push(section(tr!("First mate"), mate(&board, state, cx)));
+    body.push(section(
+        tr!("First mate"),
+        mate(&board, &shell.sources().models(), state, cx),
+    ));
     (head, body)
+}
+
+fn catalog(board: &ModelBoard, slot: ModelSlot) -> Vec<(String, Intent)> {
+    orbist_trace::skip!("Model choices retain the provider associated with each catalog entry");
+    board
+        .available_models
+        .iter()
+        .map(|model| (model.clone(), Intent::Model(slot, model.clone())))
+        .collect()
 }
 
 fn levels(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Render stable Low/Medium/High level rows and account link when empty");
-    let available: Vec<&str> = if board.available_models.is_empty() {
-        Vec::new()
-    } else {
-        MODELS.to_vec()
-    };
+    let empty = board.available_models.is_empty();
     let rows: Vec<_> = board
         .levels
         .iter()
         .enumerate()
         .map(|(index, level)| {
             let slot = ModelSlot::Level(index);
-            let model_control = if available.is_empty() {
+            let model_control = if empty {
                 link(
                     tr!("{a0}: Set up an account", a0 = level.name),
                     tr!("Set up an account"),
@@ -878,24 +891,38 @@ fn levels(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> Any
                 dropdown(
                     &tr!("{a0} model", a0 = level.name),
                     &level.preferred,
-                    models_list(&available, slot),
+                    catalog(board, slot),
                     state,
                     cx,
                 )
             };
-            let reasoning = segmented(
-                &tr!("{a0} reasoning", a0 = level.name),
-                REASONING
-                    .iter()
-                    .enumerate()
-                    .map(|(choice, name)| ((*name).to_owned(), Intent::Reasoning(slot, choice)))
-                    .collect(),
-                REASONING
-                    .iter()
-                    .position(|name| *name == level.reasoning)
-                    .unwrap_or(1),
-                cx,
-            );
+            let assigned = !empty
+                && level.preferred != tr!("Unassigned")
+                && level.preferred != tr!("Unavailable");
+            let fallback = assigned.then(|| {
+                dropdown(
+                    &tr!("{level} fallback", level = level.name),
+                    &level.fallback,
+                    catalog(board, ModelSlot::Fallback(index)),
+                    state,
+                    cx,
+                )
+            });
+            let reasoning = assigned.then(|| {
+                segmented(
+                    &tr!("{a0} reasoning", a0 = level.name),
+                    REASONING
+                        .iter()
+                        .enumerate()
+                        .map(|(choice, name)| ((*name).to_owned(), Intent::Reasoning(slot, choice)))
+                        .collect(),
+                    REASONING
+                        .iter()
+                        .position(|name| name.eq_ignore_ascii_case(&level.reasoning))
+                        .unwrap_or(usize::MAX),
+                    cx,
+                )
+            });
             let glyph = ["level-low", "level-medium", "level-high", "globe"]
                 .get(index)
                 .copied()
@@ -905,24 +932,25 @@ fn levels(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> Any
             } else {
                 theme::muted()
             };
-            let sub = if available.is_empty() {
+            let sub = if empty {
                 tr!("No models available yet. Connect an account first.").to_owned()
             } else if level.preferred == tr!("Unassigned") {
                 tr!("Not assigned yet").to_owned()
             } else {
-                tr!("Try {a0} first", a0 = level.fallback)
+                tr!("Try {a0} first", a0 = level.preferred)
             };
             row(tr!(
                 "{a0}: {a1} first, then {a2}",
                 a0 = level.name,
-                a1 = level.fallback,
-                a2 = level.preferred
+                a1 = level.preferred,
+                a2 = level.fallback
             ))
             .flex_wrap()
             .child(icon(glyph, 26.0, color))
             .child(titled(level.name.clone(), sub))
             .child(model_control)
-            .child(reasoning)
+            .children(fallback.map(|control| captioned(tr!("Fallback"), control)))
+            .children(reasoning)
             .into_any_element()
         })
         .collect();
@@ -1491,7 +1519,7 @@ fn helpers(
         let decisions = dropdown(
             tr!("Decisions model"),
             &board.decisions,
-            models_list(&MODELS, ModelSlot::Decisions),
+            catalog(board, ModelSlot::Decisions),
             state,
             cx,
         );
@@ -1588,7 +1616,7 @@ fn table(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyE
         let model = dropdown(
             &tr!("{a0} model", a0 = task.kind),
             &task.model,
-            models_list(&MODELS, slot),
+            catalog(board, slot),
             state,
             cx,
         );
@@ -1631,6 +1659,17 @@ fn route(board: &ModelBoard) -> AnyElement {
             .into_any_element()
     }))
     .into_any_element()
+}
+
+fn captioned(caption: &'static str, control: AnyElement) -> gpui::Div {
+    orbist_trace::skip!("Keep a visible caption with the control when rows wrap");
+    div()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(quiet(caption))
+        .child(control)
 }
 
 fn simulator(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
@@ -1688,9 +1727,9 @@ fn simulator(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyEl
                     .flex_1()
                     .min_w(px(160.0)),
             )
-            .child(kind_pick)
-            .child(level_pick)
-            .child(stage_pick)
+            .child(captioned(tr!("Simulate task kind"), kind_pick))
+            .child(captioned(tr!("Simulate level"), level_pick))
+            .child(captioned(tr!("Simulate stage"), stage_pick))
             .child(outline(
                 tr!("Simulate"),
                 tr!("Simulate"),
@@ -1717,10 +1756,14 @@ fn simulator_result(sim: &crate::sources::RouteSimulationView) -> Vec<AnyElement
     let model = sim.model.as_deref().unwrap_or(tr!("Unassigned"));
     let account = sim.account.as_deref().unwrap_or(tr!("None"));
     let computer = sim.computer.as_deref().unwrap_or(tr!("None"));
-    let chain = format!(
-        "{} → {} → {} → {} → {}",
-        sim.rule, sim.level, model, account, computer
-    );
+    let chain = if sim.model.is_some() {
+        format!(
+            "{} → {} → {} → {} → {}",
+            sim.rule, sim.level, model, account, computer
+        )
+    } else {
+        tr!("No eligible route").to_owned()
+    };
     let tier = format!("{} · {}", sim.tier, sim.tier_reason);
     let labeled_row = |spoken: String, heading: &'static str, body: String| {
         row(spoken)
@@ -2171,6 +2214,58 @@ fn sharing_preview(
     divided(rows).into_any_element()
 }
 
+fn priority(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Present the saved route order and allow edits within each mode");
+    if board.route_order.is_empty() {
+        return super::card()
+            .child(row(tr!("Automatic")).child(quiet(tr!("Automatic"))))
+            .into_any_element();
+    }
+    divided(
+        board
+            .route_order
+            .iter()
+            .enumerate()
+            .map(|(i, (id, summary, local))| {
+                let earlier = board.route_order[..i]
+                    .iter()
+                    .any(|(_, _, group)| group == local);
+                row(summary.clone())
+                    .child(quiet(summary.clone()))
+                    .child(div().flex_1())
+                    .when(earlier, |line| {
+                        line.child(link(
+                            format!("{} · {summary}", tr!("Move up")),
+                            tr!("Move up"),
+                            Intent::PromoteRoute(id.clone()),
+                            cx,
+                        ))
+                    })
+                    .into_any_element()
+            }),
+    )
+    .into_any_element()
+}
+
+fn routing_sections(
+    shell: &Shell,
+    board: &ModelBoard,
+    state: &PageState,
+    cx: &mut Context<Shell>,
+) -> Vec<AnyElement> {
+    orbist_trace::skip!("Keep editable model slots, priority and the last decision together");
+    let accounts = shell.sources().intelligence();
+    vec![
+        section(tr!("Levels"), levels(board, state, cx)),
+        section(tr!("First mate"), mate(&accounts, board, state, cx)),
+        section(tr!("Account priority"), priority(board, cx)),
+        section(tr!("Task routing"), routing(board, cx)),
+        table(board, state, cx),
+        section(tr!("Simulate a task"), simulator(shell, state, cx)),
+        section(tr!("The latest route"), route(board)),
+    ]
+}
+
 pub fn view(
     shell: &Shell,
     state: &PageState,
@@ -2254,11 +2349,7 @@ pub fn view(
         body.push(section(tr!("Helpers"), helpers(shell, &board, state, cx)));
     }
     if state.tab == SettingsTab::Routing {
-        body.push(section(tr!("Levels"), levels(&board, state, cx)));
-        body.push(section(tr!("Task routing"), routing(&board, cx)));
-        body.push(table(&board, state, cx));
-        body.push(section(tr!("Simulate a task"), simulator(shell, state, cx)));
-        body.push(section(tr!("The latest route"), route(&board)));
+        body.extend(routing_sections(shell, &board, state, cx));
     }
     if state.tab == SettingsTab::Limits {
         body.push(section(tr!("Limits"), limits(shell, &board, state, cx)));

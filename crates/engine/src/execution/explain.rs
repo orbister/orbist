@@ -113,6 +113,22 @@ pub fn add_route_option(
     journal.record(&[journal::put(OPTIONS.to_owned(), &known)?])
 }
 
+pub fn promote_route(journal: &mut impl Durable, account: &str) -> Result<(), ReplicaError> {
+    orbist_trace::skip!(
+        "Reorder saved options by stable account ID without exposing account labels"
+    );
+    let mut options = route_options(journal)?;
+    if let Some(at) = options.iter().position(|o| o.account == account)
+        && let Some(before) = options[..at]
+            .iter()
+            .rposition(|o| o.local == options[at].local)
+    {
+        options.swap(before, at);
+        journal.record(&[journal::put(OPTIONS.into(), &options)?])?;
+    }
+    Ok(())
+}
+
 pub fn route_candidates(
     journal: &impl Durable,
     account: &str,

@@ -2054,3 +2054,8 @@ _version: 1
 "Check saved key": "保存したキーを確認"
 "Configure a provider in system1-providers.json on this computer first.": "まずこのコンピューターの system1-providers.json でプロバイダーを設定してください。"
 "Estimated cost at $1 per million tokens · ${before} → ${after}": "100万トークンあたり1ドルでの推定費用 · ${before} → ${after}"
+"Fallback": "代替モデル"
+"{level} fallback": "{level} の代替モデル"
+"Account priority": "アカウントの優先順位"
+"Upstream": "上流の設定"
+"Move up": "上に移動"

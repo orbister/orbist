@@ -451,6 +451,10 @@ fn data_request(home: &mut Coordinator, data: &Path, request: &LocalRequest) -> 
                 .map(|lines| LocalReply::Output(json!(lines)))
                 .map_err(text),
         )),
+        LocalRequest::PromoteRoute { account } => Some(settings_reply(execution::promote_route(
+            &mut Journal(home),
+            account,
+        ))),
         LocalRequest::SetRoutingMode { mode } => {
             if !matches!(mode.as_str(), "Active" | "Preview" | "Upstream") {
                 return Some(LocalReply::Refused {

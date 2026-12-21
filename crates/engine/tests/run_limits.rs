@@ -193,7 +193,56 @@ fn simulated_routes_follow_saved_order_and_match_real_decisions()
             }
         }
     }
-    assert!(desktop::runs(&home)?.is_empty());
-    assert!(desktop::spends(&home)?.is_empty());
+    assert_eq!(desktop::runs(&home)?.len(), 0);
+    assert_eq!(desktop::spends(&home)?.len(), 0);
+    Ok(())
+}
+
+#[test]
+fn reprioritizing_a_rule_changes_the_next_preview_and_dispatch()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut home = home(&scratch("routing-priority"));
+    let journal = &mut Journal(&mut home);
+    for (id, local) in [("one", true), ("upstream", false), ("two", true)] {
+        execution::add_route_option(
+            journal,
+            execution::RouteOption {
+                account: id.into(),
+                model: format!("model-{id}"),
+                local,
+            },
+        )?;
+    }
+    execution::keep_route_job(
+        journal,
+        "task",
+        &execution::RouteJob {
+            mode: "Active".into(),
+            level: "low".into(),
+            stage: "build".into(),
+            estimate: 0,
+            budget: None,
+        },
+    )?;
+    assert_eq!(
+        execution::decide_route(journal, "task")?
+            .ok_or("route")?
+            .account,
+        "one"
+    );
+    execution::promote_route(journal, "two")?;
+    execution::promote_route(journal, "missing")?;
+    assert_eq!(
+        execution::decide_route(journal, "task")?
+            .ok_or("route")?
+            .account,
+        "two"
+    );
+    assert_eq!(
+        desktop::simulate_route(&mut home, "Build", "Low", "Build")?
+            .model
+            .as_deref(),
+        Some("model-two")
+    );
     Ok(())
 }

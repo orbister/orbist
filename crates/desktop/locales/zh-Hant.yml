@@ -2035,3 +2035,8 @@ _version: 1
 "Check saved key": "檢查已儲存的金鑰"
 "Configure a provider in system1-providers.json on this computer first.": "請先在此電腦的 system1-providers.json 中設定供應商。"
 "Estimated cost at $1 per million tokens · ${before} → ${after}": "以每百萬權杖 1 美元估算費用 · ${before} → ${after}"
+"Fallback": "備用模型"
+"{level} fallback": "{level} 的備用模型"
+"Account priority": "帳號優先順序"
+"Upstream": "上游"
+"Move up": "上移"

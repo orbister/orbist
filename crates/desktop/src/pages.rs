@@ -260,6 +260,7 @@ pub enum Intent {
     SimLevel(usize),
     SimStage(usize),
     RunSimulation,
+    PromoteRoute(String),
     Fleet(orbist_protocol::fleet::Action),
     Reporting(bool),
     ApproveReporting,
@@ -739,6 +740,20 @@ fn change_project(
 pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageState) -> Effect {
     orbist_trace::skip!("Pure page-state reducer for view navigation");
     toggle_menu(intent, state);
+    if matches!(
+        intent,
+        Intent::Model(..)
+            | Intent::Reasoning(..)
+            | Intent::RoutingMode(_)
+            | Intent::SimKind(_)
+            | Intent::SimStage(_)
+            | Intent::SimLevel(_)
+            | Intent::RunSimulation
+            | Intent::PromoteRoute(_)
+    ) {
+        state.route_sim = None;
+        state.route_sim_error = None;
+    }
     match intent {
         Intent::Fleet(action) => state.settings_error = sources.fleet_action(action).err(),
         Intent::System1(config) => {
@@ -803,6 +818,9 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         Intent::SimStage(index) => {
             state.route_sim_stage = *index;
             state.route_sim_error = None;
+        }
+        Intent::PromoteRoute(account) => {
+            state.settings_error = sources.promote_route(account).err();
         }
         Intent::RunSimulation => {
             let kind = crate::sources::SIM_KINDS

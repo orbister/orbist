@@ -3276,3 +3276,77 @@ fn check_drift_button_discovers_preserves_and_clears_findings(cx: &mut TestAppCo
     assert!(!common::seen(cx, reason));
     assert_eq!(drift_cards(&first).len(), 0);
 }
+
+#[cfg(unix)]
+#[gpui::test]
+fn routing_creates_named_slots_from_the_selected_provider(cx: &mut TestAppContext) {
+    use orbist_desktop::sources::ModelSlot;
+    let dir = tempfile::tempdir().expect("home");
+    let first = home(dir.path());
+    signed_in(&first, &[Harness::Claude, Harness::Codex]);
+    first.seed(|engine| {
+        let journal = &mut desktop::Journal(engine);
+        let listed = |name: &str, reasoning: &str| Model {
+            name: name.into(),
+            reasoning: Some(reasoning.into()),
+            speed: None,
+        };
+        let model = listed("existing", "low");
+        refresh_models(journal, Harness::Claude, std::slice::from_ref(&model)).expect("Claude");
+        select_model(journal, "mate", Harness::Claude, &model).expect("mate only");
+        refresh_models(
+            journal,
+            Harness::Codex,
+            &[listed("new", "low"), listed("new", "high")],
+        )
+        .expect("Codex");
+    });
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(2400.)));
+    common::show_settings(&shell, cx, SettingsTab::Routing);
+    assert_seen(
+        cx,
+        &[
+            "Low model: Unassigned",
+            "Medium model: Unassigned",
+            "High model: Unassigned",
+        ],
+    );
+    click(cx, "Low model: Unassigned");
+    click(cx, "Low model option: Codex · new");
+    first.settle();
+    first.set_reasoning(ModelSlot::Level(0), 2);
+    first.set_model(ModelSlot::Fallback(0), "Claude · existing");
+    first.settle();
+    common::show_settings(&shell, cx, SettingsTab::Routing);
+    let board = first.models();
+    assert_eq!(board.levels.len(), 3);
+    assert_eq!(board.levels[0].preferred, "new");
+    assert_eq!(board.levels[0].fallback, "existing");
+    assert_eq!(board.levels[0].reasoning, "high");
+    assert_eq!(board.levels[1].preferred, "Unassigned");
+    let simulation = first
+        .simulate_route("Build", "Low", "Build")
+        .expect("local route");
+    assert_eq!(simulation.model.as_deref(), Some("new"));
+    assert_eq!(simulation.account.as_deref(), Some("Codex-team"));
+    first.seed(|engine| {
+        let slots = desktop::slots(engine).expect("slots");
+        assert!(
+            slots
+                .iter()
+                .any(|s| s.name == "low" && s.harness == Harness::Codex)
+        );
+        assert!(
+            slots
+                .iter()
+                .any(|s| s.name == "low-fallback" && s.harness == Harness::Claude)
+        );
+        assert!(
+            slots
+                .iter()
+                .any(|s| s.name == "mate" && s.model.name == "existing")
+        );
+    });
+}

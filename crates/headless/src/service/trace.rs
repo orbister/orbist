@@ -137,6 +137,7 @@ macro_rules! operation_only {
             | Request::MachinePolicy { .. }
             | Request::SetRunLimits { .. }
             | Request::ContextUsage
+            | Request::PromoteRoute { .. }
             | Request::SetRoutingMode { .. }
             | Request::SetProviderMode { .. }
             | Request::DecideRoute { .. }

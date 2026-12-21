@@ -247,9 +247,9 @@ fn limits_or_routing_state(name: &str) -> Option<State> {
             ..open(Overlay::Settings)
         });
     }
-    if name == "settings-routing-sim" {
+    if matches!(name, "settings-routing-sim" | "settings-routing-configured") {
         let workspace = FixtureWorkspace::every_state();
-        {
+        if name == "settings-routing-sim" {
             let mut models = workspace.settings_data.models.borrow_mut();
             models.levels = crate::sources::LEVELS
                 .iter()
@@ -261,6 +261,11 @@ fn limits_or_routing_state(name: &str) -> Option<State> {
                 })
                 .collect();
             models.available_models.clear();
+            models.route_order.clear();
+            for task in &mut models.tasks {
+                task.model = tr!("Unassigned").into();
+                task.reasoning = tr!("Default").into();
+            }
         }
         return Some(State {
             workspace,

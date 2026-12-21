@@ -800,7 +800,18 @@ height = 1200
 [[state]]
 name = "settings-routing-sim"
 width = 1280
-height = 2250
+height = 2520
+design = "Settings"
+
+[[state.board]]
+file = "Set-Intelligence.dc.html"
+width = 1280
+height = 1200
+
+[[state]]
+name = "settings-routing-configured"
+width = 1280
+height = 2640
 design = "Settings"
 
 [[state.board]]

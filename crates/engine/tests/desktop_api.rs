@@ -1169,3 +1169,72 @@ fn route_card_uses_the_executed_tier_even_when_system1_falls_back() {
     assert!(details.contains(&("Tier reason".into(), chosen.tier_reason.unwrap())));
     assert!(details.contains(&("Availability weighting".into(), "Off".into())));
 }
+
+#[test]
+fn simulation_falls_back_by_provider_and_explains_quota_scope_and_capacity() {
+    use orbist_engine::{desktop::simulate_route, execution};
+    let mut engine = home(&scratch("routing-fallback"));
+    let scrubber = Scrubber::new([SecretString::from("unused-secret".to_owned())]).unwrap();
+    for (harness, slot) in [(Harness::Claude, "low"), (Harness::Codex, "low-fallback")] {
+        let journal = &mut Journal(&mut engine);
+        connect(
+            journal,
+            &mut Installed,
+            &scrubber,
+            harness,
+            Method::Subscription,
+        )
+        .unwrap();
+        let model = Model {
+            name: format!("model-{slot}"),
+            reasoning: None,
+            speed: None,
+        };
+        refresh_models(journal, harness, std::slice::from_ref(&model)).unwrap();
+        select_model(journal, slot, harness, &model).unwrap();
+    }
+    let preview = |home: &mut orbist_fleet::Coordinator| {
+        simulate_route(home, "Build", "Low", "Build").unwrap()
+    };
+    assert_eq!(preview(&mut engine).model.as_deref(), Some("model-low"));
+    let reading = execution::Reading {
+        window: 1,
+        remaining: 0,
+        limit: Some(100),
+        resets_at: None,
+        window_ms: None,
+        percentage: false,
+    };
+    execution::apply_reading(
+        &mut Journal(&mut engine),
+        "Claude-team",
+        Ok(Some(reading)),
+        10,
+    )
+    .unwrap();
+    let fallback = preview(&mut engine);
+    assert_eq!(fallback.model.as_deref(), Some("model-low-fallback"));
+    assert!(
+        fallback
+            .rejected
+            .iter()
+            .any(|(_, why)| why == "Quota exhausted")
+    );
+    execution::set_account_metric(&mut Journal(&mut engine), "Codex-team", "cap", "0").unwrap();
+    let full = preview(&mut engine);
+    assert!(full.account.is_none());
+    assert!(
+        full.rejected
+            .iter()
+            .any(|(_, why)| why.contains("capacity"))
+    );
+    execution::set_use_on(&mut Journal(&mut engine), "Codex-team", &["another"]).unwrap();
+    let restricted = preview(&mut engine);
+    assert!(restricted.model.is_none());
+    assert!(
+        restricted
+            .rejected
+            .iter()
+            .any(|(_, why)| why.contains("project"))
+    );
+}

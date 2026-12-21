@@ -171,6 +171,15 @@ impl Shell {
         self.scope.generation += 1;
         let generation = self.scope.generation;
         let Some(reply) = self.sources().device_request(request) else {
+            if self.pages.tab == SettingsTab::Routing
+                && !write
+                && self.scope.node.is_none()
+                && !self.scope.write_failed
+            {
+                self.scope.config = None;
+                self.scope.error = None;
+                return;
+            }
             if write || !self.scope.write_failed {
                 self.scope.error = Some("unsupported".into());
             }
@@ -412,7 +421,7 @@ pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
     {
         return None;
     }
-    if choices.len() < 2
+    if (choices.len() < 2 || shell.pages.tab == SettingsTab::Routing)
         && shell.scope.node.is_none()
         && (shell.pages.tab == SettingsTab::Intelligence
             || (shell.scope.error.is_none() && shell.scope.config.is_none()))
