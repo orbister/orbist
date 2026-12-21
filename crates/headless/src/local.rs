@@ -92,7 +92,8 @@ pub(crate) fn listen(
             };
             match accepted {
                 Ok(stream) => {
-                    tokio::spawn(serve(stream, calls.clone(), views.clone()));
+                    let peer = orbist_engine::execution::local_peer(platform::peer_pid(&stream));
+                    tokio::spawn(serve(stream, calls.clone(), views.clone(), peer));
                 }
                 Err(error) => {
                     orbist_trace::err!("local api: {error}");
@@ -145,6 +146,7 @@ async fn serve(
     mut stream: impl AsyncRead + AsyncWrite + Unpin,
     calls: mpsc::Sender<Call>,
     mut views: Option<watch::Receiver<LocalView>>,
+    peer: orbist_engine::execution::LocalPeer,
 ) {
     orbist_trace::skip!("dispatch owns request tracing and watch traffic is read-only");
     let Ok(first_length) = stream.read_u32().await else {
@@ -183,7 +185,7 @@ async fn serve(
         )
         .then(oneshot::channel)
         .unzip();
-        let call = (request, reply, Caller::owner(), completion);
+        let call = (request, reply, Caller::local(peer), completion);
         let Some(reply) = dispatch(&calls, call, replied).await else {
             return;
         };
@@ -245,7 +247,12 @@ async fn shutdown_waits_for_the_socket_write() -> io::Result<()> {
     orbist_trace::skip!("Local shutdown ordering test");
     let (mut client, server) = tokio::io::duplex(1);
     let (calls, mut received) = mpsc::channel(1);
-    tokio::spawn(serve(server, calls, None));
+    tokio::spawn(serve(
+        server,
+        calls,
+        None,
+        orbist_engine::execution::LocalPeer::Owner,
+    ));
     write(&mut client, &LocalRequest::Shutdown).await?;
     let (_, reply, _, completion) = received
         .recv()

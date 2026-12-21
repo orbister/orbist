@@ -844,3 +844,82 @@ printf '{{"type":"result","is_error":true,"session_id":"s-fail","result":"failed
     );
     assert!(after.mates[0].crew.iter().any(|c| c.task == kept_task));
 }
+
+#[test]
+fn approval_requires_a_person_outside_the_managed_run() {
+    use orbist_protocol::local::ApprovalLifetime;
+    let approve = |approval| LocalRequest::Approve {
+        approval,
+        lifetime: ApprovalLifetime::Once,
+        allow: true,
+    };
+    if let Some(state) = std::env::var_os("ORBIST_APPROVAL_CLIENT") {
+        let state = std::path::PathBuf::from(state);
+        let mut client = Client::connect(&state);
+        let id = fs::read_to_string(state.join("approval")).unwrap_or_else(|_| {
+            let view = client.until(|view| !view.approvals.is_empty());
+            let id = view.approvals[0].id.clone();
+            fs::write(state.join("approval"), &id).unwrap();
+            id
+        });
+        let requests = [
+            approve(id.clone()),
+            LocalRequest::Keyed {
+                key: "managed".into(),
+                request: Box::new(approve(id.clone())),
+            },
+            LocalRequest::ApproveAlways { approval: id },
+        ];
+        let mut replies = Vec::new();
+        for request in requests {
+            replies.push(client.call(&request));
+        }
+        let label = if std::env::var_os("DETACHED").is_some() {
+            "detached"
+        } else {
+            "attached"
+        };
+        fs::write(state.join(label), serde_json::to_vec(&replies).unwrap()).unwrap();
+        return;
+    }
+    let dir = scratch("local-approval-caller");
+    let state = dir.join("home");
+    let client_cmd = format!(
+        "ORBIST_APPROVAL_CLIENT='{}' '{}' --exact approval_requires_a_person_outside_the_managed_run </dev/null >/dev/null",
+        state.display(),
+        std::env::current_exe().unwrap().display()
+    );
+    let script = ASKS.replace(
+        "read reply",
+        &format!("{client_cmd}\n(/bin/sh -c \"DETACHED=1 {client_cmd} &\")\nread reply"),
+    );
+    let bin = agent(&dir, &script);
+    let (_home, _) = coordinator(&state, &bin, &[]);
+    let mut client = Client::connect(&state);
+    assert!(matches!(
+        client.call(&LocalRequest::Submit(Command::Ask {
+            request: RequestId("caller".into()),
+            target: NavigationTarget::Global,
+            capture: Capture::Typed("publish".into()),
+        })),
+        LocalReply::Accepted { .. }
+    ));
+    client.until(|_| state.join("attached").is_file() && state.join("detached").is_file());
+    for label in ["attached", "detached"] {
+        let replies: Vec<LocalReply> =
+            serde_json::from_slice(&fs::read(state.join(label)).unwrap()).unwrap();
+        assert!(
+            replies.iter().all(
+                |reply| matches!(reply, LocalReply::Refused { reason } if reason.contains("person"))
+            ),
+            "{label} {replies:?}"
+        );
+    }
+    let view = client.view_after(&LocalRequest::View);
+    assert_eq!(view.approvals.len(), 1);
+    assert_eq!(
+        client.call(&approve(view.approvals[0].id.clone())),
+        LocalReply::Done
+    );
+    client.until(|view| view.runs.iter().any(|run| run.detail == "allowed"));
+}

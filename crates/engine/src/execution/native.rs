@@ -2026,6 +2026,7 @@ pub struct Process {
     warning: Option<&'static str>,
     observer: Box<dyn Fn(Observation) + Send>,
     driver: Driver,
+    _managed: super::peers::ManagedRun,
     input: SyncSender<Vec<u8>>,
     written: Receiver<io::Result<()>>,
     output: Receiver<io::Result<Vec<u8>>>,
@@ -2076,12 +2077,14 @@ impl Process {
         )?;
         let mut command = launch.command(programs)?;
         command
+            .env("ORBIST_MANAGED_RUN", "1")
             .current_dir(directory)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         check()?;
         let mut driver = Driver::spawn(command)?;
+        let managed = super::peers::ManagedRun::register(driver.0.id());
         let (Some(mut input), Some(output)) = (driver.0.stdin().take(), driver.0.stdout().take())
         else {
             return Err(io::ErrorKind::BrokenPipe.into());
@@ -2108,6 +2111,7 @@ impl Process {
         })?;
         Ok(Self {
             driver,
+            _managed: managed,
             started: Instant::now(),
             progress: Instant::now(),
             heard: Instant::now(),

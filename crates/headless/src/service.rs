@@ -1019,6 +1019,11 @@ impl Service {
             reply.send(answer).ok();
             return;
         }
+        if let Some(reason) = approval_refusal(caller.peer, &request) {
+            orbist_trace::event!("approval.local_refused", "origin": "managed");
+            reply.send(refused(&reason)).ok();
+            return;
+        }
         if steering::is_steer(&request) && !crate::remote::can_steer(home, caller) {
             reply.send(refused(&Refusal::Revoked)).ok();
             return;
@@ -1731,6 +1736,24 @@ impl Service {
             ),
             None => done(desktop::decide(home, &approval, allow, lifetime, true).map(drop)),
         }
+    }
+}
+
+fn approval_refusal(peer: execution::LocalPeer, request: &LocalRequest) -> Option<&'static str> {
+    orbist_trace::skip!("The dispatch boundary records rejected approvals without request data");
+    if peer != execution::LocalPeer::Managed {
+        return None;
+    }
+    match request {
+        LocalRequest::Keyed { request, .. } => approval_refusal(peer, request),
+        LocalRequest::Approve { .. }
+        | LocalRequest::ApproveAlways { .. }
+        | LocalRequest::EditRule {
+            edit:
+                orbist_protocol::local::RuleEdit::Approve(_) | orbist_protocol::local::RuleEdit::Create,
+            ..
+        } => Some("A person must approve this request in Orbist."),
+        _ => None,
     }
 }
 
