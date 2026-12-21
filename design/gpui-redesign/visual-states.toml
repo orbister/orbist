@@ -771,7 +771,7 @@ height = 940
 [[state]]
 name = "settings-automation-150"
 width = 1280
-height = 1400
+height = 2150
 design = "Settings"
 
 [[state.board]]
