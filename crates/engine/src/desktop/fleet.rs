@@ -688,6 +688,7 @@ fn leased_elsewhere(
         .is_some_and(|holder| *holder != worker.id.0 && *holder != worker.name)
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn place(
     home: &mut Coordinator,
     run: &Run,

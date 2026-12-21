@@ -8,12 +8,13 @@ use std::path::PathBuf;
 
 use orbist_domain::{projects::ProjectId, tasks::TaskId};
 use orbist_engine::desktop::{
-    AccountChange, Author, Call, CostKind, Journal, Proposal, Rule, RuleEvent, Secret, Settings,
-    Turn, accounts, answer, approve_proposal, assign, change_account, decisions, dismiss_proposal,
-    identity_of, integrations, jobs, members, note_run, pause_runner_rule, pending_proposals,
-    projects, propose_runbook, record_decision, record_turn, remove_integration, remove_job,
-    remove_rule, remove_secret, rule_runs, rules, run_rules, runbooks, save_identity, save_project,
-    save_rule, save_secret, secrets, slots, spends, traces, turns, usage_by_day,
+    AccountChange, Author, Call, CostKind, Journal, Proposal, Rule, RuleEvent, RulePlacement,
+    Secret, Settings, Turn, accounts, answer, approve_proposal, assign, change_account, decisions,
+    dismiss_proposal, identity_of, integrations, jobs, members, note_run, pause_runner_rule,
+    pending_proposals, projects, propose_runbook, record_decision, record_turn, remove_integration,
+    remove_job, remove_rule, remove_secret, retry_rule_run, rule_runs, rules, run_rules, runbooks,
+    save_identity, save_project, save_rule, save_secret, secrets, simulate_rule, slots, spends,
+    traces, turns, usage_by_day,
 };
 use orbist_engine::execution::{
     Authentication, Authority, Harness, Host, Lease, Method, Model, Probe, Request, Scrubber,

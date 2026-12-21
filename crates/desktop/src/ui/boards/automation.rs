@@ -403,6 +403,7 @@ fn simulation_card(sim: &orbist_engine::desktop::RuleSimulation) -> AnyElement {
     section(tr!("Simulation (no side effects)"), divided(rows))
 }
 
+#[allow(clippy::too_many_lines)]
 fn draft_editor(
     shell: &Shell,
     draft: &RuleDraftState,
@@ -610,6 +611,7 @@ fn draft_editor(
     (head, body)
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     orbist_trace::skip!("Pure render of Automation settings board; actions dispatch intents");
     if let Some(draft) = &state.rule.draft
@@ -842,6 +844,7 @@ fn formed(name: &str, body: AnyElement) -> AnyElement {
         .into_any_element()
 }
 
+#[allow(clippy::too_many_lines)]
 fn form(
     shell: &Shell,
     index: usize,
@@ -1136,6 +1139,7 @@ fn actions(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 fn history(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders automation run history with retry buttons for failed runs");
     let runs = shell.sources().rule_history_entries(index);
     if runs.is_empty() {
         return label(tr!("No runs yet"))

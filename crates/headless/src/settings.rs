@@ -271,6 +271,7 @@ fn rule_placement_from_opts(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn edit_rule(home: &mut Coordinator, id: u64, edit: RuleEdit) -> Result<Option<u64>, String> {
     orbist_trace::event!("rule.edit", "rule": id);
     match &edit {

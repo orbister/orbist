@@ -2397,11 +2397,11 @@ impl Shell {
                         draft.placement = next_placement;
                     }
                 } else if let Some(rule) = self.sources().rules().into_iter().nth(*index) {
-                    let _ = self.sources().set_rule_placement(
+                    drop(self.sources().set_rule_placement(
                         *index,
                         &next_placement,
                         rule.fallback_to_auto,
-                    );
+                    ));
                 }
                 true
             }
@@ -2425,11 +2425,11 @@ impl Shell {
                         draft.placement = next_placement;
                     }
                 } else if let Some(rule) = self.sources().rules().into_iter().nth(*index) {
-                    let _ = self.sources().set_rule_placement(
+                    drop(self.sources().set_rule_placement(
                         *index,
                         &next_placement,
                         rule.fallback_to_auto,
-                    );
+                    ));
                 }
                 self.pages.menu = None;
                 true
@@ -2458,9 +2458,10 @@ impl Shell {
                         account: None,
                         model: None,
                     };
-                    let _ = self
-                        .sources()
-                        .set_rule_placement(*index, &next, rule.fallback_to_auto);
+                    drop(
+                        self.sources()
+                            .set_rule_placement(*index, &next, rule.fallback_to_auto),
+                    );
                 }
                 self.pages.menu = None;
                 true
@@ -2472,9 +2473,10 @@ impl Shell {
                         draft.fallback_to_auto = *fallback;
                     }
                 } else if let Some(rule) = self.sources().rules().into_iter().nth(*index) {
-                    let _ = self
-                        .sources()
-                        .set_rule_placement(*index, &rule.placement, *fallback);
+                    drop(
+                        self.sources()
+                            .set_rule_placement(*index, &rule.placement, *fallback),
+                    );
                 }
                 true
             }

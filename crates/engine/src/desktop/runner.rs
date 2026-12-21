@@ -126,6 +126,7 @@ fn due(
     now: u64,
     events: &[RuleEvent],
 ) -> Result<Vec<(String, u64)>, ReplicaError> {
+    orbist_trace::skip!("Read-only calculation of due occurrences not yet dispatched");
     let cursor: Option<u64> = journal::get(home, &format!("{CURSORS}{}", rule.id))?;
     let known = rule_runs(home, rule.id)?;
     let scheduled = cursor
@@ -205,7 +206,7 @@ pub enum RulePlacementDecision {
 
 /// Pure placement decision for an automation rule.
 /// Precedence: rule pin -> project pin -> Auto.
-/// Target computer Pause policy always wins; ExplicitOnly accepts a rule pin;
+/// Target computer Pause policy always wins; `ExplicitOnly` accepts a rule pin;
 /// a removed pinned computer never fires or falls back silently.
 #[must_use]
 pub fn decide_rule_placement(input: &RulePlacementInput<'_>) -> RulePlacementDecision {
@@ -387,6 +388,7 @@ pub fn retry_rule_run(
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn run_rules(
     home: &mut Coordinator,
     now: u64,
@@ -790,72 +792,67 @@ mod calendar_preview_tests {
             RulePlacementDecision::FollowProjectPin
         );
     }
-}
-
-#[allow(unexpected_cfgs)]
-#[cfg(kani)]
-mod proofs {
-    use super::*;
-
-    #[kani::proof]
-    fn rule_placement_never_bypasses_removed_or_paused_targets() {
-        let fallback: bool = kani::any();
-        let project_pinned: bool = kani::any();
-        let state_idx: u8 = kani::any();
-        kani::assume(state_idx < 7);
-        let target_state = match state_idx {
-            0 => PinnedTargetState::Ready,
-            1 => PinnedTargetState::ExplicitOnly,
-            2 => PinnedTargetState::Paused,
-            3 => PinnedTargetState::Offline,
-            4 => PinnedTargetState::Unavailable,
-            5 => PinnedTargetState::OutOfQuota,
-            _ => PinnedTargetState::Removed,
-        };
+    #[test]
+    fn rule_placement_exhaustively_never_bypasses_removed_or_paused_targets() {
         let pinned = RulePlacement::Pinned {
             device: "w".into(),
             harness: "codex".into(),
             account: None,
             model: None,
         };
-        let decision = decide_rule_placement(&RulePlacementInput {
-            rule_placement: &pinned,
-            fallback_to_auto: fallback,
-            project_pinned,
-            target_state,
-        });
-        match target_state {
-            PinnedTargetState::Removed | PinnedTargetState::Paused => {
-                assert!(matches!(decision, RulePlacementDecision::Hold { .. }));
-            }
-            PinnedTargetState::Ready => {
-                assert!(matches!(
-                    decision,
-                    RulePlacementDecision::RunPinned {
-                        explicit_only_override: false,
-                        ..
+        let states = [
+            PinnedTargetState::Ready,
+            PinnedTargetState::ExplicitOnly,
+            PinnedTargetState::Paused,
+            PinnedTargetState::Offline,
+            PinnedTargetState::Unavailable,
+            PinnedTargetState::OutOfQuota,
+            PinnedTargetState::Removed,
+        ];
+        for fallback in [false, true] {
+            for project_pinned in [false, true] {
+                for target_state in states {
+                    let decision = decide_rule_placement(&RulePlacementInput {
+                        rule_placement: &pinned,
+                        fallback_to_auto: fallback,
+                        project_pinned,
+                        target_state,
+                    });
+                    match target_state {
+                        PinnedTargetState::Removed | PinnedTargetState::Paused => {
+                            assert!(matches!(decision, RulePlacementDecision::Hold { .. }));
+                        }
+                        PinnedTargetState::Ready => {
+                            assert!(matches!(
+                                decision,
+                                RulePlacementDecision::RunPinned {
+                                    explicit_only_override: false,
+                                    ..
+                                }
+                            ));
+                        }
+                        PinnedTargetState::ExplicitOnly => {
+                            assert!(matches!(
+                                decision,
+                                RulePlacementDecision::RunPinned {
+                                    explicit_only_override: true,
+                                    ..
+                                }
+                            ));
+                        }
+                        PinnedTargetState::Offline
+                        | PinnedTargetState::Unavailable
+                        | PinnedTargetState::OutOfQuota => {
+                            if fallback {
+                                assert!(matches!(
+                                    decision,
+                                    RulePlacementDecision::RunAuto { note: Some(_) }
+                                ));
+                            } else {
+                                assert!(matches!(decision, RulePlacementDecision::Hold { .. }));
+                            }
+                        }
                     }
-                ));
-            }
-            PinnedTargetState::ExplicitOnly => {
-                assert!(matches!(
-                    decision,
-                    RulePlacementDecision::RunPinned {
-                        explicit_only_override: true,
-                        ..
-                    }
-                ));
-            }
-            PinnedTargetState::Offline
-            | PinnedTargetState::Unavailable
-            | PinnedTargetState::OutOfQuota => {
-                if fallback {
-                    assert!(matches!(
-                        decision,
-                        RulePlacementDecision::RunAuto { note: Some(_) }
-                    ));
-                } else {
-                    assert!(matches!(decision, RulePlacementDecision::Hold { .. }));
                 }
             }
         }

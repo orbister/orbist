@@ -1034,6 +1034,17 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::PreviewRule(_)
         | Intent::SaveRule(_)
         | Intent::TurnOn(_)
+        | Intent::NewRuleDraft
+        | Intent::BackFromRuleDraft
+        | Intent::DiscardRuleDraft
+        | Intent::KeepRuleDraft
+        | Intent::SaveRuleDraft
+        | Intent::SetRuleAuto(..)
+        | Intent::SetRuleDevice(..)
+        | Intent::SetRuleAgent(..)
+        | Intent::SetRuleFallback(..)
+        | Intent::SimulateRule(_)
+        | Intent::RetryRuleRun(..)
         | Intent::SaveAccount
         | Intent::ConnectEndpoint
         | Intent::CopySecret(_)

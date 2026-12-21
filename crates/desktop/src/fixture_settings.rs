@@ -345,6 +345,7 @@ struct Entry {
 }
 
 fn rule(entry: &Entry, approved: bool) -> Rule {
+    orbist_trace::skip!("Builds an in-memory fixture automation rule");
     let mut rule = Rule {
         name: entry.name.to_owned(),
         project: entry.project.to_owned(),
