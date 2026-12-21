@@ -767,14 +767,12 @@ fn scoped_pages_change_worker_launch_and_show_its_receipt(cx: &mut TestAppContex
             SettingValue::ExplicitOnly,
         ),
     ];
+    let local_name = local_device_name(&shell, cx);
     for (tab, before, _, key, _) in edits {
         show_settings(&shell, cx, tab);
         assert!(!seen(cx, "Device"));
         if tab == SettingsTab::Routing {
-            assert!(!seen(
-                cx,
-                &format!("Editing {}", local_device_name(&shell, cx))
-            ));
+            assert!(!seen(cx, &format!("Editing {local_name}")));
         }
         assert_eq!(seen(cx, before), key != SettingKey::Routing);
     }
