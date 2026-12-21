@@ -935,6 +935,7 @@ mod kani_proofs {
 
     #[kani::proof]
     fn verify_plan_session_cleanup_eligibility() {
+        orbist_trace::skip!("Bounded Kani proof harness; never runs in production");
         let options = SessionCleanupOptions {
             stop_process: kani::any(),
             forget_session: kani::any(),
