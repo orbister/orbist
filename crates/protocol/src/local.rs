@@ -441,7 +441,8 @@ pub enum LocalRequest {
     },
     RemoveSecret {
         name: String,
-        expected_use: String,
+        #[serde(default)]
+        expected_use: Option<String>,
     },
     ConfigureAccount {
         identity: String,

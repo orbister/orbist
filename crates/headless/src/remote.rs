@@ -3631,7 +3631,7 @@ fn remote_roles_cannot_submit_secrets_or_mutate_account_settings() {
         LocalRequest::CheckSecret { name: "KEY".into() },
         LocalRequest::RemoveSecret {
             name: "KEY".into(),
-            expected_use: "not in use".into(),
+            expected_use: Some("not in use".into()),
         },
         LocalRequest::StartAccountSignIn {
             provider: "claude".into(),

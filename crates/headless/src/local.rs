@@ -264,3 +264,25 @@ async fn shutdown_waits_for_the_socket_write() -> io::Result<()> {
     shutdown.await;
     Ok(())
 }
+
+#[tokio::test]
+async fn legacy_remove_secret_gets_a_refusal_without_revoking_access() -> io::Result<()> {
+    orbist_trace::skip!("Local credential consent regression test");
+    let folder = tempfile::tempdir()?;
+    let (mut home, mut service) = crate::service::tests::open(folder.path());
+    crate::credentials::metadata(&mut home, "TOKEN".into(), String::new(), false).unwrap();
+    let (mut client, server) = tokio::io::duplex(1024);
+    let (calls, mut received) = mpsc::channel(1);
+    tokio::spawn(serve(server, calls, None));
+    let legacy = serde_json::json!({"type":"remove_secret","body":{"name":"TOKEN"}});
+    write(&mut client, &legacy).await?;
+    let (request, reply, _, _) = received.recv().await.expect("legacy frame was dropped");
+    service.handle(&mut home, request, reply);
+    let response: LocalReply = read(&mut client).await?;
+    assert!(matches!(response, LocalReply::Refused { reason } if reason.contains("affected uses")));
+    assert_eq!(
+        orbist_engine::desktop::secrets(&home).unwrap()[0].name,
+        "TOKEN"
+    );
+    Ok(())
+}

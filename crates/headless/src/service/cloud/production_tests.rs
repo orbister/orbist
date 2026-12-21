@@ -1820,7 +1820,7 @@ fn credential_writes_keep_values_out_of_sync_and_recovery_records() {
         assert!(serialized.contains("desktop/secret/SYNC_TOKEN"));
         assert!(!serialized.contains("private-canary"));
         let mut view = current(&service);
-        view.sync.policy.secrets = Some(view.sync.destination);
+        view.sync.policy.secrets = Some(Id::new(7).unwrap());
         let snapshot = Runtime::snapshot(&view);
         assert!(!snapshot.is_empty());
         for (_, value) in snapshot {
@@ -1847,7 +1847,7 @@ fn revocation_refuses_protected_and_changed_uses_before_touching_the_vault() {
         crate::credentials::metadata(&mut home, name.into(), "task".into(), protected).unwrap();
         let request = LocalRequest::RemoveSecret {
             name: name.into(),
-            expected_use: expected.into(),
+            expected_use: Some(expected.into()),
         };
         let reply = call(&mut home, &mut service, request);
         assert_eq!(matches!(reply, Reply::Done), permitted);

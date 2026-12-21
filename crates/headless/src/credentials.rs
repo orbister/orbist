@@ -252,14 +252,14 @@ pub(crate) fn remove(
     home: &mut Coordinator,
     data: &Path,
     name: &str,
-    expected_use: &str,
+    expected_use: Option<&str>,
 ) -> Result<(), String> {
     orbist_trace::event!("vault.remove");
     let secrets = desktop::secrets(home).map_err(|_| LOCKED)?;
     let current = secrets.iter().find(|entry| entry.name == name);
     if !write_allowed(
         current.map(|entry| (entry.protected, entry.use_note.as_str())),
-        Some(expected_use),
+        expected_use,
         true,
     ) {
         return Err("Review credential availability and affected uses before removing".into());

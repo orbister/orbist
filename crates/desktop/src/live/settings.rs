@@ -3023,7 +3023,7 @@ impl SecretSource for Home {
         orbist_trace::skip!("The service records revocation without names");
         self.credential(LocalRequest::RemoveSecret {
             name: name.into(),
-            expected_use: usage.into(),
+            expected_use: Some(usage.into()),
         })?;
         self.available_secrets.borrow_mut().remove(name);
         Ok(())
