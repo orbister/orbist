@@ -367,6 +367,13 @@ fn local_context_request(request: &LocalRequest) -> bool {
     matches!(
         request,
         LocalRequest::CreateWorkspace { .. }
+            | LocalRequest::StoreCredential { .. }
+            | LocalRequest::ReplaceCredential { .. }
+            | LocalRequest::PiKey { .. }
+            | LocalRequest::CustomEndpoint { .. }
+            | LocalRequest::CheckSecret { .. }
+            | LocalRequest::RemoveSecret { .. }
+            | LocalRequest::SaveSecret { .. }
             | LocalRequest::SwitchWorkspace { .. }
             | LocalRequest::AddRepository { .. }
             | LocalRequest::RemoveRepository { .. }
@@ -490,13 +497,6 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::ContextUsage
         | LocalRequest::DecideRoute { .. }
         | LocalRequest::RefreshQuota
-        | LocalRequest::StoreCredential { .. }
-        | LocalRequest::ReplaceCredential { .. }
-        | LocalRequest::PiKey { .. }
-        | LocalRequest::CustomEndpoint { .. }
-        | LocalRequest::CheckSecret { .. }
-        | LocalRequest::RemoveSecret { .. }
-        | LocalRequest::SaveSecret { .. }
         | LocalRequest::StartAccountSignIn { .. }
         | LocalRequest::Browser { .. }
         | LocalRequest::AccountSignInCode { .. }

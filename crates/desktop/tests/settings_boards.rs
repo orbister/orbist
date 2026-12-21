@@ -319,6 +319,36 @@ fn secrets_are_added_and_copied_without_being_shown(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn replacement_is_masked_and_requires_confirmation(cx: &mut TestAppContext) {
+    let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Secrets);
+    click(cx, "NPM_TOKEN: Replace");
+    assert_seen(
+        cx,
+        &["Replace NPM_TOKEN? Affected use: codex may use it for FM3K-121"],
+    );
+    click(cx, "New value");
+    type_into(cx, "private-canary");
+    assert!(!seen(cx, "private-canary"));
+    click(cx, "Cancel");
+    assert!(!seen(cx, "Confirm replacement"));
+    click(cx, "NPM_TOKEN: Replace");
+    click(cx, "Confirm replacement");
+    assert_seen(cx, &["Enter a secret name and value."]);
+    click(cx, "New value");
+    type_into(cx, "private-canary");
+    click(cx, "Confirm replacement");
+    assert_seen(
+        cx,
+        &[
+            "Credential replaced",
+            "NPM_TOKEN: codex may use it for FM3K-121",
+        ],
+    );
+    assert!(!seen(cx, "private-canary"));
+    assert!(!seen(cx, "PROD_DB_URL: Replace"));
+}
+
+#[gpui::test]
 fn devices_follow_the_board(cx: &mut TestAppContext) {
     let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Devices);
     assert_seen(

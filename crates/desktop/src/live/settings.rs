@@ -2980,7 +2980,7 @@ impl SecretSource for Home {
         }
         let mut reads = vec![0u8; 14];
         let mut scopes = Vec::new();
-        if let Some(vault) = vault {
+        if let Some(vault) = &vault {
             for read in report(vault.history(), "read access history")
                 .into_iter()
                 .rev()
@@ -3000,6 +3000,15 @@ impl SecretSource for Home {
             secrets: secrets
                 .into_iter()
                 .map(|secret| Secret {
+                    available: unlocked
+                        && !secret.protected
+                        && vault.as_ref().is_some_and(|vault| {
+                            *self
+                                .available_secrets
+                                .borrow_mut()
+                                .entry(secret.name.clone())
+                                .or_insert_with(|| vault.contains(&secret.name).unwrap_or(false))
+                        }),
                     name: secret.name,
                     use_note: secret.use_note,
                     protected: secret.protected,
@@ -3012,6 +3021,7 @@ impl SecretSource for Home {
     }
     fn end_access(&self, name: &str) -> Result<(), String> {
         orbist_trace::skip!("The service records revocation without names");
+        self.available_secrets.borrow_mut().remove(name);
         self.credential(LocalRequest::RemoveSecret { name: name.into() })
     }
 
@@ -3024,6 +3034,19 @@ impl SecretSource for Home {
         });
         self.check_keyring();
         result
+    }
+    fn replace_secret(&self, name: &str, usage: &str, value: &str) -> Result<(), String> {
+        orbist_trace::skip!("Only a local, confirmed replacement may reach the custodian");
+        orbist_engine::execution::Scrubber::protect(&secrecy::SecretString::from(value.to_owned()));
+        let result = self.credential(LocalRequest::ReplaceCredential {
+            name: name.into(),
+            expected_use: usage.into(),
+            value: orbist_protocol::Credential(value.into()),
+        });
+        self.check_keyring();
+        result.map_err(|_| {
+            tr!("Replacement failed. Check the keyring and review affected uses.").to_owned()
+        })
     }
     fn secret_value(&self, name: &str) -> Option<String> {
         orbist_trace::skip!("Explicit local clipboard disclosure");
@@ -3040,6 +3063,7 @@ impl SecretSource for Home {
     }
     fn check_keyring(&self) {
         orbist_trace::skip!("Refresh only local keyring availability");
+        self.available_secrets.borrow_mut().clear();
         *self.vault_status.borrow_mut() = self.task_vault().map(|vault| vault.status());
     }
     fn delete_history(&self) {
@@ -3058,7 +3082,9 @@ impl SecretSource for Home {
     }
     fn check_secret(&self, name: &str) -> Result<(), String> {
         orbist_trace::skip!("The service records the child check");
+        self.available_secrets.borrow_mut().remove(name);
         self.credential(LocalRequest::CheckSecret { name: name.into() })
+            .map_err(|_| tr!("Unavailable").to_owned())
     }
     fn pi_key(&self, provider: &str, key: String) -> Result<(), String> {
         orbist_trace::skip!("Direct key entry bypasses replay and tracing");

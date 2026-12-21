@@ -139,10 +139,9 @@ mod tests {
         assert!(vault.store("KEY", &"replacement".into()).is_err());
         ring.fail.store(false, Ordering::SeqCst);
         assert!(vault.history().unwrap().is_empty());
-        assert!(
-            secrecy::ExposeSecret::expose_secret(&vault.load("KEY").unwrap().unwrap())
-                == "planted-value"
-        );
+        let preserved = secrecy::ExposeSecret::expose_secret(&vault.load("KEY").unwrap().unwrap())
+            == "planted-value";
+        assert!(preserved);
         let log = std::fs::read_to_string(vault.export().unwrap()).unwrap();
         assert!(log.contains("test task") && !log.contains("planted-value"));
         vault.clear().unwrap();

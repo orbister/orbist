@@ -24,6 +24,7 @@ pub struct Forms {
     pub account_value: Entity<InputState>,
     pub api_key: Entity<InputState>,
     pub secret_name: Entity<InputState>,
+    pub replacement: Entity<InputState>,
     pub secret_value: Entity<InputState>,
     pub search_provider: Entity<InputState>,
     pub search_endpoint: Entity<InputState>,
@@ -66,6 +67,7 @@ impl Forms {
             account_value: input("", false),
             api_key: input(tr!("API key"), true),
             secret_name: input(tr!("NAME"), false),
+            replacement: input(tr!("Value"), true),
             secret_value: input(tr!("Value"), true),
             search_provider: input(tr!("Service name"), false),
             search_endpoint: input(tr!("Endpoint URL (optional)"), false),
@@ -340,6 +342,29 @@ impl Shell {
             .then_some(Intent::CancelAccount)
     }
 
+    fn replace_secret(
+        &mut self,
+        name: &str,
+        usage: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("The replacement never enters settings actions");
+        let value = self.forms.replacement.read(cx).value();
+        let result = if value.trim().is_empty() {
+            Err(tr!("Enter a secret name and value.").to_owned())
+        } else {
+            self.sources().replace_secret(name, usage, &value)
+        };
+        self.pages.settings_error = result.err();
+        if self.pages.settings_error.is_none() {
+            self.forms
+                .replacement
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            self.pages.vault_notice = Some(tr!("Credential replaced").to_owned());
+        }
+    }
+
     pub(super) fn secret_entry(
         &mut self,
         intent: &Intent,
@@ -387,6 +412,18 @@ impl Shell {
                 self.pages.vault_notice = Some(
                     result.map_or_else(|error| error, |()| tr!("Connected · key saved").into()),
                 );
+                None
+            }
+            Intent::Menu(menu) if menu.starts_with("replace-secret:") => {
+                self.forms
+                    .replacement
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                self.pages.vault_notice = None;
+                self.pages.settings_error = None;
+                None
+            }
+            Intent::ReplaceSecret(name, usage) => {
+                self.replace_secret(name, usage, window, cx);
                 None
             }
             Intent::SaveSecret => {

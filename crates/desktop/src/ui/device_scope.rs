@@ -67,6 +67,7 @@ impl Shell {
         for field in [
             &self.forms.api_key,
             &self.forms.secret_value,
+            &self.forms.replacement,
             &self.forms.search_api_key,
         ] {
             field.update(cx, |input, cx| input.set_value("", window, cx));

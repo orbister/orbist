@@ -497,6 +497,7 @@ impl Default for FixtureSettings {
     fn default() -> Self {
         orbist_trace::skip!("Fixture defaults only");
         let secret = |name: &str, use_note: &str, protected| Secret {
+            available: true,
             name: name.to_owned(),
             use_note: use_note.to_owned(),
             protected,
@@ -1409,12 +1410,27 @@ impl SecretSource for FixtureSettings {
         let mut board = self.secrets.borrow_mut();
         if board.secrets.iter().all(|secret| secret.name != name) {
             board.secrets.push(Secret {
+                available: true,
                 name: name.to_owned(),
                 use_note: "not in use".to_owned(),
                 protected: false,
             });
         }
         Ok(())
+    }
+    fn replace_secret(&self, name: &str, usage: &str, _: &str) -> Result<(), String> {
+        orbist_trace::skip!("The preview never retains credentials");
+        let board = self.secrets.borrow();
+        if board.unlocked
+            && board
+                .secrets
+                .iter()
+                .any(|entry| !entry.protected && entry.name == name && entry.use_note == usage)
+        {
+            Ok(())
+        } else {
+            Err(tr!("Unavailable").to_owned())
+        }
     }
     fn secret_value(&self, name: &str) -> Option<String> {
         self.secrets
