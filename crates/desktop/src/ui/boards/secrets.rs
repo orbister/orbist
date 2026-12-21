@@ -15,6 +15,7 @@ use crate::theme;
 const UNUSED: &str = "not in use";
 
 fn keyring(board: &SecretBoard, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Show keyring availability without disclosing names");
     let state = if board.unlocked {
         tr!("unlocked")
     } else {
@@ -26,7 +27,14 @@ fn keyring(board: &SecretBoard, cx: &mut Context<Shell>) -> AnyElement {
         tr!("Locked")
     };
     card()
-        .border_color(theme::accent().opacity(0.4))
+        .border_color(
+            if board.unlocked {
+                theme::accent()
+            } else {
+                theme::ember()
+            }
+            .opacity(0.4),
+        )
         .child(
             row(tr!(
                 "Keyring: {a0} · {state}",
@@ -126,6 +134,7 @@ fn reference(secret: &Secret) -> gpui::Stateful<gpui::Div> {
                         tr!("Unavailable")
                     }
                 )))
+                .child(label(tr!("Expiry unknown")).child(super::quiet(tr!("Expiry unknown"))))
                 .child(
                     div()
                         .flex()
@@ -201,7 +210,7 @@ fn secret(secret: &Secret, shell: &Shell, cx: &mut Context<Shell>) -> AnyElement
         use_note = secret.use_note
     );
     let line = reference(secret)
-        .when(cfg!(unix), |row| {
+        .when(cfg!(unix) && secret.available, |row| {
             row.child(outline(
                 tr!("{name}: Check secret", name = name),
                 tr!("Check secret"),
@@ -209,15 +218,17 @@ fn secret(secret: &Secret, shell: &Shell, cx: &mut Context<Shell>) -> AnyElement
                 cx,
             ))
         })
-        .child(
-            outline(
-                tr!("{name}: Copy value", name = name),
-                tr!("Copy value"),
-                Intent::CopySecret(name.clone()),
-                cx,
+        .when(secret.available, |row| {
+            row.child(
+                outline(
+                    tr!("{name}: Copy value", name = name),
+                    tr!("Copy value"),
+                    Intent::CopySecret(name.clone()),
+                    cx,
+                )
+                .child(icon("copy", 13.0, theme::muted())),
             )
-            .child(icon("copy", 13.0, theme::muted())),
-        )
+        })
         .child(outline(
             format!("{name}: {}", tr!("Replace")),
             tr!("Replace"),
@@ -256,7 +267,7 @@ fn secret(secret: &Secret, shell: &Shell, cx: &mut Context<Shell>) -> AnyElement
                 .child(outline(
                     tr!("{name}: Confirm ending access", name = name),
                     tr!("End access"),
-                    Intent::EndAccess(name),
+                    Intent::EndAccess(name, secret.use_note.clone()),
                     cx,
                 ))
         }))
@@ -405,7 +416,13 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         .secrets
         .iter()
         .filter(|entry| !entry.protected)
-        .map(|entry| secret(entry, shell, cx))
+        .map(|entry| {
+            if board.unlocked {
+                secret(entry, shell, cx)
+            } else {
+                reference(entry).into_any_element()
+            }
+        })
         .collect();
     let protected = board
         .secrets
@@ -467,7 +484,9 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
             label(notice.clone())
                 .child(super::quiet(notice))
                 .into_any_element(),
-            if shell.pages.menu.as_deref() == Some("move-secret") {
+            if !board.unlocked {
+                div().into_any_element()
+            } else if shell.pages.menu.as_deref() == Some("move-secret") {
                 section(
                     tr!("Copy one secret into the keyring. The source stays unchanged."),
                     add(shell, cx),
@@ -477,7 +496,11 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
             },
             section(tr!("Secrets"), divided(open)),
             pair,
-            section(tr!("Move from another tool"), bring(shell, cx)),
+            if board.unlocked {
+                section(tr!("Move from another tool"), bring(shell, cx))
+            } else {
+                div().into_any_element()
+            },
             section(
                 tr!("Access, history & recovery"),
                 history(shell.pages.history_confirmation, &board, cx),

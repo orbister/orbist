@@ -1322,7 +1322,9 @@ fn apply_service_settings(home: &mut Coordinator, data: &Path, request: LocalReq
         LocalRequest::SaveSecret { name, use_note } => {
             crate::credentials::metadata(home, name, use_note, true)
         }
-        LocalRequest::RemoveSecret { name } => crate::credentials::remove(home, data, &name),
+        LocalRequest::RemoveSecret { name, expected_use } => {
+            crate::credentials::remove(home, data, &name, &expected_use)
+        }
         LocalRequest::ConfigureAccount {
             identity,
             setting,

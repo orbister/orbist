@@ -3019,10 +3019,14 @@ impl SecretSource for Home {
             scopes,
         }
     }
-    fn end_access(&self, name: &str) -> Result<(), String> {
+    fn end_access(&self, name: &str, usage: &str) -> Result<(), String> {
         orbist_trace::skip!("The service records revocation without names");
+        self.credential(LocalRequest::RemoveSecret {
+            name: name.into(),
+            expected_use: usage.into(),
+        })?;
         self.available_secrets.borrow_mut().remove(name);
-        self.credential(LocalRequest::RemoveSecret { name: name.into() })
+        Ok(())
     }
 
     fn add_secret(&self, name: &str, value: &str) -> Result<(), String> {

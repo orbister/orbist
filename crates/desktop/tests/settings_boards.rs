@@ -332,21 +332,27 @@ fn replacement_is_masked_and_requires_confirmation(cx: &mut TestAppContext) {
         common::containment_problems(cx, "Replacement"),
         Vec::<String>::new()
     );
-    click(cx, "New value");
     type_into(cx, "private-canary");
     assert!(
         common::laid_out(cx)
             .iter()
             .all(|(label, _)| !label.contains("private-canary"))
     );
-    click(cx, "Cancel");
+    common::tab_to(cx, "Cancel");
+    common::press(cx, "enter");
     assert!(!seen(cx, "Confirm replacement"));
-    click(cx, "NPM_TOKEN: Replace");
-    click(cx, "Confirm replacement");
+    common::tab_to(cx, "NPM_TOKEN: Replace");
+    common::press(cx, "enter");
+    common::tab_to(cx, "Confirm replacement");
+    common::press(cx, "enter");
     assert_seen(cx, &["Enter a secret name and value."]);
-    click(cx, "New value");
+    common::tab_to(cx, "Cancel");
+    common::press(cx, "enter");
+    common::tab_to(cx, "NPM_TOKEN: Replace");
+    common::press(cx, "enter");
     type_into(cx, "private-canary");
-    click(cx, "Confirm replacement");
+    common::tab_to(cx, "Confirm replacement");
+    common::press(cx, "enter");
     assert_seen(
         cx,
         &[
@@ -458,26 +464,53 @@ fn project_page_renames_tags_and_sets_rigor(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn locked_keyring_refuses_replacement_without_disclosing_the_draft(cx: &mut TestAppContext) {
+fn locked_keyring_hides_credential_actions_until_retry(cx: &mut TestAppContext) {
     let workspace = FixtureWorkspace::every_state();
     workspace.settings_data.lock_keyring();
     let (_, cx) = open_settings(cx, workspace, SettingsTab::Secrets);
-    assert_seen(cx, &["Keyring: system keyring · locked"]);
-    click(cx, "NPM_TOKEN: Replace");
-    click(cx, "New value");
-    type_into(cx, "locked-canary");
-    click(cx, "Confirm replacement");
     assert_seen(
         cx,
         &[
-            "Unavailable",
-            "Confirm replacement",
+            "Keyring: system keyring · locked",
             "NPM_TOKEN: codex may use it for FM3K-121",
+            "Expiry unknown",
         ],
     );
-    assert!(
-        common::laid_out(cx)
-            .iter()
-            .all(|(label, _)| !label.contains("locked-canary"))
+    for label in [
+        "NPM_TOKEN: Check secret",
+        "NPM_TOKEN: Copy value",
+        "NPM_TOKEN: Replace",
+        "NPM_TOKEN: End access",
+        "Save secret",
+    ] {
+        assert!(!seen(cx, label), "{label}");
+    }
+    common::tab_to(cx, "Check again");
+    common::press(cx, "enter");
+    assert_seen(
+        cx,
+        &[
+            "Keyring: system keyring · unlocked",
+            "NPM_TOKEN: Copy value",
+            "Expiry unknown",
+        ],
     );
+    #[cfg(unix)]
+    assert_seen(cx, &["NPM_TOKEN: Check secret"]);
+}
+
+#[gpui::test]
+fn keyboard_revocation_reviews_active_use_and_excludes_protected_entries(cx: &mut TestAppContext) {
+    let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Secrets);
+    assert_seen(cx, &["PROD_DB_URL: not in use"]);
+    assert!(!seen(cx, "PROD_DB_URL: End access"));
+    common::tab_to(cx, "NPM_TOKEN: End access");
+    common::press(cx, "enter");
+    assert_seen(
+        cx,
+        &["End access for NPM_TOKEN? Affected use: codex may use it for FM3K-121"],
+    );
+    common::tab_to(cx, "NPM_TOKEN: Confirm ending access");
+    common::press(cx, "enter");
+    assert_seen(cx, &["NPM_TOKEN: not in use", "PROD_DB_URL: not in use"]);
 }

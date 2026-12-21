@@ -1829,3 +1829,30 @@ fn credential_writes_keep_values_out_of_sync_and_recovery_records() {
         }
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn revocation_refuses_protected_and_changed_uses_before_touching_the_vault() {
+    use orbist_engine::execution::{TaskVault, Vault};
+    let folder = tempfile::tempdir().unwrap();
+    let (mut home, mut service) = open_with(folder.path(), Runtime::default());
+    let name = "TASK_KEY";
+    let vault = TaskVault::new(folder.path(), "Settings");
+    vault.store(name, &"protected-canary".into()).unwrap();
+    for (protected, expected, permitted) in [
+        (true, "task", false),
+        (false, "previous", false),
+        (false, "task", true),
+    ] {
+        crate::credentials::metadata(&mut home, name.into(), "task".into(), protected).unwrap();
+        let request = LocalRequest::RemoveSecret {
+            name: name.into(),
+            expected_use: expected.into(),
+        };
+        let reply = call(&mut home, &mut service, request);
+        assert_eq!(matches!(reply, Reply::Done), permitted);
+        assert_ne!(vault.contains(name).unwrap(), permitted);
+        let listed = orbist_engine::desktop::secrets(&home).unwrap();
+        assert_ne!(listed.iter().any(|s| s.name == name), permitted);
+    }
+}

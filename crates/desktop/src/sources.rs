@@ -710,7 +710,7 @@ pub trait SecretSource {
         orbist_trace::skip!("Offline settings have no service grants");
     }
     fn secrets(&self) -> SecretBoard;
-    fn end_access(&self, name: &str) -> Result<(), String>;
+    fn end_access(&self, name: &str, usage: &str) -> Result<(), String>;
     fn add_secret(&self, name: &str, value: &str) -> Result<(), String>;
     fn replace_secret(&self, name: &str, usage: &str, value: &str) -> Result<(), String>;
     fn secret_value(&self, name: &str) -> Option<String>;

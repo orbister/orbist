@@ -432,9 +432,13 @@ impl Shell {
                 None
             }
             Intent::Menu(menu) if menu.starts_with("replace-secret:") => {
-                self.forms
-                    .replacement
-                    .update(cx, |input, cx| input.set_value("", window, cx));
+                let opening = self.pages.menu.as_ref() != Some(menu);
+                self.forms.replacement.update(cx, |input, cx| {
+                    input.set_value("", window, cx);
+                    if opening {
+                        input.focus(window, cx);
+                    }
+                });
                 self.pages.vault_notice = None;
                 self.pages.settings_error = None;
                 None

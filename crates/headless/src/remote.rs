@@ -3629,7 +3629,10 @@ fn remote_roles_cannot_submit_secrets_or_mutate_account_settings() {
             key: orbist_protocol::Credential("private".into()),
         },
         LocalRequest::CheckSecret { name: "KEY".into() },
-        LocalRequest::RemoveSecret { name: "KEY".into() },
+        LocalRequest::RemoveSecret {
+            name: "KEY".into(),
+            expected_use: "not in use".into(),
+        },
         LocalRequest::StartAccountSignIn {
             provider: "claude".into(),
             device: false,

@@ -99,6 +99,7 @@ def connection_recovery(page):
     page.click("#mcp-reconnect")
     expect(page.locator("#mcp-status")).to_contain_text("authenticate again")
     page.click('[data-settings-page="secrets"]')
+    expect(page.get_by_text("Expiry unknown", exact=False).first).to_be_visible()
     page.click("#secret-replace")
     expect(page.locator("#secret-rotation")).to_contain_text("Affected use: sample task")
     expect(page.locator("#secret-rotation input")).to_have_count(0)

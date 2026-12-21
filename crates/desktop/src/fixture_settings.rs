@@ -1410,17 +1410,18 @@ impl SecretSource for FixtureSettings {
         }
         board
     }
-    fn end_access(&self, name: &str) -> Result<(), String> {
+    fn end_access(&self, name: &str, usage: &str) -> Result<(), String> {
         orbist_trace::skip!("Update fixture metadata without touching credentials");
         if let Some(error) = self.end_access_error.borrow().clone() {
             return Err(error);
         }
         for secret in &mut self.secrets.borrow_mut().secrets {
-            if secret.name == name {
+            if secret.name == name && !secret.protected && secret.use_note == usage {
                 "not in use".clone_into(&mut secret.use_note);
+                return Ok(());
             }
         }
-        Ok(())
+        Err(tr!("Unavailable").to_owned())
     }
     fn add_secret(&self, name: &str, _: &str) -> Result<(), String> {
         orbist_trace::skip!("Preview saves only the display name");
