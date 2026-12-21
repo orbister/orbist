@@ -279,7 +279,8 @@ fn integrations_expand_to_permissions_and_offer_more(cx: &mut TestAppContext) {
             .iter()
             .any(|(label, _)| label == "text:failing")
     );
-    click(cx, "GitHub: Actions");
+    common::tab_to(cx, "GitHub: Actions");
+    common::press(cx, "enter");
     assert_seen(cx, &["GitHub Create issues, off"]);
     click(cx, "GitHub Create issues, off");
     assert_seen(
@@ -321,7 +322,8 @@ fn secrets_are_added_and_copied_without_being_shown(cx: &mut TestAppContext) {
 #[gpui::test]
 fn replacement_is_masked_and_requires_confirmation(cx: &mut TestAppContext) {
     let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Secrets);
-    click(cx, "NPM_TOKEN: Replace");
+    common::tab_to(cx, "NPM_TOKEN: Replace");
+    common::press(cx, "enter");
     assert_seen(
         cx,
         &["Replace NPM_TOKEN? Affected use: codex may use it for FM3K-121"],
