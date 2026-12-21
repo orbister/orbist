@@ -1053,6 +1053,8 @@ pub fn sentence(when: &str, what: &str, only_if: &str) -> String {
     }
 }
 
+pub type RuleDevice = (String, String, Vec<(String, Option<String>)>);
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuleDraft {
     pub when: String,
@@ -1134,7 +1136,7 @@ pub trait AutomationSource {
         what: &str,
         only_if: &str,
         zone: &str,
-        _project: Option<&str>,
+        project: Option<&str>,
         placement: &orbist_engine::desktop::RulePlacement,
         fallback_to_auto: bool,
     ) -> orbist_engine::desktop::RuleSimulation {
@@ -1160,7 +1162,7 @@ pub trait AutomationSource {
             Vec::new()
         };
         let valid_schedule = !is_scheduled || !next_runs.is_empty();
-        let devices = self.available_rule_devices();
+        let devices = self.available_rule_devices(project.unwrap_or_default());
         let target_state = match placement {
             orbist_engine::desktop::RulePlacement::Auto => {
                 orbist_engine::desktop::PinnedTargetState::Ready
@@ -1239,7 +1241,7 @@ pub trait AutomationSource {
             })
             .collect()
     }
-    fn available_rule_devices(&self) -> Vec<(String, String, Vec<String>)> {
+    fn available_rule_devices(&self, _project: &str) -> Vec<RuleDevice> {
         orbist_trace::skip!("Default empty device list for rule placement picker");
         Vec::new()
     }

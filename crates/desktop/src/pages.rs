@@ -312,9 +312,7 @@ pub enum Intent {
     KeepRuleDraft,
     SaveRuleDraft,
     SetRuleAuto(usize, bool),
-    SetRuleDevice(usize, String),
-    SetRuleAgent(usize, String),
-    SetRuleFallback(usize, bool),
+    SetRulePlacement(usize, orbist_engine::desktop::RulePlacement, bool),
     SimulateRule(usize),
     RetryRuleRun(usize, String),
     PauseRule(usize, bool),
@@ -1040,9 +1038,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::KeepRuleDraft
         | Intent::SaveRuleDraft
         | Intent::SetRuleAuto(..)
-        | Intent::SetRuleDevice(..)
-        | Intent::SetRuleAgent(..)
-        | Intent::SetRuleFallback(..)
+        | Intent::SetRulePlacement(..)
         | Intent::SimulateRule(_)
         | Intent::RetryRuleRun(..)
         | Intent::SaveAccount

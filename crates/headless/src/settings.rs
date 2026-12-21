@@ -403,10 +403,11 @@ fn edit_rule(home: &mut Coordinator, id: u64, edit: RuleEdit) -> Result<Option<u
             harness,
             account,
             model,
+            fallback_to_auto,
         } => {
+            rule.fallback_to_auto = fallback_to_auto;
             rule.placement = rule_placement_from_opts(device, harness, account, model);
         }
-        RuleEdit::FallbackToAuto(fallback) => rule.fallback_to_auto = fallback,
     }
     desktop::save_rule_at(home, &rule, Some(crate::view::millis()))
         .map(Some)

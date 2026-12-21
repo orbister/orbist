@@ -2003,3 +2003,4 @@ _version: 1
 "Upcoming & failed": "Предстоящие и сбои"
 "Upcoming runs": "Ближайшие запуски"
 "{name}: Retry": "{name}: Повторить"
+"No eligible agent for this project": "Нет подходящих агентов для этого проекта"

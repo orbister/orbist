@@ -254,6 +254,7 @@ fn service_section(
 fn placement_controls(
     shell: &Shell,
     rule_index: usize,
+    project: &str,
     placement: &RulePlacement,
     fallback_to_auto: bool,
     state: &PageState,
@@ -279,24 +280,46 @@ fn placement_controls(
             )),
     );
     if let RulePlacement::Pinned {
-        device, harness, ..
+        device,
+        harness,
+        account,
+        ..
     } = placement
     {
-        let devices = shell.sources().available_rule_devices();
-        let selected_device = devices
+        let devices = shell.sources().available_rule_devices(project);
+        let selected_device = devices.iter().find(|(id, _, _)| id == device);
+        let removed = selected_device.is_none()
+            && !shell
+                .sources()
+                .fleet()
+                .workers
+                .iter()
+                .any(|w| w.id.0 == *device);
+        let pin = |id: &str, (driver, account): &(String, Option<String>)| {
+            Intent::SetRulePlacement(
+                rule_index,
+                RulePlacement::Pinned {
+                    device: id.to_owned(),
+                    harness: driver.clone(),
+                    account: account.clone(),
+                    model: None,
+                },
+                fallback_to_auto,
+            )
+        };
+        let device_options = devices
             .iter()
-            .find(|(id, name, _)| id == device || name == device);
-        let removed = selected_device.is_none();
-        let device_options: Vec<(String, Intent)> = devices
-            .iter()
-            .map(|(id, name, _)| (name.clone(), Intent::SetRuleDevice(rule_index, id.clone())))
+            .filter_map(|(id, name, agents)| Some((name.clone(), pin(id, agents.first()?))))
             .collect();
-        let agent_names = selected_device
-            .map(|(_, _, agents)| agents.clone())
-            .unwrap_or_else(|| vec!["claude".to_owned(), "codex".to_owned(), "agy".to_owned()]);
-        let agent_options: Vec<(String, Intent)> = agent_names
-            .iter()
-            .map(|a| (a.clone(), Intent::SetRuleAgent(rule_index, a.clone())))
+        let label = |driver: &str, account: &Option<String>| {
+            account
+                .as_ref()
+                .map_or_else(|| driver.to_owned(), |a| format!("{driver} · {a}"))
+        };
+        let agent_options = selected_device
+            .into_iter()
+            .flat_map(|(_, _, agents)| agents)
+            .map(|agent| (label(&agent.0, &agent.1), pin(device, agent)))
             .collect();
         let device_label = selected_device.map_or(device.as_str(), |(_, name, _)| name.as_str());
         content = content
@@ -313,7 +336,13 @@ fn placement_controls(
                         state,
                         cx,
                     ))
-                    .child(dropdown(tr!("Agent"), harness, agent_options, state, cx)),
+                    .child(dropdown(
+                        tr!("Agent"),
+                        &label(harness, account),
+                        agent_options,
+                        state,
+                        cx,
+                    )),
             )
             .when(removed, |el| {
                 el.child(
@@ -338,7 +367,7 @@ fn placement_controls(
                     .child(switch(
                         tr!("Fall back to Auto if unavailable"),
                         fallback_to_auto,
-                        Intent::SetRuleFallback(rule_index, !fallback_to_auto),
+                        Intent::SetRulePlacement(rule_index, placement.clone(), !fallback_to_auto),
                         cx,
                     )),
             );
@@ -511,6 +540,7 @@ fn draft_editor(
             placement_controls(
                 shell,
                 usize::MAX,
+                &draft.project,
                 &draft.placement,
                 draft.fallback_to_auto,
                 state,
@@ -952,6 +982,7 @@ fn form(
             placement_controls(
                 shell,
                 index,
+                &rule.project,
                 &rule.placement,
                 rule.fallback_to_auto,
                 state,

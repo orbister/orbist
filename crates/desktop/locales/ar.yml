@@ -2054,3 +2054,4 @@ _version: 1
 "Upcoming & failed": "القادمة والفاشلة"
 "Upcoming runs": "التشغيلات القادمة"
 "{name}: Retry": "{name}: إعادة المحاولة"
+"No eligible agent for this project": "لا يوجد وكيل مؤهل لهذا المشروع"

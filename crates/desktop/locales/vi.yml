@@ -2003,3 +2003,4 @@ _version: 1
 "Upcoming & failed": "Sắp chạy & thất bại"
 "Upcoming runs": "Các lần chạy sắp tới"
 "{name}: Retry": "{name}: Thử lại"
+"No eligible agent for this project": "Không có tác nhân phù hợp cho dự án này"

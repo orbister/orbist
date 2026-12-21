@@ -2373,111 +2373,67 @@ impl Shell {
                 true
             }
             Intent::SetRuleAuto(index, auto) => {
-                let next_placement = if *auto {
+                let project = if *index == usize::MAX {
+                    self.pages.rule.draft.as_ref().map(|d| d.project.clone())
+                } else {
+                    self.sources()
+                        .rules()
+                        .into_iter()
+                        .nth(*index)
+                        .map(|r| r.project)
+                };
+                let placement = if *auto {
                     orbist_engine::desktop::RulePlacement::Auto
                 } else {
-                    let first = self.sources().available_rule_devices().into_iter().next();
-                    let (device, harness) = match first {
-                        Some((id, _, agents)) => (
-                            id,
-                            agents.into_iter().next().unwrap_or_else(|| "codex".into()),
-                        ),
-                        None => (String::new(), "codex".to_owned()),
+                    let devices = self
+                        .sources()
+                        .available_rule_devices(&project.unwrap_or_default());
+                    let Some((device, harness, account)) =
+                        devices.into_iter().find_map(|(id, _, agents)| {
+                            agents
+                                .into_iter()
+                                .next()
+                                .map(|(driver, account)| (id, driver, account))
+                        })
+                    else {
+                        let message = tr!("No eligible agent for this project").to_owned();
+                        if let Some(draft) = &mut self.pages.rule.draft {
+                            draft.error = Some(message);
+                        } else {
+                            self.pages.rule.notice = Some(message);
+                        }
+                        return true;
                     };
                     orbist_engine::desktop::RulePlacement::Pinned {
                         device,
                         harness,
-                        account: None,
+                        account,
                         model: None,
                     }
                 };
+                self.run_setting(
+                    &Intent::SetRulePlacement(*index, placement, false),
+                    window,
+                    cx,
+                );
+                true
+            }
+            Intent::SetRulePlacement(index, placement, fallback) => {
+                self.pages.rule.simulation = None;
                 if *index == usize::MAX {
                     if let Some(draft) = &mut self.pages.rule.draft {
                         draft.dirty = true;
-                        draft.placement = next_placement;
-                    }
-                } else if let Some(rule) = self.sources().rules().into_iter().nth(*index) {
-                    drop(self.sources().set_rule_placement(
-                        *index,
-                        &next_placement,
-                        rule.fallback_to_auto,
-                    ));
-                }
-                true
-            }
-            Intent::SetRuleDevice(index, device) => {
-                let harness = self
-                    .sources()
-                    .available_rule_devices()
-                    .into_iter()
-                    .find(|(id, name, _)| id == device || name == device)
-                    .and_then(|(_, _, agents)| agents.into_iter().next())
-                    .unwrap_or_else(|| "codex".to_owned());
-                let next_placement = orbist_engine::desktop::RulePlacement::Pinned {
-                    device: device.clone(),
-                    harness,
-                    account: None,
-                    model: None,
-                };
-                if *index == usize::MAX {
-                    if let Some(draft) = &mut self.pages.rule.draft {
-                        draft.dirty = true;
-                        draft.placement = next_placement;
-                    }
-                } else if let Some(rule) = self.sources().rules().into_iter().nth(*index) {
-                    drop(self.sources().set_rule_placement(
-                        *index,
-                        &next_placement,
-                        rule.fallback_to_auto,
-                    ));
-                }
-                self.pages.menu = None;
-                true
-            }
-            Intent::SetRuleAgent(index, harness) => {
-                if *index == usize::MAX {
-                    if let Some(draft) = &mut self.pages.rule.draft
-                        && let orbist_engine::desktop::RulePlacement::Pinned { device, .. } =
-                            &draft.placement
-                    {
-                        draft.dirty = true;
-                        draft.placement = orbist_engine::desktop::RulePlacement::Pinned {
-                            device: device.clone(),
-                            harness: harness.clone(),
-                            account: None,
-                            model: None,
-                        };
-                    }
-                } else if let Some(rule) = self.sources().rules().into_iter().nth(*index)
-                    && let orbist_engine::desktop::RulePlacement::Pinned { device, .. } =
-                        rule.placement
-                {
-                    let next = orbist_engine::desktop::RulePlacement::Pinned {
-                        device,
-                        harness: harness.clone(),
-                        account: None,
-                        model: None,
-                    };
-                    drop(
-                        self.sources()
-                            .set_rule_placement(*index, &next, rule.fallback_to_auto),
-                    );
-                }
-                self.pages.menu = None;
-                true
-            }
-            Intent::SetRuleFallback(index, fallback) => {
-                if *index == usize::MAX {
-                    if let Some(draft) = &mut self.pages.rule.draft {
-                        draft.dirty = true;
+                        draft.placement = placement.clone();
                         draft.fallback_to_auto = *fallback;
+                        draft.error = None;
                     }
-                } else if let Some(rule) = self.sources().rules().into_iter().nth(*index) {
-                    drop(
-                        self.sources()
-                            .set_rule_placement(*index, &rule.placement, *fallback),
-                    );
+                } else {
+                    self.pages.rule.notice = self
+                        .sources()
+                        .set_rule_placement(*index, placement, *fallback)
+                        .err();
                 }
+                self.pages.menu = None;
                 true
             }
             Intent::SimulateRule(index) => {

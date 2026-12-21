@@ -3661,14 +3661,18 @@ impl AutomationSource for Home {
         })?;
         match reply {
             LocalReply::Output(value) => {
-                let created_id = value.get("id").and_then(serde_json::Value::as_u64);
-                let idx = created_id
-                    .and_then(|id| self.kept_rules().iter().position(|r| r.id == id))
-                    .unwrap_or_else(|| self.kept_rules().len().saturating_sub(1));
-                Ok(idx)
+                let id = value
+                    .get("id")
+                    .and_then(serde_json::Value::as_u64)
+                    .ok_or_else(|| tr!("The Orbist service sent an unexpected reply").to_owned())?;
+                self.settle();
+                self.kept_rules()
+                    .iter()
+                    .position(|r| r.id == id)
+                    .ok_or_else(|| tr!("The Orbist service sent an unexpected reply").to_owned())
             }
             LocalReply::Refused { reason } => Err(reason),
-            _ => Ok(self.kept_rules().len().saturating_sub(1)),
+            _ => Err(tr!("The Orbist service sent an unexpected reply").to_owned()),
         }
     }
     fn set_rule_placement(
@@ -3695,25 +3699,18 @@ impl AutomationSource for Home {
                 model.clone(),
             ),
         };
-        match self.link.request(LocalRequest::EditRule {
+        self.link.request(LocalRequest::EditRule {
             rule: id,
             edit: RuleEdit::Placement {
                 device,
                 harness,
                 account,
                 model,
+                fallback_to_auto,
             },
-        })? {
-            LocalReply::Refused { reason } => return Err(reason),
-            _ => {}
-        }
-        match self.link.request(LocalRequest::EditRule {
-            rule: id,
-            edit: RuleEdit::FallbackToAuto(fallback_to_auto),
-        })? {
-            LocalReply::Refused { reason } => Err(reason),
-            _ => Ok(()),
-        }
+        })?;
+        self.settle();
+        Ok(())
     }
     fn simulate_rule(
         &self,
@@ -3814,14 +3811,27 @@ impl AutomationSource for Home {
         })
         .collect()
     }
-    fn available_rule_devices(&self) -> Vec<(String, String, Vec<String>)> {
-        orbist_trace::skip!("Lists paired computers and configured agents for rule placement");
-        let fleet = self.fleet();
-        let default_agents = vec!["claude".to_owned(), "codex".to_owned(), "agy".to_owned()];
-        fleet
+    fn available_rule_devices(&self, project: &str) -> Vec<crate::sources::RuleDevice> {
+        orbist_trace::skip!("Lists advertised worker agents for the rule project");
+        let Some(project) = self
+            .listed_projects()
+            .into_iter()
+            .find(|p| p.settings.name == project)
+        else {
+            return Vec::new();
+        };
+        self.fleet()
             .workers
             .into_iter()
-            .map(|w| (w.id.0, w.name, default_agents.clone()))
+            .filter_map(|w| {
+                let agents: Vec<_> = w
+                    .rule_agents
+                    .into_iter()
+                    .filter(|(id, _, _)| *id == project.id.0)
+                    .map(|(_, driver, account)| (driver, Some(account)))
+                    .collect();
+                (!agents.is_empty()).then_some((w.id.0, w.name, agents))
+            })
             .collect()
     }
     fn pause_rule(&self, index: usize, paused: bool) {

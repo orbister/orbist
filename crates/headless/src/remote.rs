@@ -568,6 +568,9 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
 pub(crate) fn for_peer(view: &mut LocalView, caller: &Caller) {
     orbist_trace::skip!("Pure view redaction on every remote view");
     view.cloud = None;
+    for worker in &mut view.fleet.workers {
+        worker.rule_agents.clear();
+    }
     view.sign_ins.retain_mut(|login| {
         if !login
             .session

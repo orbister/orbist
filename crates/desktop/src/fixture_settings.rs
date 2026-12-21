@@ -467,6 +467,7 @@ fn fleet_view() -> fleet::View {
             name: "studio-mac".into(),
             mode: fleet::Participation::Automatic,
             projects: vec![2],
+            rule_agents: Vec::new(),
             last_contact_ms: crate::sources::fleet_time(),
             observed_ms: crate::sources::fleet_time(),
             free_slots: 2,
@@ -1877,9 +1878,9 @@ impl AutomationSource for FixtureSettings {
         }
         Ok(())
     }
-    fn available_rule_devices(&self) -> Vec<(String, String, Vec<String>)> {
+    fn available_rule_devices(&self, _project: &str) -> Vec<crate::sources::RuleDevice> {
         orbist_trace::skip!("In-memory paired computers and configured agents");
-        let default_agents = vec!["claude".to_owned(), "codex".to_owned(), "agy".to_owned()];
+        let default_agents = vec![("claude".to_owned(), None), ("codex".to_owned(), None)];
         let fleet = self.fleet.borrow();
         let mut out: Vec<_> = fleet
             .workers

@@ -2057,3 +2057,4 @@ _version: 1
 "Upcoming & failed": "Upcoming & failed"
 "Upcoming runs": "Upcoming runs"
 "{name}: Retry": "{name}: Retry"
+"No eligible agent for this project": "No eligible agent for this project"

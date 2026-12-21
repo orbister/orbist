@@ -1984,3 +1984,4 @@ _version: 1
 "Upcoming & failed": "即将运行与失败"
 "Upcoming runs": "即将运行"
 "{name}: Retry": "{name}：重试"
+"No eligible agent for this project": "此项目没有可用的智能体"

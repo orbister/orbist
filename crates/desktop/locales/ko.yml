@@ -2003,3 +2003,4 @@ _version: 1
 "Upcoming & failed": "예정 및 실패"
 "Upcoming runs": "예정된 실행"
 "{name}: Retry": "{name}: 재시도"
+"No eligible agent for this project": "이 프로젝트에 사용 가능한 에이전트가 없습니다"

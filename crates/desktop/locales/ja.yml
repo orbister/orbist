@@ -2003,3 +2003,4 @@ _version: 1
 "Upcoming & failed": "予定と失敗"
 "Upcoming runs": "今後の実行"
 "{name}: Retry": "{name}: 再試行"
+"No eligible agent for this project": "このプロジェクトで利用できるエージェントがありません"

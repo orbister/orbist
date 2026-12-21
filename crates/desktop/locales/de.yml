@@ -2056,3 +2056,4 @@ _version: 1
 "Upcoming & failed": "Anstehend & fehlgeschlagen"
 "Upcoming runs": "Anstehende Läufe"
 "{name}: Retry": "{name}: Erneut versuchen"
+"No eligible agent for this project": "Kein geeigneter Agent für dieses Projekt"

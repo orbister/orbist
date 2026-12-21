@@ -1376,7 +1376,16 @@ private fun CoordinatorSettings(session: PhoneSession) {
     Text("Automation", style = PhoneFonts.headline)
     if (rules == null) Text("Unavailable on this computer. Check access or update Orbist.")
     if (rules != null && rules["rules"].list.isEmpty()) Text("No rules", modifier = Modifier.testTag("automation-empty"))
-    rules["rules"].list.forEach { rule -> Text("${rule["name"].text} · ${rule["state"].text}") }
+    rules["rules"].list.forEach { rule ->
+        val placement = rule["placement"]
+        val target = when (placement["kind"].text) {
+            "auto" -> PhoneMessages.settingsReasoningAuto()
+            "pinned" -> listOf("device", "harness", "account", "model")
+                .mapNotNull { placement[it].text }.joinToString(" · ")
+            else -> null
+        }
+        Text(listOfNotNull(rule["name"].text, rule["state"].text, target).joinToString(" · "))
+    }
     if (rules["rules"].list.any { it["state"].text == "enabled" }) {
         androidx.compose.material3.TextButton(onClick = {
             scope.launch {

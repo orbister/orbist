@@ -871,8 +871,8 @@ pub enum RuleEdit {
         harness: Option<String>,
         account: Option<String>,
         model: Option<String>,
+        fallback_to_auto: bool,
     },
-    FallbackToAuto(bool),
     RetryRun(String),
 }
 

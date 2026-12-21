@@ -1984,3 +1984,4 @@ _version: 1
 "Upcoming & failed": "即將執行與失敗"
 "Upcoming runs": "即將執行"
 "{name}: Retry": "{name}：重試"
+"No eligible agent for this project": "此專案沒有可用的代理程式"

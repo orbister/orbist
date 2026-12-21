@@ -297,6 +297,10 @@ pub(super) fn workers(home: &Coordinator, now: u64) -> Result<Vec<fleet::Worker>
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect(),
+            rule_agents: profiles
+                .iter()
+                .map(|p| (p.project, p.driver.clone(), p.account.clone()))
+                .collect(),
             last_contact_ms: status.last_seen.0,
             observed_ms: observed,
             free_slots,

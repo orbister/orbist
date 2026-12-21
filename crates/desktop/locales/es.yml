@@ -2003,3 +2003,4 @@ _version: 1
 "Upcoming & failed": "Próximas y fallidas"
 "Upcoming runs": "Próximas ejecuciones"
 "{name}: Retry": "{name}: Reintentar"
+"No eligible agent for this project": "No hay agentes disponibles para este proyecto"
