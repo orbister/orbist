@@ -212,6 +212,14 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
         LocalReply::Done
     );
 
+    // Keep task settlement from creating the spec before the empty-base publish.
+    assert_eq!(
+        client.call(&LocalRequest::Fleet(fleet::Action::LivingSpec {
+            project: 1,
+            enabled: false,
+        })),
+        LocalReply::Done
+    );
     let custom_spec = repo_a.join("spec").join("overview.md");
     assert_eq!(
         client.call(&LocalRequest::SetSpecLocation {
@@ -290,13 +298,6 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
     );
     assert!(custom_spec.is_file());
 
-    assert_eq!(
-        client.call(&LocalRequest::Fleet(fleet::Action::LivingSpec {
-            project: 1,
-            enabled: false,
-        })),
-        LocalReply::Done
-    );
     let before_spec = fs::read_to_string(&custom_spec).unwrap();
     assert_eq!(
         client.call(&LocalRequest::RecordEvidence {
