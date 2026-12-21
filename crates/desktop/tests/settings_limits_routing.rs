@@ -8,6 +8,18 @@ use common::{
 use gpui::{Bounds, Pixels, TestAppContext, point, px, size};
 use orbist_desktop::{fixture::FixtureWorkspace, pages::SettingsTab};
 
+fn check_budget_text(cx: &mut gpui::VisualTestContext, label: &str, text: &str) {
+    let items = common::laid_out(cx);
+    let mut content = common::bounds_of(&items, label);
+    content.origin.x += px(13.0);
+    content.size.width -= px(26.0);
+    let selector = format!("text:{text}");
+    let bounds = common::bounds_of(&items, &selector);
+    assert!(content.contains(&bounds.origin), "{content:?} {bounds:?}");
+    let problems = text_escaping(&[(selector, bounds)], &[(label.to_owned(), content)]);
+    assert!(problems.is_empty(), "{problems:?}");
+}
+
 #[gpui::test]
 fn unset_budget_has_no_currency_and_edits_inline(cx: &mut TestAppContext) {
     let workspace = FixtureWorkspace::every_state();
@@ -18,8 +30,11 @@ fn unset_budget_has_no_currency_and_edits_inline(cx: &mut TestAppContext) {
         &[
             "Ask before spending more than: Not configured",
             "On this computer · warns at 80%, holds at 100%",
+            "Silence: 10 min",
+            "Large turn (tokens): 200k",
         ],
     );
+    check_budget_text(cx, "Ask before spending more than: Not configured", "Not configured");
     cx.simulate_accessibility_activation();
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let tree = cx
@@ -49,6 +64,7 @@ fn unset_budget_has_no_currency_and_edits_inline(cx: &mut TestAppContext) {
         "large budget must stay inside card"
     );
 
+    check_budget_text(cx, "Ask before spending more than $1234567.89", "$1234567.89");
     click(cx, "Ask before spending more than $1234567.89");
     click(cx, "Clear");
     assert_seen(cx, &["Ask before spending more than: Not configured"]);
@@ -89,12 +105,16 @@ fn inner_text_escape_negative_control_is_caught() {
 }
 
 #[gpui::test]
-fn limits_long_locale_and_scaled_text_stay_contained(cx: &mut TestAppContext) {
-    orbist_desktop::locale::choose("Deutsch");
+fn budget_limits_long_locale_and_scaled_text_stay_contained(cx: &mut TestAppContext) {
     let workspace = FixtureWorkspace::every_state();
     workspace.settings_data.models.borrow_mut().ask_above = None;
-    let (_, cx) = open_settings(cx, workspace, SettingsTab::Limits);
-    cx.simulate_resize(size(px(640.0), px(480.0)));
+    let (shell, cx) = open_settings(cx, workspace, SettingsTab::Appearance);
+    click(cx, "Size: 150%");
+    orbist_desktop::locale::choose("Deutsch");
+    show_settings(&shell, cx, SettingsTab::Limits);
+    cx.simulate_resize(size(px(640.0), px(4000.0)));
+    check_budget_text(cx, "Nachfragen vor Ausgaben darüber: Nicht eingerichtet", "Nicht eingerichtet");
+    assert_seen(cx, &["Stille: 10 Min.", "Zusammenfassen bei: Automatisch", "Zusammenfassen bei: Modellgrenze"]);
     let problems = containment_problems(cx, "limits unset de narrow");
     orbist_desktop::locale::choose("English");
     assert!(problems.is_empty(), "German narrow layout: {problems:?}");

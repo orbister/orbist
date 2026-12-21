@@ -1158,3 +1158,41 @@ fn automation_pause_and_exact_approval_survive_reopening_the_home() {
     home.settle();
     assert_eq!(home.rules()[0].state(), "Draft");
 }
+
+#[gpui::test]
+fn settings_budget_holds_a_real_task_and_clearing_it_releases_the_turn(cx: &mut TestAppContext) {
+    use common::{assert_seen, click, open_with, press, show_settings};
+    use orbist_desktop::pages::SettingsTab;
+
+    let folder = tempfile::tempdir().expect("folder");
+    agent(folder.path(), ANSWERS);
+    let home = open(folder.path());
+    home.seed(|engine| {
+        orbist_engine::execution::spend_reported_at(
+            &mut desktop::Journal(engine), "system-claude", "prior", 40, 5_000_000, 1,
+        ).expect("prior receipt");
+    });
+    let workspace = Rc::new(LiveWorkspace::new(Rc::clone(&home)));
+    let (shell, cx) = open_with(cx, workspace.clone());
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::Limits);
+    click(cx, "Ask before spending more than: Not configured");
+    click(cx, "Budget USD");
+    cx.simulate_input("5");
+    click(cx, "Save");
+    home.settle();
+    assert_seen(cx, &["Ask before spending more than $5.00"]);
+    assert!(workspace.ask("global", "write the notes"));
+    home.settle();
+    let runs = desktop::runs(&home.coordinator()).expect("read runs");
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].state, desktop::RunState::Waiting, "{runs:?}");
+    assert!(runs[0].detail.contains("Budget reached"), "{runs:?}");
+    assert!(LiveWorkspace::new(Rc::clone(&home)).deck("global").iter().any(|c|
+        c.lead.contains("Budget reached") && c.lead.contains("Limits")));
+    assert!(!folder.path().join("home/copies/t1/notes.txt").exists());
+    click(cx, "Ask before spending more than $5.00");
+    click(cx, "Clear");
+    home.settle();
+    assert_eq!(crew(&settled(&home)).state, CrewState::Landed);
+}

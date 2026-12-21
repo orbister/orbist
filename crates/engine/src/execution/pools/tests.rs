@@ -415,6 +415,12 @@ fn switch_held_account_moves_turn_to_sibling_once_across_restart() -> Result {
         assert_eq!(switch_offer(&held), Some("b"));
         assert!(!can_switch_held(&held, "a"));
         assert!(can_switch_held(&held, "b"));
+        register_pool(&mut store, "unrelated", "other")?;
+        assert!(!switch_held_account(&mut store, "task", "unrelated", 12)?);
+        set_account_metric(&mut store, "b", "enabled", "false")?;
+        assert!(!switch_held_account(&mut store, "task", "b", 12)?);
+        assert!(assignment(&store, "task")?.ok_or("missing after refusal")?.held);
+        set_account_metric(&mut store, "b", "enabled", "true")?;
         assert!(switch_held_account(&mut store, "task", "b", 12)?);
         let after = assignment(&store, "task")?.ok_or("missing after switch")?;
         assert_eq!(after.account.as_deref(), Some("b"));
