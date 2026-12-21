@@ -221,12 +221,12 @@ mod tests {
         };
         mark(&mut home, "task/t1".into(), &task).unwrap();
         mark_delivered(&mut home, &task.id, 1).unwrap();
-        assert!(retain_tasks(&mut home, 10).unwrap().is_empty());
+        assert_eq!(retain_tasks(&mut home, 10).unwrap(), []);
         close_task(&mut home, &task.id, 10).unwrap();
         assert_eq!(finished_at(&home, &task.id).unwrap(), Some(1));
-        assert!(retain_tasks(&mut home, 10).unwrap().is_empty());
+        assert_eq!(retain_tasks(&mut home, 10).unwrap(), []);
         mark(&mut home, "blocked/t1/q".into(), &"q").unwrap();
-        assert!(retain_tasks(&mut home, 11).unwrap().is_empty());
+        assert_eq!(retain_tasks(&mut home, 11).unwrap(), []);
         home.commit_with(None, &[journal::delete("blocked/t1/q".into())])
             .unwrap();
         mark(&mut home, pinned_key(&task.id), &"invalid").unwrap();
@@ -241,6 +241,6 @@ mod tests {
             std::slice::from_ref(&task.id)
         );
         assert_eq!(finished_at(&home, &task.id).unwrap(), None);
-        assert!(journal::list::<Task>(&home, "task/").unwrap().is_empty());
+        assert_eq!(journal::list::<Task>(&home, "task/").unwrap(), []);
     }
 }
