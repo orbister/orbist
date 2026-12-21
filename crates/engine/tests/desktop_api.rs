@@ -716,9 +716,9 @@ fn simulate_rule_has_no_side_effects_and_pinned_removed_holds_without_firing() {
         Some("Pinned computer removed: choose another or switch to Auto")
     );
 
-    // Retry clears the held occurrence safely without bypassing approval
+    // A retry must not lose the occurrence or bypass the target refusal.
     retry_rule_run(&mut engine, id, &runs[0].occurrence).unwrap();
-    assert_eq!(rule_runs(&engine, id).unwrap(), []);
+    assert_eq!(rule_runs(&engine, id).unwrap(), runs);
 }
 
 #[test]

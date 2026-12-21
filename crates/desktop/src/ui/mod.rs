@@ -2242,6 +2242,9 @@ impl Shell {
     ) -> bool {
         match intent {
             Intent::NewRuleDraft => {
+                if self.pages.rule.draft.is_some() {
+                    return true;
+                }
                 orbist_trace::event!("desktop.rule_draft_opened");
                 let project = self
                     .sources()
@@ -2286,6 +2289,7 @@ impl Shell {
                 } else {
                     self.pages.rule.draft = None;
                     self.pages.rule.simulation = None;
+                    self.root_focus.focus(window, cx);
                 }
                 true
             }
@@ -2299,6 +2303,7 @@ impl Shell {
                 orbist_trace::event!("desktop.rule_draft_discarded");
                 self.pages.rule.draft = None;
                 self.pages.rule.simulation = None;
+                self.root_focus.focus(window, cx);
                 true
             }
             Intent::SetRule(idx, choice) if *idx == usize::MAX => {
@@ -2358,10 +2363,9 @@ impl Shell {
                 ) {
                     Ok(index) => {
                         orbist_trace::event!("desktop.rule_draft_saved", "index": index);
-                        self.pages.rule.draft = None;
-                        self.pages.rule.notice = Some(tr!("Saved automation draft").to_owned());
                         self.pages
                             .open(SettingsTab::AutomationRule(index), self.workspace.sources());
+                        self.pages.rule.notice = Some(tr!("Saved automation draft").to_owned());
                         self.fill_forms(window, cx);
                     }
                     Err(err) => {

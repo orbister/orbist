@@ -253,7 +253,11 @@ fn new_automation_opens_unsaved_draft_and_confirms_discard(cx: &mut TestAppConte
     );
     assert_seen(
         cx,
-        &["Nothing is saved until you click Save draft.", "Save draft"],
+        &[
+            "Automation name",
+            "Save draft",
+            "Auto (let Orbist decide), on",
+        ],
     );
     // Untouched Back discards silently
     click(cx, "Back");
@@ -262,8 +266,8 @@ fn new_automation_opens_unsaved_draft_and_confirms_discard(cx: &mut TestAppConte
         initial
     );
     // Edited Back asks Discard draft?
-    click(cx, "New automation");
-    click(cx, "Automation name");
+    cx.simulate_keystrokes("n");
+    cx.run_until_parked();
     type_into(cx, "Nightly audit");
     click(cx, "Back");
     assert_seen(cx, &["Discard draft?", "Keep editing", "Discard draft"]);
@@ -285,7 +289,34 @@ fn new_automation_opens_unsaved_draft_and_confirms_discard(cx: &mut TestAppConte
         shell.read_with(cx, |shell, _| shell.sources().rules().len()),
         initial + 1
     );
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().rules()[initial].name.clone()),
+        "Nightly audit"
+    );
     assert_seen(cx, &["Saved automation draft", "Tab: Setup"]);
+}
+
+#[gpui::test]
+fn automation_failed_save_preserves_the_draft_and_escape_requests_confirmation(
+    cx: &mut TestAppContext,
+) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Automation);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
+    let initial = shell.read_with(cx, |shell, _| shell.sources().rules().len());
+    click(cx, "New automation");
+    click(cx, "What happens");
+    type_into(cx, "Remember this");
+    click(cx, "Save draft");
+    assert_seen(cx, &["Name is required", "Save draft"]);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_seen(cx, &["Discard draft?"]);
+    click(cx, "Discard draft");
+    assert_seen(cx, &["New automation"]);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().rules().len()),
+        initial
+    );
 }
 
 #[gpui::test]

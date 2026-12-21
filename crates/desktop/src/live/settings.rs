@@ -3774,7 +3774,7 @@ impl AutomationSource for Home {
         }
     }
     fn retry_run(&self, rule: usize, occurrence: &str) -> Result<(), String> {
-        orbist_trace::skip!("Service clears held/failed run occurrence for safe retry");
+        orbist_trace::skip!("Service rechecks one held occurrence under the current policy");
         let Some(id) = self.kept_rules().into_iter().nth(rule).map(|r| r.id) else {
             return Err("No such rule".to_owned());
         };
@@ -3783,7 +3783,10 @@ impl AutomationSource for Home {
             edit: RuleEdit::RetryRun(occurrence.to_owned()),
         })? {
             LocalReply::Refused { reason } => Err(reason),
-            _ => Ok(()),
+            _ => {
+                self.settle();
+                Ok(())
+            }
         }
     }
     fn rule_history_entries(&self, rule: usize) -> Vec<crate::sources::RuleHistoryEntry> {

@@ -311,15 +311,13 @@ fn placement_controls(
             .iter()
             .filter_map(|(id, name, agents)| Some((name.clone(), pin(id, agents.first()?))))
             .collect();
-        let label = |driver: &str, account: &Option<String>| {
-            account
-                .as_ref()
-                .map_or_else(|| driver.to_owned(), |a| format!("{driver} · {a}"))
+        let label = |driver: &str, account: Option<&String>| {
+            account.map_or_else(|| driver.to_owned(), |a| format!("{driver} · {a}"))
         };
         let agent_options = selected_device
             .into_iter()
             .flat_map(|(_, _, agents)| agents)
-            .map(|agent| (label(&agent.0, &agent.1), pin(device, agent)))
+            .map(|agent| (label(&agent.0, agent.1.as_ref()), pin(device, agent)))
             .collect();
         let device_label = selected_device.map_or(device.as_str(), |(_, name, _)| name.as_str());
         content = content
@@ -338,7 +336,7 @@ fn placement_controls(
                     ))
                     .child(dropdown(
                         tr!("Agent"),
-                        &label(harness, account),
+                        &label(harness, account.as_ref()),
                         agent_options,
                         state,
                         cx,
@@ -556,7 +554,7 @@ fn draft_editor(
                 .border_color(theme::lava())
                 .p(px(12.0))
                 .child(
-                    div()
+                    label(error.clone())
                         .text_size(size_of(13.0))
                         .text_color(theme::lava())
                         .child(error.clone()),
@@ -574,7 +572,11 @@ fn draft_editor(
                 .items_center()
                 .justify_between()
                 .gap(px(10.0))
-                .child(div().text_size(size_of(13.0)).child(tr!("Discard draft?")))
+                .child(
+                    label(tr!("Discard draft?"))
+                        .text_size(size_of(13.0))
+                        .child(tr!("Discard draft?")),
+                )
                 .child(
                     div()
                         .flex()
@@ -705,7 +707,11 @@ pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
             card()
                 .border_color(theme::accent())
                 .p(px(12.0))
-                .child(div().text_size(size_of(13.0)).child(notice.clone()))
+                .child(
+                    label(notice.clone())
+                        .text_size(size_of(13.0))
+                        .child(notice.clone()),
+                )
                 .into_any_element(),
         );
     }
@@ -1229,7 +1235,11 @@ pub fn rule(
             card()
                 .border_color(theme::accent())
                 .p(px(12.0))
-                .child(div().text_size(size_of(13.0)).child(notice.clone()))
+                .child(
+                    label(notice.clone())
+                        .text_size(size_of(13.0))
+                        .child(notice.clone()),
+                )
                 .into_any_element(),
         );
     }

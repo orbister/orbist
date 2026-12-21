@@ -21,7 +21,7 @@
 
 #### Features
 
-- **Automation unsaved drafts, placement and dry-run simulation** — `New automation` (`N`) opens an unsaved draft editor with Name focused and discard confirmation. Rules support `Auto` vs `Pinned` computer/agent placement with optional fallback to Auto (reusing `fleet::place` and enforcing rule pin → project pin → Auto precedence, Pause holds, Explicit-only pins, and removed-computer holds). Automation leads with upcoming & failed runs, warns on invalid schedules, simulates rules without side effects, and lets you retry failed/held runs.
+- **Automation unsaved drafts, placement and dry-run simulation** — `New automation` (`N`) opens an unsaved draft editor with Name focused and discard confirmation. Rules support `Auto` vs `Pinned` computer/agent placement with optional fallback to Auto (reusing `fleet::place` and enforcing rule pin → project pin → Auto precedence, Pause holds, Explicit-only pins, and removed-computer holds). Automation leads with upcoming & failed runs, warns on invalid schedules, simulates rules without side effects, and lets you retry held occurrences without losing their history. Phones show the selected target.
 - **Import an existing agent-home** — Preview files, profiles, tools and exclusions in Settings → Projects before copying to a new folder.
 - **Dictate requests on the desktop** — Connect an OpenAI-compatible transcription endpoint and speak your request.
 - **Switch first mates and motion from the toolbar** — Open the first-mate switcher, motion controls and shortcut help by mouse or keyboard. Pause all in the tray pauses automation until you resume it.

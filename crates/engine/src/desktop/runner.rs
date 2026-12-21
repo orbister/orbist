@@ -263,7 +263,8 @@ pub fn decide_rule_placement(input: &RulePlacementInput<'_>) -> RulePlacementDec
         PinnedTargetState::Workload => "workload limit",
         PinnedTargetState::Offline => "offline",
         PinnedTargetState::OutOfQuota => "out of quota",
-        _ => "unavailable",
+        PinnedTargetState::Unavailable => "agent or account unavailable",
+        PinnedTargetState::Ready | PinnedTargetState::ExplicitOnly => "available",
     };
     match route {
         Route::Pinned => RulePlacementDecision::RunPinned {
@@ -389,30 +390,47 @@ pub fn retry_rule_run(
     home: &mut Coordinator,
     rule_id: u64,
     occurrence: &str,
-) -> Result<(), ReplicaError> {
-    let key = run_key(rule_id, occurrence);
-    commit(home, &[journal::delete(key)])?;
-    orbist_trace::event!("rule.run_retried", "rule": rule_id, "occurrence": occurrence);
+) -> Result<(), RunnerError> {
+    orbist_trace::event!("rule.run_retried", "rule": rule_id);
+    let Some(run) = journal::get::<RuleRun>(home, &run_key(rule_id, occurrence))? else {
+        return Ok(());
+    };
+    if run.task.is_none() {
+        run_pending(home, super::host::now(), &[], Some(&run))?;
+    }
     Ok(())
 }
 
-#[allow(clippy::too_many_lines)]
 pub fn run_rules(
     home: &mut Coordinator,
     now: u64,
     events: &[RuleEvent],
 ) -> Result<Vec<RuleRun>, RunnerError> {
+    orbist_trace::skip!("The runner records each held or dispatched occurrence");
+    run_pending(home, now, events, None)
+}
+
+#[allow(clippy::too_many_lines)]
+fn run_pending(
+    home: &mut Coordinator,
+    now: u64,
+    events: &[RuleEvent],
+    retry: Option<&RuleRun>,
+) -> Result<Vec<RuleRun>, RunnerError> {
     let held = work::all_paused(home)?;
     let mut ran = Vec::new();
     for rule in rules(home)? {
-        if rule.approved.is_none() {
+        if rule.approved.is_none() || retry.is_some_and(|run| run.rule != rule.id) {
             continue;
         }
         let paused: Option<bool> = journal::get(home, &format!("{PAUSES}{}", rule.id))?;
         let mut changes = Vec::new();
         let mut held_due = false;
         if !held && paused != Some(true) {
-            let due = due(home, &rule, now, events)?;
+            let due = match retry {
+                Some(run) => vec![(run.occurrence.clone(), run.at)],
+                None => due(home, &rule, now, events)?,
+            };
             if due.is_empty() && !rule.when.starts_with("every ") {
                 continue;
             }
@@ -486,7 +504,7 @@ pub fn run_rules(
                 ran.push(run);
             }
         }
-        if !held_due && rule.when.starts_with("every ") {
+        if retry.is_none() && !held_due && rule.when.starts_with("every ") {
             changes.push(journal::put(format!("{CURSORS}{}", rule.id), &now)?);
         }
         if !changes.is_empty() {
