@@ -928,6 +928,14 @@ fn appearance_preview(shell: &Shell, now: &Appearance, cx: &mut Context<Shell>) 
         actions.insert(
             0,
             button("undo-appearance", tr!("Undo appearance change"))
+                .flex_none()
+                .h(px(30.0))
+                .px(px(12.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(theme::hairline_strong())
+                .text_size(size_of(12.5))
+                .text_color(theme::text())
                 .child(tr!("Undo appearance change"))
                 .focusable()
                 .tab_stop(true)
@@ -949,15 +957,16 @@ fn appearance_preview(shell: &Shell, now: &Appearance, cx: &mut Context<Shell>) 
                 div()
                     .flex()
                     .flex_wrap()
-                    .items_center()
+                    .items_start()
                     .justify_between()
-                    .gap(px(8.0))
+                    .gap(px(12.0))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w(px(220.0))
                             .flex()
                             .flex_col()
                             .gap(px(4.0))
-                            .min_w_0()
                             .child(
                                 div()
                                     .text_size(size_of(16.0))
@@ -968,7 +977,16 @@ fn appearance_preview(shell: &Shell, now: &Appearance, cx: &mut Context<Shell>) 
                                 "Sample task · Your changes appear here as you adjust appearance."
                             ))),
                     )
-                    .child(div().flex().flex_wrap().gap(px(8.0)).children(actions)),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(8.0))
+                            .children(actions),
+                    ),
             )
             .child(
                 div()
