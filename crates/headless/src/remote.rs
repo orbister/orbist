@@ -489,6 +489,10 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::ForgetDesktop { .. }
         | LocalRequest::ContextUsage
         | LocalRequest::DecideRoute { .. }
+        | LocalRequest::SimulateRoute { .. }
+        | LocalRequest::System1Providers
+        | LocalRequest::SaveSystem1Token { .. }
+        | LocalRequest::SwitchHeldAccount { .. }
         | LocalRequest::RefreshQuota
         | LocalRequest::StoreCredential { .. }
         | LocalRequest::PiKey { .. }

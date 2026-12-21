@@ -82,7 +82,7 @@ pub use endpoints::{Endpoint, EndpointError, EndpointProfile, Reviewed, open_rev
 pub use explain::{
     Decision, RouteJob, RouteOption, add_route_option, decide_route, decide_route_at,
     decide_route_with, keep_route_candidates, keep_route_job, record_route_usage, route_candidates,
-    route_job, route_options, routing_mode, set_routing_mode, usage_report,
+    route_job, route_options, routing_mode, set_routing_mode, tier_explanation, usage_report,
 };
 pub use forge::{
     ForgeError, ForgeHost, ForgeMethod, connect_forge, forge_identity, publish, revoke_forge,
@@ -110,9 +110,10 @@ pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
 pub use pi::{pi_launch, pi_reference, prepare_pi_home};
 pub use placement::{Machine, Need, Placed, Unplaced, place};
 pub use pools::{
-    Assignment, PoolAccount, Window, assignment, available, bind_pool, cut_off, held_assignments,
-    next_turn, pool_account, record_cut_off, record_pushed_limit, record_window, register_pool,
-    release_pool, resume_pools, select_account, set_account_metric,
+    Assignment, PoolAccount, Window, assignment, available, bind_pool, can_switch_held, cut_off,
+    held_assignments, next_turn, pool_account, record_cut_off, record_pushed_limit, record_window,
+    register_pool, release_pool, resume_pools, select_account, set_account_metric,
+    switch_held_account, switch_offer,
 };
 pub(crate) use pools::{disarm_switched_pool, fast_failure, resume_pool};
 pub use profile::{Profile, payload};
@@ -120,6 +121,7 @@ pub use programs::Programs;
 pub use provision::{Dependency, ProvisionError, provision, provisioned};
 pub(crate) use quota::Stamp;
 pub(crate) use quota::shared_run_charged;
+pub(crate) use routing::withdrawn;
 pub use quota::{
     Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing,
     account_token_totals, admit_shared_run, allowance, apply_reading, charges, mark_stale,

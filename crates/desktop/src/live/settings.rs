@@ -354,10 +354,11 @@ impl Home {
         orbist_trace::skip!("Model selection dispatch records the change");
         let slots = self.slots();
         let chosen = match slot {
-            ModelSlot::Level(index) => slots
-                .iter()
-                .filter(|slot| slot.name != MATE_SLOT)
-                .nth(index),
+            ModelSlot::Level(index) => crate::sources::LEVELS.get(index).and_then(|level_name| {
+                slots
+                    .iter()
+                    .find(|slot| slot.name.eq_ignore_ascii_case(level_name))
+            }),
             ModelSlot::Mate => slots.iter().find(|slot| slot.name == MATE_SLOT),
             ModelSlot::Decisions => slots
                 .iter()
@@ -375,6 +376,42 @@ impl Home {
             let mut model = chosen.model.clone();
             edit(&mut model);
             self.select(&chosen.name, chosen.harness, &model);
+        } else if let ModelSlot::Level(index) = slot
+            && let Some(level_name) = crate::sources::LEVELS.get(index)
+        {
+            let accounts = self.accounts();
+            let harness = accounts
+                .iter()
+                .find(|a| a.first_mate)
+                .or_else(|| accounts.first())
+                .map_or(execution::Harness::Claude, |a| a.sign_in.harness);
+            let mut model = Model {
+                name: String::new(),
+                reasoning: None,
+                speed: None,
+            };
+            edit(&mut model);
+            if !model.name.trim().is_empty() {
+                self.select(&level_name.to_ascii_lowercase(), harness, &model);
+            }
+        } else if let ModelSlot::Task(index) = slot
+            && let Some(task_name) = TASK_KINDS.get(index)
+        {
+            let accounts = self.accounts();
+            let harness = accounts
+                .iter()
+                .find(|a| a.first_mate)
+                .or_else(|| accounts.first())
+                .map_or(execution::Harness::Claude, |a| a.sign_in.harness);
+            let mut model = Model {
+                name: String::new(),
+                reasoning: None,
+                speed: None,
+            };
+            edit(&mut model);
+            if !model.name.trim().is_empty() {
+                self.select(task_name, harness, &model);
+            }
         }
     }
 
@@ -2284,30 +2321,65 @@ impl ModelSource for Home {
                 .find(|(label, _)| label == name)
                 .map(|(_, value)| value.clone())
         };
+        let limits = report(
+            execution::limits::policy(&desktop::Journal(&mut self.coordinator()), ""),
+            "read run limits",
+        );
         let compare = detail("Preview").unwrap_or_else(|| tr!("Local and upstream").to_owned());
-        let ask_above = detail("Budget").unwrap_or_else(|| tr!("Not configured").to_owned());
+        let ask_above = limits
+            .ask_above_micros
+            .map(execution::limits::format_budget_usd)
+            .or_else(|| detail("Budget"));
         if route.is_empty() {
             route.push((tr!("Route").into(), tr!("No recent tasks").into()));
         }
         let system1 = self.system1_snapshot();
-        let levels = slots
+        let system1_providers = match self.link.request(LocalRequest::System1Providers) {
+            Ok(orbist_protocol::LocalReply::Output(value)) => {
+                serde_json::from_value::<Vec<execution::provider::ProviderStatus>>(value)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|p| crate::sources::System1ProviderOption {
+                        target: decision_target(p.target),
+                        label: format!("{:?}", p.target),
+                        key_name: p.key,
+                        token_present: p.token_present,
+                        valid: p.valid,
+                    })
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        let levels = crate::sources::LEVELS
             .iter()
-            .filter(|slot| slot.name != MATE_SLOT)
-            .map(|slot| Level {
-                name: slot.name.clone(),
-                preferred: if slot.vanished {
-                    tr!("Unavailable").to_owned()
-                } else {
-                    slot.model.name.clone()
-                },
-                fallback: chosen(&format!("{}-fallback", slot.name)),
-                reasoning: slot
-                    .model
-                    .reasoning
-                    .clone()
-                    .unwrap_or_else(|| tr!("Default").to_owned()),
+            .map(|name| {
+                let slot = lookup(name);
+                let vanished = slots
+                    .iter()
+                    .any(|s| s.name.eq_ignore_ascii_case(name) && s.vanished);
+                Level {
+                    name: (*name).to_owned(),
+                    preferred: match slot {
+                        Some(s) => s.model.name.clone(),
+                        None if vanished => tr!("Unavailable").to_owned(),
+                        None => tr!("Unassigned").to_owned(),
+                    },
+                    fallback: chosen(&format!("{name}-fallback")),
+                    reasoning: slot
+                        .and_then(|s| s.model.reasoning.clone())
+                        .unwrap_or_else(|| tr!("Default").to_owned()),
+                }
             })
             .collect();
+        let has_accounts = !self.accounts().is_empty();
+        let available_models = if has_accounts {
+            crate::sources::MODELS
+                .iter()
+                .map(|m| (*m).to_owned())
+                .collect()
+        } else {
+            Vec::new()
+        };
         let tasks = TASK_KINDS
             .iter()
             .map(|name| crate::sources::TaskRoute {
@@ -2351,12 +2423,11 @@ impl ModelSource for Home {
             None => String::new(),
         };
         ModelBoard {
-            limits: report(
-                execution::limits::policy(&desktop::Journal(&mut self.coordinator()), ""),
-                "read run limits",
-            ),
+            limits,
             system1,
+            system1_providers,
             levels,
+            available_models,
             decisions: chosen("decisions"),
             decisions_uses: tr!("Task complexity and family").to_owned(),
             web_search,
@@ -2381,6 +2452,50 @@ impl ModelSource for Home {
         self.send(&LocalRequest::SetRunLimits {
             task: None,
             limits: encoded(limits)?,
+        })
+    }
+
+    fn save_system1_token(&self, key_name: &str, token: &str) -> Result<(), String> {
+        orbist_trace::skip!("Sends a System 1 credential directly; nothing sensitive is traced");
+        self.credential(LocalRequest::SaveSystem1Token {
+            key_name: key_name.to_owned(),
+            value: orbist_protocol::local::Credential(token.to_owned()),
+        })
+    }
+
+    fn simulate_route(
+        &self,
+        task_kind: &str,
+        level: &str,
+        stage: &str,
+    ) -> Result<crate::sources::RouteSimulationView, String> {
+        orbist_trace::skip!("Read-only route simulation via production coordinator logic");
+        let reply = self
+            .link
+            .request(LocalRequest::SimulateRoute {
+                task_kind: task_kind.to_owned(),
+                level: level.to_owned(),
+                stage: stage.to_owned(),
+            })
+            .map_err(|error| error.to_string())?;
+        let orbist_protocol::LocalReply::Output(value) = reply else {
+            return Err(tr!("Route simulation is unavailable.").to_owned());
+        };
+        let sim: desktop::RouteSimulation =
+            serde_json::from_value(value).map_err(|error| error.to_string())?;
+        Ok(crate::sources::RouteSimulationView {
+            rule: sim.rule,
+            level: sim.level,
+            stage: sim.stage,
+            model: sim.model,
+            account: sim.account,
+            computer: sim.computer,
+            mode: sim.mode,
+            tier: sim.tier,
+            tier_reason: sim.tier_reason,
+            allowance: sim.allowance,
+            rejected: sim.rejected,
+            assumption: sim.assumption,
         })
     }
     fn set_routing_mode(&self, mode: usize) {

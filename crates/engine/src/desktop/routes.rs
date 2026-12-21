@@ -124,6 +124,9 @@ pub fn route_details(home: &mut Coordinator, task: &str) -> Result<RouteDetails,
     if let Some(constraint) = wait.and_then(fleet::constraint) {
         details.push(("Constraint".into(), constraint.into()));
     }
+    let decision_tier = decision
+        .as_ref()
+        .and_then(|d| Some((d.tier.clone()?, d.tier_reason.clone())));
     if let Some((id, model)) = decision.and_then(|d| d.comparison) {
         details.push(("Preview".into(), format!("{model} · {}", label(&id))));
     } else if job.is_none()
@@ -137,10 +140,17 @@ pub fn route_details(home: &mut Coordinator, task: &str) -> Result<RouteDetails,
         ));
     }
     if let Some(job) = job {
-        details.push(("Tier".into(), format!("{} · {}", job.level, job.stage)));
+        let tier_line = match decision_tier {
+            Some((tier, Some(reason))) => format!("{tier} · {} · {reason}", job.stage),
+            Some((tier, None)) => format!("{tier} · {}", job.stage),
+            None => format!("{} · {}", job.level, job.stage),
+        };
+        details.push(("Tier".into(), tier_line));
         if let Some(budget) = job.budget {
             details.push(("Budget".into(), budget.to_string()));
         }
+    } else if let Some((tier, Some(reason))) = decision_tier {
+        details.push(("Tier".into(), format!("{tier} · {reason}")));
     }
     details.push((
         "Availability weighting".into(),
@@ -201,4 +211,182 @@ fn weighting(journal: &Journal<'_>, task: &str) -> Result<&'static str, ReplicaE
     } else {
         "Off"
     })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RouteSimulation {
+    pub rule: String,
+    pub level: String,
+    pub stage: String,
+    pub model: Option<String>,
+    pub account: Option<String>,
+    pub computer: Option<String>,
+    pub mode: String,
+    pub tier: String,
+    pub tier_reason: String,
+    pub allowance: String,
+    pub rejected: Vec<(String, String)>,
+    pub assumption: String,
+}
+
+pub fn simulate_route(
+    home: &mut Coordinator,
+    task_kind: &str,
+    level_name: &str,
+    stage_name: &str,
+) -> Result<RouteSimulation, ReplicaError> {
+    use orbist_routing::routes::{self, Kind, Level, Mode, Rotation, Route, Rule, Stage, Table};
+    orbist_trace::skip!("Pure side-effect-free simulation calling production routes::execute");
+    let kind = match task_kind.to_ascii_lowercase().as_str() {
+        "plan" => Kind::Implementation,
+        "research" => Kind::Implementation,
+        "verify" | "review" => Kind::Review,
+        _ => Kind::Implementation,
+    };
+    let level = match level_name.to_ascii_lowercase().as_str() {
+        "low" => Level::Low,
+        "medium" => Level::Medium,
+        _ => Level::High,
+    };
+    let stage = match stage_name.to_ascii_lowercase().as_str() {
+        "plan" => Stage::Plan,
+        "verify" => Stage::Verify,
+        _ => Stage::Build,
+    };
+    let local_name = home.identity().device_name.clone();
+    let mode_name = execution::routing_mode(&Journal(home))?
+        .unwrap_or_else(|| "Active".to_owned());
+    let mode = match mode_name.as_str() {
+        "Active" => Mode::Active,
+        "Preview" => Mode::Preview,
+        _ => Mode::Upstream,
+    };
+    let slots = super::slots(home)?;
+    let chosen_slot = slots
+        .iter()
+        .find(|s| s.name.eq_ignore_ascii_case(level_name) && !s.vanished)
+        .or_else(|| slots.iter().find(|s| s.name == "mate" && !s.vanished));
+    let connected = accounts(home)?;
+    let mut rejected = Vec::new();
+    let mut usable: Vec<(String, String, Option<String>, Allowance)> = Vec::new();
+    for account in &connected {
+        let id = account.sign_in.identity.as_str();
+        if account.paused {
+            rejected.push((account.label.clone(), "Paused".to_owned()));
+            continue;
+        }
+        if let Some(withdrawal) = execution::withdrawn(&Journal(home), id)? {
+            rejected.push((account.label.clone(), withdrawal.reason().to_owned()));
+            continue;
+        }
+        if matches!(account.allowance, Allowance::Fresh(0)) {
+            rejected.push((account.label.clone(), "Quota exhausted".to_owned()));
+            continue;
+        }
+        if account.machines.is_empty() {
+            rejected.push((account.label.clone(), "No eligible computer capacity".to_owned()));
+            continue;
+        }
+        let model = chosen_slot
+            .map(|s| s.model.name.clone())
+            .unwrap_or_else(|| "unassigned".to_owned());
+        usable.push((
+            id.to_owned(),
+            model,
+            account.machines.first().cloned(),
+            account.allowance,
+        ));
+    }
+    let pool: Vec<Route<'_>> = usable
+        .iter()
+        .map(|(id, model, _, _)| Route {
+            model: model.as_str(),
+            account: id.as_str(),
+        })
+        .collect();
+    let upstream = pool
+        .first()
+        .copied()
+        .unwrap_or(Route {
+            model: "",
+            account: "",
+        });
+    let table = Table {
+        rules: vec![Rule {
+            kind,
+            level: Some(level),
+            stage: Some(stage),
+            pool,
+        }],
+        decision: Route {
+            model: "",
+            account: "",
+        },
+    };
+    let request = routes::Job {
+        kind,
+        level,
+        stage,
+        author: None,
+    };
+    let outcome = (!usable.is_empty())
+        .then(|| routes::execute(&table, &mut Rotation::default(), &request, mode, upstream))
+        .flatten();
+    let (tier, tier_reason) = execution::tier_explanation(level_name, false, None);
+    if let Some(outcome) = outcome {
+        let matched = usable
+            .iter()
+            .find(|(id, _, _, _)| id == outcome.executes.account);
+        let label = connected
+            .iter()
+            .find(|a| a.sign_in.identity == outcome.executes.account)
+            .map_or_else(
+                || orbist_protocol::account::mask_account(outcome.executes.account),
+                |a| a.label.clone(),
+            );
+        let allowance = match matched.map(|m| m.3) {
+            Some(Allowance::Unknown) | None => "Unknown".to_owned(),
+            Some(Allowance::Stale(n)) => format!("Stale ({n}%)"),
+            Some(Allowance::Fresh(n)) => format!("Known ({n}%)"),
+        };
+        let computer = matched
+            .and_then(|m| m.2.clone())
+            .unwrap_or(local_name);
+        let rule = if chosen_slot.is_some() {
+            format!("{task_kind} · {level_name} · {stage_name}")
+        } else {
+            format!("{task_kind} · unassigned slot ({level_name})")
+        };
+        let model = (!outcome.executes.model.is_empty() && outcome.executes.model != "unassigned")
+            .then(|| outcome.executes.model.to_owned());
+        Ok(RouteSimulation {
+            rule,
+            level: level_name.to_owned(),
+            stage: stage_name.to_owned(),
+            model,
+            account: Some(label),
+            computer: Some(computer),
+            mode: mode_name,
+            tier,
+            tier_reason,
+            allowance,
+            rejected,
+            assumption: "Simulated locally using production routing rules; no work launched and zero tokens spent.".to_owned(),
+        })
+    } else {
+        Ok(RouteSimulation {
+            rule: "No eligible route".to_owned(),
+            level: level_name.to_owned(),
+            stage: stage_name.to_owned(),
+            model: chosen_slot.map(|s| s.model.name.clone()),
+            account: None,
+            computer: None,
+            mode: mode_name,
+            tier,
+            tier_reason,
+            allowance: "Unavailable".to_owned(),
+            rejected,
+            assumption: "Simulated locally using production routing rules; no work launched and zero tokens spent.".to_owned(),
+        })
+    }
 }

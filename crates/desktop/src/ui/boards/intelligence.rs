@@ -854,19 +854,34 @@ fn accounts_tab(
 }
 
 fn levels(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+    let available: Vec<&str> = if board.available_models.is_empty() {
+        Vec::new()
+    } else {
+        MODELS.to_vec()
+    };
     let rows: Vec<_> = board
         .levels
         .iter()
         .enumerate()
         .map(|(index, level)| {
             let slot = ModelSlot::Level(index);
-            let model = dropdown(
-                &tr!("{a0} model", a0 = level.name),
-                &level.preferred,
-                models_list(&MODELS, slot),
-                state,
-                cx,
-            );
+            let model_control = if available.is_empty() {
+                link(
+                    tr!("{a0}: Set up an account", a0 = level.name),
+                    tr!("Set up an account"),
+                    Intent::Open(SettingsTab::Intelligence),
+                    cx,
+                )
+                .into_any_element()
+            } else {
+                dropdown(
+                    &tr!("{a0} model", a0 = level.name),
+                    &level.preferred,
+                    models_list(&available, slot),
+                    state,
+                    cx,
+                )
+            };
             let reasoning = segmented(
                 &tr!("{a0} reasoning", a0 = level.name),
                 REASONING
@@ -889,18 +904,23 @@ fn levels(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> Any
             } else {
                 theme::muted()
             };
+            let sub = if available.is_empty() {
+                tr!("No models available yet. Connect an account first.").to_owned()
+            } else if level.preferred == tr!("Unassigned") {
+                tr!("Not assigned yet").to_owned()
+            } else {
+                tr!("Try {a0} first", a0 = level.fallback)
+            };
             row(tr!(
                 "{a0}: {a1} first, then {a2}",
                 a0 = level.name,
                 a1 = level.fallback,
                 a2 = level.preferred
             ))
+            .flex_wrap()
             .child(icon(glyph, 26.0, color))
-            .child(titled(
-                level.name.clone(),
-                tr!("Try {a0} first", a0 = level.fallback),
-            ))
-            .child(model)
+            .child(titled(level.name.clone(), sub))
+            .child(model_control)
             .child(reasoning)
             .into_any_element()
         })
@@ -925,7 +945,13 @@ fn chain_name(chain: &[DecisionTarget]) -> String {
         .join(" → ")
 }
 
-fn decisions(s: &System1Snapshot, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+fn decisions(
+    shell: &Shell,
+    board: &ModelBoard,
+    s: &System1Snapshot,
+    state: &PageState,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
     use DecisionTarget::{CheapestSlotted, Clairic, Clef, Gemini, Jev};
     orbist_trace::skip!(
         "decisions only builds view elements from current state and changes nothing"
@@ -948,7 +974,9 @@ fn decisions(s: &System1Snapshot, state: &PageState, cx: &mut Context<Shell>) ->
             pending = s.revision
         )
     };
-    let status = if !s.effective.enabled {
+    let status = if state.system1_setup.is_some() {
+        tr!("Setup pending · finish entering your API key")
+    } else if !s.effective.enabled {
         tr!("System 1 is off")
     } else if s.outage {
         tr!("Providers unavailable · Local rules remain active")
@@ -979,6 +1007,7 @@ fn decisions(s: &System1Snapshot, state: &PageState, cx: &mut Context<Shell>) ->
     let choice = dropdown(title, &chain_name(&config.chain), options, state, cx);
     let mut rows = vec![
         row(scope.clone())
+            .flex_wrap()
             .child(scope)
             .child(label(revision.clone()).child(quiet(revision)))
             .child(div().flex_1())
@@ -998,14 +1027,142 @@ fn decisions(s: &System1Snapshot, state: &PageState, cx: &mut Context<Shell>) ->
                 .into_any_element(),
         );
     }
-    append_switches(&mut rows, s, config, cx);
+    append_switches(&mut rows, shell, board, s, config, state, cx);
+    let test_btn = outline(
+        tr!("Test connection"),
+        tr!("Test connection"),
+        Intent::System1TestConnection,
+        cx,
+    );
+    let test_note = state
+        .system1_test
+        .as_deref()
+        .unwrap_or(tr!("Checks local key readiness only. Never submits samples silently."));
+    rows.push(lined(
+        "check",
+        tr!("Connection check"),
+        test_note,
+        tr!("Connection check").to_owned(),
+        vec![test_btn.into_any_element()],
+    ));
     divided(rows).into_any_element()
+}
+
+fn system1_key_setup(
+    shell: &Shell,
+    board: &ModelBoard,
+    state: &PageState,
+    cx: &mut Context<Shell>,
+) -> Option<AnyElement> {
+    orbist_trace::skip!("Renders masked API key setup without exposing key contents");
+    let has_ready = board.system1_providers.iter().any(|p| p.token_present);
+    if let Some(setup) = &state.system1_setup {
+        let provider = board
+            .system1_providers
+            .get(setup.provider_index)
+            .or_else(|| board.system1_providers.first());
+        let provider_label = provider.map_or(tr!("provider"), |p| p.label.as_str());
+        let prompt = tr!(
+            "Enter your {provider} API key to finish setup.",
+            provider = provider_label
+        );
+        let mut content = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .px(px(16.0))
+            .py(px(12.0))
+            .child(div().text_size(size_of(13.0)).child(prompt));
+        if board.system1_providers.len() > 1 {
+            let options = board
+                .system1_providers
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (p.label.clone(), Intent::System1SetupProvider(i)))
+                .collect();
+            content = content.child(dropdown(
+                tr!("System 1 provider"),
+                provider_label,
+                options,
+                state,
+                cx,
+            ));
+        }
+        content = content
+            .child(field(tr!("API key"), &shell.forms.system1_key))
+            .child(quiet(tr!(
+                "Stored in this computer's vault only. Never sent to logs or snapshots."
+            )));
+        if let Some(error) = &setup.error {
+            content = content.child(
+                control("system1-setup-error", gpui::Role::Alert, error.clone())
+                    .text_size(size_of(12.5))
+                    .text_color(theme::lava())
+                    .child(error.clone()),
+            );
+        }
+        content = content.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.0))
+                .child(outline(
+                    tr!("Save and enable"),
+                    tr!("Save and enable"),
+                    Intent::System1SaveAndEnable,
+                    cx,
+                ))
+                .child(outline(
+                    tr!("Cancel"),
+                    tr!("Cancel"),
+                    Intent::System1CancelSetup,
+                    cx,
+                )),
+        );
+        return Some(content.into_any_element());
+    }
+    if !has_ready && !board.system1_providers.is_empty() {
+        return Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .px(px(16.0))
+                .py(px(10.0))
+                .opacity(0.65)
+                .child(quiet(tr!("API key (off until setup)")))
+                .child(
+                    control(
+                        "system1-key-disabled",
+                        gpui::Role::Label,
+                        tr!("API key field disabled until System 1 is switched on"),
+                    )
+                    .h(px(34.0))
+                    .px(px(12.0))
+                    .flex()
+                    .items_center()
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(theme::hairline())
+                    .bg(theme::raised())
+                    .child(quiet("••••••••••••")),
+                )
+                .child(quiet(tr!(
+                    "Switch on Enable System 1 to enter a key and finish setup."
+                )))
+                .into_any_element(),
+        );
+    }
+    None
 }
 
 fn append_switches(
     rows: &mut Vec<AnyElement>,
+    shell: &Shell,
+    board: &ModelBoard,
     s: &System1Snapshot,
     config: &System1Config,
+    state: &PageState,
     cx: &mut Context<Shell>,
 ) {
     orbist_trace::skip!(
@@ -1016,18 +1173,43 @@ fn append_switches(
     } else {
         tr!("Orbist only").to_owned()
     };
+    let enable_on = state.system1_setup.is_some() || config.enabled;
+    let enable_toggle = System1Config {
+        enabled: !enable_on,
+        ..config.clone()
+    };
+    let mut enable_controls = Vec::new();
+    if state.system1_setup.is_some() {
+        enable_controls.push(quiet(tr!("Setup pending")).into_any_element());
+    } else if config.enabled != s.effective.enabled {
+        enable_controls.push(
+            quiet(if s.effective.enabled {
+                tr!("Applied · On")
+            } else {
+                tr!("Applied · Off")
+            })
+            .into_any_element(),
+        );
+    }
+    enable_controls.push(switch(
+        tr!("Enable System 1"),
+        enable_on,
+        Intent::System1(enable_toggle),
+        cx,
+    ));
+    rows.push(lined(
+        "power",
+        tr!("Enable System 1"),
+        tr!("Requires a configured provider API key"),
+        tr!("Requires a configured provider API key").to_owned(),
+        enable_controls,
+    ));
+    if !s.effective.enabled
+        && let Some(setup_row) = system1_key_setup(shell, board, state, cx)
+    {
+        rows.push(setup_row);
+    }
     for (glyph, name, hint, on, applied, change) in [
-        (
-            "power",
-            tr!("Enable System 1"),
-            tr!("Requires a configured provider API key"),
-            config.enabled,
-            s.effective.enabled,
-            System1Config {
-                enabled: !config.enabled,
-                ..config.clone()
-            },
-        ),
         (
             "route",
             tr!("Hidden skill routing"),
@@ -1098,6 +1280,60 @@ fn append_switches(
         controls.push(switch(name, on, Intent::System1(change), cx));
         rows.push(lined(glyph, name, hint, hint.to_owned(), controls));
     }
+}
+
+fn sample_comparison(config: Option<&System1Config>) -> AnyElement {
+    orbist_trace::skip!("Pure local before/after estimate without external calls");
+    let enabled = config.is_some_and(|c| c.enabled);
+    let compress = config.is_some_and(|c| c.compress);
+    let prune = config.is_some_and(|c| c.prune);
+    let skills = config.is_some_and(|c| c.skills);
+    let before_tokens: u64 = 18_400;
+    let saved_compress: u64 = if enabled && compress { 6_200 } else { 0 };
+    let saved_prune: u64 = if enabled && prune { 2_100 } else { 0 };
+    let saved_skills: u64 = if enabled && skills { 1_300 } else { 0 };
+    let after_tokens = before_tokens.saturating_sub(saved_compress + saved_prune + saved_skills);
+    let tools_text = if enabled && prune {
+        tr!("38 → 12 tools (pruned 26 unused)")
+    } else {
+        tr!("38 → 38 tools (no pruning)")
+    };
+    let delta_text = if enabled {
+        tr!(
+            "{before} → {after} tokens (est. net saved, no paid call made)",
+            before = before_tokens,
+            after = after_tokens
+        )
+    } else {
+        tr!("System 1 is off · 18,400 → 18,400 tokens (baseline)").to_owned()
+    };
+    let mut changes = Vec::new();
+    if saved_compress > 0 {
+        changes.push(tr!("Compressed build logs (diagnostics preserved)"));
+    }
+    if saved_prune > 0 {
+        changes.push(tr!("Pruned unused MCP tool schemas"));
+    }
+    if saved_skills > 0 {
+        changes.push(tr!("Injected only prompt-relevant skill descriptions"));
+    }
+    let what_changed = if changes.is_empty() {
+        tr!("No optimizations applied in this preview.").to_owned()
+    } else {
+        changes.join(" · ")
+    };
+    divided([
+        row(delta_text.clone())
+            .child(titled(tr!("Tokens (local estimate)").to_owned(), delta_text))
+            .into_any_element(),
+        row(tools_text)
+            .child(titled(tr!("MCP tools").to_owned(), tools_text.to_owned()))
+            .into_any_element(),
+        row(what_changed.clone())
+            .child(titled(tr!("What changed").to_owned(), what_changed))
+            .into_any_element(),
+    ])
+    .into_any_element()
 }
 
 fn search_service_form(shell: &Shell, kind: MediaKind, cx: &mut Context<Shell>) -> AnyElement {
@@ -1355,6 +1591,124 @@ fn route(board: &ModelBoard) -> AnyElement {
     .into_any_element()
 }
 
+fn simulator(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders non-executing routing simulation form and result");
+    let kind_label = crate::sources::SIM_KINDS
+        .get(state.route_sim_kind)
+        .copied()
+        .unwrap_or("Build");
+    let level_label = crate::sources::LEVELS
+        .get(state.route_sim_level)
+        .copied()
+        .unwrap_or("Medium");
+    let stage_label = crate::sources::SIM_STAGES
+        .get(state.route_sim_stage)
+        .copied()
+        .unwrap_or("Build");
+    let kind_pick = dropdown(
+        tr!("Simulate task kind"),
+        kind_label,
+        crate::sources::SIM_KINDS
+            .iter()
+            .enumerate()
+            .map(|(i, k)| ((*k).to_owned(), Intent::SimKind(i)))
+            .collect(),
+        state,
+        cx,
+    );
+    let level_pick = dropdown(
+        tr!("Simulate level"),
+        level_label,
+        crate::sources::LEVELS
+            .iter()
+            .enumerate()
+            .map(|(i, l)| ((*l).to_owned(), Intent::SimLevel(i)))
+            .collect(),
+        state,
+        cx,
+    );
+    let stage_pick = dropdown(
+        tr!("Simulate stage"),
+        stage_label,
+        crate::sources::SIM_STAGES
+            .iter()
+            .enumerate()
+            .map(|(i, s)| ((*s).to_owned(), Intent::SimStage(i)))
+            .collect(),
+        state,
+        cx,
+    );
+    let mut rows = vec![
+        row(tr!("Simulate a task"))
+            .flex_wrap()
+            .child(field(tr!("Sample task"), &shell.forms.sim_prompt).flex_1().min_w(px(160.0)))
+            .child(kind_pick)
+            .child(level_pick)
+            .child(stage_pick)
+            .child(outline(
+                tr!("Simulate"),
+                tr!("Simulate"),
+                Intent::RunSimulation,
+                cx,
+            ))
+            .into_any_element(),
+    ];
+    if let Some(error) = &state.route_sim_error {
+        rows.push(
+            row(error.clone())
+                .child(quiet(error.clone()).text_color(theme::lava()))
+                .into_any_element(),
+        );
+    }
+    if let Some(sim) = &state.route_sim {
+        let model = sim.model.as_deref().unwrap_or(tr!("Unassigned"));
+        let account = sim.account.as_deref().unwrap_or(tr!("None"));
+        let computer = sim.computer.as_deref().unwrap_or(tr!("None"));
+        let chain = format!(
+            "{} → {} → {} → {} → {}",
+            sim.rule, sim.level, model, account, computer
+        );
+        rows.push(
+            row(chain.clone())
+                .child(titled(tr!("Decision path").to_owned(), chain))
+                .into_any_element(),
+        );
+        let tier = format!("{} · {}", sim.tier, sim.tier_reason);
+        rows.push(
+            row(tier.clone())
+                .child(titled(tr!("Tier").to_owned(), tier))
+                .into_any_element(),
+        );
+        rows.push(
+            row(sim.allowance.clone())
+                .child(titled(
+                    tr!("Allowance").to_owned(),
+                    sim.allowance.clone(),
+                ))
+                .into_any_element(),
+        );
+        if !sim.rejected.is_empty() {
+            let text = sim
+                .rejected
+                .iter()
+                .map(|(who, why)| format!("{who}: {why}"))
+                .collect::<Vec<_>>()
+                .join(" · ");
+            rows.push(
+                row(text.clone())
+                    .child(titled(tr!("Rejected alternatives").to_owned(), text))
+                    .into_any_element(),
+            );
+        }
+        rows.push(
+            row(sim.assumption.clone())
+                .child(quiet(sim.assumption.clone()))
+                .into_any_element(),
+        );
+    }
+    divided(rows).into_any_element()
+}
+
 type LimitChange = fn(&mut orbist_engine::execution::limits::Limits, u64);
 
 fn limit_row(
@@ -1516,24 +1870,70 @@ fn skills_row(board: &ModelBoard, cx: &mut Context<Shell>) -> (String, Vec<AnyEl
     (count, skills)
 }
 
-fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
-    let amount = act(
-        tr!("Ask before spending more than ${a0}", a0 = board.ask_above),
-        Intent::Ask(tr!("Ask me before a task spends more than $").to_owned()),
-        cx,
-    )
-    .h(px(30.0))
-    .w(px(120.0))
-    .px(px(12.0))
-    .justify_between()
-    .rounded(px(8.0))
-    .border_1()
-    .border_color(theme::hairline_strong())
-    .font_family(theme::mono())
-    .text_size(size_of(12.5))
-    .child(div().text_color(theme::quiet()).child("$"))
-    .child(board.ask_above.clone())
-    .into_any_element();
+fn budget_control(
+    shell: &Shell,
+    board: &ModelBoard,
+    state: &PageState,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Renders spending budget display or inline editor without currency on unset");
+    if state.budget_editing {
+        let mut group = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.0))
+            .max_w_full()
+            .child(field(tr!("Budget USD"), &shell.forms.budget).w(px(120.0)).min_w(px(80.0)))
+            .child(outline(tr!("Save"), tr!("Save"), Intent::SaveBudget, cx))
+            .child(outline(tr!("Clear"), tr!("Clear"), Intent::ClearBudget, cx))
+            .child(outline(tr!("Cancel"), tr!("Cancel"), Intent::CancelBudget, cx));
+        if let Some(error) = &state.budget_error {
+            group = group.child(
+                control("budget-error", gpui::Role::Alert, error.clone())
+                    .text_size(size_of(12.0))
+                    .text_color(theme::lava())
+                    .child(error.clone()),
+            );
+        }
+        return group.into_any_element();
+    }
+    let (spoken, text) = match &board.ask_above {
+        Some(value) => (
+            tr!("Ask before spending more than ${a0}", a0 = value),
+            format!("${value}"),
+        ),
+        None => {
+            let unset = tr!("Not configured");
+            (
+                tr!("Ask before spending more than: {state}", state = unset),
+                unset.to_owned(),
+            )
+        }
+    };
+    act(spoken, Intent::EditBudget, cx)
+        .min_h(px(30.0))
+        .min_w(px(96.0))
+        .max_w_full()
+        .px(px(12.0))
+        .py(px(4.0))
+        .justify_center()
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(theme::hairline_strong())
+        .font_family(theme::mono())
+        .text_size(size_of(12.5))
+        .child(div().min_w_0().child(text))
+        .into_any_element()
+}
+
+fn limits(
+    shell: &Shell,
+    board: &ModelBoard,
+    state: &PageState,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let amount = budget_control(shell, board, state, cx);
     let summarize = segmented(
         tr!("Summarize at"),
         SUMMARIZE
@@ -1554,17 +1954,19 @@ fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Render model and run limits for the current settings");
     divided(
         [
-            lined(
-                "coin",
-                tr!("Ask before a task spends more than"),
-                "",
-                tr!("Setting Spending").to_owned(),
-                vec![amount],
-            ),
+            row(tr!("Setting Spending"))
+                .flex_wrap()
+                .child(super::super::common::glyph("coin", 16.0, theme::muted()))
+                .child(titled(
+                    tr!("Ask before a task spends more than"),
+                    tr!("On this computer · warns at 80%, holds at 100%"),
+                ))
+                .child(amount)
+                .into_any_element(),
             lined(
                 "layers",
                 tr!("Summarize long conversations at"),
-                "",
+                tr!("Controls when long history is compacted"),
                 tr!(
                     "Summarize at {a0}",
                     a0 = SUMMARIZE.get(board.summarize).copied().unwrap_or("")
@@ -1574,7 +1976,7 @@ fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
             lined(
                 "usage",
                 tr!("Usage reporting"),
-                "",
+                tr!("Share scrubbed diagnostics only after approval"),
                 tr!("Setting Usage reporting").to_owned(),
                 vec![reporting],
             ),
@@ -1692,9 +2094,18 @@ pub fn view(
         if let Some(snapshot) = &board.system1 {
             body.push(section(
                 tr!("System 1 & Decisions"),
-                decisions(snapshot, state, cx),
+                decisions(shell, &board, snapshot, state, cx),
             ));
         }
+        body.push(section(
+            tr!("Sample comparison · local estimate"),
+            sample_comparison(
+                board
+                    .system1
+                    .as_ref()
+                    .map(|s| s.pending.as_ref().unwrap_or(&s.effective)),
+            ),
+        ));
         let learning = shell.sources().fleet().learning;
         let title = tr!("Learn personal preferences");
         let hint = tr!("Remember corrections for future tasks");
@@ -1722,10 +2133,14 @@ pub fn view(
         body.push(section(tr!("Levels"), levels(&board, state, cx)));
         body.push(section(tr!("Task routing"), routing(&board, cx)));
         body.push(table(&board, state, cx));
+        body.push(section(tr!("Simulate a task"), simulator(shell, state, cx)));
         body.push(section(tr!("The latest route"), route(&board)));
     }
     if state.tab == SettingsTab::Limits {
-        body.push(section(tr!("Limits"), limits(&board, cx)));
+        body.push(section(
+            tr!("Limits"),
+            limits(shell, &board, state, cx),
+        ));
         if let Some(preview) = shell.sources().sharing_preview() {
             body.push(section(
                 tr!("What would leave this computer"),

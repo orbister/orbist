@@ -1113,6 +1113,8 @@ impl Service {
             LocalRequest::Keyed { .. }
                 | LocalRequest::Browser { .. }
                 | LocalRequest::StoreCredential { .. }
+                | LocalRequest::SaveSystem1Token { .. }
+                | LocalRequest::System1Providers
                 | LocalRequest::PiKey { .. }
                 | LocalRequest::CustomEndpoint { .. }
                 | LocalRequest::CheckSecret { .. }
@@ -1335,6 +1337,18 @@ impl Service {
             LocalRequest::Retry { task } => retry(home, &task),
             LocalRequest::Stop { task } => self.stop(home, &task),
             LocalRequest::Steer { task, message } => steer(home, &task, &message),
+            LocalRequest::SwitchHeldAccount { task, account } => {
+                match execution::switch_held_account(
+                    &mut desktop::Journal(home),
+                    &task,
+                    &account,
+                    view::millis() / 1000,
+                ) {
+                    Ok(true) => LocalReply::Done,
+                    Ok(false) => refused(&"Account switch is no longer available."),
+                    Err(error) => refused(&error),
+                }
+            }
             request => self.answer_device(home, request),
         }
     }

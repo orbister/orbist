@@ -84,6 +84,19 @@ pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
         CardKind::Attention if row.id.starts_with("checkpoint/") => {
             card(Chip::Attention).action(primary("Retry"))
         }
+        CardKind::Attention if row.id.starts_with("pool/") => {
+            let mut rendered = card(Chip::Attention);
+            if let Some((_, sibling)) = row.lead.split_once("Switch to ") {
+                let sibling = sibling.trim().trim_end_matches('.');
+                if !sibling.is_empty() {
+                    rendered = rendered
+                        .action(primary(&format!("Switch to {sibling}")))
+                        .action(secondary("Acknowledge", Hotkey::Primary("shift-m")));
+                    return rendered;
+                }
+            }
+            rendered.action(primary("Acknowledge"))
+        }
         CardKind::Attention | CardKind::Drift => {
             card(Chip::Attention).action(primary("Acknowledge"))
         }
@@ -458,5 +471,22 @@ mod tests {
         );
         assert_eq!(projection.cards(), vec![(1, second)]);
         Ok(())
+    }
+
+    #[test]
+    fn pool_hold_card_offers_switch_to_sibling_action() {
+        let row = card(
+            "pool/t1",
+            "t1",
+            CardKind::Attention,
+            "Account pool on hold. Switch to work-b",
+        );
+        let rendered = super::render(&row, "Task", "Byline");
+        let labels: Vec<&str> = rendered
+            .actions
+            .iter()
+            .map(|action| action.label.as_str())
+            .collect();
+        assert_eq!(labels, ["Switch to work-b", "Acknowledge"]);
     }
 }

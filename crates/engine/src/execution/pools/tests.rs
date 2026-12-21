@@ -396,3 +396,36 @@ fn spread_sequential_launches_after_release() -> Result {
     }
     Ok(())
 }
+
+#[test]
+fn switch_held_account_moves_turn_to_sibling_once_across_restart() -> Result {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("switch.redb");
+    {
+        let mut store = Store::open(&path)?;
+        bind_pool(&mut store, "task", "a", "gemini", "Pinned:a")?;
+        register_pool(&mut store, "b", "gemini")?;
+        let signal = CutOff {
+            cause: Cause::Quota,
+            pool: "gemini".into(),
+            resets_at: Some(600),
+        };
+        record_cut_off(&mut store, "task", 10, Some(&signal), |_| Ok(None))?;
+        let held = assignment(&store, "task")?.ok_or("missing hold")?;
+        assert_eq!(switch_offer(&held), Some("b"));
+        assert!(!can_switch_held(&held, "a"));
+        assert!(can_switch_held(&held, "b"));
+        assert!(switch_held_account(&mut store, "task", "b", 12)?);
+        let after = assignment(&store, "task")?.ok_or("missing after switch")?;
+        assert_eq!(after.account.as_deref(), Some("b"));
+        assert!(!after.held && !after.cut_off);
+        assert!(after.offers.is_empty());
+        assert_eq!(after.turns.len(), 1);
+        assert!(after.turns[0].starts_with("b:"));
+    }
+    let mut reopened = Store::open(&path)?;
+    assert!(!switch_held_account(&mut reopened, "task", "b", 20)?);
+    let after_restart = assignment(&reopened, "task")?.ok_or("missing after restart")?;
+    assert_eq!(after_restart.turns.len(), 1);
+    Ok(())
+}

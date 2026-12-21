@@ -119,6 +119,39 @@ pub fn store_token(
     .map_err(std::io::Error::other)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct ProviderStatus {
+    pub target: Target,
+    pub key: String,
+    pub model: String,
+    pub configured: bool,
+    pub token_present: bool,
+    pub valid: bool,
+}
+
+#[must_use]
+pub fn provider_statuses(data: &std::path::Path) -> Vec<ProviderStatus> {
+    orbist_trace::skip!("Read-only non-secret status of configured System 1 providers");
+    let vault = crate::execution::DeviceVault::new(data);
+    bindings(data)
+        .into_iter()
+        .map(|binding| {
+            let valid = binding.valid()
+                && (binding.target != Target::CheapestSlotted
+                    || binding.slot.estimated_micros.is_some());
+            let token_present = valid && binding.token(&vault).is_ok();
+            ProviderStatus {
+                target: binding.target,
+                key: binding.key,
+                model: binding.model,
+                configured: true,
+                token_present,
+                valid,
+            }
+        })
+        .collect()
+}
+
 #[must_use]
 pub fn available(data: &std::path::Path, config: &Config) -> bool {
     orbist_trace::skip!("Read-only availability poll of the provider chain");

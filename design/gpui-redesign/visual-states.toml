@@ -719,3 +719,58 @@ design = "Settings"
 file = "Set-AutomationRule.dc.html"
 width = 1280
 height = 940
+
+[[state]]
+name = "settings-limits-unset"
+width = 1280
+height = 1100
+design = "Settings"
+
+[[state.board]]
+file = "Set-Intelligence.dc.html"
+width = 1280
+height = 1100
+
+[[state]]
+name = "settings-limits-unset-de"
+width = 640
+height = 900
+design = "Settings"
+
+[[state.board]]
+file = "Set-Intelligence.dc.html"
+width = 640
+height = 900
+
+[[state]]
+name = "settings-limits-scale"
+width = 1280
+height = 1200
+design = "Settings"
+
+[[state.board]]
+file = "Set-Intelligence.dc.html"
+width = 1280
+height = 1200
+
+[[state]]
+name = "settings-token-setup"
+width = 1280
+height = 1200
+design = "Settings"
+
+[[state.board]]
+file = "Set-Intelligence.dc.html"
+width = 1280
+height = 1200
+
+[[state]]
+name = "settings-routing-sim"
+width = 1280
+height = 1200
+design = "Settings"
+
+[[state.board]]
+file = "Set-Intelligence.dc.html"
+width = 1280
+height = 1200

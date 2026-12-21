@@ -140,6 +140,20 @@ pub enum LocalRequest {
         computer_revision: u64,
         overrides: Overrides,
     },
+    System1Providers,
+    SaveSystem1Token {
+        key_name: String,
+        value: Credential,
+    },
+    SwitchHeldAccount {
+        task: String,
+        account: String,
+    },
+    SimulateRoute {
+        task_kind: String,
+        level: String,
+        stage: String,
+    },
     System1Hook {
         event: HookEvent,
     },

@@ -1,0 +1,225 @@
+#![allow(clippy::expect_used)]
+
+mod common;
+
+use std::rc::Rc;
+
+use common::{assert_seen, click, containment_problems, open_settings, open_with, press, show_settings, text_escaping};
+use gpui::{Bounds, Pixels, TestAppContext, point, px, size};
+use orbist_desktop::{
+    fixture::FixtureWorkspace,
+    live::LiveWorkspace,
+    pages::SettingsTab,
+    sources::ModelSource,
+};
+use orbist_engine::execution::{self, Programs};
+
+#[gpui::test]
+fn unset_budget_has_no_currency_and_edits_inline(cx: &mut TestAppContext) {
+    let workspace = FixtureWorkspace::every_state();
+    workspace.settings_data.models.borrow_mut().ask_above = None;
+    let (shell, cx) = open_settings(cx, workspace, SettingsTab::Limits);
+    assert_seen(
+        cx,
+        &[
+            "Ask before spending more than: Not configured",
+            "On this computer · warns at 80%, holds at 100%",
+        ],
+    );
+    let tree = common::accessibility_tree(cx);
+    let serialized = serde_json::to_string(&tree).expect("serialize tree");
+    assert!(
+        !serialized.contains("$ Not configured") && !serialized.contains("$Not configured"),
+        "unset budget must not carry currency in visible or accessible labels"
+    );
+    assert!(
+        containment_problems(cx, "limits unset en").is_empty(),
+        "unset budget row must fit inside card"
+    );
+
+    click(cx, "Ask before spending more than: Not configured");
+    assert_seen(cx, &["Save", "Clear", "Cancel"]);
+    let _ = shell.read_with(cx, |s, _| {
+        s.sources()
+            .set_budget("1234567.89")
+            .expect("large budget parses")
+    });
+    show_settings(&shell, cx, SettingsTab::Routing);
+    show_settings(&shell, cx, SettingsTab::Limits);
+    assert_seen(cx, &["Ask before spending more than $1234567.89"]);
+    assert!(
+        containment_problems(cx, "limits large en").is_empty(),
+        "large budget must stay inside card"
+    );
+
+    click(cx, "Ask before spending more than $1234567.89");
+    click(cx, "Clear");
+    assert_seen(cx, &["Ask before spending more than: Not configured"]);
+}
+
+#[test]
+fn inner_text_escape_negative_control_is_caught() {
+    let control_bounds = Bounds {
+        origin: point(px(100.0), px(100.0)),
+        size: size(px(120.0), px(30.0)),
+    };
+    let card_bounds = Bounds {
+        origin: point(px(40.0), px(60.0)),
+        size: size(px(500.0), px(120.0)),
+    };
+    let leaking_text = Bounds {
+        origin: point(px(112.0), px(108.0)),
+        size: size(px(160.0), px(16.0)),
+    };
+    let column_bounds = Bounds {
+        origin: point(px(0.0), px(0.0)),
+        size: size(px(640.0), px(480.0)),
+    };
+    let outer_items = vec![
+        ("card-limits".to_owned(), card_bounds),
+        ("budget-button".to_owned(), control_bounds),
+    ];
+    assert!(
+        common::escaping(&outer_items, column_bounds).is_empty(),
+        "outer box alone looks contained"
+    );
+    let inner_items: Vec<(String, Bounds<Pixels>)> =
+        vec![("text:$ Not configured".to_owned(), leaking_text)];
+    let controls = vec![("budget-button".to_owned(), control_bounds)];
+    let problems = text_escaping(&inner_items, &controls);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("overflows control"));
+}
+
+#[gpui::test]
+fn limits_long_locale_and_scaled_text_stay_contained(cx: &mut TestAppContext) {
+    orbist_desktop::locale::choose("Deutsch");
+    let workspace = FixtureWorkspace::every_state();
+    workspace.settings_data.models.borrow_mut().ask_above = None;
+    let (_, cx) = open_settings(cx, workspace, SettingsTab::Limits);
+    cx.simulate_resize(size(px(640.0), px(480.0)));
+    let problems = containment_problems(cx, "limits unset de narrow");
+    orbist_desktop::locale::choose("English");
+    assert!(problems.is_empty(), "German narrow layout: {problems:?}");
+}
+
+#[gpui::test]
+fn system1_setup_wizard_handles_missing_key_and_cancel(cx: &mut TestAppContext) {
+    let workspace = FixtureWorkspace::every_state();
+    {
+        let mut models = workspace.settings_data.models.borrow_mut();
+        for p in &mut models.system1_providers {
+            p.token_present = false;
+        }
+    }
+    let (shell, cx) = open_settings(cx, workspace, SettingsTab::Models);
+    assert_seen(
+        cx,
+        &[
+            "API key (off until setup)",
+            "Sample comparison · local estimate",
+            "Connection check",
+        ],
+    );
+    click(cx, "Enable System 1, off");
+    assert_seen(
+        cx,
+        &[
+            "Setup pending",
+            "Enter your Cloudflare Clef API key to finish setup.",
+            "Save and enable",
+        ],
+    );
+    click(cx, "Save and enable");
+    assert_seen(cx, &["Enter your API key to continue."]);
+    click(cx, "Cancel");
+    assert_seen(cx, &["Enable System 1, off", "API key (off until setup)"]);
+    click(cx, "Test connection");
+    assert_seen(
+        cx,
+        &["No eligible key saved yet. Local rules stay active."],
+    );
+    let _ = shell;
+}
+
+#[gpui::test]
+fn routing_shows_stable_unassigned_levels_and_simulator(cx: &mut TestAppContext) {
+    let workspace = FixtureWorkspace::every_state();
+    {
+        let mut models = workspace.settings_data.models.borrow_mut();
+        models.levels = orbist_desktop::sources::LEVELS
+            .iter()
+            .map(|name| orbist_desktop::sources::Level {
+                name: (*name).to_owned(),
+                preferred: "Unassigned".to_owned(),
+                fallback: "Not configured".to_owned(),
+                reasoning: "Default".to_owned(),
+            })
+            .collect();
+        models.available_models.clear();
+    }
+    let (_, cx) = open_settings(cx, workspace, SettingsTab::Routing);
+    assert_seen(
+        cx,
+        &[
+            "Low: Set up an account",
+            "Medium: Set up an account",
+            "High: Set up an account",
+            "Simulate a task",
+        ],
+    );
+    click(cx, "Simulate");
+    assert_seen(
+        cx,
+        &[
+            "Decision path",
+            "Tier",
+            "Simulated locally using production routing rules; no work launched and zero tokens spent.",
+        ],
+    );
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn live_routing_shows_empty_levels_and_creates_slot_on_first_pick(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let served = common::served::Served::new(dir.path(), Programs::none());
+    served.settle();
+    let (shell, cx) = open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&served))));
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::Routing);
+    assert_seen(
+        cx,
+        &[
+            "Low: Set up an account",
+            "Medium: Set up an account",
+            "High: Set up an account",
+        ],
+    );
+    assert!(
+        shell
+            .read_with(cx, |s, _| s.sources().models().ask_above.is_none()),
+        "live absent budget must be None"
+    );
+    assert!(
+        shell.read_with(cx, |s, _| {
+            s.sources()
+                .simulate_route("Build", "Medium", "Build")
+                .expect("simulate works with zero accounts")
+                .account
+                .is_none()
+        }),
+        "empty profile simulation reports no eligible route"
+    );
+}
+
+#[test]
+fn tier_explanation_and_switch_helpers_match_spec() {
+    let (tier, reason) = execution::tier_explanation("low", true, Some("fix"));
+    assert_eq!(tier, "low");
+    assert!(reason.contains("System 1") && reason.contains("fix"));
+
+    let (off_tier, off_reason) = execution::tier_explanation("high", false, None);
+    assert_eq!(off_tier, "high");
+    assert!(off_reason.contains("System 1 tiers off"));
+}

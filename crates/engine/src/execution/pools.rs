@@ -737,5 +737,69 @@ pub fn held_assignments(journal: &impl Durable) -> Result<Vec<String>, ReplicaEr
         .collect())
 }
 
+#[must_use]
+pub fn switch_offer(held: &Assignment) -> Option<&str> {
+    orbist_trace::skip!("Pure extraction of the single offered sibling account id");
+    held.offers
+        .iter()
+        .find_map(|offer| offer.strip_prefix("Switch to "))
+        .filter(|sibling| !sibling.trim().is_empty())
+}
+
+#[must_use]
+pub fn can_switch_held(held: &Assignment, target: &str) -> bool {
+    orbist_trace::skip!("Pure admission check for a manual pinned-account switch");
+    held.held
+        && held.cut_off
+        && !target.trim().is_empty()
+        && held.account.as_deref() != Some(target)
+        && switch_offer(held) == Some(target)
+}
+
+pub fn switch_held_account(
+    journal: &mut impl Durable,
+    task: &str,
+    target: &str,
+    now: u64,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::event!("pool.switch_requested", "task": task, "target": target, "now": now);
+    let Some(mut held) = assignment(journal, task)? else {
+        return Ok(false);
+    };
+    if !can_switch_held(&held, target) {
+        return Ok(false);
+    }
+    let weighed = weigh(journal, &held.pool, task)?;
+    let exhausted = held.account.clone().unwrap_or_default();
+    let eligible = widest_sibling(
+        &states(&weighed, &held.pool, Some(now)),
+        request(journal, task)?,
+        &exhausted,
+    );
+    let target_available = available(journal, target, &held.pool, now)?;
+    if !target_available && eligible != Some(target) {
+        return Ok(false);
+    }
+    let point = held
+        .resume
+        .as_ref()
+        .map(|resume| resume.point.clone())
+        .unwrap_or_else(|| super::interrupted_point(journal, task).unwrap_or_default());
+    let recovery = super::recovery_change(journal, task, RecoveryState::Interrupted)
+        .ok()
+        .and_then(Result::ok)
+        .into_iter()
+        .collect();
+    held.account = Some(target.to_owned());
+    held.held = false;
+    held.cut_off = false;
+    held.offers.clear();
+    held.blocked = None;
+    held.resume = None;
+    dispatch_turn(journal, task, held, &point, recovery)?;
+    orbist_trace::event!("pool.switch_applied", "task": task, "target": target);
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests;

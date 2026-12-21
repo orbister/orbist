@@ -359,6 +359,8 @@ mod recorded {
                 "System 1 requires an available API token for a configured provider",
                 "Enable System 1, off",
                 "Applied revision 0",
+                "Connection check",
+                "Sample comparison · local estimate",
             ],
         );
         click(cx, "Decision & extraction chain: Cheapest slotted");

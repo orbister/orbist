@@ -23,6 +23,9 @@ pub struct Forms {
     pub base: Entity<InputState>,
     pub account_value: Entity<InputState>,
     pub api_key: Entity<InputState>,
+    pub system1_key: Entity<InputState>,
+    pub budget: Entity<InputState>,
+    pub sim_prompt: Entity<InputState>,
     pub secret_name: Entity<InputState>,
     pub secret_value: Entity<InputState>,
     pub search_provider: Entity<InputState>,
@@ -65,6 +68,9 @@ impl Forms {
             base: input("https://example.com/v1", false),
             account_value: input("", false),
             api_key: input(tr!("API key"), true),
+            system1_key: input(tr!("Provider API key"), true),
+            budget: input("5.00", false),
+            sim_prompt: input(tr!("Sample task to simulate"), false),
             secret_name: input(tr!("NAME"), false),
             secret_value: input(tr!("Value"), true),
             search_provider: input(tr!("Service name"), false),
@@ -366,6 +372,99 @@ impl Shell {
                 None
             }
             Intent::SaveAccount => self.save_account(cx),
+            Intent::EditBudget => {
+                let current = self.sources().models().ask_above.unwrap_or_default();
+                self.forms
+                    .budget
+                    .update(cx, |input, cx| input.set_value(current, window, cx));
+                None
+            }
+            Intent::CancelBudget | Intent::ClearBudget => {
+                self.forms
+                    .budget
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                None
+            }
+            Intent::SaveBudget => {
+                let raw = self.forms.budget.read(cx).value().trim().to_owned();
+                match self.sources().set_budget(&raw) {
+                    Ok(()) => {
+                        self.pages.budget_editing = false;
+                        self.pages.budget_error = None;
+                        self.forms
+                            .budget
+                            .update(cx, |input, cx| input.set_value("", window, cx));
+                    }
+                    Err(error) => {
+                        self.pages.budget_error = Some(error);
+                    }
+                }
+                None
+            }
+            Intent::System1(config) if !config.enabled => {
+                self.forms
+                    .system1_key
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                None
+            }
+            Intent::System1CancelSetup | Intent::System1SetupProvider(_) => {
+                self.forms
+                    .system1_key
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                None
+            }
+            Intent::System1SaveAndEnable => {
+                let key = self.forms.system1_key.read(cx).value().trim().to_owned();
+                let Some(setup) = self.pages.system1_setup.clone() else {
+                    return None;
+                };
+                let board = self.sources().models();
+                let current_machine = board
+                    .system1
+                    .as_ref()
+                    .map(|s| s.machine.as_str())
+                    .unwrap_or_default();
+                if current_machine != setup.machine {
+                    self.pages.system1_setup = None;
+                    self.forms
+                        .system1_key
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                    return None;
+                }
+                let Some(provider) = board.system1_providers.get(setup.provider_index) else {
+                    if let Some(active) = &mut self.pages.system1_setup {
+                        active.error = Some(tr!("Choose an eligible provider first.").to_owned());
+                    }
+                    return None;
+                };
+                if key.is_empty() {
+                    if let Some(active) = &mut self.pages.system1_setup {
+                        active.error = Some(tr!("Enter your API key to continue.").to_owned());
+                    }
+                    return None;
+                }
+                if let Err(error) = self.sources().save_system1_token(&provider.key_name, &key) {
+                    if let Some(active) = &mut self.pages.system1_setup {
+                        active.error = Some(error);
+                    }
+                    return None;
+                }
+                self.forms
+                    .system1_key
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                match self.sources().edit_system1(&setup.pending_config) {
+                    Ok(()) => {
+                        self.pages.system1_setup = None;
+                        self.pages.settings_error = None;
+                    }
+                    Err(error) => {
+                        if let Some(active) = &mut self.pages.system1_setup {
+                            active.error = Some(error);
+                        }
+                    }
+                }
+                None
+            }
             Intent::CustomEndpoint(_) => {
                 self.forms
                     .api_key

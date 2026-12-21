@@ -218,6 +218,90 @@ fn settings_state(name: &str) -> Option<State> {
             ..open(Overlay::Settings)
         });
     }
+    if name == "settings-limits-unset" {
+        let workspace = FixtureWorkspace::every_state();
+        workspace.settings_data.models.borrow_mut().ask_above = None;
+        return Some(State {
+            workspace,
+            tab: Some(SettingsTab::Limits),
+            ..open(Overlay::Settings)
+        });
+    }
+    if name == "settings-limits-unset-de" {
+        let workspace = FixtureWorkspace::every_state();
+        workspace.settings_data.models.borrow_mut().ask_above = None;
+        return Some(State {
+            workspace,
+            prepare: Some(|shell, window, cx| {
+                crate::locale::choose("Deutsch");
+                shell.show_settings(SettingsTab::Limits, window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    if name == "settings-limits-scale" {
+        let workspace = FixtureWorkspace::every_state();
+        workspace.settings_data.models.borrow_mut().ask_above = Some("1234567.89".to_owned());
+        return Some(State {
+            workspace,
+            prepare: Some(|shell, window, cx| {
+                shell.run_setting(&Intent::Size(150), window, cx);
+                shell.show_settings(SettingsTab::Limits, window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    if name == "settings-token-setup" {
+        let workspace = FixtureWorkspace::every_state();
+        {
+            let mut models = workspace.settings_data.models.borrow_mut();
+            for provider in &mut models.system1_providers {
+                provider.token_present = false;
+            }
+        }
+        return Some(State {
+            workspace,
+            prepare: Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Models, window, cx);
+                let config = shell
+                    .sources()
+                    .models()
+                    .system1
+                    .map(|s| crate::sources::System1Config {
+                        enabled: true,
+                        ..s.effective
+                    });
+                if let Some(config) = config {
+                    shell.run_setting(&Intent::System1(config), window, cx);
+                }
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    if name == "settings-routing-sim" {
+        let workspace = FixtureWorkspace::every_state();
+        {
+            let mut models = workspace.settings_data.models.borrow_mut();
+            models.levels = crate::sources::LEVELS
+                .iter()
+                .map(|level| crate::sources::Level {
+                    name: (*level).to_owned(),
+                    preferred: "Unassigned".to_owned(),
+                    fallback: "Not configured".to_owned(),
+                    reasoning: "Default".to_owned(),
+                })
+                .collect();
+            models.available_models.clear();
+        }
+        return Some(State {
+            workspace,
+            prepare: Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Routing, window, cx);
+                shell.run_setting(&Intent::RunSimulation, window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
     if let Some(tab) = settings_tab(name) {
         let mut state = open(Overlay::Settings);
         state.tab = Some(tab);

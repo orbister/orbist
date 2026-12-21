@@ -1503,6 +1503,17 @@ impl Workspace for LiveWorkspace {
             } else if card.chip == Chip::Attention && answer == "Retry" {
                 let task = id.strip_prefix("checkpoint/").unwrap_or(&id).to_owned();
                 ("retry", LocalRequest::Retry { task })
+            } else if card.chip == Chip::Attention
+                && let Some(task) = id.strip_prefix("pool/")
+                && let Some(account) = answer.strip_prefix("Switch to ")
+            {
+                (
+                    "switch_account",
+                    LocalRequest::SwitchHeldAccount {
+                        task: task.to_owned(),
+                        account: account.to_owned(),
+                    },
+                )
             } else if card.chip == Chip::Merge
                 && let Some(task) = id.strip_prefix("delivery/")
             {

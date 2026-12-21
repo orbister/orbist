@@ -248,6 +248,18 @@ pub enum Intent {
     Reasoning(ModelSlot, usize),
     Summarize(usize),
     System1(System1Config),
+    System1SetupProvider(usize),
+    System1SaveAndEnable,
+    System1CancelSetup,
+    System1TestConnection,
+    EditBudget,
+    CancelBudget,
+    SaveBudget,
+    ClearBudget,
+    SimKind(usize),
+    SimLevel(usize),
+    SimStage(usize),
+    RunSimulation,
     Fleet(orbist_protocol::fleet::Action),
     Reporting(bool),
     ApproveReporting,
@@ -390,6 +402,14 @@ impl HomeImport {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct System1Setup {
+    pub machine: String,
+    pub provider_index: usize,
+    pub pending_config: System1Config,
+    pub error: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct PageState {
@@ -400,6 +420,15 @@ pub struct PageState {
     pub custom_endpoint: bool,
     pub pi_provider: Option<&'static str>,
     pub vault_notice: Option<String>,
+    pub budget_editing: bool,
+    pub budget_error: Option<String>,
+    pub system1_setup: Option<System1Setup>,
+    pub system1_test: Option<String>,
+    pub route_sim: Option<crate::sources::RouteSimulationView>,
+    pub route_sim_kind: usize,
+    pub route_sim_level: usize,
+    pub route_sim_stage: usize,
+    pub route_sim_error: Option<String>,
     pub tab: SettingsTab,
     pub cloud: crate::cloud::State,
     pub period: u16,
@@ -441,6 +470,12 @@ impl PageState {
         self.account_edit = None;
         self.custom_endpoint = false;
         self.vault_notice = None;
+        self.budget_editing = false;
+        self.budget_error = None;
+        self.system1_setup = None;
+        self.system1_test = None;
+        self.route_sim = None;
+        self.route_sim_error = None;
         orbist_trace::skip!(
             "PageState::open is a storage helper and its caller records the resulting transition"
         );
@@ -468,6 +503,15 @@ impl Default for PageState {
             custom_endpoint: false,
             pi_provider: None,
             vault_notice: None,
+            budget_editing: false,
+            budget_error: None,
+            system1_setup: None,
+            system1_test: None,
+            route_sim: None,
+            route_sim_kind: 0,
+            route_sim_level: 1,
+            route_sim_stage: 1,
+            route_sim_error: None,
             cloud: crate::cloud::State::default(),
             period: 30,
             pending_mcp: None,
@@ -695,7 +739,103 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
     toggle_menu(intent, state);
     match intent {
         Intent::Fleet(action) => state.settings_error = sources.fleet_action(action).err(),
-        Intent::System1(config) => state.settings_error = sources.edit_system1(config).err(),
+        Intent::System1(config) => {
+            if config.enabled
+                && let Some(snapshot) = sources.models().system1
+            {
+                let providers = sources.models().system1_providers;
+                let ready = providers.iter().any(|p| p.token_present);
+                if !ready && !providers.is_empty() {
+                    state.system1_setup = Some(System1Setup {
+                        machine: snapshot.machine,
+                        provider_index: 0,
+                        pending_config: config.clone(),
+                        error: None,
+                    });
+                    state.settings_error = None;
+                    return Effect::None;
+                }
+            }
+            if !config.enabled && state.system1_setup.is_some() {
+                state.system1_setup = None;
+                state.settings_error = None;
+                return Effect::None;
+            }
+            state.settings_error = sources.edit_system1(config).err();
+            if state.settings_error.is_none() {
+                state.system1_setup = None;
+            }
+        }
+        Intent::System1SetupProvider(index) => {
+            if let Some(setup) = &mut state.system1_setup {
+                setup.provider_index = *index;
+                setup.error = None;
+            }
+        }
+        Intent::System1CancelSetup => {
+            state.system1_setup = None;
+            state.settings_error = None;
+        }
+        Intent::System1TestConnection => {
+            state.system1_test = Some(
+                sources
+                    .test_system1_local()
+                    .unwrap_or_else(|error| error),
+            );
+        }
+        Intent::SimKind(index) => {
+            state.route_sim_kind = *index;
+            state.route_sim_error = None;
+        }
+        Intent::SimLevel(index) => {
+            state.route_sim_level = *index;
+            state.route_sim_error = None;
+        }
+        Intent::SimStage(index) => {
+            state.route_sim_stage = *index;
+            state.route_sim_error = None;
+        }
+        Intent::RunSimulation => {
+            let kind = crate::sources::SIM_KINDS
+                .get(state.route_sim_kind)
+                .copied()
+                .unwrap_or("Build");
+            let level = crate::sources::LEVELS
+                .get(state.route_sim_level)
+                .copied()
+                .unwrap_or("Medium");
+            let stage = crate::sources::SIM_STAGES
+                .get(state.route_sim_stage)
+                .copied()
+                .unwrap_or("Build");
+            match sources.simulate_route(kind, level, stage) {
+                Ok(sim) => {
+                    state.route_sim = Some(sim);
+                    state.route_sim_error = None;
+                }
+                Err(error) => {
+                    state.route_sim_error = Some(error);
+                }
+            }
+        }
+        Intent::EditBudget => {
+            state.budget_editing = true;
+            state.budget_error = None;
+        }
+        Intent::CancelBudget => {
+            state.budget_editing = false;
+            state.budget_error = None;
+        }
+        Intent::ClearBudget => {
+            match sources.set_budget("") {
+                Ok(()) => {
+                    state.budget_editing = false;
+                    state.budget_error = None;
+                }
+                Err(error) => state.budget_error = Some(error),
+            }
+        }
+        Intent::SaveBudget | Intent::System1SaveAndEnable => {}
         Intent::Cloud(action) => state.cloud.apply(action, sources),
         Intent::Open(tab) => state.open(*tab, sources),
         Intent::Theme(..)
