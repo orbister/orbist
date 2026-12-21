@@ -1718,3 +1718,95 @@ fn live_n11_import_from_projects(cx: &mut TestAppContext) {
     assert!(!seen(cx, ack));
     assert!(seen(cx, "Import disabled"));
 }
+
+#[gpui::test]
+fn panels_persist_across_restart_and_stay_local_with_remote_selected(cx: &mut TestAppContext) {
+    orbist_trace::skip!("Verify panel layout stays local and persists across restart");
+    let folder = tempfile::tempdir().unwrap();
+    let served = Served::new(folder.path(), Programs::none());
+    let (home, peer, mut studio, _) = enroll(&served);
+
+    {
+        let (shell, cx) = window(cx, &served);
+        press(cx, "enter");
+        show_settings(&shell, cx, SettingsTab::Intelligence);
+        select_studio(&shell, cx);
+        show_settings(&shell, cx, SettingsTab::Routing);
+        assert_seen(cx, &["Editing studio"]);
+
+        show_settings(&shell, cx, SettingsTab::Panels);
+        assert!(!seen(cx, "Editing studio"));
+        assert!(!seen(cx, "Device"));
+        assert_seen(
+            cx,
+            &[
+                "Window preview: 3 left, 3 right",
+                "Default layout · On this computer",
+            ],
+        );
+
+        click(cx, "Activity: Collapsed");
+        click(cx, "Tasks: Move");
+        click(cx, "Tasks: Move");
+        assert_seen(
+            cx,
+            &[
+                "Window preview: 1 left, 4 right",
+                "1 left · 4 right · 2 hidden",
+                "Customized · On this computer",
+                "Activity: left rail, Hidden",
+                "Tasks: right rail, Collapsed",
+            ],
+        );
+
+        show_settings(&shell, cx, SettingsTab::Routing);
+        assert_seen(cx, &["Editing studio"]);
+    }
+
+    served.seed(move |coordinator| {
+        run_exchange(coordinator, &home, &mut studio, &peer, Timestamp(now_ms()));
+        assert!(
+            studio.take_control().is_none(),
+            "local panel changes must never dispatch remote device settings"
+        );
+    });
+
+    {
+        let (shell, cx) = window(cx, &served);
+        show_settings(&shell, cx, SettingsTab::Panels);
+        assert_seen(
+            cx,
+            &[
+                "Window preview: 1 left, 4 right",
+                "1 left · 4 right · 2 hidden",
+                "Customized · On this computer",
+                "Activity: left rail, Hidden",
+                "Tasks: right rail, Collapsed",
+            ],
+        );
+
+        click(cx, "Reset to defaults: Reset");
+        assert_seen(
+            cx,
+            &[
+                "Window preview: 3 left, 3 right",
+                "3 left · 3 right · 1 hidden",
+                "Default layout · On this computer",
+            ],
+        );
+    }
+
+    {
+        let (shell, cx) = window(cx, &served);
+        show_settings(&shell, cx, SettingsTab::Panels);
+        assert_seen(
+            cx,
+            &[
+                "Window preview: 3 left, 3 right",
+                "Default layout · On this computer",
+                "Activity: left rail, Collapsed",
+                "Tasks: left rail, Collapsed",
+            ],
+        );
+    }
+}

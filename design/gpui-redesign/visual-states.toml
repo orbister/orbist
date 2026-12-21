@@ -340,6 +340,17 @@ width = 1280
 height = 1900
 
 [[state]]
+name = "settings-keyboard-de"
+width = 1540
+height = 1100
+design = "Settings"
+
+[[state.board]]
+file = "Set-Keyboard.dc.html"
+width = 1280
+height = 1900
+
+[[state]]
 name = "settings-appearance"
 width = 1280
 height = 1720
@@ -353,6 +364,17 @@ height = 1720
 [[state]]
 name = "settings-panels"
 width = 1280
+height = 1040
+design = "Settings"
+
+[[state.board]]
+file = "Set-Panels.dc.html"
+width = 1280
+height = 1040
+
+[[state]]
+name = "settings-panels-de"
+width = 1540
 height = 1040
 design = "Settings"
 

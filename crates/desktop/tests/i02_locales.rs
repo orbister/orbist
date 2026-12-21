@@ -201,3 +201,22 @@ fn only_trace_skip_reasons_escape_the_view_text_check() {
         .collect();
     assert_eq!(flags, [(true, true), (false, true)]);
 }
+
+#[test]
+fn settings_labels_and_distinct_weekdays_exist_in_every_locale() {
+    for &(_, code) in orbist_desktop::locale::LOCALES {
+        let messages = locale(code);
+        for key in [
+            "Setup",
+            "History",
+            "Notes",
+            "Draft",
+            "Find a setting",
+            "Optional condition",
+        ] {
+            assert!(!messages[key].is_empty(), "{code}: {key}");
+        }
+        let days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(|key| &messages[key]);
+        assert_eq!(days.into_iter().collect::<BTreeSet<_>>().len(), 7, "{code}");
+    }
+}
