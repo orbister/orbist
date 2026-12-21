@@ -279,13 +279,17 @@ pub fn enable_runbook(
 
 pub fn applicable(home: &Coordinator, project: ProjectId) -> Result<Vec<String>, ReplicaError> {
     let mut known: Vec<String> = journal::get(home, &lessons_key(project))?.unwrap_or_default();
-    let books = journal::list::<Runbook>(home, &runbook_prefix(project))?;
-    known.extend(
-        books
-            .into_iter()
-            .filter(|book| book.enabled)
-            .map(|book| format!("{}: {}", book.name, book.steps)),
-    );
+    for (key, book) in journal::entries::<Runbook>(home, &runbook_prefix(project))? {
+        let marker = format!("{}/{key}", super::skills::MIGRATED_RUNBOOKS_KEY);
+        if book.enabled && !journal::get::<bool>(home, &marker)?.unwrap_or(false) {
+            known.push(format!("{}: {}", book.name, book.steps));
+        }
+    }
+    for skill in super::skills::enabled_journal_skills(home, project)? {
+        if skill.origin == super::SkillOrigin::MigratedRunbook {
+            known.push(format!("{}: {}", skill.name, skill.body));
+        }
+    }
     Ok(known)
 }
 

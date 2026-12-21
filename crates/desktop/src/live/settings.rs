@@ -3466,16 +3466,9 @@ impl RunbookSource for Home {
 
     fn copy_runbook_result(&self, name: &str) -> Result<String, String> {
         orbist_trace::skip!("Copy is recorded by the coordinator");
-        let project = match report(
-            work::selected(&self.coordinator(), "local"),
-            "read selection",
-        ) {
-            Some(NavigationTarget::Project(id)) => id.0,
-            _ => 0,
-        };
         match self.link.request(LocalRequest::CopySkill {
             name: name.to_owned(),
-            project,
+            project: 0,
         })? {
             LocalReply::Output(value) => value
                 .get("skill")

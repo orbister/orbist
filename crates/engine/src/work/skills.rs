@@ -13,7 +13,7 @@ use crate::journal;
 
 const SKILL_PREFIX: &str = "skill/";
 const SKILL_ENABLED_PREFIX: &str = "skill-enabled/";
-const MIGRATED_RUNBOOKS_KEY: &str = "skills/migrated-runbooks-v1";
+pub(super) const MIGRATED_RUNBOOKS_KEY: &str = "skills/migrated-runbooks-v1";
 const RUNBOOK_PREFIX: &str = "runbook/";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -484,14 +484,15 @@ pub fn migrate_runbooks_to_skills(
     home: &mut Coordinator,
     data: &Path,
 ) -> Result<usize, MemoryError> {
-    if journal::get::<bool>(home, MIGRATED_RUNBOOKS_KEY)?.unwrap_or(false) {
-        return Ok(0);
-    }
     let mut changes = Vec::new();
-    let mut files_to_write = Vec::new();
+
     let mut migrated = 0usize;
     let mut seen_keys = BTreeSet::new();
     for (key, book) in journal::entries::<Runbook>(home, RUNBOOK_PREFIX)? {
+        let marker = format!("{MIGRATED_RUNBOOKS_KEY}/{key}");
+        if journal::get::<bool>(home, &marker)?.unwrap_or(false) {
+            continue;
+        }
         let Some(rest) = key.strip_prefix(RUNBOOK_PREFIX) else {
             continue;
         };
@@ -501,6 +502,7 @@ pub fn migrate_runbooks_to_skills(
         let Ok(project_id) = project_str.parse::<u64>() else {
             continue;
         };
+        changes.push(journal::put(marker, &true)?);
         let slug = runbook_to_skill_slug(&book.name);
         let is_built_in = project_id == 0 && BUILT_IN.iter().any(|entry| entry.0 == book.name);
         if is_built_in {
@@ -510,8 +512,28 @@ pub fn migrate_runbooks_to_skills(
                 migrated += 1;
             }
         } else {
+            let base = slug;
+            let mut slug = base.clone();
+            let mut suffix = 1;
+            while !is_valid_skill_slug(&slug)
+                || seen_keys.contains(&skill_key(ProjectId(project_id), &slug))
+                || journal::get::<SkillRecord>(home, &skill_key(ProjectId(project_id), &slug))?
+                    .is_some()
+                || (project_id == 0
+                    && (personal_skills_dir(data)
+                        .join(&slug)
+                        .join("SKILL.md")
+                        .exists()
+                        || BUILT_IN
+                            .iter()
+                            .any(|entry| runbook_to_skill_slug(entry.0) == slug)))
+            {
+                suffix += 1;
+                slug = format!("{base}-{suffix}");
+            }
             let sk = skill_key(ProjectId(project_id), &slug);
-            if seen_keys.insert(sk.clone()) && journal::get::<SkillRecord>(home, &sk)?.is_none() {
+            seen_keys.insert(sk.clone());
+            {
                 let record = SkillRecord {
                     slug: slug.clone(),
                     name: book.name.clone(),
@@ -535,17 +557,16 @@ pub fn migrate_runbooks_to_skills(
                     &book.enabled,
                 )?);
                 if project_id == 0 {
-                    files_to_write.push(record);
+                    write_personal_skill_file(data, &record)?;
                 }
                 migrated += 1;
             }
         }
     }
-    changes.push(journal::put(MIGRATED_RUNBOOKS_KEY.to_owned(), &true)?);
-    home.commit_with(None, &changes)?;
-    for record in files_to_write {
-        drop(write_personal_skill_file(data, &record));
+    if changes.is_empty() {
+        return Ok(0);
     }
+    home.commit_with(None, &changes)?;
     orbist_trace::event!("skills.runbooks_migrated", "count": migrated);
     Ok(migrated)
 }
@@ -609,6 +630,10 @@ pub fn list_skills(
     }
 
     for (key, book) in journal::entries::<Runbook>(home, RUNBOOK_PREFIX)? {
+        let marker = format!("{MIGRATED_RUNBOOKS_KEY}/{key}");
+        if journal::get::<bool>(home, &marker)?.unwrap_or(false) {
+            continue;
+        }
         let Some(rest) = key.strip_prefix(RUNBOOK_PREFIX) else {
             continue;
         };
@@ -673,6 +698,7 @@ pub fn list_skills(
         }
     }
 
+    skills.sort_by_key(|skill| skill.origin == SkillOrigin::BuiltIn);
     Ok(skills)
 }
 
@@ -813,11 +839,10 @@ pub fn copy_built_in_skill(
     let exists_journal =
         journal::get::<SkillRecord>(home, &skill_key(ProjectId(target_project), &copy_slug))?
             .is_some();
-    let exists_legacy = journal::get::<Runbook>(
-        home,
-        &runbook_key_pub(ProjectId(target_project), &copy_name),
-    )?
-    .is_some();
+    let legacy = runbook_key_pub(ProjectId(target_project), &copy_name);
+    let exists_legacy = journal::get::<Runbook>(home, &legacy)?.is_some()
+        && !journal::get::<bool>(home, &format!("{MIGRATED_RUNBOOKS_KEY}/{legacy}"))?
+            .unwrap_or(false);
     let exists_disk = target_project == 0
         && personal_skills_dir(data)
             .join(&copy_slug)

@@ -1213,7 +1213,23 @@ fn append_inventory(
     };
     for skill in work::list_skills(home, data, project_id)?
         .into_iter()
-        .filter(|skill| skill.enabled && skill.slug != "orbist-config")
+        .filter(|skill| {
+            let source = if let Some(id) = skill.project {
+                if Some(id) != project_id || skill.origin == work::SkillOrigin::MigratedRunbook {
+                    return false;
+                }
+                work::Source::Project
+            } else if skill.origin == work::SkillOrigin::BuiltIn {
+                work::Source::BuiltIn
+            } else {
+                work::Source::Personal
+            };
+            skill.enabled
+                && skill.slug != "orbist-config"
+                && skills
+                    .iter()
+                    .any(|selected| selected.name == skill.slug && selected.source == source)
+        })
     {
         context.push('\n');
         context.push_str(&skill.body);

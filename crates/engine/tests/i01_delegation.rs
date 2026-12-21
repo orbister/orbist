@@ -326,6 +326,57 @@ fn teach_and_recall() {
 }
 
 #[test]
+fn migrated_skills_survive_restart_without_reviving_disabled_or_deleted_guidance() {
+    let path = scratch("restart-skills");
+    let data = path.join("data");
+    let project = ProjectId(7);
+    let mut first = home(&path);
+    work::save_runbook(&mut first, project, "First check", "Read notes").unwrap();
+    work::save_runbook(&mut first, project, "First-check", "Read tasks").unwrap();
+    work::enable_runbook(&mut first, project, "First-check", false).unwrap();
+    work::copy_runbook(&mut first, ProjectId(0), "Delivery judgment", ProjectId(0)).unwrap();
+    assert_eq!(
+        work::migrate_runbooks_to_skills(&mut first, &data).unwrap(),
+        3
+    );
+    drop(first);
+    let mut second = home(&path);
+    let records = work::list_skills(&second, &data, Some(project.0)).unwrap();
+    let active = records.iter().find(|s| s.name == "First check").unwrap();
+    let disabled = records.iter().find(|s| s.name == "First-check").unwrap();
+    assert_ne!(active.slug, disabled.slug);
+    assert!(active.enabled);
+    assert!(!disabled.enabled);
+    let bank =
+        work::skill_bank(&second, &data, "local", NavigationTarget::Project(project)).unwrap();
+    assert!(bank.iter().any(|s| s.name == active.slug));
+    assert!(!bank.iter().any(|s| s.name == disabled.slug));
+    assert!(
+        !work::skill_bank(&second, &data, "local", TARGET)
+            .unwrap()
+            .iter()
+            .any(|s| s.name == active.slug)
+    );
+    work::toggle_skill(&mut second, project.0, &active.slug, false).unwrap();
+    assert!(work::applicable(&second, project).unwrap().is_empty());
+    work::delete_skill(&mut second, &data, 0, "my-delivery-judgment").unwrap();
+    drop(second);
+    let mut third = home(&path);
+    assert_eq!(
+        work::migrate_runbooks_to_skills(&mut third, &data).unwrap(),
+        0
+    );
+    assert!(
+        !work::list_skills(&third, &data, None)
+            .unwrap()
+            .iter()
+            .any(|s| s.slug == "my-delivery-judgment")
+    );
+    assert_eq!(orbist_engine::desktop::runbooks(&third).unwrap().len(), 3);
+    work::copy_built_in_skill(&mut third, &data, "Delivery judgment", 0).unwrap();
+}
+
+#[test]
 fn runbooks_migrate_once_into_skills_and_duplicate_copy_returns_already_exists() {
     let path = scratch("migrate-skills");
     let mut home = home(&path);

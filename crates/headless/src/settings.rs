@@ -817,7 +817,11 @@ fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> L
             steps,
         } => work::save_runbook(home, ProjectId(project), &name, &steps).map_err(text),
         LocalRequest::ListSkills { project } => {
-            drop(work::migrate_runbooks_to_skills(home, data));
+            if let Err(error) = work::migrate_runbooks_to_skills(home, data) {
+                return LocalReply::Refused {
+                    reason: text(error),
+                };
+            }
             let folder = work::personal_skills_dir(data)
                 .to_string_lossy()
                 .into_owned();
