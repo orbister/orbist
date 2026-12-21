@@ -655,3 +655,24 @@ fn parse_models_list(value: &Value) -> Vec<Model> {
     }
     models
 }
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    #[kani::proof]
+    fn window_id__reset_minutes() {
+        let reset: u64 = kani::any();
+        let explicit = kani::any();
+        assert!(window_id(kani::any(), Some(explicit)) == explicit);
+        assert!(window_id(None, None) == 1);
+        let key = window_id(Some(reset), None);
+        assert!(key >= 1);
+        if key == 1 {
+            assert!(reset < 120_000);
+        } else {
+            assert!(key * 60_000 <= reset && reset - key * 60_000 < 60_000);
+        }
+    }
+}
