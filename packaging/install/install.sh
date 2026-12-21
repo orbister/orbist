@@ -255,7 +255,7 @@ voice_deps_hint() {
         if command -v brew >/dev/null 2>&1; then
             wh_cmd="brew install whisper-cpp"
         else
-            wh_cmd="git clone --depth 1 --branch v1.7.5 https://github.com/ggml-org/whisper.cpp && cmake -B whisper.cpp/build whisper.cpp -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON && cmake --build whisper.cpp/build --target whisper-cli && install -Dm755 whisper.cpp/build/bin/whisper-cli \"$prefix/bin/whisper-cli\""
+            wh_cmd="git clone --depth 1 --branch v1.7.5 https://github.com/ggml-org/whisper.cpp && cmake -B whisper.cpp/build whisper.cpp -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON && cmake --build whisper.cpp/build --target whisper-cli && install -Dm755 whisper.cpp/build/bin/whisper-cli \"$prefix/bin/whisper-cli\""
         fi
         voice_hint="${voice_hint:+$voice_hint; }$wh_cmd"
     fi
@@ -339,9 +339,11 @@ provision_voice_deps() {
         elif command -v git >/dev/null 2>&1 && command -v cmake >/dev/null 2>&1 &&
             { command -v c++ >/dev/null 2>&1 || command -v g++ >/dev/null 2>&1 || command -v clang++ >/dev/null 2>&1; }; then
             echo 'Provisioning whisper-cli from whisper.cpp source...'
+            whisper_commit=51c6961c7b64b406833f4b6a4a20e67142f69225
             wh_work=$(mktemp -d)
             if git clone --depth 1 --branch v1.7.5 https://github.com/ggml-org/whisper.cpp "$wh_work/src" &&
-                cmake -B "$wh_work/build" "$wh_work/src" -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON &&
+                [ "$(git -C "$wh_work/src" rev-parse HEAD)" = "$whisper_commit" ] &&
+                cmake -B "$wh_work/build" "$wh_work/src" -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON &&
                 cmake --build "$wh_work/build" --target whisper-cli &&
                 [ -x "$wh_work/build/bin/whisper-cli" ]; then
                 mkdir -p "$prefix/bin"
