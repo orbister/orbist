@@ -48,6 +48,7 @@ type QuotaResult = (
 mod webhook;
 pub(crate) enum Report {
     Webhook(webhook::Delivery),
+    Review(TaskId, u64, Sender<Result<(), Refusal>>),
     Authorize(String, Sender<Result<(), orbist_protocol::Refusal>>),
     Session(String, String),
     Observation(String, execution::limits::Observation),
@@ -68,6 +69,7 @@ impl Report {
     fn authority(&self, home: &Coordinator) -> Result<(), Refusal> {
         orbist_trace::skip!("Read-only caller check before processing service reports");
         match self {
+            Self::Review(task, ..) => home.check_caller(&task.0),
             Self::Authorize(task, _) | Self::Ask(task, ..) | Self::Done(task, ..) => {
                 home.check_caller(task)
             }
@@ -620,7 +622,7 @@ impl Service {
         if self.may_publish(home)
             && self
                 .delivery
-                .advance(home, &self.data, &self.programs)
+                .advance(home, &self.data, &self.programs, &self.reports)
                 .is_err()
         {
             orbist_trace::event!("delivery.storage_error");
@@ -812,7 +814,7 @@ impl Service {
     fn defer_fenced_report(&mut self, report: Report) {
         orbist_trace::event!("service.report_fenced");
         match report {
-            Report::Authorize(_, answer) => {
+            Report::Review(_, _, answer) | Report::Authorize(_, answer) => {
                 answer.send(Err(Refusal::StaleGeneration)).ok();
             }
             Report::Ask(_, _, answer) => {
@@ -834,6 +836,17 @@ impl Service {
             return;
         }
         let recorded = match report {
+            Report::Review(task, version, answer) => {
+                let result = authority.and_then(|()| {
+                    delivery::authorize_review(home, &task, version)
+                        .ok()
+                        .filter(|allowed| *allowed)
+                        .map(drop)
+                        .ok_or(Refusal::Revoked)
+                });
+                answer.send(result).ok();
+                return;
+            }
             Report::Authorize(task, answer) => {
                 let result = authority.and_then(|()| authorize_launch(home, &task));
                 answer.send(result).ok();
