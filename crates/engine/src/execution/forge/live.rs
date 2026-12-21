@@ -46,6 +46,8 @@ pub struct Release {
     pub login: String,
     pub pr: String,
     pub reviewer: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reviewing: String,
     pub merged: String,
     pub step: Step,
     pub pending: bool,
@@ -99,6 +101,7 @@ impl Release {
             login: String::new(),
             pr: String::new(),
             reviewer: String::new(),
+            reviewing: String::new(),
             merged: String::new(),
             step: if project.settings.delivery == 1 {
                 Step::Check

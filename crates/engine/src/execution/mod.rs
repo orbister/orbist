@@ -119,6 +119,7 @@ pub use profile::{Profile, payload};
 pub use programs::Programs;
 pub use provision::{Dependency, ProvisionError, provision, provisioned};
 pub(crate) use quota::Stamp;
+pub(crate) use quota::shared_run_charged;
 pub use quota::{
     Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing,
     account_token_totals, admit_shared_run, allowance, apply_reading, charges, mark_stale,

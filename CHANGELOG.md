@@ -4,6 +4,11 @@
 
 ### Crew
 
+#### Fixes
+
+- Independent reviews wait for an eligible account and recheck project access before sending a patch.
+- Delegated work uses its own project account binding. Shared accounts count each workspace run once across restarts.
+
 #### Features
 
 - **Recover interrupted work** — Review runs that stopped unexpectedly and choose how to continue. Checkpoint restores are protected.
