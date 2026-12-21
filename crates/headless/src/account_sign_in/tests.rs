@@ -948,3 +948,43 @@ fn a_longer_link_replaces_an_offered_prefix_of_it() {
     super::refresh_link(&mut held, &first, true);
     assert_eq!(held.url.as_deref(), Some(link.as_str()));
 }
+
+#[test]
+fn an_earlier_vendor_link_does_not_hide_the_sign_in_link() {
+    let output = format!(
+        "Help: https://claude.ai/docs\nCallback: https://platform.claude.com/oauth/code/callback\nOpen {OPAQUE}\n"
+    );
+    let (url, declined, _) = relayed(&[output.as_bytes()]);
+    assert_eq!(url.as_deref(), Some(OPAQUE));
+    assert!(!declined);
+
+    let (url, declined, _) = relayed(&[
+        b"Help: https://claude.ai/docs\n",
+        format!("Open {OPAQUE}\n").as_bytes(),
+    ]);
+    assert_eq!(url.as_deref(), Some(OPAQUE));
+    assert!(!declined);
+}
+
+#[test]
+fn a_sign_in_link_followed_by_sentence_punctuation_is_offered() {
+    for suffix in [".", ",", ")", "]", ";", ".)"] {
+        let text = format!("Open ({OPAQUE}{suffix}\n");
+        let (url, declined, _) = relayed(&[text.as_bytes()]);
+        assert_eq!(url.as_deref(), Some(OPAQUE), "{suffix:?}");
+        assert!(!declined, "{suffix:?}");
+    }
+    let (url, declined, _) = relayed(&[format!("Open {OPAQUE}.").as_bytes()]);
+    assert_eq!(url, None);
+    assert!(!declined);
+}
+
+#[test]
+fn a_refused_extension_revokes_a_matching_valid_link_in_either_order() {
+    let base = "https://claude.ai/oauth/authorize?state=1";
+    let bad = "https://claude.ai/oauth/authorize?state=1&access_token=secret";
+    for output in [format!("{base}\n{bad}\n"), format!("{bad}\n{base}\n")] {
+        let (url, declined, _) = relayed(&[output.as_bytes()]);
+        assert_eq!((url, declined), (None, true), "{output}");
+    }
+}

@@ -79,6 +79,10 @@
 - **Sign in to provider accounts from Settings** — Run the sign-in on the host computer, see quota freshness and choose where each account is used.
 - **Connect a custom API endpoint** — Use a compatible endpoint with a key stored in the device vault.
 
+#### Fixes
+
+- **Keep scanning past unrelated vendor links during sign-in** — Informational vendor URLs or trailing sentence punctuation no longer hide the Claude sign-in link.
+
 ### Security
 
 #### Features
