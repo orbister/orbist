@@ -159,7 +159,8 @@ fn hide_irrelevant_skills() {
 fn approved_category_only_skill_requires_relevance_and_budget() {
     let mut b = bank();
     b.skills[1].keywords.clear();
-    let approved = Some(&["a".to_owned()][..]);
+    let ids = ["a".to_owned()];
+    let approved = Some(ids.as_slice());
     assert!(select(&b, "other", approved, 6).is_empty());
     assert!(select(&b, "RUST", approved, 4).is_empty());
     assert_eq!(select(&b, "RUST", approved, 5), vec![&b.skills[1]]);
