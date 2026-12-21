@@ -2347,8 +2347,7 @@ impl ModelSource for Home {
         let compare = detail("Preview").unwrap_or_else(|| tr!("Local and upstream").to_owned());
         let ask_above = limits
             .ask_above_micros
-            .map(execution::limits::format_budget_usd)
-            .or_else(|| detail("Budget"));
+            .map(execution::limits::format_budget_usd);
         if route.is_empty() {
             route.push((tr!("Route").into(), tr!("No recent tasks").into()));
         }

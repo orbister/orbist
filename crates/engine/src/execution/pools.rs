@@ -762,6 +762,17 @@ pub fn switch_held_account(
     target: &str,
     now: u64,
 ) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Standalone pool switch without desktop queue records");
+    switch_held_turn(journal, task, target, now, Vec::new())
+}
+
+pub(crate) fn switch_held_turn(
+    journal: &mut impl Durable,
+    task: &str,
+    target: &str,
+    now: u64,
+    mut changes: Vec<Change>,
+) -> Result<bool, ReplicaError> {
     orbist_trace::event!("pool.switch_requested", "task": task, "target": target, "now": now);
     let Some(mut held) = assignment(journal, task)? else {
         return Ok(false);
@@ -777,25 +788,19 @@ pub fn switch_held_account(
         &exhausted,
     );
     let target_available = available(journal, target, &held.pool, now)?;
-    if !target_available && eligible != Some(target) {
+    if !target_available || eligible != Some(target) {
         return Ok(false);
     }
-    let point = held.resume.as_ref().map_or_else(
-        || super::interrupted_point(journal, task).unwrap_or_default(),
-        |resume| resume.point.clone(),
-    );
-    let recovery = super::recovery_change(journal, task, RecoveryState::Interrupted)
-        .ok()
-        .and_then(Result::ok)
-        .into_iter()
-        .collect();
+    let point = match held.resume.take() {
+        Some(resume) => resume.point,
+        None => super::interrupted_point(journal, task)?,
+    };
+    let Ok(recovery) = super::recovery_change(journal, task, RecoveryState::Interrupted)? else {
+        return Ok(false);
+    };
+    changes.push(recovery);
     held.account = Some(target.to_owned());
-    held.held = false;
-    held.cut_off = false;
-    held.offers.clear();
-    held.blocked = None;
-    held.resume = None;
-    dispatch_turn(journal, task, held, &point, recovery)?;
+    dispatch_turn(journal, task, held, &point, changes)?;
     orbist_trace::event!("pool.switch_applied", "task": task, "target": target);
     Ok(true)
 }

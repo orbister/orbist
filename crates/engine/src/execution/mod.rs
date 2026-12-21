@@ -115,7 +115,7 @@ pub use pools::{
     register_pool, release_pool, resume_pools, select_account, set_account_metric,
     switch_held_account, switch_offer,
 };
-pub(crate) use pools::{disarm_switched_pool, fast_failure, resume_pool};
+pub(crate) use pools::{disarm_switched_pool, fast_failure, resume_pool, switch_held_turn};
 pub use profile::{Profile, payload};
 pub use programs::Programs;
 pub use provision::{Dependency, ProvisionError, provision, provisioned};

@@ -86,14 +86,11 @@ pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
         }
         CardKind::Attention if row.id.starts_with("pool/") => {
             let mut rendered = card(Chip::Attention);
-            if let Some((_, sibling)) = row.lead.split_once("Switch to ") {
-                let sibling = sibling.trim().trim_end_matches('.');
-                if !sibling.is_empty() {
-                    rendered = rendered
-                        .action(primary(&format!("Switch to {sibling}")))
-                        .action(secondary("Acknowledge", Hotkey::Primary("shift-m")));
-                    return rendered;
-                }
+            if let Some(offer) = &row.pool_switch {
+                rendered.switch_account = Some(offer.account.clone());
+                return rendered
+                    .action(primary(&format!("Switch to {}", offer.label)))
+                    .action(secondary("Acknowledge", Hotkey::Primary("shift-m")));
             }
             rendered.action(primary("Acknowledge"))
         }
@@ -273,6 +270,7 @@ mod tests {
 
     fn card(id: &str, task: &str, kind: CardKind, lead: &str) -> CardView {
         CardView {
+            pool_switch: None,
             id: id.to_owned(),
             task: task.to_owned(),
             kind,
@@ -475,13 +473,19 @@ mod tests {
 
     #[test]
     fn pool_hold_card_offers_switch_to_sibling_action() {
-        let row = card(
+        let mut row = card(
             "pool/t1",
             "t1",
             CardKind::Attention,
-            "Account pool on hold. Switch to work-b",
+            "Account pool on hold. Switch to stale-label",
         );
+        assert_eq!(super::render(&row, "Task", "Byline").actions.len(), 1);
+        row.pool_switch = Some(orbist_protocol::local::PoolSwitch {
+            account: "provider-id".into(),
+            label: "work-b".into(),
+        });
         let rendered = super::render(&row, "Task", "Byline");
+        assert_eq!(rendered.switch_account.as_deref(), Some("provider-id"));
         let labels: Vec<&str> = rendered
             .actions
             .iter()

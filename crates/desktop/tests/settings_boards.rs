@@ -104,7 +104,7 @@ fn intelligence_pages_preserve_controls(cx: &mut TestAppContext) {
         cx,
         &[
             "Setting Usage reporting",
-            "Silence (seconds)",
+            "Silence",
             "Context ceiling (tokens)",
         ],
     );

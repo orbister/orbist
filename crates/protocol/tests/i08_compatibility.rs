@@ -684,6 +684,7 @@ fn v0_1_0_decoder_reads_all_card_and_mate_variants() -> Result<(), Box<dyn std::
         CardKind::Unknown,
     ] {
         let card_value = serde_json::to_value(CardView {
+            pool_switch: None,
             id: "c".into(),
             task: "t".into(),
             kind,

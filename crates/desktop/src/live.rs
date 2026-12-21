@@ -958,7 +958,10 @@ impl LiveWorkspace {
         orbist_trace::skip!("Maps pool switch and delivery card answers to local requests");
         if card.chip == Chip::Attention
             && let Some(task) = id.strip_prefix("pool/")
-            && let Some(account) = answer.strip_prefix("Switch to ")
+            && let Some(account) = &card.switch_account
+            && card
+                .primary_action()
+                .is_some_and(|action| action.label == answer)
         {
             return Some((
                 "switch_account",
@@ -1835,6 +1838,7 @@ mod tests {
 
     fn card_view(id: &str, task: &str, kind: CardKind, lead: &str, update: &str) -> CardView {
         CardView {
+            pool_switch: None,
             id: id.to_owned(),
             task: task.to_owned(),
             kind,

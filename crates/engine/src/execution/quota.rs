@@ -421,9 +421,10 @@ fn charge_once(ledger: &mut Ledger, charge: &str, amount: u64, at: u64) -> bool 
     }
     ledger.charges.push(charge.to_owned());
     ledger.costs.push(amount);
-    let money = ledger
-        .price
-        .map(|price| amount.saturating_mul(price) / PRICED_TOKENS);
+    let money = ledger.price.map(|price| {
+        let micros = (u128::from(amount) * u128::from(price)).div_ceil(u128::from(PRICED_TOKENS));
+        u64::try_from(micros).unwrap_or(u64::MAX)
+    });
     ledger.stamps.insert(
         charge.to_owned(),
         Stamp {
@@ -643,6 +644,30 @@ pub fn account_token_totals(
         totals.add_assign(counts);
     }
     Ok(totals)
+}
+
+pub(super) fn spent_micros(journal: &impl Durable) -> Result<Option<u64>, ReplicaError> {
+    orbist_trace::skip!("Read local usage receipts without exposing account identifiers");
+    let mut total = 0_u64;
+    for ledger in journal::scan::<Ledger>(journal, "quota/")? {
+        if !ledger.unresolved.is_empty() {
+            return Ok(None);
+        }
+        for charge in &ledger.charges {
+            if charge.starts_with(r#"["shared","#) {
+                continue;
+            }
+            let Some(money) = ledger
+                .stamps
+                .get(charge)
+                .and_then(|stamp| stamp.reported_money().or_else(|| stamp.estimated_money()))
+            else {
+                return Ok(None);
+            };
+            total = total.saturating_add(money);
+        }
+    }
+    Ok(Some(total))
 }
 
 pub(crate) fn costs(journal: &impl Durable, account: &str) -> Result<Vec<u64>, ReplicaError> {

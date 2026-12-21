@@ -119,24 +119,50 @@ fn hold_cards(
             format!("Operation held. Consent {reason}."),
         );
     }
-    if let Some(assignment) = execution::assignment(journal, &task.0)?
-        && assignment.held
-    {
-        let lead = match execution::switch_offer(&assignment) {
-            Some(sibling) => format!("Account pool on hold. Switch to {sibling}"),
-            None => match assignment.blocked.as_deref() {
-                Some(reason) => format!("Account pool on hold. {reason}."),
-                None => "Account pool on hold.".into(),
-            },
-        };
-        add(CardKind::Attention, "pool", lead);
-    }
     if let Some(run) = run.filter(|r| {
-        r.detail.starts_with("Parent unavailable") || r.detail.starts_with("Allowance ")
+        r.detail.starts_with("Parent unavailable")
+            || r.detail.starts_with("Allowance ")
+            || (r.state == RunState::Waiting && r.detail.starts_with("Budget "))
     }) {
         add(CardKind::Attention, "held", run.detail.clone());
     }
     Ok(())
+}
+
+fn pool_card(journal: &Journal<'_>, task: &TaskId) -> Result<Option<CardView>, ReplicaError> {
+    orbist_trace::skip!("Read the offered account ID separately from its editable label");
+    let Some(held) = execution::assignment(journal, &task.0)?.filter(|a| a.held) else {
+        return Ok(None);
+    };
+    let pool_switch = if let Some(id) = execution::switch_offer(&held) {
+        let label = execution::pool_account(journal, id)?
+            .metrics
+            .remove("label")
+            .unwrap_or_else(|| id.to_owned());
+        Some(orbist_protocol::local::PoolSwitch {
+            account: id.to_owned(),
+            label,
+        })
+    } else {
+        None
+    };
+    let lead = match &pool_switch {
+        Some(offer) => format!("Account pool on hold. Switch to {}", offer.label),
+        None => held.blocked.map_or_else(
+            || "Account pool on hold.".to_owned(),
+            |reason| format!("Account pool on hold. {reason}."),
+        ),
+    };
+    Ok(Some(CardView {
+        id: format!("pool/{}", task.0),
+        task: task.0.clone(),
+        kind: CardKind::Attention,
+        update: lead.clone(),
+        lead,
+        pool_switch,
+        risk: None,
+        command: None,
+    }))
 }
 
 pub fn task_cards(
@@ -150,6 +176,7 @@ pub fn task_cards(
     let mut cards = Vec::new();
     let mut add = |kind, key: &str, lead: String| {
         cards.push(CardView {
+            pool_switch: None,
             id: format!("{key}/{}", task.0),
             task: task.0.clone(),
             kind,
@@ -216,6 +243,7 @@ pub fn task_cards(
     if checks.len() > work::criteria(home, task)?.len() {
         add(CardKind::Evidence, "evidence", checks.join("\n"));
     }
+    cards.extend(pool_card(&Journal(home), task)?);
     if let Some(delivery) = execution::forge::live::release(home, task)? {
         cards.push(delivery.card());
     }
@@ -236,6 +264,7 @@ pub fn project_cards(
             .collect::<Vec<_>>()
             .join(" ");
         cards.push(CardView {
+            pool_switch: None,
             id: format!("drift/{}/{}", project.0, drift.setting),
             task: format!("project/{}", project.0),
             kind: CardKind::Drift,
@@ -252,6 +281,7 @@ pub fn project_cards(
 pub fn upgrade_card(upgrade: &Upgrade) -> CardView {
     orbist_trace::skip!("Pure projection of the installed release notice");
     CardView {
+        pool_switch: None,
         id: format!("upgrade/{}", upgrade.version),
         task: "global".into(),
         kind: CardKind::WhatsNew,

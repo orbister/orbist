@@ -569,7 +569,6 @@ pub const SIM_KINDS: [&str; 4] = ["Build", "Plan", "Research", "Review"];
 pub const SIM_STAGES: [&str; 3] = ["Plan", "Build", "Verify"];
 pub const ROUTING_MODES: [&str; 3] = ["Active", "Preview", "Upstream"];
 pub const REASONING: [&str; 3] = ["Low", "Medium", "High"];
-pub const SUMMARIZE: [&str; 2] = ["Automatic", "Each model's limit"];
 pub const MODELS: [&str; 6] = [
     "claude-haiku-5-5",
     "claude-sonnet-5-5",

@@ -218,8 +218,26 @@ impl Worker {
         Ok(canonical)
     }
 
+    fn budget_hold(&self, task: &str) -> io::Result<Option<&'static str>> {
+        orbist_trace::skip!(
+            "Consult this worker's receipts and active native turns, not the coordinator's budget"
+        );
+        let status =
+            execution::limits::budget_status(&self.pools, task).map_err(io::Error::other)?;
+        if let Some(reason) = status.hold_reason() {
+            return Ok(Some(reason));
+        }
+        Ok(
+            (status != execution::limits::BudgetStatus::Unset && !self.active.is_empty())
+                .then_some("Budget reserved by another task. Waiting for its usage receipt."),
+        )
+    }
+
     fn pool_available(&self, profile: &Profile) -> io::Result<bool> {
         orbist_trace::skip!("Reads pool capacity and records nothing");
+        if self.budget_hold("")?.is_some() {
+            return Ok(false);
+        }
         let pool = if profile.driver == "agy" {
             "antigravity"
         } else {
@@ -527,6 +545,9 @@ impl Worker {
             );
         }
 
+        if let Some(reason) = self.budget_hold(&order.attempt.task_id.0)? {
+            return self.fail_before_start(device, &order.attempt, digest, reason, false);
+        }
         if !self.pool_available(&order.profile)? {
             return self.fail_before_start(
                 device,
@@ -639,6 +660,9 @@ impl Worker {
         orbist_trace::skip!(
             "Spawns under the launch approval; start_process and resume_orphan record the launch"
         );
+        if let Some(reason) = self.budget_hold(&order.attempt.task_id.0)? {
+            return Err(io::Error::other(reason));
+        }
         let entry = self
             .runs
             .get(&order.attempt)
@@ -945,6 +969,26 @@ impl Worker {
             .map_err(io::Error::other)?;
             execution::record_cut_off(&mut self.pools, &task, now, Some(signal), |_| Ok(None))
                 .map_err(io::Error::other)?;
+        }
+        if let Some(profile) = self
+            .runs
+            .get(attempt)
+            .and_then(|entry| entry.profile.as_ref())
+        {
+            let charge = serde_json::to_string(attempt)?;
+            if let Ok(turn) = &outcome
+                && turn.tokens > 0
+            {
+                execution::spend(&mut self.pools, &profile.account, &charge, turn.tokens)
+                    .map_err(io::Error::other)?;
+            } else if execution::limits::policy(&self.pools, &attempt.task_id.0)
+                .map_err(io::Error::other)?
+                .ask_above_micros
+                .is_some()
+            {
+                execution::record_usage(&mut self.pools, &profile.account, &charge, None)
+                    .map_err(io::Error::other)?;
+            }
         }
         let (attempt_state, status, summary, tokens) = classify_outcome(stopped, outcome);
         self.finish_order(device, attempt, digest, attempt_state)?;

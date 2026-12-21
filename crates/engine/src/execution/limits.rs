@@ -39,10 +39,11 @@ pub enum BudgetStatus {
     Within,
     Warn,
     Hold,
+    Unknown,
 }
 
 #[must_use]
-pub fn check_budget(spent_micros: u64, limit_micros: Option<u64>) -> BudgetStatus {
+fn check_budget(spent_micros: u64, limit_micros: Option<u64>) -> BudgetStatus {
     orbist_trace::skip!("Pure budget threshold comparison with overflow-safe arithmetic");
     let Some(limit) = limit_micros.filter(|limit| *limit > 0) else {
         return BudgetStatus::Unset;
@@ -50,12 +51,38 @@ pub fn check_budget(spent_micros: u64, limit_micros: Option<u64>) -> BudgetStatu
     if spent_micros >= limit {
         return BudgetStatus::Hold;
     }
-    let warn_at = u128::from(limit).saturating_mul(4) / 5;
+    let warn_at = (u128::from(limit) * 4).div_ceil(5);
     if u128::from(spent_micros) >= warn_at {
         BudgetStatus::Warn
     } else {
         BudgetStatus::Within
     }
+}
+
+impl BudgetStatus {
+    #[must_use]
+    pub fn hold_reason(self) -> Option<&'static str> {
+        orbist_trace::skip!("Pure explanation for the local run and its attention card");
+        match self {
+            Self::Hold => Some(
+                "Budget reached. Raise or clear the budget in Limits & safeguards to continue.",
+            ),
+            Self::Unknown => Some(
+                "Budget usage unknown. Review unpriced or missing usage, or clear the budget in Limits & safeguards.",
+            ),
+            Self::Unset | Self::Within | Self::Warn => None,
+        }
+    }
+}
+
+pub fn budget_status(journal: &impl Durable, task: &str) -> Result<BudgetStatus, ReplicaError> {
+    orbist_trace::skip!("Read current limits and receipts on the execution host at each admission");
+    let limit = policy(journal, task)?.ask_above_micros;
+    if limit.is_none_or(|value| value == 0) {
+        return Ok(BudgetStatus::Unset);
+    }
+    Ok(super::quota::spent_micros(journal)?
+        .map_or(BudgetStatus::Unknown, |spent| check_budget(spent, limit)))
 }
 
 pub fn parse_budget_usd(raw: &str) -> Result<Option<u64>, &'static str> {
@@ -191,10 +218,16 @@ pub fn tighten(
 
 pub fn policy(journal: &impl Durable, task: &str) -> Result<Limits, ReplicaError> {
     orbist_trace::skip!("Read policy at dispatch and grant boundaries");
-    if let Some(saved) = journal::read(journal, &format!("limits/task/{task}"))? {
+    let mut limits: Limits = journal::read(journal, "limits/default")?.unwrap_or_default();
+    if let Some(mut saved) = journal::read::<Limits>(journal, &format!("limits/task/{task}"))? {
+        saved.ask_above_micros = saved
+            .ask_above_micros
+            .into_iter()
+            .chain(limits.ask_above_micros)
+            .filter(|limit| *limit > 0)
+            .min();
         return Ok(saved);
     }
-    let mut limits: Limits = journal::read(journal, "limits/default")?.unwrap_or_default();
     if journal::read::<super::Demand>(journal, &format!("demand/{task}"))?
         .is_some_and(|d| d.priority == super::Priority::Interactive)
     {

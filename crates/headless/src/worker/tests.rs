@@ -1941,10 +1941,14 @@ fn worker_budget_reads_its_own_limit_and_receipts_after_restart() -> TestResult 
     let node = TestFleet::worker_node();
     let mut worker = Worker::open(temp.path(), &programs, &node)?;
     assert!(worker.pool_available(&profile)?);
-    execution::limits::configure(&mut worker.pools, None, &execution::limits::Limits {
-        ask_above_micros: Some(100),
-        ..Default::default()
-    })?;
+    execution::limits::configure(
+        &mut worker.pools,
+        None,
+        &execution::limits::Limits {
+            ask_above_micros: Some(100),
+            ..Default::default()
+        },
+    )?;
     execution::spend_reported_at(&mut worker.pools, "prior", "receipt", 9, 100, 1)?;
     drop(worker);
     let worker = Worker::open(temp.path(), &programs, &node)?;

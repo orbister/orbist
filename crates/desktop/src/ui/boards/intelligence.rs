@@ -13,7 +13,7 @@ use crate::model::Provider;
 use crate::pages::{Intent, PageState, SettingsTab};
 use crate::sources::{
     Account, AccountChange, DecisionTarget, IMAGE_MODELS, IntelligenceBoard, MODELS, ModelBoard,
-    ModelSlot, REASONING, ROUTING_MODES, SUMMARIZE, SignIn, System1Config, System1Snapshot,
+    ModelSlot, REASONING, ROUTING_MODES, SignIn, System1Config, System1Snapshot,
 };
 use crate::theme;
 use orbist_protocol::local::AccountSetting as Field;
@@ -1772,12 +1772,33 @@ fn simulator_result(sim: &crate::sources::RouteSimulationView) -> Vec<AnyElement
     rows
 }
 
+#[derive(Clone, Copy)]
+enum Unit {
+    Seconds,
+    Tokens,
+    Gib,
+}
+
+impl Unit {
+    fn value(self, n: u64) -> String {
+        orbist_trace::skip!("Presentation only, preserving exact stored units");
+        match (self, n) {
+            (_, 0) => tr!("Off").to_owned(),
+            (Self::Seconds, _) if n.is_multiple_of(60) => tr!("{minutes} min", minutes = n / 60),
+            (Self::Seconds, _) => tr!("{seconds} s", seconds = n),
+            (Self::Tokens, _) if n.is_multiple_of(1000) => format!("{}k", n / 1000),
+            _ => n.to_string(),
+        }
+    }
+}
+
 type LimitChange = fn(&mut orbist_engine::execution::limits::Limits, u64);
 
 fn limit_row(
     policy: &orbist_engine::execution::limits::Limits,
     title: &str,
     glyph: &str,
+    unit: Unit,
     (current, values): (u64, [u64; 3]),
     change: LimitChange,
     cx: &mut Context<Shell>,
@@ -1796,14 +1817,7 @@ fn limit_row(
         .map(|n| {
             let mut next = policy.clone();
             change(&mut next, n);
-            (
-                if n == 0 {
-                    tr!("Off").to_owned()
-                } else {
-                    n.to_string()
-                },
-                Intent::RunLimits(Box::new(next)),
-            )
+            (unit.value(n), Intent::RunLimits(Box::new(next)))
         })
         .collect();
     lined(
@@ -1818,35 +1832,43 @@ fn limit_row(
 fn run_limits(board: &ModelBoard, cx: &mut Context<Shell>) -> [AnyElement; 9] {
     orbist_trace::skip!("Render limit choices without recording the settings payload");
     let policy = &board.limits;
-    let mut setting =
-        |title: &str, glyph: &str, current: u64, values: [u64; 3], change: LimitChange| {
-            limit_row(policy, title, glyph, (current, values), change, cx)
-        };
+    let mut setting = |title: &str,
+                       glyph: &str,
+                       unit: Unit,
+                       current: u64,
+                       values: [u64; 3],
+                       change: LimitChange| {
+        limit_row(policy, title, glyph, unit, (current, values), change, cx)
+    };
     [
         setting(
-            tr!("Silence (seconds)"),
+            tr!("Silence"),
             "pause",
+            Unit::Seconds,
             policy.silence,
             [300, 600, 1800],
             |p, n| p.silence = n,
         ),
         setting(
-            tr!("No progress (seconds)"),
+            tr!("No progress"),
             "stop",
+            Unit::Seconds,
             policy.no_progress,
             [600, 1800, 3600],
             |p, n| p.no_progress = n,
         ),
         setting(
-            tr!("Work duration (seconds)"),
+            tr!("Work duration"),
             "clock",
+            Unit::Seconds,
             policy.wall_clock.unwrap_or_default(),
             [0, 3600, 7200],
             |p, n| p.wall_clock = (n > 0).then_some(n),
         ),
         setting(
-            tr!("Command timeout (seconds)"),
+            tr!("Command timeout"),
             "terminal",
+            Unit::Seconds,
             policy.commands.timeout,
             [600, 1800, 3600],
             |p, n| p.commands.timeout = n,
@@ -1854,6 +1876,7 @@ fn run_limits(board: &ModelBoard, cx: &mut Context<Shell>) -> [AnyElement; 9] {
         setting(
             tr!("Command memory (GiB)"),
             "cpu",
+            Unit::Gib,
             policy.commands.max_rss >> 30,
             [4, 8, 16],
             |p, n| p.commands.max_rss = n << 30,
@@ -1861,6 +1884,7 @@ fn run_limits(board: &ModelBoard, cx: &mut Context<Shell>) -> [AnyElement; 9] {
         setting(
             tr!("Context ceiling (tokens)"),
             "gauge",
+            Unit::Tokens,
             policy.context.unwrap_or_default(),
             [0, 100_000, 200_000],
             |p, n| p.context = (n > 0).then_some(n),
@@ -1868,13 +1892,15 @@ fn run_limits(board: &ModelBoard, cx: &mut Context<Shell>) -> [AnyElement; 9] {
         setting(
             tr!("Large turn (tokens)"),
             "max",
+            Unit::Tokens,
             policy.large_input,
             [50_000, 100_000, 200_000],
             |p, n| p.large_input = n,
         ),
         setting(
-            tr!("Claude cache (seconds)"),
+            tr!("Claude cache"),
             "claude",
+            Unit::Seconds,
             policy.cache_ttl.get("claude").copied().unwrap_or(300),
             [0, 300, 3600],
             |p, n| {
@@ -1882,8 +1908,9 @@ fn run_limits(board: &ModelBoard, cx: &mut Context<Shell>) -> [AnyElement; 9] {
             },
         ),
         setting(
-            tr!("Codex cache (seconds)"),
+            tr!("Codex cache"),
             "hexagon",
+            Unit::Seconds,
             policy.cache_ttl.get("codex").copied().unwrap_or(300),
             [0, 300, 3600],
             |p, n| {
@@ -1996,7 +2023,14 @@ fn budget_control(
         .border_color(theme::hairline_strong())
         .font_family(theme::mono())
         .text_size(size_of(12.5))
-        .child(div().min_w_0().child(text))
+        .child(
+            div()
+                .flex_none()
+                .when_some(super::super::probe::text(&text), |value, name| {
+                    value.debug_selector(move || name)
+                })
+                .child(text),
+        )
         .into_any_element()
 }
 
@@ -2007,9 +2041,10 @@ fn limits(
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let amount = budget_control(shell, board, state, cx);
+    let modes = [tr!("Automatic"), tr!("Each model's limit")];
     let summarize = segmented(
         tr!("Summarize at"),
-        SUMMARIZE
+        modes
             .iter()
             .enumerate()
             .map(|(index, name)| ((*name).to_owned(), Intent::Summarize(index)))
@@ -2058,7 +2093,7 @@ fn limits(
                 tr!("Controls when long history is compacted"),
                 tr!(
                     "Summarize at {a0}",
-                    a0 = SUMMARIZE.get(board.summarize).copied().unwrap_or("")
+                    a0 = modes.get(board.summarize).copied().unwrap_or("")
                 ),
                 vec![summarize],
             ),

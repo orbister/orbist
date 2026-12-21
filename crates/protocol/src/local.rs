@@ -1279,7 +1279,15 @@ mod card_kind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PoolSwitch {
+    pub account: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CardView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool_switch: Option<PoolSwitch>,
     pub id: String,
     pub task: String,
     #[serde(flatten, with = "card_kind")]

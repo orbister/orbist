@@ -25,7 +25,7 @@ use crate::{
 };
 
 pub(super) const RUNS: &str = "desktop/run/";
-use execution::limits::{self, Observation};
+use execution::limits::{self, BudgetStatus, Observation};
 const CONTINUE: &str =
     "Continue the task where you stopped. Do not repeat work that is already done.";
 const NATIVE: [(Harness, &str); 4] = [
@@ -324,6 +324,37 @@ pub(super) fn queue_changes(
         restart,
         journal::delete(format!("retry-limit/{task}")),
     ])
+}
+
+pub fn switch_held_account(
+    home: &mut Coordinator,
+    task: &str,
+    target: &str,
+    at: u64,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!(
+        "The pool switch commits recovery, assignment and desktop queue atomically"
+    );
+    let Some(run) = run_of(home, task)? else {
+        return Ok(false);
+    };
+    if run.state != RunState::WaitingOnUser
+        || recovery_state(home, task)? != RecoveryState::Interrupted
+        || !pool_logins(home, &run.provider)?
+            .iter()
+            .any(|id| id == target)
+        || !matches!(account_capacity(home, target, None)?, Capacity::Ready)
+    {
+        return Ok(false);
+    }
+    let source = checkpoints::restart_source(home, &run)?;
+    execution::switch_held_turn(
+        &mut Journal(home),
+        task,
+        target,
+        at,
+        queue_changes(task, source)?,
+    )
 }
 
 pub fn resume_pools(home: &mut Coordinator, at: u64) -> Result<(), ReplicaError> {
@@ -1535,6 +1566,15 @@ fn prepare(
 ) -> Result<Option<Order>, ReplicaError> {
     orbist_trace::event!("run.prepared", "task": run.task);
     let busy = local_busy(home)?;
+    let budget = limits::budget_status(&Journal(home), &run.task)?;
+    if budget != BudgetStatus::Unset && !busy.is_empty() {
+        return super::fleet::hold(
+            home,
+            &run,
+            "Budget reserved by another task. Waiting for its usage receipt.",
+        )
+        .map(|_| None);
+    }
     if !local_slot(home, busy.len())? {
         return Ok(None);
     }
@@ -1620,6 +1660,13 @@ fn prepare(
     let limits = launch_limits(home, &run, resume.is_some(), started)?;
     let working = Run {
         state: RunState::Working,
+        detail: if budget == BudgetStatus::Warn {
+            BUDGET_WARNING.to_owned()
+        } else if run.detail.starts_with("Budget ") {
+            String::new()
+        } else {
+            run.detail
+        },
         started,
         ..run
     };
@@ -1914,6 +1961,33 @@ fn settle_failed(
     super::approvals::forget_approvals(home, task)
 }
 
+const BUDGET_WARNING: &str =
+    "Approaching run limit: 80% of budget spent. Review Limits & safeguards.";
+
+pub fn monitor_budget(home: &mut Coordinator, task: &str) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Service polling updates the run only on a budget transition");
+    let budget = limits::budget_status(&Journal(home), task)?;
+    let Some(mut run) = run_of(home, task)?.filter(|r| r.state == RunState::Working) else {
+        return Ok(false);
+    };
+    let reason = budget.hold_reason();
+    let detail = if let Some(reason) = reason {
+        reason
+    } else if budget == BudgetStatus::Warn {
+        BUDGET_WARNING
+    } else if run.detail == BUDGET_WARNING {
+        ""
+    } else {
+        return Ok(false);
+    };
+    if run.detail != detail {
+        detail.clone_into(&mut run.detail);
+        save(home, &run)?;
+        orbist_trace::event!("budget.changed", "task":task, "hold":reason.is_some());
+    }
+    Ok(reason.is_some())
+}
+
 pub fn observation(
     home: &mut Coordinator,
     task: &str,
@@ -1996,6 +2070,10 @@ pub fn settle_run(
     let Some(run) = run_of(home, task)? else {
         return Ok(());
     };
+    if outcome.is_err() && run.detail.starts_with("Budget ") {
+        let reason = run.detail.clone();
+        return interrupt(home, setup, run, reason, false);
+    }
     note_fast_failure(home, &run, &outcome)?;
     if let Err(DriveError::Io(error)) = &outcome {
         let timeout = error.kind() == std::io::ErrorKind::TimedOut;
@@ -2015,9 +2093,14 @@ pub fn settle_run(
     };
     super::approvals::forget_approvals(home, task)?;
     note_session(home, task, &turn.session)?;
+    let charge = format!("{task}/{}/{}", run.started, super::turns(home, task)?.len());
     if turn.tokens > 0 {
-        let charge = format!("{task}/{}", run.started);
         execution::spend(&mut Journal(home), &run.account, &charge, turn.tokens)?;
+    } else if limits::policy(&Journal(home), task)?
+        .ask_above_micros
+        .is_some()
+    {
+        execution::record_usage(&mut Journal(home), &run.account, &charge, None)?;
     }
     let ended = now();
     let duration_ms = ended.saturating_sub(run.started).saturating_mul(1000);

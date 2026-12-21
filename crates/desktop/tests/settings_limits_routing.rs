@@ -34,7 +34,11 @@ fn unset_budget_has_no_currency_and_edits_inline(cx: &mut TestAppContext) {
             "Large turn (tokens): 200k",
         ],
     );
-    check_budget_text(cx, "Ask before spending more than: Not configured", "Not configured");
+    check_budget_text(
+        cx,
+        "Ask before spending more than: Not configured",
+        "Not configured",
+    );
     cx.simulate_accessibility_activation();
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let tree = cx
@@ -64,7 +68,11 @@ fn unset_budget_has_no_currency_and_edits_inline(cx: &mut TestAppContext) {
         "large budget must stay inside card"
     );
 
-    check_budget_text(cx, "Ask before spending more than $1234567.89", "$1234567.89");
+    check_budget_text(
+        cx,
+        "Ask before spending more than $1234567.89",
+        "$1234567.89",
+    );
     click(cx, "Ask before spending more than $1234567.89");
     click(cx, "Clear");
     assert_seen(cx, &["Ask before spending more than: Not configured"]);
@@ -113,8 +121,19 @@ fn budget_limits_long_locale_and_scaled_text_stay_contained(cx: &mut TestAppCont
     orbist_desktop::locale::choose("Deutsch");
     show_settings(&shell, cx, SettingsTab::Limits);
     cx.simulate_resize(size(px(640.0), px(4000.0)));
-    check_budget_text(cx, "Nachfragen vor Ausgaben darüber: Nicht eingerichtet", "Nicht eingerichtet");
-    assert_seen(cx, &["Stille: 10 Min.", "Zusammenfassen bei: Automatisch", "Zusammenfassen bei: Modellgrenze"]);
+    check_budget_text(
+        cx,
+        "Nachfragen vor Ausgaben darüber: Nicht eingerichtet",
+        "Nicht eingerichtet",
+    );
+    assert_seen(
+        cx,
+        &[
+            "Stille: 10 Min.",
+            "Zusammenfassen bei: Automatisch",
+            "Zusammenfassen bei: Modellgrenze",
+        ],
+    );
     let problems = containment_problems(cx, "limits unset de narrow");
     orbist_desktop::locale::choose("English");
     assert!(problems.is_empty(), "German narrow layout: {problems:?}");
@@ -238,6 +257,55 @@ fn live_routing_shows_empty_levels_and_creates_slot_on_first_pick(cx: &mut TestA
         }),
         "empty profile simulation reports no eligible route"
     );
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn saved_route_budget_never_becomes_a_machine_dollar_limit(cx: &mut TestAppContext) {
+    use orbist_desktop::live::LiveWorkspace;
+    use orbist_engine::{desktop, execution};
+    use std::rc::Rc;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let served = common::served::Served::new(dir.path(), execution::Programs::none());
+    served.seed(|home| {
+        execution::keep_route_job(
+            &mut desktop::Journal(home),
+            "prior",
+            &execution::RouteJob {
+                mode: "Active".into(),
+                level: "low".into(),
+                stage: "build".into(),
+                budget: Some(50_000),
+                estimate: 100,
+            },
+        )
+        .expect("legacy route");
+    });
+    let (shell, cx) = common::open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&served))));
+    common::press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::Limits);
+    assert_seen(cx, &["Ask before spending more than: Not configured"]);
+    shell.read_with(cx, |s, _| {
+        s.sources().set_budget("2.75").expect("set dollars");
+        s.sources().set_budget("").expect("clear dollars");
+    });
+    served.seed(|home| {
+        let journal = desktop::Journal(home);
+        assert_eq!(
+            execution::route_job(&journal, "prior")
+                .expect("read")
+                .expect("route")
+                .budget,
+            Some(50_000)
+        );
+        assert_eq!(
+            execution::limits::policy(&journal, "")
+                .expect("policy")
+                .ask_above_micros,
+            None
+        );
+    });
 }
 
 #[test]

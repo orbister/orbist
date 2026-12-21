@@ -1169,8 +1169,14 @@ fn settings_budget_holds_a_real_task_and_clearing_it_releases_the_turn(cx: &mut 
     let home = open(folder.path());
     home.seed(|engine| {
         orbist_engine::execution::spend_reported_at(
-            &mut desktop::Journal(engine), "system-claude", "prior", 40, 5_000_000, 1,
-        ).expect("prior receipt");
+            &mut desktop::Journal(engine),
+            "system-claude",
+            "prior",
+            40,
+            5_000_000,
+            1,
+        )
+        .expect("prior receipt");
     });
     let workspace = Rc::new(LiveWorkspace::new(Rc::clone(&home)));
     let (shell, cx) = open_with(cx, workspace.clone());
@@ -1188,8 +1194,12 @@ fn settings_budget_holds_a_real_task_and_clearing_it_releases_the_turn(cx: &mut 
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].state, desktop::RunState::Waiting, "{runs:?}");
     assert!(runs[0].detail.contains("Budget reached"), "{runs:?}");
-    assert!(LiveWorkspace::new(Rc::clone(&home)).deck("global").iter().any(|c|
-        c.lead.contains("Budget reached") && c.lead.contains("Limits")));
+    assert!(
+        LiveWorkspace::new(Rc::clone(&home))
+            .deck("global")
+            .iter()
+            .any(|c| c.lead.contains("Budget reached") && c.lead.contains("Limits"))
+    );
     assert!(!folder.path().join("home/copies/t1/notes.txt").exists());
     click(cx, "Ask before spending more than $5.00");
     click(cx, "Clear");
