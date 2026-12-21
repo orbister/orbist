@@ -232,9 +232,10 @@ fn a_launched_claude_agent_reaches_the_actions_from_its_config() {
         assert_eq!(sent["task"], *task);
         let created = said(&actions.call(
             "task_create",
-            &json!({"text":"test","criteria":"tests pass"}),
+            &json!({"text":"test","criteria":"tests pass","backlog":"true"}),
         ));
         assert_ne!(created["task"], *task);
+        assert_eq!(created["backlogged"], true);
         fs::write(dir.join("managed-task"), format!("{task}\n")).unwrap();
         return;
     }
