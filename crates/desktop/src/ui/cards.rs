@@ -1547,6 +1547,7 @@ fn cleanup_row(
         .into_any_element()
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn cleanup_dialog(dialog: &super::CleanupDialog, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Renders the session cleanup confirmation sheet");
     let opts = dialog.options;

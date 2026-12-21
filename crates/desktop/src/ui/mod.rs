@@ -2659,6 +2659,7 @@ impl Shell {
         cx.notify();
     }
 
+    #[allow(clippy::too_many_lines)]
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::skip!("Key dispatch leaves scale tracing to run_setting");
         if self.cleanup_dialog.is_some() {

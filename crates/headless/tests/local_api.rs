@@ -685,6 +685,7 @@ fn pinned_task_survives_retention_and_scrubbed_export_reopens() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn failed_session_cleanup_via_local_api_and_cli() {
     let dir = scratch("session-clean");
     let seen_args = dir.join("seen-args.log");
@@ -778,9 +779,7 @@ printf '{{"type":"result","is_error":true,"session_id":"s-fail","result":"failed
         LocalReply::Done
     );
     client.until(|v| {
-        std::fs::read_to_string(&seen_args)
-            .map(|text| text.lines().count() > before_lines)
-            .unwrap_or(false)
+        std::fs::read_to_string(&seen_args).is_ok_and(|text| text.lines().count() > before_lines)
             && v.runs.iter().all(|r| {
                 r.task != failed_task || matches!(r.status, CrewStatus::Landed | CrewStatus::Failed)
             })

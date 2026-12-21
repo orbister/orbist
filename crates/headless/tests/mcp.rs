@@ -449,6 +449,7 @@ fn check_missing_criteria(actions: &mut Actions) {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn mcp_task_clean_cleans_session_and_requires_human_approval_for_history_deletion() {
     use orbist_protocol::CrewStatus;
 
