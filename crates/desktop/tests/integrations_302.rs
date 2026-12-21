@@ -60,9 +60,7 @@ fn populated_live_mcp_distinguishes_config_from_executable_and_enforces_approval
 ) {
     let folder = tempfile::tempdir().expect("tempdir");
     let path = folder.path().join("mcp-docs");
-    write_mcp_script(
-        &path,
-        r#"#!/bin/sh
+    let provider = r#"#!/bin/sh
 read -r init
 echo '{"id":1,"result":{}}'
 read -r ready
@@ -71,8 +69,8 @@ case "$req" in
 *tools/list*) echo '{"id":2,"result":{"_meta":{"account":"taylor"},"tools":[{"name":"read"}]}}' ;;
 *tools/call*) echo '{"id":2,"result":{"content":"doc-ok"}}' ;;
 esac
-"#,
-    );
+"#;
+    write_mcp_script(&path, provider);
     let first = home(folder.path());
     let (shell, cx) = window(cx, &first);
     press(cx, "enter");
@@ -144,4 +142,22 @@ echo '{"id":1,"error":{"code":-32001,"message":"token expired"}}'
     assert_eq!(expired.diagnostic, Some(Diagnostic::AuthExpired));
     common::show_settings(&shell, cx, SettingsTab::Integrations);
     assert_seen(cx, &["docs: Authentication expired", "docs: Reconnect"]);
+
+    click(cx, "docs: Reconnect");
+    assert_seen(cx, &["MCP setup", "Connect MCP"]);
+    write_mcp_script(&path, &provider.replace("taylor", "alex"));
+    click(cx, "Connect MCP");
+    first.settle();
+
+    let rows = first.integrations();
+    assert_eq!(rows.len(), 1);
+    let restored = &rows[0];
+    assert_eq!(restored.name, "docs");
+    assert_eq!(restored.signed_in.as_deref(), Some("alex"));
+    assert!(restored.healthy);
+    assert_eq!(restored.diagnostic, None);
+    common::show_settings(&shell, cx, SettingsTab::Integrations);
+    assert_seen(cx, &["docs is healthy"]);
+    assert!(!common::seen(cx, "docs: Reconnect"));
+    assert!(!common::seen(cx, "docs: Authentication expired"));
 }
