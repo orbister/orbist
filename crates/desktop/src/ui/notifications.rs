@@ -37,7 +37,15 @@ fn remaining(budget: Duration, started: Option<Instant>, now: Instant) -> Durati
     })
 }
 
+fn visible(count: usize, expanded: bool) -> usize {
+    orbist_trace::skip!("Pure visible card limit");
+    count.min(if expanded { 3 } else { 1 })
+}
+
 pub(super) struct Stack {
+    previous: Option<FocusHandle>,
+    expanded: bool,
+    all: bool,
     entries: Vec<Toast>,
     sequence: usize,
     focus: FocusHandle,
@@ -57,6 +65,9 @@ impl Stack {
         cx.on_focus_out(&focus, window, |_, _, _, cx| cx.notify())
             .detach();
         Self {
+            previous: None,
+            expanded: false,
+            all: false,
             entries: vec![],
             sequence: 0,
             focus,
@@ -155,6 +166,49 @@ impl Shell {
         stack.entries.retain(|t| t.present);
     }
 
+    pub(super) fn notification_key(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        orbist_trace::skip!("Route only notification controls without recording keystrokes");
+        let stack = &mut self.notifications;
+        let focused = stack.focus.contains_focused(window, cx);
+        if key == "alt-t" && stack.entries.iter().any(|t| !t.remaining.is_zero()) {
+            if !focused {
+                stack.previous = window.focused(cx);
+            }
+            stack.expanded = true;
+            stack.focus.focus(window, cx);
+        } else if key == "escape" && (focused || stack.expanded || stack.all) {
+            stack.expanded = false;
+            stack.hovered = false;
+            stack.all = false;
+            if focused {
+                if let Some(prev) = stack.previous.take() {
+                    prev.focus(window, cx);
+                } else {
+                    self.sync_focus(window, cx);
+                }
+            }
+        } else if focused && matches!(key, "tab" | "shift-tab") {
+            if key == "tab" {
+                window.focus_next(cx);
+            } else {
+                window.focus_prev(cx);
+            }
+        } else if stack.focus.is_focused(window) && matches!(key, "enter" | "space") {
+            if let Some(t) = stack.entries.iter().rev().find(|t| !t.remaining.is_zero()) {
+                stack.close(t.id);
+            }
+        } else {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
     pub(super) fn render_notifications(
         &mut self,
         window: &mut Window,
@@ -164,8 +218,11 @@ impl Shell {
         self.sync_notifications();
         let stack = &mut self.notifications;
         let now = cx.background_executor().now();
-        let paused =
-            stack.hovered || stack.focus.contains_focused(window, cx) || !window.is_window_active();
+        let paused = stack.hovered
+            || stack.focus.contains_focused(window, cx)
+            || stack.expanded
+            || stack.all
+            || !window.is_window_active();
         let deadline = stack.tick(now, paused);
         if deadline != stack.timer.as_ref().map(|t| t.0) {
             stack.timer = deadline.map(|at| {
@@ -180,24 +237,78 @@ impl Shell {
                 )
             });
         }
-        let Some(t) = stack.entries.iter().rev().find(|t| !t.remaining.is_zero()) else {
+        let stack = &self.notifications;
+        let active = stack
+            .entries
+            .iter()
+            .rev()
+            .filter(|t| !t.remaining.is_zero());
+        let count = active.clone().count();
+        let focused = stack.focus.contains_focused(window, cx);
+        if count == 0 {
+            let stack = &mut self.notifications;
             stack.hovered = false;
+            stack.expanded = false;
+            stack.all = false;
+            if focused {
+                if let Some(prev) = stack.previous.take() {
+                    prev.focus(window, cx);
+                } else {
+                    self.sync_focus(window, cx);
+                }
+            }
             return None;
+        }
+        let expanded = stack.hovered || focused || stack.expanded;
+        let limit = if stack.all {
+            count
+        } else {
+            visible(count, expanded)
         };
+        let panel = div()
+            .id("notifications")
+            .track_focus(&stack.focus)
+            .role(Role::Group)
+            .aria_label(tr!("Notifications (Alt+T)"))
+            .aria_keyshortcuts("Alt+T")
+            .absolute()
+            .right(px(24.))
+            .bottom(px(44.))
+            .w(px(360.).min(window.viewport_size().width - px(48.)))
+            .max_h(window.viewport_size().height - px(94.))
+            .overflow_y_scroll()
+            .occlude()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .on_hover(cx.listener(|shell, hovered: &bool, _, cx| {
+                shell.notifications.hovered = *hovered;
+                cx.notify();
+            }))
+            .children((count > limit).then(|| {
+                let label = if expanded {
+                    tr!("View all").to_owned()
+                } else {
+                    tr!("{count} more", count = count - 1)
+                };
+                button("expand-notifications", label.clone())
+                    .focusable()
+                    .tab_stop(true)
+                    .focus(|s| s.bg(theme::hover()))
+                    .bg(theme::raised())
+                    .flex_shrink_0()
+                    .p(px(6.))
+                    .child(label)
+                    .child(keycap("Alt+T".to_owned()))
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        shell.notifications.expanded = true;
+                        shell.notifications.all = expanded;
+                        cx.notify();
+                    }))
+            }));
         Some(
-            div()
-                .id("notifications")
-                .track_focus(&stack.focus)
-                .absolute()
-                .right(px(24.))
-                .bottom(px(44.))
-                .w(px(350.))
-                .occlude()
-                .on_hover(cx.listener(|shell, hovered: &bool, _, cx| {
-                    shell.notifications.hovered = *hovered;
-                    cx.notify();
-                }))
-                .child(self.toast(t, cx))
+            panel
+                .children(active.take(limit).map(|t| self.toast(t, cx)))
                 .into_any_element(),
         )
     }
@@ -238,6 +349,7 @@ impl Shell {
         };
         div()
             .id(("toast", id))
+            .flex_shrink_0()
             .p(px(10.))
             .rounded(px(12.))
             .border_1()
@@ -372,6 +484,14 @@ fn service_actions(asking: bool, cx: &mut Context<Shell>) -> Vec<AnyElement> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notification_burst_limit() {
+        for count in 0..=10 {
+            assert_eq!(visible(count, false), count.min(1));
+            assert_eq!(visible(count, true), count.min(3));
+        }
+    }
 
     #[test]
     fn notification_clock_excludes_queue_and_pauses() {

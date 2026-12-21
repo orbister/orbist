@@ -2551,6 +2551,10 @@ impl Shell {
             }
             return;
         }
+        if self.notification_key(&stroke, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if event.input_preference == gpui::InputPreference::CharacterInput {
             return;
         }

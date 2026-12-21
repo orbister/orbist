@@ -167,6 +167,8 @@ fn surface_urgent_events(cx: &mut TestAppContext) {
     ] {
         cx.update(|_, cx| shell.update(cx, |shell, cx| shell.receive(event, cx)));
     }
+    press(cx, "alt-t");
+    common::click(cx, "View all");
     assert_seen(
         cx,
         &[

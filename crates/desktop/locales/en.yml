@@ -1968,3 +1968,6 @@ _version: 1
 "Reconnect a majority of voters and try again.": "Reconnect a majority of voters and try again."
 "event {confirmed} of {tip}": "event {confirmed} of {tip}"
 "Close notification: {message}": "Close notification: {message}"
+"Notifications (Alt+T)": "Notifications (Alt+T)"
+"{count} more": "{count} more"
+"View all": "View all"
