@@ -875,7 +875,7 @@ struct RelayState<T = oneshot::Sender<PairedDialer>> {
     next_slot_id: u64,
     next_waiter_id: u64,
     host_wait: Duration,
-    allocations: BTreeMap<u64, Allocation>,
+    allocations: Vec<Allocation>,
     hosts: BTreeMap<String, VecDeque<WaitingHost<T>>>,
     waiters: BTreeMap<String, VecDeque<WaitingDialer>>,
     active: Vec<JoinHandle<()>>,
@@ -898,7 +898,7 @@ impl<T> RelayState<T> {
             next_slot_id: 1,
             next_waiter_id: 1,
             host_wait: HOST_WAIT_TIMEOUT,
-            allocations: BTreeMap::new(),
+            allocations: Vec::new(),
             hosts: BTreeMap::new(),
             waiters: BTreeMap::new(),
             active: Vec::new(),
@@ -911,8 +911,11 @@ impl<T> RelayState<T> {
         );
         let id = take_id(&mut self.next_allocation_id)
             .ok_or_else(|| NetError::Relay("relay allocation identifiers exhausted".into()))?;
-        self.allocations
-            .insert(id, Allocation { id, host_pin, key });
+        let allocation = Allocation { id, host_pin, key };
+        match self.allocations.binary_search_by_key(&id, |known| known.id) {
+            Ok(at) => self.allocations[at] = allocation,
+            Err(at) => self.allocations.insert(at, allocation),
+        }
         Ok(id)
     }
 
@@ -921,7 +924,7 @@ impl<T> RelayState<T> {
             "RelayState::keys_for_host is a read-only or arithmetic helper for the relay protocol helper; its caller records any transition"
         );
         self.allocations
-            .values()
+            .iter()
             .filter(|alloc| alloc.host_pin == host_pin)
             .map(|alloc| (alloc.id, alloc.key.clone()))
             .collect()
@@ -969,9 +972,10 @@ impl<T> RelayState<T> {
         orbist_trace::skip!(
             "RelayState::revoke_allocation is an internal helper of the relay protocol helper with no externally visible transition of its own"
         );
-        let Some(removed) = self.allocations.remove(&id) else {
+        let Ok(at) = self.allocations.binary_search_by_key(&id, |known| known.id) else {
             return false;
         };
+        let removed = self.allocations.remove(at);
         if let Some(queue) = self.hosts.get_mut(&removed.host_pin) {
             queue.retain(|entry| entry.allocation_id != id);
             if queue.is_empty() {
@@ -1561,7 +1565,48 @@ mod tests {
         assert!(state.revoke_allocation(first));
         assert!(!state.revoke_allocation(first));
         assert_eq!(state.allocations.len(), 1);
-        assert!(state.allocations.contains_key(&last));
+        assert_eq!(state.allocations[0].id, last);
+        Ok(())
+    }
+
+    #[test]
+    fn allocations_match_an_ordered_map_under_random_operations() -> Result<(), NetError> {
+        let hosts = ["a", "b", "c"];
+        let mut state: RelayState = RelayState::new();
+        let mut model = BTreeMap::new();
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        for _ in 0..3000 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let host = hosts[usize::try_from(seed % 3).unwrap_or_default()];
+            let id = (seed >> 8) % 12;
+            match (seed >> 4) % 4 {
+                0 | 1 => {
+                    state.next_allocation_id = id;
+                    let byte = u8::try_from(seed >> 56).unwrap_or_default();
+                    let issued =
+                        state.insert_allocation(host.into(), RelayKey::from_bytes([byte; 32]))?;
+                    assert_eq!(issued, id);
+                    model.insert(id, (host, byte));
+                }
+                2 => assert_eq!(state.revoke_allocation(id), model.remove(&id).is_some()),
+                _ => {}
+            }
+            let ids: Vec<u64> = state.allocations.iter().map(|known| known.id).collect();
+            assert_eq!(ids, model.keys().copied().collect::<Vec<_>>());
+            let keys: Vec<(u64, [u8; 32])> = model
+                .iter()
+                .filter(|(_, (pin, _))| *pin == host)
+                .map(|(&id, &(_, byte))| (id, [byte; 32]))
+                .collect();
+            let found: Vec<(u64, [u8; 32])> = state
+                .keys_for_host(host)
+                .into_iter()
+                .map(|(id, key)| (id, key.0))
+                .collect();
+            assert_eq!(found, keys);
+        }
         Ok(())
     }
 
@@ -1827,7 +1872,7 @@ mod proofs {
         assert_eq!(state.allocations.len(), usize::from(start < u64::MAX));
         if start < u64::MAX {
             assert_eq!(result.unwrap(), start);
-            assert_eq!(state.allocations[&start].id, start);
+            assert_eq!(state.allocations[0].id, start);
         }
         kani::cover!(start == u64::MAX && state.allocations.is_empty());
         std::mem::forget(state);
@@ -1842,7 +1887,10 @@ mod proofs {
             .unwrap();
         let removed = kani::any();
         assert_eq!(state.revoke_allocation(removed), id == removed);
-        assert_eq!(state.allocations.contains_key(&id), id != removed);
+        assert_eq!(
+            state.allocations.iter().any(|known| known.id == id),
+            id != removed
+        );
         kani::cover!(id == removed);
         kani::cover!(id != removed);
         std::mem::forget(state);
