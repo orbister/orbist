@@ -114,6 +114,7 @@ fn intelligence_pages_preserve_controls(cx: &mut TestAppContext) {
 #[gpui::test]
 fn usage_has_the_boards_sections(cx: &mut TestAppContext) {
     let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Usage);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(3600.0)));
     assert_seen(
         cx,
         &[

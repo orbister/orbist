@@ -268,6 +268,10 @@ pub enum Intent {
     ShowCost(bool),
     SavingsSource(usize),
     UsageWork(usize),
+    UsageAccount(usize),
+    UsageModelFilter(usize),
+    UsageComputer(usize),
+    UsageTask(Option<usize>),
     SortByCost(bool),
     UsageModel(usize),
     MoreTasks,
@@ -430,6 +434,10 @@ pub struct UsageView {
     pub dollars: bool,
     pub savings_source: usize,
     pub work: usize,
+    pub account: usize,
+    pub model_filter: usize,
+    pub computer: usize,
+    pub selected_task: Option<usize>,
     pub costliest: bool,
     pub model: usize,
     pub all: bool,
@@ -594,11 +602,30 @@ fn command(intent: &Intent, sources: &dyn SettingsSources) {
 }
 
 fn view(intent: &Intent, state: &mut PageState) {
+    orbist_trace::skip!(
+        "Updates local settings view filters and disclosures without mutating saved data"
+    );
     match intent {
         Intent::Period(days) => state.period = *days,
         Intent::ShowCost(cost) => state.usage.dollars = *cost,
         Intent::SavingsSource(source) => state.usage.savings_source = *source,
-        Intent::UsageWork(work) => state.usage.work = *work,
+        Intent::UsageWork(work) => {
+            state.usage.work = *work;
+            state.usage.selected_task = None;
+        }
+        Intent::UsageAccount(account) => {
+            state.usage.account = *account;
+            state.usage.selected_task = None;
+        }
+        Intent::UsageModelFilter(model) => {
+            state.usage.model_filter = *model;
+            state.usage.selected_task = None;
+        }
+        Intent::UsageComputer(computer) => {
+            state.usage.computer = *computer;
+            state.usage.selected_task = None;
+        }
+        Intent::UsageTask(task) => state.usage.selected_task = *task,
         Intent::SortByCost(cost) => state.usage.costliest = *cost,
         Intent::UsageModel(model) => state.usage.model = *model,
         Intent::MoreTasks => state.usage.all = !state.usage.all,
@@ -821,6 +848,10 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::ShowCost(..)
         | Intent::SavingsSource(..)
         | Intent::UsageWork(..)
+        | Intent::UsageAccount(..)
+        | Intent::UsageModelFilter(..)
+        | Intent::UsageComputer(..)
+        | Intent::UsageTask(..)
         | Intent::SortByCost(..)
         | Intent::UsageModel(..)
         | Intent::MoreTasks

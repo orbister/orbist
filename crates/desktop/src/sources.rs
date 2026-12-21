@@ -639,11 +639,59 @@ pub enum Tone {
     Failed,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CostBreakdown {
+    pub subscription_tokens: String,
+    pub reported_api_cost: String,
+    pub estimated_api_cost: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuotaWindowView {
+    pub id: String,
+    pub label: String,
+    pub pool: Option<String>,
+    pub model: Option<String>,
+    pub used_percent: Option<u8>,
+    pub remaining_percent: Option<u8>,
+    pub remaining_amount: String,
+    pub unit: String,
+    pub expected: Option<u8>,
+    pub reset: Option<String>,
+    pub stale: bool,
+    pub exhausted: bool,
+}
+
+impl QuotaWindowView {
+    #[must_use]
+    pub fn behind(&self) -> bool {
+        orbist_trace::skip!("Derives pace warning color for one independent quota window");
+        self.exhausted
+            || matches!(
+                (self.used_percent, self.expected),
+                (Some(used), Some(expected)) if used > expected.saturating_add(4)
+            )
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountQuotaView {
+    pub provider: String,
+    pub account: String,
+    pub active: bool,
+    pub stale: bool,
+    pub windows: Vec<QuotaWindowView>,
+    pub balances: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskSpend {
     pub key: String,
     pub title: String,
     pub provider: String,
+    pub account: String,
+    pub model: String,
+    pub computer: String,
     pub amount: Amount,
     pub rank: u32,
     pub tone: Tone,
@@ -660,6 +708,8 @@ pub struct UsageBoard {
     pub total: Amount,
     pub per_day: Amount,
     pub per_task: Amount,
+    pub breakdown: CostBreakdown,
+    pub quotas: Vec<AccountQuotaView>,
     pub daily: Vec<Day>,
     pub work: Vec<WorkShare>,
     pub models: Vec<ModelSpend>,
@@ -786,6 +836,8 @@ pub struct Account {
     pub used: Option<u8>,
     pub expected: Option<u8>,
     pub reset: Option<String>,
+    pub windows: Vec<QuotaWindowView>,
+    pub balances: Vec<String>,
     pub machines: Vec<String>,
     pub active: bool,
     pub paused: bool,

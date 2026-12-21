@@ -153,3 +153,94 @@ fn intelligence_projects_a_bound_key_without_its_credential(cx: &mut TestAppCont
         )],
     );
 }
+
+#[gpui::test]
+fn accounts_and_usage_share_independent_windows_and_separate_balances(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Intelligence);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(3600.0)));
+    assert_seen(
+        cx,
+        &[
+            "5-hour session: 48% used, 44% expected, resets 3h 10m",
+            "Weekly: 62% used, 50% expected, resets 3d 12h",
+            "Fable weekly: 72% used, 50% expected, resets 3d 12h",
+            "Gemini weekly: 74% used, 40% expected, resets 2d",
+            "Claude 5-hour: 22% used, 40% expected, resets 2h 40m",
+            "Extra balance: USD 12.40 / 50.00",
+            "Extra balance: 14.50 credits",
+        ],
+    );
+    show_settings(&shell, cx, SettingsTab::Usage);
+    assert_seen(
+        cx,
+        &[
+            "Today · UTC: 394k tokens · $0.98, estimated",
+            "Last 7 days · UTC: 3.1M tokens · $7.72, estimated",
+            "Subscription usage: 18.4M tokens",
+            "Reported API charges: $5.40",
+            "Estimated API cost: $36.70",
+            "Capacity & upcoming resets",
+            "Fable weekly: 72% used, 50% expected, resets 3d 12h",
+            "Gemini weekly: 74% used, 40% expected, resets 2d",
+            "Extra balance: USD 12.40 / 50.00",
+            "Extra balance: 14.50 credits",
+        ],
+    );
+}
+
+#[gpui::test]
+fn usage_filters_and_task_drill_in_preserve_filters(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Usage);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(3600.0)));
+    click(cx, "Account: All");
+    click(cx, "Account option: Studio");
+    assert_seen(cx, &["Codex output truncation: 981k tokens"]);
+    click(cx, "Codex output truncation: 981k tokens");
+    assert_seen(
+        cx,
+        &["Contributing task", "Back to tasks", "Computer: studio-mac"],
+    );
+    click(cx, "Back to tasks");
+    assert_seen(cx, &["Codex output truncation: 981k tokens"]);
+    let view = shell.read_with(cx, |shell, _| shell.settings_usage_view());
+    assert!(view.account > 0);
+    assert_eq!(view.selected_task, None);
+}
+
+#[gpui::test]
+fn custom_api_form_keeps_labels_reuse_guidance_and_actions(cx: &mut TestAppContext) {
+    let (_, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Intelligence);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(3600.0)));
+    click(cx, "Add account: Custom API");
+    assert_seen(
+        cx,
+        &[
+            "Base URL",
+            "API key",
+            "Leave the key blank to reuse the key saved for this exact URL.",
+            "Cancel",
+            "Connect",
+        ],
+    );
+}
+
+#[gpui::test]
+fn accounts_and_usage_contain_content_at_150_percent_and_long_locale(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::crowded(), SettingsTab::Appearance);
+    click(cx, "Size: 150%");
+    orbist_desktop::locale::choose("Deutsch");
+    let mut problems = Vec::new();
+    for tab in [SettingsTab::Intelligence, SettingsTab::Usage] {
+        show_settings(&shell, cx, tab);
+        cx.simulate_resize(gpui::size(
+            gpui::px(common::MINIMUM_WINDOW.0),
+            gpui::px(9000.0),
+        ));
+        problems.extend(common::containment_problems(
+            cx,
+            &format!("{tab:?}, Deutsch, 150%"),
+        ));
+    }
+    orbist_desktop::locale::choose("English");
+    assert!(problems.is_empty(), "{problems:#?}");
+}

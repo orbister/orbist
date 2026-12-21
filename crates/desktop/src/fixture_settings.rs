@@ -7,15 +7,16 @@ use crate::flows::{
     Workload,
 };
 use crate::sources::{
-    Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource,
-    BackgroundService, Call, CostKind, Day, Device, DeviceAction, DeviceBoard, DeviceSource,
-    GeneralChoice, GeneralToggle, GeneralView, HeavySummary, Identity, Integration,
-    IntegrationSource, IntelligenceBoard, IntelligenceSource, Level, Mate, ModelBoard, ModelSlot,
-    ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process,
-    ProjectChange, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook,
-    RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, SignIn, Standby,
-    System1Config, System1Snapshot, System1Usage, TailscaleState, TaskRoute, TaskSpend, Tone,
-    Trace, Turn, UsageBoard, UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
+    Account, AccountChange, AccountQuotaView, Action, Amount, Appearance, AppearanceSource,
+    AutomationSource, BackgroundService, Call, CostBreakdown, CostKind, Day, Device, DeviceAction,
+    DeviceBoard, DeviceSource, GeneralChoice, GeneralToggle, GeneralView, HeavySummary, Identity,
+    Integration, IntegrationSource, IntelligenceBoard, IntelligenceSource, Level, Mate, ModelBoard,
+    ModelSlot, ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite,
+    Process, ProjectChange, ProjectSettings, ProjectSource, QuotaWindowView, REASONING, Rule,
+    RuleChoice, RuleDraft, Runbook, RunbookSource, Secret, SecretBoard, SecretSource, Server,
+    Shortage, SignIn, Standby, System1Config, System1Snapshot, System1Usage, TailscaleState,
+    TaskRoute, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageSource, WorkShare, cycle_panel,
+    default_panels, move_panel,
 };
 
 pub struct FixtureSettings {
@@ -1207,14 +1208,19 @@ fn task_spend(
     key: &str,
     title: &str,
     provider: &str,
+    (account, model, computer): (&str, &str, &str),
     spent: Amount,
     rank: u32,
     tone: Tone,
 ) -> TaskSpend {
+    orbist_trace::skip!("Constructs a static fixture task spend row");
     TaskSpend {
         key: key.to_owned(),
         title: title.to_owned(),
         provider: provider.to_owned(),
+        account: account.to_owned(),
+        model: model.to_owned(),
+        computer: computer.to_owned(),
         amount: spent,
         rank,
         tone,
@@ -1273,6 +1279,7 @@ impl UsageSource for FixtureSettings {
         if let Some(chosen) = WORKS.get(work).filter(|_| work > 0) {
             work_shares.retain(|entry| entry.name == *chosen);
         }
+        let board_accounts = intelligence().accounts;
         UsageBoard {
             today: Some(amount("394k", "$0.98")),
             last_seven_days: Some(amount("3.1M", "$7.72")),
@@ -1283,6 +1290,22 @@ impl UsageSource for FixtureSettings {
             total: amount("18.4M", "$42.10"),
             per_day: amount("613k", "$1.40"),
             per_task: amount("219k", "$1.36"),
+            breakdown: CostBreakdown {
+                subscription_tokens: "18.4M".to_owned(),
+                reported_api_cost: "$5.40".to_owned(),
+                estimated_api_cost: "$36.70".to_owned(),
+            },
+            quotas: board_accounts
+                .into_iter()
+                .map(|account| AccountQuotaView {
+                    provider: account.provider,
+                    account: account.name,
+                    active: account.active,
+                    stale: account.paused,
+                    windows: account.windows,
+                    balances: account.balances,
+                })
+                .collect(),
             daily: daily(days),
             work: work_shares,
             models: vec![
@@ -1328,11 +1351,13 @@ impl UsageSource for FixtureSettings {
 }
 
 fn recent_tasks() -> Vec<TaskSpend> {
+    orbist_trace::skip!("Builds static sample task spend rows for the preview");
     vec![
         task_spend(
             "FM3K-112",
             "Fit routing on one row",
             "Codex",
+            ("Work", "gpt-5.5-codex", "this computer"),
             amount("307k", "$1.84"),
             307,
             Tone::Fine,
@@ -1341,6 +1366,7 @@ fn recent_tasks() -> Vec<TaskSpend> {
             "FM3K-108",
             "Compact record routing",
             "Claude",
+            ("Personal", "claude-sonnet-5-5", "this computer"),
             amount("475k", "$2.40"),
             475,
             Tone::Fine,
@@ -1349,6 +1375,7 @@ fn recent_tasks() -> Vec<TaskSpend> {
             "FM3K-097",
             "Fix session copy symlinks",
             "Cursor",
+            ("Pro", "composer-2", "home-server"),
             amount("77k", "$0.31"),
             77,
             Tone::Failed,
@@ -1357,6 +1384,7 @@ fn recent_tasks() -> Vec<TaskSpend> {
             "FM3K-121",
             "Codex output truncation",
             "Codex",
+            ("Studio", "gpt-5.5-codex", "studio-mac"),
             amount("981k", "$0.62"),
             981,
             Tone::Warning,
@@ -1365,6 +1393,7 @@ fn recent_tasks() -> Vec<TaskSpend> {
             "FM3K-104",
             "Linked tool usage",
             "Claude",
+            ("Team seat", "claude-sonnet-5-5", "studio-mac"),
             amount("184k", "$0.95"),
             184,
             Tone::Fine,
@@ -1373,6 +1402,7 @@ fn recent_tasks() -> Vec<TaskSpend> {
             "FM3K-099",
             "Trim the onboarding copy",
             "Antigravity",
+            ("Personal", "gemini-3-pro", "this computer"),
             amount("96k", "$0.22"),
             96,
             Tone::Fine,
@@ -1381,6 +1411,7 @@ fn recent_tasks() -> Vec<TaskSpend> {
             "FM3K-093",
             "Add the export button",
             "Claude",
+            ("Personal", "claude-sonnet-5-5", "home-server"),
             amount("140k", "$0.70"),
             140,
             Tone::Fine,
@@ -1502,30 +1533,158 @@ impl IntegrationSource for FixtureSettings {
     }
 }
 
+fn fixture_window(
+    id: &str,
+    label: &str,
+    pool: &str,
+    model: Option<&str>,
+    used: u8,
+    expected: Option<u8>,
+    reset: Option<&str>,
+) -> QuotaWindowView {
+    orbist_trace::skip!("Static fixture window for the interactive preview");
+    let remaining = 100_u8.saturating_sub(used);
+    QuotaWindowView {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        pool: Some(pool.to_owned()),
+        model: model.map(str::to_owned),
+        used_percent: Some(used),
+        remaining_percent: Some(remaining),
+        remaining_amount: format!("{used}% used"),
+        unit: "%".to_owned(),
+        expected,
+        reset: reset.map(str::to_owned),
+        stale: false,
+        exhausted: remaining == 0,
+    }
+}
+
+fn fixture_account_windows(
+    provider: &str,
+    used: u8,
+    expected: u8,
+    reset: Option<&str>,
+) -> Vec<QuotaWindowView> {
+    orbist_trace::skip!("Builds static sample quota windows per provider");
+    match provider {
+        "Claude" => vec![
+            fixture_window(
+                "session",
+                "5-hour session",
+                "claude",
+                None,
+                used,
+                Some(expected),
+                reset,
+            ),
+            fixture_window(
+                "weekly",
+                "Weekly",
+                "claude",
+                None,
+                used.saturating_add(14).min(100),
+                Some(50),
+                Some("3d 12h"),
+            ),
+            fixture_window(
+                "weekly:fable",
+                "Fable weekly",
+                "claude",
+                Some("fable"),
+                used.saturating_add(24).min(100),
+                Some(50),
+                Some("3d 12h"),
+            ),
+        ],
+        "Codex" => vec![
+            fixture_window(
+                "session",
+                "5-hour session",
+                "codex",
+                None,
+                used,
+                Some(expected),
+                reset,
+            ),
+            fixture_window(
+                "weekly",
+                "Weekly",
+                "codex",
+                None,
+                used.saturating_add(20).min(100),
+                Some(45),
+                Some("4d 6h"),
+            ),
+        ],
+        "Antigravity" => vec![
+            fixture_window(
+                "gemini-weekly",
+                "Gemini weekly",
+                "gemini",
+                None,
+                used,
+                Some(expected),
+                reset,
+            ),
+            fixture_window(
+                "claude-5h",
+                "Claude 5-hour",
+                "claude",
+                None,
+                22,
+                Some(40),
+                Some("2h 40m"),
+            ),
+        ],
+        _ => vec![fixture_window(
+            "provider",
+            "Plan",
+            &provider.to_lowercase(),
+            None,
+            used,
+            Some(expected),
+            reset,
+        )],
+    }
+}
+
+fn sample_account(
+    provider: &str,
+    name: &str,
+    plan: &str,
+    (used, expected): (u8, u8),
+    reset: Option<&str>,
+    machines: &[&str],
+) -> Account {
+    orbist_trace::skip!("Builds one static sample account with windows and extra balance");
+    let balances = match provider {
+        "Claude" if name == "Personal" => vec!["USD 12.40 / 50.00".to_owned()],
+        "Codex" if name == "Work" => vec!["14.50 credits".to_owned()],
+        _ => Vec::new(),
+    };
+    Account {
+        provider: provider.to_owned(),
+        name: name.to_owned(),
+        plan: plan.to_owned(),
+        method: "Subscription".into(),
+        version: "2".into(),
+        holder: machines.first().map(|s| (*s).to_owned()),
+        first_mate: false,
+        used: Some(used),
+        expected: Some(expected),
+        reset: reset.map(str::to_owned),
+        windows: fixture_account_windows(provider, used, expected, reset),
+        balances,
+        machines: owned(machines),
+        active: false,
+        paused: false,
+    }
+}
+
 fn intelligence() -> IntelligenceBoard {
     orbist_trace::skip!("Builds static sample accounts");
-    let account = |provider: &str,
-                   name: &str,
-                   plan: &str,
-                   (used, expected): (u8, u8),
-                   reset: Option<&str>,
-                   machines: &[&str]| {
-        Account {
-            provider: provider.to_owned(),
-            name: name.to_owned(),
-            plan: plan.to_owned(),
-            method: "Subscription".into(),
-            version: "2".into(),
-            holder: machines.first().map(|s| (*s).to_owned()),
-            first_mate: false,
-            used: Some(used),
-            expected: Some(expected),
-            reset: reset.map(str::to_owned),
-            machines: owned(machines),
-            active: false,
-            paused: false,
-        }
-    };
+    let account = sample_account;
     let mut accounts = vec![
         account(
             "Claude",

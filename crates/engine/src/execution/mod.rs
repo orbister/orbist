@@ -121,14 +121,18 @@ pub use provision::{Dependency, ProvisionError, provision, provisioned};
 pub(crate) use quota::Stamp;
 pub(crate) use quota::shared_run_charged;
 pub use quota::{
-    Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing,
-    account_token_totals, admit_shared_run, allowance, apply_reading, charges, mark_stale,
+    Allowance, CommandReader, ExtraBalance, QuotaError, QuotaReader, QuotaWindow, Reading, Sample,
+    Standing, WindowStanding, account_token_totals, admit_shared_run, allowance, apply_reading,
+    apply_snapshot, balances, charges, effective_standing_for_model, mark_stale, merge_window,
     quota_as_of, quota_ttl_ms, record_system1, record_token_usage, record_usage, refresh_quota,
     report_quota, reset_allowance, set_price, spend, spend_at, spend_reported_at, standing,
-    take_reading, token_breakdown, unresolved_usage,
+    take_reading, tightest_applicable_window, token_breakdown, unresolved_usage,
+    window_applies_to_model, window_remaining_percent, window_standing, windows,
 };
 pub use quota_readers::{
-    HarnessQuotaReader, HarnessQuotaTransport, HarnessSnapshot, QuotaTransport,
+    CodexWindowKind, HarnessQuotaReader, HarnessQuotaTransport, HarnessSnapshot, QuotaTransport,
+    classify_codex_window_kind, parse_antigravity_snapshot, parse_claude_snapshot,
+    parse_codex_snapshot,
 };
 pub use recovery::{
     Interrupted, attempts, finish_attempt, interrupted, interrupted_point, record_start,

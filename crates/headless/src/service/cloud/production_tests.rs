@@ -1486,6 +1486,8 @@ fn strict_offline_and_privacy_modes_block_expected_network_paths() {
                     window_ms: Some(5 * 3_600_000),
                     percentage: true,
                 }),
+                windows: Vec::new(),
+                balances: Vec::new(),
                 models: Vec::new(),
             })
         }

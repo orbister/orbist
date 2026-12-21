@@ -47,10 +47,106 @@ fn dollar_label(amount: &Amount) -> String {
     }
 }
 
+fn filter_options(values: impl Iterator<Item = String>) -> Vec<String> {
+    orbist_trace::skip!("Pure deduplication for usage filter dropdowns");
+    let mut options = vec![tr!("All").to_owned()];
+    for value in values {
+        if !value.trim().is_empty() && !options.contains(&value) {
+            options.push(value);
+        }
+    }
+    options
+}
+
+fn task_matches_filters(
+    task: &TaskSpend,
+    accounts: &[String],
+    models: &[String],
+    computers: &[String],
+    view: UsageView,
+) -> bool {
+    orbist_trace::skip!("Pure predicate filtering contributing tasks");
+    let account_ok = view.account == 0
+        || accounts
+            .get(view.account)
+            .is_none_or(|chosen| task.account == *chosen);
+    let model_ok = view.model_filter == 0
+        || models
+            .get(view.model_filter)
+            .is_none_or(|chosen| task.model == *chosen);
+    let computer_ok = view.computer == 0
+        || computers
+            .get(view.computer)
+            .is_none_or(|chosen| task.computer == *chosen);
+    account_ok && model_ok && computer_ok
+}
+
+fn filter_row(
+    state: &PageState,
+    accounts: &[String],
+    models: &[String],
+    computers: &[String],
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Render-only account/model/computer filter row");
+    let make = |label: &str,
+                list: &[String],
+                selected: usize,
+                intent: fn(usize) -> Intent,
+                cx: &mut Context<Shell>| {
+        let current = list
+            .get(selected)
+            .cloned()
+            .unwrap_or_else(|| tr!("All").to_owned());
+        let opts = list
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(index, name)| (name, intent(index)))
+            .collect();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .child(heading(label))
+            .child(dropdown(label, &current, opts, state, cx))
+    };
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(16.0))
+        .child(make(
+            tr!("Account"),
+            accounts,
+            state.usage.account,
+            Intent::UsageAccount,
+            cx,
+        ))
+        .child(make(
+            tr!("Model"),
+            models,
+            state.usage.model_filter,
+            Intent::UsageModelFilter,
+            cx,
+        ))
+        .child(make(
+            tr!("Computer"),
+            computers,
+            state.usage.computer,
+            Intent::UsageComputer,
+            cx,
+        ))
+        .into_any_element()
+}
+
 fn controls(
     shell: &Shell,
     state: &PageState,
     board: &UsageBoard,
+    accounts: &[String],
+    models: &[String],
+    computers: &[String],
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     orbist_trace::skip!("Render-only usage controls bar");
@@ -106,14 +202,21 @@ fn controls(
         .child(tr!("Wrapped"));
     div()
         .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(16.0))
-        .child(labelled(tr!("Show usage as"), shown))
-        .child(labelled(tr!("Period"), period))
-        .child(labelled(tr!("Work"), work))
-        .child(div().flex_1())
-        .child(wrapped)
+        .flex_col()
+        .gap(px(10.0))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(16.0))
+                .child(labelled(tr!("Show usage as"), shown))
+                .child(labelled(tr!("Period"), period))
+                .child(labelled(tr!("Work"), work))
+                .child(div().flex_1())
+                .child(wrapped),
+        )
+        .child(filter_row(state, accounts, models, computers, cx))
         .into_any_element()
 }
 
@@ -203,12 +306,95 @@ fn totals(board: &UsageBoard, view: UsageView) -> AnyElement {
             .child(mono(amount.shown(view.dollars).to_owned(), 24.0))
             .children(tag.map(|tag| super::quiet(tag.to_owned())))
     });
+    let provenance = [
+        (
+            tr!("Subscription usage"),
+            tr!(
+                "{tokens} tokens",
+                tokens = board.breakdown.subscription_tokens
+            ),
+        ),
+        (
+            tr!("Reported API charges"),
+            board.breakdown.reported_api_cost.clone(),
+        ),
+        (
+            tr!("Estimated API cost"),
+            board.breakdown.estimated_api_cost.clone(),
+        ),
+    ]
+    .map(|(name, value)| {
+        let spoken = format!("{name}: {value}");
+        control(SharedString::from(spoken.clone()), Role::Group, spoken)
+            .flex_1()
+            .min_w(px(160.0))
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(super::quiet(name))
+            .child(mono(value, 13.5))
+    });
     card()
-        .flex_row()
         .p(px(16.0))
         .gap(px(16.0))
-        .children(figures)
+        .child(div().flex().flex_wrap().gap(px(16.0)).children(figures))
+        .child(div().flex().flex_wrap().gap(px(16.0)).children(provenance))
         .into_any_element()
+}
+
+fn capacity(board: &UsageBoard) -> Option<AnyElement> {
+    orbist_trace::skip!("Renders shared independent quota windows on Usage & costs");
+    if board.quotas.is_empty() {
+        return None;
+    }
+    let rows = board.quotas.iter().map(|entry| {
+        let id = format!("usage-{}-{}", entry.provider, entry.account);
+        let status = if entry.stale {
+            Some(tr!("stale"))
+        } else if entry.active {
+            Some(tr!("active"))
+        } else {
+            None
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .px(px(16.0))
+            .py(px(8.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(agent(&entry.provider))
+                    .child(
+                        div()
+                            .text_size(size_of(13.5))
+                            .child(format!("{} · {}", entry.provider, entry.account)),
+                    )
+                    .children(status.map(|state| {
+                        mono(state.to_owned(), 11.0).text_color(if entry.stale {
+                            theme::ember()
+                        } else {
+                            theme::accent()
+                        })
+                    })),
+            )
+            .children(if entry.windows.is_empty() {
+                vec![super::quiet(tr!("unavailable")).into_any_element()]
+            } else {
+                entry
+                    .windows
+                    .iter()
+                    .map(|win| super::intelligence::window_row(&id, win))
+                    .collect()
+            })
+            .children(super::intelligence::balance_lines(&entry.balances))
+            .into_any_element()
+    });
+    Some(section(tr!("Capacity & upcoming resets"), divided(rows)))
 }
 
 fn tokens(count: i128) -> String {
@@ -540,7 +726,12 @@ fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<A
     blocks
 }
 
-fn task_row(task: &TaskSpend, view: UsageView) -> AnyElement {
+fn task_row(
+    index: usize,
+    task: &TaskSpend,
+    view: UsageView,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
     orbist_trace::skip!("Render-only recent task usage row");
     let color = match task.tone {
         Tone::Fine => theme::accent(),
@@ -565,24 +756,31 @@ fn task_row(task: &TaskSpend, view: UsageView) -> AnyElement {
     } else {
         tr!("{a0}: {value} tokens", a0 = task.title, value = value)
     };
-    row(spoken)
-        .flex_nowrap()
+    act(spoken, Intent::UsageTask(Some(index)), cx)
+        .w_full()
+        .justify_start()
+        .flex_wrap()
         .min_h(px(44.0))
+        .px(px(16.0))
+        .gap(px(12.0))
         .child(mark(Cue::tone(task.tone), color, 7.0))
         .child(
             mono(task.key.clone(), 11.5)
-                .w(px(70.0))
+                .w(px(76.0))
+                .flex_none()
                 .text_color(theme::quiet()),
         )
         .child(
             div()
                 .flex_1()
+                .min_w(px(140.0))
                 .text_size(size_of(13.5))
                 .child(task.title.clone()),
         )
         .child(
             mono(task.provider.to_lowercase(), 11.5)
-                .w(px(70.0))
+                .w(px(76.0))
+                .flex_none()
                 .text_color(theme::quiet()),
         )
         .children(tag.map(|tag| {
@@ -590,14 +788,75 @@ fn task_row(task: &TaskSpend, view: UsageView) -> AnyElement {
                 .text_color(theme::quiet())
                 .flex_none()
         }))
-        .child(mono(value.to_owned(), 12.5).w(px(56.0)))
+        .child(mono(value.to_owned(), 12.5).w(px(64.0)).flex_none())
         .into_any_element()
 }
 
-fn recent(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> AnyElement {
-    let mut tasks: Vec<&TaskSpend> = board.recent.iter().collect();
+fn task_detail(task: &TaskSpend, view: UsageView, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Shows contributing task usage details without losing active filters");
+    let value = task.amount.shown(view.dollars).to_owned();
+    let provenance = cost_tag(task.amount.cost_kind)
+        .unwrap_or(tr!("unavailable"))
+        .to_owned();
+    let fields = [
+        (tr!("Task"), format!("{} · {}", task.key, task.title)),
+        (tr!("Provider"), task.provider.clone()),
+        (tr!("Account"), task.account.clone()),
+        (tr!("Model"), task.model.clone()),
+        (tr!("Computer"), task.computer.clone()),
+        (tr!("Amount"), format!("{value} ({provenance})")),
+    ]
+    .map(|(name, text)| {
+        let spoken = format!("{name}: {text}");
+        control(SharedString::from(spoken.clone()), Role::Group, spoken)
+            .flex()
+            .flex_wrap()
+            .gap(px(12.0))
+            .text_size(size_of(13.0))
+            .child(div().w(px(96.0)).text_color(theme::quiet()).child(name))
+            .child(mono(text, 12.5))
+    });
+    card()
+        .p(px(16.0))
+        .gap(px(10.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    control(
+                        SharedString::from(format!("section-{}", tr!("Contributing task"))),
+                        Role::Heading,
+                        tr!("Contributing task").to_owned(),
+                    )
+                    .child(heading(tr!("Contributing task"))),
+                )
+                .child(super::outline(
+                    tr!("Back to tasks"),
+                    tr!("Back to tasks"),
+                    Intent::UsageTask(None),
+                    cx,
+                )),
+        )
+        .children(fields)
+        .into_any_element()
+}
+
+fn recent(
+    filtered: &[(usize, &TaskSpend)],
+    view: UsageView,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Render-only filtered recent task list and drill-in view");
+    if let Some(selected) = view.selected_task
+        && let Some((_, task)) = filtered.iter().find(|(index, _)| *index == selected)
+    {
+        return task_detail(task, view, cx);
+    }
+    let mut tasks: Vec<(usize, &TaskSpend)> = filtered.to_vec();
     if view.costliest {
-        tasks.sort_by_key(|task| std::cmp::Reverse(task.rank));
+        tasks.sort_by_key(|(_, task)| std::cmp::Reverse(task.rank));
     }
     let shown = if view.all { tasks.len() } else { 5 };
     let sort = segmented(
@@ -619,6 +878,25 @@ fn recent(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> AnyEl
         Intent::MoreTasks,
         cx,
     );
+    let body = if tasks.is_empty() {
+        card()
+            .child(row(tr!("No matching tasks")).child(super::quiet(tr!("No matching tasks"))))
+            .into_any_element()
+    } else {
+        divided(
+            tasks
+                .into_iter()
+                .take(shown)
+                .map(|(index, task)| task_row(index, task, view, cx))
+                .chain([div()
+                    .flex()
+                    .justify_center()
+                    .py(px(10.0))
+                    .child(more)
+                    .into_any_element()]),
+        )
+        .into_any_element()
+    };
     div()
         .flex()
         .flex_col()
@@ -631,18 +909,7 @@ fn recent(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> AnyEl
                 .child(heading(tr!("Sort")))
                 .child(sort),
         )
-        .child(divided(
-            tasks
-                .into_iter()
-                .take(shown)
-                .map(|task| task_row(task, view))
-                .chain([div()
-                    .flex()
-                    .justify_center()
-                    .py(px(10.0))
-                    .child(more)
-                    .into_any_element()]),
-        ))
+        .child(body)
         .into_any_element()
 }
 
@@ -680,9 +947,26 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
     let board = shell.sources().usage(state.period, view.work);
     let works = shell.sources().works();
     let scope = works.get(view.work).map_or(tr!("All"), String::as_str);
+    let accounts = filter_options(board.recent.iter().map(|t| t.account.clone()));
+    let models_list = filter_options(board.recent.iter().map(|t| t.model.clone()));
+    let computers = filter_options(board.recent.iter().map(|t| t.computer.clone()));
+    let filtered: Vec<(usize, &TaskSpend)> = board
+        .recent
+        .iter()
+        .enumerate()
+        .filter(|(_, task)| task_matches_filters(task, &accounts, &models_list, &computers, view))
+        .collect();
     let mut body = vec![
         recent_overview(&board, scope),
-        controls(shell, state, &board, cx),
+        controls(
+            shell,
+            state,
+            &board,
+            &accounts,
+            &models_list,
+            &computers,
+            cx,
+        ),
     ];
     if let Some(as_of) = &board.stale_as_of {
         let stale_label = tr!("Readings stale");
@@ -718,6 +1002,9 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
         ));
     }
     body.push(totals(&board, view));
+    if let Some(cap) = capacity(&board) {
+        body.push(cap);
+    }
     if !board.savings.is_empty() {
         body.push(section(
             tr!("System 1 savings"),
@@ -737,7 +1024,7 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
     }
     body.push(section(tr!("Where it went"), went(&board)));
     body.extend(models(&board, view, cx));
-    body.push(section(tr!("Recent tasks"), recent(&board, view, cx)));
+    body.push(section(tr!("Recent tasks"), recent(&filtered, view, cx)));
     body.extend(board.shortages.iter().map(shortage));
     (
         Head::new(

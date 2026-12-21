@@ -24,15 +24,16 @@ use crate::flows::{
     Build, Configuration, Download, Enrollment, Placement, Project, Voice, Workload,
 };
 use crate::sources::{
-    Account, AccountChange, Action, ActivePreference, Amount, Appearance, AppearanceSource,
-    AutomationSource, BackgroundService, Call, CostKind, Day, DecisionTarget, Device, DeviceAction,
-    DeviceBoard, DeviceSource, HeavyGate, HeavySummary, Identity, Integration, IntegrationSource,
-    IntelligenceBoard, IntelligenceSource, Level, LiveSuggestion, Mate, ModelBoard, ModelSlot,
-    ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process,
-    ProjectChange, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook,
-    RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, Standby, System1Config,
-    System1Snapshot, System1Usage, TailscaleState, TaskSpend, Tone, Trace, Turn, UsageBoard,
-    UsageSource, WorkShare, WorkspaceInfo, cycle_panel, default_panels, move_panel,
+    Account, AccountChange, AccountQuotaView, Action, ActivePreference, Amount, Appearance,
+    AppearanceSource, AutomationSource, BackgroundService, Call, CostBreakdown, CostKind, Day,
+    DecisionTarget, Device, DeviceAction, DeviceBoard, DeviceSource, HeavyGate, HeavySummary,
+    Identity, Integration, IntegrationSource, IntelligenceBoard, IntelligenceSource, Level,
+    LiveSuggestion, Mate, ModelBoard, ModelSlot, ModelSource, ModelSpend, ObserveSource,
+    PanelEntry, PanelSource, PhoneInvite, Process, ProjectChange, ProjectSettings, ProjectSource,
+    QuotaWindowView, REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource, Secret,
+    SecretBoard, SecretSource, Server, Shortage, Standby, System1Config, System1Snapshot,
+    System1Usage, TailscaleState, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageSource, WorkShare,
+    WorkspaceInfo, cycle_panel, default_panels, move_panel,
 };
 
 const MATE_SLOT: &str = "mate";
@@ -2807,23 +2808,208 @@ fn costs_by(
     )
 }
 
+fn format_reset(resets_at: Option<u64>, now: u64) -> Option<String> {
+    orbist_trace::skip!("Pure relative duration formatter for quota reset timestamps");
+    resets_at.and_then(|at| at.checked_sub(now)).map(|left| {
+        let minutes = left / 60_000;
+        if minutes >= 24 * 60 {
+            tr!(
+                "in {d}d {h}h",
+                d = minutes / (24 * 60),
+                h = (minutes / 60) % 24
+            )
+        } else {
+            tr!("in {h}h {m}m", h = minutes / 60, m = minutes % 60)
+        }
+    })
+}
+
+fn format_minor(minor: i64, exponent: u8) -> String {
+    orbist_trace::skip!("Pure minor-unit currency/credit formatter");
+    let divisor = 10_i64.saturating_pow(u32::from(exponent));
+    let neg = if minor < 0 { "−" } else { "" };
+    let abs = minor.unsigned_abs();
+    let whole = abs / divisor.unsigned_abs().max(1);
+    let frac = abs % divisor.unsigned_abs().max(1);
+    if exponent == 0 {
+        format!("{neg}{whole}")
+    } else {
+        format!("{neg}{whole}.{frac:0width$}", width = usize::from(exponent))
+    }
+}
+
+fn format_balance(balance: &execution::ExtraBalance) -> String {
+    orbist_trace::skip!("Formats an extra usage or credit balance separately from percentages");
+    if balance.unlimited {
+        return tr!("unlimited {unit}", unit = balance.unit);
+    }
+    let unit = balance.currency.as_deref().unwrap_or(&balance.unit);
+    match (
+        balance.spent_minor,
+        balance.limit_minor,
+        balance.balance_minor,
+    ) {
+        (Some(spent), Some(limit), _) => format!(
+            "{unit} {} / {}",
+            format_minor(spent, balance.exponent),
+            format_minor(limit, balance.exponent)
+        ),
+        (_, _, Some(left)) => format!("{} {unit}", format_minor(left, balance.exponent)),
+        _ => unit.to_owned(),
+    }
+}
+
+fn window_views(
+    journal: &impl orbist_fleet::Durable,
+    identity: &str,
+    now: u64,
+) -> (Vec<QuotaWindowView>, Vec<String>) {
+    orbist_trace::skip!("Projects independent quota windows and balances for display");
+    let windows = execution::windows(journal, identity, now).unwrap_or_default();
+    let balances = execution::balances(journal, identity)
+        .unwrap_or_default()
+        .iter()
+        .map(format_balance)
+        .collect();
+    let views = windows
+        .into_iter()
+        .map(|w| {
+            let used_percent = w
+                .percent_used
+                .and_then(|pct| u8::try_from(pct.min(100)).ok());
+            let remaining_percent = w
+                .percent_remaining
+                .and_then(|pct| u8::try_from(pct.min(100)).ok());
+            let stale = matches!(w.allowance, Allowance::Stale(_)) || w.failed;
+            let unit = w.unit.clone().unwrap_or_else(|| {
+                if w.percent_remaining.is_some() {
+                    "%".to_owned()
+                } else {
+                    String::new()
+                }
+            });
+            let remaining_amount = match (used_percent, w.allowance) {
+                (Some(used), _) => tr!("{used}% used", used = used),
+                (None, Allowance::Fresh(left) | Allowance::Stale(left)) if !unit.is_empty() => {
+                    format!("{left} {unit}")
+                }
+                (None, Allowance::Fresh(left) | Allowance::Stale(left)) => {
+                    tr!("{left} left", left = left)
+                }
+                (None, Allowance::Unknown) => tr!("unavailable").to_owned(),
+            };
+            QuotaWindowView {
+                id: w.id,
+                label: w.label,
+                pool: w.pool,
+                model: w.model,
+                used_percent,
+                remaining_percent,
+                remaining_amount,
+                unit,
+                expected: w.expected,
+                reset: format_reset(w.resets_at, now),
+                stale,
+                exhausted: w.exhausted,
+            }
+        })
+        .collect();
+    (views, balances)
+}
+
+fn format_micros(micros: u64) -> String {
+    orbist_trace::skip!("Pure microdollar formatter for cost provenance breakdown");
+    format!("${}.{:02}", micros / 1_000_000, micros % 1_000_000 / 10_000)
+}
+
+fn recent_task_spends(
+    spends: &[desktop::Spend],
+    providers: &[desktop::Account],
+    tasks: &[(String, String, String, NavigationTarget)],
+    computer: &str,
+    work: usize,
+) -> Vec<TaskSpend> {
+    orbist_trace::skip!("Projects permitted contributing task spend rows for Usage & costs");
+    let label_of = |account: &str| {
+        providers
+            .iter()
+            .find(|known| known.sign_in.identity == account)
+            .map_or_else(|| account.to_owned(), |known| known.label.clone())
+    };
+    let provider = |account: &str| {
+        providers
+            .iter()
+            .find(|known| known.sign_in.identity == account)
+            .map_or_else(String::new, |known| format!("{:?}", known.sign_in.harness))
+    };
+    spends
+        .iter()
+        .rev()
+        .zip(1..)
+        .filter_map(|(spend, rank)| {
+            let info = tasks.iter().find(|(id, ..)| id == &spend.charge);
+            if work != 0 && info.is_none() {
+                return None;
+            }
+            Some(TaskSpend {
+                key: spend.charge.clone(),
+                title: info.map_or_else(|| spend.charge.clone(), |task| task.2.clone()),
+                provider: provider(&spend.account),
+                account: label_of(&spend.account),
+                model: spend.account.clone(),
+                computer: computer.to_owned(),
+                amount: Used::of([spend]).amount(),
+                rank,
+                tone: Tone::Fine,
+            })
+        })
+        .collect()
+}
+
+impl Home {
+    fn account_quotas(&self, providers: &[desktop::Account], now: u64) -> Vec<AccountQuotaView> {
+        orbist_trace::skip!("Projects independent quota windows per account for Usage & costs");
+        providers
+            .iter()
+            .map(|account| {
+                let (windows, balances) = window_views(
+                    &desktop::Journal(&mut self.coordinator()),
+                    &account.sign_in.identity,
+                    now,
+                );
+                let stale = windows.iter().any(|w| w.stale);
+                AccountQuotaView {
+                    provider: format!("{:?}", account.sign_in.harness),
+                    account: account.label.clone(),
+                    active: !account.paused,
+                    stale,
+                    windows,
+                    balances,
+                }
+            })
+            .collect()
+    }
+}
+
 impl UsageSource for Home {
     fn usage(&self, days: u16, work: usize) -> UsageBoard {
         orbist_trace::skip!("Read-only usage listing for display");
         let providers = self.accounts();
+        let now = now_millis();
         let provider = |account: &str| {
             providers
                 .iter()
                 .find(|known| known.sign_in.identity == account)
                 .map_or_else(String::new, |known| format!("{:?}", known.sign_in.harness))
         };
+        let quotas = self.account_quotas(&providers, now);
+        let computer = self.coordinator().identity().device_name.clone();
         let spends = report(desktop::spends(&self.coordinator()), "read the usage");
         let targets = self.targets();
         let tasks = self.tasks(&targets);
         let task = |charge: &str| tasks.iter().find(|(id, ..)| id == charge);
         let chosen_entry = work.checked_sub(1).and_then(|index| targets.get(index));
 
-        let now = now_millis();
         let day = now / DAY;
         let since = day.saturating_sub(u64::from(days.max(1)) - 1);
         let savings = self.system1_savings(
@@ -2847,6 +3033,15 @@ impl UsageSource for Home {
             .collect();
         let used = Used::of(&spends);
         let total = used.tokens;
+        let breakdown = CostBreakdown {
+            subscription_tokens: used.tokens.to_string(),
+            reported_api_cost: used
+                .reported_money
+                .map_or_else(|| "—".to_owned(), format_micros),
+            estimated_api_cost: used
+                .estimated_money
+                .map_or_else(|| "—".to_owned(), format_micros),
+        };
         let by = |key: &dyn Fn(&desktop::Spend) -> String| costs_by(&spends, key);
         let works = by(&|spend| {
             task(&spend.charge).map_or_else(|| tr!("Other work").to_owned(), |task| task.1.clone())
@@ -2865,6 +3060,8 @@ impl UsageSource for Home {
             total: used.amount(),
             per_day: used.split(u64::from(days)).amount(),
             per_task: used.split(u64::try_from(charged).unwrap_or(1)).amount(),
+            breakdown,
+            quotas,
             daily: daily(&spends, days),
             work: works
                 .into_iter()
@@ -2887,20 +3084,7 @@ impl UsageSource for Home {
                     }
                 })
                 .collect(),
-            recent: spends
-                .iter()
-                .rev()
-                .zip(1..)
-                .map(|(spend, rank)| TaskSpend {
-                    key: spend.charge.clone(),
-                    title: task(&spend.charge)
-                        .map_or_else(|| spend.charge.clone(), |task| task.2.clone()),
-                    provider: provider(&spend.account),
-                    amount: Used::of([spend]).amount(),
-                    rank,
-                    tone: Tone::Fine,
-                })
-                .collect(),
+            recent: recent_task_spends(&spends, &providers, &tasks, &computer, work),
             shortages: providers
                 .iter()
                 .filter_map(|account| self.shortage(account))
@@ -3270,8 +3454,14 @@ impl IntelligenceSource for Home {
             accounts: accounts
                 .into_iter()
                 .map(|account| {
+                    let now = now_millis();
                     let meter = self.meter(&account.sign_in.identity);
                     let standing = meter.standing;
+                    let (windows, balances) = window_views(
+                        &desktop::Journal(&mut self.coordinator()),
+                        &account.sign_in.identity,
+                        now,
+                    );
                     latest = latest.max(standing.and_then(|value| value.read_at));
                     failed |= standing.is_none_or(|value| value.failed);
                     Account {
@@ -3293,6 +3483,8 @@ impl IntelligenceSource for Home {
                         used: meter.used,
                         expected: standing.and_then(|value| value.expected),
                         reset: meter.reset,
+                        windows,
+                        balances,
                         machines: account.machines,
                         active: !account.paused,
                         paused: account.paused,

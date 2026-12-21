@@ -1753,36 +1753,51 @@ fn sync_window(
 ) -> Result<(), ReplicaError> {
     orbist_trace::skip!("Pool mirror of the accepted quota reading");
     let mut journal = desktop::Journal(home);
-    let reading = execution::standing(&journal, account, now)?;
-    if let execution::Allowance::Fresh(left) = reading.allowance {
-        let provider = format!("{harness:?}").to_lowercase();
-        execution::record_window(
-            &mut journal,
-            account,
-            &provider,
-            execution::Window {
-                name: "provider".into(),
-                observed_at: reading.read_at,
-                remaining: u32::try_from(left).unwrap_or(u32::MAX),
-                resets_at: reading.resets_at.map_or(u64::MAX, |ms| ms.div_ceil(1000)),
-            },
-            now / 1000,
-        )?;
+    let provider = format!("{harness:?}").to_lowercase();
+    let windows = execution::windows(&journal, account, now)?;
+    for window in windows {
+        if let execution::Allowance::Fresh(left) = window.allowance {
+            let pool = window.pool.as_deref().unwrap_or(&provider);
+            execution::record_window(
+                &mut journal,
+                account,
+                pool,
+                execution::Window {
+                    name: window.id,
+                    observed_at: window.read_at,
+                    remaining: u32::try_from(left).unwrap_or(u32::MAX),
+                    resets_at: window.resets_at.map_or(u64::MAX, |ms| ms.div_ceil(1000)),
+                },
+                now / 1000,
+            )?;
+        }
     }
     Ok(())
 }
 
 fn apply_quota_results(home: &mut Coordinator, results: Vec<QuotaResult>, now: u64) {
-    orbist_trace::skip!("apply_reading and refresh_models record each account transition");
+    orbist_trace::skip!(
+        "apply_snapshot, apply_reading and refresh_models record each account transition"
+    );
     for (harness, account, outcome) in results {
         match outcome {
             Ok(snapshot) => {
-                if let Err(error) = execution::apply_reading(
-                    &mut desktop::Journal(home),
-                    &account,
-                    Ok(snapshot.reading),
-                    now,
-                ) {
+                let recorded = if !snapshot.windows.is_empty() || !snapshot.balances.is_empty() {
+                    execution::apply_snapshot(
+                        &mut desktop::Journal(home),
+                        &account,
+                        Ok((&snapshot.windows, &snapshot.balances)),
+                        now,
+                    )
+                } else {
+                    execution::apply_reading(
+                        &mut desktop::Journal(home),
+                        &account,
+                        Ok(snapshot.reading),
+                        now,
+                    )
+                };
+                if let Err(error) = recorded {
                     orbist_trace::err!("cannot record quota reading: {error}");
                 } else if let Err(error) = sync_window(home, harness, &account, now) {
                     orbist_trace::err!("cannot record quota window: {error}");

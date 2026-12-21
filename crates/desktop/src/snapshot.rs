@@ -104,9 +104,15 @@ fn settings_tab(name: &str) -> Option<SettingsTab> {
         "settings-panels" => SettingsTab::Panels,
         "settings-projects" => SettingsTab::Projects,
         "settings-project-page" => SettingsTab::ProjectPage(2),
-        "settings-intelligence" => SettingsTab::Intelligence,
+        "settings-intelligence" | "settings-intelligence-long" | "settings-intelligence-150" => {
+            SettingsTab::Intelligence
+        }
         "settings-models" | "settings-models-system1" => SettingsTab::Models,
-        "settings-usage" | "settings-usage-savings" => SettingsTab::Usage,
+        "settings-usage"
+        | "settings-usage-savings"
+        | "settings-usage-drill"
+        | "settings-usage-long"
+        | "settings-usage-150" => SettingsTab::Usage,
         "settings-runbooks" => SettingsTab::Runbooks,
         "settings-automation" => SettingsTab::Automation,
         "settings-automation-rule" => SettingsTab::AutomationRule(0),
@@ -229,8 +235,43 @@ fn settings_state(name: &str) -> Option<State> {
             }
             _ => {}
         }
+        if name == "settings-usage-drill" {
+            state.workspace = FixtureWorkspace::sample();
+            state.prepare = Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Usage, window, cx);
+                shell.run_setting(&Intent::UsageAccount(4), window, cx);
+                shell.run_setting(&Intent::UsageTask(Some(3)), window, cx);
+            });
+            state.tab = None;
+        }
         if name.ends_with("-long") {
             state.workspace = FixtureWorkspace::crowded();
+            if matches!(tab, SettingsTab::Intelligence | SettingsTab::Usage) {
+                state.prepare = Some(if tab == SettingsTab::Intelligence {
+                    |shell, window, cx| {
+                        crate::locale::choose("Deutsch");
+                        shell.show_settings(SettingsTab::Intelligence, window, cx);
+                    }
+                } else {
+                    |shell, window, cx| {
+                        crate::locale::choose("Deutsch");
+                        shell.show_settings(SettingsTab::Usage, window, cx);
+                    }
+                });
+            }
+        }
+        if name.ends_with("-150") {
+            state.prepare = Some(if tab == SettingsTab::Intelligence {
+                |shell, window, cx| {
+                    shell.run_setting(&Intent::Size(150), window, cx);
+                    shell.show_settings(SettingsTab::Intelligence, window, cx);
+                }
+            } else {
+                |shell, window, cx| {
+                    shell.run_setting(&Intent::Size(150), window, cx);
+                    shell.show_settings(SettingsTab::Usage, window, cx);
+                }
+            });
         }
         return Some(state);
     }

@@ -21,6 +21,8 @@
 
 #### Features
 
+- **See independent quota windows on Accounts and Usage** — Claude session, weekly, Fable weekly and other model windows, Codex duration-classified pools and credits, and Antigravity Gemini/Claude buckets now stay separate from parsing through persistence and display, with extra usage and credit balances kept separate from percentages.
+- **Filter Usage & costs and drill into contributing tasks** — Usage & costs now separates subscription usage, reported API charges and estimates, shares capacity windows with Accounts, filters by account, model, project and computer, and lets you inspect a contributing task and return with filters preserved.
 - **Import an existing agent-home** — Preview files, profiles, tools and exclusions in Settings → Projects before copying to a new folder.
 - **Dictate requests on the desktop** — Connect an OpenAI-compatible transcription endpoint and speak your request.
 - **Switch first mates and motion from the toolbar** — Open the first-mate switcher, motion controls and shortcut help by mouse or keyboard. Pause all in the tray pauses automation until you resume it.

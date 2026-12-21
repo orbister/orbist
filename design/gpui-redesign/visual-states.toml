@@ -386,7 +386,29 @@ height = 2000
 [[state]]
 name = "settings-intelligence"
 width = 1280
+height = 1480
+design = "Settings"
+
+[[state.board]]
+file = "Set-Intelligence.dc.html"
+width = 1280
 height = 1200
+
+[[state]]
+name = "settings-intelligence-long"
+width = 1280
+height = 1800
+design = "Settings"
+
+[[state.board]]
+file = "Set-Intelligence.dc.html"
+width = 1280
+height = 1200
+
+[[state]]
+name = "settings-intelligence-150"
+width = 1280
+height = 1900
 design = "Settings"
 
 [[state.board]]
@@ -419,7 +441,40 @@ height = 1660
 [[state]]
 name = "settings-usage"
 width = 1280
+height = 1840
+design = "Settings"
+
+[[state.board]]
+file = "Set-Usage.dc.html"
+width = 1280
 height = 1560
+
+[[state]]
+name = "settings-usage-drill"
+width = 1280
+height = 2700
+design = "Settings"
+
+[[state.board]]
+file = "Set-Usage.dc.html"
+width = 1280
+height = 1560
+
+[[state]]
+name = "settings-usage-long"
+width = 1280
+height = 2200
+design = "Settings"
+
+[[state.board]]
+file = "Set-Usage.dc.html"
+width = 1280
+height = 1560
+
+[[state]]
+name = "settings-usage-150"
+width = 1280
+height = 2300
 design = "Settings"
 
 [[state.board]]
