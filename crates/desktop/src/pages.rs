@@ -746,7 +746,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
                             return Effect::None;
                         }
                     }
-                    pairing(sources, Enrollment::authorize);
+                    state.settings_error = None;
                 }
                 Err(reason) => {
                     state.settings_error = Some(reason.to_owned());
@@ -1053,22 +1053,17 @@ pub(crate) fn choose_discovered<'a>(
     selected: Option<&str>,
 ) -> Result<Option<&'a orbist_protocol::fleet::DiscoveredDevice>, &'static str> {
     orbist_trace::skip!("Pure target selection for pairing authorization across list reorders");
+    if let Some(key) = selected {
+        return discovered
+            .iter()
+            .find(|device| !key.is_empty() && device.fingerprint == key)
+            .map(Some)
+            .ok_or(tr!("Confirm the fingerprint on the other computer."));
+    }
     if discovered.is_empty() {
         return Ok(None);
     }
-    if let Some(id) = selected {
-        return discovered
-            .iter()
-            .find(|item| item.id == id)
-            .map(Some)
-            .ok_or(tr!(
-                "Selected computer is no longer available — refresh and choose again."
-            ));
-    }
-    if discovered.len() == 1 {
-        return Ok(Some(&discovered[0]));
-    }
-    Err(tr!("Choose which computer to authorize first."))
+    Err(tr!("Confirm the fingerprint on the other computer."))
 }
 
 #[cfg(test)]
@@ -1088,8 +1083,10 @@ mod discovery_tests {
 
     #[test]
     fn requires_explicit_target_when_multiple_discovered_and_survives_reorder() {
-        let a = dev("key-aaaaaaaa", "alpha");
-        let b = dev("key-bbbbbbbb", "beta");
+        let a = dev("key-aaaaaaaa", "builder");
+        let b = dev("key-bbbbbbbb", "builder");
+        assert!(choose_discovered(std::slice::from_ref(&a), None).is_err());
+        assert!(choose_discovered(&[], Some("key-bbbbbbbb")).is_err());
         assert!(choose_discovered(&[a.clone(), b.clone()], None).is_err());
         assert_eq!(
             choose_discovered(&[a.clone(), b.clone()], Some("key-bbbbbbbb"))

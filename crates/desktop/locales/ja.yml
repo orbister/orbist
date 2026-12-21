@@ -1995,3 +1995,11 @@ _version: 1
 
 "{title} · device verification": "{title} · デバイス検証"
 "Ask your first mate…": "一等航海士に依頼…"
+"Confirm the fingerprint on the other computer.": "相手のコンピュータでフィンガープリントを確認してください。"
+"Confirmed {key}": "確認済み {key}"
+"Confirm {key}": "確認 {key}"
+"Full access to your projects": "プロジェクトへのフルアクセス"
+"Runs crewmates for selected projects": "選択したプロジェクトのエージェントを実行"
+"No secrets or network beyond the task": "タスク外のシークレットやネットワークへのアクセスなし"
+"Paste this code at the prompt": "入力を求められたらこのコードを貼り付けてください"
+"Copy code": "コードをコピー"

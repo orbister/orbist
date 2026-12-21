@@ -1,6 +1,5 @@
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::fmt::Write as _;
-use std::io::Write as _;
-use std::path::Path;
 
 use orbist_fleet::{Coordinator, Liveness, ReplicaError};
 use orbist_protocol::{
@@ -26,7 +25,6 @@ struct PairingRecord {
     device_name: String,
     profile: Profile,
     expires_at_ms: u64,
-    join_command: String,
     compare_phrase: String,
     revoked: bool,
     paired_node: Option<NodeKey>,
@@ -39,20 +37,10 @@ struct PairingRecord {
 #[must_use]
 pub fn is_valid_node_key(raw: &str) -> bool {
     orbist_trace::skip!("Pure node key syntax validation without tracing key material");
-    let trimmed = raw.trim();
-    if trimmed.len() < 8 || trimmed.len() > 128 {
-        return false;
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    if lower.contains("._orbist._tcp")
-        || lower.ends_with(".local.")
-        || Path::new(&lower)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("local"))
-    {
-        return false;
-    }
-    trimmed.bytes().all(|b| b.is_ascii_graphic())
+    raw.len() == 43
+        && URL_SAFE_NO_PAD
+            .decode(raw)
+            .is_ok_and(|bytes| bytes.len() == 32)
 }
 
 fn hex_of(bytes: &[u8]) -> String {
@@ -77,20 +65,19 @@ fn role_for(profile: Profile) -> Role {
     }
 }
 
-fn write_token_file(data: &Path, offer_hex: &str, token: &str) -> Result<String, String> {
-    orbist_trace::skip!("Writes a private 0600 pairing token file without tracing its contents");
-    let dir = data.join("offers");
-    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    let path = dir.join(format!("{}.token", &offer_hex[..12]));
-    let mut options = std::fs::File::options();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options
-        .open(&path)
-        .and_then(|mut file| file.write_all(token.as_bytes()))
-        .map_err(|error| error.to_string())?;
-    Ok(path.display().to_string())
+pub fn scrub_legacy_command(home: &mut Coordinator) -> Result<(), ReplicaError> {
+    let Some(mut record) = journal::get::<serde_json::Value>(home, PAIRING_KEY)? else {
+        return Ok(());
+    };
+    if record
+        .as_object_mut()
+        .and_then(|object| object.remove("join_command"))
+        .is_some()
+    {
+        super::commit(home, journal::put(PAIRING_KEY.to_owned(), &record)?)?;
+        orbist_trace::event!("pairing.legacy_command_removed");
+    }
+    Ok(())
 }
 
 fn remove_token_file(path: Option<&str>) {
@@ -100,49 +87,31 @@ fn remove_token_file(path: Option<&str>) {
     }
 }
 
-pub fn authorize(
-    home: &mut Coordinator,
-    data: &Path,
-    name: &str,
-    profile: Profile,
-    fingerprint: Option<&str>,
-    now_ms: u64,
-) -> Result<PairingView, String> {
-    let (view, _) =
-        authorize_with_transport(home, data, name, profile, None, fingerprint, None, now_ms)?;
-    Ok(view)
-}
-
-#[allow(clippy::too_many_arguments)]
 pub fn authorize_with_transport(
     home: &mut Coordinator,
-    data: &Path,
     name: &str,
     profile: Profile,
     target_address: Option<&str>,
     fingerprint: Option<&str>,
-    lan_join_command: Option<&str>,
     now_ms: u64,
 ) -> Result<(PairingView, orbist_protocol::PairingOffer), String> {
     let device_name = name.trim();
     if device_name.is_empty() {
         return Err("Choose a computer name before authorizing.".to_owned());
     }
-    if let Some(fp) = fingerprint.map(str::trim).filter(|fp| !fp.is_empty())
-        && !is_valid_node_key(fp)
-    {
+    if fingerprint.is_some_and(|fp| !is_valid_node_key(fp)) {
         return Err(
             "Discovered peer did not advertise a valid node key; refusing DNS name pin.".to_owned(),
         );
     }
     if let Some(existing) = journal::get::<PairingRecord>(home, PAIRING_KEY).map_err(super::text)? {
+        if home.offer_used_by(&existing.offer_id).is_none() {
+            home.revoke_offer(&existing.offer_id).ok();
+        }
         remove_token_file(existing.token_file.as_deref());
     }
     let expires_at_ms = now_ms.saturating_add(OFFER_TTL_MS);
-    let pin = fingerprint
-        .map(str::trim)
-        .filter(|fp| !fp.is_empty())
-        .map(|fp| NodeKey(fp.to_owned()));
+    let pin = fingerprint.map(|fp| NodeKey(fp.to_owned()));
     let offer = home
         .issue_offer_to(
             device_name,
@@ -152,16 +121,6 @@ pub fn authorize_with_transport(
         )
         .map_err(super::text)?;
     let offer_hex = hex_of(&offer.offer_id);
-    let (join_command, token_file) = if let Some(cmd) = lan_join_command {
-        (cmd.to_owned(), None)
-    } else {
-        let token = offer.to_token().map_err(super::text)?;
-        let token_path = write_token_file(data, &offer_hex, &token)?;
-        (
-            format!("orbist --headless worker --name {device_name} --join-file {token_path}"),
-            Some(token_path),
-        )
-    };
     let compare_phrase = phrase_for(&offer.offer_id);
     let record = PairingRecord {
         offer_id: offer.offer_id,
@@ -169,11 +128,10 @@ pub fn authorize_with_transport(
         device_name: device_name.to_owned(),
         profile,
         expires_at_ms,
-        join_command: join_command.clone(),
         compare_phrase: compare_phrase.clone(),
         revoked: false,
         paired_node: None,
-        token_file,
+        token_file: None,
         target_address: target_address
             .map(str::trim)
             .filter(|addr| !addr.is_empty())
@@ -186,8 +144,7 @@ pub fn authorize_with_transport(
     .map_err(super::text)?;
     orbist_trace::event!(
         "fleet.device_authorized",
-        "device": device_name,
-        "remote_lan": lan_join_command.is_some()
+        "pinned": fingerprint.is_some()
     );
     Ok((
         PairingView {
@@ -196,7 +153,8 @@ pub fn authorize_with_transport(
             profile,
             status: PairingStatus::Waiting,
             expires_at_ms,
-            join_command,
+            join_command: String::new(),
+            join_code: None,
             compare_phrase,
             progress: format!("Waiting for {device_name}"),
         },
@@ -277,15 +235,49 @@ pub fn view(home: &Coordinator, now_ms: u64) -> Result<Option<PairingView>, Repl
         profile: record.profile,
         status,
         expires_at_ms: record.expires_at_ms,
-        join_command: record.join_command,
+        join_command: String::new(),
+        join_code: None,
         compare_phrase: record.compare_phrase,
         progress,
     }))
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
-    use super::is_valid_node_key;
+    use super::*;
+
+    #[test]
+    fn saved_pairing_never_restores_a_command_or_code() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let store = orbist_store::Store::open(&dir.path().join("home.redb"))?;
+        let identity = orbist_protocol::PeerIdentity {
+            node_key: NodeKey("home".into()),
+            tailnet_id: orbist_protocol::TailnetId("local".into()),
+            device_name: "home".into(),
+        };
+        let mut home = Coordinator::restore(identity, ([127, 0, 0, 1], 4100).into(), store)?;
+        let (view, _) = authorize_with_transport(
+            &mut home,
+            "worker",
+            Profile::Worker,
+            Some("127.0.0.1"),
+            None,
+            1,
+        )?;
+        let mut record = journal::get::<serde_json::Value>(&home, PAIRING_KEY)?.unwrap();
+        assert!(record.get("join_command").is_none());
+        record["join_command"] = "orbist worker --join L.legacy-secret".into();
+        super::super::commit(&mut home, journal::put(PAIRING_KEY.into(), &record)?)?;
+        scrub_legacy_command(&mut home)?;
+        let clean = journal::get::<serde_json::Value>(&home, PAIRING_KEY)?.unwrap();
+        assert!(!clean.to_string().contains("legacy-secret"));
+        for now in [1, view.expires_at_ms] {
+            let projected = super::view(&home, now)?.unwrap();
+            assert!(projected.join_command.is_empty() && projected.join_code.is_none());
+        }
+        Ok(())
+    }
 
     #[test]
     fn rejects_mdns_names_as_node_keys() {
@@ -294,7 +286,12 @@ mod tests {
         assert!(!is_valid_node_key("builder.local."));
         assert!(!is_valid_node_key("short"));
         assert!(!is_valid_node_key("key with spaces"));
-        assert!(is_valid_node_key("0123456789abcdef0123456789abcdef"));
-        assert!(is_valid_node_key("node-builder-linux"));
+        assert!(!is_valid_node_key("0123456789abcdef0123456789abcdef"));
+        assert!(!is_valid_node_key("node-builder-linux"));
+        assert!(!is_valid_node_key(&"B".repeat(43)));
+        let key = "A".repeat(43);
+        assert!(is_valid_node_key(&key));
+        assert!(!is_valid_node_key(&format!(" {key}")));
+        assert!(!is_valid_node_key(&format!("{key}=")));
     }
 }

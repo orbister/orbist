@@ -910,42 +910,53 @@ fn pairing(board: &DeviceBoard, state: &PageState, cx: &mut Context<Shell>) -> O
     let chosen = enrollment.chosen.map(|profile| profile.explain().0);
     let line = |spoken: String, title: String, text: String| row(spoken).child(titled(title, text));
     let mut rows: Vec<AnyElement> = Vec::new();
-    for candidate in &board.discovered {
-        let is_selected = state.selected_discovered.as_deref() == Some(candidate.id.as_str())
-            || (state.selected_discovered.is_none() && board.discovered.len() == 1);
-        let subtitle = format!(
-            "{} · {} · {}",
-            candidate.address,
-            candidate.transport,
-            if is_selected {
-                tr!("Selected")
-            } else {
-                tr!("Untrusted until authorized")
-            }
-        );
+    if board.pairing.is_none() && !board.discovered.is_empty() {
+        let hint = tr!("Confirm the fingerprint on the other computer.");
         rows.push(
             line(
-                format!("{}: {subtitle}", candidate.name),
-                candidate.name.clone(),
-                subtitle,
+                hint.to_owned(),
+                hint.to_owned(),
+                "orbist --headless worker --join -".into(),
             )
-            .child(outline(
-                format!("{}: {}", candidate.name, tr!("Select")),
-                if is_selected {
-                    tr!("Selected")
-                } else {
-                    tr!("Select")
-                },
-                Intent::SelectDiscovered(candidate.id.clone()),
-                cx,
-            ))
             .into_any_element(),
         );
+        for candidate in &board.discovered {
+            let key = &candidate.fingerprint;
+            let Some(short) = key.get(..12) else { continue };
+            let selected = state.selected_discovered.as_ref() == Some(key);
+            let label = if selected {
+                tr!("Confirmed {key}", key = short)
+            } else {
+                tr!("Confirm {key}", key = short)
+            };
+            let subtitle = format!("{} · {}", candidate.address, candidate.transport);
+            rows.push(
+                line(
+                    format!("{}: {subtitle}", candidate.name),
+                    candidate.name.clone(),
+                    subtitle,
+                )
+                .child(outline(
+                    label.clone(),
+                    label,
+                    Intent::SelectDiscovered(key.clone()),
+                    cx,
+                ))
+                .into_any_element(),
+            );
+        }
     }
     match enrollment.state {
         Pairing::Discovered => {
             rows.extend(Profile::ALL.into_iter().map(|profile| {
-                let (name, text) = profile.explain();
+                let (name, text) = match profile {
+                    Profile::Personal => (tr!("Personal"), tr!("Full access to your projects")),
+                    Profile::Worker => (tr!("Worker"), tr!("Runs crewmates for selected projects")),
+                    Profile::Restricted => (
+                        tr!("Restricted"),
+                        tr!("No secrets or network beyond the task"),
+                    ),
+                };
                 line(format!("{name}: {text}"), name.to_owned(), text.to_owned())
                     .child(outline(
                         tr!("{name}: Choose", name = name),
@@ -960,10 +971,7 @@ fn pairing(board: &DeviceBoard, state: &PageState, cx: &mut Context<Shell>) -> O
             let mut waiting = line(
                 tr!("Pairing: waiting for the other computer").to_owned(),
                 tr!("Pairing").to_owned(),
-                board.pairing.as_ref().map_or_else(
-                    || tr!("Waiting for the other computer").to_owned(),
-                    |pair| pair.progress.clone(),
-                ),
+                tr!("Waiting for the other computer").to_owned(),
             );
             if board.pairing.is_none() {
                 waiting = waiting.child(outline(
@@ -993,9 +1001,6 @@ fn pairing(board: &DeviceBoard, state: &PageState, cx: &mut Context<Shell>) -> O
                     )
                     .into_any_element(),
                 );
-                if !pair.compare_phrase.is_empty() {
-                    rows.push(fact(tr!("Compare phrase"), &pair.compare_phrase));
-                }
                 if !pair.join_command.is_empty() {
                     rows.push(
                         line(
@@ -1012,15 +1017,22 @@ fn pairing(board: &DeviceBoard, state: &PageState, cx: &mut Context<Shell>) -> O
                         .into_any_element(),
                     );
                 }
-            } else {
-                rows.push(
-                    line(
-                        tr!("Code expires: in 4m 30s").to_owned(),
-                        tr!("Code expires").to_owned(),
-                        tr!("In 4m 30s").to_owned(),
-                    )
-                    .into_any_element(),
-                );
+                if let Some(code) = &pair.join_code {
+                    rows.push(
+                        line(
+                            tr!("Paste this code at the prompt").to_owned(),
+                            tr!("Paste this code at the prompt").to_owned(),
+                            code.0.clone(),
+                        )
+                        .child(outline(
+                            tr!("Copy code"),
+                            tr!("Copy"),
+                            Intent::CopyInvite(code.0.clone()),
+                            cx,
+                        ))
+                        .into_any_element(),
+                    );
+                }
             }
         }
         Pairing::Paired => {
@@ -1475,6 +1487,7 @@ pub fn view(
         });
         body.push(section(tr!("Desktops asking to connect"), divided(rows)));
     }
+    body.extend(pairing(&board, state, cx));
     let fleet = shell.sources().fleet();
     body.extend(fleet.devices.iter().filter_map(rollout_banner));
     body.extend(banners(&board, cx));
@@ -1513,7 +1526,6 @@ pub fn view(
     }
     body.extend(super::fleet::devices(&fleet, cx));
     body.push(adders(shell, cx));
-    body.extend(pairing(&board, state, cx));
     if !board.connections.is_empty() {
         body.push(section(
             tr!("Connections from other devices"),

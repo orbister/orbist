@@ -1995,3 +1995,11 @@ _version: 1
 
 "{title} · device verification": "{title} · xác minh trên thiết bị"
 "Ask your first mate…": "Nhờ thuyền phó…"
+"Confirm the fingerprint on the other computer.": "Xác nhận dấu vân tay trên máy tính kia."
+"Confirmed {key}": "Đã xác nhận {key}"
+"Confirm {key}": "Xác nhận {key}"
+"Full access to your projects": "Toàn quyền truy cập dự án của bạn"
+"Runs crewmates for selected projects": "Chạy tác nhân cho các dự án đã chọn"
+"No secrets or network beyond the task": "Không dùng bí mật hoặc mạng ngoài phạm vi tác vụ"
+"Paste this code at the prompt": "Dán mã này khi được nhắc"
+"Copy code": "Sao chép mã"

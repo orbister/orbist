@@ -12,7 +12,7 @@ use crate::remote::Ssh;
 
 const LAN_HELP: &str = "Local maintenance: orbist clean or orbist uninstall [--dry-run] [--yes]
 LAN pairing: orbist --headless coordinator --node lan --name desk --bind <LAN_IP>
-On the worker run the printed orbist worker --join <code> or scan the QR.
+On the worker run the printed orbist worker --join - and paste the code when prompted.
 Fingerprints are verified automatically. A fresh code appears after use or 10 minutes.
 For private offer tokens use --join - (stdin) or --join-file PATH.";
 

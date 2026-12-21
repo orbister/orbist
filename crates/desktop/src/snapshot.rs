@@ -133,6 +133,7 @@ fn as_drawn(tab: SettingsTab) -> Option<Intent> {
 }
 
 fn desktop_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Static pairing fixtures have no live credentials");
     const KEY: &str = "8EFWkwRUSVi7RgBFS1yFCW4IYc7WecS4kVEHjiuVShA";
     if name == "connect-desktop" {
         let mut workspace = FixtureWorkspace::first_run();
@@ -141,6 +142,31 @@ fn desktop_state(name: &str) -> Option<State> {
             workspace,
             prepare: Some(|shell, window, cx| shell.move_item(1, window, cx)),
             ..main_state()
+        });
+    }
+    if name.starts_with("settings-pairing-") {
+        let state = open(Overlay::Settings);
+        let mut board = state.workspace.settings_data.devices.borrow_mut();
+        board.enrollment = Some(crate::flows::Enrollment::default());
+        for (key, last) in [(KEY, 2), ("O1XcK5_uLQyZHJXpuA1FrudxRXxUvD9jX-AmxNDMdrQ", 3)] {
+            board
+                .discovered
+                .push(orbist_protocol::fleet::DiscoveredDevice {
+                    id: key.to_owned(),
+                    name: "Studio".to_owned(),
+                    address: format!("192.168.1.{last}"),
+                    transport: "LAN".to_owned(),
+                    fingerprint: key.to_owned(),
+                });
+        }
+        drop(board);
+        return Some(State {
+            prepare: Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Devices, window, cx);
+                shell.run_setting(&Intent::SelectDiscovered(KEY.to_owned()), window, cx);
+                shell.run_setting(&Intent::Size(150), window, cx);
+            }),
+            ..state
         });
     }
     if name == "allow-desktop" {
@@ -356,7 +382,10 @@ pub fn capture(name: &str, output: &Path, width: f32, height: f32) -> anyhow::Re
     })?;
     if matches!(
         name,
-        "settings-schedule-preview-long" | "settings-keyboard-de" | "settings-panels-de"
+        "settings-pairing-de"
+            | "settings-schedule-preview-long"
+            | "settings-keyboard-de"
+            | "settings-panels-de"
     ) {
         let sources = state.workspace.sources();
         let mut appearance = sources.appearance();

@@ -2049,3 +2049,11 @@ _version: 1
 
 "{title} · device verification": "{title} · device verification"
 "Ask your first mate…": "Ask your first mate…"
+"Confirm the fingerprint on the other computer.": "Confirm the fingerprint on the other computer."
+"Confirmed {key}": "Confirmed {key}"
+"Confirm {key}": "Confirm {key}"
+"Full access to your projects": "Full access to your projects"
+"Runs crewmates for selected projects": "Runs crewmates for selected projects"
+"No secrets or network beyond the task": "No secrets or network beyond the task"
+"Paste this code at the prompt": "Paste this code at the prompt"
+"Copy code": "Copy code"

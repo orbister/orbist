@@ -955,10 +955,12 @@ pub(crate) fn probe_discovery(home: &mut Coordinator) {
             });
         }
     }
+    let service = crate::phone::nearby::WORKER;
     if let Ok(daemon) = mdns_sd::ServiceDaemon::new()
-        && let Ok(receiver) = daemon.browse("_orbist._tcp.local.")
+        && (!cfg!(test) || daemon.enable_interface(mdns_sd::IfKind::LoopbackV4).is_ok())
+        && let Ok(receiver) = daemon.browse(service)
     {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(120);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
         while let Some(wait) = deadline.checked_duration_since(std::time::Instant::now()) {
             let Ok(event) = receiver.recv_timeout(wait) else {
                 break;
@@ -967,7 +969,6 @@ pub(crate) fn probe_discovery(home: &mut Coordinator) {
                 let fullname = info.get_fullname().to_owned();
                 let Some(node_key) = info
                     .get_property_val_str("node")
-                    .map(str::trim)
                     .filter(|raw| desktop::fleet::pairing::is_valid_node_key(raw))
                     .map(str::to_owned)
                 else {
@@ -977,9 +978,7 @@ pub(crate) fn probe_discovery(home: &mut Coordinator) {
                     .get_addresses_v4()
                     .into_iter()
                     .next()
-                    .map_or_else(String::new, |ip| {
-                        std::net::SocketAddr::from((ip, info.get_port())).to_string()
-                    });
+                    .map_or_else(String::new, |ip| ip.to_string());
                 if address.is_empty() {
                     continue;
                 }
@@ -1003,7 +1002,7 @@ pub(crate) fn probe_discovery(home: &mut Coordinator) {
                 });
             }
         }
-        drop(daemon.stop_browse("_orbist._tcp.local."));
+        drop(daemon.stop_browse(service));
         drop(daemon.shutdown());
     }
 }
@@ -1017,35 +1016,9 @@ fn fleet_reply(home: &mut Coordinator, data: &Path, request: &LocalRequest) -> O
             orbist_trace::event!("device.discovered_listed");
             Some(LocalReply::DiscoveredDevices(home.discovered().to_vec()))
         }
-        LocalRequest::AuthorizeDevice {
-            name,
-            profile,
-            address,
-            fingerprint,
-        } => Some(data_reply(
-            desktop::fleet::pairing::authorize_with_transport(
-                home,
-                data,
-                name,
-                *profile,
-                address.as_deref(),
-                fingerprint.as_deref(),
-                None,
-                now_ms,
-            )
-            .map(|(view, _)| {
-                if let Some(fp) = fingerprint.as_deref()
-                    && !fp.trim().is_empty()
-                {
-                    drop(desktop::fleet::config::set_member_profile(
-                        home,
-                        &NodeKey(fp.trim().to_owned()),
-                        *profile,
-                    ));
-                }
-                LocalReply::Pairing(Box::new(view))
-            }),
-        )),
+        LocalRequest::AuthorizeDevice { .. } => Some(LocalReply::Refused {
+            reason: "Start a local coordinator to pair a computer.".into(),
+        }),
         LocalRequest::CancelPairing { offer_id } => Some(data_reply(
             desktop::fleet::pairing::cancel(home, offer_id).map(|()| LocalReply::Done),
         )),

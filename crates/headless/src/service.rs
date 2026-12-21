@@ -222,6 +222,7 @@ impl Service {
         orbist_engine::execution::DeviceVault::new(&data)
             .protect_output()
             .map_err(|_| ReplicaError::Unconfirmed)?;
+        desktop::fleet::pairing::scrub_legacy_command(home)?;
         desktop::load_policy(home, &data)?;
         crate::copies::sweep_saved(home, &data);
         let term = home.authority_generation();
@@ -575,7 +576,7 @@ impl Service {
             self.swept = Instant::now();
             self.probes.start(home, &self.data);
             crate::system1::sweep(&self.data);
-            if orbist_net::system_socket().is_some() {
+            if self.network_gate().allows_network() && orbist_net::system_socket().is_some() {
                 settings::probe_discovery(home);
             }
         }

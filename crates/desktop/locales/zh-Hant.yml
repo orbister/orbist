@@ -1976,3 +1976,11 @@ _version: 1
 
 "{title} · device verification": "{title} · 裝置驗證"
 "Ask your first mate…": "向大副提問…"
+"Confirm the fingerprint on the other computer.": "請與另一台電腦核對指紋。"
+"Confirmed {key}": "已確認 {key}"
+"Confirm {key}": "確認 {key}"
+"Full access to your projects": "可完整存取你的專案"
+"Runs crewmates for selected projects": "為所選專案執行代理程式"
+"No secrets or network beyond the task": "禁止存取任務以外的密鑰與網路"
+"Paste this code at the prompt": "出現提示時貼上此代碼"
+"Copy code": "複製代碼"

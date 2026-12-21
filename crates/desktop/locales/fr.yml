@@ -1995,3 +1995,11 @@ _version: 1
 
 "{title} · device verification": "{title} · vérification de l’appareil"
 "Ask your first mate…": "Demandez à votre second…"
+"Confirm the fingerprint on the other computer.": "Confirmez l’empreinte sur l’autre ordinateur."
+"Confirmed {key}": "Confirmée {key}"
+"Confirm {key}": "Confirmer {key}"
+"Full access to your projects": "Accès complet à vos projets"
+"Runs crewmates for selected projects": "Exécute des agents pour les projets sélectionnés"
+"No secrets or network beyond the task": "Aucun secret ni accès réseau hors de la tâche"
+"Paste this code at the prompt": "Collez ce code à l’invite"
+"Copy code": "Copier le code"

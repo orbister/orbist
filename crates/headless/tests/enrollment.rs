@@ -1143,23 +1143,24 @@ fn live_lan_codes_pair_two_workers_once_without_offer_secrets_in_argv() -> anyho
     home.line_starting("listening ");
     let run = |name: &str, code: &str| -> anyhow::Result<Output> {
         let mut worker = headless();
-        worker.args(["worker", "--join", code]);
+        worker.args(["worker", "--join", "-"]);
         let argv: Vec<_> = worker.get_args().collect();
-        assert_eq!(argv, ["worker", "--join", code]);
+        assert_eq!(argv, ["worker", "--join", "-"]);
         let payload = URL_SAFE_NO_PAD.decode(code.strip_prefix("L.").unwrap())?;
         assert_eq!(payload.len(), 22);
         assert_eq!(payload[18..], [127, 0, 0, 1]);
         assert!(code.parse::<orbist_protocol::PairingOffer>().is_err());
-        Ok(worker
+        worker
             .args(["--once", "--state"])
             .arg(dir.path().join(name))
             .arg("--confine-programs")
-            .arg(dir.path())
-            .output()?)
+            .arg(dir.path());
+        piped(worker, code)
     };
     for name in ["one", "two"] {
         home.line_starting("████");
-        let code = home.line_starting("orbist worker --join ");
+        assert_eq!(home.line_starting("orbist worker --join "), "-");
+        let code = home.line_starting("Pairing code: ");
         let output = run(name, &code)?;
         assert!(output.status.success(), "{output:?}");
         assert!(String::from_utf8_lossy(&output.stdout).contains("enrolled"));
@@ -1169,5 +1170,166 @@ fn live_lan_codes_pair_two_workers_once_without_offer_secrets_in_argv() -> anyho
         assert!(!replay.status.success());
         assert!(String::from_utf8_lossy(&replay.stderr).contains("used pairing code"));
     }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn desktop_invitation(
+    client: &mut support::Client,
+    fingerprint: &str,
+) -> orbist_protocol::fleet::PairingView {
+    use orbist_protocol::{LocalReply, LocalRequest, cloud::Profile};
+    let reply = client.call(&LocalRequest::AuthorizeDevice {
+        name: "builder.local".to_owned(),
+        profile: Profile::Worker,
+        address: Some("127.0.0.1:7777".to_owned()),
+        fingerprint: Some(fingerprint.to_owned()),
+    });
+    let LocalReply::Pairing(view) = reply else {
+        panic!("desktop authorization failed")
+    };
+    *view
+}
+
+#[cfg(unix)]
+fn desktop_join(state: &Path, command: &str, code: &str) -> anyhow::Result<Output> {
+    let args = command.strip_prefix("orbist --headless ").unwrap();
+    assert_eq!(args, "worker --join -");
+    let mut worker = headless();
+    worker
+        .env("ORBIST_TRACE_DIR", state.parent().unwrap().join("traces"))
+        .arg("--debug")
+        .args(args.split_ascii_whitespace())
+        .args(["--once", "--state"])
+        .arg(state)
+        .arg("--confine-programs")
+        .arg(state.parent().unwrap());
+    piped(worker, code)
+}
+
+#[cfg(unix)]
+#[test]
+fn desktop_code_is_ephemeral_and_only_the_selected_worker_enrolls() -> anyhow::Result<()> {
+    use orbist_protocol::{LocalRequest, fleet::PairingStatus};
+    let dir = tempfile::tempdir()?;
+    let worker = dir.path().join("worker");
+    let pin = orbist_headless::desktop_key(&worker)?;
+    let state = dir.path().join("desk");
+    let mut command = headless();
+    let trace = dir.path().join("traces");
+    let log = dir.path().join("service.log");
+    let mut running = command
+        .env("ORBIST_TRACE_DIR", &trace)
+        .args([
+            "--debug",
+            "coordinator",
+            "--node",
+            "loopback",
+            "--name",
+            "desk",
+        ])
+        .args(["--tailnet", "acme", "--port", "0", "--state"])
+        .arg(&state)
+        .arg("--confine-programs")
+        .arg(dir.path())
+        .stdout(Stdio::piped())
+        .stderr(fs::File::create(&log)?)
+        .spawn()?;
+    let output = running.stdout.take().unwrap();
+    let home = monitor(running, output);
+    home.line_starting("listening ");
+    let mut client = support::Client::connect(&state);
+    let offer = desktop_invitation(&mut client, &pin);
+    assert!(offer.join_command.ends_with("--join -"));
+    let data = serde_json::to_value(&offer)?;
+    let code = data["join_code"].as_str().unwrap();
+    assert!(code.starts_with("L."));
+    assert!(!offer.join_command.contains(code));
+    let view = client.view_after(&LocalRequest::View);
+    assert!(!serde_json::to_string(&view)?.contains(code));
+    let impostor = dir.path().join("impostor");
+    let wrong = desktop_join(&impostor, &offer.join_command, code)?;
+    assert!(!wrong.status.success());
+    let joined = desktop_join(&worker, &offer.join_command, code)?;
+    assert!(
+        joined.status.success(),
+        "{}",
+        String::from_utf8_lossy(&joined.stderr)
+    );
+    assert!(String::from_utf8_lossy(&joined.stderr).contains(&pin[..12]));
+    assert!(
+        !desktop_join(&worker, &offer.join_command, code)?
+            .status
+            .success()
+    );
+    let paired = client
+        .view_after(&LocalRequest::View)
+        .fleet
+        .pairing
+        .unwrap();
+    assert_eq!(paired.status, PairingStatus::Paired);
+    assert!(paired.join_command.is_empty());
+    drop(home);
+    let traces = fs::read_dir(&trace)?.collect::<Result<Vec<_>, _>>()?;
+    assert!(!traces.is_empty());
+    for trace in traces {
+        assert!(
+            !fs::read(trace.path())?
+                .windows(code.len())
+                .any(|w| w == code.as_bytes())
+        );
+    }
+    for bytes in [
+        fs::read(state.join("orbist.redb"))?,
+        fs::read(log)?,
+        joined.stdout,
+        joined.stderr,
+        wrong.stdout,
+        wrong.stderr,
+    ] {
+        assert!(!bytes.windows(code.len()).any(|w| w == code.as_bytes()));
+    }
+    let restart = coordinator(&state, &[]);
+    restart.line_starting("listening ");
+    let restored = support::Client::connect(&state).view_after(&LocalRequest::View);
+    assert!(!serde_json::to_string(&restored)?.contains(code));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn desktop_cancel_closes_the_listener_even_with_an_unfinished_handshake() -> anyhow::Result<()> {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use orbist_protocol::{LocalReply, LocalRequest};
+    let dir = tempfile::tempdir()?;
+    let state = dir.path().join("desk");
+    let home = coordinator(&state, &[]);
+    home.line_starting("listening ");
+    let mut client = support::Client::connect(&state);
+    let pin = orbist_headless::desktop_key(&dir.path().join("worker"))?;
+    let offer = desktop_invitation(&mut client, &pin);
+    let data = serde_json::to_value(&offer)?;
+    let code = data["join_code"].as_str().unwrap();
+    let payload = URL_SAFE_NO_PAD.decode(code.strip_prefix("L.").unwrap())?;
+    let addr = SocketAddr::from((
+        [127, 0, 0, 1],
+        u16::from_be_bytes([payload[16], payload[17]]),
+    ));
+    let _stalled = std::net::TcpStream::connect(addr)?;
+    let reply = client.call(&LocalRequest::CancelPairing {
+        offer_id: offer.offer_id,
+    });
+    assert!(matches!(reply, LocalReply::Done));
+    assert!(std::net::TcpStream::connect(addr).is_err());
+    Ok(())
+}
+
+#[test]
+fn explicit_lan_code_in_argv_still_warns() -> anyhow::Result<()> {
+    let out = headless()
+        .args(["worker", "--join", "L.invalid"])
+        .output()?;
+    assert_eq!(warnings(&out), 1);
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("L.invalid"));
     Ok(())
 }

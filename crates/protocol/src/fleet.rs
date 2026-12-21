@@ -158,6 +158,8 @@ pub struct PairingView {
     pub expires_at_ms: u64,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub join_command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join_code: Option<crate::Credential>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub compare_phrase: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]

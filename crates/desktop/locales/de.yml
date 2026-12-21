@@ -2048,3 +2048,11 @@ _version: 1
 
 "{title} · device verification": "{title} · Geräteprüfung"
 "Ask your first mate…": "Frag deinen ersten Offizier…"
+"Confirm the fingerprint on the other computer.": "Fingerabdruck auf dem anderen Computer prüfen und bestätigen."
+"Confirmed {key}": "Bestätigt {key}"
+"Confirm {key}": "Bestätigen {key}"
+"Full access to your projects": "Voller Zugriff auf deine Projekte"
+"Runs crewmates for selected projects": "Führt Crewmitglieder für ausgewählte Projekte aus"
+"No secrets or network beyond the task": "Keine Geheimnisse oder Netzwerkzugriffe außerhalb der Aufgabe"
+"Paste this code at the prompt": "Diesen Code an der Eingabeaufforderung einfügen"
+"Copy code": "Code kopieren"

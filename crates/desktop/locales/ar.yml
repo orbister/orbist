@@ -2046,3 +2046,11 @@ _version: 1
 
 "{title} · device verification": "{title} · التحقق من الجهاز"
 "Ask your first mate…": "اطلب من مساعدك الأول…"
+"Confirm the fingerprint on the other computer.": "أكّد البصمة على الكمبيوتر الآخر."
+"Confirmed {key}": "تم التأكيد {key}"
+"Confirm {key}": "تأكيد {key}"
+"Full access to your projects": "وصول كامل إلى مشاريعك"
+"Runs crewmates for selected projects": "يشغّل الوكلاء للمشاريع المحددة"
+"No secrets or network beyond the task": "لا وصول إلى الأسرار أو الشبكة خارج المهمة"
+"Paste this code at the prompt": "الصق هذا الرمز عند الطلب"
+"Copy code": "نسخ الرمز"

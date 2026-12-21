@@ -2,15 +2,16 @@ use std::{
     io,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::Path,
-    sync::{Arc, Mutex},
     time::Duration,
 };
 
 use aws_lc_rs::hmac;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use futures_util::{StreamExt as _, future::BoxFuture, stream};
+use orbist_engine::desktop::fleet::pairing as desktop;
 use orbist_fleet::Coordinator;
 use orbist_net::{Connection, Direct, FramedConnection, KeyedTransport, Roster, Stream, Transport};
-use orbist_protocol::{NodeKey, PairingOffer, Role, Timestamp};
+use orbist_protocol::{LocalRequest, NodeKey, PairingOffer, Role, Timestamp, fleet::PairingView};
 use qrcodegen::{QrCode, QrCodeEcc};
 use tokio::time::{Instant, timeout, timeout_at};
 
@@ -19,177 +20,20 @@ use super::{NodeArgs, NodeKind, OFFER_LIFETIME, RunError, now, remote, state};
 const EXCHANGE: Duration = Duration::from_secs(10);
 type Channel = FramedConnection<Stream>;
 
-struct DesktopOffer {
-    secret: [u8; 16],
-    pin: Option<NodeKey>,
-    expires: Instant,
-    used: bool,
-    offer: PairingOffer,
-}
-
-impl Listener {
-    fn local_address(&self) -> SocketAddr {
-        orbist_trace::skip!("Read-only local socket address for pairing listener");
-        self.tls.local_address()
-    }
-
-    pub(super) fn spawn(self) -> tokio::sync::mpsc::Receiver<Request> {
-        orbist_trace::skip!("Spawns the background accept loop for LAN and desktop pairing offers");
-        let (tx, rx) = tokio::sync::mpsc::channel(4);
-        tokio::spawn(async move {
-            loop {
-                match accept_next(&self).await {
-                    Ok(request) => {
-                        if tx.send(request).await.is_err() {
-                            break;
-                        }
-                    }
-                    Err(error) => {
-                        orbist_trace::err!("LAN pairing listener stopped: {error}");
-                        break;
-                    }
-                }
-            }
-        });
-        rx
-    }
-}
-
-pub(super) struct Handle {
-    local: SocketAddr,
-    desktop: Arc<Mutex<Option<DesktopOffer>>>,
-    requests: tokio::sync::mpsc::Receiver<Request>,
-}
-
-impl Handle {
-    pub(super) fn local_address(&self) -> SocketAddr {
-        orbist_trace::skip!("Read-only local socket address for pairing listener");
-        self.local
-    }
-
-    pub(super) fn arm_desktop_offer(
-        &self,
-        secret: [u8; 16],
-        pin: Option<NodeKey>,
-        expires: Instant,
-        offer: PairingOffer,
-    ) {
-        orbist_trace::event!(
-            "pairing.desktop_offer_armed",
-            "pinned": pin.is_some(),
-            "device": offer.device_name.as_str()
-        );
-        if let Ok(mut slot) = self.desktop.lock() {
-            *slot = Some(DesktopOffer {
-                secret,
-                pin,
-                expires,
-                used: false,
-                offer,
-            });
-        }
-    }
-
-    pub(super) fn clear_desktop_offer(&self) {
-        orbist_trace::event!("pairing.desktop_offer_cleared");
-        if let Ok(mut slot) = self.desktop.lock() {
-            *slot = None;
-        }
-    }
-}
-
-pub(super) async fn open(
-    directory: &Path,
-    address: SocketAddr,
-    roster: Option<Roster>,
-) -> Result<Option<Handle>, RunError> {
-    orbist_trace::skip!("Only a LAN leader opens the pairing listener at startup");
-    let Some(roster) = roster else {
-        return Ok(None);
-    };
-    let listener = bind_listener(directory, address, roster, true).await?;
-    let local = listener.local_address();
-    let desktop = Arc::clone(&listener.desktop);
-    let requests = listener.spawn();
-    Ok(Some(Handle {
-        local,
-        desktop,
-        requests,
-    }))
-}
-
-pub(super) async fn next(handle: Option<&mut Handle>) -> Result<Request, RunError> {
-    orbist_trace::skip!("Waits for the next authenticated pairing request");
-    let Some(handle) = handle else {
-        return std::future::pending().await;
-    };
-    handle
-        .requests
-        .recv()
-        .await
-        .ok_or_else(|| io::Error::other("pairing listener closed").into())
-}
-
-pub(super) async fn ensure_for_desktop(
-    handle: &mut Option<Handle>,
-    directory: &Path,
-    transport_address: SocketAddr,
-    roster: Option<Roster>,
-    target_address: Option<&str>,
-) -> Result<SocketAddr, RunError> {
-    orbist_trace::skip!("Opens or reuses the LAN pairing TLS listener for desktop authorization");
-    if handle.is_none() {
-        let bind_ip = target_address
-            .and_then(|raw| {
-                raw.parse::<SocketAddr>()
-                    .ok()
-                    .map(|a| a.ip())
-                    .or_else(|| raw.parse::<IpAddr>().ok())
-            })
-            .filter(|ip| !ip.is_unspecified())
-            .map_or(transport_address.ip(), |target| {
-                route_ip_for(target).unwrap_or(transport_address.ip())
-            });
-        let bind_addr = SocketAddr::new(
-            if bind_ip.is_loopback() {
-                bind_ip
-            } else if bind_ip.is_ipv4() {
-                IpAddr::V4(Ipv4Addr::UNSPECIFIED)
-            } else {
-                IpAddr::V6(Ipv6Addr::UNSPECIFIED)
-            },
-            0,
-        );
-        let listener =
-            bind_listener(directory, bind_addr, roster.unwrap_or_default(), false).await?;
-        let local = listener.local_address();
-        let desktop = Arc::clone(&listener.desktop);
-        let requests = listener.spawn();
-        *handle = Some(Handle {
-            local,
-            desktop,
-            requests,
-        });
-    }
-    let local = handle.as_ref().expect("listener opened").local_address();
-    let advertised = advertised_addr(local, transport_address, target_address);
-    Ok(SocketAddr::new(advertised, local.port()))
-}
-
 pub(super) struct Listener {
     tls: KeyedTransport<Direct>,
     roster: Roster,
-    desktop: Arc<Mutex<Option<DesktopOffer>>>,
-    print_qr: bool,
 }
 
-async fn bind_listener(
+pub(super) async fn listen(
     directory: &Path,
     address: SocketAddr,
-    roster: Roster,
-    print_qr: bool,
-) -> Result<Listener, RunError> {
-    orbist_trace::skip!("Binds the mutually authenticated TLS listener for pairing codes");
+    roster: Option<Roster>,
+) -> Result<Option<Listener>, RunError> {
+    orbist_trace::skip!("Only a LAN leader advertises codes in next");
+    let Some(roster) = roster else {
+        return Ok(None);
+    };
     let key = remote::device_key(directory)?;
     let home = remote::keyed(&key.fingerprint()?, "home");
     let tls = KeyedTransport::bind(
@@ -200,12 +44,85 @@ async fn bind_listener(
         SocketAddr::new(address.ip(), 0),
     )
     .await?;
-    Ok(Listener {
-        tls,
-        roster,
-        desktop: Arc::new(Mutex::new(None)),
-        print_qr,
-    })
+    Ok(Some(Listener { tls, roster }))
+}
+
+const CONCURRENT: usize = 4;
+const MAX_ATTEMPTS: usize = 32;
+
+pub(super) struct Handle {
+    pub(super) offer_id: String,
+    waiting: BoxFuture<'static, Option<Request>>,
+}
+
+pub(super) async fn next_desktop(handle: &mut Option<Handle>) -> Option<Request> {
+    orbist_trace::skip!("Only the coordinator can consume or cancel the active offer");
+    match handle {
+        Some(handle) => handle.waiting.as_mut().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn ensure_for_desktop(
+    directory: &Path,
+    address: SocketAddr,
+    target: Option<&str>,
+) -> Result<KeyedTransport<Direct>, RunError> {
+    orbist_trace::skip!("Bind the pairing listener to one reachable interface");
+    let ip = advertised_addr(address, target);
+    let key = remote::device_key(directory)?;
+    let own = remote::keyed(&key.fingerprint()?, "home");
+    Ok(KeyedTransport::bind(Direct, own, key, Roster::default(), SocketAddr::new(ip, 0)).await?)
+}
+
+pub(super) async fn arm_desktop_offer(
+    directory: &Path,
+    home: &mut Coordinator,
+    request: &LocalRequest,
+) -> Result<(Handle, PairingView), String> {
+    let LocalRequest::AuthorizeDevice {
+        name,
+        profile,
+        address,
+        fingerprint,
+    } = request
+    else {
+        return Err("Expected pairing authorization".into());
+    };
+    let tls = ensure_for_desktop(directory, home.address(), address.as_deref())
+        .await
+        .map_err(|err| err.to_string())?;
+    let mut secret = [0; 16];
+    getrandom::fill(&mut secret).map_err(|err| err.to_string())?;
+    let now_ms = now().0;
+    let (mut view, offer) = desktop::authorize_with_transport(
+        home,
+        name,
+        *profile,
+        address.as_deref(),
+        fingerprint.as_deref(),
+        now_ms,
+    )?;
+    let pin = fingerprint.clone().map(NodeKey);
+    let profile = *profile;
+    let expires =
+        Instant::now() + Duration::from_millis(offer.expires_at.0.saturating_sub(now().0));
+    let local = tls.local_address();
+    view.join_command = "orbist --headless worker --join -".into();
+    view.join_code = Some(orbist_protocol::Credential(encode_join_code(local, secret)));
+    let key = hmac::Key::new(hmac::HMAC_SHA256, &secret);
+    let handle = Handle {
+        offer_id: view.offer_id.clone(),
+        waiting: Box::pin(async move {
+            let channel = accept_proven(&tls, &key, expires, pin.as_ref()).await?;
+            Some(Request {
+                channel,
+                desktop_offer: Some((offer, local.ip(), profile)),
+            })
+        }),
+    };
+    orbist_trace::event!("pairing.desktop_offer_armed", "pinned": fingerprint.is_some());
+    Ok((handle, view))
 }
 
 fn route_ip_for(target: IpAddr) -> Option<IpAddr> {
@@ -224,11 +141,7 @@ fn route_ip_for(target: IpAddr) -> Option<IpAddr> {
 }
 
 #[must_use]
-pub(super) fn advertised_addr(
-    listener_addr: SocketAddr,
-    transport_addr: SocketAddr,
-    target_address: Option<&str>,
-) -> IpAddr {
+pub(super) fn advertised_addr(transport_addr: SocketAddr, target_address: Option<&str>) -> IpAddr {
     orbist_trace::skip!("Pure selection of reachable coordinator IP for pairing command");
     if let Some(target_ip) = target_address
         .and_then(|raw| {
@@ -242,17 +155,11 @@ pub(super) fn advertised_addr(
     {
         return local;
     }
-    if !listener_addr.ip().is_unspecified() && !listener_addr.ip().is_loopback() {
-        return listener_addr.ip();
-    }
     if !transport_addr.ip().is_unspecified() && !transport_addr.ip().is_loopback() {
         return transport_addr.ip();
     }
     if let Some(local) = route_ip_for(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1))) {
         return local;
-    }
-    if !listener_addr.ip().is_unspecified() {
-        return listener_addr.ip();
     }
     IpAddr::V4(Ipv4Addr::LOCALHOST)
 }
@@ -269,18 +176,12 @@ pub(super) fn encode_join_code(address: SocketAddr, secret: [u8; 16]) -> String 
     format!("L.{}", URL_SAFE_NO_PAD.encode(payload))
 }
 
-#[must_use]
-pub(super) fn encode_join_command(name: &str, address: SocketAddr, secret: [u8; 16]) -> String {
-    orbist_trace::skip!("Builds the remote worker join command without a local coordinator path");
-    format!(
-        "orbist --headless worker --name {name} --join {}",
-        encode_join_code(address, secret)
-    )
-}
-
 fn advertise(address: SocketAddr, secret: [u8; 16]) -> io::Result<()> {
     orbist_trace::skip!("The terminal invitation must stay out of diagnostic logs");
-    let command = format!("orbist worker --join {}", encode_join_code(address, secret));
+    let command = format!(
+        "orbist worker --join -\nPairing code: {}",
+        encode_join_code(address, secret)
+    );
     let qr = QrCode::encode_text(&command, QrCodeEcc::Medium).map_err(io::Error::other)?;
     let mut output = String::new();
     let range = -4..qr.size() + 4;
@@ -323,126 +224,144 @@ fn authorize(
     at < expires && verify(key, "worker", home, worker, tag).is_ok()
 }
 
-struct DesktopAuth<'a> {
-    key: &'a hmac::Key,
-    home: &'a str,
-    worker: &'a str,
-    tag: &'a [u8],
-    expected_pin: Option<&'a str>,
+async fn exchange(
+    tls: &KeyedTransport<Direct>,
+    key: &hmac::Key,
     expires: Instant,
-    at: Instant,
-    used: bool,
+    pin: Option<&NodeKey>,
+) -> Option<Channel> {
+    orbist_trace::skip!("TLS identities and proof tags must stay out of diagnostics");
+    let mut channel = tls.accept_unverified().await.ok()?;
+    let home = &tls.local_identity().node_key.0;
+    let worker = channel.peer().node_key.0.clone();
+    if pin.is_some_and(|expected| expected.0 != worker) {
+        return None;
+    }
+    let tag = timeout(EXCHANGE, async {
+        channel
+            .send(proof(key, "home", home, &worker).as_ref().to_vec())
+            .await?;
+        channel.receive().await
+    })
+    .await
+    .ok()?
+    .ok()?;
+    authorize(key, home, &worker, &tag, expires, Instant::now()).then_some(channel)
 }
 
-fn authorize_desktop(check: DesktopAuth<'_>) -> bool {
-    orbist_trace::skip!("Checks single-use expiry, optional node key pin, and worker proof");
-    if check.used || check.at >= check.expires {
-        return false;
-    }
-    if let Some(pin) = check.expected_pin
-        && check.worker != pin
-    {
-        return false;
-    }
-    verify(check.key, "worker", check.home, check.worker, check.tag).is_ok()
+async fn accept_proven(
+    tls: &KeyedTransport<Direct>,
+    key: &hmac::Key,
+    expires: Instant,
+    pin: Option<&NodeKey>,
+) -> Option<Channel> {
+    orbist_trace::skip!(
+        "Only the first valid proof survives. Dropping the rest cancels all handshakes"
+    );
+    let attempts = stream::iter(0..MAX_ATTEMPTS)
+        .map(|_| exchange(tls, key, expires, pin))
+        .buffer_unordered(CONCURRENT)
+        .filter_map(std::future::ready);
+    timeout_at(expires, attempts.next()).await.ok().flatten()
 }
 
 pub(super) struct Request {
     channel: Channel,
-    roster: Roster,
-    desktop_offer: Option<(PairingOffer, Option<NodeKey>)>,
+    desktop_offer: Option<(PairingOffer, IpAddr, orbist_protocol::cloud::Profile)>,
 }
 
-async fn accept_next(listener: &Listener) -> Result<Request, RunError> {
-    orbist_trace::skip!("The coordinator records the resulting pinned offer");
-    let home = &listener.tls.local_identity().node_key.0;
+pub(super) async fn next(listener: Option<&Listener>) -> Result<Request, RunError> {
+    orbist_trace::skip!("Only the headless LAN coordinator continuously advertises codes");
+    let Some(listener) = listener else {
+        return std::future::pending().await;
+    };
     loop {
         let mut secret = [0; 16];
         getrandom::fill(&mut secret).map_err(io::Error::other)?;
         let key = hmac::Key::new(hmac::HMAC_SHA256, &secret);
         let expires = Instant::now() + OFFER_LIFETIME;
-        if listener.print_qr {
-            advertise(listener.tls.local_address(), secret)?;
-        }
-        while let Ok(accepted) = timeout_at(expires, listener.tls.accept_unverified()).await {
-            let Ok(mut channel) = accepted else { continue };
-            let worker = channel.peer().node_key.0.clone();
-            let desktop_secret = listener.desktop.lock().ok().and_then(|slot| {
-                slot.as_ref()
-                    .filter(|offer| !offer.used && Instant::now() < offer.expires)
-                    .map(|offer| offer.secret)
+        advertise(listener.tls.local_address(), secret)?;
+        if let Some(channel) = accept_proven(&listener.tls, &key, expires, None).await {
+            return Ok(Request {
+                channel,
+                desktop_offer: None,
             });
-            let chosen_key = desktop_secret
-                .map_or_else(|| key.clone(), |s| hmac::Key::new(hmac::HMAC_SHA256, &s));
-            let exchange = async {
-                channel
-                    .send(proof(&chosen_key, "home", home, &worker).as_ref().to_vec())
-                    .await?;
-                let tag = channel.receive().await?;
-                Ok::<_, RunError>(tag)
-            };
-            if let Ok(Ok(tag)) = timeout(EXCHANGE, exchange).await {
-                let now = Instant::now();
-                let claimed = listener.desktop.lock().ok().and_then(|mut slot| {
-                    let pending = slot.as_mut()?;
-                    let dkey = hmac::Key::new(hmac::HMAC_SHA256, &pending.secret);
-                    if authorize_desktop(DesktopAuth {
-                        key: &dkey,
-                        home,
-                        worker: &worker,
-                        tag: &tag,
-                        expected_pin: pending.pin.as_ref().map(|p| p.0.as_str()),
-                        expires: pending.expires,
-                        at: now,
-                        used: pending.used,
-                    }) {
-                        pending.used = true;
-                        return Some((pending.offer.clone(), pending.pin.clone()));
-                    }
-                    None
-                });
-                if let Some(offer) = claimed {
-                    return Ok(Request {
-                        channel,
-                        roster: listener.roster.clone(),
-                        desktop_offer: Some(offer),
-                    });
-                }
-                if listener.print_qr && authorize(&key, home, &worker, &tag, expires, now) {
-                    return Ok(Request {
-                        channel,
-                        roster: listener.roster.clone(),
-                        desktop_offer: None,
-                    });
-                }
-            }
         }
     }
 }
 
+pub(super) type WorkerPort = KeyedTransport<Direct>;
+
+pub(super) async fn worker_session(
+    port: Option<&WorkerPort>,
+) -> Result<Channel, orbist_net::NetError> {
+    orbist_trace::skip!("Accepts only previously authenticated worker keys");
+    match port {
+        Some(port) => port.accept().await,
+        None => std::future::pending().await,
+    }
+}
+
 impl Request {
-    pub(super) fn issue(mut self, coordinator: &mut Coordinator) -> Result<(), RunError> {
+    pub(super) async fn issue(
+        mut self,
+        coordinator: &mut Coordinator,
+        directory: &Path,
+        listener: Option<&Listener>,
+        workers: &mut Option<WorkerPort>,
+    ) -> Result<(), RunError> {
         let pin = self.channel.peer().node_key.clone();
         if coordinator.member_name(&pin).is_some() || pin == coordinator.identity().node_key {
             return Ok(());
         }
-        let offer = if let Some((offer, expected)) = self.desktop_offer {
-            if let Some(expected) = expected
-                && expected != pin
-            {
-                orbist_trace::event!("pairing.pin_mismatch_refused");
+        let (offer, roster) = if let Some((mut offer, ip, profile)) = self.desktop_offer {
+            if now() >= offer.expires_at {
                 return Ok(());
             }
-            offer
+            let roster =
+                if let Some(listener) = listener.filter(|_| coordinator.address().ip() == ip) {
+                    listener.roster.clone()
+                } else {
+                    if workers.is_none() {
+                        let key = remote::device_key(directory)?;
+                        let mut identity = coordinator.identity().clone();
+                        identity.node_key = NodeKey(key.fingerprint()?);
+                        *workers = Some(
+                            KeyedTransport::bind(
+                                Direct,
+                                identity,
+                                key,
+                                Roster::default(),
+                                SocketAddr::new(ip, 0),
+                            )
+                            .await?,
+                        );
+                    }
+                    let port = workers
+                        .as_ref()
+                        .ok_or_else(|| io::Error::other("worker listener closed"))?;
+                    offer.home.identity = port.local_identity().clone();
+                    offer.home.address = port.local_address();
+                    port.roster().clone()
+                };
+            orbist_engine::desktop::fleet::config::set_member_profile(coordinator, &pin, profile)
+                .map_err(io::Error::other)?;
+            (offer, roster)
         } else {
+            let Some(listener) = listener else {
+                return Ok(());
+            };
             let name = format!("worker-{}", &pin.0[..10]);
             let expires = Timestamp(now().0.saturating_add(OFFER_LIFETIME.as_secs() * 1000));
-            coordinator.issue_offer_to(&name, Role::Worker, expires, Some(pin.clone()))?
+            (
+                coordinator.issue_offer_to(&name, Role::Worker, expires, Some(pin.clone()))?,
+                listener.roster.clone(),
+            )
         };
-        let name = offer.device_name.clone();
-        self.roster
-            .trust(pin.0.clone(), remote::keyed(&pin.0, &name));
-        orbist_trace::event!("pairing.offer_issued", "device": name.as_str());
+        let mut worker = remote::keyed(&pin.0, &offer.device_name);
+        worker.tailnet_id = offer.home.identity.tailnet_id.clone();
+        roster.trust(pin.0, worker);
+        orbist_trace::event!("pairing.offer_issued", "device": offer.device_name.as_str());
         let bytes = serde_json::to_vec(&offer).map_err(io::Error::other)?;
         tokio::spawn(async move {
             if !matches!(
@@ -539,52 +458,18 @@ mod tests {
         assert!(!authorize(&key, "desk", "box", reply.as_ref(), expires, at));
     }
 
-    #[test]
-    fn desktop_offer_enforces_pin_single_use_and_expiry() {
+    #[tokio::test]
+    async fn desktop_deadline_drops_pending_handshakes() -> Result<(), RunError> {
+        let dir = tempfile::tempdir()?;
+        let tls =
+            ensure_for_desktop(dir.path(), ([127, 0, 0, 1], 0).into(), Some("127.0.0.1")).await?;
+        let address = tls.local_address();
+        let _stalled = tokio::net::TcpStream::connect(address).await?;
         let key = hmac::Key::new(hmac::HMAC_SHA256, &[9; 16]);
-        let at = Instant::now();
-        let expires = at + OFFER_LIFETIME;
-        let tag = proof(&key, "worker", "desk", "real-key");
-        assert!(authorize_desktop(DesktopAuth {
-            key: &key,
-            home: "desk",
-            worker: "real-key",
-            tag: tag.as_ref(),
-            expected_pin: Some("real-key"),
-            expires,
-            at,
-            used: false,
-        }));
-        assert!(!authorize_desktop(DesktopAuth {
-            key: &key,
-            home: "desk",
-            worker: "real-key",
-            tag: tag.as_ref(),
-            expected_pin: Some("real-key"),
-            expires,
-            at,
-            used: true,
-        }));
-        assert!(!authorize_desktop(DesktopAuth {
-            key: &key,
-            home: "desk",
-            worker: "real-key",
-            tag: tag.as_ref(),
-            expected_pin: Some("real-key"),
-            expires,
-            at: expires,
-            used: false,
-        }));
-        let impostor = proof(&key, "worker", "desk", "other-key");
-        assert!(!authorize_desktop(DesktopAuth {
-            key: &key,
-            home: "desk",
-            worker: "other-key",
-            tag: impostor.as_ref(),
-            expected_pin: Some("real-key"),
-            expires,
-            at,
-            used: false,
-        }));
+        let expires = Instant::now() + Duration::from_millis(50);
+        assert!(accept_proven(&tls, &key, expires, None).await.is_none());
+        drop(tls);
+        assert!(tokio::net::TcpStream::connect(address).await.is_err());
+        Ok(())
     }
 }

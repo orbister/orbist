@@ -1976,3 +1976,11 @@ _version: 1
 
 "{title} · device verification": "{title} · 设备验证"
 "Ask your first mate…": "向大副提问…"
+"Confirm the fingerprint on the other computer.": "请与另一台电脑核对指纹。"
+"Confirmed {key}": "已确认 {key}"
+"Confirm {key}": "确认 {key}"
+"Full access to your projects": "可完全访问你的项目"
+"Runs crewmates for selected projects": "为选定的项目运行智能体"
+"No secrets or network beyond the task": "禁止访问任务以外的密钥和网络"
+"Paste this code at the prompt": "出现提示时粘贴此代码"
+"Copy code": "复制代码"

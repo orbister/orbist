@@ -1995,3 +1995,11 @@ _version: 1
 
 "{title} · device verification": "{title} · проверка устройства"
 "Ask your first mate…": "Попросите старпома…"
+"Confirm the fingerprint on the other computer.": "Подтвердите отпечаток на другом компьютере."
+"Confirmed {key}": "Подтверждено {key}"
+"Confirm {key}": "Подтвердить {key}"
+"Full access to your projects": "Полный доступ к вашим проектам"
+"Runs crewmates for selected projects": "Запускает агентов для выбранных проектов"
+"No secrets or network beyond the task": "Нет доступа к секретам и сети за пределами задачи"
+"Paste this code at the prompt": "Вставьте код по запросу"
+"Copy code": "Копировать код"

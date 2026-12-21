@@ -36,6 +36,8 @@
 
 #### Features
 
+- **Pair a computer over the LAN** — Confirm the worker fingerprint in Settings → Devices and paste a one-use code at the worker prompt. The command works without shared files and keeps the code out of process arguments.
+
 - **Choose settings for each computer** — Pick a computer in Settings to manage its agent limits, preset, worker routing, MCP access, login references, project tool prompts and health diagnostics. Offline edits wait for that computer to reconnect. Panels stays local to this desktop.
 - **Run heavy jobs without overloading a computer** — Start, follow and stop one heavy command from Settings → Devices. Orbist holds it while the processor is busy.
 - **Pair a worker with a one-time code** — Add a headless computer on your network with a one-time code or a terminal QR code.

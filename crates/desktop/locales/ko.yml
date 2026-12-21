@@ -1995,3 +1995,11 @@ _version: 1
 
 "{title} · device verification": "{title} · 기기 검증"
 "Ask your first mate…": "일등 항해사에게 요청…"
+"Confirm the fingerprint on the other computer.": "다른 컴퓨터에서 지문을 확인하세요."
+"Confirmed {key}": "확인됨 {key}"
+"Confirm {key}": "확인 {key}"
+"Full access to your projects": "프로젝트에 대한 전체 액세스"
+"Runs crewmates for selected projects": "선택한 프로젝트의 에이전트 실행"
+"No secrets or network beyond the task": "작업 외부의 비밀 및 네트워크 접근 차단"
+"Paste this code at the prompt": "입력하라는 메시지가 표시되면 이 코드를 붙여넣으세요"
+"Copy code": "코드 복사"

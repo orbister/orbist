@@ -1639,8 +1639,19 @@ impl DeviceSource for Home {
                     .map(|project| project.settings.name),
             )
             .collect();
-        let fleet_ui = self.fleet_ui.borrow();
-        let pairing = fleet_ui.current_pairing(&fleet).cloned();
+        let mut fleet_ui = self.fleet_ui.borrow_mut();
+        if let Some(cached) = &fleet_ui.pairing
+            && (cached.expires_at_ms <= now_millis()
+                || fleet.pairing.as_ref().is_some_and(|pair| {
+                    pair.offer_id != cached.offer_id || pair.status != PairingStatus::Waiting
+                }))
+        {
+            fleet_ui.pairing = None;
+        }
+        let pairing = fleet_ui
+            .pairing
+            .clone()
+            .or_else(|| fleet_ui.current_pairing(&fleet).cloned());
         let discovered = if fleet.discovered.is_empty() {
             fleet_ui.discovered.clone()
         } else {

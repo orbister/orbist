@@ -31,7 +31,7 @@ pub(super) async fn bind(
         return Err(io::Error::other("use --node ssh and --ssh together").into());
     }
     let key = remote::device_key(directory)?;
-    let own = remote::keyed(&key.fingerprint()?, &name);
+    let mut own = remote::keyed(&key.fingerprint()?, &name);
     let mut pins = BTreeMap::new();
     let mut keys = BTreeSet::from([own.node_key.0.as_str()]);
     for pin in &node.pins {
@@ -43,8 +43,13 @@ pub(super) async fn bind(
         }
     }
     match task {
-        Task::Work { offer, .. } => {
+        Task::Work {
+            offer, via_code, ..
+        } => {
             let home = &offer.home.identity;
+            if *via_code {
+                own.tailnet_id = home.tailnet_id.clone();
+            }
             if offer.device_name != name
                 || home.device_name == name
                 || home.tailnet_id != own.tailnet_id
@@ -88,7 +93,9 @@ pub(super) async fn bind(
                 io::Error::other(format!("invalid or repeated fingerprint for {peer}")).into(),
             );
         }
-        roster.trust(fingerprint.to_owned(), remote::keyed(fingerprint, peer));
+        let mut identity = remote::keyed(fingerprint, peer);
+        identity.tailnet_id = own.tailnet_id.clone();
+        roster.trust(fingerprint.to_owned(), identity);
     }
     KeyedTransport::bind(
         remote::Way::new(ssh)?,

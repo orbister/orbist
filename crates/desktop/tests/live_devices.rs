@@ -1148,6 +1148,32 @@ fn verify_fresh_offer(served: &Served) {
 }
 
 #[gpui::test]
+fn same_name_workers_require_fingerprint_confirmation(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("tempdir");
+    let served = Served::new(folder.path(), Programs::none());
+    let (shell, cx) = window(cx, &served);
+    press(cx, "enter");
+    served.seed(|home| {
+        for (letter, last) in [("A", 2), ("B", 3)] {
+            let fingerprint = format!("{}A", letter.repeat(42));
+            home.report_discovered(orbist_protocol::fleet::DiscoveredDevice {
+                id: fingerprint.clone(),
+                name: "builder".to_owned(),
+                address: format!("192.168.1.{last}"),
+                transport: "LAN".to_owned(),
+                fingerprint,
+            });
+        }
+    });
+    served.set_enrollment(Some(orbist_desktop::flows::Enrollment::default()));
+    show_settings(&shell, cx, SettingsTab::Devices);
+    assert_seen(cx, &["Confirm AAAAAAAAAAAA", "Confirm BBBBBBBBBBBB"]);
+    click(cx, "Confirm BBBBBBBBBBBB");
+    assert_seen(cx, &["Confirm AAAAAAAAAAAA", "Confirmed BBBBBBBBBBBB"]);
+    assert!(served.devices().pairing.is_none());
+}
+
+#[gpui::test]
 fn live_n02_discovery_pairing_route_and_revocation(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("tempdir");
     let served = Served::new(folder.path(), Programs::none());
@@ -1183,40 +1209,21 @@ fn live_n02_discovery_pairing_route_and_revocation(cx: &mut TestAppContext) {
     );
 
     let now = now_ms();
-    let pairing = served
-        .authorize_pairing(
+    let (pairing, offer) = served.seed(move |coordinator| {
+        orbist_engine::desktop::fleet::pairing::authorize_with_transport(
+            coordinator,
             "builder-linux",
             orbist_protocol::cloud::Profile::Worker,
             Some("100.64.5.9"),
             None,
+            now,
         )
-        .expect("authorize pairing");
-    assert!(
-        pairing.expires_at_ms > now,
-        "pairing must carry a real future expiry"
-    );
-    assert!(
-        pairing.join_command.contains("--join-file"),
-        "join command must reference token file cleanly: {}",
-        pairing.join_command
-    );
-    assert!(
-        !pairing.join_command.contains("secret="),
-        "join command must never place secrets in argv"
-    );
-
+        .expect("authorize pairing")
+    });
+    assert!(pairing.expires_at_ms > now);
+    assert!(pairing.join_command.is_empty() && pairing.join_code.is_none());
     served.discover_devices().unwrap();
     assert_eq!(served.devices().pairing.unwrap().offer_id, pairing.offer_id);
-
-    let token_path = pairing
-        .join_command
-        .split("--join-file ")
-        .nth(1)
-        .expect("join file path")
-        .trim()
-        .to_owned();
-    let token_text = std::fs::read_to_string(&token_path).expect("token file readable");
-    let offer: orbist_protocol::PairingOffer = token_text.trim().parse().expect("valid offer");
 
     served.seed(move |coordinator| {
         let network = MemoryNetwork::new();
