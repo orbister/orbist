@@ -641,8 +641,11 @@ fn terminate_windows_tree(pid: u32, registered: &Identity) -> bool {
     }
     let mut stopped = true;
     for process in &handles {
-        if process.WaitForSingleObject(Some(0)) != Ok(WAIT::OBJECT_0) {
-            process.TerminateProcess(1).ok();
+        if process.WaitForSingleObject(Some(0)) != Ok(WAIT::OBJECT_0)
+            && let Err(error) = process.TerminateProcess(1)
+            && process.WaitForSingleObject(Some(0)) != Ok(WAIT::OBJECT_0)
+        {
+            orbist_trace::err!("cannot stop registered Windows process: {error}");
         }
         stopped &= process.WaitForSingleObject(Some(800)) == Ok(WAIT::OBJECT_0);
     }
@@ -684,6 +687,16 @@ impl Processes for HostProcesses {
         }
         #[cfg(windows)]
         {
+            use winsafe::{
+                HPROCESS,
+                co::{ERROR, PROCESS},
+            };
+            if !matches!(
+                HPROCESS::OpenProcess(PROCESS::QUERY_LIMITED_INFORMATION, false, pid),
+                Err(error) if error == ERROR::INVALID_PARAMETER
+            ) {
+                return false;
+            }
             let system = windows_processes();
             system
                 .process(sysinfo::Pid::from_u32(std::process::id()))
@@ -1163,8 +1176,8 @@ mod tests {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let mut sibling = Command::new("cmd")
-            .args(["/C", "ping -n 60 127.0.0.1 >nul"])
+        let mut sibling = Command::new("ping")
+            .args(["-n", "60", "127.0.0.1"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()

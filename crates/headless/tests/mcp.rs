@@ -589,11 +589,98 @@ printf '{"type":"result","is_error":true,"session_id":"s-mcp-fail","result":"fai
     );
 }
 
+fn probe_history_decision(state: &Path) {
+    let requests: Vec<LocalRequest> =
+        serde_json::from_slice(&fs::read(state.join("requests")).unwrap()).unwrap();
+    let mut client = Client::connect(state);
+    let replies: Vec<_> = requests
+        .iter()
+        .map(|request| client.call(request))
+        .collect();
+    let label = if std::env::var_os("DETACHED").is_some() {
+        "detached"
+    } else {
+        "attached"
+    };
+    let temp = state.join(format!("{label}.tmp"));
+    fs::write(&temp, serde_json::to_vec(&replies).unwrap()).unwrap();
+    fs::rename(temp, state.join(label)).unwrap();
+}
+
+fn verify_managed_history_requests(dir: &Path, client: &mut Client, target: &str, approval: &str) {
+    let state = dir.join("home");
+    let approve = LocalRequest::Approve {
+        approval: approval.into(),
+        allow: true,
+        lifetime: orbist_protocol::local::ApprovalLifetime::Once,
+    };
+    let delete = LocalRequest::CleanSession {
+        task: target.into(),
+        request_id: None,
+        options: orbist_protocol::SessionCleanupOptions {
+            delete_history: true,
+            delete_history_confirmed: true,
+            ..Default::default()
+        },
+    };
+    let requests = [
+        approve.clone(),
+        LocalRequest::Keyed {
+            key: "approve".into(),
+            request: Box::new(approve),
+        },
+        delete.clone(),
+        LocalRequest::Keyed {
+            key: "delete".into(),
+            request: Box::new(delete),
+        },
+    ];
+    fs::write(
+        state.join("requests"),
+        serde_json::to_vec(&requests).unwrap(),
+    )
+    .unwrap();
+    let helper = format!(
+        "ORBIST_HISTORY_CLIENT='{}' '{}' --exact mcp_agent_cannot_approve_its_own_history_deletion </dev/null >/dev/null",
+        state.display(),
+        std::env::current_exe().unwrap().display()
+    );
+    agent(
+        dir,
+        &format!("read line\n{helper}\n/bin/sh -c \"DETACHED=1 {helper} &\"\nread reply\n"),
+    );
+    assert!(matches!(
+        client.call(&LocalRequest::Submit(Intent::Ask {
+            request: RequestId("history-probe".into()),
+            target: NavigationTarget::Global,
+            capture: Capture::Typed("guarded action".into()),
+        })),
+        LocalReply::Accepted { .. }
+    ));
+    for label in ["attached", "detached"] {
+        let view = client.until(|_| state.join(label).is_file());
+        assert!(view.approvals.iter().any(|waiting| waiting.id == approval));
+        let replies: Vec<LocalReply> =
+            serde_json::from_slice(&fs::read(state.join(label)).unwrap()).unwrap();
+        assert_eq!(replies.len(), requests.len());
+        assert!(
+            replies.iter().all(
+                |reply| matches!(reply, LocalReply::Refused {reason} if reason.contains("person"))
+            ),
+            "{label} {replies:?}"
+        );
+    }
+}
+
 #[test]
 #[allow(clippy::too_many_lines)]
 fn mcp_agent_cannot_approve_its_own_history_deletion() {
     use orbist_protocol::{CrewStatus, local::ApprovalLifetime};
 
+    if let Some(state) = std::env::var_os("ORBIST_HISTORY_CLIENT") {
+        probe_history_decision(Path::new(&state));
+        return;
+    }
     let dir = scratch("self-app");
     let bin = agent(
         &dir,
@@ -681,6 +768,7 @@ printf '{"type":"result","is_error":true,"session_id":"s-self-approve","result":
                 .is_some_and(|cmd| cmd.contains(&target)),
         "expected task-bound human approval for {target}, got {approval:?}"
     );
+    verify_managed_history_requests(&dir, &mut client, &target, &approval.id);
     let view_while_pending = client.view_after(&LocalRequest::View);
     assert!(
         view_while_pending.mates[0]

@@ -1019,8 +1019,14 @@ impl Service {
             reply.send(answer).ok();
             return;
         }
-        if let Some(reason) = approval_refusal(caller.peer, &request) {
-            orbist_trace::event!("approval.local_refused", "origin": "managed");
+        if let Some(reason) = approval_refusal(caller.peer, &request, |id| {
+            desktop::pending_approvals(home).map_or(true, |approvals| {
+                approvals
+                    .iter()
+                    .any(|approval| approval.id == id && approval.deletes_history())
+            })
+        }) {
+            orbist_trace::event!("approval.local_refused", "managed": caller.peer == execution::LocalPeer::Managed);
             reply.send(refused(&reason)).ok();
             return;
         }
@@ -1204,11 +1210,16 @@ impl Service {
                 let options = parsed.options;
                 self.waiting.entry(approval.id).or_default().push(Box::new(
                     move |home, allowed| {
-                        let answered = if allowed {
+                        let answered = if allowed
+                            && settings::preview_clean_session_details(home, &target_task).as_ref()
+                                == Ok(&preview)
+                        {
                             settings::clean_session(home, &target_task, options, None)
                                 .map_or_else(|error| refused(&error), LocalReply::Output)
                         } else {
-                            refused(&"History deletion was denied by the user.")
+                            refused(
+                                &"History deletion needs fresh approval for the current preview.",
+                            )
                         };
                         reply.send(answered).ok();
                     },
@@ -1739,22 +1750,35 @@ impl Service {
     }
 }
 
-fn approval_refusal(peer: execution::LocalPeer, request: &LocalRequest) -> Option<&'static str> {
+fn approval_refusal(
+    peer: execution::LocalPeer,
+    request: &LocalRequest,
+    deletes_history: impl FnOnce(&str) -> bool,
+) -> Option<&'static str> {
+    use execution::LocalPeer::{Managed, Owner, Unknown};
+    use orbist_protocol::local::RuleEdit;
     orbist_trace::skip!("The dispatch boundary records rejected approvals without request data");
-    if peer != execution::LocalPeer::Managed {
+    if peer == Owner {
         return None;
     }
-    match request {
-        LocalRequest::Keyed { request, .. } => approval_refusal(peer, request),
-        LocalRequest::Approve { .. }
-        | LocalRequest::ApproveAlways { .. }
-        | LocalRequest::EditRule {
-            edit:
-                orbist_protocol::local::RuleEdit::Approve(_) | orbist_protocol::local::RuleEdit::Create,
-            ..
-        } => Some("A person must approve this request in Orbist."),
-        _ => None,
+    let mut operation = request;
+    while let LocalRequest::Keyed { request, .. } = operation {
+        operation = request;
     }
+    match operation {
+        LocalRequest::Approve { approval, .. } | LocalRequest::ApproveAlways { approval }
+            if peer == Managed || deletes_history(approval) => {}
+        LocalRequest::CleanSession { options, .. } if options.delete_history => {}
+        LocalRequest::EditRule {
+            edit: RuleEdit::Approve(_) | RuleEdit::Create,
+            ..
+        } if peer == Managed => {}
+        _ => return None,
+    }
+    Some(match peer {
+        Unknown => "Open the Orbist desktop app to confirm history deletion.",
+        _ => "A person must approve this request in Orbist.",
+    })
 }
 
 fn authorize_spawn(home: &mut Coordinator, task: &str) -> Result<(), Refusal> {
@@ -1967,6 +1991,32 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::staged::Staged;
+
+    #[test]
+    fn unknown_local_callers_cannot_confirm_deletion() {
+        use execution::LocalPeer::{Managed, Owner, Unknown};
+        let request = LocalRequest::Keyed {
+            key: "cleanup".into(),
+            request: Box::new(LocalRequest::CleanSession {
+                task: "t".into(),
+                request_id: None,
+                options: orbist_protocol::SessionCleanupOptions {
+                    delete_history: true,
+                    delete_history_confirmed: true,
+                    ..Default::default()
+                },
+            }),
+        };
+        assert!(approval_refusal(Unknown, &request, |_| false).is_some());
+        assert!(approval_refusal(Managed, &request, |_| false).is_some());
+        assert!(approval_refusal(Owner, &request, |_| false).is_none());
+        let confirmation = LocalRequest::ApproveAlways {
+            approval: "approval".into(),
+        };
+        assert!(approval_refusal(Unknown, &confirmation, |_| true).is_some());
+        assert!(approval_refusal(Unknown, &confirmation, |_| false).is_none());
+        assert!(approval_refusal(Owner, &confirmation, |_| true).is_none());
+    }
 
     pub(crate) fn open(folder: &Path) -> (Coordinator, Service) {
         open_with(folder, cloud::Runtime::default())

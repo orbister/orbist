@@ -18,7 +18,7 @@
 #### Features
 
 - **Recover interrupted work** — Review runs that stopped unexpectedly and choose how to continue. Checkpoint restores are protected.
-- **Clean up failed agent sessions** — Stop registered leftover processes, forget the resumable provider session, close the task off the stage while keeping history, or explicitly confirm deleting transcript and history across synced peers from failed cards, the task view, CLI (`orbist task clean`) and MCP (`task_clean`).
+- **Clean up failed agent sessions** — Stop registered leftover processes, forget the resumable provider session, close the task off the stage while keeping history, or explicitly confirm deleting transcript and history across synced peers from failed cards, the task view, CLI (`orbist task clean`) and MCP (`task_clean`). Unverified processes remain visible. MCP deletion always needs a fresh human decision.
 
 ### Desktop
 
