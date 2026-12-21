@@ -24,8 +24,9 @@ const PATIENCE: Duration = Duration::from_secs(45);
 
 struct Running {
     child: Child,
-    lines: Receiver<String>,
+    lines: Option<Receiver<String>>,
     skipped: RefCell<Vec<String>>,
+    readers: Vec<std::thread::JoinHandle<()>>,
 }
 
 impl Running {
@@ -44,12 +45,17 @@ impl Running {
                         self.child.id()
                     )
                 });
-            let line = self.lines.recv_timeout(remaining).unwrap_or_else(|error| {
-                panic!(
-                    "pid {} waiting for {prefix:?} ({PATIENCE:?} limit): {error}",
-                    self.child.id()
-                )
-            });
+            let line = self
+                .lines
+                .as_ref()
+                .unwrap()
+                .recv_timeout(remaining)
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "pid {} waiting for {prefix:?} ({PATIENCE:?} limit): {error}",
+                        self.child.id()
+                    )
+                });
             if let Some(rest) = line.strip_prefix(prefix) {
                 return rest.to_owned();
             }
@@ -69,6 +75,10 @@ impl Drop for Running {
     fn drop(&mut self) {
         self.child.kill().ok();
         self.child.wait().ok();
+        self.lines.take();
+        for reader in self.readers.drain(..) {
+            reader.join().ok();
+        }
     }
 }
 
@@ -92,16 +102,36 @@ fn coordinator(state: &Path, offers: &[&str]) -> Running {
     start(command)
 }
 
-fn start(mut command: Command) -> Running {
-    let mut child = command.stdout(Stdio::piped()).spawn().unwrap();
+fn start(command: Command) -> Running {
+    start_with_stderr(command, None)
+}
+
+fn start_with_stderr(mut command: Command, label: Option<&str>) -> Running {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
     let output = child.stdout.take().unwrap();
-    monitor(child, output)
+    let errors = child.stderr.take().unwrap();
+    let pid = child.id();
+    let label = label.map(str::to_owned);
+    let mut running = monitor(child, output);
+    running.readers.push(std::thread::spawn(move || {
+        for line in BufReader::new(errors).lines().map_while(Result::ok) {
+            if let Some(name) = &label {
+                eprintln!("[{name} {pid}] {line}");
+            }
+        }
+    }));
+    running
 }
 
 fn monitor(child: Child, stream: impl std::io::Read + Send + 'static) -> Running {
     let output = BufReader::new(stream);
     let (sender, lines) = channel();
-    std::thread::spawn(move || {
+    let reader = std::thread::spawn(move || {
         for line in output.lines().map_while(Result::ok) {
             if sender.send(line).is_err() {
                 break;
@@ -110,8 +140,9 @@ fn monitor(child: Child, stream: impl std::io::Read + Send + 'static) -> Running
     });
     Running {
         child,
-        lines,
+        lines: Some(lines),
         skipped: RefCell::default(),
+        readers: vec![reader],
     }
 }
 
@@ -165,17 +196,7 @@ fn member(command: &str, state: &Path, name: &str, port: &str, flags: &[String])
         .arg("--confine-programs")
         .arg(programs)
         .args(flags);
-    process.stderr(Stdio::piped());
-    let mut running = start(process);
-    let errors = BufReader::new(running.child.stderr.take().unwrap());
-    let pid = running.child.id();
-    let name = name.to_owned();
-    std::thread::spawn(move || {
-        for line in errors.lines().map_while(Result::ok) {
-            eprintln!("[{name} {pid}] {line}");
-        }
-    });
-    running
+    start_with_stderr(process, Some(name))
 }
 
 #[test]
@@ -489,7 +510,7 @@ fn assert_no_transition(running: &Running, prefix: &str, since: u64) {
     if let Some(line) = running.skipped.borrow().iter().find(|line| current(line)) {
         panic!("unexpected {line:?}");
     }
-    for line in running.lines.try_iter() {
+    for line in running.lines.as_ref().unwrap().try_iter() {
         assert!(!current(&line), "unexpected {line:?}");
     }
 }
@@ -729,7 +750,11 @@ fn ssh_enrollment_checks_the_host_key_before_pairing() -> anyhow::Result<()> {
     )?;
     let mut command = Command::new(sshd);
     command.args(["-D", "-e", "-f"]).arg(config);
-    let mut child = command.stderr(Stdio::piped()).spawn()?;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?;
     let errors = child.stderr.take().unwrap();
     let server = monitor(child, errors);
     server.line_starting(&format!("Server listening on 127.0.0.1 port {port}."));
@@ -1079,14 +1104,19 @@ fn installer_checks_the_home_tls_pin_before_saving_or_applying() -> anyhow::Resu
     let home = start(command);
     let enroll_address = home.line_starting("enroll ");
     home.line_starting("listening ");
-    let status = Command::new(if cfg!(windows) { "python" } else { "python3" })
+    let output = Command::new(if cfg!(windows) { "python" } else { "python3" })
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .args(["-B", "scripts/install_test.py", "PinnedEnrollment"])
         .env("ORBIST_TEST_BINARY", env!("CARGO_BIN_EXE_orbist-headless"))
         .env("ORBIST_TEST_ADDRESS", enroll_address)
         .env("ORBIST_TEST_PIN", pin)
-        .status()?;
-    assert!(status.success(), "installer TLS check failed with {status}");
+        .output()?;
+    assert!(
+        output.status.success(),
+        "installer TLS check failed with {}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
     Ok(())
 }
 

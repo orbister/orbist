@@ -283,6 +283,7 @@ def probe_fenced(
                 return {
                     "ok": True,
                     "phase": phase,
+                    "refused": True,
                     "new_leader": new_leader,
                     "reason": reason,
                     "workspace": workspace_name,
@@ -292,6 +293,7 @@ def probe_fenced(
             return {
                 "ok": True,
                 "phase": phase,
+                "refused": True,
                 "new_leader": new_leader,
                 "reason": reason,
                 "workspace": workspace_name,

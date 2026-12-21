@@ -565,7 +565,9 @@ class J08ProbeTests(unittest.TestCase):
         try:
             proc = _run_probe("j08", "fenced", str(self.tmp), "c2", "j08-fenced", "5")
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertEqual(json.loads(proc.stdout)["phase"], "fenced")
+            fenced = json.loads(proc.stdout)
+            self.assertEqual(fenced["phase"], "fenced")
+            self.assertIs(fenced["refused"], True)
         finally:
             srv.close()
 
@@ -601,7 +603,21 @@ class J08ProbeTests(unittest.TestCase):
         try:
             proc = _run_probe("j08", "redirected", str(self.tmp), "c2", "j08-redir", "5")
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertIn("c2", json.loads(proc.stdout)["reason"])
+            redir = json.loads(proc.stdout)
+            self.assertIs(redir["refused"], True)
+            self.assertIn("c2", redir["reason"])
+        finally:
+            srv.close()
+
+        # Non-refusal / non-fencing reply must not satisfy fenced check
+        def unrelated_refusal_handler(_req: dict[str, Any]) -> dict[str, Any]:
+            return {"type": "refused", "body": {"reason": "busy"}}
+
+        srv = FakeLocalSocketServer(self.tmp, unrelated_refusal_handler)
+        try:
+            proc = _run_probe("j08", "fenced", str(self.tmp), "c2", "j08-busy", "0.3")
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("timed out", proc.stderr)
         finally:
             srv.close()
 

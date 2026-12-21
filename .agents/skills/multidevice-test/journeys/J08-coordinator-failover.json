@@ -272,7 +272,7 @@
       ],
       "expect": {
         "exit_code": 0,
-        "stdout_contains": ["\"phase\": \"fenced\""]
+        "stdout_contains": ["\"phase\": \"fenced\"", "\"refused\": true"]
       },
       "timeout_seconds": 60
     },
@@ -299,7 +299,7 @@
       ],
       "expect": {
         "exit_code": 0,
-        "stdout_contains": ["\"phase\": \"redirected\""]
+        "stdout_contains": ["\"phase\": \"redirected\"", "\"refused\": true"]
       },
       "timeout_seconds": 60
     },
