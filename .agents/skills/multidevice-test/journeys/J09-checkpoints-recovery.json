@@ -20,7 +20,7 @@
         "{headless}",
         "remote-key",
         "discover:--state",
-        "/tmp/orbist-j09-{coordinator}-coord"
+        "/tmp/orbist-j09-{coordinator}-state"
       ],
       "capture": {
         "coord_fp": "^(?P<coord_fp>[A-Za-z0-9_-]{32,})$"
@@ -39,7 +39,7 @@
         "{headless}",
         "remote-key",
         "discover:--state",
-        "/tmp/orbist-j09-{coordinator}-standby"
+        "/tmp/orbist-j09-{coordinator}-state"
       ],
       "capture": {
         "standby_fp": "^(?P<standby_fp>[A-Za-z0-9_-]{32,})$"
@@ -58,7 +58,7 @@
         "{headless}",
         "remote-key",
         "discover:--state",
-        "/tmp/orbist-j09-{coordinator}-witness"
+        "/tmp/orbist-j09-{coordinator}-state"
       ],
       "capture": {
         "witness_fp": "^(?P<witness_fp>[A-Za-z0-9_-]{32,})$"
@@ -116,7 +116,7 @@
         "discover:--name",
         "{standby}",
         "discover:--state",
-        "/tmp/orbist-j09-{coordinator}-standby",
+        "/tmp/orbist-j09-{coordinator}-state",
         "discover:--bind",
         "{standby_ip}",
         "discover:--port",
@@ -154,7 +154,7 @@
         "discover:--name",
         "{witness}",
         "discover:--state",
-        "/tmp/orbist-j09-{coordinator}-witness",
+        "/tmp/orbist-j09-{coordinator}-state",
         "discover:--bind",
         "{witness_ip}",
         "discover:--port",
@@ -190,7 +190,7 @@
         "discover:--name",
         "{coordinator}",
         "discover:--state",
-        "/tmp/orbist-j09-{coordinator}-coord",
+        "/tmp/orbist-j09-{coordinator}-state",
         "discover:--bind",
         "{coordinator_ip}",
         "discover:--port",
@@ -220,7 +220,7 @@
       "command": [
         "probe:j09",
         "submit-and-wait-checkpoint",
-        "/tmp/orbist-j09-{coordinator}-coord"
+        "/tmp/orbist-j09-{coordinator}-state"
       ],
       "capture": {
         "task_id": "^TASK_ID=(?P<task_id>\\S+)$",
@@ -256,7 +256,7 @@
       "command": [
         "probe:j09",
         "verify-failover-and-recovery",
-        "/tmp/orbist-j09-{coordinator}-standby",
+        "/tmp/orbist-j09-{coordinator}-state",
         "{task_id}",
         "{confirmed_at}"
       ],
