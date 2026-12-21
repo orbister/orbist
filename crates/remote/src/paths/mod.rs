@@ -555,17 +555,16 @@ pub fn order_direct_addresses(addresses: &[SocketAddr]) -> Vec<SocketAddr> {
     orbist_trace::skip!(
         "order_direct_addresses is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
     );
-    let mut indexed: Vec<_> = addresses
-        .iter()
-        .copied()
-        .enumerate()
-        .filter(|(_, addr)| addr.port() != 0)
-        .map(|(i, addr)| (addr, i))
-        .collect();
-    indexed.sort_unstable();
-    indexed.dedup_by_key(|(addr, _)| *addr);
-    indexed.sort_unstable_by_key(|(addr, i)| (classify_direct_address(*addr), *i));
-    indexed.into_iter().map(|(addr, _)| addr).collect()
+    let mut ordered: Vec<SocketAddr> = Vec::with_capacity(addresses.len());
+    for &addr in addresses {
+        if addr.port() == 0 || ordered.contains(&addr) {
+            continue;
+        }
+        let class = classify_direct_address(addr);
+        let at = ordered.partition_point(|earlier| classify_direct_address(*earlier) <= class);
+        ordered.insert(at, addr);
+    }
+    ordered
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

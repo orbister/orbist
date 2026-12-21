@@ -163,18 +163,22 @@ struct Peers(Vec<(String, u64)>);
 
 impl Peers {
     fn search(&self, peer: &str) -> Result<usize, usize> {
+        orbist_trace::skip!("Pure lookup in in-memory replication credit");
         self.0.binary_search_by(|(key, _)| key.as_str().cmp(peer))
     }
 
     fn get(&self, peer: &str) -> Option<&u64> {
+        orbist_trace::skip!("Pure lookup in in-memory replication credit");
         self.search(peer).ok().map(|at| &self.0[at].1)
     }
 
     fn get_mut(&mut self, peer: &str) -> Option<&mut u64> {
+        orbist_trace::skip!("In-memory replication credit access; callers record transitions");
         self.search(peer).ok().map(|at| &mut self.0[at].1)
     }
 
     fn insert(&mut self, peer: String, index: u64) -> Option<u64> {
+        orbist_trace::skip!("In-memory replication credit update; callers record transitions");
         match self.search(&peer) {
             Ok(at) => Some(std::mem::replace(&mut self.0[at].1, index)),
             Err(at) => {
@@ -185,16 +189,19 @@ impl Peers {
     }
 
     fn remove(&mut self, peer: &str) -> Option<u64> {
+        orbist_trace::skip!("In-memory replication credit update; callers record transitions");
         self.search(peer).ok().map(|at| self.0.remove(at).1)
     }
 
     fn iter(&self) -> impl Iterator<Item = (&String, &u64)> {
+        orbist_trace::skip!("Read-only iteration over in-memory replication credit");
         self.0.iter().map(|(peer, index)| (peer, index))
     }
 }
 
 impl std::fmt::Debug for Peers {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        orbist_trace::skip!("Debug formatting of in-memory replication credit");
         f.debug_map().entries(self.iter()).finish()
     }
 }
@@ -228,6 +235,7 @@ fn length(index: u64) -> usize {
 }
 
 fn append_batch<T>(log: &[Entry<T>], after: u64) -> Option<&[Entry<T>]> {
+    orbist_trace::skip!("Pure slice of the local log for one replication batch");
     let start = length(after);
     log.get(start..log.len().min(start.saturating_add(APPEND_BATCH)))
 }
@@ -485,6 +493,9 @@ impl<T: Clone> Node<T> {
 
     #[must_use]
     pub fn append_for(&self, peer: &str) -> Option<Append<T>> {
+        orbist_trace::skip!(
+            "Pure construction of a replication message; the replica loop records sends"
+        );
         if !self.state.leading || peer == self.id || !self.topology().holds_data(peer) {
             return None;
         }
@@ -2059,6 +2070,23 @@ mod proofs {
             assert!(result.is_err());
             assert_eq!(node.check_writable(), Err(Rejection::Contested));
         }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    #[kani::stub(super::Node::admit, witnessed_majority)]
+    fn node_on_vote_reply__probe_single_data_vote() {
+        let generation: u64 = kani::any();
+        kani::assume(generation > 1);
+        let mut node = candidate(generation);
+        let reply = VoteReply {
+            node: "a".into(),
+            generation,
+            ballot: Ballot::Granted,
+        };
+        assert!(node.on_vote_reply(&reply).unwrap());
+        kani::cover!(node.authority() == Some(u64::MAX));
+        forget(node);
     }
 
     #[kani::proof]

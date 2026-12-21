@@ -1333,7 +1333,29 @@ mod proofs {
 
     #[kani::proof]
     #[kani::unwind(2)]
-    #[kani::solver(kissat)]
+    fn cursor_tracker_accept__probe_first_insert() {
+        let mut tracker = CursorTracker::default();
+        let cursor: Cursor = kani::any();
+        assert_eq!(
+            tracker.accept(Id::default(), Id::new(2).unwrap(), cursor),
+            CursorDecision::Deliver
+        );
+        std::mem::forget(tracker);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn cursor_tracker_accept__probe_concrete_pair() {
+        let mut tracker = CursorTracker::default();
+        let peer = Id::new(2).unwrap();
+        tracker.accept(Id::default(), peer, Cursor { epoch: 1, seq: 1 });
+        let result = tracker.accept(Id::default(), peer, Cursor { epoch: 1, seq: 2 });
+        assert_eq!(result, CursorDecision::Deliver);
+        std::mem::forget(tracker);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
     fn cursor_tracker_accept__epochs_fence_replays_and_sequences_only_advance() {
         let mut tracker = CursorTracker::default();
         let workspace = Id::default();

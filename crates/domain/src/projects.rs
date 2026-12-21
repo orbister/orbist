@@ -747,7 +747,7 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(2)]
+    #[kani::unwind(3)]
     fn project_navigation_validate_project__duplicate_repository_never_adds_the_project() {
         let nav = ProjectNavigation::new();
         let id = ProjectId(kani::any());

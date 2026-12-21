@@ -694,23 +694,15 @@ impl RouteRacer {
             return out;
         }
         let has_direct = !out.is_empty();
-        let primary_relays: Vec<&RelayEndpoint> = target
-            .relays
-            .iter()
-            .filter(|r| r.enabled && r.primary)
-            .collect();
-        let fallback_relays: Vec<&RelayEndpoint> = target
-            .relays
-            .iter()
-            .filter(|r| r.enabled && !r.primary)
-            .collect();
+        let primary_relays = || target.relays.iter().filter(|r| r.enabled && r.primary);
+        let fallback_relays = || target.relays.iter().filter(|r| r.enabled && !r.primary);
         let (primary_start, secondary_start, fallback_start) = self.config.relay_starts(
             self.relay_won_last(),
             has_direct,
-            primary_relays.len(),
-            !fallback_relays.is_empty(),
+            primary_relays().count(),
+            fallback_relays().next().is_some(),
         );
-        for (index, relay) in primary_relays.into_iter().enumerate() {
+        for (index, relay) in primary_relays().enumerate() {
             let (class, start) = if index == 0 {
                 (RouteClass::PrimaryRelay, primary_start)
             } else {
@@ -722,7 +714,7 @@ impl RouteRacer {
                 start,
             });
         }
-        for relay in fallback_relays {
+        for relay in fallback_relays() {
             out.push(PlannedCandidate::Relay {
                 class: RouteClass::FallbackRelay,
                 endpoint: relay.clone(),
@@ -869,6 +861,83 @@ fn relay_start_offsets_cannot_wrap_into_a_preferred_route() {
     assert_eq!(second, Duration::MAX);
     assert_eq!(last, Duration::MAX);
     assert_eq!(config.relay_starts(true, true, 2, true).0, Duration::ZERO);
+}
+
+#[cfg(test)]
+#[test]
+fn plan_connect_orders_enabled_relays_like_the_collected_lists() {
+    fn relays_of(racer: &RouteRacer, target: &RouteTarget) -> Vec<(RouteClass, String, Duration)> {
+        let mut out = Vec::new();
+        if !target.relay_enabled {
+            return out;
+        }
+        let primary: Vec<&RelayEndpoint> = target
+            .relays
+            .iter()
+            .filter(|r| r.enabled && r.primary)
+            .collect();
+        let fallback: Vec<&RelayEndpoint> = target
+            .relays
+            .iter()
+            .filter(|r| r.enabled && !r.primary)
+            .collect();
+        let (first, second, last) = racer.config.relay_starts(
+            racer.relay_won_last(),
+            !target.direct_addresses.is_empty(),
+            primary.len(),
+            !fallback.is_empty(),
+        );
+        for (index, relay) in primary.into_iter().enumerate() {
+            let (class, start) = if index == 0 {
+                (RouteClass::PrimaryRelay, first)
+            } else {
+                (RouteClass::SecondaryRelay, second)
+            };
+            out.push((class, relay.token.clone(), start));
+        }
+        for relay in fallback {
+            out.push((RouteClass::FallbackRelay, relay.token.clone(), last));
+        }
+        out
+    }
+
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    for _ in 0..2000 {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let relays = (0..seed % 6)
+            .map(|at| RelayEndpoint {
+                address: SocketAddr::from(([127, 0, 0, 1], 42)),
+                token: format!("r{at}"),
+                primary: (seed >> (8 + at)) & 1 == 1,
+                enabled: (seed >> (20 + at)) & 1 == 1,
+            })
+            .collect();
+        let direct = if (seed >> 40) & 1 == 1 {
+            vec![SocketAddr::from(([10, 0, 0, 1], 7))]
+        } else {
+            Vec::new()
+        };
+        let target = RouteTarget::new(direct).with_relays(relays, (seed >> 41) & 1 == 1);
+        let racer = RouteRacer::default();
+        racer
+            .relay_won_last
+            .store((seed >> 42) & 1 == 1, Ordering::Release);
+        let planned: Vec<(RouteClass, String, Duration)> = racer
+            .plan_connect(&target)
+            .into_iter()
+            .filter_map(|candidate| match candidate {
+                PlannedCandidate::Relay {
+                    class,
+                    endpoint,
+                    start,
+                } => Some((class, endpoint.token, start)),
+                PlannedCandidate::Direct { .. } | PlannedCandidate::Ssh { .. } => None,
+            })
+            .collect();
+        assert_eq!(planned, relays_of(&racer, &target));
+    }
 }
 
 #[cfg(kani)]

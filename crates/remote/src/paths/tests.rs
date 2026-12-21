@@ -798,3 +798,41 @@ fn backwards_timestamps_never_panic_or_produce_zero_delay() {
     assert!(!decision.delay.is_zero());
     assert!(decision.delay >= REOPEN_FIRST);
 }
+
+#[test]
+fn order_direct_addresses_matches_the_indexed_sort() {
+    let pool = [
+        SocketAddr::from(([10, 0, 0, 1], 42)),
+        SocketAddr::from(([10, 0, 0, 1], 43)),
+        SocketAddr::from(([192, 168, 1, 9], 42)),
+        SocketAddr::from(([100, 64, 0, 2], 7)),
+        SocketAddr::from(([100, 100, 1, 1], 7)),
+        SocketAddr::from(([127, 0, 0, 1], 9)),
+        SocketAddr::from(([8, 8, 8, 8], 53)),
+        SocketAddr::from(([1, 1, 1, 1], 0)),
+        "[::1]:9".parse().unwrap(),
+        "[fd7a:115c:a1e0::1]:7".parse().unwrap(),
+        "[2001:db8::1]:443".parse().unwrap(),
+    ];
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    for _ in 0..3000 {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let addresses: Vec<SocketAddr> = (0..seed % 9)
+            .map(|at| pool[usize::try_from((seed >> (at * 4)) % 11).unwrap()])
+            .collect();
+        let mut indexed: Vec<_> = addresses
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(_, addr)| addr.port() != 0)
+            .map(|(i, addr)| (addr, i))
+            .collect();
+        indexed.sort_unstable();
+        indexed.dedup_by_key(|(addr, _)| *addr);
+        indexed.sort_unstable_by_key(|(addr, i)| (classify_direct_address(*addr), *i));
+        let reference: Vec<SocketAddr> = indexed.into_iter().map(|(addr, _)| addr).collect();
+        assert_eq!(order_direct_addresses(&addresses), reference);
+    }
+}

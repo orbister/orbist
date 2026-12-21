@@ -1,5 +1,5 @@
 use std::{
-    fmt,
+    collections::BTreeMap,
     future::Future,
     net::SocketAddr,
     sync::{Arc, PoisonError, RwLock},
@@ -109,47 +109,8 @@ impl DeviceKey {
     }
 }
 
-#[derive(Default)]
-struct Trusted(Vec<(String, PeerIdentity)>);
-
-impl Trusted {
-    fn search(&self, fingerprint: &str) -> Result<usize, usize> {
-        self.0
-            .binary_search_by(|(known, _)| known.as_str().cmp(fingerprint))
-    }
-
-    fn insert(&mut self, fingerprint: String, identity: PeerIdentity) {
-        match self.search(&fingerprint) {
-            Ok(at) => self.0[at].1 = identity,
-            Err(at) => self.0.insert(at, (fingerprint, identity)),
-        }
-    }
-
-    fn remove(&mut self, fingerprint: &str) {
-        if let Ok(at) = self.search(fingerprint) {
-            self.0.remove(at);
-        }
-    }
-
-    fn get(&self, fingerprint: &str) -> Option<&PeerIdentity> {
-        self.search(fingerprint).ok().map(|at| &self.0[at].1)
-    }
-}
-
-impl fmt::Debug for Trusted {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_map()
-            .entries(
-                self.0
-                    .iter()
-                    .map(|(fingerprint, identity)| (fingerprint, identity)),
-            )
-            .finish()
-    }
-}
-
 #[derive(Debug, Clone, Default)]
-pub struct Roster(Arc<RwLock<Trusted>>);
+pub struct Roster(Arc<RwLock<BTreeMap<String, PeerIdentity>>>);
 
 impl Roster {
     pub fn trust(&self, fingerprint: String, identity: PeerIdentity) {
@@ -572,54 +533,6 @@ async fn explain_refusal<S: AsyncWrite + Unpin>(stream: &mut S) {
         stream.shutdown().await
     };
     let _ignored = timeout(Duration::from_secs(1), sent).await;
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn peer(index: u64) -> PeerIdentity {
-        PeerIdentity {
-            node_key: NodeKey(format!("n{index}")),
-            tailnet_id: TailnetId("t".into()),
-            device_name: format!("d{index}"),
-        }
-    }
-
-    #[test]
-    fn trusted_matches_an_ordered_map_under_random_operations() {
-        let names = ["", "a", "b", "c", "ab", "b0", "zz"];
-        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
-        for _ in 0..500 {
-            let mut trusted = Trusted::default();
-            let mut reference = std::collections::BTreeMap::new();
-            for _ in 0..40 {
-                seed ^= seed << 13;
-                seed ^= seed >> 7;
-                seed ^= seed << 17;
-                let name = names[usize::try_from(seed % 7).unwrap()];
-                match (seed >> 8) % 3 {
-                    0 => {
-                        trusted.insert(name.into(), peer(seed >> 40));
-                        reference.insert(name.to_owned(), peer(seed >> 40));
-                    }
-                    1 => {
-                        trusted.remove(name);
-                        reference.remove(name);
-                    }
-                    _ => assert_eq!(trusted.get(name), reference.get(name)),
-                }
-                assert!(
-                    trusted
-                        .0
-                        .iter()
-                        .map(|(name, peer)| (name, peer))
-                        .eq(reference.iter())
-                );
-            }
-            assert_eq!(format!("{trusted:?}"), format!("{reference:?}"));
-        }
-    }
 }
 
 #[cfg(kani)]
