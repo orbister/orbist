@@ -1,0 +1,154 @@
+*: %F %R UTC
+ar,de,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: %F %TZ
+*: %R UTC
+fr: 2 styles
+fr: Accent
+fr: Actions
+de,fr: Agent
+fr: Agents
+*: Alt
+*: Alt M
+*: Antigravity
+fr: Attention
+de,pt-BR: Backlog
+pt-BR: Backup
+de: Board
+de,pt-BR: Branch
+de,pt-BR: Branch {branch}
+de: Browser
+fr: Budget USD
+de: Builds
+ja,ko,pt-BR,vi,zh-Hans,zh-Hant: CPU {cpu}% · {ram} MiB
+*: Clairic
+*: Claude
+*: Clef
+de,fr: Cloud · Claude
+de,fr: Cloud · Codex
+*: Cloudflare
+vi: Cloudflare Clef and Clairic · OpenRouter TypeSafe Jev · Google Gemini
+*: Codex
+*: Codex · {label}
+fr: Collections
+es: Color
+de: Computer
+de: Computer {a0}
+de: Computer · {machine}
+de: Computer: {name}
+fr: Concepts
+fr: Configuration
+de: Crew
+*: Ctrl
+*: Ctrl ⏎
+*: Cursor
+fr: Danger
+fr: Destination
+*: Docker
+es: Error
+*: Esc
+es: General
+*: GitHub
+de,es,fr,pt-BR: Global
+*: Google
+de: Graph
+*: Grok
+de,es,pt-BR,vi: Hook: {failure}
+*: INF
+de,es,pt-BR: Info
+de,fr: Information
+es: Inspector
+fr: Instructions
+fr: Intelligence
+*: Jev
+*: Kimi Code
+*: LAN
+de: Limits
+de,pt-BR: Links
+es,fr,pt-BR: Local
+*: MCP
+de: NAME
+de: Name
+de: Name: {a0}
+fr: Net · {value}
+de,es,pt-BR: Normal
+fr: Notes
+fr: Notification
+fr: Notifications (Alt+T)
+de,pt-BR: Offline
+de,pt-BR: Online
+*: OpenRouter
+de: Option: {a0}
+*: Orbist
+de,es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Orbist + 1 CLI
+de,pt-BR: Orbist + {n} CLIs
+de,es,ru: Orbist Managed
+*: Orbist v{version}
+de: Panels
+fr: Participation
+es: Personal
+*: Pi
+fr: Placement
+de,es,fr: Plan
+de,pt-BR: Plugin
+vi,zh-Hant: Pull request
+de: Relay
+de: Review
+de: Route
+de: Routing
+fr: Secrets
+fr: Service
+fr: Session {a0}
+fr: Sessions
+*: Shift
+de: Skills
+fr: Sources
+fr: Stable
+de: Standby
+de: Starts
+de,pt-BR: Status
+de,pt-BR: Status: {name}
+de,pt-BR: Status: {text}
+fr: Style
+fr: Suggestions
+fr: Surface
+de: System
+*: Tab
+de,vi: Tab: {name}
+de: Tag {tag}
+de: Tag: {tag}
+de: Tags
+*: Tailscale
+ar,de,es,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Tailscale: {state} {shown}
+de,fr: Tests
+de: Text
+*: Tmux
+de,es,pt-BR: Tokens
+de: Tools
+es,fr,pt-BR: Total
+de: Updates
+fr,pt-BR: Volume
+*: Windows
+de: Worker
+de,es,fr,pt-BR: Zoom
+pt-BR: Zoom {a0}%
+es,pt-BR: experimental
+fr,pt-BR: menu {a0}
+fr,pt-BR: menu {id}
+fr,pt-BR: menu {name}
+de,pt-BR: offline
+de,pt-BR: online
+es: rev {applied}/{desired}
+fr: secrets
+fr: {a0} notes
+fr: {a0} · {a1} secrets
+es,pt-BR: {a0}: experimental
+es,pt-BR: {a0}: {value} tokens
+es,pt-BR: {amount} tokens
+es,vi,zh-Hans,zh-Hant: {load}% CPU
+de,es,fr,ja,ko,pt-BR,vi,zh-Hans,zh-Hant: {ms} ms
+de,pt-BR: {name} · Offline
+pt-BR: {name} · {a0} links
+pt-BR: {name} · {share}% · {tokens} tokens
+de,pt-BR: {online} online · {offline} offline
+pt-BR: {site}: {logins} logins
+es,pt-BR: {tokens} tokens
+ar,de,es,ja,ko,pt-BR,vi,zh-Hans,zh-Hant: {used} / {total} GB

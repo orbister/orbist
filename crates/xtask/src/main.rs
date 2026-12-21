@@ -1,3 +1,5 @@
+mod layout_tests;
+mod locales;
 mod release;
 mod reuse;
 mod scenarios;
@@ -45,6 +47,8 @@ fn run(args: &[OsString]) -> Result<bool, String> {
         }
         [command] if command == "engine-plan" => scenarios::engine_plan(&root),
         [command, names @ ..] if command == "snapshot" => snapshot::capture(&root, names),
+        [command] if command == "layout-tests" => layout_tests::check(&root),
+        [command] if command == "locales" => locales::check(&root),
         [command] if command == "verdicts" => verdicts::check(&root),
         [command] if command == "release-boundary" => release::check(&root, None),
         [command, flag, binary] if command == "release-boundary" && flag == "--release-bin" => {
@@ -55,7 +59,7 @@ fn run(args: &[OsString]) -> Result<bool, String> {
         [command] if command == "reuse" => reuse::check(&root, &root),
         [command, checkout] if command == "reuse" => reuse::check(&root, Path::new(checkout)),
         _ => Err(
-            "Usage: cargo xtask [--root checkout] no-comments | scenarios [--require-all] [--no-pending] | engine-plan | snapshot [STATE ...] | verdicts | release-boundary [--release-bin PATH] | trace-coverage | wire-compat | reuse [checkout]"
+            "Usage: cargo xtask [--root checkout] no-comments | scenarios [--require-all] [--no-pending] | engine-plan | snapshot [STATE ...] | layout-tests | locales | verdicts | release-boundary [--release-bin PATH] | trace-coverage | wire-compat | reuse [checkout]"
                 .to_owned(),
         ),
     }
