@@ -367,7 +367,7 @@ fn lookup(home: &Coordinator, name: &str) -> Result<desktop::Listed> {
         .context("Unknown integration")
 }
 
-fn probe_saved(saved: &desktop::Listed, data: &Path) -> Result<Option<String>, Diagnostic> {
+fn probe_saved(saved: &desktop::Listed, data: &Path) -> Result<(), Diagnostic> {
     orbist_trace::skip!("Only authorized services can be probed");
     let endpoint = &saved.integration;
     if !saved.enabled || !pin(data, endpoint).is_file() {
@@ -377,7 +377,7 @@ fn probe_saved(saved: &desktop::Listed, data: &Path) -> Result<Option<String>, D
     if account != endpoint.account {
         return Err(Diagnostic::AuthExpired);
     }
-    Ok(account)
+    Ok(())
 }
 
 pub(crate) fn check(home: &mut Coordinator, data: &Path, name: &str) -> Result<()> {
@@ -396,8 +396,8 @@ pub(crate) fn check(home: &mut Coordinator, data: &Path, name: &str) -> Result<(
         home,
         name,
         health,
-        found.as_ref().err().copied(),
-        found.ok(),
+        found.err(),
+        saved.integration.account,
         crate::view::millis(),
     )?;
     Ok(())
@@ -693,6 +693,9 @@ esac
         local_server(&program);
         let (mut home, _service) = open(data);
         configure(&mut home, data, "dep".into(), program.display().to_string()).unwrap();
+        let original = lookup(&home, "dep").unwrap().integration.account;
+        check(&mut home, data, "dep").unwrap();
+        assert_eq!(lookup(&home, "dep").unwrap().integration.account, original);
 
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o600)).unwrap();
         check(&mut home, data, "dep").unwrap();
