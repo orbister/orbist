@@ -1305,8 +1305,13 @@ fn apply_service_settings(home: &mut Coordinator, data: &Path, request: LocalReq
     );
     match request {
         LocalRequest::StoreCredential { name, value } => {
-            crate::credentials::store(home, data, name, value.0)
+            crate::credentials::store(home, data, name, value.0, None)
         }
+        LocalRequest::ReplaceCredential {
+            name,
+            value,
+            expected_use,
+        } => crate::credentials::store(home, data, name, value.0, Some(&expected_use)),
         LocalRequest::PiKey { provider, key } => {
             crate::credentials::pi_key(home, data, &provider, key.0)
         }

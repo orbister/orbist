@@ -1113,6 +1113,7 @@ impl Service {
             LocalRequest::Keyed { .. }
                 | LocalRequest::Browser { .. }
                 | LocalRequest::StoreCredential { .. }
+                | LocalRequest::ReplaceCredential { .. }
                 | LocalRequest::PiKey { .. }
                 | LocalRequest::CustomEndpoint { .. }
                 | LocalRequest::CheckSecret { .. }

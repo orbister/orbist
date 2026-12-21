@@ -491,6 +491,7 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::DecideRoute { .. }
         | LocalRequest::RefreshQuota
         | LocalRequest::StoreCredential { .. }
+        | LocalRequest::ReplaceCredential { .. }
         | LocalRequest::PiKey { .. }
         | LocalRequest::CustomEndpoint { .. }
         | LocalRequest::CheckSecret { .. }
@@ -3599,6 +3600,11 @@ fn remote_roles_cannot_submit_secrets_or_mutate_account_settings() {
         LocalRequest::Browser {
             task: "a".into(),
             action: orbist_protocol::local::BrowserAction::SignIn("private".into()),
+        },
+        LocalRequest::ReplaceCredential {
+            name: "KEY".into(),
+            expected_use: "task".into(),
+            value: orbist_protocol::Credential("private".into()),
         },
         LocalRequest::StoreCredential {
             name: "KEY".into(),

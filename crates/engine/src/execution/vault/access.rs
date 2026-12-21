@@ -74,6 +74,11 @@ impl TaskVault {
 }
 
 impl Vault for TaskVault {
+    fn contains(&self, name: &str) -> Result<bool, VaultError> {
+        orbist_trace::skip!("Availability checks do not disclose credentials or record a read");
+        self.device.contains(&format!("desktop-{name}"))
+    }
+
     fn store(&self, name: &str, secret: &SecretString) -> Result<(), VaultError> {
         orbist_trace::skip!("Credential contents and names must remain private");
         self.device.store(&format!("desktop-{name}"), secret)
@@ -129,8 +134,15 @@ mod tests {
         vault
             .store("KEY", &SecretString::from("planted-value"))
             .unwrap();
+        assert!(vault.contains("KEY").unwrap());
+        ring.fail.store(true, Ordering::SeqCst);
+        assert!(vault.store("KEY", &"replacement".into()).is_err());
+        ring.fail.store(false, Ordering::SeqCst);
         assert!(vault.history().unwrap().is_empty());
-        assert!(vault.load("KEY").unwrap().is_some());
+        assert!(
+            secrecy::ExposeSecret::expose_secret(&vault.load("KEY").unwrap().unwrap())
+                == "planted-value"
+        );
         let log = std::fs::read_to_string(vault.export().unwrap()).unwrap();
         assert!(log.contains("test task") && !log.contains("planted-value"));
         vault.clear().unwrap();

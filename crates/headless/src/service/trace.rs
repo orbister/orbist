@@ -125,6 +125,7 @@ macro_rules! operation_only {
             | Request::CorrectInventory { .. }
             | Request::SetInventoryPush { .. }
             | Request::StoreCredential { .. }
+            | Request::ReplaceCredential { .. }
             | Request::PiKey { .. }
             | Request::CustomEndpoint { .. }
             | Request::CheckSecret { .. }
@@ -534,22 +535,34 @@ mod tests {
     #[test]
     fn secret_requests_record_only_operation_and_outcome() {
         let mut events = orbist_trace::subscribe();
-        let op = begin(
-            &Caller::owner(),
-            &Request::StoreCredential {
-                name: "private-secret-name".into(),
-                value: orbist_protocol::Credential("private-canary".into()),
-            },
-        )
-        .unwrap();
-        finish(Some(op), None);
-        let records: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
-            .filter(|event| event["fields"]["request_id"] == op.id)
-            .collect();
-        assert_eq!(records.len(), 2);
-        assert_eq!(records[0]["fields"]["operation"], "store_credential");
-        assert_eq!(records[1]["fields"]["outcome"], "interrupted");
-        assert!(!json!(records).to_string().contains("private-"));
+        for (operation, request) in [
+            (
+                "replace_credential",
+                Request::ReplaceCredential {
+                    name: "private-secret-name".into(),
+                    expected_use: "private-use".into(),
+                    value: orbist_protocol::Credential("private-canary".into()),
+                },
+            ),
+            (
+                "store_credential",
+                Request::StoreCredential {
+                    name: "private-secret-name".into(),
+                    value: orbist_protocol::Credential("private-canary".into()),
+                },
+            ),
+        ] {
+            assert!(!format!("{request:?}").contains("private-canary"));
+            let op = begin(&Caller::owner(), &request).unwrap();
+            finish(Some(op), None);
+            let records: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+                .filter(|event| event["fields"]["request_id"] == op.id)
+                .collect();
+            assert_eq!(records.len(), 2);
+            assert_eq!(records[0]["fields"]["operation"], operation);
+            assert_eq!(records[1]["fields"]["outcome"], "interrupted");
+            assert!(!json!(records).to_string().contains("private-"));
+        }
     }
 
     #[test]
