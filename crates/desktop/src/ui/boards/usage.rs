@@ -213,7 +213,7 @@ fn recent_overview(board: &UsageBoard, scope: &str) -> AnyElement {
         let spoken = tr!("{name}: {summary}", name = name, summary = summary);
         control(SharedString::from(spoken.clone()), Role::Group, spoken)
             .flex_1()
-            .min_w(px(200.0))
+            .min_w(size_of(335.0))
             .flex()
             .flex_col()
             .gap(px(6.0))
@@ -472,7 +472,7 @@ pub(super) fn savings(board: &UsageBoard, source: usize, cx: &mut Context<Shell>
     .map(|(name, spoken, value, hint, color)| {
         control(SharedString::from(spoken.clone()), Role::Group, spoken)
             .flex_1()
-            .min_w(px(170.0))
+            .min_w(size_of(184.0))
             .flex()
             .flex_col()
             .gap(px(6.0))

@@ -346,6 +346,36 @@ fn accounts_and_usage_contain_content_at_150_percent_and_long_locale(cx: &mut Te
             gpui::px(common::MINIMUM_WINDOW.0),
             gpui::px(9000.0),
         ));
+        let items = common::laid_out(cx);
+        for (label, _) in &items {
+            for untranslated in [
+                "5-hour session",
+                "Weekly",
+                "Fable weekly",
+                "Claude 5-hour",
+                "Find a setting",
+                "Arbeit: All ",
+                "Subscription",
+                "this computer",
+            ] {
+                assert!(!label.contains(untranslated), "{tab:?}: {label}");
+            }
+            assert_ne!(label, "Arbeit: All");
+        }
+        if tab == SettingsTab::Usage {
+            for (text, maximum) in [
+                ("Zeit unbekannt", 32.0),
+                ("Orbist + 3 CLIs", 43.0),
+                ("394k Token · $0.98, geschätzt", 36.0),
+                ("3.1M Token · $7.72, geschätzt", 36.0),
+            ] {
+                let line = common::bounds_of(&items, &format!("text:{text}"));
+                assert!(
+                    line.size.height <= gpui::px(maximum),
+                    "{text} wrapped: {line:?}"
+                );
+            }
+        }
         problems.extend(common::containment_problems(
             cx,
             &format!("{tab:?}, Deutsch, 150%"),

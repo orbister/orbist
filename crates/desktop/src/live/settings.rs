@@ -2628,12 +2628,6 @@ fn grouped(spends: &[(String, u64)]) -> Vec<(String, u64)> {
     totals
 }
 
-fn push_unique(hooks: &mut Vec<String>, name: &str) {
-    if !hooks.iter().any(|known| known == name) {
-        hooks.push(name.to_owned());
-    }
-}
-
 fn slice_hooks(slice: &execution::System1Slice, providers: &[desktop::Account]) -> Vec<String> {
     if slice.source == execution::Source::Managed {
         return Vec::new();

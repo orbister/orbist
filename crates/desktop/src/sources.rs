@@ -707,7 +707,8 @@ pub struct UsageFilter {
 
 impl UsageFilter {
     #[must_use]
-    pub const fn is_unfiltered(self) -> bool {
+    pub fn is_unfiltered(self) -> bool {
+        orbist_trace::skip!("Pure check for the default scope");
         self.work == 0 && self.account == 0 && self.model == 0 && self.computer == 0
     }
 }

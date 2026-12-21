@@ -194,6 +194,15 @@ fn row_menu(account: &Account, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
+fn host_label(host: &str) -> &str {
+    orbist_trace::skip!("Translate only the local host placeholder");
+    if host == "this computer" {
+        tr!("this computer")
+    } else {
+        host
+    }
+}
+
 fn account_details(account: &Account, others: &str) -> String {
     orbist_trace::skip!("Formats account details for the settings row");
     let version = if account.version.trim().is_empty() {
@@ -204,15 +213,15 @@ fn account_details(account: &Account, others: &str) -> String {
     if let Some(holder) = &account.holder {
         tr!(
             "{method} · CLI {version} · Held by {holder} · Use on {others}",
-            method = account.method,
+            method = crate::locale::shown(&account.method),
             version = version,
-            holder = holder,
+            holder = host_label(holder),
             others = others
         )
     } else {
         tr!(
             "{method} · CLI {version} · Use on {others}",
-            method = account.method,
+            method = crate::locale::shown(&account.method),
             version = version,
             others = others
         )
@@ -344,6 +353,17 @@ pub(super) fn window_row(id_prefix: &str, window: &QuotaWindowView) -> AnyElemen
         .reset
         .clone()
         .unwrap_or_else(|| tr!("time unknown").to_owned());
+    let label = match window.label.as_str() {
+        "5-hour session" => tr!("5-hour session").to_owned(),
+        "Weekly" => tr!("Weekly").to_owned(),
+        "Claude 5-hour" => tr!("Claude 5-hour").to_owned(),
+        "Plan" => tr!("Quota plan").to_owned(),
+        "Provider" => tr!("Provider").to_owned(),
+        raw => raw.strip_suffix(" weekly").map_or_else(
+            || raw.to_owned(),
+            |model| tr!("{model} weekly", model = model),
+        ),
+    };
     let name = match &window.model {
         Some(model)
             if !window
@@ -351,9 +371,9 @@ pub(super) fn window_row(id_prefix: &str, window: &QuotaWindowView) -> AnyElemen
                 .to_ascii_lowercase()
                 .contains(&model.to_ascii_lowercase()) =>
         {
-            format!("{} ({model})", window.label)
+            format!("{label} ({model})")
         }
-        _ => window.label.clone(),
+        _ => label,
     };
     let status = if window.exhausted {
         Some(tr!("exhausted"))
@@ -380,8 +400,8 @@ pub(super) fn window_row(id_prefix: &str, window: &QuotaWindowView) -> AnyElemen
     .gap_y(px(4.0))
     .child(
         div()
-            .w(px(136.0))
-            .min_w(px(96.0))
+            .w(size_of(162.0))
+            .min_w(size_of(130.0))
             .text_size(size_of(12.0))
             .text_color(theme::muted())
             .child(name),
@@ -401,7 +421,7 @@ pub(super) fn window_row(id_prefix: &str, window: &QuotaWindowView) -> AnyElemen
     )
     .child(
         mono(reset, 11.5)
-            .w(px(120.0))
+            .w(size_of(136.0))
             .flex_none()
             .text_color(theme::quiet()),
     )
@@ -523,7 +543,12 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
     let others = if account.machines.is_empty() {
         tr!("None").to_owned()
     } else {
-        account.machines.join(", ")
+        account
+            .machines
+            .iter()
+            .map(|host| host_label(host))
+            .collect::<Vec<_>>()
+            .join(", ")
     };
     let details = account_details(account, &others);
     let reset = account

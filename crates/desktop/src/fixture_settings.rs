@@ -1629,7 +1629,10 @@ fn filtered_fixture_work_shares(period: &[&FixtureUsageTask]) -> Vec<WorkShare> 
 
 impl UsageSource for FixtureSettings {
     fn works(&self) -> Vec<String> {
-        owned(&WORKS)
+        orbist_trace::skip!("Translate the fixture scope without renaming projects");
+        let mut works = owned(&WORKS);
+        works[0] = tr!("All").to_owned();
+        works
     }
 
     fn usage_filtered(&self, days: u16, filter: UsageFilter) -> UsageBoard {
