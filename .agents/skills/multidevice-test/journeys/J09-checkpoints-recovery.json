@@ -6,7 +6,6 @@
   "required_commands": [
     "{headless} coordinator",
     "{headless} standby",
-    "{headless} witness",
     "{headless} remote-key"
   ],
   "needs_human": false,
@@ -54,7 +53,7 @@
       "id": "witness-remote-key",
       "action": "exec",
       "host": "witness",
-      "description": "Generate witness identity fingerprint.",
+      "description": "Generate the second standby identity fingerprint.",
       "command": [
         "{headless}",
         "remote-key",
@@ -140,16 +139,16 @@
       "timeout_seconds": 60
     },
     {
-      "id": "start-witness",
+      "id": "start-second-standby",
       "action": "exec",
       "host": "witness",
       "background": true,
       "ready_regex": "listening ",
       "ready_timeout_seconds": 25,
-      "description": "Start independent witness voter so standby can win majority election on coordinator kill.",
+      "description": "Keep a second data copy available for checkpoint writes after the coordinator dies.",
       "command": [
         "{headless}",
-        "witness",
+        "standby",
         "discover:--node",
         "lan",
         "discover:--name",
@@ -182,7 +181,7 @@
       "background": true,
       "ready_regex": "listening ",
       "ready_timeout_seconds": 25,
-      "description": "Start replicated LAN coordinator with pinned standby, witness, and fake harness.",
+      "description": "Start replicated LAN coordinator with two pinned standbys and a fake harness.",
       "command": [
         "{headless}",
         "coordinator",
@@ -198,7 +197,7 @@
         "{coordinator_port}",
         "discover:--standby",
         "{standby}={standby_addr}",
-        "discover:--witness",
+        "discover:--standby",
         "{witness}={witness_addr}",
         "discover:--pin",
         "{standby}={standby_fp}",
@@ -241,7 +240,7 @@
       "command": [
         "probe:j09",
         "kill-coordinator",
-        "/tmp/orbist-j09-{coordinator}-coord"
+        "{coordinator_pid}"
       ],
       "expect": {
         "exit_code": 0,

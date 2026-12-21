@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -25,6 +23,7 @@ from lib.journeys import (  # noqa: E402
     find_unresolved_placeholders,
     human_tiers,
     load_journeys,
+    probe_source,
     resolve_journey,
 )
 
@@ -32,11 +31,6 @@ CANARY = "ORBIST-CANARY-unit-test-9f3e21"
 WORKER_NODE = "node-worker-c3"
 COORD_NODE = "node-coord-c1"
 WORKER_NAME = "c3"
-
-
-def _pi_reference(provider: str) -> str:
-    digest = hashlib.sha256(provider.encode("utf-8")).digest()
-    return "api-" + base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
 def _recv_exact(conn: socket.socket, n: int) -> bytes:
@@ -102,7 +96,7 @@ class MockLocalServer:
 
 
 def _run_probe(probe_name: str, args: list[str]) -> subprocess.CompletedProcess[str]:
-    source = (PROBES_DIR / f"{probe_name}.py").read_text(encoding="utf-8")
+    source = probe_source(probe_name)
     # Execute identically to the runner: python3 -c <contents> ...args with isolated env.
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}
     return subprocess.run(
@@ -124,6 +118,7 @@ class JourneySchemaTests(unittest.TestCase):
             "{headless} worker": {
                 "options": ["--node", "--name", "--state", "--bind", "--port", "--pin", "--join"]
             },
+            "{headless} worker-configure": {"options": ["--state", "--folder", "--project", "--driver", "--account"]},
             "{headless} remote-key": {"options": ["--state"]},
         }
         known_placeholders = {
@@ -147,7 +142,7 @@ class JourneySchemaTests(unittest.TestCase):
             probe_steps = [
                 s for s in j["steps"] if s["action"] == "exec" and s["command"][0] == probe_tok
             ]
-            self.assertEqual(len(probe_steps), 2, f"{jid} should run coord and worker probes")
+            self.assertEqual(len(probe_steps), 3 if jid == "J05" else 2, f"{jid} should run coord and worker probes")
             # Worker must run in background (no --once) so coordinator config syncs live.
             worker_step = next(s for s in j["steps"] if s["id"] == "start-worker")
             self.assertTrue(worker_step.get("background"))
@@ -424,178 +419,32 @@ class ProbeJ04Tests(unittest.TestCase):
 
 
 class ProbeJ05Tests(unittest.TestCase):
-    def _make_handler(
-        self,
-        coord_dir: Path,
-        *,
-        expose_on_worker: bool = False,
-        allow_on_worker: bool = False,
-        keep_after_remove: bool = False,
-    ) -> Callable[[dict[str, Any]], dict[str, Any]]:
-        pi_ref = _pi_reference("OpenRouter")
-        state: dict[str, Any] = {
-            "has_key": False,
-            "coord_rev": 0,
-            "coord_ref": "automatic",
-            "worker_desired": 0,
-            "worker_applied": 0,
-            "worker_polls": 0,
-        }
+    def test_reference_round_trip_and_canary_rejection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            changes = []
 
-        def handle(req: dict[str, Any]) -> dict[str, Any]:
-            rtype = req["type"]
-            body = req.get("body") or {}
-            if rtype == "view":
-                return {
-                    "type": "view",
-                    "body": {
-                        "fleet": {
-                            "devices": [{"name": WORKER_NAME, "node": WORKER_NODE, "online": True}]
-                        }
-                    },
-                }
-            if rtype == "status":
-                return {"type": "status", "body": {"now_ms": 1000, "members": []}}
-            if rtype == "machine_configuration":
-                return {"type": "machine_configuration", "body": {"node": body.get("node", ""), "settings": []}}
-            if rtype == "device_config":
-                dev = body.get("device")
-                if dev is None:
-                    return {
-                        "type": "output",
-                        "body": {
-                            "target": COORD_NODE,
-                            "references": {"OpenRouter": state["has_key"]},
-                            "revision": {
-                                "desired": state["coord_rev"],
-                                "applied": state["coord_rev"],
-                                "values": {"reference": state["coord_ref"]} if state["coord_rev"] else {},
-                                "installed": {"reference": state["coord_ref"]} if state["coord_rev"] else {},
-                                "failed": False,
-                            },
-                        },
-                    }
-                if state["worker_desired"] > state["worker_applied"]:
-                    state["worker_polls"] += 1
-                    if state["worker_polls"] >= 2:
-                        state["worker_applied"] = state["worker_desired"]
-                refs = {"SystemCodex": False, "SystemClaude": False, "SystemAgy": False}
-                if expose_on_worker and state["has_key"]:
-                    refs["OpenRouter"] = True
-                return {
-                    "type": "output",
-                    "body": {
-                        "target": WORKER_NODE,
-                        "references": refs,
-                        "revision": {
-                            "desired": state["worker_desired"],
-                            "applied": state["worker_applied"],
-                            "values": {"cap": "two"} if state["worker_desired"] else {},
-                            "installed": {"cap": "two"} if state["worker_applied"] else {},
-                            "failed": False,
-                        },
-                    },
-                }
-            if rtype == "set_device_setting":
-                dev = body.get("device")
-                key = body["key"]
-                val = body["value"]
-                if dev is None and key == "reference":
-                    if val == "open_router" and not state["has_key"]:
+            def handle(req):
+                kind = req["type"]
+                if kind == "view":
+                    return {"type": "view", "body": {"fleet": {"devices": [
+                        {"name": WORKER_NAME, "node": WORKER_NODE, "online": True}
+                    ]}}}
+                if kind == "set_device_setting":
+                    changes.append(req["body"])
+                    if req["body"]["value"] == "system_claude":
                         return {"type": "refused", "body": {"reason": "unsupported setting"}}
-                    if body["base_revision"] != state["coord_rev"]:
-                        return {"type": "refused", "body": {"reason": "stale revision"}}
-                    state["coord_rev"] += 1
-                    state["coord_ref"] = val
-                    return handle({"type": "device_config", "body": {"device": None}})
-                if dev == WORKER_NODE and key == "reference":
-                    if allow_on_worker and val == "open_router":
-                        return handle({"type": "device_config", "body": {"device": WORKER_NODE}})
-                    return {"type": "refused", "body": {"reason": "unsupported setting"}}
-                if dev == WORKER_NODE and key == "cap":
-                    state["worker_desired"] += 1
-                    return handle({"type": "device_config", "body": {"device": WORKER_NODE}})
-                return {"type": "refused", "body": {"reason": "unsupported setting"}}
-            if rtype == "pi_key":
-                self.assertEqual(body["provider"], "OpenRouter")
-                self.assertEqual(body["key"], CANARY)
-                state["has_key"] = True
-                vault = coord_dir / "vault"
-                vault.mkdir(parents=True, exist_ok=True)
-                (vault / f".source-desktop-{pi_ref}").write_text("sealed", encoding="utf-8")
-                (vault / f".sealed-desktop-{pi_ref}").write_bytes(b"ORBISTVAULT\x01sealed-pi-key")
-                return {"type": "done"}
-            if rtype == "records":
-                recs = []
-                if state["has_key"]:
-                    recs.append(
-                        {
-                            "scope": "engine",
-                            "key": f"desktop/secret/{pi_ref}",
-                            "value": {"name": pi_ref, "use_note": "OpenRouter", "protected": True},
-                        }
-                    )
-                return {"type": "records", "body": {"records": recs}}
-            if rtype == "remove_secret":
-                if not keep_after_remove:
-                    state["has_key"] = False
-                return {"type": "done"}
-            return {"type": "refused", "body": {"reason": f"unexpected {rtype}"}}
+                revision = {"desired": int(bool(changes)), "applied": 1, "installed": {"reference": "system_codex"}}
+                return {"type": "output", "body": {"references": {"SystemCodex": True}, "revision": revision}}
 
-        return handle
-
-    def test_j05_coord_and_worker_happy_path(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            coord_dir = Path(tmp) / "coord"
-            worker_dir = Path(tmp) / "worker"
-            coord_dir.mkdir()
-            (worker_dir / "settings").mkdir(parents=True)
-            (worker_dir / "settings" / "device.Cap").write_text("Two", encoding="utf-8")
-            with MockLocalServer(coord_dir, self._make_handler(coord_dir)):
-                res = _run_probe("j05", ["coord", str(coord_dir), WORKER_NAME, CANARY])
-            self.assertEqual(res.returncode, 0, res.stderr)
-            self.assertNotIn(CANARY, res.stdout + res.stderr)
-            summary = json.loads(res.stdout)
-            self.assertTrue(summary["ok"])
-            self.assertTrue(summary["worker_refused_coord_ref"])
-            self.assertTrue(summary["worker_refused_unadvertised_ref"])
-            self.assertTrue(summary["removed_ref_refused"])
-            self.assertEqual(summary["canary_leaks"], 0)
-
-            wres = _run_probe("j05", ["worker", str(worker_dir), CANARY])
-            self.assertEqual(wres.returncode, 0, wres.stderr)
-            self.assertNotIn(CANARY, wres.stdout + wres.stderr)
-            self.assertFalse(json.loads(wres.stdout)["worker_has_coord_pi_ref"])
-
-    def test_j05_rejects_foreign_ref_and_worker_vault_leak(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            coord_dir = Path(tmp) / "expose"
-            coord_dir.mkdir()
-            with MockLocalServer(coord_dir, self._make_handler(coord_dir, expose_on_worker=True)):
-                res = _run_probe("j05", ["coord", str(coord_dir), WORKER_NAME, CANARY])
-            self.assertNotEqual(res.returncode, 0)
-
-            coord_dir2 = Path(tmp) / "allow"
-            coord_dir2.mkdir()
-            with MockLocalServer(coord_dir2, self._make_handler(coord_dir2, allow_on_worker=True)):
-                res = _run_probe("j05", ["coord", str(coord_dir2), WORKER_NAME, CANARY])
-            self.assertNotEqual(res.returncode, 0)
-
-            coord_dir3 = Path(tmp) / "keep_removed"
-            coord_dir3.mkdir()
-            with MockLocalServer(coord_dir3, self._make_handler(coord_dir3, keep_after_remove=True)):
-                res = _run_probe("j05", ["coord", str(coord_dir3), WORKER_NAME, CANARY])
-            self.assertNotEqual(res.returncode, 0)
-
-            # Worker holds coordinator's Pi vault reference
-            worker_dir = Path(tmp) / "worker_ref"
-            (worker_dir / "settings").mkdir(parents=True)
-            (worker_dir / "settings" / "device.Cap").write_text("Two", encoding="utf-8")
-            (worker_dir / "vault").mkdir(parents=True)
-            (worker_dir / "vault" / f".sealed-desktop-{_pi_reference('OpenRouter')}").write_bytes(b"x")
-            wres = _run_probe("j05", ["worker", str(worker_dir), CANARY])
-            self.assertNotEqual(wres.returncode, 0)
-
-
-if __name__ == "__main__":
-    unittest.main()
+            with MockLocalServer(root, handle):
+                result = _run_probe("j05", ["coord", tmp, WORKER_NAME, CANARY])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual([c["value"] for c in changes], ["system_claude", "system_codex"])
+                self.assertTrue(all(c["device"] == WORKER_NODE for c in changes))
+                changes.clear()
+                (root / "ledger").write_text(CANARY)
+                leaked = _run_probe("j05", ["coord", tmp, WORKER_NAME, CANARY])
+                self.assertNotEqual(leaked.returncode, 0)
+                self.assertIn("leaked", leaked.stderr)
+                self.assertNotIn(CANARY, leaked.stderr)

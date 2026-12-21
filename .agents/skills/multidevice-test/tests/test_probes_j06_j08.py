@@ -25,6 +25,7 @@ from lib.journeys import (  # noqa: E402
     extract_captures,
     find_unresolved_placeholders,
     load_journeys,
+    probe_source,
     resolve_journey,
 )
 
@@ -88,7 +89,7 @@ class FakeLocalSocketServer:
 
 
 def _run_probe(probe_name: str, *args: str, timeout: float = 10.0) -> subprocess.CompletedProcess[str]:
-    source = (PROBES_DIR / f"{probe_name}.py").read_text(encoding="utf-8")
+    source = probe_source(probe_name)
     return subprocess.run(
         [sys.executable, "-c", source, *args],
         capture_output=True,
@@ -131,6 +132,7 @@ class J06ProbeTests(unittest.TestCase):
 
         # Ensure capture regexes match real probe output shapes and no stray placeholders remain
         ctx = {
+            "headless": "orbist-headless",
             "coordinator": "c1",
             "worker": "c3",
             "coordinator_ip": "172.18.0.2",
@@ -395,6 +397,32 @@ class J08ProbeTests(unittest.TestCase):
             "verify-post-failover-write",
         ):
             self.assertEqual(steps[sid]["command"][0], "probe:j08")
+
+        ctx = {
+            "headless": "orbist-headless",
+            "coordinator": "c1",
+            "standby": "c2",
+            "witness": "c3",
+            "coordinator_ip": "172.18.0.2",
+            "coordinator_port": "14080",
+            "coordinator_addr": "172.18.0.2:14080",
+            "standby_ip": "172.18.0.3",
+            "standby_port": "14082",
+            "standby_addr": "172.18.0.3:14082",
+            "witness_ip": "172.18.0.4",
+            "witness_port": "14083",
+            "witness_addr": "172.18.0.4:14083",
+            "port_base": "14080",
+            "coord_fp": "A" * 43,
+            "standby_fp": "B" * 43,
+            "witness_fp": "C" * 43,
+            "pre_generation": "1",
+            "pre_commit_index": "3",
+            "new_generation": "2",
+        }
+        for step in res["resolved_steps"]:
+            cmd = [arg.format(**ctx) for arg in step.get("command", [])]
+            self.assertEqual(find_unresolved_placeholders(cmd), [])
 
         captured, errs = extract_captures(
             steps["verify-replicated"]["capture"],

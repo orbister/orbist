@@ -11,18 +11,12 @@ Unix socket wire protocol (4-byte big-endian length + JSON payload).
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
-import socket
-import struct
 import sys
 import time
 from typing import Any, Callable
 
-SOCKET_NAME = "local.sock"
-LINUX_UNIX_LIMIT = 108
-MAX_FRAME_BYTES = 16 << 20
 TRANSIENT_ERRORS = (
     FileNotFoundError,
     ConnectionRefusedError,
@@ -35,45 +29,11 @@ TRANSIENT_ERRORS = (
 FENCING_MARKERS = ("older authority generation", "not leader")
 
 
-def resolve_local_socket(state_dir: str) -> str:
-    """Match crates/headless/src/local/socket.rs path resolution."""
-    direct = os.path.join(state_dir, SOCKET_NAME)
-    if len(os.fsencode(direct)) < LINUX_UNIX_LIMIT:
-        return direct
-    digest = hashlib.sha256(os.fsencode(state_dir)).hexdigest()[:16]
-    uid = os.getuid()
-    return os.path.join("/tmp", f"orbist-{uid}", f"{digest}.sock")
-
-
-def _recv_exact(sock: socket.socket, n: int) -> bytes:
-    buf = bytearray()
-    while len(buf) < n:
-        chunk = sock.recv(n - len(buf))
-        if not chunk:
-            raise EOFError(f"socket closed after {len(buf)}/{n} bytes")
-        buf.extend(chunk)
-    return bytes(buf)
-
-
-def local_call(state_dir: str, request: dict[str, Any], timeout: float = 10.0) -> dict[str, Any]:
-    """Send one LocalRequest over local.sock and decode one LocalReply."""
-    path = resolve_local_socket(state_dir)
-    payload = json.dumps(request).encode("utf-8")
-    if len(payload) > MAX_FRAME_BYTES:
-        raise ValueError(f"request frame too large: {len(payload)}")
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-        sock.settimeout(timeout)
-        sock.connect(path)
-        sock.sendall(struct.pack(">I", len(payload)) + payload)
-        (length,) = struct.unpack(">I", _recv_exact(sock, 4))
-        if length > MAX_FRAME_BYTES:
-            raise ValueError(f"reply frame too large: {length}")
-        body = _recv_exact(sock, length)
-    return json.loads(body.decode("utf-8"))
+from probes.wire import local_socket, wire_call
 
 
 def fetch_view(state_dir: str, timeout: float = 10.0) -> dict[str, Any]:
-    reply = local_call(state_dir, {"type": "view"}, timeout=timeout)
+    reply = wire_call(state_dir, {"type": "view"}, timeout=timeout)
     if reply.get("type") == "refused":
         reason = (reply.get("body") or {}).get("reason", "refused")
         raise PermissionError(f"view refused: {reason}")
@@ -83,7 +43,7 @@ def fetch_view(state_dir: str, timeout: float = 10.0) -> dict[str, Any]:
 
 
 def create_workspace(state_dir: str, name: str, timeout: float = 15.0) -> dict[str, Any]:
-    return local_call(state_dir, {"type": "create_workspace", "body": {"name": name}}, timeout=timeout)
+    return wire_call(state_dir, {"type": "create_workspace", "body": {"name": name}}, timeout=timeout)
 
 
 def has_workspace(view: dict[str, Any], name: str) -> bool:

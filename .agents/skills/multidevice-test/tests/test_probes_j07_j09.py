@@ -174,6 +174,7 @@ class JourneyDefinitionsTest(unittest.TestCase):
             "coordinator": "c1",
             "standby": "c2",
             "witness": "c3",
+            "coordinator_pid": "4321",
             "coordinator_ip": "172.18.0.2",
             "standby_ip": "172.18.0.3",
             "witness_ip": "172.18.0.4",
@@ -459,29 +460,19 @@ class ProbeJ09Tests(unittest.TestCase):
             self.assertIn('"result":"recovered-after-kill"', s_ok.stdout)
             self.assertEqual((work_standby / "recovered.txt").read_text(encoding="utf-8"), "recovered-on-standby\n")
 
-    def test_kill_coordinator_sigkills_matching_process(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            state_dir = str(Path(tmp) / "orbist-j09-c1-coord")
-            # Launch a non-python dummy process whose argv includes "coordinator" and state_dir.
-            proc = subprocess.Popen(
-                ["/bin/sh", "-c", "sleep 30", "orbist-headless", "coordinator", "--state", state_dir],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+    def test_kill_only_launched_coordinator(self):
+        with self.assertRaises(ValueError):
+            j09.cmd_kill_coordinator("-1")
+        with subprocess.Popen(["sleep", "30"]) as proc:
             try:
-                # Wait briefly for /proc/<pid>/cmdline to populate.
-                time.sleep(0.1)
                 buf = io.StringIO()
                 with contextlib.redirect_stdout(buf):
-                    self.assertEqual(j09.cmd_kill_coordinator(state_dir, timeout=5.0), 0)
+                    self.assertEqual(j09.cmd_kill_coordinator(str(proc.pid), timeout=5), 0)
                 self.assertIn(f"KILLED_COORDINATOR_PID={proc.pid}", buf.getvalue())
-                rc = proc.wait(timeout=5.0)
-                self.assertNotEqual(rc, 0)
+                self.assertEqual(proc.wait(timeout=5), -9)
             finally:
                 if proc.poll() is None:
                     proc.kill()
-                    proc.wait()
 
     def test_submit_checkpoint_and_standby_failover_recovery_wire_flow(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

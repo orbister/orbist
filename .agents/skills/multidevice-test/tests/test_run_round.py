@@ -251,6 +251,7 @@ class RoundTests(unittest.TestCase):
         self.assertEqual(context["pairing_token"], "tok_abc123")
         self.assertEqual(len(bg_procs), 1)
         self.assertEqual(bg_procs[0]["pid"], 4242)
+        self.assertEqual(context["coordinator_pid"], "4242")
         # Real argv is recorded in Input context, never the python3 launcher wrapper
         self.assertEqual(
             res_bg["input"]["argv"],
@@ -452,6 +453,7 @@ class RoundTests(unittest.TestCase):
             "{headless} worker": {
                 "options": ["--node", "--name", "--state", "--bind", "--port", "--pin", "--join", "--once"]
             },
+            "{headless} worker-configure": {"options": ["--state", "--folder", "--project", "--driver", "--account"]},
             "{headless} remote-key": {"options": ["--state"]},
         }
         client = mock.Mock()
@@ -471,10 +473,7 @@ class RoundTests(unittest.TestCase):
             if "remote-key" in joined:
                 return {"exit_code": 0, "stdout": "A" * 40 + "\n", "stderr": ""}
             if argv[:2] == ["python3", "-c"] and argv[3] in ("coord", "worker"):
-                return {"exit_code": 0, "stdout": json.dumps({
-                    "worker_refused_coord_ref": True, "removed_ref_refused": True, "canary_leaks": 0,
-                    "device_cap_installed": "Two", "worker_has_coord_pi_ref": False,
-                }), "stderr": ""}
+                return {"exit_code": 0, "stdout": "acknowledged system-codex at revision 1\nworker installed system-codex", "stderr": ""}
             if "python3 -c" in joined:
                 return {
                     "exit_code": 0,

@@ -7,18 +7,13 @@ Usage (expanded on remote host via `python3 -c <contents> ...args`):
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from pathlib import Path
-import socket
-import struct
 import sys
 import time
 from typing import Any
 
-UNIX_PATH_LIMIT = 108
-MAX_FRAME_BYTES = 16 << 20
 SECRET_NAME = "j04-canary"
 CHECK_SCOPE = "Check secret · /bin/sh test"
 
@@ -28,36 +23,7 @@ def _die(msg: str) -> None:
     raise SystemExit(1)
 
 
-def _local_socket(state_dir: Path) -> Path:
-    direct = state_dir / "local.sock"
-    if len(os.fsencode(str(direct))) < UNIX_PATH_LIMIT:
-        return direct
-    digest = hashlib.sha256(os.fsencode(str(state_dir))).digest()[:8].hex()
-    return Path("/tmp") / f"orbist-{os.getuid()}" / f"{digest}.sock"
-
-
-def _recv_exact(sock: socket.socket, n: int) -> bytes:
-    buf = bytearray()
-    while len(buf) < n:
-        chunk = sock.recv(n - len(buf))
-        if not chunk:
-            raise EOFError("local socket closed before frame completed")
-        buf.extend(chunk)
-    return bytes(buf)
-
-
-def _local_call(sock_path: Path, request: dict[str, Any], timeout: float = 15.0) -> dict[str, Any]:
-    payload = json.dumps(request).encode("utf-8")
-    frame = struct.pack("!I", len(payload)) + payload
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-        sock.settimeout(timeout)
-        sock.connect(str(sock_path))
-        sock.sendall(frame)
-        length = struct.unpack("!I", _recv_exact(sock, 4))[0]
-        if length > MAX_FRAME_BYTES:
-            raise ValueError(f"reply frame too large: {length}")
-        body = _recv_exact(sock, length)
-    return json.loads(body.decode("utf-8"))
+from probes.wire import local_socket, wire_call
 
 
 def _reply_type(reply: dict[str, Any]) -> str:
@@ -114,7 +80,7 @@ def _wait_for_worker(sock_path: Path, worker_name: str, canary_bytes: bytes, tim
     deadline = time.monotonic() + timeout
     last_devices: list[str] = []
     while time.monotonic() < deadline:
-        reply = _local_call(sock_path, {"type": "view"})
+        reply = wire_call(sock_path, {"type": "view"})
         body = _require_type(reply, "view", "view", canary_bytes)
         _assert_no_canary_in_obj(body, canary_bytes, "view")
         devices = body.get("fleet", {}).get("devices", []) if isinstance(body, dict) else []
@@ -140,14 +106,14 @@ def _run_coord(state_dir: Path, worker_name: str, canary: str) -> dict[str, Any]
     canary_bytes = canary.encode("utf-8")
     if not canary_bytes:
         _die("canary must be non-empty")
-    sock_path = _local_socket(state_dir)
-    if not sock_path.exists():
+    sock_path = state_dir
+    if not local_socket(state_dir).exists():
         _die(f"coordinator local socket missing: {sock_path}")
 
     worker_node = _wait_for_worker(sock_path, worker_name, canary_bytes)
 
     coord_cfg = _require_type(
-        _local_call(sock_path, {"type": "machine_configuration", "body": {"node": ""}}),
+        wire_call(sock_path, {"type": "machine_configuration", "body": {"node": ""}}),
         "machine_configuration",
         "coord machine_configuration",
         canary_bytes,
@@ -155,7 +121,7 @@ def _run_coord(state_dir: Path, worker_name: str, canary: str) -> dict[str, Any]
     _assert_no_canary_in_obj(coord_cfg, canary_bytes, "coord machine_configuration")
 
     worker_cfg = _require_type(
-        _local_call(sock_path, {"type": "machine_configuration", "body": {"node": worker_node}}),
+        wire_call(sock_path, {"type": "machine_configuration", "body": {"node": worker_node}}),
         "machine_configuration",
         "worker machine_configuration",
         canary_bytes,
@@ -169,7 +135,7 @@ def _run_coord(state_dir: Path, worker_name: str, canary: str) -> dict[str, Any]
 
     # Raw secret passed as Credential must be policy-clamped, never echoed verbatim.
     clamped_cfg = _require_type(
-        _local_call(
+        wire_call(
             sock_path,
             {
                 "type": "edit_machine_setting",
@@ -190,7 +156,7 @@ def _run_coord(state_dir: Path, worker_name: str, canary: str) -> dict[str, Any]
     # Valid vault reference is accepted cleanly without a policy clamp.
     vault_ref = f"vault://{SECRET_NAME}"
     ref_cfg = _require_type(
-        _local_call(
+        wire_call(
             sock_path,
             {
                 "type": "edit_machine_setting",
@@ -213,7 +179,7 @@ def _run_coord(state_dir: Path, worker_name: str, canary: str) -> dict[str, Any]
     # Worker sandbox override is clamped without changing coordinator Environment.
     coord_env_before = _setting_by_key(ref_cfg, "Environment")
     worker_env_cfg = _require_type(
-        _local_call(
+        wire_call(
             sock_path,
             {
                 "type": "edit_machine_setting",
@@ -232,7 +198,7 @@ def _run_coord(state_dir: Path, worker_name: str, canary: str) -> dict[str, Any]
         _die("worker Environment clamp missing policy_limit explanation")
 
     coord_cfg_after = _require_type(
-        _local_call(sock_path, {"type": "machine_configuration", "body": {"node": ""}}),
+        wire_call(sock_path, {"type": "machine_configuration", "body": {"node": ""}}),
         "machine_configuration",
         "coord machine_configuration after worker edit",
         canary_bytes,
@@ -243,14 +209,14 @@ def _run_coord(state_dir: Path, worker_name: str, canary: str) -> dict[str, Any]
 
     # Push a real device setting from coordinator to worker and wait for convergence.
     dev_before = _require_type(
-        _local_call(sock_path, {"type": "device_config", "body": {"device": worker_node}}),
+        wire_call(sock_path, {"type": "device_config", "body": {"device": worker_node}}),
         "output",
         "worker device_config before",
         canary_bytes,
     )
     base_rev = int(dev_before.get("revision", {}).get("desired", 0))
     set_reply = _require_type(
-        _local_call(
+        wire_call(
             sock_path,
             {
                 "type": "set_device_setting",
@@ -276,7 +242,7 @@ def _run_coord(state_dir: Path, worker_name: str, canary: str) -> dict[str, Any]
     last_rev: dict[str, Any] = {}
     while time.monotonic() < deadline:
         cur = _require_type(
-            _local_call(sock_path, {"type": "device_config", "body": {"device": worker_node}}),
+            wire_call(sock_path, {"type": "device_config", "body": {"device": worker_node}}),
             "output",
             "worker device_config poll",
             canary_bytes,
@@ -298,7 +264,7 @@ def _run_coord(state_dir: Path, worker_name: str, canary: str) -> dict[str, Any]
 
     # Store real canary in vault, inject into child via CheckSecret, inspect disclosure event.
     _require_type(
-        _local_call(
+        wire_call(
             sock_path,
             {"type": "store_credential", "body": {"name": SECRET_NAME, "value": canary}},
         ),
@@ -308,7 +274,7 @@ def _run_coord(state_dir: Path, worker_name: str, canary: str) -> dict[str, Any]
     )
 
     engine_records = _require_type(
-        _local_call(sock_path, {"type": "records", "body": {"scope": "engine"}}),
+        wire_call(sock_path, {"type": "records", "body": {"scope": "engine"}}),
         "records",
         "engine records",
         canary_bytes,
@@ -319,7 +285,7 @@ def _run_coord(state_dir: Path, worker_name: str, canary: str) -> dict[str, Any]
         _die(f"secret metadata missing from engine records for {SECRET_NAME}")
 
     _require_type(
-        _local_call(sock_path, {"type": "check_secret", "body": {"name": SECRET_NAME}}),
+        wire_call(sock_path, {"type": "check_secret", "body": {"name": SECRET_NAME}}),
         "done",
         "check_secret",
         canary_bytes,
@@ -347,7 +313,7 @@ def _run_coord(state_dir: Path, worker_name: str, canary: str) -> dict[str, Any]
         _die("vault disclosure log missing matching check_secret event")
 
     status_reply = _require_type(
-        _local_call(sock_path, {"type": "status"}),
+        wire_call(sock_path, {"type": "status"}),
         "status",
         "status",
         canary_bytes,
@@ -360,13 +326,13 @@ def _run_coord(state_dir: Path, worker_name: str, canary: str) -> dict[str, Any]
 
     # Remove secret and verify child check is now refused.
     _require_type(
-        _local_call(sock_path, {"type": "remove_secret", "body": {"name": SECRET_NAME}}),
+        wire_call(sock_path, {"type": "remove_secret", "body": {"name": SECRET_NAME}}),
         "done",
         "remove_secret",
         canary_bytes,
     )
     _require_type(
-        _local_call(sock_path, {"type": "check_secret", "body": {"name": SECRET_NAME}}),
+        wire_call(sock_path, {"type": "check_secret", "body": {"name": SECRET_NAME}}),
         "refused",
         "check_secret after remove",
         canary_bytes,

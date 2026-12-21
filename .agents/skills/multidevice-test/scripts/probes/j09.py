@@ -6,57 +6,20 @@ Uses only the Python 3 standard library and Orbist's local Unix-socket wire API.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import shutil
 import signal
-import socket
 import stat
-import struct
-import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Any
 
-SOCKET_LIMIT = 108 if sys.platform.startswith("linux") else 104
 DEFAULT_TIMEOUT = 90.0
 
 
-def local_socket(state_dir: str | Path) -> Path:
-    """Resolve Orbist's local Unix socket path (matching crates/headless/src/local/socket.rs)."""
-    directory = Path(state_dir)
-    direct = directory / "local.sock"
-    if len(os.fsencode(direct)) < SOCKET_LIMIT:
-        return direct
-    digest = hashlib.sha256(os.fsencode(directory)).digest()[:8].hex()
-    return Path("/tmp") / f"orbist-{os.getuid()}" / f"{digest}.sock"
-
-
-def _recv_exact(sock: socket.socket, size: int) -> bytes:
-    buf = bytearray()
-    while len(buf) < size:
-        chunk = sock.recv(size - len(buf))
-        if not chunk:
-            raise EOFError("local socket closed while reading frame")
-        buf.extend(chunk)
-    return bytes(buf)
-
-
-def wire_call(state_dir: str | Path, request: dict[str, Any], timeout: float = 15.0) -> dict[str, Any]:
-    """Send one length-prefixed JSON LocalRequest and return the decoded LocalReply."""
-    sock_path = local_socket(state_dir)
-    payload = json.dumps(request, separators=(",", ":")).encode("utf-8")
-    frame = struct.pack("!I", len(payload)) + payload
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-        sock.settimeout(timeout)
-        sock.connect(str(sock_path))
-        sock.sendall(frame)
-        header = _recv_exact(sock, 4)
-        length = struct.unpack("!I", header)[0]
-        body = _recv_exact(sock, length)
-    return json.loads(body.decode("utf-8"))
+from probes.wire import local_socket, wire_call
 
 
 def _write_executable(path: Path, body: str) -> Path:
@@ -194,77 +157,34 @@ def cmd_submit_and_wait_checkpoint(state_dir: str, timeout: float = DEFAULT_TIME
     return 0
 
 
-def find_coordinator_pids(state_dir: str, *, self_pid: int | None = None) -> list[int]:
-    """Find PIDs of the coordinator process using `state_dir`."""
-    me = os.getpid() if self_pid is None else self_pid
-    pids: list[int] = []
-    proc_root = Path("/proc")
-    if proc_root.is_dir():
-        for entry in proc_root.iterdir():
-            if not entry.name.isdigit():
-                continue
-            pid = int(entry.name)
-            if pid == me:
-                continue
-            try:
-                raw = (entry / "cmdline").read_bytes()
-            except OSError:
-                continue
-            argv = [part.decode("utf-8", errors="replace") for part in raw.split(b"\0") if part]
-            if not argv:
-                continue
-            # Skip wrapper python3 -c commands (such as this probe itself).
-            if os.path.basename(argv[0]).startswith("python"):
-                continue
-            if "coordinator" in argv and state_dir in argv:
-                pids.append(pid)
-        return sorted(pids)
-
-    # Fallback for non-/proc platforms (e.g. macOS real tier).
-    res = subprocess.run(
-        ["ps", "-eo", "pid=,args="],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    for line in res.stdout.splitlines():
-        parts = line.strip().split(None, 1)
-        if len(parts) != 2 or not parts[0].isdigit():
-            continue
-        pid = int(parts[0])
-        if pid == me:
-            continue
-        cmdline = parts[1]
-        if "python" in cmdline.split()[0]:
-            continue
-        if "coordinator" in cmdline and state_dir in cmdline:
-            pids.append(pid)
-    return sorted(pids)
-
-
-def cmd_kill_coordinator(state_dir: str, timeout: float = 10.0) -> int:
-    pids = find_coordinator_pids(state_dir)
-    if not pids:
-        raise RuntimeError(f"no coordinator process found for state dir {state_dir}")
-    for pid in pids:
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    status_path = Path(f"/proc/{pid}/status")
+    if status_path.is_file():
         try:
-            os.kill(pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+            for line in status_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                if line.startswith("State:") and "\tZ" in line:
+                    return False
+        except OSError:
+            return False
+    return True
+
+
+def cmd_kill_coordinator(pid_text: str, timeout: float = 10.0) -> int:
+    pid = int(pid_text)
+    if pid <= 1 or pid == os.getpid():
+        raise ValueError("invalid coordinator PID")
+    os.kill(pid, signal.SIGKILL)
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        alive = []
-        for pid in pids:
-            try:
-                os.kill(pid, 0)
-                alive.append(pid)
-            except ProcessLookupError:
-                pass
-        if not alive:
-            print(f"KILLED_COORDINATOR_PID={','.join(str(p) for p in pids)}")
-            return 0
+    while _pid_alive(pid):
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"coordinator {pid} still alive after SIGKILL")
         time.sleep(0.1)
-    raise RuntimeError(f"coordinator pid(s) still alive after SIGKILL: {pids}")
+    print(f"KILLED_COORDINATOR_PID={pid}")
+    return 0
 
 
 def cmd_verify_failover_and_recovery(
