@@ -215,7 +215,7 @@ fn sanitize_account(raw: &str) -> Option<String> {
     if raw.is_empty() || raw.len() > 128 || raw.contains(char::is_control) {
         return None;
     }
-    let scrubbed = Scrubber::machine_text(raw);
+    let scrubbed = Scrubber::integration_text(raw);
     if scrubbed != raw {
         return None;
     }
@@ -224,20 +224,18 @@ fn sanitize_account(raw: &str) -> Option<String> {
 
 fn scrub_json(value: &Value) -> Value {
     orbist_trace::skip!("Scrub JSON keys and known/pattern secrets before publication");
-    let scrubbed = Scrubber::new([])
-        .map(|s| s.value(value).value().clone())
-        .unwrap_or(Value::Null);
+    let scrubbed = Scrubber::new([]).map_or(Value::Null, |s| s.value(value).value().clone());
     scrub_strings(scrubbed)
 }
 
 fn scrub_strings(value: Value) -> Value {
     orbist_trace::skip!("Recursively apply machine_text redaction to all JSON strings");
     match value {
-        Value::String(text) => Value::String(Scrubber::machine_text(&text)),
+        Value::String(text) => Value::String(Scrubber::integration_text(&text)),
         Value::Array(items) => Value::Array(items.into_iter().map(scrub_strings).collect()),
         Value::Object(map) => Value::Object(
             map.into_iter()
-                .map(|(k, v)| (Scrubber::machine_text(&k), scrub_strings(v)))
+                .map(|(k, v)| (Scrubber::integration_text(&k), scrub_strings(v)))
                 .collect(),
         ),
         other => other,
@@ -258,7 +256,7 @@ fn discover_checked(
         .filter(|s| {
             !s.is_empty()
                 && s.len() <= 128
-                && Scrubber::machine_text(s) == *s
+                && Scrubber::integration_text(s) == *s
                 && s.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
         })

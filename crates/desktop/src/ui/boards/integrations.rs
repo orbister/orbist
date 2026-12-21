@@ -841,7 +841,7 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
         ));
     }
     if let Some(result) = &state.mcp_result {
-        let safe_result = orbist_engine::execution::Scrubber::machine_text(result);
+        let safe_result = orbist_engine::execution::Scrubber::integration_text(result);
         body.push(section(tr!("Result"), quiet(safe_result)));
     }
     body.extend(forges(&board, cx));
@@ -865,7 +865,7 @@ fn argument_preview(arguments: &serde_json::Value) -> String {
     orbist_trace::skip!("Scrub structured parameters before rendering the approval");
     Scrubber::new([]).map_or_else(
         |_| String::new(),
-        |scrubber| Scrubber::machine_text(&scrubber.value(arguments).value().to_string()),
+        |scrubber| Scrubber::integration_text(&scrubber.value(arguments).value().to_string()),
     )
 }
 
@@ -878,5 +878,8 @@ mod tests {
         }));
         assert!(preview.contains("sample"));
         assert!(!preview.contains("private-canary"));
+        let preview =
+            super::argument_preview(&serde_json::json!({"sample": "ghp_unregistered_canary"}));
+        assert!(!preview.contains("unregistered_canary"));
     }
 }
