@@ -293,7 +293,7 @@ fn apply_setting_edit(
         }
         let applied_rev = if deferred { prev.applied_rev } else { next_rev };
         let applied_value = if deferred {
-            prev.applied_value.or(Some(prev.value))
+            prev.applied_value
         } else {
             Some(value.clone())
         };
@@ -320,7 +320,7 @@ fn apply_setting_edit(
     let base_rev = record.applied_rev.max(1);
     record.desired_rev = next_rev;
     let (applied_rev, applied_value) = if deferred {
-        (base_rev, Some("default".to_owned()))
+        (base_rev, None)
     } else {
         record.applied_rev = next_rev;
         record.last_verified_ms = Some(now_ms);

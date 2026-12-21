@@ -150,6 +150,13 @@ fn worker_installs_machine_revision_before_confirming_after_reconnect() {
     assert_eq!(pending.applied_revision, "rev 1");
     assert_eq!(pending.desired_revision, "rev 2");
     assert_eq!(pending.pending_settings, ["Environment"]);
+    let target = pending
+        .settings
+        .iter()
+        .find(|s| s.key == "Environment")
+        .unwrap();
+    assert_eq!(target.value, "workspace-write");
+    assert!(target.pending && target.policy_limit.is_some());
     let previous = [("Environment".to_owned(), "read-only".to_owned())]
         .into_iter()
         .collect();
