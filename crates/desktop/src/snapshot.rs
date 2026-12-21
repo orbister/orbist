@@ -127,6 +127,7 @@ fn as_drawn(tab: SettingsTab) -> Option<Intent> {
     Some(match tab {
         SettingsTab::Intelligence => Intent::Menu("menu Codex · Work".to_owned()),
         SettingsTab::Integrations => Intent::ShowActions("GitHub".to_owned()),
+        SettingsTab::Secrets => Intent::Menu("replace-secret:NPM_TOKEN".to_owned()),
         _ => return None,
     })
 }

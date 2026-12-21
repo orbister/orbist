@@ -383,6 +383,21 @@ fn history(confirm: Option<bool>, board: &SecretBoard, cx: &mut Context<Shell>) 
         .into_any_element()
 }
 
+fn bring(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
+    orbist_trace::skip!("Construct the local import control without credential data");
+    let move_intent = if shell.sources().intelligence().accounts.is_empty() {
+        Intent::NeedsAccount
+    } else {
+        Intent::Menu("move-secret".into())
+    };
+    card().child(
+        row(tr!("Bring your secrets over"))
+            .child(icon("move", 16.0, theme::quiet()))
+            .child(titled(tr!("Bring your secrets over"), ""))
+            .child(outline(tr!("Move"), tr!("Move"), move_intent, cx)),
+    )
+}
+
 pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     orbist_trace::skip!("Render only access metadata");
     let board = shell.sources().secrets();
@@ -441,17 +456,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
                 .child(section(tr!("Signed-in sites"), signed)),
         )
         .into_any_element();
-    let move_intent = if shell.sources().intelligence().accounts.is_empty() {
-        Intent::NeedsAccount
-    } else {
-        Intent::Menu("move-secret".into())
-    };
-    let bring = card().child(
-        row(tr!("Bring your secrets over"))
-            .child(icon("move", 16.0, theme::quiet()))
-            .child(titled(tr!("Bring your secrets over"), ""))
-            .child(outline(tr!("Move"), tr!("Move"), move_intent, cx)),
-    );
+    let notice = shell.pages.vault_notice.clone().unwrap_or_default();
     (
         Head::new(
             tr!("Secrets"),
@@ -459,10 +464,8 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         ),
         vec![
             keyring(&board, cx),
-            label(shell.pages.vault_notice.clone().unwrap_or_default())
-                .child(super::quiet(
-                    shell.pages.vault_notice.clone().unwrap_or_default(),
-                ))
+            label(notice.clone())
+                .child(super::quiet(notice))
                 .into_any_element(),
             if shell.pages.menu.as_deref() == Some("move-secret") {
                 section(
@@ -474,7 +477,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
             },
             section(tr!("Secrets"), divided(open)),
             pair,
-            section(tr!("Move from another tool"), bring),
+            section(tr!("Move from another tool"), bring(shell, cx)),
             section(
                 tr!("Access, history & recovery"),
                 history(shell.pages.history_confirmation, &board, cx),

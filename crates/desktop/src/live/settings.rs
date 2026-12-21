@@ -3116,9 +3116,15 @@ impl IntegrationSource for Home {
         {
             return Err(tr!("Connect on the host computer").to_owned());
         }
-        match self.link.request(request)? {
+        match self
+            .link
+            .request(request)
+            .map_err(|err| orbist_engine::execution::Scrubber::machine_text(&err))?
+        {
             LocalReply::Done => Ok(None),
-            LocalReply::Output(value) => Ok(Some(value.to_string())),
+            LocalReply::Output(value) => Ok(Some(
+                orbist_engine::execution::Scrubber::machine_text(&value.to_string()),
+            )),
             _ => Err(tr!("The Orbist service sent an unexpected reply").to_owned()),
         }
     }
@@ -3134,6 +3140,22 @@ impl IntegrationSource for Home {
                 let status = statuses.iter().find(|status| {
                     status.name == service.name && status.health != work::Health::Disabled
                 });
+                let executable_state = service
+                    .command
+                    .as_deref()
+                    .map(|path| orbist_engine::execution::mcp_executable_state(Path::new(path)));
+                let executable_available =
+                    executable_state.map(|state| state == work::ExecutableState::Available);
+                let local_diagnostic = match executable_state {
+                    Some(work::ExecutableState::MissingFile) => {
+                        Some(work::Diagnostic::MissingExecutable)
+                    }
+                    Some(work::ExecutableState::NotExecutable) => {
+                        Some(work::Diagnostic::MissingDependency)
+                    }
+                    _ => None,
+                };
+                let diagnostic = status.and_then(|s| s.diagnostic).or(local_diagnostic);
                 let server = match (service.command, service.url) {
                     (Some(command), None) => Server::Coordinator {
                         command,
@@ -3146,10 +3168,13 @@ impl IntegrationSource for Home {
                 Integration {
                     signed_in: service.account,
                     healthy: listed.enabled
-                        && status.is_some_and(|status| status.health == work::Health::Ready),
+                        && status.is_some_and(|status| status.health == work::Health::Ready)
+                        && executable_available.unwrap_or(true),
                     checked: status.is_some(),
                     checked_at: status.map(|s| s.at),
                     paused: !listed.enabled,
+                    diagnostic,
+                    executable_available,
                     server,
                     actions: service
                         .actions

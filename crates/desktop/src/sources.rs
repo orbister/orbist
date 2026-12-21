@@ -741,6 +741,8 @@ pub struct Integration {
     pub checked_at: Option<u64>,
     pub checked: bool,
     pub paused: bool,
+    pub diagnostic: Option<orbist_engine::work::Diagnostic>,
+    pub executable_available: Option<bool>,
     pub server: Server,
     pub actions: Vec<Action>,
 }

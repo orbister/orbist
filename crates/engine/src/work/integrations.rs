@@ -4,6 +4,7 @@ use orbist_fleet::{Coordinator, Durable, ReplicaError};
 use orbist_protocol::Refusal;
 use serde::{Deserialize, Serialize};
 
+use super::integration_policy::Diagnostic;
 use crate::{
     execution::{
         Admission, EffectError, ExternalService, Refused, Request, Scrubber, commit, invoke,
@@ -187,6 +188,41 @@ pub struct IntegrationStatus {
     pub name: String,
     pub health: Health,
     pub at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostic: Option<Diagnostic>,
+}
+
+pub fn record_integration_status(
+    home: &mut Coordinator,
+    name: &str,
+    health: Health,
+    diagnostic: Option<Diagnostic>,
+    account: Option<String>,
+    at: u64,
+) -> Result<(), IntegrationError> {
+    let mut current = configured(home, name)?;
+    if health == Health::Ready {
+        current.integration.account = account;
+    }
+    let status = IntegrationStatus {
+        name: name.to_owned(),
+        health,
+        at,
+        diagnostic,
+    };
+    home.commit_with(
+        None,
+        &[
+            journal::put(key(name), &current)?,
+            journal::put(format!("{STATUS}{name}"), &status)?,
+        ],
+    )?;
+    orbist_trace::event!(
+        "integration.checked",
+        "healthy": health == Health::Ready,
+        "diagnostic": diagnostic.map_or("none", Diagnostic::as_trace_str)
+    );
+    Ok(())
 }
 
 pub fn record_integration_check(
@@ -196,25 +232,45 @@ pub fn record_integration_check(
     account: Option<String>,
     at: u64,
 ) -> Result<(), IntegrationError> {
+    orbist_trace::skip!("Delegates to record_integration_status which records the outcome");
     let health = integration_health(home, name, service)?;
-    let mut current = configured(home, name)?;
-    if health == Health::Ready {
-        current.integration.account = account;
-    }
-    let status = IntegrationStatus {
-        name: name.to_owned(),
-        health,
-        at,
-    };
-    home.commit_with(
-        None,
-        &[
-            journal::put(key(name), &current)?,
-            journal::put(format!("{STATUS}{name}"), &status)?,
-        ],
-    )?;
-    orbist_trace::event!("integration.checked","healthy":health==Health::Ready);
-    Ok(())
+    let diagnostic = (health == Health::Unreachable).then_some(Diagnostic::Unreachable);
+    record_integration_status(home, name, health, diagnostic, account, at)
+}
+
+pub fn probe_integrations_detailed(
+    home: &mut Coordinator,
+    probe: &impl Fn(&str) -> (bool, Option<Diagnostic>),
+    now: u64,
+) -> Result<(), IntegrationError> {
+    orbist_trace::skip!("The caller records the aggregate probe result without secrets");
+    let changes = journal::list::<Configured>(home, PREFIX)?
+        .into_iter()
+        .map(|configured| {
+            let name = configured.integration.name;
+            let (health, diagnostic) = if !configured.enabled {
+                (Health::Disabled, None)
+            } else {
+                let (ready, diagnostic) = probe(&name);
+                if ready {
+                    (Health::Ready, None)
+                } else {
+                    (
+                        Health::Unreachable,
+                        diagnostic.or(Some(Diagnostic::Unreachable)),
+                    )
+                }
+            };
+            let status = IntegrationStatus {
+                name,
+                health,
+                at: now,
+                diagnostic,
+            };
+            journal::put(format!("{STATUS}{}", status.name), &status)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(home.commit_with(None, &changes)?)
 }
 
 pub fn probe_integrations(
@@ -222,26 +278,15 @@ pub fn probe_integrations(
     reachable: &impl Fn(&str) -> bool,
     now: u64,
 ) -> Result<(), IntegrationError> {
-    let changes = journal::list::<Configured>(home, PREFIX)?
-        .into_iter()
-        .map(|configured| {
-            let name = configured.integration.name;
-            let health = if !configured.enabled {
-                Health::Disabled
-            } else if reachable(&name) {
-                Health::Ready
-            } else {
-                Health::Unreachable
-            };
-            let status = IntegrationStatus {
-                name,
-                health,
-                at: now,
-            };
-            journal::put(format!("{STATUS}{}", status.name), &status)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(home.commit_with(None, &changes)?)
+    orbist_trace::skip!("Delegates to probe_integrations_detailed");
+    probe_integrations_detailed(
+        home,
+        &|name| {
+            let ok = reachable(name);
+            (ok, (!ok).then_some(Diagnostic::Unreachable))
+        },
+        now,
+    )
 }
 
 pub fn integration_statuses(home: &Coordinator) -> Result<Vec<IntegrationStatus>, ReplicaError> {

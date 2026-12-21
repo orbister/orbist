@@ -223,6 +223,7 @@ fn integration(
     actions: &[(&str, bool, bool)],
 ) -> Integration {
     orbist_trace::skip!("Fixture integration row for previews");
+    let executable_available = matches!(server, Server::Coordinator { .. }).then_some(true);
     Integration {
         name: name.to_owned(),
         signed_in: signed_in.map(str::to_owned),
@@ -230,6 +231,8 @@ fn integration(
         checked_at: None,
         checked: true,
         paused: false,
+        diagnostic: None,
+        executable_available,
         server,
         actions: actions
             .iter()
@@ -254,6 +257,7 @@ fn integrations() -> Vec<Integration> {
         ],
     );
     slack.healthy = false;
+    slack.diagnostic = Some(orbist_engine::work::Diagnostic::AuthExpired);
     vec![
         integration(
             "GitHub",

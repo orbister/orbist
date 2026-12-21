@@ -342,6 +342,23 @@ impl Shell {
             .then_some(Intent::CancelAccount)
     }
 
+    fn save_secret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Submit masked credentials only to local storage");
+        let name = self.forms.secret_name.read(cx).value().trim().to_owned();
+        let value = self.forms.secret_value.read(cx).value().to_string();
+        if name.is_empty() || value.is_empty() {
+            self.pages.settings_error = Some(tr!("Enter a secret name and value.").to_owned());
+            return;
+        }
+        let result = self.sources().add_secret(&name, &value);
+        if result.is_ok() {
+            for field in [&self.forms.secret_name, &self.forms.secret_value] {
+                field.update(cx, |input, cx| input.set_value("", window, cx));
+            }
+        }
+        self.pages.settings_error = result.err();
+    }
+
     fn replace_secret(
         &mut self,
         name: &str,
@@ -427,20 +444,7 @@ impl Shell {
                 None
             }
             Intent::SaveSecret => {
-                let name = self.forms.secret_name.read(cx).value().trim().to_owned();
-                let value = self.forms.secret_value.read(cx).value().to_string();
-                if name.is_empty() || value.is_empty() {
-                    self.pages.settings_error =
-                        Some(tr!("Enter a secret name and value.").to_owned());
-                    return None;
-                }
-                let result = self.sources().add_secret(&name, &value);
-                if result.is_ok() {
-                    for field in [&self.forms.secret_name, &self.forms.secret_value] {
-                        field.update(cx, |input, cx| input.set_value("", window, cx));
-                    }
-                }
-                self.pages.settings_error = result.err();
+                self.save_secret(window, cx);
                 None
             }
             Intent::SaveSearchService => {
