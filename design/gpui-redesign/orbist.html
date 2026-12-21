@@ -926,8 +926,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ["Theme", [["Theme", "Dark, Light, Tokyo Night, Dracula, Catppuccin or your own", "Dark"], ["Follow the system theme", "", "Off"]]],
       ["Fonts", [["Interface", "", "Space Grotesk"], ["Code", "", "JetBrains Mono"]]]]],
     ["You", "keyboard", "Keyboard", "task", "Showing cards over other apps is unavailable. Shortcuts work only in Orbist.", []],
-    ["You", "panels", "Panels", "board", "Drag a panel to move it. Click its state to show, collapse or hide it.", [
-      ["Left rail", [["Activity", "", "Shown"]]], ["Right rail", [["Tasks", "", "Shown"], ["Knowledge", "", "Collapsed"], ["Automation", "", "Collapsed"]]], ["Start over", [["Reset to defaults", "", "Reset"]]]]],
+    ["You", "panels", "Panels", "board", "Move panels and change their visibility on this computer.", []],
     ["Work", "projects", "Projects", "folder", "One line each. Open a project for its settings.", [
       ["Your projects", [["orbist", "~/work/orbist · 1 repo", "Pull request"], ["fieldnotes", "~/notes · no repo", "Folder"]]], ["Add project", [["Find a repo, clone a URL or pick a folder", "", "Add"], ["Migrate a Firstmate setup", "Register an existing folder", "Add"], ["Task key", "Card prefix", "ORB"], ["New projects go in", "Relative paths", "~/work"]]]]],
     ["Work", "intelligence", "Intelligence", "pulse", "Your AI subscriptions, by computer.", [
@@ -972,6 +971,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   settingsPages.sort((a, b) => settingsOrder.indexOf(a[1]) - settingsOrder.indexOf(b[1]));
   let settingsPage = "general";
   let keyboardQuery = "";
+  const bindings = new Map();
+  const keyLabel = ([name, keys]) => bindings.get(name) ?? keys.replace("⌘", keyPrefix).replace("⇧", "Shift+").replace("⌥", "Alt+");
+  const layoutDefaults = [["Activity",0,1],["Tasks",0,1],["Knowledge",0,1],["Automation",2,1],["Batches",3,1],["Crew",2,0],["Standup notes",3,2]];
+  let layoutRows = structuredClone(layoutDefaults);
+  const zones = ["Top left", "Bottom left", "Top right", "Bottom right"];
+  const visibility = ["Shown", "Collapsed", "Hidden"];
   let routeMode = "Active";
   let previewTheme = state.previewTheme || "Dark", previousTheme = null;
   const applyPreviewTheme = () => { document.documentElement.dataset.light = String(previewTheme === "Light" || (previewTheme === "System" && matchMedia("(prefers-color-scheme: light)").matches)); };
@@ -1159,10 +1164,19 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     if (id === "appearance") html = panel("Preview", `<div class="list-row"><span class="grow"><strong>Review is ready</strong><br><span class="small quiet">Sample task · Your changes appear here as you adjust appearance.</span></span><span class="badge">Ready</span><span class="mono">ORB-123 · 2m</span></div>`) + html;
     if (id === "appearance") html += panel("Theme preview", `<label class="list-row">Theme <select id="preview-theme" aria-label="Theme">${["Dark", "Light", "Tokyo Night", "Dracula", "Catppuccin Mocha", "System"].map(name => `<option>${name}</option>`).join("")}</select></label><button id="undo-appearance" type="button"${previousTheme === null ? " hidden" : ""}>Undo appearance change</button>`);
     if (id === "appearance") html += panel("Motion", `<label class="list-row"><input id="motion-control" type="checkbox"${state.motion ? " checked" : ""}><span class="grow">Reduce motion<br><span class="small quiet">Keep orbit state cues still</span></span></label>`);
+    if (id === "panels") {
+      const preview = zones.map((zone, index) => {
+        const visible = layoutRows.filter(([, place, state]) => place === index && state !== 2);
+        return `<div class="panel"><strong>${zone}</strong><p>${visible.map(([name,, state]) => (state ? "▸ " : "▾ ") + name).join(" · ") || "Empty"}</p></div>`;
+      }).join("");
+      html = panel("Current layout", `<div id="layout-preview" style="display:grid;grid-template:repeat(2,auto)/repeat(2,minmax(0,1fr));grid-auto-flow:column;gap:8px">${preview}</div>`) +
+        panel("Panels", layoutRows.map(([name, place, state], i) => `<div class="list-row"><span class="grow">${name}</span><button id="place-${i}" aria-label="Move ${name} · ${zones[place]}">${zones[place]}</button><button id="visible-${i}" aria-label="${name} · ${visibility[state]}">${visibility[state]}</button></div>`).join("")) +
+        '<button id="layout-reset">Restore defaults</button>';
+    }
     if (id === "keyboard") html = '<div class="list-row"><button id="key-test" type="button">Test shortcuts</button><span id="key-test-result" role="status"></span><label>Search keys <input id="key-filter" type="search"></label></div><p id="key-empty" hidden>No matching shortcuts. Try another search.</p>' + shortcuts.map(([group, rows]) => panel(group, rows.map(([name, keys]) => {
-      const cap = keys.replace("⌘", keyPrefix).replace("⇧", "Shift+").replace("⌥", "Alt+");
+      const cap = keyLabel([name, keys]);
       const hint = keys === "Ctrl+Tab" ? ` · ${keyPrefix}. in preview` : "";
-      return `<div class="list-row"><span class="grow">${name}</span><kbd>${cap}${hint}</kbd></div>`;
+      return `<div class="list-row"><span class="grow">${name}</span><kbd>${escape(cap || "Unbound")}${hint}</kbd><button data-record="${name}">Record</button><button data-remove="${name}">Remove</button><button data-reset="${name}">Reset</button></div>`;
     }).join(""))).join("");
     if (id === "intelligence") html = panel("Add account", `
       <div class="list-row"><select id="login-method" aria-label="Account method"><option>Claude</option><option>Codex</option><option>Antigravity</option><option>Pi · OpenRouter</option><option>Pi · Grok</option><option>Pi · Kimi Code</option><option>Custom API</option></select>
@@ -1192,6 +1206,14 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <div class="list-row"><button id="import-preview">Preview</button><button id="import-cancel" hidden>Cancel</button><button id="import-apply" disabled>Import</button></div>
       <div role="status" id="import-result"></div>`);
     $("settings-page").innerHTML = html;
+    if (id === "panels") {
+      const refresh = id => { renderSettings(); $(id).focus(); };
+      layoutRows.forEach((row, i) => {
+        $("place-" + i).onclick = () => { row[1] = (row[1] + 1) % 4; refresh("place-" + i); };
+        $("visible-" + i).onclick = () => { row[2] = (row[2] + 1) % 3; refresh("visible-" + i); };
+      });
+      $("layout-reset").onclick = () => { layoutRows = structuredClone(layoutDefaults); refresh("layout-reset"); };
+    }
     if (id === "appearance") {
       const theme = $("preview-theme"), undo = $("undo-appearance");
       theme.value = previewTheme;
@@ -1214,22 +1236,51 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     if (id === "keyboard") {
       const filter = $("key-filter");
       const testButton = $("key-test");
-      let testing = false;
-      testButton.onclick = () => {
-        testing = true;
-        $("key-test-result").textContent = "Press a shortcut to see its action.";
-        testButton.focus();
-      };
-      testButton.onkeydown = event => {
-        if (!testing || ["Control", "Meta", "Shift", "Alt"].includes(event.key)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        testing = false;
-        const key = event.key === "Escape" ? "Esc" : event.key === "ArrowLeft" ? "←" : event.key === "ArrowRight" ? "→" : event.key.toUpperCase();
-        const cap = (event.metaKey ? "⌘" : event.ctrlKey ? "Ctrl+" : "") + (event.shiftKey ? "Shift+" : "") + (event.altKey ? "Alt+" : "") + key;
-        const found = shortcuts.flatMap(([, rows]) => rows).find(([, keys]) => keys.replace("⌘", keyPrefix).replace("⇧", "Shift+").replace("⌥", "Alt+") === cap);
-        $("key-test-result").textContent = found ? "Would run: " + found[0] : "No action assigned";
-      };
+      const result = $("key-test-result");
+      const actions = shortcuts.flatMap(([, rows]) => rows);
+      function change(name, cap) {
+        const owner = actions.find(row => keyLabel(row) === cap)?.[0];
+        const reserved = {"Alt+M":"Talk", "Alt+B":"Abandon"}[cap];
+        if (reserved) { result.textContent = "Reserved for " + reserved; return; }
+        const commit = () => {
+          if (cap && owner && owner !== name) bindings.set(owner, "");
+          bindings.set(name, cap);
+          renderSettings();
+          const next = document.querySelector(`[data-record="${name}"]`);
+          (next.closest("[hidden]") ? $("key-filter") : next).focus();
+        };
+        if (cap && owner && owner !== name) {
+          result.textContent = "Already used by " + owner + " ";
+          const button = document.createElement("button");
+          button.textContent = "Reassign to " + name;
+          button.onclick = commit;
+          result.append(button);
+          button.focus();
+        } else commit();
+      }
+      function capture(button, name) {
+        result.textContent = name ? "Press a new shortcut." : "Press a shortcut to see its action.";
+        button.focus();
+        button.onblur = () => { button.onkeydown = null; };
+        button.onkeydown = event => {
+          if (["Control", "Meta", "Shift", "Alt"].includes(event.key)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          button.onkeydown = null;
+          const key = ({Escape:"Esc", ArrowLeft:"←", ArrowRight:"→", Enter:"Enter", Tab:"Tab"})[event.key] || event.key.toUpperCase();
+          const cap = (event.metaKey ? "⌘" : event.ctrlKey ? "Ctrl+" : "") + (event.shiftKey ? "Shift+" : "") + (event.altKey ? "Alt+" : "") + key;
+          if (name) { change(name, cap); return; }
+          const found = actions.find(row => keyLabel(row) === cap)?.[0] || {"Alt+M":"Talk", "Alt+B":"Abandon"}[cap];
+          result.textContent = found ? "Would run: " + found : "No action assigned";
+        };
+      }
+      testButton.onclick = () => capture(testButton);
+      for (const [name, keys] of actions) {
+        const record = document.querySelector(`[data-record="${name}"]`);
+        record.onclick = () => capture(record, name);
+        document.querySelector(`[data-remove="${name}"]`).onclick = () => change(name, "");
+        document.querySelector(`[data-reset="${name}"]`).onclick = () => change(name, keyLabel(["", keys]));
+      }
       filter.value = keyboardQuery;
       const update = () => {
         keyboardQuery = filter.value;

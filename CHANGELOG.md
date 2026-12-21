@@ -24,6 +24,9 @@
 
 ### Desktop
 
+- Keyboard settings name shortcut conflicts and let you reassign a key or test it safely. Panels previews changes on this computer and adapts to narrow windows.
+- Settings search, automation tabs, draft status, conditions and weekday labels follow the selected language.
+
 #### Features
 
 - **Import an existing agent-home** — Preview files, profiles, tools and exclusions in Settings → Projects before copying to a new folder.
