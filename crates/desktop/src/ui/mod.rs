@@ -1896,6 +1896,21 @@ impl Shell {
         .detach();
     }
 
+    fn reset_scopes() -> Vec<String> {
+        orbist_trace::skip!("Static list of scopes for the confirmed reset");
+        [
+            "engine",
+            "attempts",
+            "requests",
+            "approvals",
+            "effects",
+            "checkpoints",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+    }
+
     fn handle_data_intent(
         &mut self,
         intent: &Intent,
@@ -1959,7 +1974,7 @@ impl Shell {
                     match settings_page::remove_after_exit(*uninstall) {
                         Ok(()) => cx.quit(),
                         Err(error) => {
-                            self.outcome(error.to_string(), Severity::Error, Topic::Settings, cx)
+                            self.outcome(error.to_string(), Severity::Error, Topic::Settings, cx);
                         }
                     }
                 }
@@ -1971,17 +1986,7 @@ impl Shell {
                 true
             }
             Intent::ConfirmReset => {
-                let scopes: Vec<String> = [
-                    "engine",
-                    "attempts",
-                    "requests",
-                    "approvals",
-                    "effects",
-                    "checkpoints",
-                ]
-                .into_iter()
-                .map(str::to_owned)
-                .collect();
+                let scopes = Self::reset_scopes();
                 match self.workspace.reset_data(&scopes, &scopes) {
                     Ok(()) => {
                         self.pages.destructive = None;
@@ -2552,6 +2557,29 @@ impl Shell {
         lost
     }
 
+    fn navigate_input(
+        &mut self,
+        stroke: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        orbist_trace::skip!("Navigation must not log recalled drafts or query text");
+        if matches!(stroke, "up" | "down") {
+            let older = stroke == "up";
+            if self.query.focus_handle(cx).is_focused(window) {
+                self.move_result(if older { -1 } else { 1 }, cx);
+                cx.stop_propagation();
+                return true;
+            }
+            if self.composer_is_focused(window, cx) {
+                self.recall_message(older, window, cx);
+                cx.stop_propagation();
+                return true;
+            }
+        }
+        false
+    }
+
     fn shortcut(
         &mut self,
         event: &gpui::KeystrokeEvent,
@@ -2584,18 +2612,8 @@ impl Shell {
         {
             return;
         }
-        if matches!(stroke.as_str(), "up" | "down") {
-            let older = stroke == "up";
-            if self.query.focus_handle(cx).is_focused(window) {
-                self.move_result(if older { -1 } else { 1 }, cx);
-                cx.stop_propagation();
-                return;
-            }
-            if self.composer_is_focused(window, cx) {
-                self.recall_message(older, window, cx);
-                cx.stop_propagation();
-                return;
-            }
+        if self.navigate_input(&stroke, window, cx) {
+            return;
         }
         let Some(command) = Command::ALL
             .into_iter()

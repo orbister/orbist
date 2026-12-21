@@ -75,6 +75,25 @@ struct Toast {
     running: Option<Instant>,
 }
 
+impl Toast {
+    fn title(&self, label: &str, source: &str) -> String {
+        orbist_trace::skip!("Build a localized heading without recording device names");
+        let subject = match self.topic {
+            Topic::Account => tr!("Account"),
+            Topic::Purge | Topic::Delete => tr!("This computer"),
+            Topic::Outbox => tr!("Unsent message"),
+            Topic::General => source,
+            topic => topic.label(),
+        };
+        match &self.source {
+            Source::Service(device) if !device.trim().is_empty() => {
+                format!("{label} · {subject} · {device}")
+            }
+            _ => format!("{label} · {subject}"),
+        }
+    }
+}
+
 fn remaining(budget: Duration, started: Option<Instant>, now: Instant) -> Duration {
     orbist_trace::skip!("Pure elapsed visible time calculation");
     started.map_or(budget, |start| {
@@ -518,7 +537,7 @@ impl Shell {
             .tab_group()
             .role(Role::Group)
             .aria_label(tr!("Notifications (Alt+T)"))
-            .aria_keyshortcuts("Alt+T")
+            .aria_keyshortcuts(keycap_for("alt-t"))
             .absolute()
             .right(px(24.))
             .bottom(px(44.))
@@ -547,7 +566,7 @@ impl Shell {
                     .flex_shrink_0()
                     .p(px(6.))
                     .child(label)
-                    .child(keycap("Alt+T".to_owned()))
+                    .child(keycap(keycap_for("alt-t")))
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         if expanded {
                             shell.show_history(window, cx);
@@ -592,7 +611,7 @@ impl Shell {
             .count();
         button("notifications-bell", tr!("Notifications (Alt+T)"))
             .aria_description(format!("{} {unread}", tr!("Unread")))
-            .aria_keyshortcuts("Alt+T")
+            .aria_keyshortcuts(keycap_for("alt-t"))
             .aria_expanded(self.notifications.all)
             .track_focus(&self.notifications.bell)
             .focus(|s| s.bg(theme::hover()))
@@ -821,19 +840,7 @@ impl Shell {
         let actions = self.recovery_actions(t, cx);
         let (label, glyph) = t.severity.label();
         let (source, impact) = t.source.description();
-        let subject = match t.topic {
-            Topic::Account => tr!("Account"),
-            Topic::Purge | Topic::Delete => tr!("This computer"),
-            Topic::Outbox => tr!("Unsent message"),
-            Topic::General => source,
-            topic => topic.label(),
-        };
-        let title = match &t.source {
-            Source::Service(device) if !device.trim().is_empty() => {
-                format!("{label} · {subject} · {device}")
-            }
-            _ => format!("{label} · {subject}"),
-        };
+        let title = t.title(label, source);
         let role = if t.announced {
             Role::Label
         } else if t.severity == Severity::Error {
@@ -964,16 +971,16 @@ fn toast_body(t: &Toast, message: String, cx: &mut Context<Shell>) -> AnyElement
         .on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(move |shell, e: &gpui::MouseDownEvent, _, _| {
-                shell.notifications.drag = Some((id, e.position.x))
+                shell.notifications.drag = Some((id, e.position.x));
             }),
         )
         .capture_any_mouse_up(cx.listener(move |shell, e: &gpui::MouseUpEvent, _, cx| {
-            shell.swipe(id, e.position.x, cx)
+            shell.swipe(id, e.position.x, cx);
         }))
         .on_mouse_up_out(
             gpui::MouseButton::Left,
             cx.listener(move |shell, e: &gpui::MouseUpEvent, _, cx| {
-                shell.swipe(id, e.position.x, cx)
+                shell.swipe(id, e.position.x, cx);
             }),
         )
         .child(body)

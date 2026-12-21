@@ -217,14 +217,8 @@ fn settings_state(name: &str) -> Option<State> {
     None
 }
 
-fn state(name: &str) -> anyhow::Result<State> {
-    orbist_trace::skip!("Selects a static snapshot fixture without network access");
-    if let Some(state) = card_state(name)
-        .or_else(|| desktop_state(name))
-        .or_else(|| settings_state(name))
-    {
-        return Ok(state);
-    }
+fn notification_state(name: &str) -> anyhow::Result<State> {
+    orbist_trace::skip!("Selects only synthetic notification fixtures");
     Ok(match name {
         "notification-single" => {
             prepared(|shell, window, cx| shell.preview_notifications("single", window, cx))
@@ -251,10 +245,24 @@ fn state(name: &str) -> anyhow::Result<State> {
         },
         "notification-translated" => State {
             prepare: Some(|shell, window, cx| {
-                shell.preview_notifications("translated", window, cx)
+                shell.preview_notifications("translated", window, cx);
             }),
             ..state("service-notice")?
         },
+        _ => bail!("unknown notification state {name}"),
+    })
+}
+
+fn state(name: &str) -> anyhow::Result<State> {
+    orbist_trace::skip!("Selects a static snapshot fixture without network access");
+    if let Some(state) = card_state(name)
+        .or_else(|| desktop_state(name))
+        .or_else(|| settings_state(name))
+    {
+        return Ok(state);
+    }
+    Ok(match name {
+        name if name.starts_with("notification-") => notification_state(name)?,
         "main-rest" => main_state(),
         "top-bar" => prepared(|shell, window, cx| {
             shell.open_toolbar(crate::ui::top_bar::Menu::Mates, window, cx);

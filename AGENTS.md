@@ -14,6 +14,7 @@ Follow the [handoff workflow](docs/development.md#instruction-to-merge). The coo
 SO agents run affected tests only. The coordinator runs `heavy scripts/check --quick` locally (omit `heavy` where unavailable) before costly integration. Leave jobs that CI already runs (Kani proof groups, the full `scripts/check --local` gate, journeys, platform and release builds) to CI: push and read the CI result instead of running them locally. Run a single Kani harness locally only to reproduce a CI counterexample.
 Cover new runtime decisions (policy, routing, quota, scheduling, storage and protocol boundaries) with bounded Kani harnesses registered in `.config/kani.toml`, alongside native tests.
 Shift left: when a mistake reaches review, CI or a user, fix it and add the earliest check that would have caught it (a unit test, Kani harness, lint, `scripts/check --quick` step or a rule in this file) in the same change.
+For desktop UI or snapshot changes, check affected targets with `heavy cargo clippy -p orbist-desktop --lib --all-features -- -D warnings` and run the `i02_locales` test before pushing. The quick gate skips Clippy and locale tests.
 If it fails, report the failing check and use targeted diagnostics.
 Do not repeatedly run the full gate.
 Report ready PRs and CI blockers promptly. Merge only with explicit authorization and all required checks passing on the reviewed head. Never bypass checks.
