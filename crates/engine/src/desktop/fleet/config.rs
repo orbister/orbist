@@ -179,7 +179,7 @@ pub enum ReceiptDecision {
 }
 
 #[must_use]
-pub const fn decide_receipt(
+pub fn decide_receipt(
     desired_rev: u64,
     applied_rev: u64,
     reported_rev: Option<u64>,
@@ -187,6 +187,7 @@ pub const fn decide_receipt(
     is_online: bool,
     is_revoked: bool,
 ) -> ReceiptDecision {
+    orbist_trace::skip!("Pure receipt admission check; caller records accepted advances");
     if !is_online || is_revoked || has_conflict {
         return ReceiptDecision::Ignore;
     }
@@ -200,12 +201,13 @@ pub const fn decide_receipt(
 }
 
 #[must_use]
-pub const fn entry_matches_receipt(
+pub fn entry_matches_receipt(
     entry_desired_rev: u64,
     entry_applied_rev: u64,
     machine_desired_rev: u64,
     receipt_rev: u64,
 ) -> bool {
+    orbist_trace::skip!("Pure check matching an override revision against a receipt");
     if entry_applied_rev >= entry_desired_rev {
         return false;
     }
@@ -327,7 +329,9 @@ pub fn record_worker_revision(
         is_revoked(home, node),
     );
     let ReceiptDecision::Apply(rev) = decision else {
-        orbist_trace::skip!("Absent, stale, out-of-range, offline, conflicted, or revoked receipt ignored");
+        orbist_trace::skip!(
+            "Absent, stale, out-of-range, offline, conflicted, or revoked receipt ignored"
+        );
         return Ok(());
     };
     orbist_trace::event!(
@@ -342,7 +346,12 @@ pub fn record_worker_revision(
         record.last_verified_ms = Some(verified);
     }
     for entry in record.overrides.values_mut() {
-        if entry_matches_receipt(entry.desired_rev, entry.applied_rev, record.desired_rev, rev) {
+        if entry_matches_receipt(
+            entry.desired_rev,
+            entry.applied_rev,
+            record.desired_rev,
+            rev,
+        ) {
             entry.applied_rev = entry.desired_rev;
             entry.applied_value = Some(entry.value.clone());
         }
@@ -825,7 +834,11 @@ pub fn pending_revision_for_task_with_deps(
         return Ok(None);
     }
     let needs = task_needs(home, &task.id.0)?;
-    Ok(task_setting_dependency(&config.pending_settings, &needs, deps))
+    Ok(task_setting_dependency(
+        &config.pending_settings,
+        &needs,
+        deps,
+    ))
 }
 
 #[cfg(test)]
@@ -905,7 +918,11 @@ mod tests {
             Some("Version".to_owned())
         );
         assert_eq!(
-            task_setting_dependency(&pending, &["environment".to_owned()], TaskSettingDeps::default()),
+            task_setting_dependency(
+                &pending,
+                &["environment".to_owned()],
+                TaskSettingDeps::default()
+            ),
             Some("Environment".to_owned())
         );
         assert_eq!(

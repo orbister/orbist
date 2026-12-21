@@ -26,8 +26,6 @@ pub(super) struct ScopeEntry {
     pub scope: SettingScope,
 }
 
-/// Single ADR 0019 registry mapping every setting key and scoped surface to
-/// exactly one scope (`Shared`, `Computer`, or `SharedWithOverride`).
 pub(super) const SETTING_SCOPES: &[ScopeEntry] = &[
     ScopeEntry {
         key: "Preset",
@@ -482,7 +480,9 @@ pub(super) fn picker(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
 }
 
 fn popover_menu(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
-    orbist_trace::skip!("Render anchored keyboard-accessible device popover without shifting layout");
+    orbist_trace::skip!(
+        "Render anchored keyboard-accessible device popover without shifting layout"
+    );
     div()
         .absolute()
         .top(px(32.0))
@@ -800,9 +800,7 @@ fn rows(shell: &Shell, device: &Choice, mut body: gpui::Div, cx: &mut Context<Sh
                     .on_click(cx.listener(move |shell, _, _, cx| shell.toggle_device(key, cx))),
             );
         }
-        if overridden
-            && shared_default(key).is_some_and(|def| format!("{def:?}") != current)
-        {
+        if overridden && shared_default(key).is_some_and(|def| format!("{def:?}") != current) {
             line = line.child(
                 button(("reset-shared", key as usize), tr!("Reset to shared"))
                     .p(px(4.))

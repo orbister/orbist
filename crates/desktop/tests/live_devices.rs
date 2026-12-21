@@ -1323,8 +1323,13 @@ fn live_n03_per_machine_effective_configuration_conflicts_and_revision_gating(
         .expect("desired revision");
     served.seed(move |home| {
         let studio = NodeKey("node-studio".to_owned());
-        orbist_engine::desktop::fleet::config::record_worker_revision(home, &studio, None, Some(100))
-            .unwrap();
+        orbist_engine::desktop::fleet::config::record_worker_revision(
+            home,
+            &studio,
+            None,
+            Some(100),
+        )
+        .unwrap();
         orbist_engine::desktop::fleet::config::record_worker_revision(
             home,
             &studio,

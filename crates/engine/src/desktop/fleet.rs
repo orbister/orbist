@@ -688,6 +688,34 @@ fn leased_elsewhere(
         .is_some_and(|holder| *holder != worker.id.0 && *holder != worker.name)
 }
 
+fn worker_pending_hold(
+    home: &Coordinator,
+    worker: &Worker,
+    task: &work::Task,
+    profile: &orbist_protocol::workload::Profile,
+    actions: &[&str],
+) -> Result<Option<String>, ReplicaError> {
+    orbist_trace::skip!("Read-only check for pending settings that hold this worker candidate");
+    let derived = config::task_needs_from_actions(actions);
+    let deps = config::TaskSettingDeps {
+        harness: !profile.driver.is_empty(),
+        tools: derived
+            .iter()
+            .any(|k| matches!(k.as_str(), "MCP" | "Version" | "Skill")),
+        environment: derived.iter().any(|k| k == "Environment"),
+    };
+    Ok(
+        config::pending_revision_for_task_with_deps(home, &worker.id, task, deps)?.map(
+            |pending_key| {
+                format!(
+                    "Waiting for pending revision ({pending_key}) on {}.",
+                    worker.name
+                )
+            },
+        ),
+    )
+}
+
 pub(super) fn place(
     home: &mut Coordinator,
     run: &Run,
@@ -754,21 +782,8 @@ pub(super) fn place(
             continue;
         }
         if let Some(profile) = worker_candidate(home, worker, project, &repository, &mode)? {
-            let derived = config::task_needs_from_actions(&actions);
-            let deps = config::TaskSettingDeps {
-                harness: !profile.driver.is_empty(),
-                tools: derived
-                    .iter()
-                    .any(|k| matches!(k.as_str(), "MCP" | "Version" | "Skill")),
-                environment: derived.iter().any(|k| k == "Environment"),
-            };
-            if let Some(pending_key) =
-                config::pending_revision_for_task_with_deps(home, &worker.id, &task, deps)?
-            {
-                pending_hold = Some(format!(
-                    "Waiting for pending revision ({pending_key}) on {}.",
-                    worker.name
-                ));
+            if let Some(reason) = worker_pending_hold(home, worker, &task, profile, &actions)? {
+                pending_hold = Some(reason);
                 continue;
             }
             if leased_elsewhere(&holders, profile, worker) {

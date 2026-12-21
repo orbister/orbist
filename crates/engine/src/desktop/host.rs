@@ -95,11 +95,14 @@ impl Setup<'_> {
                 standalone,
             );
             if standalone {
-                let _ = std::fs::create_dir_all(&root);
+                drop(std::fs::create_dir_all(&root));
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt as _;
-                    let _ = std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700));
+                    drop(std::fs::set_permissions(
+                        &root,
+                        std::fs::Permissions::from_mode(0o700),
+                    ));
                 }
             }
             native_launch(harness, &root)
@@ -159,9 +162,8 @@ impl Setup<'_> {
                 .map_err(|_| "Cannot prepare the Pi login")?;
             return Ok(execution::pi_launch(&provider, &root, Some(key)));
         }
-        let standalone =
-            super::fleet::config::standalone_homes(home, &home.identity().node_key)
-                .unwrap_or(false);
+        let standalone = super::fleet::config::standalone_homes(home, &home.identity().node_key)
+            .unwrap_or(false);
         let launch = installed
             .then(|| self.native(run, harness, standalone))
             .flatten()
