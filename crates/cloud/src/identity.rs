@@ -225,24 +225,30 @@ mod proofs {
         assert!(!client.discovered.get());
     }
 
-    #[kani::proof]
-    #[kani::unwind(33)]
-    #[kani::stub(crate::envelope::random, nonce)]
-    #[kani::stub(super::visible_name, ascii_name)]
-    fn profile_sign_in__authentication_and_binding_errors_prevent_discovery() {
-        let mut profile = Profile::default();
-        let fault = 1 + kani::any::<u8>() % 4;
+    fn rejecting(fault: u8) -> (Profile, Client, u64) {
         let client = Client {
             fault,
             expires: kani::any(),
             discovered: Cell::new(false),
         };
-        let now = kani::any();
-        let result = profile.sign_in(SignIn::Provider(Issuer::GitHub), &client, "a", now);
+        (Profile::default(), client, kani::any())
+    }
+
+    fn rejected(profile: &Profile, client: &Client, now: u64) {
         assert!(!client.discovered.get());
         assert!(profile.signed_in.is_none());
-        assert!(result.is_err());
-        kani::cover!(fault == 2 && now < client.expires);
+        kani::cover!(now < client.expires);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(33)]
+    #[kani::stub(crate::envelope::random, nonce)]
+    #[kani::stub(super::visible_name, ascii_name)]
+    fn profile_sign_in__authentication_unavailable_prevents_discovery() {
+        let (mut profile, client, now) = rejecting(1);
+        let result = profile.sign_in(SignIn::Provider(Issuer::GitHub), &client, "a", now);
+        rejected(&profile, &client, now);
+        assert_eq!(result, Err(Reason::Unavailable));
         std::mem::forget((profile, result));
     }
 
@@ -250,19 +256,59 @@ mod proofs {
     #[kani::unwind(33)]
     #[kani::stub(crate::envelope::random, nonce)]
     #[kani::stub(super::visible_name, ascii_name)]
-    fn profile_sign_in__invalid_subject_prevents_discovery() {
-        let mut profile = Profile::default();
-        let client = Client {
-            fault: if kani::any() { 5 } else { 6 },
-            expires: kani::any(),
-            discovered: Cell::new(false),
-        };
-        let now = kani::any();
+    fn profile_sign_in__nonce_mismatch_prevents_discovery() {
+        let (mut profile, client, now) = rejecting(2);
         let result = profile.sign_in(SignIn::Provider(Issuer::GitHub), &client, "a", now);
-        assert!(!client.discovered.get());
-        assert!(profile.signed_in.is_none());
+        rejected(&profile, &client, now);
         assert_eq!(result, Err(Reason::Denied));
-        kani::cover!(client.fault == 6 && now < client.expires);
+        std::mem::forget((profile, result));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(33)]
+    #[kani::stub(crate::envelope::random, nonce)]
+    #[kani::stub(super::visible_name, ascii_name)]
+    fn profile_sign_in__issuer_mismatch_prevents_discovery() {
+        let (mut profile, client, now) = rejecting(3);
+        let result = profile.sign_in(SignIn::Provider(Issuer::GitHub), &client, "a", now);
+        rejected(&profile, &client, now);
+        assert_eq!(result, Err(Reason::Denied));
+        std::mem::forget((profile, result));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(33)]
+    #[kani::stub(crate::envelope::random, nonce)]
+    #[kani::stub(super::visible_name, ascii_name)]
+    fn profile_sign_in__audience_mismatch_prevents_discovery() {
+        let (mut profile, client, now) = rejecting(4);
+        let result = profile.sign_in(SignIn::Provider(Issuer::GitHub), &client, "a", now);
+        rejected(&profile, &client, now);
+        assert_eq!(result, Err(Reason::Denied));
+        std::mem::forget((profile, result));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(33)]
+    #[kani::stub(crate::envelope::random, nonce)]
+    #[kani::stub(super::visible_name, ascii_name)]
+    fn profile_sign_in__blank_subject_prevents_discovery() {
+        let (mut profile, client, now) = rejecting(5);
+        let result = profile.sign_in(SignIn::Provider(Issuer::GitHub), &client, "a", now);
+        rejected(&profile, &client, now);
+        assert_eq!(result, Err(Reason::Denied));
+        std::mem::forget((profile, result));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(33)]
+    #[kani::stub(crate::envelope::random, nonce)]
+    #[kani::stub(super::visible_name, ascii_name)]
+    fn profile_sign_in__control_character_subject_prevents_discovery() {
+        let (mut profile, client, now) = rejecting(6);
+        let result = profile.sign_in(SignIn::Provider(Issuer::GitHub), &client, "a", now);
+        rejected(&profile, &client, now);
+        assert_eq!(result, Err(Reason::Denied));
         std::mem::forget((profile, result));
     }
 

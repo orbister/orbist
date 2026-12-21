@@ -81,7 +81,7 @@ xtask = [
     "scenarios.rs:valid_case",
 ]
 
-[connections]
+[connections-net]
 orbist-net = [
     "address.rs:AddressBook::new",
     "address.rs:AddressBook::reachable",
@@ -114,6 +114,8 @@ orbist-net = [
     "tailscale.rs:FramedConnection::send_frame",
     "tailscale.rs:closed",
 ]
+
+[connections-remote]
 orbist-remote = [
     "control/mod.rs:BrainPermit::valid_at",
     "control/mod.rs:Retry::defer",
@@ -175,6 +177,8 @@ orbist-remote = [
     "retire/mod.rs:stage_enabled",
     "retire/mod.rs:validate_options",
 ]
+
+[connections-cloud]
 orbist-cloud = [
     "identity.rs:Profile::prompt",
     "identity.rs:Profile::sign_in",

@@ -581,7 +581,7 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(2)]
+    #[kani::unwind(5)]
     #[kani::stub(super::fingerprint_of, fingerprint)]
     fn roster_known__missing_certificates_never_authorize() {
         let roster = Roster::default();

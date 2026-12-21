@@ -1780,6 +1780,7 @@ mod proofs {
     }
 
     #[kani::proof]
+    #[kani::unwind(6)]
     fn relay_role_as_str__wire_name_is_unambiguous() {
         let serve = kani::any();
         let role = if serve {
@@ -1791,6 +1792,7 @@ mod proofs {
     }
 
     #[kani::proof]
+    #[kani::unwind(6)]
     fn relay_role_parse__only_exact_lowercase_names() {
         let role = if kani::any() {
             RelayRole::Serve

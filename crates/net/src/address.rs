@@ -82,7 +82,7 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(2)]
+    #[kani::unwind(5)]
     fn address_book_reachable__only_verified_node_and_allowed_path() {
         let mut book = AddressBook::new(Duration::from_secs(1));
         let addr = SocketAddr::from(([10, 0, 0, 1], kani::any()));
