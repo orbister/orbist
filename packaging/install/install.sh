@@ -6,7 +6,8 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 trusted_home=
 profile=
 install_tools=true
-install_voice_deps=ask
+install_voice_deps=no
+voice_deps_only=false
 enroll_home=
 pin=
 channel=
@@ -35,6 +36,7 @@ while [ "$#" -gt 0 ]; do
         --no-install-tools) install_tools=false ;;
         --install-voice-deps) install_voice_deps=yes ;;
         --no-install-voice-deps) install_voice_deps=no ;;
+        --voice-deps-only) voice_deps_only=true ;;
         --dry-run) dry=true ;;
         --headless) headless=true ;;
         --modify-path) modify_path=yes ;;
@@ -45,14 +47,16 @@ while [ "$#" -gt 0 ]; do
 Usage: install.sh [--channel stable|nightly] [--version vX.Y.Z] [--headless]
                   [--prefix DIR] [--base-url URL] [--dry-run] [--yes] [--help]
                   [--modify-path | --no-modify-path]
-                  [--install-voice-deps | --no-install-voice-deps]
+                  [--install-voice-deps | --no-install-voice-deps] [--voice-deps-only]
                   [--trusted-home REPO] [--profile PROFILE] [--no-install-tools]
                   [--enroll-home ADDRESS --pin FINGERPRINT]
 --trusted-home reconciles the selected profile and authorizes coding tool installs
 unless --no-install-tools is set or dependencies are declined interactively.
 --install-voice-deps installs missing desktop Talk dependencies (ffmpeg, ffplay
 and whisper-cli) using the host package manager. --no-install-voice-deps skips
-them and leaves a Pending approval notice. Headless installs skip voice deps.
+them and leaves a Pending approval notice. --voice-deps-only runs only the
+desktop Talk dependency check/provisioning without installing Orbist. Headless
+installs skip voice deps.
 Installs to DIR/bin/orbist (default ~/.local/bin/orbist).
 Linux checks desktop libraries before replacement and adds a user menu entry
 (except on WSL without a display). Use --headless for servers.
@@ -84,7 +88,7 @@ read_terminal() {
 }
 if [ -z "$channel" ]; then
     channel=stable
-    if ! "$yes" && ! "$dry" && [ -z "$version" ] && [ -z "${ORBIST_MANIFEST_URL:-}" ]; then
+    if ! "$voice_deps_only" && ! "$yes" && ! "$dry" && [ -z "$version" ] && [ -z "${ORBIST_MANIFEST_URL:-}" ]; then
         rc=0
         read_terminal 'Choose a channel:
   1) stable   regular releases
@@ -128,7 +132,9 @@ case $prefix in /*) ;; *) prefix=$PWD/$prefix ;; esac
 prefix=${prefix%/}
 manifest=${ORBIST_MANIFEST_URL:-$release/update-manifest.json}
 target=$prefix/bin/orbist
-printf 'Orbist %s %s/%s headless=%s\nManifest: %s\nInstall to: %s\n' "$channel" "$os" "$arch" "$headless" "$manifest" "$target"
+if ! "$voice_deps_only"; then
+    printf 'Orbist %s %s/%s headless=%s\nManifest: %s\nInstall to: %s\n' "$channel" "$os" "$arch" "$headless" "$manifest" "$target"
+fi
 case $target in *'
 '*) fail "Newline in installation path" ;; esac
 desktop=false
@@ -199,7 +205,8 @@ headless_help() {
 missing_voice_deps() {
     missing_voice=
     for tool in ffmpeg ffplay whisper-cli; do
-        if ! command -v "$tool" >/dev/null 2>&1; then
+        if ! command -v "$tool" >/dev/null 2>&1 &&
+            { [ ! -x "$prefix/bin/$tool" ] || [ -d "$prefix/bin/$tool" ]; }; then
             missing_voice="${missing_voice:+$missing_voice }$tool"
         fi
     done
@@ -224,7 +231,7 @@ voice_deps_hint() {
     if "$need_ffmpeg"; then
         release_file=${ORBIST_OS_RELEASE:-/etc/os-release}
         [ -r "$release_file" ] || release_file=/usr/lib/os-release
-        ff_cmd="install ffmpeg with your package manager"
+        ff_cmd=
         if [ -r "$release_file" ]; then
             ids=$(sed -n 's/^ID=//p; s/^ID_LIKE=//p' < "$release_file" | tr "\"'\n\t" ' ')
             case " $ids " in
@@ -233,8 +240,13 @@ voice_deps_hint() {
                 *" alpine "*) ff_cmd="${priv}apk add ffmpeg" ;;
                 *" arch "*) ff_cmd="${priv}pacman -S --needed ffmpeg" ;;
             esac
-        elif command -v brew >/dev/null 2>&1; then
-            ff_cmd="brew install ffmpeg"
+        fi
+        if [ -z "$ff_cmd" ]; then
+            if command -v brew >/dev/null 2>&1; then
+                ff_cmd="brew install ffmpeg"
+            else
+                ff_cmd="install ffmpeg with your package manager"
+            fi
         fi
         voice_hint="$ff_cmd"
     fi
@@ -242,7 +254,7 @@ voice_deps_hint() {
         if command -v brew >/dev/null 2>&1; then
             wh_cmd="brew install whisper-cpp"
         else
-            wh_cmd="brew install whisper-cpp (or build whisper-cli from https://github.com/ggml-org/whisper.cpp into $prefix/bin)"
+            wh_cmd="git clone --depth 1 https://github.com/ggml-org/whisper.cpp && cmake -B whisper.cpp/build whisper.cpp && cmake --build whisper.cpp/build --target whisper-cli && install -Dm755 whisper.cpp/build/bin/whisper-cli \"$prefix/bin/whisper-cli\""
         fi
         voice_hint="${voice_hint:+$voice_hint; }$wh_cmd"
     fi
@@ -266,45 +278,66 @@ provision_voice_deps() {
     case " $before_missing " in *" ffmpeg "*|*" ffplay "*) need_ffmpeg=true ;; esac
     case " $before_missing " in *" whisper-cli "*) need_whisper=true ;; esac
     priv_cmd=
+    priv_flag=
     if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
         priv_cmd=sudo
+        if "$yes" && [ ! -t 0 ] && ! (: </dev/tty >/dev/tty) 2>/dev/null; then
+            priv_flag=-n
+        fi
     fi
+    run_priv() {
+        if [ -n "$priv_cmd" ]; then
+            if [ -n "$priv_flag" ]; then
+                "$priv_cmd" "$priv_flag" "$@"
+            else
+                "$priv_cmd" "$@"
+            fi
+        else
+            "$@"
+        fi
+    }
     if "$need_ffmpeg"; then
-        echo 'Provisioning ffmpeg and ffplay...'
         if [ "$os" = macos ]; then
             if command -v brew >/dev/null 2>&1; then
+                echo 'Provisioning ffmpeg and ffplay...'
                 brew install ffmpeg || true
             fi
         elif command -v apt-get >/dev/null 2>&1; then
-            if [ -n "$priv_cmd" ]; then
-                "$priv_cmd" apt-get update && "$priv_cmd" apt-get install -y ffmpeg || true
-            else
-                apt-get update && apt-get install -y ffmpeg || true
-            fi
+            echo 'Provisioning ffmpeg and ffplay...'
+            run_priv apt-get update && run_priv apt-get install -y ffmpeg || true
         elif command -v dnf >/dev/null 2>&1; then
-            if [ -n "$priv_cmd" ]; then "$priv_cmd" dnf install -y ffmpeg || true; else dnf install -y ffmpeg || true; fi
+            echo 'Provisioning ffmpeg and ffplay...'
+            run_priv dnf install -y ffmpeg || true
         elif command -v apk >/dev/null 2>&1; then
-            if [ -n "$priv_cmd" ]; then "$priv_cmd" apk add ffmpeg || true; else apk add ffmpeg || true; fi
+            echo 'Provisioning ffmpeg and ffplay...'
+            run_priv apk add ffmpeg || true
         elif command -v pacman >/dev/null 2>&1; then
-            if [ -n "$priv_cmd" ]; then "$priv_cmd" pacman -S --needed --noconfirm ffmpeg || true; else pacman -S --needed --noconfirm ffmpeg || true; fi
+            echo 'Provisioning ffmpeg and ffplay...'
+            run_priv pacman -S --needed --noconfirm ffmpeg || true
         elif command -v brew >/dev/null 2>&1; then
+            echo 'Provisioning ffmpeg and ffplay...'
             brew install ffmpeg || true
         fi
     fi
     if "$need_whisper"; then
-        echo 'Provisioning whisper-cli...'
         if command -v brew >/dev/null 2>&1; then
+            echo 'Provisioning whisper-cli...'
             brew install whisper-cpp || true
         elif command -v apt-get >/dev/null 2>&1 && command -v apt-cache >/dev/null 2>&1 && apt-cache show whisper.cpp >/dev/null 2>&1; then
-            if [ -n "$priv_cmd" ]; then "$priv_cmd" apt-get install -y whisper.cpp || true; else apt-get install -y whisper.cpp || true; fi
+            echo 'Provisioning whisper-cli...'
+            run_priv apt-get install -y whisper.cpp || true
         elif command -v dnf >/dev/null 2>&1 && dnf info whisper.cpp >/dev/null 2>&1; then
-            if [ -n "$priv_cmd" ]; then "$priv_cmd" dnf install -y whisper.cpp || true; else dnf install -y whisper.cpp || true; fi
+            echo 'Provisioning whisper-cli...'
+            run_priv dnf install -y whisper.cpp || true
         elif command -v apk >/dev/null 2>&1 && apk info whisper.cpp >/dev/null 2>&1; then
-            if [ -n "$priv_cmd" ]; then "$priv_cmd" apk add whisper.cpp || true; else apk add whisper.cpp || true; fi
+            echo 'Provisioning whisper-cli...'
+            run_priv apk add whisper.cpp || true
         elif command -v pacman >/dev/null 2>&1 && pacman -Si whisper.cpp >/dev/null 2>&1; then
-            if [ -n "$priv_cmd" ]; then "$priv_cmd" pacman -S --needed --noconfirm whisper.cpp || true; else pacman -S --needed --noconfirm whisper.cpp || true; fi
+            echo 'Provisioning whisper-cli...'
+            run_priv pacman -S --needed --noconfirm whisper.cpp || true
         fi
     fi
+    hash -r 2>/dev/null || true
     missing_voice_deps
     provisioned=
     for tool in $before_missing; do
@@ -322,6 +355,26 @@ provision_voice_deps() {
             "$missing_voice" "$voice_hint"
     fi
 }
+if "$voice_deps_only"; then
+    if "$dry"; then
+        if ! "$headless"; then
+            missing_voice_deps
+            if [ -z "$missing_voice" ]; then
+                echo 'Voice dependencies ready: ffmpeg, ffplay, whisper-cli'
+            else
+                voice_deps_hint "$missing_voice"
+                if [ "$install_voice_deps" = yes ]; then
+                    printf 'Would provision missing desktop Talk dependencies (%s): %s\n' "$missing_voice" "$voice_hint"
+                else
+                    printf 'Missing desktop Talk dependencies (%s). Pass --install-voice-deps or run: %s\n' "$missing_voice" "$voice_hint"
+                fi
+            fi
+        fi
+        exit 0
+    fi
+    provision_voice_deps
+    exit 0
+fi
 if "$dry"; then
     echo 'Dry run. Would download, verify SHA256 and install.'
     if "$desktop"; then

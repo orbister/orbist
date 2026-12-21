@@ -118,6 +118,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("inputs.channel == 'stable' && 'release' || 'nightly'", publish)
         self.assertIn("**Unsigned build**", before)
         self.assertIn("scripts/verify-release-matrix.py --dir dist", before)
+        self.assertIn('--apk "${APK:-false}"', before)
         self.assertIn('apk="dist/orbist-$VERSION-android.apk"', before)
         self.assertIn('"$signer" verify "$apk"', before)
         self.assertIn(f"SHA256SUMS {manifests}", publish[publish.index("gh release create"):])

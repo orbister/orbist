@@ -8,6 +8,7 @@ param(
     [switch]$NoInstallTools,
     [switch]$InstallVoiceDeps,
     [switch]$NoInstallVoiceDeps,
+    [switch]$VoiceDepsOnly,
     [string]$EnrollHome,
     [string]$Pin,
     [string]$Prefix = "$env:LOCALAPPDATA\Orbist",
@@ -22,14 +23,16 @@ if ($Help) {
     Write-Output @'
 Usage: install.ps1 [-Channel stable|nightly] [-Version vX.Y.Z] [-Headless]
                    [-Prefix DIR] [-BaseUrl URL] [-DryRun] [-Yes] [-Help]
-                   [-InstallVoiceDeps | -NoInstallVoiceDeps]
+                   [-InstallVoiceDeps | -NoInstallVoiceDeps] [-VoiceDepsOnly]
                    [-TrustedHome REPO] [-Profile PROFILE] [-NoInstallTools]
                    [-EnrollHome ADDRESS -Pin FINGERPRINT]
 -TrustedHome reconciles the selected profile and authorizes coding tool installs
 unless -NoInstallTools is set or dependencies are declined interactively.
 -InstallVoiceDeps installs missing desktop Talk dependencies (ffmpeg, ffplay
 and whisper-cli) via winget, choco or scoop. -NoInstallVoiceDeps skips them
-and leaves a Pending approval notice. Headless installs skip voice deps.
+and leaves a Pending approval notice. -VoiceDepsOnly runs only the desktop Talk
+dependency check/provisioning without installing Orbist. Headless installs skip
+voice deps.
 Installs DIR\bin\orbist.exe under %LOCALAPPDATA%\Orbist by default.
 Asks for a channel unless -Channel, -Version or -Yes is given. The default is stable.
 Nightly also accepts stable releases. Pin a tag with -Version. -Yes skips confirmation.
@@ -39,7 +42,7 @@ or set ORBIST_MANIFEST_URL to a trusted manifest.
     return
 }
 $channelGiven = $PSBoundParameters -and $PSBoundParameters.ContainsKey('Channel')
-if (!$channelGiven -and !$Yes -and !$DryRun -and !$Version -and !$env:ORBIST_MANIFEST_URL) {
+if (!$VoiceDepsOnly -and !$channelGiven -and !$Yes -and !$DryRun -and !$Version -and !$env:ORBIST_MANIFEST_URL) {
     Write-Output 'Choose a channel:' '  1) stable   regular releases' '  2) nightly  newest builds'
     $Channel = switch (Read-Host 'Channel [1]') {
         { $_ -in '', '1', 'stable' } { 'stable'; break }
@@ -76,11 +79,34 @@ $target = Join-Path $bin 'orbist.exe'
 function Get-MissingVoiceDeps {
     $missing = @()
     foreach ($tool in 'ffmpeg', 'ffplay', 'whisper-cli') {
-        if (!(Get-Command $tool -ErrorAction SilentlyContinue)) {
+        if (!(Get-Command $tool -ErrorAction SilentlyContinue) -and
+            !(Test-Path -LiteralPath (Join-Path $bin "$tool.exe") -PathType Leaf)) {
             $missing += $tool
         }
     }
     return ,$missing
+}
+
+function Update-SessionPath {
+    $current = @($env:PATH -split ';' | Where-Object { $_ })
+    $seen = @{}
+    foreach ($entry in $current) { $seen[$entry.TrimEnd('\').ToLowerInvariant()] = $true }
+    $candidates = @()
+    foreach ($scope in 'Machine', 'User') {
+        $val = [Environment]::GetEnvironmentVariable('Path', $scope)
+        if ($val) { $candidates += ($val -split ';') }
+    }
+    if ($env:LOCALAPPDATA) { $candidates += (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links') }
+    if ($env:USERPROFILE) { $candidates += (Join-Path $env:USERPROFILE 'scoop\shims') }
+    foreach ($entry in $candidates) {
+        if (!$entry) { continue }
+        $key = $entry.TrimEnd('\').ToLowerInvariant()
+        if (!$seen.ContainsKey($key) -and (Test-Path -LiteralPath $entry -PathType Container)) {
+            $current += $entry
+            $seen[$key] = $true
+        }
+    }
+    $env:PATH = $current -join ';'
 }
 
 function Get-VoiceDepsHint([string[]]$Missing) {
@@ -123,24 +149,27 @@ function Install-VoiceDependencies {
     $ErrorActionPreference = 'Continue'
     try {
         if ($before -contains 'ffmpeg' -or $before -contains 'ffplay') {
-            Write-Output 'Provisioning ffmpeg and ffplay...'
             if (Get-Command winget -ErrorAction SilentlyContinue) {
+                Write-Output 'Provisioning ffmpeg and ffplay...'
                 & winget install -e --id Gyan.FFmpeg --accept-package-agreements --accept-source-agreements
             } elseif (Get-Command choco -ErrorAction SilentlyContinue) {
+                Write-Output 'Provisioning ffmpeg and ffplay...'
                 & choco install ffmpeg -y
             } elseif (Get-Command scoop -ErrorAction SilentlyContinue) {
+                Write-Output 'Provisioning ffmpeg and ffplay...'
                 & scoop install ffmpeg
             }
         }
         if ($before -contains 'whisper-cli') {
-            Write-Output 'Provisioning whisper-cli...'
             if (Get-Command scoop -ErrorAction SilentlyContinue) {
+                Write-Output 'Provisioning whisper-cli...'
                 & scoop install whisper-cpp
             }
         }
     } finally {
         $ErrorActionPreference = $prevEap
     }
+    Update-SessionPath
     $remaining = Get-MissingVoiceDeps
     $provisioned = @($before | Where-Object { $remaining -notcontains $_ })
     if ($provisioned.Count) {
@@ -150,6 +179,27 @@ function Install-VoiceDependencies {
         $remainingHint = Get-VoiceDepsHint $remaining
         Write-Output "Pending approval: desktop Talk dependencies still missing ($($remaining -join ' ')); Orbist remains installed. Run: $remainingHint"
     }
+}
+
+if ($VoiceDepsOnly) {
+    if ($DryRun) {
+        if (!$Headless) {
+            $missing = Get-MissingVoiceDeps
+            if (!$missing.Count) {
+                Write-Output 'Voice dependencies ready: ffmpeg, ffplay, whisper-cli'
+            } else {
+                $hint = Get-VoiceDepsHint $missing
+                if ($InstallVoiceDeps -and !$NoInstallVoiceDeps) {
+                    Write-Output "Would provision missing desktop Talk dependencies ($($missing -join ' ')): $hint"
+                } else {
+                    Write-Output "Missing desktop Talk dependencies ($($missing -join ' ')). Pass -InstallVoiceDeps or run: $hint"
+                }
+            }
+        }
+        return
+    }
+    Install-VoiceDependencies
+    return
 }
 
 Write-Output "Orbist $Channel windows/$arch headless=$Headless" "Manifest: $manifest" "Install to: $target"
