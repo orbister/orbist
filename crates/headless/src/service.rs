@@ -188,37 +188,7 @@ fn export_corpus(home: &mut Coordinator, path: &Path) -> Result<usize, String> {
     if path.as_os_str().is_empty() {
         return Err("corpus export path cannot be empty".to_owned());
     }
-    let traces = desktop::traces(home).map_err(|error| error.to_string())?;
-    let mut events = Vec::new();
-    let base_at = home.now().0;
-    for (index, trace) in traces.into_iter().enumerate() {
-        let id = u64::try_from(index + 1).unwrap_or(u64::MAX);
-        events.push(orbist_store::DiagnosticEvent {
-            version: 1,
-            kind: orbist_store::EventKind::Dispatch,
-            id,
-            at: base_at.saturating_add(id),
-        });
-        let turns = desktop::turns(home, &trace.task.id.0).map_err(|error| error.to_string())?;
-        let has_error = turns
-            .iter()
-            .any(|turn| turn.calls.iter().any(|call| call.failed));
-        if has_error {
-            events.push(orbist_store::DiagnosticEvent {
-                version: 1,
-                kind: orbist_store::EventKind::Error,
-                id,
-                at: base_at.saturating_add(id).saturating_add(1),
-            });
-        } else if trace.finished {
-            events.push(orbist_store::DiagnosticEvent {
-                version: 1,
-                kind: orbist_store::EventKind::Supervision,
-                id,
-                at: base_at.saturating_add(id).saturating_add(1),
-            });
-        }
-    }
+    let events = desktop::diagnostic_events(home).map_err(|error| error.to_string())?;
     let count = events.len();
     let input = serde_json::to_value(&events).map_err(|error| error.to_string())?;
     orbist_store::Corpus::stage(path, &input, 1)
@@ -2375,6 +2345,70 @@ done
             .unwrap()
         );
         assert_eq!(second.read_at, read_at);
+    }
+
+    #[test]
+    fn diagnostic_corpus_records_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut home, _service) = open(dir.path());
+        let path = dir.path().join("corpus.json");
+        let untimed = Command::Ask {
+            request: orbist_protocol::RequestId("legacy".into()),
+            target: orbist_domain::projects::NavigationTarget::Global,
+            capture: orbist_protocol::Capture::Typed("legacy input".into()),
+        };
+        work::submit(&mut home, PRINCIPAL, &untimed).unwrap();
+        let start = now_millis();
+        let command = Command::Ask {
+            request: orbist_protocol::RequestId("private-request".into()),
+            target: orbist_domain::projects::NavigationTarget::Global,
+            capture: orbist_protocol::Capture::Typed("private input".into()),
+        };
+        let task = work::submit_at(&mut home, PRINCIPAL, &command, Some(start))
+            .unwrap()
+            .unwrap()
+            .task;
+        let call = desktop::Call {
+            tool: "private tool".into(),
+            arguments: "secret".into(),
+            failed: true,
+            duration_ms: 0,
+            tokens: 0,
+        };
+        desktop::record_turn(
+            &mut home,
+            &task.0,
+            &desktop::Turn {
+                message: "private".into(),
+                tokens: 0,
+                duration_ms: 0,
+                calls: vec![call.clone(), call],
+            },
+        )
+        .unwrap();
+        work::finish_task(&mut home, &task, None).unwrap();
+        let end = now_millis();
+        assert_eq!(export_corpus(&mut home, &path).unwrap(), 4);
+        let bytes = std::fs::read_to_string(&path).unwrap();
+        assert!(!bytes.contains("private") && !bytes.contains("secret"));
+        let value: serde_json::Value = serde_json::from_str(&bytes).unwrap();
+        let events = value["events"].as_array().unwrap();
+        println!("{bytes}");
+        assert_eq!(events[0]["at"], start);
+        assert_eq!(
+            events
+                .iter()
+                .map(|e| e["kind"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["dispatch", "error", "error", "supervision"]
+        );
+        assert!(
+            events
+                .iter()
+                .all(|e| e["id"] == 2 && (start..=end).contains(&e["at"].as_u64().unwrap()))
+        );
+        export_corpus(&mut home, &path).unwrap();
+        assert_eq!(bytes, std::fs::read_to_string(&path).unwrap());
     }
 
     #[test]

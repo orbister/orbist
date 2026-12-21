@@ -355,3 +355,117 @@ pub fn traces(home: &mut Coordinator) -> Result<Vec<Trace>, ReplicaError> {
     }
     Ok(traces)
 }
+
+pub fn diagnostic_events(
+    home: &mut Coordinator,
+) -> Result<Vec<orbist_store::DiagnosticEvent>, ReplicaError> {
+    use orbist_store::{DiagnosticEvent, EventKind};
+    orbist_trace::skip!("The service records successful corpus publication");
+    let visible: BTreeMap<_, _> = traces(home)?
+        .into_iter()
+        .map(|trace| (trace.task.id.0, trace.finished))
+        .collect();
+    let mut events = Vec::new();
+    for source in home.records_with_prefix(Scope::Engine, "task/")? {
+        let task: Task = serde_json::from_value(source.value)?;
+        let name = &task.id.0;
+        let Some(&finished) = visible.get(name) else {
+            continue;
+        };
+        let Some(id) = source
+            .key
+            .strip_prefix("task/")
+            .and_then(|number| number.parse().ok())
+        else {
+            continue;
+        };
+        let mut add = |kind, at| {
+            events.push(DiagnosticEvent {
+                version: 1,
+                kind,
+                id,
+                at,
+            })
+        };
+        let conversation = task.target.conversation().0;
+        let received = journal::get::<work::Turn>(home, &format!("turn/{conversation}/{id:020}"))?
+            .filter(|turn| turn.task == task.id)
+            .and_then(|turn| turn.received_at_ms);
+        let run = home.lookup(Scope::Engine, &format!("{}{name}", super::host::RUNS))?;
+        let failure_at = run
+            .as_ref()
+            .map(|record| record.updated_at)
+            .filter(|at| *at != 0);
+        let run = run
+            .map(|record| serde_json::from_value::<super::Run>(record.value))
+            .transpose()?;
+        let (dispatch, failure) = run_times(received, source.updated_at, run.as_ref(), failure_at);
+        if let Some(at) = dispatch {
+            add(EventKind::Dispatch, at);
+        }
+        for record in
+            home.records_with_prefix(Scope::Engine, &format!("{}{name}/", super::records::TURNS))?
+        {
+            if record.updated_at != 0 {
+                let turn: super::Turn = serde_json::from_value(record.value)?;
+                for _ in turn.calls.iter().filter(|call| call.failed) {
+                    add(EventKind::Error, record.updated_at);
+                }
+            }
+        }
+        if let Some(at) = failure {
+            add(EventKind::Error, at);
+        }
+        if finished
+            && let Some(at) =
+                work::verified_ms(home, &task.id)?.or(work::finished_at(home, &task.id)?)
+        {
+            add(EventKind::Supervision, at);
+        }
+    }
+    events.sort_by_key(|event| (event.at, event.id));
+    Ok(events)
+}
+
+fn run_times(
+    received: Option<u64>,
+    queued: u64,
+    run: Option<&super::Run>,
+    failure_at: Option<u64>,
+) -> (Option<u64>, Option<u64>) {
+    orbist_trace::skip!("Pure selection of recorded times without consulting the export clock");
+    let dispatch = received
+        .or((queued != 0).then_some(queued))
+        .or_else(|| run.filter(|r| r.started != 0)?.started.checked_mul(1000));
+    let failure = run
+        .filter(|r| r.state == super::RunState::Failed)
+        .and_then(|r| failure_at.or_else(|| (r.ended != 0).then_some(r.ended)?.checked_mul(1000)));
+    (dispatch, failure)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Run, RunState};
+    use super::run_times;
+
+    #[test]
+    fn recorded_times_only() {
+        let mut run = Run::waiting("private");
+        assert_eq!(run_times(None, 0, Some(&run), None), (None, None));
+        run.started = 20;
+        run.ended = 22;
+        run.state = RunState::Failed;
+        assert_eq!(
+            run_times(None, 0, Some(&run), None),
+            (Some(20000), Some(22000))
+        );
+        assert_eq!(
+            run_times(Some(19002), 0, Some(&run), Some(22222)),
+            (Some(19002), Some(22222))
+        );
+        assert_eq!(run_times(None, 19003, None, None), (Some(19003), None));
+        run.started = u64::MAX;
+        run.ended = u64::MAX;
+        assert_eq!(run_times(None, 0, Some(&run), None), (None, None));
+    }
+}

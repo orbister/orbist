@@ -671,7 +671,13 @@ pub(super) fn refuse(home: &mut Coordinator, run: Run, reason: &str) -> Result<(
         ended,
         ..run
     };
-    save(home, &failed)?;
+    commit(
+        home,
+        &[journal::timed_put(
+            format!("{RUNS}{}", failed.task),
+            &failed,
+        )?],
+    )?;
     if let Err(work::CrewError::Journal(error)) =
         work::advance_plans_for_task(home, &TaskId(failed.task.clone()), work::Outcome::Failed)
     {
@@ -1864,7 +1870,7 @@ fn interrupt(
                 .push_str(". Automatic recovery held. Review before retrying.");
         }
     }
-    changes.push(journal::put(format!("{RUNS}{task}"), &run)?);
+    changes.push(journal::timed_put(format!("{RUNS}{task}"), &run)?);
     changes.push(journal::put(format!("retry-limit/{task}"), &retry)?);
     changes.push(journal::put(format!("limit-notice/{task}"), &run.detail)?);
     commit(home, &changes)?;
