@@ -3,7 +3,7 @@ use orbist_fleet::{Cleanup, Coordinator, Identity, Job, MemberStatus, Processes,
 use orbist_protocol::NodeKey;
 use orbist_store::Scope;
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::catalog::Ledger;
 use super::{Journal, projects};
@@ -248,8 +248,88 @@ pub fn usage_by_day(home: &Coordinator) -> Result<Vec<DailyUsage>, ReplicaError>
     Ok(days.into_values().collect())
 }
 
+fn foreign_task_ids(home: &Coordinator) -> Result<BTreeSet<String>, ReplicaError> {
+    orbist_trace::skip!("Read-only set of task IDs belonging to other workspaces for privacy");
+    let active = work::active_workspace(home)?;
+    let mut foreign = BTreeSet::new();
+    for task in journal::list::<Task>(home, "task/")? {
+        let project_ws = match task.target {
+            NavigationTarget::Global => None,
+            NavigationTarget::Project(id) => Some(work::project_workspace(home, id)?),
+        };
+        if !task_visible_in_workspace(&task.workspace, project_ws.as_deref(), &active) {
+            foreign.insert(task.id.0);
+        }
+    }
+    Ok(foreign)
+}
+
+#[must_use]
+pub fn task_visible_in_workspace(
+    task_workspace: &str,
+    project_workspace: Option<&str>,
+    active_workspace: &str,
+) -> bool {
+    orbist_trace::skip!("Pure cross-workspace visibility predicate for contributing tasks");
+    task_workspace == active_workspace
+        && project_workspace.is_none_or(|workspace| workspace == active_workspace)
+}
+
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn usage_filter_matches(
+    work: Option<&str>,
+    account: Option<&str>,
+    model: Option<&str>,
+    computer: Option<&str>,
+    item_work: Option<&str>,
+    item_account: &str,
+    item_model: &str,
+    item_computer: &str,
+) -> bool {
+    orbist_trace::skip!("Pure four-way conjunctive filter for Usage & costs");
+    work.is_none_or(|chosen| item_work == Some(chosen))
+        && account.is_none_or(|chosen| item_account == chosen)
+        && model.is_none_or(|chosen| item_model == chosen)
+        && computer.is_none_or(|chosen| item_computer == chosen)
+}
+
+#[must_use]
+pub fn quota_window_matches_model(
+    window_model: Option<&str>,
+    window_pool: Option<&str>,
+    chosen_model: &str,
+) -> bool {
+    orbist_trace::skip!("Pure model applicability filter for independent quota windows");
+    let chosen = chosen_model.to_ascii_lowercase();
+    if let Some(model) = window_model {
+        let wm = model.to_ascii_lowercase();
+        return chosen == wm || chosen.contains(&wm) || wm.contains(&chosen);
+    }
+    match window_pool.map(str::to_ascii_lowercase).as_deref() {
+        Some("gemini") => chosen.contains("gemini"),
+        Some("claude") => {
+            chosen.contains("claude")
+                || chosen.contains("sonnet")
+                || chosen.contains("opus")
+                || chosen.contains("haiku")
+                || chosen.contains("fable")
+        }
+        Some("codex") => {
+            chosen.contains("codex")
+                || chosen.contains("gpt")
+                || chosen.starts_with("o1")
+                || chosen.starts_with("o3")
+                || chosen.starts_with("o4")
+        }
+        Some("cursor") => chosen.contains("composer") || chosen.contains("cursor"),
+        _ => true,
+    }
+}
+
 pub fn spends(home: &Coordinator) -> Result<Vec<Spend>, ReplicaError> {
     orbist_trace::skip!("Read-only usage spend listing for desktop views");
+    let foreign = foreign_task_ids(home)?;
     Ok(journal::entries::<Ledger>(home, "quota/")?
         .into_iter()
         .flat_map(|(key, ledger)| {
@@ -259,6 +339,7 @@ pub fn spends(home: &Coordinator) -> Result<Vec<Spend>, ReplicaError> {
                 .charges
                 .into_iter()
                 .zip(ledger.costs)
+                .filter(|(charge, _)| !foreign.contains(charge))
                 .map(move |(charge, cost)| {
                     let stamp = stamps.get(&charge).copied();
                     let (money, cost_kind) = match stamp {
@@ -446,7 +527,9 @@ fn run_times(
 #[cfg(test)]
 mod tests {
     use super::super::{Run, RunState};
-    use super::run_times;
+    use super::{
+        quota_window_matches_model, run_times, task_visible_in_workspace, usage_filter_matches,
+    };
 
     #[test]
     fn recorded_times_only() {
@@ -467,5 +550,172 @@ mod tests {
         run.started = u64::MAX;
         run.ended = u64::MAX;
         assert_eq!(run_times(None, 0, Some(&run), None), (None, None));
+    }
+
+    #[test]
+    fn cross_workspace_visibility_blocks_foreign_tasks_and_projects() {
+        assert!(task_visible_in_workspace("default", None, "default"));
+        assert!(task_visible_in_workspace(
+            "default",
+            Some("default"),
+            "default"
+        ));
+        assert!(!task_visible_in_workspace("private", None, "default"));
+        assert!(!task_visible_in_workspace(
+            "default",
+            Some("private"),
+            "default"
+        ));
+    }
+
+    #[test]
+    fn four_way_usage_filter_requires_every_active_dimension() {
+        assert!(usage_filter_matches(
+            None,
+            None,
+            None,
+            None,
+            None,
+            "Studio",
+            "gpt-5.5-codex",
+            "studio-mac"
+        ));
+        assert!(usage_filter_matches(
+            Some("orbist"),
+            Some("Studio"),
+            Some("gpt-5.5-codex"),
+            Some("studio-mac"),
+            Some("orbist"),
+            "Studio",
+            "gpt-5.5-codex",
+            "studio-mac"
+        ));
+        assert!(!usage_filter_matches(
+            Some("orbist"),
+            None,
+            None,
+            None,
+            None,
+            "Studio",
+            "gpt-5.5-codex",
+            "studio-mac"
+        ));
+        assert!(!usage_filter_matches(
+            None,
+            Some("Work"),
+            None,
+            None,
+            Some("orbist"),
+            "Studio",
+            "gpt-5.5-codex",
+            "studio-mac"
+        ));
+    }
+
+    #[test]
+    fn quota_window_model_filter_separates_model_only_and_pool_windows() {
+        assert!(quota_window_matches_model(
+            Some("fable"),
+            Some("claude"),
+            "claude-fable"
+        ));
+        assert!(!quota_window_matches_model(
+            Some("fable"),
+            Some("claude"),
+            "claude-sonnet-5-5"
+        ));
+        assert!(quota_window_matches_model(
+            None,
+            Some("gemini"),
+            "gemini-3-pro"
+        ));
+        assert!(!quota_window_matches_model(
+            None,
+            Some("gemini"),
+            "claude-sonnet-5-5"
+        ));
+        assert!(quota_window_matches_model(
+            None,
+            Some("claude"),
+            "claude-sonnet-5-5"
+        ));
+        assert!(!quota_window_matches_model(
+            None,
+            Some("claude"),
+            "gemini-3-pro"
+        ));
+    }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::{task_visible_in_workspace, usage_filter_matches};
+
+    #[kani::proof]
+    fn kani_cross_workspace_privacy_never_exposes_foreign_tasks() {
+        let workspaces = ["default", "private", "client"];
+        let task_idx: usize = kani::any();
+        let proj_idx: usize = kani::any();
+        let has_proj: bool = kani::any();
+        let active_idx: usize = kani::any();
+        kani::assume(task_idx < workspaces.len());
+        kani::assume(proj_idx < workspaces.len());
+        kani::assume(active_idx < workspaces.len());
+
+        let task_ws = workspaces[task_idx];
+        let proj_ws = has_proj.then_some(workspaces[proj_idx]);
+        let active_ws = workspaces[active_idx];
+        let visible = task_visible_in_workspace(task_ws, proj_ws, active_ws);
+
+        if task_idx != active_idx {
+            assert!(!visible);
+        }
+        if has_proj && proj_idx != active_idx {
+            assert!(!visible);
+        }
+        if task_idx == active_idx && (!has_proj || proj_idx == active_idx) {
+            assert!(visible);
+        }
+    }
+
+    #[kani::proof]
+    fn kani_usage_filter_matches_is_conjunctive_and_monotone() {
+        let vals = ["a", "b"];
+        let w_on: bool = kani::any();
+        let a_on: bool = kani::any();
+        let m_on: bool = kani::any();
+        let c_on: bool = kani::any();
+        let wi: usize = kani::any();
+        let ai: usize = kani::any();
+        let mi: usize = kani::any();
+        let ci: usize = kani::any();
+        let iw_some: bool = kani::any();
+        let iwi: usize = kani::any();
+        let iai: usize = kani::any();
+        let imi: usize = kani::any();
+        let ici: usize = kani::any();
+        kani::assume(wi < 2 && ai < 2 && mi < 2 && ci < 2);
+        kani::assume(iwi < 2 && iai < 2 && imi < 2 && ici < 2);
+
+        let work = w_on.then_some(vals[wi]);
+        let account = a_on.then_some(vals[ai]);
+        let model = m_on.then_some(vals[mi]);
+        let computer = c_on.then_some(vals[ci]);
+        let item_work = iw_some.then_some(vals[iwi]);
+
+        let all_open = usage_filter_matches(
+            None, None, None, None, item_work, vals[iai], vals[imi], vals[ici],
+        );
+        assert!(all_open);
+
+        let matched = usage_filter_matches(
+            work, account, model, computer, item_work, vals[iai], vals[imi], vals[ici],
+        );
+        if matched {
+            assert!(!w_on || item_work == work);
+            assert!(!a_on || Some(vals[iai]) == account);
+            assert!(!m_on || Some(vals[imi]) == model);
+            assert!(!c_on || Some(vals[ici]) == computer);
+        }
     }
 }

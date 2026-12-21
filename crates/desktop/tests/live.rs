@@ -720,6 +720,60 @@ fn usage_is_dated_priced_and_limited_to_the_period() {
 }
 
 #[test]
+fn usage_excludes_other_workspace_tasks_before_aggregation_and_filtering() {
+    use orbist_protocol::{Capture, Command, RequestId};
+    let folder = tempfile::tempdir().expect("workspace");
+    let first = home(folder.path());
+    first
+        .create_workspace("isolated")
+        .expect("create workspace");
+    first
+        .switch_workspace("isolated")
+        .expect("switch workspace");
+    first.seed(|engine| {
+        let task = work::submit(
+            engine,
+            "local",
+            &Command::Ask {
+                request: RequestId("private-charge".into()),
+                target: NavigationTarget::Global,
+                capture: Capture::Typed("Private title".into()),
+            },
+        )
+        .expect("submit")
+        .expect("receipt")
+        .task;
+        spend(
+            &mut desktop::Journal(engine),
+            "isolated-account",
+            &task.0,
+            600,
+        )
+        .expect("charge");
+    });
+    first.settle();
+    let private = first.usage(30, 0);
+    assert_eq!(private.total.tokens, "600");
+    assert_eq!(private.total.cost_kind, CostKind::Unknown);
+    assert!(private.incomplete_dates);
+    assert!(private.today.is_none());
+    assert_eq!(private.recent.len(), 1);
+    first.switch_workspace("default").expect("return");
+    first.settle();
+    let public = first.usage(30, 0);
+    assert_eq!(public.total.tokens, "0");
+    assert_eq!(public.recent.len(), 0);
+    assert_eq!(public.models.len(), 0);
+    assert!(!public.incomplete_dates);
+    assert!(
+        !public
+            .filter_accounts
+            .iter()
+            .any(|a| a == "isolated-account")
+    );
+}
+
+#[test]
 fn recent_usage_excludes_future_records() {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let first = home(folder.path());

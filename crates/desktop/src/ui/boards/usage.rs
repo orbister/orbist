@@ -10,7 +10,9 @@ use super::{Head, act, card, divided, dropdown, link, row, section, segmented};
 use crate::cues::Cue;
 use crate::model::Provider;
 use crate::pages::{Intent, PageState, UsageView};
-use crate::sources::{Amount, CostKind, PERIODS, Shortage, TaskSpend, Tone, UsageBoard};
+use crate::sources::{
+    Amount, CostKind, PERIODS, Shortage, TaskSpend, Tone, UsageBoard, UsageFilter,
+};
 use crate::theme;
 
 fn part(share: u8) -> gpui::DefiniteLength {
@@ -45,40 +47,6 @@ fn dollar_label(amount: &Amount) -> String {
         Some(tag) => tr!("{value}, {tag}", value = amount.cost, tag = tag),
         None => amount.cost.clone(),
     }
-}
-
-fn filter_options(values: impl Iterator<Item = String>) -> Vec<String> {
-    orbist_trace::skip!("Pure deduplication for usage filter dropdowns");
-    let mut options = vec![tr!("All").to_owned()];
-    for value in values {
-        if !value.trim().is_empty() && !options.contains(&value) {
-            options.push(value);
-        }
-    }
-    options
-}
-
-fn task_matches_filters(
-    task: &TaskSpend,
-    accounts: &[String],
-    models: &[String],
-    computers: &[String],
-    view: UsageView,
-) -> bool {
-    orbist_trace::skip!("Pure predicate filtering contributing tasks");
-    let account_ok = view.account == 0
-        || accounts
-            .get(view.account)
-            .is_none_or(|chosen| task.account == *chosen);
-    let model_ok = view.model_filter == 0
-        || models
-            .get(view.model_filter)
-            .is_none_or(|chosen| task.model == *chosen);
-    let computer_ok = view.computer == 0
-        || computers
-            .get(view.computer)
-            .is_none_or(|chosen| task.computer == *chosen);
-    account_ok && model_ok && computer_ok
 }
 
 fn filter_row(
@@ -626,6 +594,11 @@ fn went(board: &UsageBoard) -> AnyElement {
 
 fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     orbist_trace::skip!("Render-only per-model usage breakdown");
+    let selected_model = if view.model < board.models.len() {
+        view.model
+    } else {
+        0
+    };
     let rows: Vec<_> = board
         .models
         .iter()
@@ -665,7 +638,7 @@ fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<A
                     .rounded_full()
                     .bg(theme::hover())
                     .child(div().h_full().w(part(model.share)).rounded_full().bg(
-                        if index == view.model {
+                        if index == selected_model {
                             theme::accent()
                         } else {
                             theme::muted()
@@ -689,7 +662,7 @@ fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<A
         },
         divided(rows),
     )];
-    if let Some(model) = board.models.get(view.model) {
+    if let Some(model) = board.models.get(selected_model) {
         let details = [
             tr!("Input"),
             tr!("Output"),
@@ -843,18 +816,14 @@ fn task_detail(task: &TaskSpend, view: UsageView, cx: &mut Context<Shell>) -> An
         .into_any_element()
 }
 
-fn recent(
-    filtered: &[(usize, &TaskSpend)],
-    view: UsageView,
-    cx: &mut Context<Shell>,
-) -> AnyElement {
+fn recent(filtered: &[TaskSpend], view: UsageView, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Render-only filtered recent task list and drill-in view");
     if let Some(selected) = view.selected_task
-        && let Some((_, task)) = filtered.iter().find(|(index, _)| *index == selected)
+        && let Some(task) = filtered.get(selected)
     {
         return task_detail(task, view, cx);
     }
-    let mut tasks: Vec<(usize, &TaskSpend)> = filtered.to_vec();
+    let mut tasks: Vec<(usize, &TaskSpend)> = filtered.iter().enumerate().collect();
     if view.costliest {
         tasks.sort_by_key(|(_, task)| std::cmp::Reverse(task.rank));
     }
@@ -944,27 +913,26 @@ fn shortage(shortage: &Shortage) -> AnyElement {
 pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     orbist_trace::skip!("Display daily usage without recording task data");
     let view = state.usage;
-    let board = shell.sources().usage(state.period, view.work);
+    let board = shell.sources().usage_filtered(
+        state.period,
+        UsageFilter {
+            work: view.work,
+            account: view.account,
+            model: view.model_filter,
+            computer: view.computer,
+        },
+    );
     let works = shell.sources().works();
     let scope = works.get(view.work).map_or(tr!("All"), String::as_str);
-    let accounts = filter_options(board.recent.iter().map(|t| t.account.clone()));
-    let models_list = filter_options(board.recent.iter().map(|t| t.model.clone()));
-    let computers = filter_options(board.recent.iter().map(|t| t.computer.clone()));
-    let filtered: Vec<(usize, &TaskSpend)> = board
-        .recent
-        .iter()
-        .enumerate()
-        .filter(|(_, task)| task_matches_filters(task, &accounts, &models_list, &computers, view))
-        .collect();
     let mut body = vec![
         recent_overview(&board, scope),
         controls(
             shell,
             state,
             &board,
-            &accounts,
-            &models_list,
-            &computers,
+            &board.filter_accounts,
+            &board.filter_models,
+            &board.filter_computers,
             cx,
         ),
     ];
@@ -1024,7 +992,10 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
     }
     body.push(section(tr!("Where it went"), went(&board)));
     body.extend(models(&board, view, cx));
-    body.push(section(tr!("Recent tasks"), recent(&filtered, view, cx)));
+    body.push(section(
+        tr!("Recent tasks"),
+        recent(&board.recent, view, cx),
+    ));
     body.extend(board.shortages.iter().map(shortage));
     (
         Head::new(

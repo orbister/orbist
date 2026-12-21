@@ -611,18 +611,22 @@ fn view(intent: &Intent, state: &mut PageState) {
         Intent::SavingsSource(source) => state.usage.savings_source = *source,
         Intent::UsageWork(work) => {
             state.usage.work = *work;
+            state.usage.model = 0;
             state.usage.selected_task = None;
         }
         Intent::UsageAccount(account) => {
             state.usage.account = *account;
+            state.usage.model = 0;
             state.usage.selected_task = None;
         }
         Intent::UsageModelFilter(model) => {
             state.usage.model_filter = *model;
+            state.usage.model = 0;
             state.usage.selected_task = None;
         }
         Intent::UsageComputer(computer) => {
             state.usage.computer = *computer;
+            state.usage.model = 0;
             state.usage.selected_task = None;
         }
         Intent::UsageTask(task) => state.usage.selected_task = *task,

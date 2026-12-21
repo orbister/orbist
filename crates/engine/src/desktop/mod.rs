@@ -18,7 +18,8 @@ pub use routes::{RouteDetails, latest_route, route_details};
 
 pub use activity::{
     CostKind, DailyUsage, HostProcesses, Member, Spend, Trace, check_jobs, diagnostic_events, jobs,
-    members, remove_job, spends, traces, usage_by_day,
+    members, quota_window_matches_model, remove_job, spends, task_visible_in_workspace, traces,
+    usage_by_day, usage_filter_matches,
 };
 pub use approvals::{
     Approval, Ruled, approve_proxy, decide, decide_approval, decide_approval_always,

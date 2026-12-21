@@ -191,20 +191,130 @@ fn accounts_and_usage_share_independent_windows_and_separate_balances(cx: &mut T
 #[gpui::test]
 fn usage_filters_and_task_drill_in_preserve_filters(cx: &mut TestAppContext) {
     let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Usage);
-    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(3600.0)));
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(4200.0)));
+    assert_seen(
+        cx,
+        &[
+            "Today · UTC: 394k tokens · $0.98, estimated",
+            "Total: 18.4M tokens in 30 days",
+            "Subscription usage: 18.4M tokens",
+            "Reported API charges: $5.40",
+            "Estimated API cost: $36.70",
+            "Gemini weekly: 74% used, 40% expected, resets 2d",
+        ],
+    );
+
     click(cx, "Account: All");
     click(cx, "Account option: Studio");
-    assert_seen(cx, &["Codex output truncation: 981k tokens"]);
+    assert_seen(
+        cx,
+        &[
+            "Today · UTC: 981k tokens · $0.62, reported",
+            "Total: 981k tokens in 30 days",
+            "Subscription usage: 981k tokens",
+            "Reported API charges: $0.62",
+            "Estimated API cost: —",
+            "5-hour session: 12% used, 20% expected, resets 3d",
+            "gpt-5.5-codex: 981k",
+            "Codex output truncation: 981k tokens",
+        ],
+    );
+    assert!(!common::seen(cx, "Total: 18.4M tokens in 30 days"));
+    assert!(!common::seen(
+        cx,
+        "Gemini weekly: 74% used, 40% expected, resets 2d"
+    ));
+    assert!(!common::seen(cx, "Fit routing on one row: 307k tokens"));
+
     click(cx, "Codex output truncation: 981k tokens");
     assert_seen(
         cx,
         &["Contributing task", "Back to tasks", "Computer: studio-mac"],
     );
     click(cx, "Back to tasks");
-    assert_seen(cx, &["Codex output truncation: 981k tokens"]);
+    assert_seen(
+        cx,
+        &[
+            "Codex output truncation: 981k tokens",
+            "Total: 981k tokens in 30 days",
+        ],
+    );
     let view = shell.read_with(cx, |shell, _| shell.settings_usage_view());
     assert!(view.account > 0);
     assert_eq!(view.selected_task, None);
+
+    click(cx, "Account: Studio");
+    click(cx, "Account option: All");
+    click(cx, "Model: All");
+    click(cx, "Model option: gemini-3-pro");
+    assert_seen(
+        cx,
+        &[
+            "Total: 96k tokens in 30 days",
+            "Subscription usage: 96k tokens",
+            "Reported API charges: —",
+            "Estimated API cost: $0.22",
+            "Gemini weekly: 74% used, 40% expected, resets 2d",
+            "Trim the onboarding copy: 96k tokens",
+        ],
+    );
+    assert!(!common::seen(
+        cx,
+        "Claude 5-hour: 22% used, 40% expected, resets 2h 40m"
+    ));
+    assert!(!common::seen(
+        cx,
+        "Fable weekly: 72% used, 50% expected, resets 3d 12h"
+    ));
+    assert!(!common::seen(cx, "Codex output truncation: 981k tokens"));
+
+    click(cx, "Model: gemini-3-pro");
+    click(cx, "Model option: All");
+    click(cx, "Work: All");
+    click(cx, "Work option: docs-site");
+    assert_seen(
+        cx,
+        &[
+            "Total: 236k tokens in 30 days",
+            "docs-site: 100%",
+            "Trim the onboarding copy: 96k tokens",
+            "Add the export button: 140k tokens",
+        ],
+    );
+    assert!(!common::seen(cx, "Fit routing on one row: 307k tokens"));
+    assert!(!common::seen(
+        cx,
+        "5-hour session: 12% used, 20% expected, resets 3d"
+    ));
+
+    click(cx, "Work: docs-site");
+    click(cx, "Work option: All");
+    click(cx, "Computer: All");
+    click(cx, "Computer option: studio-mac");
+    assert_seen(
+        cx,
+        &[
+            "Total: 1.2M tokens in 30 days",
+            "Codex output truncation: 981k tokens",
+            "Linked tool usage: 184k tokens",
+        ],
+    );
+    assert!(!common::seen(cx, "Fit routing on one row: 307k tokens"));
+    assert!(!common::seen(
+        cx,
+        "Gemini weekly: 74% used, 40% expected, resets 2d"
+    ));
+
+    click(cx, "Work: All");
+    click(cx, "Work option: docs-site");
+    assert_seen(
+        cx,
+        &[
+            "Today · UTC: No dated usage recorded",
+            "Total: 0 tokens in 30 days",
+            "No matching tasks",
+        ],
+    );
 }
 
 #[gpui::test]

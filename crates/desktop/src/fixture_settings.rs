@@ -15,8 +15,8 @@ use crate::sources::{
     Process, ProjectChange, ProjectSettings, ProjectSource, QuotaWindowView, REASONING, Rule,
     RuleChoice, RuleDraft, Runbook, RunbookSource, Secret, SecretBoard, SecretSource, Server,
     Shortage, SignIn, Standby, System1Config, System1Snapshot, System1Usage, TailscaleState,
-    TaskRoute, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageSource, WorkShare, cycle_panel,
-    default_panels, move_panel,
+    TaskRoute, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageFilter, UsageSource, WorkShare,
+    cycle_panel, default_panels, move_panel,
 };
 
 pub struct FixtureSettings {
@@ -1260,163 +1260,605 @@ fn savings(days: u16) -> Vec<System1Usage> {
     ]
 }
 
+struct FixtureUsageTask {
+    task: TaskSpend,
+    work: &'static str,
+    tokens: u64,
+    cost_micros: u64,
+    reported: bool,
+    days_ago: u16,
+}
+
+fn fixture_push_unique(list: &mut Vec<String>, value: &str) {
+    orbist_trace::skip!("Pure deduplication for fixture usage filter dropdowns");
+    if !value.trim().is_empty() && !list.iter().any(|existing| existing == value) {
+        list.push(value.to_owned());
+    }
+}
+
+fn format_compact_tokens(tokens: u64) -> String {
+    orbist_trace::skip!("Pure compact token formatter for filtered fixture usage");
+    if tokens >= 1_000_000 {
+        let tenths = (tokens + 50_000) / 100_000;
+        format!("{}.{}M", tenths / 10, tenths % 10)
+    } else if tokens >= 1_000 {
+        format!("{}k", (tokens + 500) / 1_000)
+    } else {
+        tokens.to_string()
+    }
+}
+
+fn format_fixture_micros(micros: u64) -> String {
+    orbist_trace::skip!("Pure currency formatter for filtered fixture usage");
+    let cents = (micros + 5_000) / 10_000;
+    format!("${}.{:02}", cents / 100, cents % 100)
+}
+
+fn fixture_amount(tasks: &[&FixtureUsageTask], divisor: u64) -> Amount {
+    orbist_trace::skip!("Pure usage amount aggregation for filtered fixture tasks");
+    let div = divisor.max(1);
+    let tokens: u64 = tasks.iter().map(|t| t.tokens).sum::<u64>() / div;
+    let reported: u64 = tasks
+        .iter()
+        .filter(|t| t.reported)
+        .map(|t| t.cost_micros)
+        .sum();
+    let estimated: u64 = tasks
+        .iter()
+        .filter(|t| !t.reported)
+        .map(|t| t.cost_micros)
+        .sum();
+    let (cost, cost_kind) = match (reported > 0, estimated > 0) {
+        (true, false) => (format_fixture_micros(reported / div), CostKind::Reported),
+        (false, true) => (format_fixture_micros(estimated / div), CostKind::Estimated),
+        (true, true) => (
+            format_fixture_micros((reported + estimated) / div),
+            CostKind::Estimated,
+        ),
+        (false, false) => ("—".to_owned(), CostKind::Unknown),
+    };
+    Amount {
+        tokens: format_compact_tokens(tokens),
+        cost,
+        cost_kind,
+    }
+}
+
+fn fixture_share(part: u64, whole: u64) -> u8 {
+    orbist_trace::skip!("Pure percentage share calculation for fixture usage");
+    if whole == 0 {
+        return 0;
+    }
+    u8::try_from((part.saturating_mul(100) / whole).min(100)).unwrap_or(100)
+}
+
+fn fixture_usage_tasks() -> Vec<FixtureUsageTask> {
+    orbist_trace::skip!("Builds static sample task spend rows with project and date metadata");
+    vec![
+        FixtureUsageTask {
+            task: task_spend(
+                "FM3K-112",
+                "Fit routing on one row",
+                "Codex",
+                ("Work", "gpt-5.5-codex", "this computer"),
+                amount("307k", "$1.84"),
+                307,
+                Tone::Fine,
+            ),
+            work: "orbist",
+            tokens: 307_000,
+            cost_micros: 1_840_000,
+            reported: false,
+            days_ago: 0,
+        },
+        FixtureUsageTask {
+            task: task_spend(
+                "FM3K-108",
+                "Compact record routing",
+                "Claude",
+                ("Personal", "claude-sonnet-5-5", "this computer"),
+                Amount {
+                    tokens: "475k".to_owned(),
+                    cost: "$2.40".to_owned(),
+                    cost_kind: CostKind::Reported,
+                },
+                475,
+                Tone::Fine,
+            ),
+            work: "First mate",
+            tokens: 475_000,
+            cost_micros: 2_400_000,
+            reported: true,
+            days_ago: 1,
+        },
+        FixtureUsageTask {
+            task: task_spend(
+                "FM3K-097",
+                "Fix session copy symlinks",
+                "Cursor",
+                ("Pro", "composer-2", "home-server"),
+                amount("77k", "$0.31"),
+                77,
+                Tone::Failed,
+            ),
+            work: "orbist",
+            tokens: 77_000,
+            cost_micros: 310_000,
+            reported: false,
+            days_ago: 2,
+        },
+        FixtureUsageTask {
+            task: task_spend(
+                "FM3K-121",
+                "Codex output truncation",
+                "Codex",
+                ("Studio", "gpt-5.5-codex", "studio-mac"),
+                Amount {
+                    tokens: "981k".to_owned(),
+                    cost: "$0.62".to_owned(),
+                    cost_kind: CostKind::Reported,
+                },
+                981,
+                Tone::Warning,
+            ),
+            work: "orbist",
+            tokens: 981_000,
+            cost_micros: 620_000,
+            reported: true,
+            days_ago: 0,
+        },
+        FixtureUsageTask {
+            task: task_spend(
+                "FM3K-104",
+                "Linked tool usage",
+                "Claude",
+                ("Team seat", "claude-sonnet-5-5", "studio-mac"),
+                amount("184k", "$0.95"),
+                184,
+                Tone::Fine,
+            ),
+            work: "First mate",
+            tokens: 184_000,
+            cost_micros: 950_000,
+            reported: false,
+            days_ago: 3,
+        },
+        FixtureUsageTask {
+            task: task_spend(
+                "FM3K-099",
+                "Trim the onboarding copy",
+                "Antigravity",
+                ("Personal", "gemini-3-pro", "this computer"),
+                amount("96k", "$0.22"),
+                96,
+                Tone::Fine,
+            ),
+            work: "docs-site",
+            tokens: 96_000,
+            cost_micros: 220_000,
+            reported: false,
+            days_ago: 4,
+        },
+        FixtureUsageTask {
+            task: task_spend(
+                "FM3K-093",
+                "Add the export button",
+                "Claude",
+                ("Personal", "claude-sonnet-5-5", "home-server"),
+                amount("140k", "$0.70"),
+                140,
+                Tone::Fine,
+            ),
+            work: "docs-site",
+            tokens: 140_000,
+            cost_micros: 700_000,
+            reported: false,
+            days_ago: 10,
+        },
+    ]
+}
+
+fn fixture_filter_options(
+    tasks: &[FixtureUsageTask],
+    accounts: &[Account],
+) -> (Vec<String>, Vec<String>, Vec<String>) {
+    orbist_trace::skip!("Collects unfiltered fixture usage dropdown options");
+    let mut filter_accounts = vec![tr!("All").to_owned()];
+    let mut filter_models = vec![tr!("All").to_owned()];
+    let mut filter_computers = vec![tr!("All").to_owned()];
+    for item in tasks {
+        fixture_push_unique(&mut filter_accounts, &item.task.account);
+        fixture_push_unique(&mut filter_models, &item.task.model);
+        fixture_push_unique(&mut filter_computers, &item.task.computer);
+    }
+    for account in accounts {
+        fixture_push_unique(&mut filter_accounts, &account.name);
+        for machine in &account.machines {
+            fixture_push_unique(&mut filter_computers, machine);
+        }
+    }
+    (filter_accounts, filter_models, filter_computers)
+}
+
+fn filter_fixture_quotas(
+    accounts: Vec<Account>,
+    period: &[&FixtureUsageTask],
+    work_filtered: bool,
+    chosen_account: Option<&str>,
+    chosen_model: Option<&str>,
+    chosen_computer: Option<&str>,
+) -> Vec<AccountQuotaView> {
+    orbist_trace::skip!("Filters fixture account capacity windows by all active usage filters");
+    accounts
+        .into_iter()
+        .filter_map(|mut account| {
+            let has_task = period
+                .iter()
+                .any(|t| t.task.provider == account.provider && t.task.account == account.name);
+            if chosen_account.is_some_and(|acc| account.name != acc) {
+                return None;
+            }
+            if let Some(comp) = chosen_computer
+                && !has_task
+                && !account.machines.iter().any(|m| m == comp)
+            {
+                return None;
+            }
+            if work_filtered && !has_task {
+                return None;
+            }
+            if let Some(model) = chosen_model {
+                account.windows.retain(|window| {
+                    orbist_engine::desktop::quota_window_matches_model(
+                        window.model.as_deref(),
+                        window.pool.as_deref(),
+                        model,
+                    )
+                });
+                if !has_task && account.windows.is_empty() {
+                    return None;
+                }
+            }
+            Some(AccountQuotaView {
+                provider: account.provider,
+                account: account.name,
+                active: account.active,
+                stale: account.paused,
+                windows: account.windows,
+                balances: account.balances,
+            })
+        })
+        .collect()
+}
+
+fn filtered_fixture_daily(days: u16, period: &[&FixtureUsageTask]) -> Vec<Day> {
+    orbist_trace::skip!("Computes daily usage bars from filtered fixture tasks");
+    let max_tokens = (0..days)
+        .map(|ago| {
+            period
+                .iter()
+                .filter(|t| t.days_ago == ago)
+                .map(|t| t.tokens)
+                .sum::<u64>()
+        })
+        .max()
+        .unwrap_or(0);
+    (0..days)
+        .rev()
+        .map(|ago| {
+            let matching: Vec<&FixtureUsageTask> = period
+                .iter()
+                .copied()
+                .filter(|t| t.days_ago == ago)
+                .collect();
+            let day_tokens: u64 = matching.iter().map(|t| t.tokens).sum();
+            Day {
+                date: date(ago),
+                amount: fixture_amount(&matching, 1),
+                share: fixture_share(day_tokens, max_tokens),
+            }
+        })
+        .collect()
+}
+
+fn filtered_fixture_models(period: &[&FixtureUsageTask]) -> Vec<ModelSpend> {
+    orbist_trace::skip!("Groups filtered fixture tasks by model");
+    let mut order = Vec::<String>::new();
+    for item in period {
+        fixture_push_unique(&mut order, &item.task.model);
+    }
+    let mut groups: Vec<(String, u64, Vec<&FixtureUsageTask>)> = order
+        .into_iter()
+        .map(|model| {
+            let matching: Vec<&FixtureUsageTask> = period
+                .iter()
+                .copied()
+                .filter(|t| t.task.model == model)
+                .collect();
+            let tokens = matching.iter().map(|t| t.tokens).sum();
+            (model, tokens, matching)
+        })
+        .collect();
+    groups.sort_by_key(|(_, tokens, _)| std::cmp::Reverse(*tokens));
+    let most = groups.first().map_or(0, |(_, tokens, _)| *tokens);
+    groups
+        .into_iter()
+        .map(|(model, tokens, matching)| {
+            let provider = matching
+                .first()
+                .map_or_else(String::new, |t| t.task.provider.clone());
+            let input = format_compact_tokens(tokens / 2);
+            let output = format_compact_tokens(tokens / 10);
+            let read = format_compact_tokens(tokens / 3);
+            let write = format_compact_tokens(tokens / 15);
+            model_spend(
+                &model,
+                &provider,
+                fixture_amount(&matching, 1),
+                fixture_share(tokens, most),
+                [&input, &output, &read, &write],
+            )
+        })
+        .collect()
+}
+
+fn filtered_fixture_work_shares(period: &[&FixtureUsageTask]) -> Vec<WorkShare> {
+    orbist_trace::skip!("Groups filtered fixture tasks by project work share");
+    let total: u64 = period.iter().map(|t| t.tokens).sum();
+    let mut order = Vec::<String>::new();
+    for item in period {
+        fixture_push_unique(&mut order, item.work);
+    }
+    let mut shares: Vec<WorkShare> = order
+        .into_iter()
+        .map(|name| {
+            let tokens: u64 = period
+                .iter()
+                .filter(|t| t.work == name)
+                .map(|t| t.tokens)
+                .sum();
+            WorkShare {
+                name,
+                share: fixture_share(tokens, total),
+            }
+        })
+        .collect();
+    shares.sort_by_key(|entry| std::cmp::Reverse(entry.share));
+    shares
+}
+
 impl UsageSource for FixtureSettings {
     fn works(&self) -> Vec<String> {
         owned(&WORKS)
     }
-    fn usage(&self, days: u16, work: usize) -> UsageBoard {
+
+    fn usage_filtered(&self, days: u16, filter: UsageFilter) -> UsageBoard {
         orbist_trace::skip!("Read fixture data for the interactive settings preview");
-        let share = |name: &str, share| WorkShare {
-            name: name.to_owned(),
-            share,
-        };
-        let mut work_shares = vec![
-            share("First mate", 34),
-            share("orbist", 38),
-            share("docs-site", 19),
-            share("Other work", 9),
-        ];
-        if let Some(chosen) = WORKS.get(work).filter(|_| work > 0) {
-            work_shares.retain(|entry| entry.name == *chosen);
-        }
+        let all_tasks = fixture_usage_tasks();
         let board_accounts = intelligence().accounts;
-        UsageBoard {
-            today: Some(amount("394k", "$0.98")),
-            last_seven_days: Some(amount("3.1M", "$7.72")),
-            incomplete_dates: false,
-            context_days: Vec::new(),
-            savings: savings(days),
-            days,
-            total: amount("18.4M", "$42.10"),
-            per_day: amount("613k", "$1.40"),
-            per_task: amount("219k", "$1.36"),
-            breakdown: CostBreakdown {
-                subscription_tokens: "18.4M".to_owned(),
-                reported_api_cost: "$5.40".to_owned(),
-                estimated_api_cost: "$36.70".to_owned(),
-            },
-            quotas: board_accounts
-                .into_iter()
-                .map(|account| AccountQuotaView {
-                    provider: account.provider,
-                    account: account.name,
-                    active: account.active,
-                    stale: account.paused,
-                    windows: account.windows,
-                    balances: account.balances,
-                })
-                .collect(),
-            daily: daily(days),
-            work: work_shares,
-            models: vec![
-                model_spend(
-                    "gpt-5.5-codex",
-                    "Codex",
-                    amount("7.0M", "$17.80"),
-                    100,
-                    ["3.6M", "629k", "2.3M", "420k"],
-                ),
-                model_spend(
-                    "claude-sonnet-5-5",
-                    "Claude",
-                    amount("5.7M", "$15.10"),
-                    81,
-                    ["2.9M", "510k", "2.0M", "290k"],
-                ),
-                model_spend(
-                    "gemini-3-pro",
-                    "Antigravity",
-                    amount("3.1M", "$5.90"),
-                    44,
-                    ["1.8M", "240k", "900k", "160k"],
-                ),
-                model_spend(
-                    "composer-2",
-                    "Cursor",
-                    amount("1.7M", "$3.30"),
-                    24,
-                    ["1.0M", "150k", "480k", "70k"],
-                ),
-            ],
-            recent: recent_tasks(),
-            shortages: vec![Shortage {
+        let (filter_accounts, filter_models, filter_computers) =
+            fixture_filter_options(&all_tasks, &board_accounts);
+        if filter.is_unfiltered() {
+            return unfiltered_fixture_usage(
+                days,
+                board_accounts,
+                all_tasks,
+                filter_accounts,
+                filter_models,
+                filter_computers,
+            );
+        }
+        let chosen_work = (filter.work > 0)
+            .then(|| WORKS.get(filter.work).copied())
+            .flatten();
+        let chosen_account = (filter.account > 0)
+            .then(|| filter_accounts.get(filter.account).map(String::as_str))
+            .flatten();
+        let chosen_model = (filter.model > 0)
+            .then(|| filter_models.get(filter.model).map(String::as_str))
+            .flatten();
+        let chosen_computer = (filter.computer > 0)
+            .then(|| filter_computers.get(filter.computer).map(String::as_str))
+            .flatten();
+
+        let selected: Vec<&FixtureUsageTask> = all_tasks
+            .iter()
+            .filter(|item| {
+                orbist_engine::desktop::usage_filter_matches(
+                    chosen_work,
+                    chosen_account,
+                    chosen_model,
+                    chosen_computer,
+                    Some(item.work),
+                    &item.task.account,
+                    &item.task.model,
+                    &item.task.computer,
+                )
+            })
+            .collect();
+        let today_tasks: Vec<&FixtureUsageTask> = selected
+            .iter()
+            .copied()
+            .filter(|item| item.days_ago == 0)
+            .collect();
+        let week_tasks: Vec<&FixtureUsageTask> = selected
+            .iter()
+            .copied()
+            .filter(|item| item.days_ago < 7)
+            .collect();
+        let period: Vec<&FixtureUsageTask> = selected
+            .iter()
+            .copied()
+            .filter(|item| item.days_ago < days)
+            .collect();
+        let total_tokens: u64 = period.iter().map(|t| t.tokens).sum();
+        let reported_micros: u64 = period
+            .iter()
+            .filter(|t| t.reported)
+            .map(|t| t.cost_micros)
+            .sum();
+        let estimated_micros: u64 = period
+            .iter()
+            .filter(|t| !t.reported)
+            .map(|t| t.cost_micros)
+            .sum();
+        let quotas = filter_fixture_quotas(
+            board_accounts,
+            &period,
+            chosen_work.is_some(),
+            chosen_account,
+            chosen_model,
+            chosen_computer,
+        );
+        let shortages = if quotas.iter().any(|q| q.provider == "Claude") {
+            vec![Shortage {
                 affected: "FM3K-118 and FM3K-120".to_owned(),
                 shortfall: "Claude allowance, about 30 minutes early".to_owned(),
                 resets: None,
                 remedy: "move to Codex or wait".to_owned(),
-            }],
+            }]
+        } else {
+            Vec::new()
+        };
+        let filtered_savings = if period.is_empty() {
+            Vec::new()
+        } else {
+            savings(days)
+                .into_iter()
+                .filter(|row| {
+                    row.hooks.is_empty()
+                        || row
+                            .hooks
+                            .iter()
+                            .any(|hook| period.iter().any(|t| t.task.provider == *hook))
+                })
+                .collect()
+        };
+        UsageBoard {
+            today: (!today_tasks.is_empty()).then(|| fixture_amount(&today_tasks, 1)),
+            last_seven_days: (!week_tasks.is_empty()).then(|| fixture_amount(&week_tasks, 1)),
+            incomplete_dates: false,
+            context_days: Vec::new(),
+            savings: filtered_savings,
+            days,
+            total: fixture_amount(&period, 1),
+            per_day: fixture_amount(&period, u64::from(days)),
+            per_task: fixture_amount(&period, u64::try_from(period.len()).unwrap_or(1)),
+            breakdown: CostBreakdown {
+                subscription_tokens: format_compact_tokens(total_tokens),
+                reported_api_cost: if reported_micros > 0 {
+                    format_fixture_micros(reported_micros)
+                } else {
+                    "—".to_owned()
+                },
+                estimated_api_cost: if estimated_micros > 0 {
+                    format_fixture_micros(estimated_micros)
+                } else {
+                    "—".to_owned()
+                },
+            },
+            quotas,
+            daily: filtered_fixture_daily(days, &period),
+            work: filtered_fixture_work_shares(&period),
+            models: filtered_fixture_models(&period),
+            recent: period.iter().map(|item| item.task.clone()).collect(),
+            shortages,
             stale_as_of: None,
+            filter_accounts,
+            filter_models,
+            filter_computers,
         }
     }
 }
 
-fn recent_tasks() -> Vec<TaskSpend> {
-    orbist_trace::skip!("Builds static sample task spend rows for the preview");
-    vec![
-        task_spend(
-            "FM3K-112",
-            "Fit routing on one row",
-            "Codex",
-            ("Work", "gpt-5.5-codex", "this computer"),
-            amount("307k", "$1.84"),
-            307,
-            Tone::Fine,
-        ),
-        task_spend(
-            "FM3K-108",
-            "Compact record routing",
-            "Claude",
-            ("Personal", "claude-sonnet-5-5", "this computer"),
-            amount("475k", "$2.40"),
-            475,
-            Tone::Fine,
-        ),
-        task_spend(
-            "FM3K-097",
-            "Fix session copy symlinks",
-            "Cursor",
-            ("Pro", "composer-2", "home-server"),
-            amount("77k", "$0.31"),
-            77,
-            Tone::Failed,
-        ),
-        task_spend(
-            "FM3K-121",
-            "Codex output truncation",
-            "Codex",
-            ("Studio", "gpt-5.5-codex", "studio-mac"),
-            amount("981k", "$0.62"),
-            981,
-            Tone::Warning,
-        ),
-        task_spend(
-            "FM3K-104",
-            "Linked tool usage",
-            "Claude",
-            ("Team seat", "claude-sonnet-5-5", "studio-mac"),
-            amount("184k", "$0.95"),
-            184,
-            Tone::Fine,
-        ),
-        task_spend(
-            "FM3K-099",
-            "Trim the onboarding copy",
-            "Antigravity",
-            ("Personal", "gemini-3-pro", "this computer"),
-            amount("96k", "$0.22"),
-            96,
-            Tone::Fine,
-        ),
-        task_spend(
-            "FM3K-093",
-            "Add the export button",
-            "Claude",
-            ("Personal", "claude-sonnet-5-5", "home-server"),
-            amount("140k", "$0.70"),
-            140,
-            Tone::Fine,
-        ),
-    ]
+fn unfiltered_fixture_usage(
+    days: u16,
+    board_accounts: Vec<Account>,
+    all_tasks: Vec<FixtureUsageTask>,
+    filter_accounts: Vec<String>,
+    filter_models: Vec<String>,
+    filter_computers: Vec<String>,
+) -> UsageBoard {
+    orbist_trace::skip!("Builds the unfiltered sample UsageBoard for interactive previews");
+    let share = |name: &str, share| WorkShare {
+        name: name.to_owned(),
+        share,
+    };
+    UsageBoard {
+        today: Some(amount("394k", "$0.98")),
+        last_seven_days: Some(amount("3.1M", "$7.72")),
+        incomplete_dates: false,
+        context_days: Vec::new(),
+        savings: savings(days),
+        days,
+        total: amount("18.4M", "$42.10"),
+        per_day: amount("613k", "$1.40"),
+        per_task: amount("219k", "$1.36"),
+        breakdown: CostBreakdown {
+            subscription_tokens: "18.4M".to_owned(),
+            reported_api_cost: "$5.40".to_owned(),
+            estimated_api_cost: "$36.70".to_owned(),
+        },
+        quotas: board_accounts
+            .into_iter()
+            .map(|account| AccountQuotaView {
+                provider: account.provider,
+                account: account.name,
+                active: account.active,
+                stale: account.paused,
+                windows: account.windows,
+                balances: account.balances,
+            })
+            .collect(),
+        daily: daily(days),
+        work: vec![
+            share("First mate", 34),
+            share("orbist", 38),
+            share("docs-site", 19),
+            share("Other work", 9),
+        ],
+        models: vec![
+            model_spend(
+                "gpt-5.5-codex",
+                "Codex",
+                amount("7.0M", "$17.80"),
+                100,
+                ["3.6M", "629k", "2.3M", "420k"],
+            ),
+            model_spend(
+                "claude-sonnet-5-5",
+                "Claude",
+                amount("5.7M", "$15.10"),
+                81,
+                ["2.9M", "510k", "2.0M", "290k"],
+            ),
+            model_spend(
+                "gemini-3-pro",
+                "Antigravity",
+                amount("3.1M", "$5.90"),
+                44,
+                ["1.8M", "240k", "900k", "160k"],
+            ),
+            model_spend(
+                "composer-2",
+                "Cursor",
+                amount("1.7M", "$3.30"),
+                24,
+                ["1.0M", "150k", "480k", "70k"],
+            ),
+        ],
+        recent: all_tasks.into_iter().map(|item| item.task).collect(),
+        shortages: vec![Shortage {
+            affected: "FM3K-118 and FM3K-120".to_owned(),
+            shortfall: "Claude allowance, about 30 minutes early".to_owned(),
+            resets: None,
+            remedy: "move to Codex or wait".to_owned(),
+        }],
+        stale_as_of: None,
+        filter_accounts,
+        filter_models,
+        filter_computers,
+    }
 }
 
 impl SecretSource for FixtureSettings {

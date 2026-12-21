@@ -32,8 +32,8 @@ use crate::sources::{
     PanelEntry, PanelSource, PhoneInvite, Process, ProjectChange, ProjectSettings, ProjectSource,
     QuotaWindowView, REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource, Secret,
     SecretBoard, SecretSource, Server, Shortage, Standby, System1Config, System1Snapshot,
-    System1Usage, TailscaleState, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageSource, WorkShare,
-    WorkspaceInfo, cycle_panel, default_panels, move_panel,
+    System1Usage, TailscaleState, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageFilter,
+    UsageSource, WorkShare, WorkspaceInfo, cycle_panel, default_panels, move_panel,
 };
 
 const MATE_SLOT: &str = "mate";
@@ -2671,15 +2671,31 @@ impl Home {
     fn system1_savings(
         &self,
         since: u64,
-        chosen: Option<(NavigationTarget, &str)>,
+        chosen_work: Option<(NavigationTarget, &str)>,
+        chosen_account: Option<&str>,
+        chosen_computer: Option<&str>,
+        allowed_accounts: Option<&std::collections::BTreeSet<String>>,
         providers: &[desktop::Account],
     ) -> Vec<System1Usage> {
-        let keep = |op: &execution::Operation| match chosen {
-            None => true,
-            Some((NavigationTarget::Global, _)) => op.project == "global",
-            Some((NavigationTarget::Project(id), name)) => {
-                op.project == id.0.to_string() || op.project == name
-            }
+        orbist_trace::skip!("Filters System 1 savings by active Usage & costs filters");
+        let account_matches = |op_account: &str, chosen: &str| {
+            op_account == chosen
+                || providers.iter().any(|provider| {
+                    provider.sign_in.identity == op_account && provider.label == chosen
+                })
+        };
+        let keep = |op: &execution::Operation| {
+            let work_ok = match chosen_work {
+                None => true,
+                Some((NavigationTarget::Global, _)) => op.project == "global",
+                Some((NavigationTarget::Project(id), name)) => {
+                    op.project == id.0.to_string() || op.project == name
+                }
+            };
+            let account_ok = chosen_account.is_none_or(|acc| account_matches(&op.account, acc));
+            let computer_ok = chosen_computer.is_none_or(|comp| op.machine == comp);
+            let model_ok = allowed_accounts.is_none_or(|allowed| allowed.contains(&op.account));
+            work_ok && account_ok && computer_ok && model_ok
         };
         let slices = execution::system1_breakdown(
             &self.link.records(),
@@ -2922,43 +2938,133 @@ fn format_micros(micros: u64) -> String {
     format!("${}.{:02}", micros / 1_000_000, micros % 1_000_000 / 10_000)
 }
 
-fn recent_task_spends(
-    spends: &[desktop::Spend],
+struct EnrichedSpend {
+    spend: desktop::Spend,
+    provider: String,
+    account_label: String,
+    model: String,
+    computer: String,
+    work_target: Option<NavigationTarget>,
+    work_name: Option<String>,
+    title: String,
+}
+
+fn push_unique(list: &mut Vec<String>, value: &str) {
+    orbist_trace::skip!("Pure deduplication for usage filter options");
+    if !value.trim().is_empty() && !list.iter().any(|existing| existing == value) {
+        list.push(value.to_owned());
+    }
+}
+
+fn collect_usage_filter_options(
+    enriched: &[EnrichedSpend],
     providers: &[desktop::Account],
-    tasks: &[(String, String, String, NavigationTarget)],
-    computer: &str,
-    work: usize,
-) -> Vec<TaskSpend> {
-    orbist_trace::skip!("Projects permitted contributing task spend rows for Usage & costs");
-    let label_of = |account: &str| {
-        providers
+    quotas: &[AccountQuotaView],
+    local_computer: &str,
+) -> (Vec<String>, Vec<String>, Vec<String>) {
+    orbist_trace::skip!("Collects unfiltered usage dropdown options for account, model, computer");
+    let mut accounts = vec![tr!("All").to_owned()];
+    let mut models = vec![tr!("All").to_owned()];
+    let mut computers = vec![tr!("All").to_owned()];
+    for provider in providers {
+        push_unique(&mut accounts, &provider.label);
+        for machine in &provider.machines {
+            push_unique(&mut computers, machine);
+        }
+        if let Some(holder) = &provider.holder {
+            push_unique(&mut computers, holder);
+        }
+    }
+    for quota in quotas {
+        push_unique(&mut accounts, &quota.account);
+        for window in &quota.windows {
+            if let Some(model) = &window.model {
+                push_unique(&mut models, model);
+            }
+        }
+    }
+    for item in enriched {
+        push_unique(&mut accounts, &item.account_label);
+        push_unique(&mut models, &item.model);
+        push_unique(&mut computers, &item.computer);
+    }
+    push_unique(&mut computers, local_computer);
+    (accounts, models, computers)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn filter_account_quotas(
+    providers: &[desktop::Account],
+    quotas: Vec<AccountQuotaView>,
+    selected: &[EnrichedSpend],
+    work_filtered: bool,
+    chosen_account: Option<&str>,
+    chosen_model: Option<&str>,
+    chosen_computer: Option<&str>,
+    local_computer: &str,
+) -> (Vec<AccountQuotaView>, Vec<usize>) {
+    orbist_trace::skip!("Filters account capacity windows by all active usage filters");
+    let mut kept_quotas = Vec::new();
+    let mut kept_indices = Vec::new();
+    for (idx, (provider, mut quota)) in providers.iter().zip(quotas).enumerate() {
+        let has_selected = selected
             .iter()
-            .find(|known| known.sign_in.identity == account)
-            .map_or_else(|| account.to_owned(), |known| known.label.clone())
-    };
-    let provider = |account: &str| {
-        providers
-            .iter()
-            .find(|known| known.sign_in.identity == account)
-            .map_or_else(String::new, |known| format!("{:?}", known.sign_in.harness))
-    };
-    spends
+            .any(|item| item.spend.account == provider.sign_in.identity);
+        if chosen_account.is_some_and(|acc| quota.account != acc) {
+            continue;
+        }
+        if let Some(comp) = chosen_computer {
+            let computer_ok = has_selected
+                || provider.machines.iter().any(|m| m == comp)
+                || provider.holder.as_deref() == Some(comp)
+                || (provider.machines.is_empty()
+                    && provider.holder.is_none()
+                    && comp == local_computer);
+            if !computer_ok {
+                continue;
+            }
+        }
+        if work_filtered && !has_selected {
+            continue;
+        }
+        if let Some(model) = chosen_model {
+            let had_windows = !quota.windows.is_empty();
+            quota.windows.retain(|window| {
+                desktop::quota_window_matches_model(
+                    window.model.as_deref(),
+                    window.pool.as_deref(),
+                    model,
+                )
+            });
+            quota.stale = quota.windows.iter().any(|window| window.stale);
+            if !has_selected && (!had_windows || quota.windows.is_empty()) {
+                continue;
+            }
+        }
+        kept_quotas.push(quota);
+        kept_indices.push(idx);
+    }
+    (kept_quotas, kept_indices)
+}
+
+fn filtered_recent_tasks(period: &[EnrichedSpend], work_filtered: bool) -> Vec<TaskSpend> {
+    orbist_trace::skip!("Projects permitted contributing task spend rows with workspace privacy");
+    period
         .iter()
         .rev()
         .zip(1..)
-        .filter_map(|(spend, rank)| {
-            let info = tasks.iter().find(|(id, ..)| id == &spend.charge);
-            if work != 0 && info.is_none() {
+        .filter_map(|(item, rank)| {
+            if work_filtered && item.work_target.is_none() {
                 return None;
             }
             Some(TaskSpend {
-                key: spend.charge.clone(),
-                title: info.map_or_else(|| spend.charge.clone(), |task| task.2.clone()),
-                provider: provider(&spend.account),
-                account: label_of(&spend.account),
-                model: spend.account.clone(),
-                computer: computer.to_owned(),
-                amount: Used::of([spend]).amount(),
+                key: item.spend.charge.clone(),
+                title: item.title.clone(),
+                provider: item.provider.clone(),
+                account: item.account_label.clone(),
+                model: item.model.clone(),
+                computer: item.computer.clone(),
+                amount: Used::of([&item.spend]).amount(),
                 rank,
                 tone: Tone::Fine,
             })
@@ -2966,7 +3072,95 @@ fn recent_task_spends(
         .collect()
 }
 
+fn filtered_model_spends(
+    period: &[EnrichedSpend],
+    records: &impl orbist_fleet::Durable,
+) -> Vec<ModelSpend> {
+    orbist_trace::skip!("Groups filtered usage spends by model with token breakdowns");
+    let raw: Vec<desktop::Spend> = period.iter().map(|item| item.spend.clone()).collect();
+    let grouped_models = grouped(
+        &period
+            .iter()
+            .map(|item| (item.model.clone(), item.spend.cost))
+            .collect::<Vec<_>>(),
+    );
+    let most = grouped_models.first().map_or(0, |(_, cost)| *cost);
+    grouped_models
+        .into_iter()
+        .map(|(model, cost)| {
+            let matching: Vec<&EnrichedSpend> =
+                period.iter().filter(|item| item.model == model).collect();
+            let provider = matching
+                .first()
+                .map_or_else(String::new, |item| item.provider.clone());
+            let account_key = matching
+                .first()
+                .map_or(model.as_str(), |item| item.spend.account.as_str());
+            let parts = token_parts(records, account_key, &raw);
+            ModelSpend {
+                provider,
+                amount: Used::of(matching.iter().map(|item| &item.spend)).amount(),
+                model,
+                share: share(cost, most),
+                parts,
+            }
+        })
+        .collect()
+}
+
 impl Home {
+    fn enrich_spends(
+        &self,
+        spends: Vec<desktop::Spend>,
+        providers: &[desktop::Account],
+        tasks: &[(String, String, String, NavigationTarget)],
+        local_computer: &str,
+    ) -> Vec<EnrichedSpend> {
+        orbist_trace::skip!("Enriches usage spends with account, model, computer and work scope");
+        let mut routed_cache =
+            std::collections::BTreeMap::<String, Option<execution::Routed>>::new();
+        let mut coordinator = self.coordinator();
+        let journal = desktop::Journal(&mut coordinator);
+        spends
+            .into_iter()
+            .map(|spend| {
+                let routed = routed_cache
+                    .entry(spend.charge.clone())
+                    .or_insert_with(|| execution::routed(&journal, &spend.charge).ok().flatten())
+                    .clone();
+                let known = providers
+                    .iter()
+                    .find(|account| account.sign_in.identity == spend.account);
+                let provider =
+                    known.map_or_else(String::new, |a| format!("{:?}", a.sign_in.harness));
+                let account_label =
+                    known.map_or_else(|| spend.account.clone(), |a| a.label.clone());
+                let model = routed
+                    .as_ref()
+                    .and_then(|r| r.model.as_ref())
+                    .map_or_else(|| spend.account.clone(), |m| m.name.clone());
+                let computer = routed
+                    .as_ref()
+                    .map(|r| r.machine.as_str())
+                    .filter(|m| !m.is_empty())
+                    .map(str::to_owned)
+                    .or_else(|| known.and_then(|a| a.holder.clone()))
+                    .unwrap_or_else(|| local_computer.to_owned());
+                let info = tasks.iter().find(|(id, ..)| id == &spend.charge);
+                EnrichedSpend {
+                    title: info.map_or_else(|| spend.charge.clone(), |task| task.2.clone()),
+                    work_target: info.map(|task| task.3),
+                    work_name: info.map(|task| task.1.clone()),
+                    spend,
+                    provider,
+                    account_label,
+                    model,
+                    computer,
+                }
+            })
+            .collect()
+    }
+
     fn account_quotas(&self, providers: &[desktop::Account], now: u64) -> Vec<AccountQuotaView> {
         orbist_trace::skip!("Projects independent quota windows per account for Usage & costs");
         providers
@@ -2992,46 +3186,88 @@ impl Home {
 }
 
 impl UsageSource for Home {
-    fn usage(&self, days: u16, work: usize) -> UsageBoard {
-        orbist_trace::skip!("Read-only usage listing for display");
+    fn usage_filtered(&self, days: u16, filter: UsageFilter) -> UsageBoard {
+        orbist_trace::skip!("Read-only usage listing filtered by work, account, model, computer");
         let providers = self.accounts();
         let now = now_millis();
-        let provider = |account: &str| {
-            providers
-                .iter()
-                .find(|known| known.sign_in.identity == account)
-                .map_or_else(String::new, |known| format!("{:?}", known.sign_in.harness))
-        };
-        let quotas = self.account_quotas(&providers, now);
-        let computer = self.coordinator().identity().device_name.clone();
-        let spends = report(desktop::spends(&self.coordinator()), "read the usage");
+        let all_quotas = self.account_quotas(&providers, now);
+        let local_computer = self.coordinator().identity().device_name.clone();
+        let raw_spends = report(desktop::spends(&self.coordinator()), "read the usage");
         let targets = self.targets();
         let tasks = self.tasks(&targets);
-        let task = |charge: &str| tasks.iter().find(|(id, ..)| id == charge);
-        let chosen_entry = work.checked_sub(1).and_then(|index| targets.get(index));
+        let enriched = self.enrich_spends(raw_spends, &providers, &tasks, &local_computer);
+        let (filter_accounts, filter_models, filter_computers) =
+            collect_usage_filter_options(&enriched, &providers, &all_quotas, &local_computer);
+        let chosen_work = filter.work.checked_sub(1).and_then(|i| targets.get(i));
+        let chosen_account = (filter.account > 0)
+            .then(|| filter_accounts.get(filter.account).map(String::as_str))
+            .flatten();
+        let chosen_model = (filter.model > 0)
+            .then(|| filter_models.get(filter.model).map(String::as_str))
+            .flatten();
+        let chosen_computer = (filter.computer > 0)
+            .then(|| filter_computers.get(filter.computer).map(String::as_str))
+            .flatten();
+
+        let selected: Vec<EnrichedSpend> = enriched
+            .into_iter()
+            .filter(|item| {
+                let work_ok =
+                    chosen_work.is_none_or(|(_, target)| item.work_target == Some(*target));
+                work_ok
+                    && desktop::usage_filter_matches(
+                        None,
+                        chosen_account,
+                        chosen_model,
+                        chosen_computer,
+                        None,
+                        &item.account_label,
+                        &item.model,
+                        &item.computer,
+                    )
+            })
+            .collect();
+        let selected_raw: Vec<desktop::Spend> =
+            selected.iter().map(|item| item.spend.clone()).collect();
+        let (today_amount, week_amount, incomplete_dates) = recent_usage(&selected_raw, now);
 
         let day = now / DAY;
         let since = day.saturating_sub(u64::from(days.max(1)) - 1);
+        let period: Vec<EnrichedSpend> = selected
+            .into_iter()
+            .filter(|item| item.spend.at.is_none_or(|at| at / DAY >= since))
+            .collect();
+        let period_raw: Vec<desktop::Spend> =
+            period.iter().map(|item| item.spend.clone()).collect();
+        let (quotas, kept_provider_idx) = filter_account_quotas(
+            &providers,
+            all_quotas,
+            &period,
+            chosen_work.is_some(),
+            chosen_account,
+            chosen_model,
+            chosen_computer,
+            &local_computer,
+        );
+        let kept_providers: Vec<desktop::Account> = kept_provider_idx
+            .into_iter()
+            .map(|idx| providers[idx].clone())
+            .collect();
+        let allowed_model_accounts = chosen_model.map(|_| {
+            period
+                .iter()
+                .map(|item| item.spend.account.clone())
+                .collect::<std::collections::BTreeSet<_>>()
+        });
         let savings = self.system1_savings(
             since,
-            chosen_entry.map(|(name, target)| (*target, name.as_str())),
+            chosen_work.map(|(name, target)| (*target, name.as_str())),
+            chosen_account,
+            chosen_computer,
+            allowed_model_accounts.as_ref(),
             &providers,
         );
-        let selected: Vec<_> = spends
-            .into_iter()
-            .filter(|spend| {
-                work == 0
-                    || chosen_entry.is_some_and(|(_, target)| {
-                        task(&spend.charge).is_some_and(|task| task.3 == *target)
-                    })
-            })
-            .collect();
-        let (today_amount, week_amount, incomplete_dates) = recent_usage(&selected, now);
-        let spends: Vec<_> = selected
-            .into_iter()
-            .filter(|spend| spend.at.is_none_or(|at| at / DAY >= since))
-            .collect();
-        let used = Used::of(&spends);
+        let used = Used::of(&period_raw);
         let total = used.tokens;
         let breakdown = CostBreakdown {
             subscription_tokens: used.tokens.to_string(),
@@ -3042,19 +3278,30 @@ impl UsageSource for Home {
                 .estimated_money
                 .map_or_else(|| "—".to_owned(), format_micros),
         };
-        let by = |key: &dyn Fn(&desktop::Spend) -> String| costs_by(&spends, key);
-        let works = by(&|spend| {
-            task(&spend.charge).map_or_else(|| tr!("Other work").to_owned(), |task| task.1.clone())
-        });
-        let accounts = by(&|spend| spend.account.clone());
-        let most = accounts.first().map_or(0, |(_, cost)| *cost);
-        let charged = by(&|spend| spend.charge.clone()).len();
+        let works = grouped(
+            &period
+                .iter()
+                .map(|item| {
+                    (
+                        item.work_name
+                            .clone()
+                            .unwrap_or_else(|| tr!("Other work").to_owned()),
+                        item.spend.cost,
+                    )
+                })
+                .collect::<Vec<_>>(),
+        );
+        let charged = costs_by(&period_raw, &|spend| spend.charge.clone()).len();
         let records = self.link.records();
         UsageBoard {
             today: today_amount,
             last_seven_days: week_amount,
             incomplete_dates,
-            context_days: chosen_entry.map_or_else(|| self.context_days(since), |_| Vec::new()),
+            context_days: if filter.is_unfiltered() {
+                self.context_days(since)
+            } else {
+                Vec::new()
+            },
             savings,
             days,
             total: used.amount(),
@@ -3062,7 +3309,7 @@ impl UsageSource for Home {
             per_task: used.split(u64::try_from(charged).unwrap_or(1)).amount(),
             breakdown,
             quotas,
-            daily: daily(&spends, days),
+            daily: daily(&period_raw, days),
             work: works
                 .into_iter()
                 .map(|(name, cost)| WorkShare {
@@ -3070,26 +3317,16 @@ impl UsageSource for Home {
                     share: share(cost, total),
                 })
                 .collect(),
-            models: accounts
-                .into_iter()
-                .map(|(account, cost)| {
-                    let parts = token_parts(&records, &account, &spends);
-                    ModelSpend {
-                        provider: provider(&account),
-                        amount: Used::of(spends.iter().filter(|spend| spend.account == account))
-                            .amount(),
-                        model: account,
-                        share: share(cost, most),
-                        parts,
-                    }
-                })
-                .collect(),
-            recent: recent_task_spends(&spends, &providers, &tasks, &computer, work),
-            shortages: providers
+            models: filtered_model_spends(&period, &records),
+            recent: filtered_recent_tasks(&period, chosen_work.is_some()),
+            shortages: kept_providers
                 .iter()
                 .filter_map(|account| self.shortage(account))
                 .collect(),
-            stale_as_of: self.stale_as_of(&providers),
+            stale_as_of: self.stale_as_of(&kept_providers),
+            filter_accounts,
+            filter_models,
+            filter_computers,
         }
     }
 

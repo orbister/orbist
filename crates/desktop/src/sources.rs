@@ -697,6 +697,21 @@ pub struct TaskSpend {
     pub tone: Tone,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UsageFilter {
+    pub work: usize,
+    pub account: usize,
+    pub model: usize,
+    pub computer: usize,
+}
+
+impl UsageFilter {
+    #[must_use]
+    pub const fn is_unfiltered(self) -> bool {
+        self.work == 0 && self.account == 0 && self.model == 0 && self.computer == 0
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UsageBoard {
     pub today: Option<Amount>,
@@ -716,6 +731,9 @@ pub struct UsageBoard {
     pub recent: Vec<TaskSpend>,
     pub shortages: Vec<Shortage>,
     pub stale_as_of: Option<String>,
+    pub filter_accounts: Vec<String>,
+    pub filter_models: Vec<String>,
+    pub filter_computers: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -729,7 +747,17 @@ pub struct Shortage {
 pub const PERIODS: [u16; 3] = [7, 30, 90];
 
 pub trait UsageSource {
-    fn usage(&self, days: u16, work: usize) -> UsageBoard;
+    fn usage(&self, days: u16, work: usize) -> UsageBoard {
+        orbist_trace::skip!("Delegates legacy work-only usage query to four-way filtered usage");
+        self.usage_filtered(
+            days,
+            UsageFilter {
+                work,
+                ..UsageFilter::default()
+            },
+        )
+    }
+    fn usage_filtered(&self, days: u16, filter: UsageFilter) -> UsageBoard;
     fn works(&self) -> Vec<String>;
 }
 

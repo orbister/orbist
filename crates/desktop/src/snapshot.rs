@@ -240,7 +240,7 @@ fn settings_state(name: &str) -> Option<State> {
             state.prepare = Some(|shell, window, cx| {
                 shell.show_settings(SettingsTab::Usage, window, cx);
                 shell.run_setting(&Intent::UsageAccount(4), window, cx);
-                shell.run_setting(&Intent::UsageTask(Some(3)), window, cx);
+                shell.run_setting(&Intent::UsageTask(Some(0)), window, cx);
             });
             state.tab = None;
         }
