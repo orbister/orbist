@@ -1333,7 +1333,7 @@ _version: 1
 "Why": "السبب"
 "Why you": "لماذا أنت"
 "Why you: {why}": "لماذا أنت: {why}"
-"Window preview: {a0} panels left, {a1} panels right": "معاينة النافذة: {a0} لوحة يسارًا و{a1} لوحة يمينًا"
+"Window preview: {a0} left, {a1} right": "معاينة النافذة: {a0} يسارًا و{a1} يمينًا"
 "Window wash": "تلوين النافذة"
 "Windows": "Windows"
 "Witness": "شاهد"

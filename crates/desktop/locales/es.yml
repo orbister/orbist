@@ -1610,7 +1610,7 @@ _version: 1
 "Why": "Por qué"
 "Why you": "Por qué tú"
 "Why you: {why}": "Por qué tú: {why}"
-"Window preview: {a0} panels left, {a1} panels right": "Vista previa de la ventana: {a0} paneles a la izquierda y {a1} a la derecha"
+"Window preview: {a0} left, {a1} right": "Vista previa de la ventana: {a0} a la izquierda y {a1} a la derecha"
 "Window wash": "Velo de la ventana"
 "Windows": "Windows"
 "Work in a folder on my computer": "Trabajar en una carpeta de mi computadora"

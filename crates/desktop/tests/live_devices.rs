@@ -1740,7 +1740,7 @@ fn panels_persist_across_restart_and_stay_local_with_remote_selected(cx: &mut Te
         assert_seen(
             cx,
             &[
-                "Window preview: 3 panels left, 3 panels right",
+                "Window preview: 3 left, 3 right",
                 "Default layout · On this computer",
             ],
         );
@@ -1751,7 +1751,7 @@ fn panels_persist_across_restart_and_stay_local_with_remote_selected(cx: &mut Te
         assert_seen(
             cx,
             &[
-                "Window preview: 1 panels left, 4 panels right",
+                "Window preview: 1 left, 4 right",
                 "1 left · 4 right · 2 hidden",
                 "Customized · On this computer",
                 "Activity: left rail, Hidden",
@@ -1777,7 +1777,7 @@ fn panels_persist_across_restart_and_stay_local_with_remote_selected(cx: &mut Te
         assert_seen(
             cx,
             &[
-                "Window preview: 1 panels left, 4 panels right",
+                "Window preview: 1 left, 4 right",
                 "1 left · 4 right · 2 hidden",
                 "Customized · On this computer",
                 "Activity: left rail, Hidden",
@@ -1789,7 +1789,7 @@ fn panels_persist_across_restart_and_stay_local_with_remote_selected(cx: &mut Te
         assert_seen(
             cx,
             &[
-                "Window preview: 3 panels left, 3 panels right",
+                "Window preview: 3 left, 3 right",
                 "3 left · 3 right · 1 hidden",
                 "Default layout · On this computer",
             ],
@@ -1802,7 +1802,7 @@ fn panels_persist_across_restart_and_stay_local_with_remote_selected(cx: &mut Te
         assert_seen(
             cx,
             &[
-                "Window preview: 3 panels left, 3 panels right",
+                "Window preview: 3 left, 3 right",
                 "Default layout · On this computer",
                 "Activity: left rail, Collapsed",
                 "Tasks: left rail, Collapsed",

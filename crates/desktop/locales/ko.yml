@@ -1335,7 +1335,7 @@ _version: 1
 "Why": "이유"
 "Why you": "사용자가 필요한 이유"
 "Why you: {why}": "사용자가 필요한 이유: {why}"
-"Window preview: {a0} panels left, {a1} panels right": "창 미리보기: 왼쪽 패널 {a0}개, 오른쪽 패널 {a1}개"
+"Window preview: {a0} left, {a1} right": "창 미리보기: 왼쪽 {a0}개, 오른쪽 {a1}개"
 "Window wash": "창 색조"
 "Windows": "Windows"
 "Witness": "참관자"

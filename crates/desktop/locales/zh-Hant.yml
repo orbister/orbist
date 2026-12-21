@@ -1319,7 +1319,7 @@ _version: 1
 "Why": "原因"
 "Why you": "為甚麼需要你"
 "Why you: {why}": "為甚麼需要你：{why}"
-"Window preview: {a0} panels left, {a1} panels right": "視窗預覽：左側 {a0} 個面板，右側 {a1} 個面板"
+"Window preview: {a0} left, {a1} right": "視窗預覽：左側 {a0} 個，右側 {a1} 個"
 "Window wash": "視窗底色"
 "Windows": "Windows"
 "Witness": "見證機"

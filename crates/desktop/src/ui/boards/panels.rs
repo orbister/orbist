@@ -152,7 +152,7 @@ fn preview_rail(entries: &[PanelEntry], right: bool) -> gpui::Div {
 fn miniature(entries: &[PanelEntry], summary: PanelLayoutSummary) -> AnyElement {
     orbist_trace::skip!("Render the current panel layout without changing it");
     let spoken = SharedString::from(tr!(
-        "Window preview: {a0} panels left, {a1} panels right",
+        "Window preview: {a0} left, {a1} right",
         a0 = summary.left_visible,
         a1 = summary.right_visible
     ));

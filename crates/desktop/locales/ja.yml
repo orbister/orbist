@@ -1335,7 +1335,7 @@ _version: 1
 "Why": "理由"
 "Why you": "あなたが必要な理由"
 "Why you: {why}": "あなたが必要な理由：{why}"
-"Window preview: {a0} panels left, {a1} panels right": "ウィンドウプレビュー：左に {a0} パネル、右に {a1} パネル"
+"Window preview: {a0} left, {a1} right": "ウィンドウプレビュー：左 {a0}、右 {a1}"
 "Window wash": "ウインドウの色合い"
 "Windows": "Windows"
 "Witness": "監視役"

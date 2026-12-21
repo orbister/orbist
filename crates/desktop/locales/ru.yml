@@ -1335,7 +1335,7 @@ _version: 1
 "Why": "Почему"
 "Why you": "Почему вы"
 "Why you: {why}": "Почему вы: {why}"
-"Window preview: {a0} panels left, {a1} panels right": "Предпросмотр окна: панелей слева — {a0}, справа — {a1}"
+"Window preview: {a0} left, {a1} right": "Предпросмотр окна: слева — {a0}, справа — {a1}"
 "Window wash": "Тонировка окна"
 "Windows": "Windows"
 "Witness": "Свидетель"

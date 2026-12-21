@@ -1353,7 +1353,7 @@ _version: 1
 "Why": "Why"
 "Why you": "Why you"
 "Why you: {why}": "Why you: {why}"
-"Window preview: {a0} panels left, {a1} panels right": "Window preview: {a0} panels left, {a1} panels right"
+"Window preview: {a0} left, {a1} right": "Window preview: {a0} left, {a1} right"
 "Window wash": "Window wash"
 "Windows": "Windows"
 "Witness": "Witness"

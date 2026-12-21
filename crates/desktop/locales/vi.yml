@@ -1335,7 +1335,7 @@ _version: 1
 "Why": "Lý do"
 "Why you": "Vì sao cần bạn"
 "Why you: {why}": "Vì sao cần bạn: {why}"
-"Window preview: {a0} panels left, {a1} panels right": "Xem trước cửa sổ: {a0} bảng bên trái, {a1} bảng bên phải"
+"Window preview: {a0} left, {a1} right": "Xem trước cửa sổ: {a0} bên trái, {a1} bên phải"
 "Window wash": "Lớp phủ cửa sổ"
 "Windows": "Windows"
 "Witness": "Nhân chứng"

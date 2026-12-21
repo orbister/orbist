@@ -66,21 +66,18 @@ fn preview_updates_immediately_and_restores_defaults(cx: &mut TestAppContext) {
     assert_seen(
         cx,
         &[
-            "Window preview: 3 panels left, 3 panels right",
+            "Window preview: 3 left, 3 right",
             "3 left · 3 right · 1 hidden",
             "Default layout · On this computer",
         ],
     );
-    assert!(
-        center_of(cx, "Window preview: 3 panels left, 3 panels right").y
-            < center_of(cx, "Left Top").y
-    );
+    assert!(center_of(cx, "Window preview: 3 left, 3 right").y < center_of(cx, "Left Top").y);
 
     click(cx, "Activity: Collapsed");
     assert_seen(
         cx,
         &[
-            "Window preview: 2 panels left, 3 panels right",
+            "Window preview: 2 left, 3 right",
             "2 left · 3 right · 2 hidden",
             "Customized · On this computer",
         ],
@@ -91,7 +88,7 @@ fn preview_updates_immediately_and_restores_defaults(cx: &mut TestAppContext) {
     assert_seen(
         cx,
         &[
-            "Window preview: 1 panels left, 4 panels right",
+            "Window preview: 1 left, 4 right",
             "1 left · 4 right · 2 hidden",
             "Tasks: right rail, Collapsed",
         ],
@@ -101,7 +98,7 @@ fn preview_updates_immediately_and_restores_defaults(cx: &mut TestAppContext) {
     assert_seen(
         cx,
         &[
-            "Window preview: 3 panels left, 3 panels right",
+            "Window preview: 3 left, 3 right",
             "3 left · 3 right · 1 hidden",
             "Default layout · On this computer",
             "Tasks: left rail, Collapsed",

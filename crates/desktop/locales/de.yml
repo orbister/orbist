@@ -1335,7 +1335,7 @@ _version: 1
 "Why": "Warum"
 "Why you": "Warum du"
 "Why you: {why}": "Warum du: {why}"
-"Window preview: {a0} panels left, {a1} panels right": "Fenstervorschau: {a0} Bereiche links, {a1} Bereiche rechts"
+"Window preview: {a0} left, {a1} right": "Fenstervorschau: {a0} links, {a1} rechts"
 "Window wash": "Fenstertönung"
 "Windows": "Windows"
 "Witness": "Zeuge"
