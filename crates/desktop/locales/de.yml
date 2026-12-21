@@ -2026,3 +2026,6 @@ _version: 1
 "Enter a service name.": "Dienstnamen eingeben."
 "This page is unavailable on {name}. Choose this computer to continue.": "Diese Seite ist auf {name} nicht verfügbar. Diesen Computer auswählen, um fortzufahren."
 "Loading device settings…": "Geräteeinstellungen werden geladen…"
+
+"{title} · device verification": "{title} · Geräteprüfung"
+"Ask your first mate…": "Frag deinen ersten Offizier…"
