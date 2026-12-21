@@ -18,6 +18,8 @@ use crate::sources::{
     Trace, Turn, UsageBoard, UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
 };
 
+type SkillsFolderOutcome = Result<(String, bool, Option<String>), String>;
+
 pub struct FixtureSettings {
     pub fleet: RefCell<fleet::View>,
     pub(crate) cloud: RefCell<orbist_protocol::cloud::CloudView>,
@@ -36,7 +38,7 @@ pub struct FixtureSettings {
     secrets: RefCell<SecretBoard>,
     pub end_access_error: RefCell<Option<String>>,
     pub device_config_supported: std::cell::Cell<bool>,
-    pub open_skills_folder_result: RefCell<Option<Result<(String, bool, Option<String>), String>>>,
+    pub open_skills_folder_result: RefCell<Option<SkillsFolderOutcome>>,
     integrations: RefCell<Vec<Integration>>,
     panels: RefCell<Vec<PanelEntry>>,
     runbooks: RefCell<Vec<Runbook>>,
@@ -462,10 +464,7 @@ impl FixtureSettings {
         self.intelligence.borrow_mut().accounts.clear();
     }
 
-    pub fn set_open_skills_folder_result(
-        &self,
-        result: Option<Result<(String, bool, Option<String>), String>>,
-    ) {
+    pub fn set_open_skills_folder_result(&self, result: Option<SkillsFolderOutcome>) {
         orbist_trace::skip!("Injects fixture skills folder opener outcome for tests");
         *self.open_skills_folder_result.borrow_mut() = result;
     }
@@ -522,14 +521,33 @@ fn preview_general() -> GeneralView {
     }
 }
 
+fn default_secrets() -> SecretBoard {
+    orbist_trace::skip!("Builds sample secret metadata without values");
+    let secret = |name: &str, use_note: &str, protected| Secret {
+        name: name.to_owned(),
+        use_note: use_note.to_owned(),
+        protected,
+    };
+    SecretBoard {
+        keyring: "system keyring".to_owned(),
+        unlocked: true,
+        secrets: vec![
+            secret("NPM_TOKEN", "codex may use it for FM3K-121", false),
+            secret("STRIPE_TEST_KEY", "codex may use it for FM3K-112", false),
+            secret("SENTRY_DSN", "claude may use it for FM3K-108", false),
+            secret("OPENAI_API_KEY", "not in use", false),
+            secret("DEPLOY_SSH_KEY", "not in use", true),
+            secret("PROD_DB_URL", "not in use", true),
+        ],
+        sites: vec![("linear.app".to_owned(), 2), ("vercel.com".to_owned(), 3)],
+        scopes: Vec::new(),
+        reads: vec![8, 3, 14, 6, 4, 19, 11, 2, 7, 16, 5, 9, 4, 13],
+    }
+}
+
 impl Default for FixtureSettings {
     fn default() -> Self {
         orbist_trace::skip!("Fixture defaults only");
-        let secret = |name: &str, use_note: &str, protected| Secret {
-            name: name.to_owned(),
-            use_note: use_note.to_owned(),
-            protected,
-        };
         Self {
             general: RefCell::new(preview_general()),
             appearance: RefCell::new(Appearance {
@@ -593,21 +611,7 @@ impl Default for FixtureSettings {
             models: RefCell::new(models()),
             intelligence: RefCell::new(intelligence()),
             forge: RefCell::default(),
-            secrets: RefCell::new(SecretBoard {
-                keyring: "system keyring".to_owned(),
-                unlocked: true,
-                secrets: vec![
-                    secret("NPM_TOKEN", "codex may use it for FM3K-121", false),
-                    secret("STRIPE_TEST_KEY", "codex may use it for FM3K-112", false),
-                    secret("SENTRY_DSN", "claude may use it for FM3K-108", false),
-                    secret("OPENAI_API_KEY", "not in use", false),
-                    secret("DEPLOY_SSH_KEY", "not in use", true),
-                    secret("PROD_DB_URL", "not in use", true),
-                ],
-                sites: vec![("linear.app".to_owned(), 2), ("vercel.com".to_owned(), 3)],
-                scopes: Vec::new(),
-                reads: vec![8, 3, 14, 6, 4, 19, 11, 2, 7, 16, 5, 9, 4, 13],
-            }),
+            secrets: RefCell::new(default_secrets()),
             end_access_error: RefCell::new(None),
             device_config_supported: std::cell::Cell::new(true),
             open_skills_folder_result: RefCell::new(None),

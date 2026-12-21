@@ -3,10 +3,8 @@
 Verdict: pass
 Score: 92
 Majors: 0
-Desktop tree: `7f2eb7b83925c7db617b356bc8d1b1fde33fc0ea`
+Desktop tree: `04dbba144e2f882139ad80a27247b338f431432d`
 
-1. Title block (board: count line level with subtitle): capture sets count level with title. Minor.
-2. Icons for Moving from kunchenguid/firstmate (board: arrow, capture chevron), Lessons, Programs, Advanced architecture differ. Minor.
-3. Make your own tile (board: grey label): label slightly brighter. Minor.
-4. Capture continues past the Folder row with a Remember this section not on the board. Not a defect.
-5. Matches: three-column tile grid, switch per tile with grey knob when off, ember experimental tags with text, View links, dashed Make your own, Yours group, Folder row.
+1. Renamed to Skills (`18 built in · 2 yours`) with Built in, Yours, New skill dashed tile and Folder (`~/.local/state/orbist/skills`, `Open folder`).
+2. Three-column tile grid, switch per tile, ember experimental badges, View/Make your own/Edit links all fit cleanly with no overflow or clipping.
+3. Title block count sits level with title. Minor.

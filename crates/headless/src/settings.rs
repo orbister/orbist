@@ -2166,7 +2166,7 @@ mod tests {
         });
         assert!(!called);
         let error = result.err().ok_or("expected folder creation error")?;
-        assert!(!error.is_empty());
+        assert_ne!(error, "");
         assert_eq!(std::fs::read_to_string(&blocker)?, "occupied");
         Ok(())
     }
