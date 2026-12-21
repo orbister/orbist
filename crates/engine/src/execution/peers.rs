@@ -12,7 +12,7 @@ pub enum LocalPeer {
 struct Process {
     parent: u32,
     started: u64,
-    marked: bool,
+    marked: Option<bool>,
 }
 
 const MARKER: &str = "ORBIST_MANAGED_RUN=1";
@@ -26,6 +26,7 @@ fn classify(
     orbist_trace::skip!("Pure classification of kernel-provided local process ancestry");
     let mut visited = BTreeSet::new();
     let mut child_started = u64::MAX;
+    let readable = snapshot.get(&pid).is_some_and(|peer| peer.marked.is_some());
     while pid != 0 && visited.insert(pid) {
         let Some(process) = snapshot.get(&pid) else {
             return LocalPeer::Unknown;
@@ -33,11 +34,15 @@ fn classify(
         if process.started == 0 || process.started > child_started {
             return LocalPeer::Unknown;
         }
-        if process.marked || runs.get(&pid) == Some(&process.started) {
+        if process.marked == Some(true) || runs.get(&pid) == Some(&process.started) {
             return LocalPeer::Managed;
         }
         if pid == 1 || process.parent == 0 {
-            return LocalPeer::Owner;
+            return if readable {
+                LocalPeer::Owner
+            } else {
+                LocalPeer::Unknown
+            };
         }
         child_started = process.started;
         pid = process.parent;
@@ -82,17 +87,17 @@ fn snapshot(pid: u32) -> BTreeMap<u32, Process> {
                         .starts_with("orbist-run-")
                 })
             });
-            if !managed_group && marker.is_err() {
-                return rows;
-            }
-            managed_group
-                || marker.is_ok_and(|bytes| {
+            if managed_group {
+                Some(true)
+            } else {
+                marker.ok().map(|bytes| {
                     bytes
                         .split(|byte| *byte == 0)
                         .any(|field| field == MARKER.as_bytes())
                 })
+            }
         } else {
-            false
+            None
         };
         rows.insert(
             cursor,
@@ -127,7 +132,8 @@ fn snapshot(pid: u32) -> BTreeMap<u32, Process> {
                 Process {
                     parent: process.parent().map_or(0, Pid::as_u32),
                     started: process.start_time(),
-                    marked: process.environ().iter().any(|entry| entry == MARKER),
+                    marked: (!process.environ().is_empty())
+                        .then(|| process.environ().iter().any(|entry| entry == MARKER)),
                 },
             )
         })
@@ -206,7 +212,7 @@ mod tests {
         let row = |parent, started, marked| Process {
             parent,
             started,
-            marked,
+            marked: Some(marked),
         };
         let mut rows = BTreeMap::from([
             (1, row(0, 1, false)),
@@ -215,6 +221,25 @@ mod tests {
         ]);
         assert_eq!(classify(2, &rows, &runs), LocalPeer::Managed);
         assert_eq!(classify(3, &rows, &runs), LocalPeer::Managed);
+        rows.insert(
+            3,
+            Process {
+                parent: 2,
+                started: 11,
+                marked: None,
+            },
+        );
+        assert_eq!(classify(3, &rows, &runs), LocalPeer::Managed);
+        rows.insert(
+            3,
+            Process {
+                parent: 1,
+                started: 11,
+                marked: None,
+            },
+        );
+        assert_eq!(classify(3, &rows, &runs), LocalPeer::Unknown);
+        rows.insert(3, row(2, 11, false));
         rows.insert(2, row(1, 12, false));
         assert_eq!(classify(2, &rows, &runs), LocalPeer::Owner);
         assert_eq!(classify(3, &rows, &runs), LocalPeer::Unknown);
@@ -243,7 +268,7 @@ fn managed_instances_are_never_owners() {
             Process {
                 parent: 0,
                 started: root,
-                marked: false,
+                marked: Some(false),
             },
         ),
         (
@@ -251,7 +276,7 @@ fn managed_instances_are_never_owners() {
             Process {
                 parent: 1,
                 started: child,
-                marked,
+                marked: Some(marked),
             },
         ),
     ]);

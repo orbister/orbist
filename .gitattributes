@@ -12,3 +12,6 @@ android/app/src/main/res/xml/locales_config.xml linguist-generated
 android/app/src/main/assets/cards/** linguist-generated
 android/app/src/main/assets/licenses/tailscale-NOTICE.txt linguist-generated
 crates/engine/tests/fixtures/inventory/** -text -whitespace
+crates/desktop/locales/*.yml merge=union
+crates/desktop/tests/i02_*.allow merge=union
+CHANGELOG.md merge=union
