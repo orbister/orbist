@@ -66,6 +66,9 @@ called cargo --locked xtask proofs
 called cargo --locked xtask scenarios --require-all --no-pending
 called cargo --locked xtask wire-compat
 called cargo --locked xtask engine-plan
+called python3 scripts/ci_tests.py --scope
+called cargo --locked xtask locales
+called cargo --locked xtask layout-tests
 called cargo --locked xtask verdicts
 called cargo --locked xtask reuse
 called cargo clippy --locked --workspace --all-targets --all-features --keep-going -- -D warnings
@@ -97,12 +100,42 @@ reject() {
     [[ $status == 2 && $(<rejected) != *'==>'* ]]
 }
 CI=true reject --quick
+CI=true reject --push
 GITHUB_ACTIONS=true reject --quick
 reject --ci-lint
 reject --skip-gates
 reject --unknown
 reject --quick extra
 reject --local --quick
+
+git -C main update-ref refs/remotes/origin/main HEAD
+export HEAVY_ACTIVE=1
+"$check" --push > push
+diff -u - <(grep '^called ' push) <<'CALLS'
+called python3 -B scripts/check-toml
+called cargo --locked xtask no-comments
+called cargo --locked xtask trace-coverage
+called python3 scripts/ci_tests.py --scope
+called cargo --locked xtask locales
+called cargo --locked xtask layout-tests
+called cargo --locked xtask verdicts
+CALLS
+grep -qx '0 of 10 checks failed.' push
+mkdir -p main/crates/desktop/src
+printf '[package]\nname = "orbist-desktop"\n[[bin]]\nname = "orbist"\n' > main/crates/desktop/Cargo.toml
+touch main/crates/desktop/src/lib.rs
+if TRACE_STATUS=8 "$check" --push > push 2>&1; then exit 1; fi
+grep -qx 'called cargo clippy --locked -p orbist-desktop --all-targets --all-features --keep-going -- -D warnings' push
+grep -qxE 'FAIL Debug trace coverage \(exit 8\) \[[0-9]+s\]' push
+grep -qx '1 of 11 checks failed.' push
+if FMT_STATUS=7 "$check" --push > push 2>&1; then exit 1; fi
+grep -qx 'called cargo fmt --all' push
+grep -qxE 'FAIL Rust format \(exit 7\) \[[0-9]+s\]' push
+git -C main update-ref -d refs/remotes/origin/main
+if "$check" --push > push 2>&1; then exit 1; fi
+grep -q 'Fetch it first' push
+rm -r main/crates
+unset HEAVY_ACTIVE
 
 if TRACE_STATUS=8 "$check" --quick > uncovered 2>&1; then exit 1; fi
 grep -qxE 'FAIL Debug trace coverage \(exit 8\) \[[0-9]+s\]' uncovered

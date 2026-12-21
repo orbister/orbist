@@ -1,0 +1,84 @@
+zh-Hans,zh-Hant: 1 skill
+zh-Hans,zh-Hant: Actions
+zh-Hans,zh-Hant: Add a phone: dialog
+zh-Hans,zh-Hant: Add a project
+zh-Hans,zh-Hant: Add a project and its first mate appears here with the computer it runs on.
+zh-Hans,zh-Hant: Address
+zh-Hans,zh-Hant: Current page: {name}
+zh-Hans,zh-Hant: Device approval and revocation
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Device: {label} · Offline
+zh-Hans,zh-Hant: Disable
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: End access for {name}? Affected use: {use_note}
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Enter a secret name and value.
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Enter a service name.
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Estimated savings · last 30 days
+ar,de,es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Google Gemini Decision 1
+ar,de,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: InFlight
+zh-Hans,zh-Hant: It must be paired again to reconnect.
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Last 7 days · UTC
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Leave the key blank to reuse the key saved for this exact URL.
+zh-Hans,zh-Hant: Lets this phone approve and revoke other devices.
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Loading device settings…
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Next: {next}
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: No action assigned
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: No dated usage recorded
+zh-Hans,zh-Hant: No first mates yet
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: No matching pages. Try another search.
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: No matching shortcuts. Try another search.
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: No occurrence found. Check the time and time zone.
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: No savings recorded yet. Usage appears after System 1 runs.
+zh-Hans,zh-Hant: No skills
+ar,de,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: NoWork
+zh-Hans,zh-Hant: Nothing here yet
+ar,de,es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: ORB-123 · 2m
+ar,de,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: OutsideHours
+zh-Hans,zh-Hant: Preparing the invitation…
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Press a shortcut to see its action.
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Provider: {name}
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Ready
+zh-Hans,zh-Hant: Remove this phone
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Review is ready
+ar,de,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: RollbackConflict
+ar,de,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: RolledBack
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Runs when a matching event arrives.
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Sample task · Your changes appear here as you adjust appearance.
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Some usage has no date and is excluded from these totals.
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Some usage has no date or a future date and is excluded from these totals.
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: System 1 uses smaller models and local rules to reduce token use. Provider calls may incur costs.
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: This page is unavailable on {name}. Choose this computer to continue.
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Today · UTC
+ar,de,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Updated(false)
+ar,de,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Updated(true)
+ar: When work pauses, stops or asks you first.
+ar: Where each kind of task goes first, and what it falls back to.
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Work: {scope}
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Would run: {name}
+ar,de,es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Wrapped
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: computers pairing workers
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: cost unavailable
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: credentials keys vault
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: folders repositories access
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: intelligence providers subscriptions
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: layout rails visibility
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: limits budgets approvals
+ar,de,es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: macOS fseventsd
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: models assignments reasoning
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: models system 1 decisions savings
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: schedules triggers rules
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: services mcp tools
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: shortcuts keys bindings
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: startup notifications updates files dictation
+ar,de,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: target-login
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: theme fonts color size motion
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: usage quotas spend
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: workflows guidance steps
+ar,de,es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: {a0} · localhost:5173
+zh-Hans,zh-Hant: {count} skills
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: {left} remaining · units unavailable
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: {left} remaining · units unavailable · stale
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: {method} · CLI {version} · Use on {others}
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: {name}: Cancel ending access
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: {name}: Confirm ending access
+zh-Hans,zh-Hant: {name}: Phone details
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: {tokens} tokens · {cost}
+es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: {used}% used
