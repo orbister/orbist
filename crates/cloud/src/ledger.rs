@@ -67,8 +67,9 @@ pub struct Usage {
 impl Usage {
     fn check_month(&self, month: Month) -> Result<(), Reason> {
         orbist_trace::skip!("Checks the month after webhook deduplication");
+        let next = month.0.checked_add(1).ok_or(Reason::Invalid)?;
         if let Some(reset) = self.reset {
-            if month.0 + 1 < reset.0 {
+            if next < reset.0 {
                 return Err(Reason::Stale);
             }
             if month.0 < reset.0 && self.used >= self.limit {
@@ -86,7 +87,11 @@ impl Usage {
     }
     fn check_storage(&self, size: u64) -> Result<(), Reason> {
         orbist_trace::skip!("Checks new copy size before the ledger transaction commits");
-        if size > self.limit - self.used {
+        if self
+            .used
+            .checked_add(size)
+            .is_none_or(|total| total > self.limit)
+        {
             return Err(Reason::Full(self.resource));
         }
         Ok(())
@@ -134,6 +139,7 @@ impl Ledger {
         )?)
     }
     pub fn usage(&self, resource: Resource) -> Result<Usage, Reason> {
+        orbist_trace::skip!("Reads storage and slot counts without exposing membership");
         let mut usage = Usage::empty(resource);
         usage.used = match resource {
             Resource::Storage => {
@@ -142,7 +148,9 @@ impl Ledger {
             }
             Resource::Webhooks => {
                 let (month,count):(Option<u32>,u64)=self.0.query_row("SELECT max(month),count(*) FROM inbox WHERE month=(SELECT max(month) FROM inbox)",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
-                usage.reset = month.map(|m| Month(m + 1));
+                usage.reset = month
+                    .map(|m| m.checked_add(1).map(Month).ok_or(Reason::Corrupt))
+                    .transpose()?;
                 count
             }
             _ => self.0.query_row(
@@ -299,6 +307,38 @@ impl Delivery {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn damaged_quota_rows_cannot_admit_new_data() -> Result<(), Reason> {
+        let ledger = Ledger::memory()?;
+        let id = Id::new(2)?;
+        ledger
+            .0
+            .execute("INSERT INTO copies VALUES(1, 100000001)", [])?;
+        assert_eq!(
+            ledger.publish(id, 0, 0),
+            Err(Reason::Full(Resource::Storage))
+        );
+        assert_eq!(ledger.stored(id)?, None);
+        assert_eq!(
+            ledger.accept(id, id, Month::from_raw(u32::MAX)),
+            Err(Reason::Invalid)
+        );
+        assert_eq!(ledger.usage(Resource::Webhooks)?.used, 0);
+        ledger
+            .0
+            .execute("INSERT INTO inbox VALUES(1,1,?,NULL,NULL)", [u32::MAX])?;
+        assert_eq!(
+            ledger.usage(Resource::Webhooks).unwrap_err(),
+            Reason::Corrupt
+        );
+        Ok(())
+    }
+}
+
 #[cfg(kani)]
 mod proofs {
     use super::*;
@@ -323,7 +363,6 @@ mod proofs {
     fn usage_check_storage__storage_cannot_wrap() {
         let mut usage = Usage::empty(Resource::Storage);
         usage.used = kani::any();
-        kani::assume(usage.used <= 100_000_000);
         let size: u64 = kani::any();
         let total = u128::from(usage.used) + u128::from(size);
         let result = usage.check_storage(size);
@@ -332,6 +371,17 @@ mod proofs {
         kani::cover!(result.is_ok() && total == 100_000_000);
         kani::cover!(
             result == Err(Reason::Full(Resource::Storage)) && total > u128::from(u64::MAX)
+        );
+    }
+
+    #[kani::proof]
+    fn usage_check_month__reject_unrepresentable_next_reset() {
+        let mut usage = Usage::empty(Resource::Webhooks);
+        usage.reset = kani::any::<Option<u32>>().map(Month::from_raw);
+        usage.used = kani::any();
+        assert_eq!(
+            usage.check_month(Month::from_raw(u32::MAX)),
+            Err(Reason::Invalid)
         );
     }
 
