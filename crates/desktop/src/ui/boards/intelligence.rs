@@ -1316,11 +1316,11 @@ fn account_edit_card(
 ) -> Option<AnyElement> {
     orbist_trace::skip!("Renders the shared inline editor for account settings");
     let (id, setting) = state.account_edit.as_ref()?;
-    let (_, label, hint) = edits().iter().find(|(field, _, _)| field == setting)?;
+    let (_, label, hint) = edits().into_iter().find(|(field, _, _)| field == setting)?;
     Some(section(
         &format!("{id} · {label}"),
         super::card()
-            .child(quiet(*hint))
+            .child(quiet(hint))
             .child(super::field(label, &shell.forms.account_value))
             .child(outline(tr!("Save"), tr!("Save"), Intent::SaveAccount, cx))
             .child(outline(
@@ -1349,7 +1349,7 @@ fn account_priority_section(board: &IntelligenceBoard, cx: &mut Context<Shell>) 
                 link(
                     format!("{id}: {}", tr!("Edit priority")),
                     tr!("Edit"),
-                    Intent::EditAccount(id, Field::Priority),
+                    Intent::EditAccount(id.clone(), Field::Priority),
                     cx,
                 )
                 .into_any_element(),
@@ -1378,7 +1378,7 @@ fn account_concurrency_section(board: &IntelligenceBoard, cx: &mut Context<Shell
                 link(
                     format!("{id}: {}", tr!("Edit concurrency cap")),
                     tr!("Edit"),
-                    Intent::EditAccount(id, Field::Cap),
+                    Intent::EditAccount(id.clone(), Field::Cap),
                     cx,
                 )
                 .into_any_element(),

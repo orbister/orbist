@@ -233,6 +233,7 @@ impl SignIns {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn reconnect(
         &mut self,
         home: &mut Coordinator,
