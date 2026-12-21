@@ -933,6 +933,35 @@ mod tests {
     }
 
     #[test]
+    fn witnessed_campaign_rejects_invalid_and_late_votes() {
+        let mut standby = pair("b");
+        standby.state.topology.witness = Some("w".into());
+        let request = standby.campaign(1).unwrap();
+        for (node, generation, ballot) in [
+            ("w", 1, Ballot::Granted),
+            ("w", u64::MAX, Ballot::Granted),
+            ("w", request.generation, Ballot::Refused),
+            ("x", request.generation, Ballot::Granted),
+        ] {
+            let reply = VoteReply {
+                node: node.into(),
+                generation,
+                ballot,
+            };
+            assert!(!standby.on_vote_reply(&reply).unwrap());
+            assert_eq!(standby.volatile.votes, ["b"]);
+        }
+        standby.restart();
+        let reply = VoteReply {
+            node: "w".into(),
+            generation: request.generation,
+            ballot: Ballot::Granted,
+        };
+        assert!(!standby.on_vote_reply(&reply).unwrap());
+        assert!(standby.authority().is_none());
+    }
+
+    #[test]
     fn delayed_reply_keeps_replication_credit_for_handoff() {
         let mut home = pair("a");
         let mut standby = pair("b");
@@ -1107,8 +1136,58 @@ mod proofs {
         let mut node = witnessed("b");
         node.state.promised = generation;
         node.volatile.campaign = Some(generation);
+        node.volatile.votes = Vec::with_capacity(2);
         node.volatile.votes.push("b".into());
         node
+    }
+
+    fn witnessed_majority<T: Clone>(
+        node: &Node<T>,
+        previous: u64,
+        generation: u64,
+        current: bool,
+        fenced: bool,
+        authorization: PromotionAuthorization<'_>,
+    ) -> Result<(), Rejection> {
+        assert_eq!(node.topology().data_voters, ["a", "b"]);
+        assert_eq!(node.topology().witness.as_deref(), Some("w"));
+        assert_eq!(node.state.leader, "a");
+        assert_eq!(node.id(), "b");
+        assert_eq!(previous.checked_add(1), Some(generation));
+        assert_eq!(node.volatile.campaign, Some(generation));
+        assert!(current && fenced);
+        let PromotionAuthorization::VerifiedVotes(votes) = authorization else {
+            panic!("majority requires verified votes");
+        };
+        assert!(matches!(votes, ["a", "b"] | ["b", "w"]));
+        Ok(())
+    }
+
+    fn no_promotion(
+        _: &CommittedTopology<'_>,
+        _: &PromotionEvidence<'_>,
+    ) -> Result<(), PromotionBlock> {
+        panic!("minority attempted promotion");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn node_admit__witnessed_majority() {
+        let node = witnessed("b");
+        let generation: u64 = kani::any();
+        kani::assume(generation > 1);
+        let votes = if kani::any() { ["a", "b"] } else { ["b", "w"] };
+        let result = node.admit(
+            generation - 1,
+            generation,
+            true,
+            true,
+            PromotionAuthorization::VerifiedVotes(&votes),
+        );
+        kani::cover!(generation == u64::MAX && votes[1] == "w");
+        kani::cover!(generation == u64::MAX && votes[1] == "b");
+        assert_eq!(result, Ok(()));
+        forget(node);
     }
 
     #[kani::proof]
@@ -1135,6 +1214,7 @@ mod proofs {
 
     #[kani::proof]
     #[kani::unwind(3)]
+    #[kani::stub(super::Node::admit, witnessed_majority)]
     fn node_on_vote_reply__majority() {
         let generation: u64 = kani::any();
         kani::assume(generation > 1);
@@ -1154,6 +1234,7 @@ mod proofs {
 
     #[kani::proof]
     #[kani::unwind(3)]
+    #[kani::stub(orbist_domain::recovery::admit_promotion, no_promotion)]
     fn node_on_vote_reply__minority() {
         let mut node = candidate(2);
         let mut reply = VoteReply {
@@ -1827,6 +1908,7 @@ mod proofs {
 
     #[kani::proof]
     #[kani::unwind(3)]
+    #[kani::stub(super::Node::admit, witnessed_majority)]
     fn node_on_vote_reply__majority_data_voter() {
         let generation: u64 = kani::any();
         kani::assume(generation > 1);
@@ -1845,6 +1927,7 @@ mod proofs {
 
     #[kani::proof]
     #[kani::unwind(3)]
+    #[kani::stub(orbist_domain::recovery::admit_promotion, no_promotion)]
     fn node_on_vote_reply__minority_wrong_epoch_or_denial() {
         let mut node = candidate(2);
         let mut reply = VoteReply {

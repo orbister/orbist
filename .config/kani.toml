@@ -215,6 +215,7 @@ orbist-cloud = [
 [coordination]
 orbist-fleet = [
     "consensus.rs:Node::accept_handoff",
+    "consensus.rs:Node::admit",
     "consensus.rs:Node::advance",
     "consensus.rs:Node::append_for",
     "consensus.rs:Node::appoint_witness",

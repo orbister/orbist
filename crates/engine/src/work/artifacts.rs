@@ -653,17 +653,26 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(8)]
-    fn artifact_key__proof_and_file_do_not_alias_and_reject_nested_ids() {
+    #[kani::unwind(4)]
+    fn artifact_key__reject_nested_ids() {
         let t = TaskId("t".into());
-        let id = if kani::any() { "p" } else { "x/y" };
-        let file = Artifact::File(id).key(&t);
-        let proof = Artifact::Proof(id).key(&t);
-        assert_eq!(file.is_ok(), id == "p");
-        assert_eq!(proof.is_ok(), id == "p");
-        if let (Ok(a), Ok(b)) = (&file, &proof) {
-            assert_ne!(a, b);
-        }
+        assert!(matches!(
+            Artifact::File("x/y").key(&t),
+            Err(ArtifactError::Escaped)
+        ));
+        assert!(matches!(
+            Artifact::Proof("x/y").key(&t),
+            Err(ArtifactError::Escaped)
+        ));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(7)]
+    fn artifact_key__proof_and_file_do_not_alias() {
+        let t = TaskId("t".into());
+        let file = Artifact::File("p").key(&t);
+        let proof = Artifact::Proof("p").key(&t);
         kani::cover!(file.is_ok() && proof.is_ok());
+        assert_ne!(file.unwrap(), proof.unwrap());
     }
 }

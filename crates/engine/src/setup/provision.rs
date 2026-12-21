@@ -226,21 +226,34 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(6)]
-    fn validate_relative_path__reject_parent_absolute_and_empty() {
-        let i = kani::any::<u8>() % 6;
-        let path = match i {
+    #[kani::unwind(3)]
+    fn validate_relative_path__reject_absolute_empty_and_current() {
+        let path = match kani::any::<u8>() {
             0 => "",
             1 => "/a",
-            2 => "../a",
-            3 => "a/..",
-            4 => ".",
-            _ => "a/b",
+            _ => ".",
         };
         let result = super::validate_relative_path(Path::new(path));
-        assert_eq!(result.is_ok(), i == 5);
-        kani::cover!(result.is_ok());
-        kani::cover!(result.is_err() && i == 3);
+        assert!(matches!(result, Err(SetupError::PathEscape(_))));
         std::mem::forget(result);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn validate_relative_path__reject_parent() {
+        let nested = kani::any();
+        let path = if nested { "a/.." } else { "../a" };
+        let result = super::validate_relative_path(Path::new(path));
+        assert!(matches!(result, Err(SetupError::PathEscape(_))));
+        kani::cover!(result.is_err() && nested);
+        std::mem::forget(result);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn validate_relative_path__allow_nested_file() {
+        let result = super::validate_relative_path(Path::new("a/b"));
+        assert!(result.is_ok());
+        kani::cover!(result.is_ok());
     }
 }
