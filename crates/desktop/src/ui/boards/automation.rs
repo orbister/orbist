@@ -277,6 +277,25 @@ fn automatic_placement(rule_index: usize, is_auto: bool, cx: &mut Context<Shell>
         .into_any_element()
 }
 
+fn pin_agent(
+    index: usize,
+    id: &str,
+    (driver, account): &(String, Option<String>),
+    fallback: bool,
+) -> Intent {
+    orbist_trace::skip!("Build the selected placement without logging account identifiers");
+    Intent::SetRulePlacement(
+        index,
+        RulePlacement::Pinned {
+            device: id.to_owned(),
+            harness: driver.clone(),
+            account: account.clone(),
+            model: None,
+        },
+        fallback,
+    )
+}
+
 fn placement_controls(
     shell: &Shell,
     rule_index: usize,
@@ -312,17 +331,8 @@ fn placement_controls(
                 .workers
                 .iter()
                 .any(|w| w.id.0 == *device);
-        let pin = |id: &str, (driver, account): &(String, Option<String>)| {
-            Intent::SetRulePlacement(
-                rule_index,
-                RulePlacement::Pinned {
-                    device: id.to_owned(),
-                    harness: driver.clone(),
-                    account: account.clone(),
-                    model: None,
-                },
-                fallback_to_auto,
-            )
+        let pin = |id: &str, agent: &(String, Option<String>)| {
+            pin_agent(rule_index, id, agent, fallback_to_auto)
         };
         let device_options = devices
             .iter()
@@ -399,10 +409,22 @@ fn simulation_card(sim: &orbist_engine::desktop::RuleSimulation) -> AnyElement {
     } else {
         theme::accent()
     };
+    let summary = match sim.placement_summary.as_str() {
+        "Auto (Orbist decides)" => tr!("Auto (let Orbist decide)").to_owned(),
+        "Follows project pin" => tr!("Follows project pin").to_owned(),
+        "Simulation unavailable" => tr!("Simulation unavailable").to_owned(),
+        "Pinned computer removed: choose another or switch to Auto" => {
+            tr!("Pinned computer removed: choose another or switch to Auto").to_owned()
+        }
+        text => text.strip_prefix("Pinned to ").map_or_else(
+            || text.to_owned(),
+            |target| tr!("Pinned to {target}", target = target),
+        ),
+    };
     let mut rows = vec![
-        row(format!("{}: {}", tr!("Placement"), sim.placement_summary))
+        row(format!("{}: {summary}", tr!("Placement")))
             .min_h(px(36.0))
-            .child(titled(tr!("Placement"), sim.placement_summary.clone()))
+            .child(titled(tr!("Placement"), summary))
             .into_any_element(),
         row(format!("{}: {}", tr!("Exact text"), sim.declared))
             .min_h(px(36.0))
@@ -481,7 +503,7 @@ fn draft_editor(
         .iter()
         .map(|name| {
             (
-                (*name).to_owned(),
+                crate::locale::shown(name).to_owned(),
                 Intent::SetRule(
                     usize::MAX,
                     crate::sources::RuleChoice::Frequency((*name).to_owned()),
@@ -508,7 +530,7 @@ fn draft_editor(
         .gap(px(10.0))
         .child(dropdown(
             tr!("Frequency"),
-            &draft.frequency,
+            crate::locale::shown(&draft.frequency),
             freq_options,
             state,
             cx,
@@ -566,6 +588,11 @@ fn draft_editor(
 
     let mut body = Vec::new();
     if let Some(error) = &draft.error {
+        let error = if error == "Name is required" {
+            tr!("Name is required").to_owned()
+        } else {
+            error.clone()
+        };
         body.push(
             card()
                 .border_color(theme::lava())
@@ -574,7 +601,7 @@ fn draft_editor(
                     label(error.clone())
                         .text_size(size_of(13.0))
                         .text_color(theme::lava())
-                        .child(error.clone()),
+                        .child(error),
                 )
                 .into_any_element(),
         );
@@ -804,7 +831,7 @@ pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
         body.push(section(tr!("Active"), divided(active)));
     }
     if !drafts.is_empty() {
-        body.push(section(tr!("Automations"), divided(drafts)));
+        body.push(section(tr!("Drafts"), divided(drafts)));
     }
     if !paused.is_empty() {
         body.push(section(tr!("Paused"), divided(paused)));
@@ -917,8 +944,19 @@ fn form(
     };
     let every = dropdown(
         tr!("Frequency"),
-        frequency,
-        choose(&FREQUENCIES, crate::sources::RuleChoice::Frequency),
+        crate::locale::shown(frequency),
+        FREQUENCIES
+            .iter()
+            .map(|name| {
+                (
+                    crate::locale::shown(name).to_owned(),
+                    Intent::SetRule(
+                        index,
+                        crate::sources::RuleChoice::Frequency((*name).to_owned()),
+                    ),
+                )
+            })
+            .collect(),
         state,
         cx,
     );

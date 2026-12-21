@@ -2484,7 +2484,7 @@ impl Shell {
             Intent::RetryRuleRun(index, occurrence) => {
                 orbist_trace::event!("desktop.rule_run_retried", "rule": *index);
                 self.pages.rule.notice = match self.sources().retry_run(*index, occurrence) {
-                    Ok(()) => Some(tr!("Cleared for retry on the next check").to_owned()),
+                    Ok(()) => Some(tr!("Retry requested").to_owned()),
                     Err(err) => Some(err),
                 };
                 true

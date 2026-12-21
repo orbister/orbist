@@ -200,6 +200,32 @@ fn settings_state(name: &str) -> Option<State> {
             ..open(Overlay::Settings)
         });
     }
+    if name == "settings-automation-new"
+        || name == "settings-automation-discard"
+        || name == "settings-automation-refused"
+    {
+        return Some(State {
+            workspace: FixtureWorkspace::every_state(),
+            prepare: Some(match name {
+                "settings-automation-discard" => |shell, window, cx| {
+                    shell.show_settings(SettingsTab::Automation, window, cx);
+                    shell.run_setting(&Intent::NewRuleDraft, window, cx);
+                    shell.run_setting(&Intent::SetRuleAuto(usize::MAX, false), window, cx);
+                    shell.run_setting(&Intent::BackFromRuleDraft, window, cx);
+                },
+                "settings-automation-refused" => |shell, window, cx| {
+                    shell.show_settings(SettingsTab::Automation, window, cx);
+                    shell.run_setting(&Intent::NewRuleDraft, window, cx);
+                    shell.run_setting(&Intent::SaveRuleDraft, window, cx);
+                },
+                _ => |shell, window, cx| {
+                    shell.show_settings(SettingsTab::Automation, window, cx);
+                    shell.run_setting(&Intent::NewRuleDraft, window, cx);
+                },
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
     if name == "settings-automation-draft" || name == "settings-automation-draft-long" {
         let long = name.ends_with("-long");
         return Some(State {

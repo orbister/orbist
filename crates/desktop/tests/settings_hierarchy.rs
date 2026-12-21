@@ -511,3 +511,40 @@ fn the_schedule_preview_stays_inside_its_card(cx: &mut TestAppContext) {
     orbist_desktop::locale::choose("English");
     assert!(problems.is_empty(), "{problems:#?}");
 }
+
+#[gpui::test]
+fn automation_draft_and_simulation_fit_scaled_and_translated_cards(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::crowded(), SettingsTab::Appearance);
+    click(cx, "Size: 150%");
+    let mut problems = Vec::new();
+    for (language, create, pin, simulate) in [
+        (
+            "English",
+            "New automation",
+            "Auto (let Orbist decide), on",
+            "Simulate",
+        ),
+        (
+            "Deutsch",
+            "Neue Automatisierung",
+            "Automatisch (Orbist entscheidet), ein",
+            "Simulieren",
+        ),
+    ] {
+        orbist_desktop::locale::choose(language);
+        common::show_settings(&shell, cx, SettingsTab::Automation);
+        cx.simulate_resize(size(px(1440.0), px(9000.0)));
+        click(cx, create);
+        click(cx, pin);
+        click(cx, simulate);
+        for width in [1440.0, MINIMUM_WINDOW.0] {
+            cx.simulate_resize(size(px(width), px(9000.0)));
+            problems.extend(common::containment_problems(
+                cx,
+                &format!("Automation draft, {language} at {width}, 150%"),
+            ));
+        }
+    }
+    orbist_desktop::locale::choose("English");
+    assert!(problems.is_empty(), "{problems:#?}");
+}
