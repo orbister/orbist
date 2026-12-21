@@ -2,9 +2,9 @@ use std::f32::consts::{PI, TAU};
 
 use gpui::{Hsla, PathBuilder, Pixels, Point, Window, point, px};
 
-#[derive(Clone, Copy)]
 pub type CubicSegment = ((f32, f32), (f32, f32), (f32, f32));
 
+#[derive(Clone, Copy)]
 pub struct Brush<'a> {
     pub origin: Point<Pixels>,
     pub width: f32,
