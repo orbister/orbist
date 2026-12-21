@@ -1018,6 +1018,64 @@ fn service_actions(asking: bool, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     ]
 }
 
+#[cfg(feature = "snapshot")]
+impl Shell {
+    pub(crate) fn preview_notifications(
+        &mut self,
+        state: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("Seed synthetic events for offscreen notification captures");
+        if state == "translated" {
+            self.run_setting(&crate::pages::Intent::Theme(1), window, cx);
+            self.set_scale(crate::flows::Scale::Percent(150), window, cx);
+        }
+        let feed = &mut self.notifications.feed;
+        feed.message(
+            tr!("Task data purged.").to_owned(),
+            Severity::Success,
+            Topic::Purge,
+        );
+        if state == "single" {
+            return;
+        }
+        feed.message(
+            tr!("First mate login changed. Existing tasks are kept.").to_owned(),
+            Severity::Info,
+            Topic::Account,
+        );
+        match state {
+            "dismissed" => feed.close(feed.sequence),
+            "expired" => {
+                let now = cx.background_executor().now();
+                feed.tick(now, false);
+                feed.tick(now + LIFETIME, true);
+            }
+            _ => {
+                if matches!(state, "expanded" | "collapsed") {
+                    feed.message(
+                        tr!("Local data deleted.").to_owned(),
+                        Severity::Success,
+                        Topic::Delete,
+                    );
+                }
+                feed.message(
+                    tr!("Message not sent. Your draft is kept.").to_owned(),
+                    Severity::Warning,
+                    Topic::Outbox,
+                );
+                self.sync_notifications();
+                if state == "review" {
+                    self.show_history(window, cx);
+                } else if state != "collapsed" {
+                    self.notification_key("alt-t", window, cx);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1028,7 +1086,7 @@ mod tests {
             for _ in 0..10 {
                 feed.observe(
                     Source::Service(machine.into()),
-                    "same error".into(),
+                    "same-error".into(),
                     Severity::Error,
                     Topic::Service,
                 );
@@ -1036,7 +1094,7 @@ mod tests {
         }
         feed.observe(
             Source::Unsent("private-key".into()),
-            "message body".into(),
+            "message-body".into(),
             Severity::Warning,
             Topic::Outbox,
         );
@@ -1143,7 +1201,7 @@ mod tests {
 
     #[test]
     fn notification_copy_does_not_echo_private_targets() {
-        for secret in ["sk-secret", "https://private/", "message body"] {
+        for secret in ["sk-secret", "https://private/", "message-body"] {
             for source in [Source::Card(secret.into()), Source::Unsent(secret.into())] {
                 let (label, impact) = source.description();
                 assert!(!label.contains(secret) && !impact.contains(secret));
@@ -1166,64 +1224,5 @@ mod tests {
         let budget = remaining(LIFETIME, Some(at(80)), at(83));
         assert_eq!(remaining(budget, None, at(110)), Duration::from_secs(5));
         assert_eq!(remaining(budget, Some(at(110)), at(115)), Duration::ZERO);
-    }
-}
-
-#[cfg(feature = "snapshot")]
-impl Shell {
-    pub(crate) fn preview_notifications(
-        &mut self,
-        state: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        orbist_trace::skip!("Seed synthetic events for offscreen notification captures");
-        if state == "translated" {
-            crate::locale::choose("Deutsch");
-            self.run_setting(&crate::pages::Intent::Theme(1), window, cx);
-            self.set_scale(crate::flows::Scale::Percent(150), window, cx);
-        }
-        let feed = &mut self.notifications.feed;
-        feed.message(
-            tr!("Task data purged.").to_owned(),
-            Severity::Success,
-            Topic::Purge,
-        );
-        if state == "single" {
-            return;
-        }
-        feed.message(
-            tr!("First mate login changed. Existing tasks are kept.").to_owned(),
-            Severity::Info,
-            Topic::Account,
-        );
-        match state {
-            "dismissed" => feed.close(feed.sequence),
-            "expired" => {
-                let now = cx.background_executor().now();
-                feed.tick(now, false);
-                feed.tick(now + LIFETIME, true);
-            }
-            _ => {
-                if matches!(state, "expanded" | "collapsed") {
-                    feed.message(
-                        tr!("Local data deleted.").to_owned(),
-                        Severity::Success,
-                        Topic::Delete,
-                    );
-                }
-                feed.message(
-                    tr!("Message not sent. Your draft is kept.").to_owned(),
-                    Severity::Warning,
-                    Topic::Outbox,
-                );
-                self.sync_notifications();
-                if state == "review" {
-                    self.show_history(window, cx);
-                } else if state != "collapsed" {
-                    self.notification_key("alt-t", window, cx);
-                }
-            }
-        }
     }
 }

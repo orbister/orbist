@@ -334,6 +334,9 @@ fn state(name: &str) -> anyhow::Result<State> {
 }
 
 pub fn capture(name: &str, output: &Path, width: f32, height: f32) -> anyhow::Result<()> {
+    if name == "notification-translated" {
+        crate::locale::choose("Deutsch");
+    }
     let state = state(name)?;
     let platform = gpui_platform::current_platform(true);
     let mut cx = HeadlessAppContext::with_platform(
