@@ -78,7 +78,6 @@ esac
     press(cx, "enter");
     common::show_settings(&shell, cx, SettingsTab::Integrations);
 
-    // Connect MCP server
     click(cx, "Connect: MCP server");
     click(cx, "Integration name");
     type_into(cx, "docs");
@@ -94,7 +93,6 @@ esac
     assert_eq!(row.executable_available, Some(true));
     assert_eq!(row.diagnostic, None);
 
-    // Expand actions, enter JSON argument draft, verify approval is required and not bypassed
     common::show_settings(&shell, cx, SettingsTab::Integrations);
     click(cx, "docs: Actions");
     click(cx, "JSON arguments");
@@ -110,7 +108,6 @@ esac
         "confirmed invocation should display scrubbed result"
     );
 
-    // Remove executable -> configuration remains, executable is missing, inline recovery appears
     fs::remove_file(&path).expect("remove executable");
     click(cx, "docs: Check now");
     first.settle();
@@ -122,7 +119,6 @@ esac
     common::show_settings(&shell, cx, SettingsTab::Integrations);
     assert_seen(cx, &["docs: Executable missing"]);
 
-    // Non-executable file -> MissingDependency
     fs::write(&path, "#!/bin/sh\necho ok\n").expect("write non-exec");
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("chmod 600");
     click(cx, "docs: Check now");
@@ -133,7 +129,6 @@ esac
     common::show_settings(&shell, cx, SettingsTab::Integrations);
     assert_seen(cx, &["docs: Missing dependency"]);
 
-    // Expired auth -> AuthExpired + inline Reconnect
     write_mcp_script(
         &path,
         r#"#!/bin/sh

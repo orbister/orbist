@@ -694,21 +694,18 @@ esac
         let (mut home, _service) = open(data);
         configure(&mut home, data, "dep".into(), program.display().to_string()).unwrap();
 
-        // Non-executable file -> MissingDependency
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o600)).unwrap();
         check(&mut home, data, "dep").unwrap();
         let status = work::integration_statuses(&home).unwrap();
         assert_eq!(status[0].diagnostic, Some(Diagnostic::MissingDependency));
         assert!(invoke(&home, data, "dep", "read", &json!({}), true).is_err());
 
-        // Bad shebang / exit 127 -> MissingDependency
         std::fs::write(&program, "#!/bin/sh\nexit 127\n").unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
         check(&mut home, data, "dep").unwrap();
         let status = work::integration_statuses(&home).unwrap();
         assert_eq!(status[0].diagnostic, Some(Diagnostic::MissingDependency));
 
-        // Expired auth via JSON-RPC error -> AuthExpired
         std::fs::write(
             &program,
             r#"#!/bin/sh
@@ -726,7 +723,6 @@ echo '{"id":1,"error":{"code":-32001,"message":"token expired"}}'
             .to_string();
         assert!(!err.contains("token expired"));
 
-        // Restore executable, remove local pin (simulating config synced from another computer)
         local_server(&program);
         let saved = lookup(&home, "dep").unwrap();
         std::fs::remove_file(pin(data, &saved.integration)).unwrap();
@@ -797,11 +793,9 @@ esac
         )
         .unwrap();
 
-        // Secret-bearing _meta.account is rejected
         let row = lookup(&home, "leaky").unwrap();
         assert_eq!(row.integration.account, None);
 
-        // Secret-bearing tools/call output is scrubbed
         let output = invoke(&home, data, "leaky", "read", &json!({}), true).unwrap();
         let rendered = output.to_string();
         assert!(!rendered.contains(secret));

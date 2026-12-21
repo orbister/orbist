@@ -246,6 +246,7 @@ fn integration(
 }
 
 fn integrations() -> Vec<Integration> {
+    orbist_trace::skip!("Synthetic integration health for Settings previews");
     let mut slack = integration(
         "Slack",
         Some("#crew"),

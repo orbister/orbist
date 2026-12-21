@@ -248,9 +248,7 @@ pub fn probe_integrations_detailed(
         .into_iter()
         .map(|configured| {
             let name = configured.integration.name;
-            let (health, diagnostic) = if !configured.enabled {
-                (Health::Disabled, None)
-            } else {
+            let (health, diagnostic) = if configured.enabled {
                 let (ready, diagnostic) = probe(&name);
                 if ready {
                     (Health::Ready, None)
@@ -260,6 +258,8 @@ pub fn probe_integrations_detailed(
                         diagnostic.or(Some(Diagnostic::Unreachable)),
                     )
                 }
+            } else {
+                (Health::Disabled, None)
             };
             let status = IntegrationStatus {
                 name,

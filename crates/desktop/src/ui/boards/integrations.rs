@@ -785,7 +785,6 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
     orbist_trace::skip!("Renders the integrations board; sign-in intents record changes");
     let who = shell.sources().identity();
     let board = shell.sources().forge();
-    // Show service health, account and target first (connected services and active forge sign-ins).
     let mut body = Vec::new();
     if state.menu.as_deref() == Some("mcp") {
         body.push(section(
