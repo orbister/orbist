@@ -101,6 +101,7 @@ _version: 1
 "Approve": "核准"
 "Approve a Git project and provider on the worker.": "在工作機上核准 Git 專案和供應商。"
 "Approve on a trusted device or unlock your recovery kit first.": "請先在受信任的裝置上核准或解鎖復原套件。"
+"Ask…": "提問…"
 "Ask about this": "詢問這項"
 "Ask before a task spends more than": "任務花費超過此金額前先問過你"
 "Ask before spending more than ${a0}": "花費超過 ${a0} 前詢問"

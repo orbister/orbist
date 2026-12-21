@@ -107,6 +107,7 @@ _version: 1
 "Approve": "Chấp thuận"
 "Approve a Git project and provider on the worker.": "Duyệt dự án Git và nhà cung cấp trên máy thực thi."
 "Approve on a trusted device or unlock your recovery kit first.": "Trước tiên, hãy duyệt trên thiết bị tin cậy hoặc mở khóa bộ khôi phục."
+"Ask…": "Hỏi…"
 "Ask about this": "Hỏi về mục này"
 "Ask before a task spends more than": "Hỏi trước khi tác vụ chi nhiều hơn"
 "Ask before spending more than ${a0}": "Hỏi trước khi chi quá ${a0}"

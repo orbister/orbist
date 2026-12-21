@@ -107,6 +107,7 @@ _version: 1
 "Approve": "Approuver"
 "Approve a Git project and provider on the worker.": "Approuvez un projet Git et un fournisseur sur la machine d’exécution."
 "Approve on a trusted device or unlock your recovery kit first.": "Commencez par approuver sur un appareil de confiance ou déverrouiller votre kit de récupération."
+"Ask…": "Demander…"
 "Ask about this": "Poser une question à ce sujet"
 "Ask before a task spends more than": "Demander avant qu’une tâche dépense plus de"
 "Ask before spending more than ${a0}": "Demander avant de dépasser {a0} $"

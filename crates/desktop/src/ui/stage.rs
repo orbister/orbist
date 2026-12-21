@@ -3,8 +3,9 @@ use std::f32::consts::{PI, TAU};
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, BoxShadow, Context, Hsla, IntoElement, ParentElement,
-    Role, StatefulInteractiveElement, Styled, WeakEntity, canvas, div, point, px, svg,
+    Animation, AnimationExt, AnyElement, BoxShadow, Context, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Role, StatefulInteractiveElement, Styled, WeakEntity, canvas, div, point, px,
+    svg,
 };
 use gpui_component::input::Input;
 
@@ -239,6 +240,7 @@ fn needs_you_badge(key: &str, diameter: f32) -> AnyElement {
     .absolute()
     .top(px(diameter + 4.0))
     .left(px(-14.0))
+    .whitespace_nowrap()
     .px(px(6.0))
     .py(px(1.5))
     .rounded(px(999.0))
@@ -521,7 +523,7 @@ fn composer(
         };
         button("composer-waiting", label.clone())
             .flex_none()
-            .h(px(26.0))
+            .h(size_of(24.0))
             .px(px(9.0))
             .rounded(px(999.0))
             .border_1()
@@ -552,11 +554,11 @@ fn composer(
         .child(mark(provider, false, 14.0, theme::accent()))
     });
     div()
-        .absolute()
-        .left(px(100.0))
-        .top(px(560.0))
-        .w(px(560.0))
-        .h(px(48.0))
+        .debug_selector(|| "stage-composer".to_owned())
+        .w_full()
+        .min_h(size_of(42.0))
+        .py(px(5.0))
+        .flex_wrap()
         .rounded_full()
         .border_1()
         .border_color(theme::hairline_strong())
@@ -571,7 +573,8 @@ fn composer(
         .child(
             div()
                 .flex_1()
-                .min_w_0()
+                .min_w(size_of(112.0))
+                .debug_selector(|| "stage-input".to_owned())
                 .text_size(size_of(13.5))
                 .child(Input::new(&shell.composer).appearance(false)),
         )
@@ -792,17 +795,23 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let stage = div()
         .relative()
         .flex_none()
-        .w(px(STAGE_WIDTH))
-        .h(px(STAGE_HEIGHT))
-        .child(orbit_view(shell, scene, cx))
+        .w_full()
+        .max_w(size_of(660.0))
+        .h_full()
+        .max_h(px(STAGE_HEIGHT + 48.0))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(12.0))
         .child(
             div()
-                .absolute()
-                .top(px(514.))
-                .left(px(100.))
-                .w(px(560.))
-                .child(super::provider::placement(shell, cx)),
+                .flex_1()
+                .min_h_0()
+                .w(px(STAGE_WIDTH))
+                .relative()
+                .child(orbit_view(shell, scene, cx)),
         )
+        .child(div().w_full().child(super::provider::placement(shell, cx)))
         .child(composer(shell, asking, waiting, cx));
     div()
         .flex_1()

@@ -107,6 +107,7 @@ _version: 1
 "Approve": "承認"
 "Approve a Git project and provider on the worker.": "ワーカーで Git プロジェクトとプロバイダを承認してください。"
 "Approve on a trusted device or unlock your recovery kit first.": "まず信頼済みのデバイスで承認するか、復旧キットのロックを解除してください。"
+"Ask…": "質問…"
 "Ask about this": "これについて質問"
 "Ask before a task spends more than": "タスクがこの金額を超えて使う前に確認"
 "Ask before spending more than ${a0}": "支出が ${a0} を超える前に確認"

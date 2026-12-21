@@ -320,11 +320,7 @@ impl Shell {
     ) -> Self {
         orbist_trace::skip!("Shell construction initializes view state before user actions");
         crate::locale::choose(&workspace.sources().appearance().language);
-        let composer = hinted(
-            tr!("give your first mate a task, or press Alt+M to talk"),
-            window,
-            cx,
-        );
+        let composer = hinted(tr!("Ask…"), window, cx);
         let steering = hinted(tr!("Message to crewmate"), window, cx);
         let query = hinted(tr!("Search commands, cards and settings"), window, cx);
         let reply = hinted(tr!("Reply to your first mate…"), window, cx);

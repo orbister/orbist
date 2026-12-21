@@ -75,6 +75,21 @@ fn independent_rails_follow_window_size_and_keep_the_conversation(cx: &mut TestA
         for (width, height) in [(1440., 900.), (960., 640.)] {
             cx.simulate_resize(size(px(width), px(height)));
             assert!(seen(cx, "Activity"));
+            let composer = cx.debug_bounds("stage-composer").expect("composer");
+            let input = cx.debug_bounds("stage-input").expect("input");
+            assert!(
+                composer.left() >= px(0.)
+                    && composer.right() <= px(width)
+                    && composer.bottom() <= px(height),
+                "{composer:?}"
+            );
+            assert!(
+                input.left() >= composer.left()
+                    && input.right() <= composer.right()
+                    && input.bottom() <= composer.bottom()
+                    && input.size.width >= px(112.),
+                "{input:?} inside {composer:?}"
+            );
             let names = width >= 20. * f32::from(percent) / 100. * 57.;
             for (name, selector) in [
                 ("Activity", "rail-name:activity"),

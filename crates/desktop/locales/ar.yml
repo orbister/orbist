@@ -107,6 +107,7 @@ _version: 1
 "Approve": "اعتماد"
 "Approve a Git project and provider on the worker.": "وافق على مشروع Git ومزوّد على جهاز التنفيذ."
 "Approve on a trusted device or unlock your recovery kit first.": "وافق أولًا من جهاز موثوق أو افتح حزمة الاسترداد."
+"Ask…": "اسأل…"
 "Ask about this": "السؤال عن هذا"
 "Ask before a task spends more than": "السؤال قبل أن تنفق المهمة أكثر من"
 "Ask before spending more than ${a0}": "اسأل قبل إنفاق أكثر من {a0} دولار"
