@@ -480,15 +480,26 @@ fn the_schedule_preview_stays_inside_its_card(cx: &mut TestAppContext) {
         SettingsTab::AutomationRule(0),
     );
     let mut problems = Vec::new();
-    for (language, preview_button, next_prefix) in [
-        ("English", "Preview", "Next:"),
-        ("Deutsch", "Vorschau", "Als Nächstes:"),
+    for (language, preview_button, preview_prefix, next_prefix) in [
+        ("English", "Preview", "Preview: ", "Next: "),
+        ("Deutsch", "Vorschau", "Vorschau: ", "Als Nächstes: "),
     ] {
         orbist_desktop::locale::choose(language);
         common::show_settings(&shell, cx, SettingsTab::AutomationRule(0));
         click(cx, preview_button);
         cx.run_until_parked();
-        assert_seen(cx, &[next_prefix]);
+        let items = laid_out(cx);
+        assert!(
+            items
+                .iter()
+                .any(|(label, _)| label.starts_with(preview_prefix) && label.contains(next_prefix)),
+            "missing preview line for {language} ({preview_prefix:?} containing {next_prefix:?}); found: {:?}",
+            items
+                .iter()
+                .map(|(label, _)| label.as_str())
+                .filter(|label| label.starts_with(preview_prefix))
+                .collect::<Vec<_>>()
+        );
         for width in [1440.0, MINIMUM_WINDOW.0] {
             cx.simulate_resize(size(px(width), px(9000.0)));
             problems.extend(common::containment_problems(

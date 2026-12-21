@@ -1026,6 +1026,7 @@ impl Rule {
 
 #[must_use]
 pub fn format_schedule(frequency: &str, time: &str) -> String {
+    orbist_trace::skip!("Format canonical schedule string for parsing and storage");
     if time.is_empty() {
         frequency.to_owned()
     } else {

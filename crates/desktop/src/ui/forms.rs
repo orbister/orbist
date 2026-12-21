@@ -241,6 +241,7 @@ impl Shell {
     }
 
     fn rule_draft(&self, index: usize, cx: &Context<Self>) -> Option<(RuleDraft, bool)> {
+        orbist_trace::skip!("Read draft rule fields into a canonical schedule draft");
         let rule = self.sources().rules().into_iter().nth(index)?;
         let read = |field: &Entity<InputState>| field.read(cx).value().trim().to_owned();
         let (frequency, _) = rule.schedule();
