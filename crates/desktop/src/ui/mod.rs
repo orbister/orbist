@@ -1,3 +1,4 @@
+pub(crate) mod approval;
 pub(crate) mod boards;
 mod card_figures;
 mod card_parts;
@@ -233,6 +234,14 @@ pub struct Shell {
     toolbar: top_bar::Toolbar,
     selected_result: usize,
     results_scroll: ScrollHandle,
+    card_open_source: crate::card_guard::OpenSource,
+    card_focus: FocusHandle,
+    approval_cmd_focus: FocusHandle,
+    approval_cmd_scroll: ScrollHandle,
+    approval_cmd_index: usize,
+    expanded_replies: HashSet<String>,
+    waiting_announcement: Option<String>,
+    announced_waiting: HashSet<String>,
     deck: Deck,
     reply: Entity<InputState>,
     keymap: Keymap,
@@ -362,6 +371,14 @@ impl Shell {
             toolbar: top_bar::Toolbar::new(cx),
             selected_result: 0,
             results_scroll: ScrollHandle::new(),
+            card_open_source: crate::card_guard::OpenSource::UserOpened,
+            card_focus: cx.focus_handle(),
+            approval_cmd_focus: cx.focus_handle(),
+            approval_cmd_scroll: ScrollHandle::new(),
+            approval_cmd_index: 0,
+            expanded_replies: HashSet::new(),
+            waiting_announcement: None,
+            announced_waiting: HashSet::new(),
             deck: Deck::default(),
             reply,
             recall: None,
@@ -554,7 +571,85 @@ impl Shell {
         self.root_focus.is_focused(window)
     }
 
+    #[must_use]
+    pub fn card_open_source(&self) -> crate::card_guard::OpenSource {
+        orbist_trace::skip!("Reads how the active card overlay was opened");
+        self.card_open_source
+    }
+
+    #[must_use]
+    pub fn card_is_focused(&self, window: &Window) -> bool {
+        orbist_trace::skip!("Reads whether the card container itself holds focus");
+        self.card_focus.is_focused(window)
+    }
+
+    #[must_use]
+    pub fn waiting_announcement(&self) -> Option<&str> {
+        orbist_trace::skip!("Reads the current polite screen-reader announcement");
+        self.waiting_announcement.as_deref()
+    }
+
+    #[must_use]
+    pub fn approval_command_index(&self) -> usize {
+        orbist_trace::skip!("Reads the current keyboard scroll line in an approval command");
+        self.approval_cmd_index
+    }
+
+    fn any_field_focused(&self, window: &Window, cx: &App) -> bool {
+        orbist_trace::skip!("Checks whether any text input currently holds keyboard focus");
+        self.composer.focus_handle(cx).is_focused(window)
+            || self.reply.focus_handle(cx).is_focused(window)
+            || self.query.focus_handle(cx).is_focused(window)
+            || self.steering.focus_handle(cx).is_focused(window)
+            || self.browser_field.focus_handle(cx).is_focused(window)
+            || self.browser_password.focus_handle(cx).is_focused(window)
+            || self.joining.link.focus_handle(cx).is_focused(window)
+    }
+
+    fn draft_present(&self, cx: &App) -> bool {
+        orbist_trace::skip!("Checks whether the active composer holds an unsent draft");
+        !self.composer.read(cx).value().is_empty() || !self.session.draft().is_empty()
+    }
+
+    fn guard_decision(
+        &self,
+        open_source: crate::card_guard::OpenSource,
+        key_repeat: bool,
+        card: Option<&Card>,
+        window: &Window,
+        cx: &App,
+    ) -> crate::card_guard::CardGuardDecision {
+        orbist_trace::skip!("Evaluates the pure card opening and key safety guard");
+        let card_kind = card.map_or(
+            crate::card_guard::GuardCardKind::Other,
+            crate::card_guard::card_kind_of,
+        );
+        crate::card_guard::decide_card_interaction(crate::card_guard::CardGuardInput {
+            field_focused: self.any_field_focused(window, cx),
+            draft_present: self.draft_present(cx),
+            open_source,
+            key_repeat,
+            key_in_flight: false,
+            card_kind,
+        })
+    }
+
     pub fn open_overlay(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_overlay_from(
+            overlay,
+            crate::card_guard::OpenSource::UserOpened,
+            window,
+            cx,
+        );
+    }
+
+    pub fn open_overlay_from(
+        &mut self,
+        overlay: Overlay,
+        open_source: crate::card_guard::OpenSource,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.session.in_first_run() {
             return;
         }
@@ -565,6 +660,8 @@ impl Shell {
                     .update(cx, |query, cx| query.set_value("", window, cx));
             }
             Overlay::Cards => {
+                self.card_open_source = open_source;
+                self.approval_cmd_index = 0;
                 let cards = self.cards();
                 let position = self.deck.position(&cards);
                 self.deck.select(&cards, position);
@@ -574,7 +671,10 @@ impl Shell {
                 self.fill_dictation(window, cx);
                 self.pages.tab = SettingsTab::General;
             }
-            Overlay::TaskDetail(_) => {}
+            Overlay::TaskDetail(_) => {
+                self.card_open_source = open_source;
+                self.approval_cmd_index = 0;
+            }
             Overlay::Connect => {
                 self.joining.error = None;
             }
@@ -661,6 +761,11 @@ impl Shell {
                 (Focus::Composer, _) => self.composer.focus_handle(cx).focus(window, cx),
                 (_, Some(Overlay::Search)) => self.query.focus_handle(cx).focus(window, cx),
                 (_, Some(Overlay::Connect)) => self.joining.link.focus_handle(cx).focus(window, cx),
+                (_, Some(Overlay::Cards))
+                    if self.card_open_source == crate::card_guard::OpenSource::Automatic =>
+                {
+                    self.card_focus.focus(window, cx);
+                }
                 _ => self.root_focus.focus(window, cx),
             }
         }
@@ -980,7 +1085,9 @@ impl Shell {
         for card in self.cards() {
             if matches!(
                 card.chip,
-                crate::card::Chip::RequiredAction | crate::card::Chip::Decision
+                crate::card::Chip::RequiredAction
+                    | crate::card::Chip::Decision
+                    | crate::card::Chip::Merge
             ) {
                 keys.insert(card.task.unwrap_or(card.id));
             }
@@ -1031,19 +1138,50 @@ impl Shell {
                             if shell.workspace.notice_mate(&notice.id).as_deref()
                                 == Some(active_mate.as_str())
                             {
-                                shell.open_overlay(Overlay::Cards, window, cx);
                                 let cards = shell.cards();
                                 let wanted = notice.id.strip_prefix("done/").unwrap_or(&notice.id);
-                                if let Some(index) = cards
+                                let index = cards
                                     .iter()
                                     .position(|known| known.id == wanted)
                                     .or_else(|| {
                                         cards
                                             .iter()
                                             .position(|known| known.task.as_deref() == Some(wanted))
-                                    })
-                                {
-                                    shell.select_card(index, window, cx);
+                                    });
+                                let target_card = index.and_then(|i| cards.get(i));
+                                let decision = shell.guard_decision(
+                                    crate::card_guard::OpenSource::Automatic,
+                                    false,
+                                    target_card,
+                                    window,
+                                    cx,
+                                );
+                                match decision.open {
+                                    crate::card_guard::OpenPolicy::DeferWithCount => {
+                                        if shell.announced_waiting.insert(notice.id.clone()) {
+                                            let count = shell.waiting_count().max(1);
+                                            let text = if count == 1 {
+                                                tr!("1 decision waiting").to_owned()
+                                            } else {
+                                                tr!("{a0} decisions waiting", a0 = count).to_owned()
+                                            };
+                                            shell.waiting_announcement = Some(text);
+                                        }
+                                        cx.notify();
+                                    }
+                                    crate::card_guard::OpenPolicy::OpenCardFocused => {
+                                        shell.open_overlay_from(
+                                            Overlay::Cards,
+                                            crate::card_guard::OpenSource::Automatic,
+                                            window,
+                                            cx,
+                                        );
+                                        if let Some(index) = index {
+                                            shell.select_card(index, window, cx);
+                                        }
+                                        shell.card_focus.focus(window, cx);
+                                    }
+                                    crate::card_guard::OpenPolicy::OpenInteractive => {}
                                 }
                             }
                         }
@@ -1249,7 +1387,12 @@ impl Shell {
             self.session.overlay(),
             Some(Overlay::Cards | Overlay::TaskDetail(_))
         ) {
-            self.press(Hotkey::Enter, window, cx);
+            let active = self.active_card();
+            let decision =
+                self.guard_decision(self.card_open_source, false, active.as_ref(), window, cx);
+            if decision.enter == crate::card_guard::KeyPolicy::AnswerCard {
+                self.press(Hotkey::Enter, window, cx);
+            }
             return;
         } else if self.session.overlay().is_none() {
             self.session.open_selected_detail();
@@ -1331,6 +1474,9 @@ impl Shell {
         if self.session.overlay() != Some(&Overlay::Cards) {
             return;
         }
+        if self.card_open_source == crate::card_guard::OpenSource::Automatic {
+            self.card_open_source = crate::card_guard::OpenSource::UserFocusedAction;
+        }
         let cards = self.cards();
         let typing = self.reply.focus_handle(cx).is_focused(window);
         self.deck.turn(&cards, delta);
@@ -1380,6 +1526,9 @@ impl Shell {
     pub fn put_all_aside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.session.overlay() != Some(&Overlay::Cards) {
             return;
+        }
+        if self.card_open_source == crate::card_guard::OpenSource::Automatic {
+            self.card_open_source = crate::card_guard::OpenSource::UserFocusedAction;
         }
         let cards = self.cards();
         orbist_trace::event!("desktop.cards_all_aside", "count": cards.len());
@@ -2551,6 +2700,27 @@ impl Shell {
         cx.notify();
     }
 
+    fn scroll_approval_command(&mut self, stroke: &str, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Keyboard scrolling through an approval command preview");
+        let Some(card) = self.active_card().filter(approval::is_approval) else {
+            return;
+        };
+        let (lines, _) = approval::command_lines(&card);
+        let max_index = lines.len().saturating_sub(1);
+        let next = match stroke {
+            "up" => self.approval_cmd_index.saturating_sub(1),
+            "down" => (self.approval_cmd_index + 1).min(max_index),
+            "pageup" => self.approval_cmd_index.saturating_sub(approval::VISIBLE_LINES),
+            "pagedown" => (self.approval_cmd_index + approval::VISIBLE_LINES).min(max_index),
+            "home" => 0,
+            "end" => max_index,
+            _ => return,
+        };
+        self.approval_cmd_index = next;
+        self.approval_cmd_scroll.scroll_to_item(next);
+        cx.notify();
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::skip!("Key dispatch leaves scale tracing to run_setting");
         let keystroke = &event.keystroke;
@@ -2636,12 +2806,52 @@ impl Shell {
         ) {
             return;
         }
+        if matches!(stroke.as_str(), "tab" | "shift-tab")
+            && self.card_open_source == crate::card_guard::OpenSource::Automatic
+        {
+            self.card_open_source = crate::card_guard::OpenSource::UserFocusedAction;
+        }
+        if matches!(
+            stroke.as_str(),
+            "up" | "down" | "pageup" | "pagedown" | "home" | "end"
+        ) && self.active_card().is_some_and(|card| approval::is_approval(&card))
+        {
+            self.scroll_approval_command(&stroke, cx);
+            return;
+        }
+        let active = self.active_card();
+        if matches!(stroke.as_str(), "enter" | "return") {
+            let decision = self.guard_decision(
+                self.card_open_source,
+                event.is_held,
+                active.as_ref(),
+                window,
+                cx,
+            );
+            if decision.enter == crate::card_guard::KeyPolicy::AnswerCard {
+                self.press(Hotkey::Enter, window, cx);
+            }
+            return;
+        }
+        if stroke == "space" {
+            let decision = self.guard_decision(
+                self.card_open_source,
+                event.is_held,
+                active.as_ref(),
+                window,
+                cx,
+            );
+            if decision.space != crate::card_guard::KeyPolicy::AnswerCard {
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if event.is_held {
+            return;
+        }
         for number in 1..=4_usize {
             if stroke == primary_keystroke(&number.to_string()) {
-                if self
-                    .active_card()
-                    .is_some_and(|card| !card.choices.is_empty())
-                {
+                if active.is_some_and(|card| !card.choices.is_empty()) {
                     self.choose(number - 1, cx);
                 } else {
                     self.press_primary_key(&stroke, window, cx);
@@ -2734,6 +2944,14 @@ impl Shell {
             .iter()
             .any(|context| context.contains("Input"))
             && !self.keymap.while_typing(command)
+        {
+            return;
+        }
+        if command == Command::Open
+            && matches!(
+                self.session.overlay(),
+                Some(Overlay::Cards | Overlay::TaskDetail(_))
+            )
         {
             return;
         }
@@ -2998,6 +3216,14 @@ impl Render for Shell {
                 _ => None,
             })
             .children(views::notices(self, cx))
+            .children(self.waiting_announcement.as_ref().map(|text| {
+                common::control("waiting-live-region", gpui::Role::Status, text.clone())
+                    .absolute()
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .overflow_hidden()
+                    .opacity(0.0)
+            }))
             .children(self.toolbar_popup(cx))
     }
 }

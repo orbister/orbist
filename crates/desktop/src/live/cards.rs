@@ -64,7 +64,7 @@ pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
                 approval =
                     approval.action(secondary("Always for this project", Hotkey::Primary("2")));
             }
-            approval.action(secondary("Deny", Hotkey::Primary("shift-m")))
+            approval.action(secondary("Deny", Hotkey::Primary("shift-d")))
         }
         CardKind::Merge if row.id.starts_with("delivery/") => {
             let action = row.update.rsplit(':').next().unwrap_or_default();

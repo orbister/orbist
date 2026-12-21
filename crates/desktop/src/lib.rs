@@ -11,6 +11,7 @@ pub mod audio;
 pub mod autostart;
 pub mod brand;
 pub mod card;
+pub mod card_guard;
 pub mod cases;
 pub mod cloud;
 pub mod configuration;

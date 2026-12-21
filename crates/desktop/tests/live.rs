@@ -2566,7 +2566,13 @@ fn waiting_task_detail_shows_inline_decision_and_resolves_approval(cx: &mut Test
         });
     });
     cx.run_until_parked();
-    assert_seen(cx, &["Show command", "Allow once, ⏎"]);
+    assert_seen(
+        cx,
+        &[
+            "ls -la ~/.local/share/orbist; orbist --help",
+            "Allow once, ⏎",
+        ],
+    );
     click(cx, "Allow once, ⏎");
     first.settle();
     let remaining_after_allow = first.seed(|engine| {
@@ -2584,7 +2590,7 @@ fn waiting_task_detail_shows_inline_decision_and_resolves_approval(cx: &mut Test
         });
     });
     cx.run_until_parked();
-    let deny_label = format!("Deny, {}", common::keycap("shift-m"));
+    let deny_label = format!("Deny, {}", common::keycap("shift-d"));
     assert_seen(cx, &[&deny_label]);
     click(cx, &deny_label);
     first.settle();

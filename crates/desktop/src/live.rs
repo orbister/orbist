@@ -977,7 +977,9 @@ impl LiveWorkspace {
         self.projected_cards
             .iter()
             .filter(|(_, row)| row.task == "mcp-proxy" && row.kind == CardKind::Approval)
-            .map(|(_, row)| cards::render(row, "MCP", &self.home.computer))
+            .map(|(_, row)| {
+                cards::render(row, "MCP", &self.home.computer).computer(Some(&self.home.computer))
+            })
             .collect()
     }
 
@@ -994,12 +996,17 @@ impl LiveWorkspace {
         let mut crew = Vec::new();
         let mut cards = self.mcp_cards(&target);
         let project_title = project.map_or("Global", |project| project.settings.name.as_str());
+        let project_folder = project.map(|project| project.folder.to_string_lossy().into_owned());
         for (_, row) in self
             .projected_cards
             .iter()
             .filter(|(_, row)| row.task == id && row.kind == CardKind::Drift)
         {
-            cards.push(cards::render(row, project_title, &self.home.computer));
+            cards.push(
+                cards::render(row, project_title, &self.home.computer)
+                    .computer(Some(&self.home.computer))
+                    .folder(project_folder.as_deref()),
+            );
             self.updates.insert(row.id.clone(), row.update.clone());
         }
         for task in seen.map_or(&[][..], |mate| &mate.crew) {
@@ -1048,7 +1055,9 @@ impl LiveWorkspace {
                 .iter()
                 .filter(|(_, row)| row.task == key)
             {
-                let mut card = task_card(row, &mate, &byline, &task.note);
+                let mut card = task_card(row, &mate, &byline, &task.note)
+                    .computer(Some(&mate.machine))
+                    .folder(mate.copy_path.as_deref().or(project_folder.as_deref()));
                 let details = route.get_or_insert_with(|| {
                     desktop::route_details(&mut self.home.coordinator(), &key).unwrap_or_default()
                 });
@@ -1084,7 +1093,7 @@ impl LiveWorkspace {
                 || "Global".to_owned(),
                 |project| project.settings.name.clone(),
             ),
-            folder: project.map(|project| project.folder.to_string_lossy().into_owned()),
+            folder: project_folder,
             branch,
             purpose: project.map_or_else(
                 || tr!("Everything that belongs to no one project").to_owned(),

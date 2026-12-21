@@ -817,7 +817,8 @@ fn body(
         choices(shell, card, cx)
     };
     let details = details(shell, card, cx);
-    let answering = !inert && takes_reply(card);
+    let answering = !inert && !super::approval::is_approval(card) && takes_reply(card);
+    let is_approval = super::approval::is_approval(card);
     let footer = footer(shell, card, inert, cx);
     div()
         .id("card-body")
@@ -827,24 +828,26 @@ fn body(
         .max_h(px(height))
         .overflow_y_scroll()
         .child(head(card))
-        .children(early)
-        .children(required.then(|| required_lead(card)))
-        .children(banded.then(|| figures::stats(card)))
+        .children(is_approval.then(|| super::approval::render(shell, card, false, cx)))
+        .children((!is_approval).then_some(early).flatten())
+        .children((!is_approval && required).then(|| required_lead(card)))
+        .children((!is_approval && banded).then(|| figures::stats(card)))
         .children(
-            (!banded && !required).then(|| div().flex().flex_wrap().gap(px(12.0)).children(facts)),
+            (!is_approval && !banded && !required)
+                .then(|| div().flex().flex_wrap().gap(px(12.0)).children(facts)),
         )
-        .children(middle)
-        .children(late)
-        .children(choices)
+        .children(if is_approval { Vec::new() } else { middle })
+        .children((!is_approval).then_some(late).flatten())
+        .children(if is_approval { Vec::new() } else { choices })
         .children(answering.then(|| reply(shell)))
-        .children(details)
-        .children(claims(card))
+        .children(if is_approval { Vec::new() } else { details })
+        .children((!is_approval).then(|| claims(card)).flatten())
         .children(outcome.map(|text| line("outcome", text).text_color(theme::accent())))
         .children(inert.then(|| {
             line("inert", tr!("Nothing more to do on this card").to_owned())
                 .text_color(theme::quiet())
         }))
-        .child(footer)
+        .children((!is_approval).then_some(footer))
         .children(merge.then(|| strips(card, cx)).into_iter().flatten())
 }
 
@@ -1251,22 +1254,40 @@ pub fn stack(shell: &Shell, viewport: Size<Pixels>, cx: &mut Context<Shell>) -> 
             .bg(theme::raised().opacity(0.6))
     };
     let stacked = view == CardView::Stack;
+    let auto_opened = shell.card_open_source() == crate::card_guard::OpenSource::Automatic;
     let dialog = control(
         "card-stack",
         Role::Dialog,
         tr!("Cards, {a0} view", a0 = view.name().to_lowercase()),
     )
-    .mt(px(top))
+    .track_focus(&shell.card_focus)
+    .mt(px(if auto_opened { top.min(24.0) } else { top }))
     .flex()
     .flex_col()
     .children(stacked.then(|| edge(40.0, 10.0)))
     .children(stacked.then(|| edge(20.0, 12.0)))
     .child(content);
-    scrim().child(dialog).into_any_element()
+    if auto_opened {
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .flex()
+            .items_start()
+            .justify_center()
+            .child(dialog)
+            .into_any_element()
+    } else {
+        scrim().child(dialog).into_any_element()
+    }
 }
 
 fn inline_decision(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Renders the inline decision inside the task detail sheet");
+    if super::approval::is_approval(card) {
+        return super::approval::render(shell, card, true, cx);
+    }
     let expanded = shell.command_expanded(&card.id);
     let card_id = card.id.clone();
     let command_block = card

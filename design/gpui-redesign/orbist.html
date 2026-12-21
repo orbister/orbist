@@ -2355,7 +2355,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       blocked ? "Builds need a compiler. Only you can approve installing GCC system-wide on Cedar for this setup. Close to leave it on hold." :
       step === 3 ? "Checks passed. Cedar can accept work within its role." : "Setup continues in the background. Reopen this session in Devices or Cards.";
     $("allow-install").hidden = !blocked || held;
-    if (blocked && !held && document.activeElement === $("overlay-title")) $("allow-install").focus();
+    if (blocked && !held && document.activeElement === $("overlay-title")) $("overlay-title").focus();
   }
   function resumeSetup() {
     const session = state.setup;

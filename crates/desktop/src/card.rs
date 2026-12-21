@@ -351,6 +351,8 @@ pub struct Card {
     pub task: Option<String>,
     pub risk: Option<String>,
     pub command: Option<String>,
+    pub computer: Option<String>,
+    pub folder: Option<String>,
 }
 
 impl Card {
@@ -375,6 +377,8 @@ impl Card {
             task: None,
             risk: None,
             command: None,
+            computer: None,
+            folder: None,
         }
     }
 
@@ -396,6 +400,20 @@ impl Card {
     pub fn command(mut self, command: Option<&str>) -> Self {
         orbist_trace::skip!("Pure builder setting the card's raw command");
         self.command = command.map(str::to_owned);
+        self
+    }
+
+    #[must_use]
+    pub fn computer(mut self, computer: Option<&str>) -> Self {
+        orbist_trace::skip!("Pure builder setting the card's computer name");
+        self.computer = computer.map(str::to_owned);
+        self
+    }
+
+    #[must_use]
+    pub fn folder(mut self, folder: Option<&str>) -> Self {
+        orbist_trace::skip!("Pure builder setting the card's folder path");
+        self.folder = folder.map(str::to_owned);
         self
     }
 
@@ -494,6 +512,9 @@ impl Card {
                 tr!("Rewind conversation only")
             }
             "Reconcile" if self.id.starts_with("effect/") => tr!("Reconcile"),
+            "Deny" => tr!("Deny"),
+            "Always for this project" => tr!("Always for this project"),
+            "Allow once" => tr!("Allow once"),
             label => label,
         }
     }

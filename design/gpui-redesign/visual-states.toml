@@ -745,3 +745,71 @@ width = 1440
 height = 900
 props = {showKey=false}
 state = {sel=""}
+
+[[state]]
+name = "approval-card"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Stg-Stack.dc.html"
+width = 1440
+height = 1080
+
+[[state]]
+name = "approval-card-auto"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Stg-Stack.dc.html"
+width = 1440
+height = 1080
+
+[[state]]
+name = "approval-waiting-typing"
+width = 1440
+height = 900
+design = "The main screen"
+
+[[state.board]]
+file = "Main.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "approval-card-de"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Stg-Stack.dc.html"
+width = 1440
+height = 1080
+
+[[state]]
+name = "approval-card-150"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Stg-Stack.dc.html"
+width = 1440
+height = 1080
+
+[[state]]
+name = "approval-card-ar"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Stg-Stack.dc.html"
+width = 1440
+height = 1080
