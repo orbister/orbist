@@ -152,5 +152,9 @@
 
   const shortcutDefaults = {};
 
-  window.FIX = { min, projects, devices, accounts, tasks, cards, extra, proof, diffs, talk, knowledge, history, automations, skills, secrets, reads, integrations, usage, shortcutDefaults, start: min(14, 20) };
+  window.FIX = { min, projects, devices, accounts, tasks, cards, extra, proof, diffs, talk, knowledge, history, scenes: {
+    desk: { id: 'desk', name: 'At my desk', set: [['notify.when', 'done'], ['digest', 'live'], ['limit.backlog', 'off']] },
+    deep: { id: 'deep', name: 'Deep work', set: [['notify.when', 'need'], ['digest', 'day'], ['quiet.hours', 'evening']] },
+    away: { id: 'away', name: 'Away tonight', set: [['notify.when', 'never'], ['digest', 'day'], ['limit.backlog', 'on'], ['limit.time', '1h']] },
+  }, automations, skills, secrets, reads, integrations, usage, shortcutDefaults, start: min(14, 20) };
 })();

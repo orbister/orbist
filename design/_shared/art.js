@@ -19,8 +19,8 @@
   const leaf = (x, y, s, c, k) => `<g transform="translate(${x} ${y}) scale(${s})"><path d="M0 26C-3 10-2 4 0-2" stroke="#3a5a34" stroke-width="2.4" fill="none"/>${k % 3 === 0 ? `<path d="M0 10C-18 8-20-10-16-20-4-16 1-4 0 10Z" fill="${c}"/><path d="M0 4C16 0 20-14 14-24 3-18-1-8 0 4Z" fill="${c}"/>` : k % 3 === 1 ? `<path d="M0 12C-22 2-14-24 0-28 14-24 22 2 0 12Z" fill="${c}"/><path d="M0 12V-20" stroke="#ffffff66" stroke-width="1.5"/>` : `<path d="M0 12C-24 10-26-4-22-10-10-10-2 0 0 12ZM0 12C24 10 26-4 22-10 10-10 2 0 0 12ZM0 6C-8-6-6-22 0-28 6-22 8-6 0 6Z" fill="${c}"/>`}<path d="M-9 26H9L7 40H-7Z" fill="#b5654a"/></g>`;
   const greens = ['#4d7d45', '#6c9a4c', '#2f6650', '#83a85a', '#55825f', '#3f7440'];
   const gallery = o => {
-    const w = 320, h = 200; let b = text(14, 22, 13, 'Fernbank', '#26392a', 'start', 700) + text(306, 22, 11, o.v === 'before' ? '3.4 s' : '0.8 s', o.v === 'before' ? '#a33421' : '#2f6b3a', 'end', 700); const from = o.scroll || 0;
-    for (let i = 0; i < 8; i++) { const x = 14 + (i % 4) * 74, y = 34 + Math.floor(i / 4) * 80; const shown = o.v === 'before' ? i < 2 : true; b += `<rect x="${x}" y="${y}" width="68" height="72" fill="${shown ? '#e6ebdc' : '#d5d9d0'}"/>`; if (shown) b += leaf(x + 34, y + 34, 0.86, greens[(i + from) % 6], i + from); else b += `<path d="M${x + 26} ${y + 36}h16" stroke="#a9b0a4" stroke-width="3"/>`; }
+    const w = 320, h = 200; let b = text(14, 22, 13, 'Fernbank', '#26392a', 'start', 700) + text(306, 22, 11, o.clock || (o.v === 'before' ? '3.4 s' : '0.8 s'), o.v === 'before' ? '#a33421' : '#2f6b3a', 'end', 700); const from = o.scroll || 0;
+    for (let i = 0; i < 8; i++) { const x = 14 + (i % 4) * 74, y = 34 + Math.floor(i / 4) * 80; const shown = o.shown !== undefined ? i < o.shown : o.v === 'before' ? i < 2 : true; b += `<rect x="${x}" y="${y}" width="68" height="72" fill="${shown ? '#e6ebdc' : '#d5d9d0'}"/>`; if (shown) b += leaf(x + 34, y + 34, 0.86, greens[(i + from) % 6], i + from); else b += `<path d="M${x + 26} ${y + 36}h16" stroke="#a9b0a4" stroke-width="3"/>`; }
     return svg(w, h, b, '#f6f7f2');
   };
   const days = o => {
@@ -39,6 +39,6 @@
       const k = t.art; if (k === 'labels') return chart({ labels: v === 'before' ? 'bad' : 'good' }); if (k === 'wind') return chart({ wind: t.pct || 10, labels: 'good' }); if (k === 'surge') return chart({ surge: true });
       if (k === 'gallery') return gallery({ v: v || 'after' }); if (k === 'days') return days({ pick: t.pick }); if (k === 'failed') return invoice(); if (k === 'mail') return mail(); return term(t.id);
     },
-    frame(taskId, sec) { if (taskId === 'FER-31') return gallery({ v: 'after', scroll: Math.floor(sec / 5) }); if (taskId === 'TID-12') return chart({ labels: 'good' }); return term(taskId); },
+    frame(taskId, sec) { if (taskId === 'FER-31') return sec < 14 ? gallery({ v: 'after', shown: Math.min(8, Math.round(sec / 1.4)), clock: `${Math.min(0.8, sec / 11).toFixed(1)} s` }) : sec < 29 ? gallery({ v: 'after', scroll: 1 + Math.floor((sec - 14) / 3), clock: `${Math.min(36, 8 + Math.round((sec - 14) * 2))} of 36` }) : gallery({ v: 'after', scroll: 5, shown: Math.min(8, 3 + Math.floor((sec - 29) / 2)), clock: 'Desktop only' }); if (taskId === 'TID-12') return chart({ labels: 'good' }); return term(taskId); },
   };
 })();

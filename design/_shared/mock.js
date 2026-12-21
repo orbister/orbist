@@ -120,6 +120,7 @@
       if (off) { S.pending[`${key}@${dev}`] = true; log(`${r.label}: waits for ${name(dev)}`); return say(`Saved. Applies when ${name(dev)} reconnects`, { undo: true }); }
       log(`${r.label} changed`); return say('Saved', { undo: true });
     },
+    applyScene(id) { if (S.fail.refused) return no('This is set by your organisation'); snap(); const c = F.scenes[id]; c.set.forEach(([k, v]) => (S.settings[k] = v)); S.deskScene = id; log(`${c.name}: ${c.set.length} settings changed`); return say(`${c.name} is on`, { undo: true }); },
     unset(key, dev) { snap(); delete S.perDevice[`${key}@${dev}`]; delete S.pending[`${key}@${dev}`]; return say('Same as your other computers', { undo: true }); },
     restorePage(page) { snap(); G.rows.filter(r => r.page === page).forEach(r => { S.settings[r.key] = r.value; Object.keys(S.perDevice).filter(k => k.startsWith(r.key + '@')).forEach(k => delete S.perDevice[k]); }); return say('Defaults restored', { undo: true }); },
     resolve(which) { const c = S.conflict; if (which === 'theirs') S.settings[c.key] = c.theirs; else S.settings[c.key] = c.mine; S.conflict = null; log('Conflict settled'); return say('Saved everywhere'); },
