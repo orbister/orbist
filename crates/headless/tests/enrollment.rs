@@ -158,6 +158,7 @@ fn member(command: &str, state: &Path, name: &str, port: &str, flags: &[String])
     fs::create_dir_all(&programs).unwrap();
     let mut process = headless();
     process
+        .env("ORBIST_TEST_HEARTBEAT_MS", "1000")
         .args([command, "--node", "loopback", "--name", name])
         .args(["--tailnet", "acme", "--port", port, "--state"])
         .arg(state)
@@ -269,6 +270,7 @@ fn a_worker_keeps_its_session_on_the_standby_that_takes_over() {
     home.line_starting("listening ");
     let mut worker = headless();
     worker
+        .env("ORBIST_TEST_HEARTBEAT_MS", "1000")
         .args(["worker", "--node", "loopback", "--name", "box"])
         .args(["--tailnet", "acme", "--join", &token, "--state"])
         .arg(dir.join("box"))
@@ -537,8 +539,6 @@ fn a_suspended_home_wakes_as_a_follower_and_never_takes_authority_back() {
     signal(&home, Signal::STOP);
     let taken = generation(&standby, "leading");
     assert!(taken > 1);
-    // The election is durable now. Recovery can need the second data voter
-    // before the new leader opens its local socket.
     signal(&home, Signal::CONT);
     standby.line_starting("listening ");
     eprintln!("spare Status after election");
@@ -560,8 +560,6 @@ fn a_suspended_home_wakes_as_a_follower_and_never_takes_authority_back() {
     };
     let mut returned = Client::connect(&dir.join("desk"));
     refused_on_return(&mut returned);
-    // A successful replicated write requires the returned data copy. The
-    // witness can vote but cannot acknowledge the project on its own.
     let notes = dir.join("notes");
     fs::create_dir(&notes).unwrap();
     let mut leader = Client::connect(&dir.join("spare"));

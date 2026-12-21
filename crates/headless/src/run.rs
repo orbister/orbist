@@ -682,8 +682,12 @@ async fn beat<T: Transport + 'static>(
 ) {
     orbist_trace::skip!("Watchdog ticks trace quorum loss and replica transitions in fleet");
     let mut watch = Watchdog::default();
+    #[cfg(debug_assertions)]
+    let tick_delay = crate::status::beat_interval(HEARTBEAT_INTERVAL);
+    #[cfg(not(debug_assertions))]
+    let tick_delay = HEARTBEAT_INTERVAL;
     loop {
-        tokio::time::sleep(HEARTBEAT_INTERVAL).await;
+        tokio::time::sleep(tick_delay).await;
         let link = replica.clone();
         let (standbys_now, witness_now) = (standbys.clone(), witness.clone());
         let ticked = tokio::task::spawn_blocking(move || {
