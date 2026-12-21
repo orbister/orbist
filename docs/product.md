@@ -214,7 +214,7 @@ Start the desktop or a headless node with `--debug` to record a private local ti
 <a id="n01"></a>
 ### N01 · Native, quiet desktop
 
-With two or more enrolled computers, show Device in the Settings title bar on Intelligence, Integrations, Secrets, Projects and Observe. Start the column with “Editing <device>”. Remember the selection when returning from other pages. Use the selected computer for the controls in [N03](#n03), including Codex sign-in. Hide coordinator forms while editing another computer.
+Each setting has one scope under [ADR 0019](adr/0019-settings-scope.md): Shared (synced to every computer), Computer (this computer only) or Shared with override. Navigation stays by topic. On each page, list shared rows first, then an “On <computer>” group for computer rows and overrides. With two or more enrolled computers, that group's header holds the computer picker. Remember the selection when returning from other pages. The title bar shows no device picker. Use the selected computer for the controls in [N03](#n03), including Codex sign-in. Hide forms that act only on the local computer while another computer is selected. The picker chooses whose settings are edited, never where work runs.
 
 Validate new project folders on the computer that owns the workspace. Keep both fields and show the reason inline if registration fails.
 
@@ -272,7 +272,7 @@ Show [unavailable workers and their reasons](../crates/desktop/tests/n02_fleet.r
 <a id="n03"></a>
 ### N03 · Effective configuration per computer
 
-The Settings picker scopes Intelligence, Integrations, Secrets, Projects and Observe. Appearance, Keyboard, Devices and local recovery actions hide it. Panels controls the local desktop layout and always hides the picker, including when another computer is selected. This is the owner-approved scope for #218.
+The “On <computer>” group appears on Intelligence, Integrations, Secrets, Projects, Observe and General wherever a page has computer rows or overrides. Appearance, Keyboard and Panels are computer settings for this desktop and have no picker. Devices and local recovery actions have no picker. An overridden row shows the effective value, the shared value, the override source and Reset to shared. A test fails when a Settings row has no registered scope.
 
 Intelligence lets a worker require explicit placement or follow automatic routing within its existing participation policy. A pause or explicit-only policy still wins. Integrations controls access to configured MCP servers as a group for new runs. Preserve Orbist’s approval channel. In Projects, inherit project tool prompts or require Ask before tools on this computer even when a project allows automatic tools.
 
