@@ -45,3 +45,12 @@ orbist --headless request-desktop {key}
 orbist --headless config migrate --source CHECKOUT_PATH --repo NEW_FOLDER --json
 orbist --headless config migrate --source HOME_PATH --repo NEW_FOLDER --local --json
 Version
+Example
+Held by
+every day at 08:30
+check status
+2025-01-01 08:30 UTC
+2025-01-03 08:30 UTC
+every day at 99:00
+No occurrence found
+Preview only

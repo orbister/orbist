@@ -108,12 +108,13 @@ fn latest_due(rule: &Rule, after: u64, now: u64) -> Option<u64> {
     let (hour, minute) = rule.when.split_once(" at ")?.1.split_once(':')?;
     let hour = hour.parse().ok()?;
     let minute = minute.parse().ok()?;
+    let time = jiff::civil::Time::new(hour, minute, 0, 0).ok()?;
     (0..=7_i64).find_map(|back| {
         let date = today.checked_sub(back.days()).ok()?;
         if weekday.is_some_and(|(_, day)| date.weekday() != *day) {
             return None;
         }
-        let at = date.at(hour, minute, 0, 0).in_tz(&rule.zone).ok()?;
+        let at = date.to_datetime(time).in_tz(&rule.zone).ok()?;
         let at = u64::try_from(at.timestamp().as_millisecond()).ok()?;
         (at > after && at <= now).then_some(at)
     })
@@ -221,17 +222,34 @@ pub fn rule_paused(home: &Coordinator, id: u64) -> Result<bool, ReplicaError> {
 }
 
 #[must_use]
+pub fn next_runs(rule: &Rule, now: u64, count: usize) -> Vec<String> {
+    orbist_trace::skip!("Read-only calendar preview using the same due calculation as the runner");
+    let mut after = now;
+    let mut runs = Vec::new();
+    for _ in 0..count.min(10) {
+        let next = (1..=9).find_map(|day| {
+            let until = after.checked_add(day * 86_400_000)?;
+            latest_due(rule, after, until)
+        });
+        let Some(at) = next else { break };
+        let Some(formatted) = i64::try_from(at)
+            .ok()
+            .and_then(|at| Timestamp::from_millisecond(at).ok())
+            .and_then(|at| at.in_tz(&rule.zone).ok())
+            .map(|at| at.strftime("%Y-%m-%d %H:%M %Z").to_string())
+        else {
+            break;
+        };
+        runs.push(formatted);
+        after = at;
+    }
+    runs
+}
+
+#[must_use]
 pub fn next_run(rule: &Rule, now: u64) -> Option<String> {
     orbist_trace::skip!("Read-only calendar preview");
-    (1..=9)
-        .find_map(|day| latest_due(rule, now, now + day * 86_400_000))
-        .and_then(|at| {
-            Timestamp::from_millisecond(i64::try_from(at).ok()?)
-                .ok()?
-                .in_tz(&rule.zone)
-                .ok()
-        })
-        .map(|at| at.strftime("%Y-%m-%d %H:%M %Z").to_string())
+    next_runs(rule, now, 1).into_iter().next()
 }
 
 #[must_use]
@@ -317,4 +335,39 @@ pub(super) fn supported(
         );
     }
     Ok(work::admit_rule(required, &["ask"].into_iter().collect()).is_ok())
+}
+
+#[cfg(test)]
+mod calendar_preview_tests {
+    use super::*;
+
+    #[test]
+    fn next_runs_follow_local_time_across_daylight_saving() {
+        orbist_trace::skip!("Exercise calendar previews with fixed fixture dates");
+        let rule = Rule {
+            id: 1,
+            name: "Example".into(),
+            project: None,
+            when: "every day at 08:30".into(),
+            what: "Check".into(),
+            only_if: String::new(),
+            minutes: 30,
+            zone: "America/New_York".into(),
+            approved: None,
+        };
+        let runs = next_runs(&rule, 1_741_392_000_000, 3);
+        assert_eq!(
+            runs,
+            [
+                "2025-03-08 08:30 EST",
+                "2025-03-09 08:30 EDT",
+                "2025-03-10 08:30 EDT"
+            ]
+        );
+        let invalid = Rule {
+            when: "every day at 99:00".into(),
+            ..rule
+        };
+        assert!(next_runs(&invalid, 1_741_392_000_000, 3).is_empty());
+    }
 }

@@ -587,6 +587,7 @@ fn actions(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
     });
     div()
         .flex()
+        .flex_wrap()
         .gap(px(10.0))
         .child(outline(
             tr!("Preview"),

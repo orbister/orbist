@@ -100,7 +100,7 @@ fn the_path_names_each_level() {
     );
     assert_eq!(
         names(SettingsTab::Limits),
-        "Settings / Intelligence / Limits"
+        "Settings / Intelligence / Limits & safeguards"
     );
     assert_eq!(names(SettingsTab::General), "Settings / General");
 }
@@ -177,9 +177,11 @@ fn the_sidebar_lists_children_and_the_open_detail(cx: &mut TestAppContext) {
     assert_seen(
         cx,
         &[
-            "Intelligence: Models",
-            "Intelligence: Routing",
-            "Intelligence: Limits",
+            "Accounts",
+            "Routing",
+            "Token optimization",
+            "Usage & costs",
+            "Limits & safeguards",
         ],
     );
     assert!(!seen(cx, "Devices: Personal cloud"));
@@ -190,6 +192,48 @@ fn the_sidebar_lists_children_and_the_open_detail(cx: &mut TestAppContext) {
     assert_seen(cx, &["Devices: Personal cloud", "Devices: studio-mac"]);
     common::show_settings(&shell, cx, SettingsTab::Appearance);
     assert!(!seen(cx, "Devices: Personal cloud"));
+}
+
+#[gpui::test]
+fn sidebar_pages_open_by_keyboard(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::General);
+    common::tab_to(cx, "Routing");
+    press(cx, "enter");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.settings_tab()),
+        SettingsTab::Routing
+    );
+    common::tab_to(cx, "Limits & safeguards");
+    press(cx, "enter");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.settings_tab()),
+        SettingsTab::Limits
+    );
+}
+
+#[gpui::test]
+fn settings_search_finds_pages_and_old_names(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::General);
+    cx.simulate_resize(size(px(MINIMUM_WINDOW.0), px(900.0)));
+    assert_seen(cx, &["Routing", "Token optimization"]);
+    press(cx, "/");
+    common::type_into(cx, "models");
+    assert_seen(cx, &["Routing", "Token optimization"]);
+    assert!(!seen(cx, "Panels"));
+    click(cx, "Token optimization");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.settings_tab()),
+        SettingsTab::Models
+    );
+}
+
+#[gpui::test]
+fn unsupported_device_settings_offer_keyboard_retry(cx: &mut TestAppContext) {
+    let (_, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Routing);
+    assert_seen(cx, &["unsupported", "Retry"]);
+    common::tab_to(cx, "Retry");
+    press(cx, "enter");
+    assert_seen(cx, &["unsupported", "Retry"]);
 }
 
 #[gpui::test]
@@ -375,11 +419,33 @@ fn long_content_stays_inside_its_card_and_the_column(cx: &mut TestAppContext) {
     let mut problems = Vec::new();
     for tab in every_tab() {
         common::show_settings(&shell, cx, tab);
-        for (width, height) in [(1440.0, 6000.0), (MINIMUM_WINDOW.0, 9000.0)] {
+        for (width, height) in [
+            (1440.0, 6000.0),
+            (900.0, 9000.0),
+            (MINIMUM_WINDOW.0, 9000.0),
+        ] {
             cx.simulate_resize(size(px(width), px(height)));
             problems.extend(common::containment_problems(
                 cx,
                 &format!("{tab:?} at {width}x{height}"),
+            ));
+        }
+    }
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+#[gpui::test]
+fn scaled_settings_content_stays_inside_cards(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::crowded(), SettingsTab::Appearance);
+    click(cx, "Size: 150%");
+    let mut problems = Vec::new();
+    for tab in every_tab() {
+        common::show_settings(&shell, cx, tab);
+        for width in [900.0, MINIMUM_WINDOW.0] {
+            cx.simulate_resize(size(px(width), px(9000.0)));
+            problems.extend(common::containment_problems(
+                cx,
+                &format!("{tab:?} at {width}, 150%"),
             ));
         }
     }

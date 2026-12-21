@@ -2780,21 +2780,42 @@ impl UsageSource for Home {
         let task = |charge: &str| tasks.iter().find(|(id, ..)| id == charge);
         let chosen_entry = work.checked_sub(1).and_then(|index| targets.get(index));
 
-        let since = today().saturating_sub(u64::from(days.max(1)) - 1);
+        let now = now_millis();
+        let day = now / DAY;
+        let since = day.saturating_sub(u64::from(days.max(1)) - 1);
         let savings = self.system1_savings(
             since,
             chosen_entry.map(|(name, target)| (*target, name.as_str())),
             &providers,
         );
-        let spends: Vec<_> = spends
+        let selected: Vec<_> = spends
             .into_iter()
-            .filter(|spend| spend.at.is_none_or(|at| at / DAY >= since))
             .filter(|spend| {
                 work == 0
                     || chosen_entry.is_some_and(|(_, target)| {
                         task(&spend.charge).is_some_and(|task| task.3 == *target)
                     })
             })
+            .collect();
+        let amount_since = |first: u64| {
+            let dated: Vec<_> = selected
+                .iter()
+                .filter(|spend| {
+                    spend
+                        .at
+                        .is_some_and(|at| at <= now && (first..=day).contains(&(at / DAY)))
+                })
+                .collect();
+            (!dated.is_empty()).then(|| Used::of(dated).amount())
+        };
+        let today_amount = amount_since(day);
+        let week_amount = amount_since(day.saturating_sub(6));
+        let incomplete_dates = selected
+            .iter()
+            .any(|spend| spend.at.is_none_or(|at| at > now));
+        let spends: Vec<_> = selected
+            .into_iter()
+            .filter(|spend| spend.at.is_none_or(|at| at / DAY >= since))
             .collect();
         let used = Used::of(&spends);
         let total = used.tokens;
@@ -2814,6 +2835,9 @@ impl UsageSource for Home {
         let charged = by(&|spend| spend.charge.clone()).len();
         let records = self.link.records();
         UsageBoard {
+            today: today_amount,
+            last_seven_days: week_amount,
+            incomplete_dates,
             context_days: chosen_entry.map_or_else(|| self.context_days(since), |_| Vec::new()),
             savings,
             days,
@@ -2972,12 +2996,9 @@ impl SecretSource for Home {
             scopes,
         }
     }
-    fn end_access(&self, name: &str) {
+    fn end_access(&self, name: &str) -> Result<(), String> {
         orbist_trace::skip!("The service records revocation without names");
-        report(
-            self.credential(LocalRequest::RemoveSecret { name: name.into() }),
-            "remove the secret",
-        );
+        self.credential(LocalRequest::RemoveSecret { name: name.into() })
     }
 
     fn add_secret(&self, name: &str, value: &str) -> Result<(), String> {
@@ -3248,8 +3269,12 @@ impl IntelligenceSource for Home {
                         first_mate: account.first_mate,
                         plan: match standing.map_or(Allowance::Unknown, |value| value.allowance) {
                             Allowance::Unknown => tr!("allowance unknown").to_owned(),
-                            Allowance::Fresh(left) => tr!("{left} left", left = left),
-                            Allowance::Stale(left) => tr!("{left} left, stale", left = left),
+                            Allowance::Fresh(left) => {
+                                tr!("{left} remaining · units unavailable", left = left)
+                            }
+                            Allowance::Stale(left) => {
+                                tr!("{left} remaining · units unavailable · stale", left = left)
+                            }
                         },
                         used: meter.used,
                         expected: standing.and_then(|value| value.expected),

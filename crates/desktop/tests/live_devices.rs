@@ -574,9 +574,27 @@ fn picker_edits_only_the_selected_worker(cx: &mut TestAppContext) {
     assert!(!seen(cx, "Device"));
     let (home, peer, mut studio, _) = enroll(&served);
     show_settings(&shell, cx, SettingsTab::Intelligence);
-    click(cx, "Device");
-    click(cx, "Device: studio");
+    let breadcrumb = common::center_of(cx, "Current page: Accounts");
+    let local_name = shell.read_with(cx, |shell, _| {
+        shell
+            .sources()
+            .fleet()
+            .home_device
+            .map_or_else(|| "This computer".to_owned(), |(_, name)| name)
+    });
+    common::tab_to(cx, &format!("Device: {local_name}"));
+    press(cx, "enter");
+    assert_eq!(common::center_of(cx, "Current page: Accounts"), breadcrumb);
+    assert_seen(cx, &["Device: studio"]);
+    press(cx, "escape");
+    assert!(!seen(cx, "Device: studio"));
+    common::tab_to(cx, &format!("Device: {local_name}"));
+    press(cx, "enter");
+    common::tab_to(cx, "Device: studio");
+    press(cx, "enter");
     assert_seen(cx, &["Editing studio", "Sign in on studio"]);
+    show_settings(&shell, cx, SettingsTab::Routing);
+    assert_seen(cx, &["Editing studio"]);
     let initial = [
         "Preset: Balanced",
         "Preset: Background",
@@ -620,10 +638,30 @@ fn picker_edits_only_the_selected_worker(cx: &mut TestAppContext) {
             0
         );
     });
+    show_settings(&shell, cx, SettingsTab::Models);
+    assert_seen(
+        cx,
+        &[
+            "Device",
+            "This page is unavailable on studio. Choose this computer to continue.",
+        ],
+    );
+    assert!(!seen(cx, "Helper: Image generation"));
+    click(cx, "Choose this computer");
+    assert_seen(cx, &["Helper: Image generation"]);
+    click(cx, "Device");
+    click(cx, "Device: studio");
+    for tab in [SettingsTab::Limits, SettingsTab::Usage] {
+        show_settings(&shell, cx, tab);
+        assert_seen(
+            cx,
+            &[
+                "Device",
+                "This page is unavailable on studio. Choose this computer to continue.",
+            ],
+        );
+    }
     for tab in [
-        SettingsTab::Models,
-        SettingsTab::Routing,
-        SettingsTab::Limits,
         SettingsTab::Devices,
         SettingsTab::General,
         SettingsTab::Keyboard,
@@ -632,7 +670,7 @@ fn picker_edits_only_the_selected_worker(cx: &mut TestAppContext) {
         show_settings(&shell, cx, tab);
         assert!(!seen(cx, "Device"));
     }
-    show_settings(&shell, cx, SettingsTab::Intelligence);
+    show_settings(&shell, cx, SettingsTab::Routing);
     assert_seen(cx, &["Editing studio"]);
     click(cx, "Device");
     click(cx, "Device: studio");
@@ -712,16 +750,26 @@ fn scoped_pages_change_worker_launch_and_show_its_receipt(cx: &mut TestAppContex
             SettingValue::Quiet,
         ),
         (
-            SettingsTab::Intelligence,
+            SettingsTab::Routing,
             "Routing: Automatic",
             "Routing: Explicit only",
             SettingKey::Routing,
             SettingValue::ExplicitOnly,
         ),
     ];
+    let local_name = shell.read_with(cx, |shell, _| {
+        shell
+            .sources()
+            .fleet()
+            .home_device
+            .map_or_else(|| "This computer".to_owned(), |(_, name)| name)
+    });
     for (tab, before, _, key, _) in edits {
         show_settings(&shell, cx, tab);
         assert!(!seen(cx, "Device"));
+        if tab == SettingsTab::Routing {
+            assert!(!seen(cx, &format!("Editing {local_name}")));
+        }
         assert_eq!(seen(cx, before), key != SettingKey::Routing);
     }
     show_settings(&shell, cx, SettingsTab::Secrets);

@@ -57,8 +57,8 @@ pub use records::{
 };
 pub use restore::restore_checkpoint;
 pub use runner::{
-    RuleEvent, RuleRun, RunnerError, declaration_matches, default_branch, next_run, note_run,
-    pause_runner_rule, rule_paused, rule_runs, run_rules,
+    RuleEvent, RuleRun, RunnerError, declaration_matches, default_branch, next_run, next_runs,
+    note_run, pause_runner_rule, rule_paused, rule_runs, run_rules,
 };
 
 pub fn install_revision(

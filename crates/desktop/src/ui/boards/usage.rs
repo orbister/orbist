@@ -117,6 +117,51 @@ fn controls(
         .into_any_element()
 }
 
+fn recent_overview(board: &UsageBoard, scope: &str) -> AnyElement {
+    orbist_trace::skip!("Display already aggregated dated usage without logging it");
+    let periods = [
+        (tr!("Today · UTC"), &board.today),
+        (tr!("Last 7 days · UTC"), &board.last_seven_days),
+    ]
+    .map(|(name, amount)| {
+        let summary = amount.as_ref().map_or_else(
+            || tr!("No dated usage recorded").to_owned(),
+            |amount| {
+                let cost = if amount.cost_kind == CostKind::Unknown {
+                    tr!("cost unavailable").to_owned()
+                } else {
+                    dollar_label(amount)
+                };
+                tr!(
+                    "{tokens} tokens · {cost}",
+                    tokens = amount.tokens,
+                    cost = cost
+                )
+            },
+        );
+        let spoken = tr!("{name}: {summary}", name = name, summary = summary);
+        control(SharedString::from(spoken.clone()), Role::Group, spoken)
+            .flex_1()
+            .min_w(px(200.0))
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(heading(name))
+            .child(mono(summary, 14.0))
+    });
+    card()
+        .p(px(16.0))
+        .gap(px(12.0))
+        .child(super::quiet(tr!("Work: {scope}", scope = scope)))
+        .child(div().flex().flex_wrap().gap(px(16.0)).children(periods))
+        .children(board.incomplete_dates.then(|| {
+            super::quiet(tr!(
+                "Some usage has no date or a future date and is excluded from these totals."
+            ))
+        }))
+        .into_any_element()
+}
+
 fn totals(board: &UsageBoard, view: UsageView) -> AnyElement {
     orbist_trace::skip!("Render-only usage totals card");
     let total = if view.dollars {
@@ -196,7 +241,7 @@ fn savings_filter(source: usize, cx: &mut Context<Shell>) -> AnyElement {
     )
 }
 
-fn savings(board: &UsageBoard, source: usize, cx: &mut Context<Shell>) -> AnyElement {
+pub(super) fn savings(board: &UsageBoard, source: usize, cx: &mut Context<Shell>) -> AnyElement {
     let selected = board.savings.iter().filter(|row| match source {
         1 => row.hooks.is_empty(),
         2 => !row.hooks.is_empty(),
@@ -633,7 +678,12 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
     orbist_trace::skip!("Display daily usage without recording task data");
     let view = state.usage;
     let board = shell.sources().usage(state.period, view.work);
-    let mut body = vec![controls(shell, state, &board, cx)];
+    let works = shell.sources().works();
+    let scope = works.get(view.work).map_or(tr!("All"), String::as_str);
+    let mut body = vec![
+        recent_overview(&board, scope),
+        controls(shell, state, &board, cx),
+    ];
     if let Some(as_of) = &board.stale_as_of {
         let stale_label = tr!("Readings stale");
         let as_of_label = tr!("as of {a0}", a0 = as_of);
@@ -691,7 +741,7 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
     body.extend(board.shortages.iter().map(shortage));
     (
         Head::new(
-            tr!("Usage"),
+            tr!("Usage & costs"),
             tr!("What the crew spent, by day, work and model."),
         ),
         body,

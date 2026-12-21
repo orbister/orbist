@@ -651,6 +651,9 @@ pub struct TaskSpend {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UsageBoard {
+    pub today: Option<Amount>,
+    pub last_seven_days: Option<Amount>,
+    pub incomplete_dates: bool,
     pub context_days: Vec<String>,
     pub savings: Vec<System1Usage>,
     pub days: u16,
@@ -706,7 +709,7 @@ pub trait SecretSource {
         orbist_trace::skip!("Offline settings have no service grants");
     }
     fn secrets(&self) -> SecretBoard;
-    fn end_access(&self, name: &str);
+    fn end_access(&self, name: &str) -> Result<(), String>;
     fn add_secret(&self, name: &str, value: &str) -> Result<(), String>;
     fn secret_value(&self, name: &str) -> Option<String>;
     fn check_keyring(&self);

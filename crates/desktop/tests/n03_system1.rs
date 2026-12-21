@@ -12,6 +12,7 @@ fn edit_decisions(cx: &mut TestAppContext) {
     assert_seen(
         cx,
         &[
+            "Estimated savings · last 30 days",
             "System 1 & Decisions",
             "Computer · studio-mac",
             "Applied revision 4",
@@ -56,10 +57,8 @@ fn edit_decisions(cx: &mut TestAppContext) {
 #[gpui::test]
 fn edit_by_keyboard(cx: &mut TestAppContext) {
     let (_, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Models);
-    for key in ["tab", "tab", "tab", "tab", "tab", "enter"] {
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        common::press(cx, key);
-    }
+    common::tab_to(cx, "Enable System 1, off");
+    common::press(cx, "enter");
     assert_seen(
         cx,
         &[
