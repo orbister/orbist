@@ -483,8 +483,8 @@ async fn enrolled_worker_claiming_phone_role_at_older_major_keeps_worker_detail(
             .unwrap()
             .message
     };
-    let (served, reply) = tokio::join!(server, client);
-    let err = served.unwrap_err();
+    let (result, reply) = tokio::join!(server, client);
+    let err = result.unwrap_err();
     assert!(matches!(
         err,
         SessionError::Refused {

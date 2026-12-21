@@ -977,7 +977,7 @@ impl Coordinator {
         assigned
             .access()
             .admit(advertisement.version.major)
-            .map_err(|error| skew_refusal(error, assigned))?;
+            .map_err(|error| skew_refusal(&error, assigned))?;
         if Duration::from_millis(now.0.saturating_sub(member.last_seen.0)) > HEARTBEAT_TIMEOUT {
             orbist_trace::event!("fleet.reconnected", "role": assigned);
         }
@@ -1032,7 +1032,7 @@ impl Coordinator {
             ..Advertisement::new(ProtocolVersion::CURRENT, CAPABILITIES)
         };
         let negotiated =
-            negotiate(&local, remote, role).map_err(|error| skew_refusal(error, role))?;
+            negotiate(&local, remote, role).map_err(|error| skew_refusal(&error, role))?;
         Ok(Advertisement {
             address: None,
             route: remote.route.clone(),
@@ -1317,14 +1317,14 @@ impl From<Refusal> for WireRefusal {
     }
 }
 
-fn skew_refusal(error: ProtocolError, role: Role) -> WireRefusal {
+fn skew_refusal(error: &ProtocolError, role: Role) -> WireRefusal {
     orbist_trace::skip!("Pure conversion of version skew error into a detailed refusal");
     let detail = match error {
         ProtocolError::MajorOutOfWindow {
             offered,
             floor,
             ceiling,
-        } => Some(version_skew_detail(offered, floor, ceiling, Some(role))),
+        } => Some(version_skew_detail(*offered, *floor, *ceiling, Some(role))),
         _ => None,
     };
     WireRefusal {

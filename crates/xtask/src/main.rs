@@ -51,7 +51,7 @@ fn run(args: &[OsString]) -> Result<bool, String> {
             release::check(&root, Some(Path::new(binary)))
         }
         [command] if command == "trace-coverage" => trace_coverage::check(&root),
-        [command] if command == "wire-compat" => wire_compat::check(&root),
+        [command] if command == "wire-compat" => Ok(wire_compat::check(&root)),
         [command] if command == "reuse" => reuse::check(&root, &root),
         [command, checkout] if command == "reuse" => reuse::check(&root, Path::new(checkout)),
         _ => Err(

@@ -107,12 +107,12 @@ impl<'ast> Visit<'ast> for FieldChecker {
     }
 }
 
-pub(super) fn check(root: &Path) -> Result<bool, String> {
+pub(super) fn check(root: &Path) -> bool {
     match verify(root) {
-        Ok(()) => Ok(true),
+        Ok(()) => true,
         Err(violations) => {
             eprintln!("{violations}");
-            Ok(false)
+            false
         }
     }
 }

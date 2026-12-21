@@ -525,10 +525,7 @@ struct V010PhoneTask {
 #[test]
 fn v0_1_0_decoder_reads_blocked_tasks_and_all_crew_and_card_variants()
 -> Result<(), Box<dyn std::error::Error>> {
-    use orbist_domain::projects::NavigationTarget;
-    use orbist_protocol::{
-        CardKind, CardView, CrewStatus, CrewView, LocalView, MateView, PhoneTask, RunView,
-    };
+    use orbist_protocol::{CrewStatus, CrewView, LocalView};
 
     let fixture = include_str!("fixtures/v0_1_0_local_view.json");
     let baseline: LocalView = serde_json::from_str(fixture)?;
@@ -562,6 +559,13 @@ fn v0_1_0_decoder_reads_blocked_tasks_and_all_crew_and_card_variants()
     let decoded_current: LocalView = serde_json::from_str(&encoded)?;
     assert_eq!(decoded_current.mates[0].crew[0].status, CrewStatus::Blocked);
     assert_eq!(decoded_current.runs[0].status, CrewStatus::Blocked);
+
+    Ok(())
+}
+
+#[test]
+fn v0_1_0_decoder_reads_all_crew_variants() -> Result<(), Box<dyn std::error::Error>> {
+    use orbist_protocol::{CrewStatus, CrewView, PhoneTask, RunView};
 
     for status in [
         CrewStatus::Queued,
@@ -647,6 +651,14 @@ fn v0_1_0_decoder_reads_blocked_tasks_and_all_crew_and_card_variants()
             status
         );
     }
+
+    Ok(())
+}
+
+#[test]
+fn v0_1_0_decoder_reads_all_card_and_mate_variants() -> Result<(), Box<dyn std::error::Error>> {
+    use orbist_domain::projects::NavigationTarget;
+    use orbist_protocol::{CardKind, CardView, MateView};
 
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "snake_case")]

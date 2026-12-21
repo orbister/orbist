@@ -9,7 +9,7 @@ pub enum SessionError {
     Net(#[from] NetError),
     #[error(transparent)]
     Protocol(#[from] ProtocolError),
-    #[error("refused: {}", detail.as_deref().map(str::to_owned).unwrap_or_else(|| reason.to_string()))]
+    #[error("refused: {}", detail.as_deref().map_or_else(|| reason.to_string(), str::to_owned))]
     Refused {
         reason: Refusal,
         detail: Option<String>,
