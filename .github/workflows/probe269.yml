@@ -1,0 +1,61 @@
+name: Journey 269 diagnosis
+on:
+  push:
+    branches: [datamonsterr/journey-269-probe]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  containers:
+    strategy:
+      fail-fast: false
+      matrix:
+        coordinator: [c1]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      MDT_COORDINATOR: ${{ matrix.coordinator }}
+      ORBIST_TEST_SEED: '20261215'
+      MDT_RELEASE_FILE: '1'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/desktop-libs
+        with:
+          container-host: true
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50811639672
+          name: release-orbist
+          path: target/release
+
+      - name: Verify the journey binaries
+        run: |
+          chmod +x target/release/orbist target/release/orbist-headless
+          target/release/orbist --version
+          target/release/orbist-headless --headless --help >/dev/null
+
+      - uses: ./.github/actions/journey-images
+
+      - name: Use this runner as the container host
+        run: .agents/skills/multidevice-test/scripts/ci-container-host
+
+      - name: Run container journeys
+        run: .agents/skills/multidevice-test/scripts/ci-journeys
+
+      - name: Upload round evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: journeys-${{ github.sha }}-${{ matrix.coordinator }}
+          include-hidden-files: true
+          path: |
+            .agents/skills/multidevice-test/state/rounds/*/round.json
+            .agents/skills/multidevice-test/state/rounds/*/report.md
+          if-no-files-found: error
+          retention-days: 14

@@ -13,7 +13,7 @@ fi
 status=0
 python3 "$root/.agents/skills/multidevice-test/scripts/run-round" \
   --branch "$branch" --source "$root" --tier containers --artifacts local \
-  --only J01,J01b,J02,J03,J04,J05,J06,J07,J08,J09,J10 --round-id "$round" "${rotation[@]}" --strict || status=$?
+  --only J04,J05,J06,J07,J08,J09 --round-id "$round" "${rotation[@]}" --strict || status=$?
 report="$root/.agents/skills/multidevice-test/state/rounds/$round/report.md"
 if [ -f "$report" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   cat "$report" >> "$GITHUB_STEP_SUMMARY"
