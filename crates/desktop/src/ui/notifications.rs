@@ -513,6 +513,7 @@ impl Shell {
         let limit = visible(count, expanded);
         let panel = div()
             .id("notifications")
+            .capture_any_mouse_down(|_, window, _| window.prevent_default())
             .track_focus(&stack.focus)
             .tab_group()
             .role(Role::Group)
