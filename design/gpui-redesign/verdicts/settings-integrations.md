@@ -1,14 +1,8 @@
 # settings-integrations
 
 Verdict: pass
-Score: 89
+Score: 91
 Majors: 0
-Desktop tree: `7f2eb7b83925c7db617b356bc8d1b1fde33fc0ea`
+Desktop tree: `11d171efaceff483dad49594f90468f7e0c81c63`
 
-1. Create issues and Delete branches show Off; board shows ember Ask me beside an off switch. Copy nuance. Severity: minor.
-2. Connected list has five services including mcp-files with Show command, Team search, Old computer tool; fixture data. Severity: none.
-3. Commit identity Edit is a bordered button; board is a plain link. Severity: minor.
-4. Row titles bold in Data and Commit identity; board regular. Severity: minor.
-5. GitHub Enterprise tile has no icon and its label crowds the right edge. Severity: minor.
-6. Slack health uses an ember X glyph, readable without colour. Severity: none.
-7. Matches: expanded GitHub per-action rows, lava Sign out and remove, health dots, action-count dots, Connect grid, Commit identity, Orbist inbox, Data with lava Delete. Severity: none.
+Compared with the imported Settings board and design.md for #288. Health, identity, action counts and reconnect controls fit without overlap. The fixture exercises the unsupported device banner with Retry. The grid wraps before the edge and leaves space around the disabled sign-in explanations.
