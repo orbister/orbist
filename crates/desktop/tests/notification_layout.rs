@@ -20,7 +20,7 @@ fn problems(cx: &mut gpui::VisualTestContext, what: &str) -> Vec<String> {
     }
     let closes: Vec<_> = items
         .iter()
-        .filter(|(l, _)| l.starts_with("Close notification"))
+        .filter(|(l, b)| l.starts_with("Close notification") && stack.intersects(b))
         .collect();
     for (i, (a, one)) in closes.iter().enumerate() {
         if one.intersects(&composer) {

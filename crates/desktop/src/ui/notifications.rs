@@ -113,15 +113,37 @@ fn remaining(budget: Duration, started: Option<Instant>, now: Instant) -> Durati
 const STACK_BOTTOM: f32 = 68.;
 const STACK_GAP: f32 = 12.;
 
-fn stack_room(width: f32, height: f32, composer: Option<(f32, f32)>) -> Option<(f32, f32)> {
+struct Room {
+    width: f32,
+    height: f32,
+    bottom: f32,
+}
+
+fn stack_room(width: f32, height: f32, composer: Option<(f32, f32, f32)>) -> Option<Room> {
     orbist_trace::skip!("Pure geometry that keeps toasts clear of the composer");
-    let (right, bottom) = composer?;
+    let (right, top, bottom) = composer?;
     let beside = width - 24. - (right + STACK_GAP);
     if beside >= 200. {
-        return Some((beside.min(360.), height - 94.));
+        return Some(Room {
+            width: beside.min(360.),
+            height: height - 94.,
+            bottom: STACK_BOTTOM,
+        });
     }
+    let narrow = (width - 48.).clamp(0., 360.);
     let below = height - bottom - STACK_GAP - STACK_BOTTOM;
-    Some(((width - 48.).clamp(0., 360.), below.max(56.)))
+    if below >= 120. {
+        return Some(Room {
+            width: narrow,
+            height: below,
+            bottom: STACK_BOTTOM,
+        });
+    }
+    Some(Room {
+        width: narrow,
+        height: (top - STACK_GAP - 48.).max(56.),
+        bottom: height - top + STACK_GAP,
+    })
 }
 
 fn visible(count: usize, expanded: bool) -> usize {
@@ -568,7 +590,7 @@ impl Shell {
         }
         let expanded = stack.hovered || focused || stack.expanded;
         let limit = visible(count, expanded);
-        let (width, height) = self.notification_room(window);
+        let (width, height, bottom) = self.notification_room(window);
         let panel = div()
             .id("notifications")
             .debug_selector(|| "notifications".to_owned())
@@ -580,7 +602,7 @@ impl Shell {
             .aria_keyshortcuts(keycap_for("alt-t"))
             .absolute()
             .right(px(24.))
-            .bottom(px(STACK_BOTTOM))
+            .bottom(px(bottom))
             .w(width)
             .max_h(height)
             .overflow_y_scroll()
@@ -617,7 +639,7 @@ impl Shell {
         }
         Some(view)
     }
-    fn notification_room(&self, window: &Window) -> (gpui::Pixels, gpui::Pixels) {
+    fn notification_room(&self, window: &Window) -> (gpui::Pixels, gpui::Pixels, f32) {
         orbist_trace::skip!("Pure geometry that keeps toasts clear of the composer");
         super::probe::note("notifications");
         let view = window.viewport_size();
@@ -625,11 +647,17 @@ impl Shell {
         stack_room(
             view.width.into(),
             view.height.into(),
-            composer.map(|c| (c.right().into(), c.bottom().into())),
+            composer.map(|c| (c.right().into(), c.top().into(), c.bottom().into())),
         )
         .map_or_else(
-            || (px(360.).min(view.width - px(48.)), view.height - px(94.)),
-            |(w, h)| (px(w), px(h)),
+            || {
+                (
+                    px(360.).min(view.width - px(48.)),
+                    view.height - px(94.),
+                    STACK_BOTTOM,
+                )
+            },
+            |r| (px(r.width), px(r.height), r.bottom),
         )
     }
     pub(super) fn notification_bell(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1301,17 +1329,21 @@ mod tests {
     #[test]
     fn notification_stack_never_enters_the_composer() {
         for width in [640., 1100., 1440., 2200.] {
-            for right in [400., 700., 1000.] {
-                let (w, h) = stack_room(width, 900., Some((right, 700.))).unwrap_or_default();
-                let left = width - 24. - w;
-                let top = 900. - STACK_BOTTOM - h;
+            for right in [400., 700., 1000., 1300.] {
+                let (top, bottom) = (640., 700.);
+                let Some(r) = stack_room(width, 900., Some((right, top, bottom))) else {
+                    panic!("no room");
+                };
+                let left = width - 24. - r.width;
+                let stack_top = 900. - r.bottom - r.height;
+                let stack_bottom = 900. - r.bottom;
                 assert!(
-                    left >= right || top >= 700.,
-                    "{width} {right}: {left} {top}"
+                    left >= right || stack_top >= bottom || stack_bottom <= top,
+                    "{width} {right}: {left} {stack_top}"
                 );
             }
         }
-        assert_eq!(stack_room(1000., 900., None), None);
+        assert!(stack_room(1000., 900., None).is_none());
     }
 
     #[test]
