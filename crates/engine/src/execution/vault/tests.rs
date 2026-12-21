@@ -257,7 +257,7 @@ fn fresh_headless_profile_seals_and_removes_a_credential() {
 #[derive(Debug, Default)]
 pub(super) struct Memory {
     pub(super) fail: AtomicBool,
-    secrets: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
+    pub(super) secrets: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
     calls: std::sync::atomic::AtomicUsize,
 }
 

@@ -111,8 +111,16 @@ impl Store {
         Ok(Some(bytes))
     }
 
-    #[cfg(unix)]
     pub(super) fn write(&self, name: &str, bytes: &[u8]) -> Result<(), VaultError> {
+        orbist_trace::skip!("Vault metadata is private to the device");
+        self.commit(name, bytes)?
+            .then_some(())
+            .ok_or_else(|| unavailable(()))
+    }
+
+    #[cfg(unix)]
+    pub(super) fn commit(&self, name: &str, bytes: &[u8]) -> Result<bool, VaultError> {
+        orbist_trace::skip!("Private vault files are committed under the directory lock");
         let mut id = [0; 16];
         random(&mut id)?;
         let temp = format!(".{:032x}.tmp", u128::from_ne_bytes(id));
@@ -135,16 +143,17 @@ impl Store {
             self.remove(&temp)?;
             return Err(unavailable(err));
         }
-        self.dir.sync_all().map_err(unavailable)
+        Ok(self.dir.sync_all().is_ok())
     }
 
     #[cfg(not(unix))]
-    pub(super) fn write(&self, name: &str, bytes: &[u8]) -> Result<(), VaultError> {
+    pub(super) fn commit(&self, name: &str, bytes: &[u8]) -> Result<bool, VaultError> {
+        orbist_trace::skip!("Private vault files are committed under the directory lock");
         let mut temp = tempfile::NamedTempFile::new_in(&self.dir).map_err(unavailable)?;
         temp.write_all(bytes).map_err(unavailable)?;
         temp.as_file().sync_all().map_err(unavailable)?;
         temp.persist(self.dir.join(name)).map_err(unavailable)?;
-        Ok(())
+        Ok(true)
     }
 
     pub(super) fn remove(&self, name: &str) -> Result<(), VaultError> {

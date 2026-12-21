@@ -216,6 +216,7 @@ impl DeviceVault {
     }
 
     fn storage(&self, name: &str) -> Result<Record, VaultError> {
+        orbist_trace::skip!("Credential slots are local vault metadata");
         let simple = !name.is_empty()
             && name.len() <= 128
             && !name.starts_with('.')
@@ -228,15 +229,18 @@ impl DeviceVault {
         let store = Store::open(&self.folder)?;
         let file = format!(".sealed-{name}");
         let source = format!(".source-{name}");
-        let entry = self.entry(name);
+        let mut entry = self.entry(name);
         let legacy = store.read_value(name, 64 * 1024)?;
         let marker = store.read_value(&source, 6)?;
         let sealed = store.read_value(&file, MAX_SEALED)?;
         let authority = match (marker.as_deref().map(Vec::as_slice), sealed) {
-            (Some(b"native"), stale) => {
+            (Some(b"native" | b"other"), stale) => {
                 if let Some(mut bytes) = stale {
                     sealed::open(&store.master(false)?, &entry, &mut bytes)?;
                     store.remove(&file)?;
+                }
+                if marker.as_deref().map(Vec::as_slice) == Some(b"other") {
+                    entry.insert(0, '.');
                 }
                 Authority::Native
             }
@@ -276,7 +280,29 @@ struct Record {
     authority: Authority,
 }
 
+fn next_slot(alternate: bool) -> &'static [u8] {
+    orbist_trace::skip!("Select the inactive keyring slot without exposing names");
+    if alternate { b"native" } else { b"other" }
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn replacement_switches_slots() {
+    orbist_trace::skip!("Bounded proof of vault slot selection");
+    let alternate: bool = kani::any();
+    let marker = next_slot(alternate);
+    assert_eq!(marker == b"other", !alternate);
+    assert_eq!(marker == b"native", alternate);
+}
+
 impl Record {
+    fn inactive(&self) -> String {
+        orbist_trace::skip!("Slot identifiers stay private to the keyring");
+        self.entry
+            .strip_prefix('.')
+            .map_or_else(|| format!(".{}", self.entry), str::to_owned)
+    }
+
     fn headless(&self, error: &VaultError) -> bool {
         error.0 == OFFLINE && !matches!(self.authority, Authority::Native) && self.legacy.is_none()
     }
@@ -289,7 +315,11 @@ impl Record {
     }
 
     fn write_sealed(&self, name: &str, value: &str) -> Result<(), VaultError> {
+        orbist_trace::skip!("Sealed values never enter traces");
         let bytes = sealed::seal(&self.store.master(true)?, &self.entry, value)?;
+        if matches!(self.authority, Authority::Sealed(_)) {
+            return self.store.commit(&self.file, &bytes).map(drop);
+        }
         self.store.write(&self.file, &bytes)?;
         self.store.write(&self.source, b"sealed")?;
         self.store.remove(name)
@@ -347,6 +377,37 @@ impl DeviceVault {
         Ok(Some(secret))
     }
 
+    fn rotate(&self, record: &Record, secret: &SecretString) -> Result<(), VaultError> {
+        orbist_trace::skip!("Only the verified slot becomes authoritative");
+        let candidate = record.inactive();
+        let marker = next_slot(record.entry.starts_with('.'));
+        let staged = self.keyring.store(&candidate, secret).and_then(|()| {
+            let value = self
+                .keyring
+                .load(&candidate)?
+                .ok_or_else(|| unavailable(()))?;
+            if value.expose_secret() != secret.expose_secret() {
+                return Err(unavailable(()));
+            }
+            record.store.commit(&record.source, marker)
+        });
+        match staged {
+            Ok(durable) => {
+                if durable {
+                    let _ = self.keyring.remove(&record.entry);
+                    if matches!(record.authority, Authority::Sealed(_)) {
+                        let _ = record.store.remove(&record.file);
+                    }
+                }
+                Ok(())
+            }
+            Err(error) => {
+                let _ = self.keyring.remove(&candidate);
+                Err(error)
+            }
+        }
+    }
+
     fn store_locked(
         &self,
         name: &str,
@@ -394,7 +455,30 @@ impl Vault for DeviceVault {
         validate_plaintext(secret.expose_secret())?;
         orbist_trace::skip!("Protect the new credential before storage or use");
         Scrubber::protect(secret);
-        self.store_locked(name, &self.storage(name)?, secret)
+        let record = self.storage(name)?;
+        if record.legacy.is_some() {
+            self.load_locked(name, &record)?;
+            return self.rotate(&record, secret);
+        }
+        if matches!(record.authority, Authority::Unmarked) {
+            match self.keyring.contains(&record.entry) {
+                Ok(true) => return self.rotate(&record, secret),
+                Err(error) if record.headless(&error) => {
+                    return record.write_sealed(name, secret.expose_secret());
+                }
+                Err(error) => return Err(error),
+                Ok(false) => {}
+            }
+        }
+        if matches!(record.authority, Authority::Unmarked) {
+            return self.store_locked(name, &record, secret);
+        }
+        match self.rotate(&record, secret) {
+            Err(error) if record.headless(&error) => {
+                record.write_sealed(name, secret.expose_secret())
+            }
+            result => result,
+        }
     }
 
     fn load(&self, name: &str) -> Result<Option<SecretString>, VaultError> {
@@ -449,7 +533,12 @@ impl Vault for DeviceVault {
 
     fn remove(&self, name: &str) -> Result<(), VaultError> {
         let record = self.storage(name)?;
-        match self.keyring.remove(&record.entry) {
+        orbist_trace::skip!("Remove both credential slots without recording identifiers");
+        match self
+            .keyring
+            .remove(&record.inactive())
+            .and_then(|()| self.keyring.remove(&record.entry))
+        {
             Ok(()) => {
                 record.store.remove(name)?;
                 record.store.remove(&record.file)?;

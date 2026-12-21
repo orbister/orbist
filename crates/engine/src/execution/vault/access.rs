@@ -147,4 +147,79 @@ mod tests {
         vault.clear().unwrap();
         assert!(vault.history().unwrap().is_empty());
     }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Fault {
+        Before,
+        Partial,
+        After,
+        Corrupt,
+        Interrupted,
+    }
+
+    #[derive(Debug)]
+    struct Faulty(Arc<Memory>, Fault);
+
+    impl Vault for Faulty {
+        fn store(&self, name: &str, secret: &SecretString) -> Result<(), VaultError> {
+            match self.1 {
+                Fault::Before => {}
+                Fault::Partial => self.0.store(name, &"partial".into())?,
+                Fault::After => self.0.store(name, secret)?,
+                Fault::Corrupt => return self.0.store(name, &"partial".into()),
+                Fault::Interrupted => {
+                    self.0.store(name, secret)?;
+                    panic!("simulated interruption before commit");
+                }
+            }
+            Err(unavailable(()))
+        }
+
+        fn load(&self, name: &str) -> Result<Option<SecretString>, VaultError> {
+            self.0.load(name)
+        }
+
+        fn remove(&self, name: &str) -> Result<(), VaultError> {
+            self.0.remove(name)
+        }
+    }
+
+    #[test]
+    fn interrupted_replacement_preserves_last_verified_slot_across_restart() {
+        use crate::execution::Custodian;
+        use secrecy::ExposeSecret;
+        for fault in [
+            Fault::Before,
+            Fault::Partial,
+            Fault::After,
+            Fault::Corrupt,
+            Fault::Interrupted,
+        ] {
+            let data = tempfile::tempdir().unwrap();
+            let ring = Arc::new(Memory::default());
+            let task = |backend: Box<dyn Vault>| TaskVault {
+                device: DeviceVault::with_keyring(data.path(), backend),
+                scope: "Settings",
+            };
+            let open = || task(Box::new(ring.clone()));
+            open().store("KEY", &"original".into()).unwrap();
+            for (active, next) in [("original", "second"), ("second", "third")] {
+                let result = std::panic::catch_unwind(|| {
+                    let faulty = task(Box::new(Faulty(ring.clone(), fault)));
+                    Custodian::backed_by(Arc::new(faulty)).keep("KEY", "candidate".into())
+                });
+                if matches!(fault, Fault::Interrupted) {
+                    assert!(result.is_err());
+                } else {
+                    assert!(result.unwrap().is_err());
+                }
+                assert!(open().load("KEY").unwrap().unwrap().expose_secret() == active);
+                open().store("KEY", &next.into()).unwrap();
+                assert!(open().load("KEY").unwrap().unwrap().expose_secret() == next);
+                assert_eq!(ring.secrets.lock().unwrap().len(), 1);
+            }
+            open().remove("KEY").unwrap();
+            assert!(ring.secrets.lock().unwrap().is_empty());
+        }
+    }
 }
