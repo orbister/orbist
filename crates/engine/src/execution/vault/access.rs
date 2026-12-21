@@ -185,6 +185,30 @@ mod tests {
     }
 
     #[test]
+    fn failed_migration_keeps_the_legacy_credential_readable() {
+        use secrecy::ExposeSecret;
+        let data = tempfile::tempdir().unwrap();
+        let ring = Arc::new(Memory::default());
+        let faulty =
+            DeviceVault::with_keyring(data.path(), Box::new(Faulty(ring.clone(), Fault::Partial)));
+        Store::open(&faulty.folder)
+            .unwrap()
+            .write("desktop-KEY", b"original")
+            .unwrap();
+        assert!(faulty.contains("desktop-KEY").is_err());
+        let reopened = DeviceVault::with_keyring(data.path(), Box::new(ring));
+        assert!(
+            reopened
+                .load("desktop-KEY")
+                .unwrap()
+                .unwrap()
+                .expose_secret()
+                == "original"
+        );
+        assert!(!reopened.folder.join("desktop-KEY").exists());
+    }
+
+    #[test]
     fn interrupted_replacement_preserves_last_verified_slot_across_restart() {
         use crate::execution::Custodian;
         use secrecy::ExposeSecret;

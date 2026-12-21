@@ -871,13 +871,16 @@ fn advertise_claude(
                     .unwrap()
                     .block_on(async {
                         let server = async {
-                            let mut connection = home.accept().await.unwrap();
-                            orbist_fleet::serve(coordinator, &mut connection, now).await
+                            while let Ok(mut connection) = home.accept().await {
+                                let _ended =
+                                    orbist_fleet::serve(coordinator, &mut connection, now).await;
+                            }
+                            std::future::pending().await
                         };
                         let batch = tokio::select! {
                             biased;
                             result = studio.sync_work(peer, Some(&poll)) => result,
-                            result = server => result.map(|()| None),
+                            result = server => result,
                         };
                         assert!(batch.unwrap().is_some());
                     });

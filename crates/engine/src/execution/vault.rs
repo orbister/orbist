@@ -341,6 +341,7 @@ const MAX_SEALED: u64 = 64 * 1024 + 128;
 
 impl DeviceVault {
     fn load_locked(&self, name: &str, record: &Record) -> Result<Option<SecretString>, VaultError> {
+        orbist_trace::skip!("Legacy migration verifies credentials under the vault lock");
         if let Authority::Sealed(secret) = &record.authority {
             if record.legacy.is_some() {
                 record.store.remove(name)?;
@@ -371,8 +372,7 @@ impl DeviceVault {
             super::spill::decode_key(value).map_err(unavailable)?;
         }
         let secret = SecretString::from(value);
-        self.keyring.store(&record.entry, &secret)?;
-        record.mark_native()?;
+        self.rotate(record, &secret)?;
         record.store.remove(name)?;
         Ok(Some(secret))
     }
@@ -455,10 +455,11 @@ impl Vault for DeviceVault {
         validate_plaintext(secret.expose_secret())?;
         orbist_trace::skip!("Protect the new credential before storage or use");
         Scrubber::protect(secret);
-        let record = self.storage(name)?;
+        let mut record = self.storage(name)?;
         if record.legacy.is_some() {
             self.load_locked(name, &record)?;
-            return self.rotate(&record, secret);
+            drop(record);
+            record = self.storage(name)?;
         }
         if matches!(record.authority, Authority::Unmarked) {
             match self.keyring.contains(&record.entry) {
@@ -467,11 +468,8 @@ impl Vault for DeviceVault {
                     return record.write_sealed(name, secret.expose_secret());
                 }
                 Err(error) => return Err(error),
-                Ok(false) => {}
+                Ok(false) => return self.store_locked(name, &record, secret),
             }
-        }
-        if matches!(record.authority, Authority::Unmarked) {
-            return self.store_locked(name, &record, secret);
         }
         match self.rotate(&record, secret) {
             Err(error) if record.headless(&error) => {
