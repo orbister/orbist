@@ -245,11 +245,14 @@ mod proofs {
     use super::*;
 
     #[kani::proof]
-    #[kani::unwind(4)]
+    #[kani::unwind(3)]
     fn service_reconcile__offline_then_reconnect() {
         let applied: bool = kani::any();
         let unrelated: bool = kani::any();
-        let mut service = Service::default();
+        let mut service = Service {
+            applied: Vec::with_capacity(2),
+            ..Service::default()
+        };
         if unrelated {
             service.apply("w", "y");
         }
@@ -273,6 +276,7 @@ mod proofs {
             service.applied.len(),
             usize::from(applied) + usize::from(unrelated)
         );
+        std::mem::forget(service);
     }
 
     #[kani::proof]

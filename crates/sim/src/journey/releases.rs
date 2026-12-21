@@ -177,7 +177,7 @@ mod proofs {
     use super::*;
 
     #[kani::proof]
-    #[kani::unwind(4)]
+    #[kani::unwind(6)]
     fn remote_reconcile__delivery_after_partition() {
         let sent: bool = kani::any();
         let same: bool = kani::any();
