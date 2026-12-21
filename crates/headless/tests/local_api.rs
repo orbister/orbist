@@ -775,7 +775,6 @@ printf '{{"type":"result","is_error":true,"session_id":"s-fail","result":"failed
     assert_eq!(
         client.call(&LocalRequest::Retry {
             task: failed_task.clone(),
-            guidance: None,
         }),
         LocalReply::Done
     );

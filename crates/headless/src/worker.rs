@@ -1296,9 +1296,12 @@ mod clean_tests {
     fn worker_clean_session_honors_options_active_refusal_and_attempt_binding() {
         let dir = tempfile::tempdir().unwrap();
         let node = NodeKey("worker-1".into());
-        let mut worker =
-            Worker::open(dir.path(), &Programs::confined(dir.path().to_path_buf()), &node)
-                .unwrap();
+        let mut worker = Worker::open(
+            dir.path(),
+            &Programs::confined(dir.path().as_os_str(), dir.path()),
+            &node,
+        )
+        .unwrap();
 
         let finished = entry("t-1", "att-1", Some("sess-1"), Lifecycle::Finished);
         let key1 = finished.attempt.clone();

@@ -523,7 +523,11 @@ printf '{"type":"result","is_error":true,"session_id":"s-mcp-fail","result":"fai
     let pending = client.until(|view| !view.approvals.is_empty());
     let approval = pending.approvals[0].clone();
     assert!(
-        approval.summary.contains(&target) || approval.command.contains(&target),
+        approval.summary.contains(&target)
+            || approval
+                .command
+                .as_deref()
+                .is_some_and(|cmd| cmd.contains(&target)),
         "approval must be bound to target task {target}: {approval:?}"
     );
     // Deny first -> history stays intact

@@ -987,7 +987,7 @@ pub(crate) fn clean_session(
             updated_at: now,
             value,
         });
-        drop(home.commit_with(None, &[change]));
+        let _ = home.commit_with(None, &[change]);
     }
     if !remote_offline
         && let Some(worker) = outcome.queued_remote.as_ref()
