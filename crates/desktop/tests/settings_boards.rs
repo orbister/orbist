@@ -171,11 +171,13 @@ fn runbooks_show_the_whole_shelf(cx: &mut TestAppContext) {
 #[gpui::test]
 fn automation_lists_rules_and_kept_processes(cx: &mut TestAppContext) {
     let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Automation);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
     assert_seen(
         cx,
         &[
             "Pause all, off",
             "Search automations",
+            "Dependency sweep: Retry",
             "New automation",
             "Release day check: mobile-app, Fri 16:00, Paused",
             "Build watcher: checked 14m ago, studio-mac",
@@ -278,7 +280,10 @@ fn new_automation_opens_unsaved_draft_and_confirms_discard(cx: &mut TestAppConte
     );
     click(cx, "Auto (let Orbist decide), on");
     assert_seen(cx, &["Fall back to Auto if unavailable, off"]);
-    click(cx, "Save draft");
+    let save = common::center_of(cx, "Save draft");
+    cx.simulate_click(save, gpui::Modifiers::default());
+    cx.simulate_click(save, gpui::Modifiers::default());
+    cx.run_until_parked();
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.sources().rules().len()),
         initial + 1

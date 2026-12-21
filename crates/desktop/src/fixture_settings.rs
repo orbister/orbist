@@ -1956,7 +1956,12 @@ impl AutomationSource for FixtureSettings {
         }
     }
     fn history(&self, index: usize) -> Vec<(String, String)> {
+        orbist_trace::skip!("Fixture history includes a held occurrence for retry");
         match self.rules.borrow().get(index) {
+            Some(rule) if rule.name == "Dependency sweep" => vec![(
+                "Dec 14".to_owned(),
+                "Waiting for studio-mac: offline".to_owned(),
+            )],
             Some(rule) if rule.approved.is_some() => vec![
                 ("Dec 14".to_owned(), "Ran, opened one card".to_owned()),
                 ("Dec 13".to_owned(), "Skipped, nothing new".to_owned()),

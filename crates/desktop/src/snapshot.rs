@@ -182,24 +182,8 @@ fn record_state(name: &str) -> State {
     state
 }
 
-fn settings_state(name: &str) -> Option<State> {
-    orbist_trace::skip!("Builds a static settings snapshot state");
-    if name == "settings-appearance-light" {
-        return Some(State {
-            tab: Some(SettingsTab::Appearance),
-            prepare: Some(light),
-            ..open(Overlay::Settings)
-        });
-    }
-    if name == "settings-devices-invite" {
-        return Some(State {
-            prepare: Some(|shell, window, cx| {
-                shell.show_settings(SettingsTab::Devices, window, cx);
-                shell.run_setting(&Intent::InvitePhone, window, cx);
-            }),
-            ..open(Overlay::Settings)
-        });
-    }
+fn automation_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Builds automation snapshots from editor actions");
     if name == "settings-automation-new"
         || name == "settings-automation-discard"
         || name == "settings-automation-refused"
@@ -240,7 +224,6 @@ fn settings_state(name: &str) -> Option<State> {
                     shell.show_settings(SettingsTab::Automation, window, cx);
                     shell.run_setting(&Intent::NewRuleDraft, window, cx);
                     shell.run_setting(&Intent::SetRuleAuto(usize::MAX, false), window, cx);
-                    shell.run_setting(&Intent::SimulateRule(usize::MAX), window, cx);
                 }
             } else {
                 |shell, window, cx| {
@@ -264,6 +247,30 @@ fn settings_state(name: &str) -> Option<State> {
             }),
             ..open(Overlay::Settings)
         });
+    }
+    None
+}
+
+fn settings_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Builds a static settings snapshot state");
+    if name == "settings-appearance-light" {
+        return Some(State {
+            tab: Some(SettingsTab::Appearance),
+            prepare: Some(light),
+            ..open(Overlay::Settings)
+        });
+    }
+    if name == "settings-devices-invite" {
+        return Some(State {
+            prepare: Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Devices, window, cx);
+                shell.run_setting(&Intent::InvitePhone, window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    if let Some(state) = automation_state(name) {
+        return Some(state);
     }
     if let Some(rule) = name.strip_prefix("settings-schedule-preview") {
         let long = rule == "-long";

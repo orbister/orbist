@@ -307,9 +307,12 @@ fn placement_controls(
 ) -> AnyElement {
     orbist_trace::skip!("Renders Auto vs Pinned rule placement independent of Settings scope");
     let mut content = div()
+        .w_full()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap(px(10.0))
+        .child(heading(tr!("Runs on")))
         .child(automatic_placement(
             rule_index,
             matches!(placement, RulePlacement::Auto),
@@ -410,13 +413,13 @@ fn simulation_card(sim: &orbist_engine::desktop::RuleSimulation) -> AnyElement {
         theme::accent()
     };
     let summary = match sim.placement_summary.as_str() {
-        "Auto (Orbist decides)" => tr!("Auto (let Orbist decide)").to_owned(),
+        Rule::AUTO_SUMMARY => tr!("Auto (let Orbist decide)").to_owned(),
         "Follows project pin" => tr!("Follows project pin").to_owned(),
         "Simulation unavailable" => tr!("Simulation unavailable").to_owned(),
         "Pinned computer removed: choose another or switch to Auto" => {
             tr!("Pinned computer removed: choose another or switch to Auto").to_owned()
         }
-        text => text.strip_prefix("Pinned to ").map_or_else(
+        text => text.strip_prefix(Rule::PIN_PREFIX).map_or_else(
             || text.to_owned(),
             |target| tr!("Pinned to {target}", target = target),
         ),
@@ -572,17 +575,14 @@ fn draft_editor(
             dropdown(tr!("Project"), &draft.project, project_options, state, cx),
         ))
         .child(div().h(px(1.0)).bg(theme::hairline()))
-        .child(formed(
-            tr!("Runs on"),
-            placement_controls(
-                shell,
-                usize::MAX,
-                &draft.project,
-                &draft.placement,
-                draft.fallback_to_auto,
-                state,
-                cx,
-            ),
+        .child(placement_controls(
+            shell,
+            usize::MAX,
+            &draft.project,
+            &draft.placement,
+            draft.fallback_to_auto,
+            state,
+            cx,
         ))
         .into_any_element();
 
@@ -806,7 +806,7 @@ pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
         .collect();
     let attention: Vec<_> = filtered
         .iter()
-        .filter(|(_, r)| r.state() == "Changed, approve again" || is_invalid_schedule(r))
+        .filter(|(_, r)| r.state() == Rule::CHANGED || is_invalid_schedule(r))
         .map(|(i, r)| entry(*i, r, cx))
         .collect();
     let active: Vec<_> = filtered
@@ -1035,17 +1035,14 @@ fn form(
         .child(div().h(px(1.0)).bg(theme::hairline()))
         .child(formed(tr!("Project"), minutes))
         .child(div().h(px(1.0)).bg(theme::hairline()))
-        .child(formed(
-            tr!("Runs on"),
-            placement_controls(
-                shell,
-                index,
-                &rule.project,
-                &rule.placement,
-                rule.fallback_to_auto,
-                state,
-                cx,
-            ),
+        .child(placement_controls(
+            shell,
+            index,
+            &rule.project,
+            &rule.placement,
+            rule.fallback_to_auto,
+            state,
+            cx,
         ))
         .into_any_element()
 }

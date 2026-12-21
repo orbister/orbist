@@ -452,7 +452,7 @@ height = 1720
 [[state]]
 name = "settings-automation"
 width = 1280
-height = 880
+height = 1640
 design = "Settings"
 
 [[state.board]]
@@ -463,7 +463,7 @@ height = 880
 [[state]]
 name = "settings-automation-rule"
 width = 1280
-height = 940
+height = 1200
 design = "Settings"
 
 [[state.board]]

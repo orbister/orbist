@@ -1011,6 +1011,10 @@ pub struct RuleHistoryEntry {
 }
 
 impl Rule {
+    pub(crate) const CHANGED: &str = "Changed, approve again";
+    pub(crate) const AUTO_SUMMARY: &str = "Auto (Orbist decides)";
+    pub(crate) const PIN_PREFIX: &str = "Pinned to ";
+
     #[must_use]
     pub fn declared(&self) -> String {
         sentence(&self.when, &self.what, &self.only_if)
@@ -1021,7 +1025,7 @@ impl Rule {
         match &self.approved {
             _ if self.paused => "Paused",
             Some(text) if *text == self.declared() => "On",
-            Some(_) => "Changed, approve again",
+            Some(_) => Self::CHANGED,
             None => "Draft",
         }
     }
@@ -1193,13 +1197,13 @@ pub trait AutomationSource {
         let (placement_summary, held_reason) = match decision {
             orbist_engine::desktop::RulePlacementDecision::RunPinned {
                 device, harness, ..
-            } => (format!("Pinned to {device} ({harness})"), None),
+            } => (format!("{}{device} ({harness})", Rule::PIN_PREFIX), None),
             orbist_engine::desktop::RulePlacementDecision::RunAuto { note: Some(n) } => {
                 warnings.push(n.clone());
                 (n, None)
             }
             orbist_engine::desktop::RulePlacementDecision::RunAuto { note: None } => {
-                ("Auto (Orbist decides)".to_owned(), None)
+                (Rule::AUTO_SUMMARY.to_owned(), None)
             }
             orbist_engine::desktop::RulePlacementDecision::FollowProjectPin => {
                 ("Follows project pin".to_owned(), None)
