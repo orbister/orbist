@@ -741,7 +741,7 @@ fn assert_local_scoped_defaults(
 ) {
     use orbist_protocol::control::SettingKey;
     let local_name = local_device_name(shell, cx);
-    for (tab, before, _, key, _) in *edits {
+    for &(tab, before, _, key, _) in edits {
         show_settings(shell, cx, tab);
         assert!(!seen(cx, "Device"));
         if tab == SettingsTab::Routing {

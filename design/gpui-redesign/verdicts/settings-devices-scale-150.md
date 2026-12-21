@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 92
 Majors: 0
-Desktop tree: `301edd77043525548c1924092813e7c979915675`
+Desktop tree: `f31c48a03a43350f864b4657a5b4f8b284171808`
 
 Capture: `target/visual/settings-devices-scale-150.png` rendered offscreen with `target/debug/orbist --snapshot settings-devices-scale-150 target/visual/settings-devices-scale-150.png 1440 900`.
 
