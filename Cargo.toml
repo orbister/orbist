@@ -9,6 +9,7 @@ publish = false
 [workspace.lints.rust]
 unsafe_code = "forbid"
 unused_must_use = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }

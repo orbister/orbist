@@ -408,10 +408,224 @@ fn terminate_unix_tree(pid: u32) -> bool {
     !tracked.iter().any(|(&p, id)| is_still_alive(p, id))
 }
 
+#[cfg(any(windows, test))]
+fn format_command(
+    cmd: &[std::ffi::OsString],
+    exe: Option<&std::path::Path>,
+    name: &std::ffi::OsStr,
+) -> String {
+    orbist_trace::skip!("Formats process command metadata without tracing private arguments");
+    let joined = cmd
+        .iter()
+        .filter(|part| !part.is_empty())
+        .map(|part| part.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !joined.is_empty() {
+        joined
+    } else if let Some(path) = exe {
+        path.to_string_lossy().into_owned()
+    } else {
+        name.to_string_lossy().into_owned()
+    }
+}
+
+#[cfg(any(windows, test))]
+fn snapshot_identity(
+    start_time: u64,
+    cmd: &[std::ffi::OsString],
+    exe: Option<&std::path::Path>,
+    name: &std::ffi::OsStr,
+) -> Option<Identity> {
+    orbist_trace::skip!("Validates process creation time and command metadata for identity checks");
+    if start_time == 0 {
+        return None;
+    }
+    let command = format_command(cmd, exe, name);
+    if command.is_empty() {
+        return None;
+    }
+    Some(Identity {
+        started: start_time,
+        command,
+    })
+}
+
+#[cfg(any(windows, test))]
+fn should_terminate_instance(expected: &Identity, observed: Option<&Identity>) -> bool {
+    orbist_trace::skip!("Pure check ensuring only the matching process instance is terminated");
+    observed == Some(expected)
+}
+
+#[cfg(any(windows, test))]
+fn owned_process_tree(
+    root: u32,
+    self_pid: u32,
+    rows: &[(u32, Option<u32>, Identity)],
+) -> Option<Vec<(u32, Identity)>> {
+    use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+    orbist_trace::skip!("Builds leaves-first owned process tree excluding self and ancestors");
+    let mut parents: BTreeMap<u32, Option<u32>> = BTreeMap::new();
+    let mut children: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    let mut identities: BTreeMap<u32, Identity> = BTreeMap::new();
+    for (pid, parent, identity) in rows {
+        parents.insert(*pid, *parent);
+        if let Some(ppid) = *parent {
+            children.entry(ppid).or_default().push(*pid);
+        }
+        identities.insert(*pid, identity.clone());
+    }
+
+    let mut lineage = BTreeSet::new();
+    let mut cursor = Some(self_pid);
+    while let Some(current) = cursor {
+        if current == 0 || !lineage.insert(current) {
+            break;
+        }
+        cursor = parents.get(&current).copied().flatten();
+    }
+    if lineage.contains(&root) {
+        return None;
+    }
+    let Some(root_id) = identities.get(&root).cloned() else {
+        return Some(Vec::new());
+    };
+
+    let mut visited = BTreeSet::new();
+    let mut queue = VecDeque::new();
+    let mut ordered = Vec::new();
+    visited.insert(root);
+    queue.push_back(root);
+    ordered.push((root, root_id));
+
+    while let Some(parent) = queue.pop_front() {
+        if let Some(kids) = children.get(&parent) {
+            for &kid in kids {
+                if lineage.contains(&kid) || !visited.insert(kid) {
+                    continue;
+                }
+                if let Some(kid_id) = identities.get(&kid).cloned() {
+                    queue.push_back(kid);
+                    ordered.push((kid, kid_id));
+                }
+            }
+        }
+    }
+    ordered.reverse();
+    Some(ordered)
+}
+
+#[cfg(windows)]
+fn windows_refresh_kind() -> sysinfo::ProcessRefreshKind {
+    orbist_trace::skip!("Selects Windows process metadata needed for identity verification");
+    sysinfo::ProcessRefreshKind::new()
+        .with_cmd(sysinfo::UpdateKind::Always)
+        .with_exe(sysinfo::UpdateKind::Always)
+}
+
+#[cfg(windows)]
+fn windows_process_identity(pid: u32) -> Option<Identity> {
+    use sysinfo::{Pid, ProcessesToUpdate, System};
+
+    orbist_trace::skip!("Reads Windows process creation time and command via sysinfo");
+    if pid == 0 {
+        return None;
+    }
+    let target = Pid::from_u32(pid);
+    let mut system = System::new();
+    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[target]), windows_refresh_kind());
+    let proc = system.process(target)?;
+    snapshot_identity(proc.start_time(), proc.cmd(), proc.exe(), proc.name())
+}
+
+#[cfg(windows)]
+fn windows_snapshot_rows() -> Vec<(u32, Option<u32>, Identity)> {
+    use sysinfo::{ProcessesToUpdate, System};
+
+    orbist_trace::skip!("Snapshots Windows process table with creation times and commands");
+    let mut system = System::new();
+    system.refresh_processes_specifics(ProcessesToUpdate::All, windows_refresh_kind());
+    system
+        .processes()
+        .values()
+        .filter_map(|proc| {
+            let identity =
+                snapshot_identity(proc.start_time(), proc.cmd(), proc.exe(), proc.name())?;
+            let parent = proc.parent().map(sysinfo::Pid::as_u32);
+            Some((proc.pid().as_u32(), parent, identity))
+        })
+        .collect()
+}
+
+#[cfg(windows)]
+fn windows_kill_if_matches(target: u32, expected: &Identity) {
+    use sysinfo::{Pid, ProcessesToUpdate, System};
+
+    orbist_trace::skip!("Re-verifies Windows process identity before killing a single PID");
+    let pid = Pid::from_u32(target);
+    let mut system = System::new();
+    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), windows_refresh_kind());
+    let Some(proc) = system.process(pid) else {
+        return;
+    };
+    let observed = snapshot_identity(proc.start_time(), proc.cmd(), proc.exe(), proc.name());
+    if should_terminate_instance(expected, observed.as_ref()) && !proc.kill() {
+        orbist_trace::err!("cannot terminate windows pid {target}");
+    }
+}
+
+#[cfg(windows)]
+fn windows_alive_matching(tracked: &std::collections::BTreeMap<u32, Identity>) -> bool {
+    orbist_trace::skip!("Checks whether any tracked Windows process instance is still alive");
+    tracked.iter().any(|(&target, expected)| {
+        should_terminate_instance(expected, windows_process_identity(target).as_ref())
+    })
+}
+
+#[cfg(windows)]
+fn terminate_windows_tree(pid: u32) -> bool {
+    use std::collections::BTreeMap;
+    use std::time::{Duration, Instant};
+
+    orbist_trace::skip!("Terminates and verifies exit of a registered Windows process tree");
+    let self_pid = std::process::id();
+    let Some(initial) = owned_process_tree(pid, self_pid, &windows_snapshot_rows()) else {
+        return false;
+    };
+    if initial.is_empty() {
+        return true;
+    }
+    let mut tracked: BTreeMap<u32, Identity> = initial.iter().cloned().collect();
+    for (target, expected) in &initial {
+        windows_kill_if_matches(*target, expected);
+    }
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < deadline && windows_alive_matching(&tracked) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if let Some(root_expected) = tracked.get(&pid).cloned()
+        && should_terminate_instance(&root_expected, windows_process_identity(pid).as_ref())
+        && let Some(fresh) = owned_process_tree(pid, self_pid, &windows_snapshot_rows())
+    {
+        for (target, expected) in fresh {
+            tracked.entry(target).or_insert(expected);
+        }
+        for (&target, expected) in &tracked {
+            windows_kill_if_matches(target, expected);
+        }
+        let retry_deadline = Instant::now() + Duration::from_millis(300);
+        while Instant::now() < retry_deadline && windows_alive_matching(&tracked) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    !windows_alive_matching(&tracked)
+}
+
 impl Processes for HostProcesses {
     fn supports_identity(&self) -> bool {
         orbist_trace::skip!("Reports whether the host OS supports process-identity verification");
-        cfg!(unix)
+        cfg!(any(unix, windows))
     }
 
     fn identity(&self, pid: u32) -> Option<Identity> {
@@ -424,7 +638,11 @@ impl Processes for HostProcesses {
         {
             unix_process_identity(pid)
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            windows_process_identity(pid)
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = pid;
             None
@@ -443,10 +661,12 @@ impl Processes for HostProcesses {
         }
         #[cfg(windows)]
         {
-            std::process::Command::new("taskkill")
-                .args(["/T", "/F", "/PID", &pid.to_string()])
-                .status()
-                .is_ok_and(|status| status.success())
+            terminate_windows_tree(pid)
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = pid;
+            false
         }
     }
 }
@@ -727,7 +947,10 @@ fn run_times(
 #[cfg(test)]
 mod tests {
     use super::super::{Run, RunState};
-    use super::run_times;
+    use super::{owned_process_tree, run_times, should_terminate_instance, snapshot_identity};
+    use orbist_fleet::Identity;
+    use std::ffi::{OsStr, OsString};
+    use std::path::Path;
 
     #[test]
     fn recorded_times_only() {
@@ -748,5 +971,118 @@ mod tests {
         run.started = u64::MAX;
         run.ended = u64::MAX;
         assert_eq!(run_times(None, 0, Some(&run), None), (None, None));
+    }
+
+    fn id(started: u64, command: &str) -> Identity {
+        Identity {
+            started,
+            command: command.to_owned(),
+        }
+    }
+
+    #[test]
+    fn snapshot_identity_rejects_missing_start_time_and_falls_back_to_exe_or_name() {
+        let cmd = [OsString::from("agent.exe"), OsString::from("--run")];
+        assert_eq!(
+            snapshot_identity(
+                0,
+                &cmd,
+                Some(Path::new("C:\\agent.exe")),
+                OsStr::new("agent.exe")
+            ),
+            None
+        );
+        assert_eq!(snapshot_identity(100, &[], None, OsStr::new("")), None);
+        assert_eq!(
+            snapshot_identity(
+                100,
+                &cmd,
+                Some(Path::new("C:\\agent.exe")),
+                OsStr::new("agent.exe")
+            ),
+            Some(id(100, "agent.exe --run"))
+        );
+        assert_eq!(
+            snapshot_identity(
+                100,
+                &[],
+                Some(Path::new("C:\\agent.exe")),
+                OsStr::new("agent.exe")
+            ),
+            Some(id(100, "C:\\agent.exe"))
+        );
+        assert_eq!(
+            snapshot_identity(100, &[], None, OsStr::new("agent.exe")),
+            Some(id(100, "agent.exe"))
+        );
+    }
+
+    #[test]
+    fn owned_process_tree_excludes_self_ancestors_siblings_and_orders_leaves_first() {
+        let rows = vec![
+            (10, Some(1), id(10, "init")),
+            (20, Some(10), id(20, "orbist")),
+            (30, Some(20), id(30, "agent-root")),
+            (31, Some(30), id(31, "child")),
+            (32, Some(31), id(32, "grandchild")),
+            (40, Some(10), id(40, "unrelated-sibling")),
+        ];
+        assert_eq!(owned_process_tree(10, 20, &rows), None);
+        assert_eq!(owned_process_tree(20, 20, &rows), None);
+        assert_eq!(owned_process_tree(999, 20, &rows), Some(Vec::new()));
+        let pids: Option<Vec<u32>> = owned_process_tree(30, 20, &rows)
+            .map(|tree| tree.into_iter().map(|(pid, _)| pid).collect());
+        assert_eq!(pids, Some(vec![32, 31, 30]));
+    }
+
+    #[test]
+    fn reused_pid_identity_mismatch_refuses_termination() {
+        let expected = id(100, "agent.exe --task t1");
+        let reused_time = id(101, "agent.exe --task t1");
+        let reused_cmd = id(100, "notepad.exe");
+        assert!(should_terminate_instance(&expected, Some(&expected)));
+        assert!(!should_terminate_instance(&expected, Some(&reused_time)));
+        assert!(!should_terminate_instance(&expected, Some(&reused_cmd)));
+        assert!(!should_terminate_instance(&expected, None));
+    }
+
+    #[cfg(windows)]
+    #[allow(clippy::unwrap_used)]
+    #[test]
+    fn windows_host_processes_verifies_identity_and_refuses_self() {
+        use super::{HostProcesses, terminate_windows_tree};
+        use orbist_fleet::Processes as _;
+        use std::process::{Command, Stdio};
+
+        let host = HostProcesses;
+        assert!(host.supports_identity());
+        assert!(host.identity(std::process::id()).is_some());
+        assert_eq!(host.identity(0), None);
+        assert!(!terminate_windows_tree(std::process::id()));
+
+        let mut target = Command::new("cmd")
+            .args(["/C", "ping -n 60 127.0.0.1 >nul"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut sibling = Command::new("cmd")
+            .args(["/C", "ping -n 60 127.0.0.1 >nul"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+
+        let target_id = host.identity(target.id()).unwrap();
+        let mismatched = Identity {
+            started: target_id.started.saturating_add(1),
+            command: target_id.command.clone(),
+        };
+        assert!(!should_terminate_instance(&mismatched, Some(&target_id)));
+        assert!(terminate_windows_tree(target.id()));
+        assert!(target.wait().is_ok());
+        assert!(sibling.try_wait().unwrap().is_none());
+        drop(sibling.kill());
+        drop(sibling.wait());
     }
 }

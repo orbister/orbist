@@ -588,3 +588,130 @@ printf '{"type":"result","is_error":true,"session_id":"s-mcp-fail","result":"fai
             .any(|c| c.task == sibling)
     );
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn mcp_agent_cannot_approve_its_own_history_deletion() {
+    use orbist_protocol::{CrewStatus, local::ApprovalLifetime};
+
+    let dir = scratch("self-app");
+    let bin = agent(
+        &dir,
+        r#"read line
+printf '{"type":"result","is_error":true,"session_id":"s-self-approve","result":"failed"}\n'
+"#,
+    );
+    let state = dir.join("home");
+    let (_home, _) = coordinator(&state, &bin, &[]);
+    let mut client = Client::connect(&state);
+    let target = match client.call(&LocalRequest::Submit(Intent::Ask {
+        request: RequestId("mcp-self-1".into()),
+        target: NavigationTarget::Global,
+        capture: Capture::Typed("self-approve target history".into()),
+    })) {
+        LocalReply::Accepted { task } => task,
+        other => panic!("expected accepted task, got {other:?}"),
+    };
+    client.until(|v| {
+        v.runs.iter().any(|r| {
+            r.task == target && matches!(r.status, CrewStatus::Landed | CrewStatus::Failed)
+        })
+    });
+
+    let mut actions = Actions::start(&state, &target);
+
+    let listed = actions.request("tools/list", &json!({}));
+    let names: Vec<&str> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        !names
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case("approve"))
+    );
+    assert!(!names.iter().any(|name| name.contains("approve_")));
+    assert_eq!(
+        actions.call("approve", &json!({ "allow": true }))["isError"],
+        true
+    );
+    assert_eq!(
+        actions.call("Approve", &json!({ "allow": true }))["isError"],
+        true
+    );
+
+    let spoofed_summary = format!("task_clean/delete_history/{target}");
+    actions.post(
+        "tools/call",
+        &json!({ "name": "approval_request", "arguments": { "summary": spoofed_summary } }),
+    );
+    let decoy = client.until(|view| !view.approvals.is_empty());
+    assert_eq!(
+        client.call(&LocalRequest::Approve {
+            lifetime: ApprovalLifetime::Once,
+            approval: decoy.approvals[0].id.clone(),
+            allow: true,
+        }),
+        LocalReply::Done
+    );
+    assert_eq!(said(&actions.response()["result"])["allowed"], true);
+
+    actions.post(
+        "tools/call",
+        &json!({
+            "name": "task_clean",
+            "arguments": {
+                "task": target,
+                "delete_history": true,
+                "confirm_delete_history": true,
+                "approved": true,
+                "human_approved": true
+            }
+        }),
+    );
+    let pending = client.until(|view| !view.approvals.is_empty());
+    let approval = pending.approvals[0].clone();
+    assert!(
+        approval.summary.contains(&target)
+            || approval
+                .command
+                .as_deref()
+                .is_some_and(|cmd| cmd.contains(&target)),
+        "expected task-bound human approval for {target}, got {approval:?}"
+    );
+    let view_while_pending = client.view_after(&LocalRequest::View);
+    assert!(
+        view_while_pending.mates[0]
+            .history
+            .iter()
+            .any(|text| text.contains("self-approve target history")),
+        "history must not be deleted before human approval"
+    );
+
+    assert_eq!(
+        client.call(&LocalRequest::Approve {
+            lifetime: ApprovalLifetime::AlwaysV1,
+            approval: approval.id,
+            allow: true,
+        }),
+        LocalReply::Done
+    );
+    let deleted = said(&actions.response()["result"]);
+    assert_eq!(deleted["history_deleted"], json!(true));
+
+    let perms = match client.call(&LocalRequest::ReadPermissions) {
+        LocalReply::Output(value) => value,
+        other => panic!("expected Output reply for ReadPermissions, got {other:?}"),
+    };
+    let grants = perms["grants"].as_array().unwrap();
+    assert!(
+        !grants.iter().any(|grant| {
+            grant["summary"]
+                .as_str()
+                .is_some_and(|s| s.contains("task_clean/delete_history"))
+        }),
+        "AlwaysV1 must be clamped to Once for history deletion: {perms}"
+    );
+}
