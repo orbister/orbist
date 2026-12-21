@@ -38,6 +38,7 @@ Terms and decisions settled during implementation. The [product spec](docs/produ
 - **Allowance**: Unknown, Stale or Fresh; only a fresh, non-zero one authorizes spending.
 - **Route table**: rules from task kind, level and stage to an account pool; preview never consumes a turn.
 - **Lesson** and **runbook**: project-scoped taught knowledge; a disabled runbook is not applied automatically.
+- **Setting scope**: each setting is Shared (synced to every computer), Computer (one computer only) or Shared with override; the computer picker chooses whose settings are edited, never where work runs ([ADR 0019](docs/adr/0019-settings-scope.md)).
 - **Suggestion**: advice cited by at least two distinct pieces of evidence; dismissal holds until new evidence arrives.
 - **Preference**: a lasting behavior change that exists only after an explicit approval receipt; undo keeps the receipt so a replay cannot reinstate it, and it never grants authority.
 - **Unresolved usage**: a call without a confirmed result or price; it is listed, never charged.
