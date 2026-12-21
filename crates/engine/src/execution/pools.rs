@@ -242,7 +242,7 @@ fn barrier(known: &Weighed) -> Option<Barrier> {
     let account = &known.account;
     if is(account, "enabled", "false") {
         Some(Barrier::Disabled)
-    } else if is(account, "signed_in", "false") {
+    } else if is(account, "signed_in", "false") || is(account, "identity_changed", "true") {
         Some(Barrier::SignedOut)
     } else if !known.in_scope {
         Some(Barrier::OutOfScope)

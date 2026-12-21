@@ -104,6 +104,7 @@ struct Session {
     cancel: Arc<AtomicBool>,
     input: Option<Box<dyn Write + Send>>,
     device: bool,
+    existing: bool,
     settled: Option<(AccountSignInState, String)>,
     started: Instant,
 }
@@ -142,6 +143,9 @@ impl Session {
         } else {
             self.vendor.login
         };
+        if execution::account_origin(&self.account) == execution::AccountOrigin::Native {
+            return format!("{} {}", self.vendor.program, arguments.join(" "));
+        }
         format!(
             "{}='{}' {} {}",
             self.vendor.home_variable,
@@ -188,7 +192,7 @@ impl Session {
             } else {
                 String::new()
             },
-            existing: false,
+            existing: self.existing,
         }
     }
 }
@@ -216,8 +220,55 @@ impl SignIns {
         (device, owner): (bool, &str),
         wake: Wake,
     ) -> Result<String, String> {
+        let account = new_account(home, &data.join("logins"), vendor(provider)?.1.provider)?;
+        self.begin(
+            home,
+            data,
+            programs,
+            provider,
+            account,
+            (device, owner, false),
+            wake,
+        )
+    }
+
+    pub(crate) fn reconnect(
+        &mut self,
+        home: &mut Coordinator,
+        data: &Path,
+        programs: &Programs,
+        provider: &str,
+        account: &str,
+        (device, owner): (bool, &str),
+        wake: Wake,
+    ) -> Result<String, String> {
+        let root = data.join("logins").join(account);
+        if execution::account_origin(account) == execution::AccountOrigin::Saved {
+            fs::create_dir_all(&root).map_err(|error| error.to_string())?;
+        }
+        self.begin(
+            home,
+            data,
+            programs,
+            provider,
+            account.to_owned(),
+            (device, owner, true),
+            wake,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn begin(
+        &mut self,
+        home: &mut Coordinator,
+        data: &Path,
+        programs: &Programs,
+        provider: &str,
+        account: String,
+        (device, owner, existing): (bool, &str, bool),
+        wake: Wake,
+    ) -> Result<String, String> {
         let (harness, vendor) = vendor(provider)?;
-        let account = new_account(home, &data.join("logins"), vendor.provider)?;
         let root = data.join("logins").join(&account);
         let installed = programs.resolve(vendor.program).is_some();
         let version = installed.then(|| {
@@ -239,14 +290,23 @@ impl SignIns {
             cancel: Arc::default(),
             input: None,
             device,
+            existing,
             settled: None,
             started: Instant::now(),
         };
-        orbist_trace::event!("account.sign_in_started", "session": id, "provider": vendor.provider,
-            "installed": installed, "device": device);
+        orbist_trace::event!(
+            "account.sign_in_started",
+            "session": id,
+            "provider": vendor.provider,
+            "installed": installed,
+            "device": device,
+            "existing": existing
+        );
         if installed {
             session.input = launch(&session, programs, wake).inspect_err(|_| {
-                fs::remove_dir_all(&session.root).ok();
+                if !existing {
+                    fs::remove_dir_all(&session.root).ok();
+                }
             })?;
         } else {
             settle(home, &id, &mut session);
@@ -282,7 +342,7 @@ impl SignIns {
         let signed_in = matches!(held.settled, Some((AccountSignInState::SignedIn, _)));
         orbist_trace::event!("account.sign_in_closed", "session": session, "signed_in": signed_in);
         held.cancel.store(true, Ordering::SeqCst);
-        if !signed_in && (held.finished_or_missing() || held.finished()) {
+        if !signed_in && !held.existing && (held.finished_or_missing() || held.finished()) {
             fs::remove_dir_all(&held.root).ok();
         }
         Ok(())
@@ -332,7 +392,15 @@ fn settle(home: &mut Coordinator, id: &str, session: &mut Session) {
     let settled = match outcome {
         Err(reason) => (AccountSignInState::Failed, reason),
         Ok(outcome) => match outcome {
-            Ok(_) => (AccountSignInState::SignedIn, String::new()),
+            Ok(_) => {
+                if session.existing && harness == Harness::Antigravity {
+                    let _ = execution::clear_antigravity_identity_change(
+                        &mut Journal(home),
+                        &session.account,
+                    );
+                }
+                (AccountSignInState::SignedIn, String::new())
+            }
             Err(SignInError::Missing) => (
                 AccountSignInState::Missing,
                 format!(
@@ -396,8 +464,12 @@ fn vendor_command(
     arguments: &[&str],
 ) -> io::Result<Command> {
     orbist_trace::skip!("Builds a command with private paths; callers record the outcome");
-    let mut launch = execution::native_launch(session.harness, &session.root)
-        .ok_or_else(|| io::Error::from(io::ErrorKind::Unsupported))?;
+    let mut launch = if execution::account_origin(&session.account) == execution::AccountOrigin::Native {
+        execution::NativeLaunch::system(session.harness)
+    } else {
+        execution::native_launch(session.harness, &session.root)
+    }
+    .ok_or_else(|| io::Error::from(io::ErrorKind::Unsupported))?;
     launch.arguments = arguments
         .iter()
         .map(|&argument| argument.to_owned())
@@ -452,12 +524,15 @@ fn launch(
     let cancel = Arc::clone(&session.cancel);
     let account = session.account.clone();
     let root = session.root.clone();
+    let existing = session.existing;
     let claude = session.harness == Harness::Claude;
     thread::spawn(move || {
         let outcome = watch(child, &cancel, status, claude, &read, &progress, account);
         if let Ok(mut held) = progress.lock() {
             if cancel.load(Ordering::SeqCst) {
-                fs::remove_dir_all(&root).ok();
+                if !existing {
+                    fs::remove_dir_all(&root).ok();
+                }
             } else {
                 held.outcome = Some(outcome);
             }

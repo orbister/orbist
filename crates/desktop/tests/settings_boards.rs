@@ -413,3 +413,41 @@ fn project_page_renames_tags_and_sets_rigor(cx: &mut TestAppContext) {
     let count = shell.read_with(cx, |shell, _| shell.sources().projects().len());
     assert_eq!(count, 2);
 }
+
+#[gpui::test]
+fn accounts_show_origins_models_polling_and_shared_routing_limits(cx: &mut TestAppContext) {
+    let (_shell, cx) = open_settings(
+        cx,
+        FixtureWorkspace::every_state(),
+        SettingsTab::Intelligence,
+    );
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2600.0)));
+    assert_seen(
+        cx,
+        &[
+            "Claude usage polling",
+            "Polling interval",
+            "OAuth personal",
+            "saved",
+            "native",
+        ],
+    );
+    click(cx, "Claude · Personal: More");
+    click(cx, "Claude · Personal: Inspect models");
+    assert_seen(cx, &["Claude · Personal: Available models", "claude-sonnet-5-5"]);
+    click(cx, "Claude · Personal: More");
+    click(cx, "Claude · Personal: Hide models");
+    assert!(!seen(cx, "Claude · Personal: Available models"));
+    click(cx, "Claude usage polling, on");
+    assert_seen(cx, &["Claude usage polling, off"]);
+    click(cx, "Add account: Claude");
+    click(cx, "Add account: Codex");
+    assert_seen(cx, &["Add account: Claude", "Add account: Codex"]);
+    click(cx, "Routing");
+    assert_seen(cx, &["Account priority", "Claude · Personal: priority 2"]);
+    click(cx, "Limits & safeguards");
+    assert_seen(
+        cx,
+        &["Account concurrency", "Claude · Personal: concurrency cap 3"],
+    );
+}

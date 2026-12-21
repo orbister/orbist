@@ -1489,6 +1489,7 @@ fn strict_offline_and_privacy_modes_block_expected_network_paths() {
                 windows: Vec::new(),
                 balances: Vec::new(),
                 models: Vec::new(),
+                observed_identity: None,
             })
         }
     }

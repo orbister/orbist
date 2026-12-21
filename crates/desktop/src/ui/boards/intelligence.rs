@@ -78,7 +78,7 @@ fn pace(account: &Account) -> AnyElement {
         .into_any_element()
 }
 
-fn edits() -> [(Field, &'static str, &'static str); 11] {
+fn edits() -> [(Field, &'static str, &'static str); 12] {
     orbist_trace::skip!("Translate account controls without reading account data");
     [
         (Field::Rename, tr!("Rename"), tr!("Public account label")),
@@ -119,6 +119,11 @@ fn edits() -> [(Field, &'static str, &'static str); 11] {
             tr!("on or off"),
         ),
         (
+            Field::Priority,
+            tr!("Priority"),
+            tr!("Higher values run first (0 or more)"),
+        ),
+        (
             Field::Cap,
             tr!("Concurrency cap"),
             tr!("Maximum simultaneous runs or off"),
@@ -138,17 +143,40 @@ fn edit_glyph(field: Field) -> &'static str {
         Field::Price => "coin",
         Field::Budget => "scale",
         Field::Reserve => "chat",
+        Field::Priority => "bars",
         Field::Cap => "layers",
         Field::Cooldown => "clock",
         Field::Rename => "pencil",
     }
 }
 
-fn row_menu(account: &Account, cx: &mut Context<Shell>) -> AnyElement {
+fn auth_method_label(method: &str) -> &'static str {
+    orbist_trace::skip!("Maps Antigravity authentication method ID to localized display label");
+    match method {
+        "oauth_personal" => tr!("OAuth personal"),
+        "oauth_business" => tr!("OAuth business"),
+        "api_key" => tr!("API key"),
+        "agent_platform" => tr!("Agent platform"),
+        "system_cli" => tr!("System CLI"),
+        "file_token" => tr!("File token"),
+        _ => tr!("Unknown"),
+    }
+}
+
+fn origin_label(origin: orbist_engine::execution::AccountOrigin) -> &'static str {
+    orbist_trace::skip!("Maps account origin to localized display label");
+    match origin {
+        orbist_engine::execution::AccountOrigin::Native => tr!("native"),
+        orbist_engine::execution::AccountOrigin::Saved => tr!("saved"),
+    }
+}
+
+fn row_menu(account: &Account, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Render account actions without recording labels");
     let id = account.id();
     let change = |what| Intent::Account(id.clone(), what);
-    let entries = [
+    let models_shown = state.shown_models.as_deref() == Some(id.as_str());
+    let mut entries: Vec<(&'static str, &'static str, Intent)> = vec![
         ("check", tr!("Make active"), change(AccountChange::Activate)),
         (
             "pause",
@@ -163,20 +191,45 @@ fn row_menu(account: &Account, cx: &mut Context<Shell>) -> AnyElement {
                 AccountChange::Pause
             }),
         ),
-    ]
-    .into_iter()
-    .chain(edits().map(|(field, name, _)| {
+        (
+            "refresh",
+            tr!("Refresh account"),
+            Intent::RefreshAccount(id.clone()),
+        ),
+        (
+            "link",
+            tr!("Reconnect"),
+            Intent::ReconnectAccount(id.clone()),
+        ),
+        (
+            "cpu",
+            if models_shown {
+                tr!("Hide models")
+            } else {
+                tr!("Inspect models")
+            },
+            Intent::InspectModels(id.clone()),
+        ),
+    ];
+    if account.native_identity_changed {
+        entries.push((
+            "check",
+            tr!("Accept identity"),
+            change(AccountChange::AcceptIdentity),
+        ));
+    }
+    entries.extend(edits().map(|(field, name, _)| {
         (
             edit_glyph(field),
             name,
             Intent::EditAccount(id.clone(), field),
         )
-    }))
-    .chain([(
+    }));
+    entries.push((
         "integrations",
         tr!("Disconnect"),
         change(AccountChange::Disconnect),
-    )]);
+    ));
     div()
         .flex()
         .flex_wrap()
@@ -184,7 +237,7 @@ fn row_menu(account: &Account, cx: &mut Context<Shell>) -> AnyElement {
         .pl(px(52.0))
         .pr(px(6.0))
         .pb(px(10.0))
-        .children(entries.map(|(glyph, name, intent)| {
+        .children(entries.into_iter().map(|(glyph, name, intent)| {
             item(format!("{id}: {name}"), glyph, name, intent, cx)
                 .when(name == tr!("Disconnect"), |line| {
                     line.text_color(theme::lava())
@@ -204,13 +257,14 @@ fn host_label(host: &str) -> &str {
 }
 
 fn account_details(account: &Account, others: &str) -> String {
+    use std::fmt::Write as _;
     orbist_trace::skip!("Formats account details for the settings row");
     let version = if account.version.trim().is_empty() {
         tr!("unknown")
     } else {
         account.version.as_str()
     };
-    if let Some(holder) = &account.holder {
+    let mut details = if let Some(holder) = &account.holder {
         tr!(
             "{method} · CLI {version} · Held by {holder} · Use on {others}",
             method = crate::locale::shown(&account.method),
@@ -225,7 +279,22 @@ fn account_details(account: &Account, others: &str) -> String {
             version = version,
             others = others
         )
+    };
+    if account.provider == "Codex"
+        || account.origin == orbist_engine::execution::AccountOrigin::Native
+    {
+        write!(details, " · {}", origin_label(account.origin)).ok();
     }
+    if let Some(method) = &account.auth_method {
+        write!(details, " · {}", auth_method_label(method)).ok();
+    }
+    if account.priority > 0 {
+        write!(details, " · {} {}", tr!("priority"), account.priority).ok();
+    }
+    if let Some(cap) = account.cap {
+        write!(details, " · {} {cap}", tr!("cap")).ok();
+    }
+    details
 }
 
 fn pace_description(account: &Account, id: &str, reset: &str) -> String {
@@ -465,7 +534,9 @@ fn account_identity_block(account: &Account) -> AnyElement {
     let dim = account.paused;
     let has_exhausted = account.windows.iter().any(|w| w.exhausted);
     let has_stale = account.windows.iter().any(|w| w.stale);
-    let identity_state = if account.paused {
+    let identity_state = if account.native_identity_changed {
+        Some(tr!("identity changed"))
+    } else if account.paused {
         Some(tr!("paused"))
     } else if has_exhausted {
         Some(tr!("exhausted"))
@@ -476,6 +547,8 @@ fn account_identity_block(account: &Account) -> AnyElement {
     } else {
         None
     };
+    let show_origin = account.provider == "Codex"
+        || account.origin == orbist_engine::execution::AccountOrigin::Native;
     div()
         .min_w(px(130.0))
         .flex_1()
@@ -495,7 +568,9 @@ fn account_identity_block(account: &Account) -> AnyElement {
                         .child(account.name.clone()),
                 )
                 .children(identity_state.map(|badge| {
-                    mono(badge.to_owned(), 11.0).text_color(if account.paused {
+                    mono(badge.to_owned(), 11.0).text_color(if account.native_identity_changed {
+                        theme::lava()
+                    } else if account.paused {
                         theme::quiet()
                     } else if has_exhausted {
                         theme::lava()
@@ -506,6 +581,16 @@ fn account_identity_block(account: &Account) -> AnyElement {
                     })
                 }))
                 .children(
+                    show_origin
+                        .then(|| mono(origin_label(account.origin), 11.0).text_color(theme::quiet())),
+                )
+                .children(
+                    account
+                        .auth_method
+                        .as_deref()
+                        .map(|method| mono(auth_method_label(method), 11.0).text_color(theme::muted())),
+                )
+                .children(
                     account
                         .first_mate
                         .then(|| mono(tr!("First mate"), 11.0).text_color(theme::accent())),
@@ -513,6 +598,81 @@ fn account_identity_block(account: &Account) -> AnyElement {
         )
         .child(mono(account.plan.clone(), 11.5).text_color(theme::quiet()))
         .into_any_element()
+}
+
+fn identity_recovery_row(account: &Account, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders recovery actions when an Antigravity native identity changes");
+    let id = account.id();
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.0))
+        .pl(px(62.0))
+        .pr(px(16.0))
+        .pb(px(10.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(180.0))
+                .text_size(size_of(12.0))
+                .text_color(theme::lava())
+                .child(tr!(
+                    "Native identity changed. Routing is paused until you reconnect or accept this identity."
+                )),
+        )
+        .child(outline(
+            format!("{id}: {}", tr!("Reconnect")),
+            tr!("Reconnect"),
+            Intent::ReconnectAccount(id.clone()),
+            cx,
+        ))
+        .child(outline(
+            format!("{id}: {}", tr!("Accept identity")),
+            tr!("Accept identity"),
+            Intent::Account(id, AccountChange::AcceptIdentity),
+            cx,
+        ))
+        .into_any_element()
+}
+
+fn models_panel(account: &Account) -> AnyElement {
+    orbist_trace::skip!("Renders reported models for an account inline without leaving Accounts");
+    let id = account.id();
+    control(
+        gpui::SharedString::from(format!("account-models-{id}")),
+        gpui::Role::Group,
+        tr!("{id}: Available models", id = id),
+    )
+    .flex()
+    .flex_col()
+    .gap(px(6.0))
+    .pl(px(62.0))
+    .pr(px(16.0))
+    .pb(px(10.0))
+    .child(heading(tr!("Available models")))
+    .child(if account.models.is_empty() {
+        quiet(tr!(
+            "No models reported yet. Refresh this account to inspect available models."
+        ))
+        .into_any_element()
+    } else {
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(px(6.0))
+            .children(account.models.iter().map(|model| {
+                div()
+                    .px(px(8.0))
+                    .py(px(3.0))
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(theme::hairline_strong())
+                    .child(mono(model.clone(), 11.5).text_color(theme::text()))
+            }))
+            .into_any_element()
+    })
+    .into_any_element()
 }
 
 fn account_windows_block(id: &str, account: &Account, spoken: String) -> Option<AnyElement> {
@@ -624,7 +784,15 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
         )
         .children(account_windows_block(&id, account, spoken.clone()))
         .child(detail_line(&id, details))
-        .children(open.then(|| row_menu(account, cx)))
+        .children(
+            account
+                .native_identity_changed
+                .then(|| identity_recovery_row(account, cx)),
+        )
+        .children(
+            (state.shown_models.as_deref() == Some(id.as_str())).then(|| models_panel(account)),
+        )
+        .children(open.then(|| row_menu(account, state, cx)))
         .into_any_element()
 }
 
@@ -1061,6 +1229,141 @@ fn connection_form(state: &PageState, shell: &Shell, cx: &mut Context<Shell>) ->
     )
 }
 
+fn claude_polling_section(board: &IntelligenceBoard, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders Claude usage polling consent and interval controls");
+    let intervals = orbist_engine::execution::CLAUDE_POLL_INTERVALS;
+    let labels = [tr!("1m"), tr!("5m"), tr!("15m"), tr!("30m")];
+    let selected = intervals
+        .iter()
+        .position(|&secs| secs == board.claude_polling.interval_seconds)
+        .unwrap_or(0);
+    let choices = labels
+        .into_iter()
+        .zip(intervals)
+        .map(|(text, secs)| {
+            (
+                text.to_owned(),
+                Intent::ClaudePolling(board.claude_polling.enabled, secs),
+            )
+        })
+        .collect();
+    let toggle = switch(
+        tr!("Claude usage polling"),
+        board.claude_polling.enabled,
+        Intent::ClaudePolling(
+            !board.claude_polling.enabled,
+            board.claude_polling.interval_seconds,
+        ),
+        cx,
+    );
+    let interval = segmented(tr!("Polling interval"), choices, selected, cx);
+    let mut rows = vec![
+        lined(
+            "usage",
+            tr!("Claude usage polling"),
+            tr!("Checking Claude usage may contact Anthropic's usage endpoint."),
+            tr!("Claude usage polling").to_owned(),
+            vec![toggle],
+        ),
+        lined(
+            "clock",
+            tr!("Polling interval"),
+            "",
+            tr!("Polling interval").to_owned(),
+            vec![interval],
+        ),
+    ];
+    if board.offline {
+        rows.push(
+            row(tr!("Offline mode pauses usage polling. Saved readings stay visible as stale."))
+                .child(quiet(tr!(
+                    "Offline mode pauses usage polling. Saved readings stay visible as stale."
+                )))
+                .into_any_element(),
+        );
+    }
+    section(tr!("Claude usage polling"), divided(rows))
+}
+
+fn account_edit_card(
+    state: &PageState,
+    shell: &Shell,
+    cx: &mut Context<Shell>,
+) -> Option<AnyElement> {
+    orbist_trace::skip!("Renders the shared inline editor for account settings");
+    let (id, setting) = state.account_edit.as_ref()?;
+    let (_, label, hint) = edits().iter().find(|(field, _, _)| field == setting)?;
+    Some(section(
+        &format!("{id} · {label}"),
+        super::card()
+            .child(quiet(*hint))
+            .child(super::field(label, &shell.forms.account_value))
+            .child(outline(tr!("Save"), tr!("Save"), Intent::SaveAccount, cx))
+            .child(outline(
+                tr!("Cancel"),
+                tr!("Cancel"),
+                Intent::CancelAccount,
+                cx,
+            )),
+    ))
+}
+
+fn account_priority_section(board: &IntelligenceBoard, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Displays account priority values shared with Accounts");
+    let rows = board.accounts.iter().map(|account| {
+        let id = account.id();
+        let value = account.priority.to_string();
+        lined(
+            "bars",
+            &id,
+            "",
+            tr!("{id}: priority {value}", id = id, value = value),
+            vec![
+                mono(value, 12.0)
+                    .text_color(theme::quiet())
+                    .into_any_element(),
+                link(
+                    format!("{id}: {}", tr!("Edit priority")),
+                    tr!("Edit"),
+                    Intent::EditAccount(id, Field::Priority),
+                    cx,
+                )
+                .into_any_element(),
+            ],
+        )
+    });
+    section(tr!("Account priority"), divided(rows))
+}
+
+fn account_concurrency_section(board: &IntelligenceBoard, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Displays account concurrency caps shared with Accounts");
+    let rows = board.accounts.iter().map(|account| {
+        let id = account.id();
+        let value = account
+            .cap
+            .map_or_else(|| tr!("Unlimited").to_owned(), |cap| cap.to_string());
+        lined(
+            "layers",
+            &id,
+            "",
+            tr!("{id}: concurrency cap {value}", id = id, value = value),
+            vec![
+                mono(value, 12.0)
+                    .text_color(theme::quiet())
+                    .into_any_element(),
+                link(
+                    format!("{id}: {}", tr!("Edit concurrency cap")),
+                    tr!("Edit"),
+                    Intent::EditAccount(id, Field::Cap),
+                    cx,
+                )
+                .into_any_element(),
+            ],
+        )
+    });
+    section(tr!("Account concurrency"), divided(rows))
+}
+
 fn accounts_tab(
     state: &PageState,
     shell: &Shell,
@@ -1091,36 +1394,20 @@ fn accounts_tab(
             provider_name(provider),
             super::card().child(row(tr!("Starting…")).child(quiet(tr!("Starting…")))),
         ));
-    } else {
-        body.push(section(tr!("Add account"), add_accounts(board.remote, cx)));
     }
-    if board.starting.is_none() {
-        if state.custom_endpoint && !board.remote {
-            body.push(connection_form(state, shell, cx));
-        }
-        body.extend(
-            board
-                .sign_ins
-                .iter()
-                .map(|login| sign_in(login, window, cx)),
-        );
+    body.push(section(tr!("Add account"), add_accounts(board.remote, cx)));
+    if state.custom_endpoint && !board.remote {
+        body.push(connection_form(state, shell, cx));
     }
-    if let Some((id, setting)) = &state.account_edit
-        && let Some((_, label, hint)) = edits().iter().find(|(field, _, _)| field == setting)
-    {
-        body.push(section(
-            &format!("{id} · {label}"),
-            super::card()
-                .child(quiet(*hint))
-                .child(super::field(label, &shell.forms.account_value))
-                .child(outline(tr!("Save"), tr!("Save"), Intent::SaveAccount, cx))
-                .child(outline(
-                    tr!("Cancel"),
-                    tr!("Cancel"),
-                    Intent::CancelAccount,
-                    cx,
-                )),
-        ));
+    body.extend(
+        board
+            .sign_ins
+            .iter()
+            .map(|login| sign_in(login, window, cx)),
+    );
+    body.extend(account_edit_card(state, shell, cx));
+    if board.accounts.iter().any(|a| a.provider == "Claude") {
+        body.push(claude_polling_section(&board, cx));
     }
     if !board.accounts.is_empty() {
         for (provider, one_active) in &board.provider_modes {
@@ -2015,13 +2302,23 @@ pub fn view(
         body.push(section(tr!("Helpers"), helpers(shell, &board, state, cx)));
     }
     if state.tab == SettingsTab::Routing {
+        let accounts = shell.sources().intelligence();
         body.push(section(tr!("Levels"), levels(&board, state, cx)));
         body.push(section(tr!("Task routing"), routing(&board, cx)));
+        if !accounts.accounts.is_empty() {
+            body.push(account_priority_section(&accounts, cx));
+            body.extend(account_edit_card(state, shell, cx));
+        }
         body.push(table(&board, state, cx));
         body.push(section(tr!("The latest route"), route(&board)));
     }
     if state.tab == SettingsTab::Limits {
+        let accounts = shell.sources().intelligence();
         body.push(section(tr!("Limits"), limits(&board, cx)));
+        if !accounts.accounts.is_empty() {
+            body.push(account_concurrency_section(&accounts, cx));
+            body.extend(account_edit_card(state, shell, cx));
+        }
         if let Some(preview) = shell.sources().sharing_preview() {
             body.push(section(
                 tr!("What would leave this computer"),
@@ -2045,6 +2342,12 @@ mod tests {
             plan: "Subscription".into(),
             method: "CLI".into(),
             version: "1".into(),
+            origin: orbist_engine::execution::AccountOrigin::Saved,
+            auth_method: None,
+            native_identity_changed: false,
+            priority: 0,
+            cap: None,
+            models: Vec::new(),
             holder: None,
             first_mate: false,
             used: None,

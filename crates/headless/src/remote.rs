@@ -411,6 +411,9 @@ fn local_fleet_request(request: &LocalRequest) -> bool {
             | LocalRequest::SetRunLimits { .. }
             | LocalRequest::SetRoutingMode { .. }
             | LocalRequest::ChangeAccount { .. }
+            | LocalRequest::RefreshAccount { .. }
+            | LocalRequest::ReconnectAccount { .. }
+            | LocalRequest::SetClaudeUsagePolling { .. }
             | LocalRequest::SetProviderMode { .. }
     )
 }
@@ -3992,6 +3995,17 @@ fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
             task: "test".into(),
         },
         LocalRequest::RefreshQuota,
+        LocalRequest::RefreshAccount {
+            identity: "account".into(),
+        },
+        LocalRequest::ReconnectAccount {
+            identity: "account".into(),
+            device: true,
+        },
+        LocalRequest::SetClaudeUsagePolling {
+            enabled: false,
+            interval_seconds: 300,
+        },
         LocalRequest::PinNote {
             note: orbist_protocol::PinnedNoteView {
                 id: "note-1".into(),

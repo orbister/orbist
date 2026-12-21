@@ -241,6 +241,10 @@ pub enum Intent {
     AddressDevice(String, gpui::Entity<gpui_component::input::InputState>),
     EndConnection(String),
     ProviderMode(String, bool),
+    ClaudePolling(bool, u64),
+    RefreshAccount(String),
+    ReconnectAccount(String),
+    InspectModels(String),
     RoutingMode(usize),
     RunLimits(Box<orbist_engine::execution::limits::Limits>),
     Menu(String),
@@ -411,6 +415,7 @@ pub struct PageState {
     pub mcp_result: Option<String>,
     pub shown_command: Option<String>,
     pub shown_actions: Option<String>,
+    pub shown_models: Option<String>,
     pub observe: Observe,
     pub menu: Option<String>,
     pub confirming_retry: bool,
@@ -447,6 +452,7 @@ impl PageState {
     pub(crate) fn open(&mut self, tab: SettingsTab, sources: &dyn SettingsSources) {
         self.history_confirmation = None;
         self.account_edit = None;
+        self.shown_models = None;
         self.custom_endpoint = false;
         self.vault_notice = None;
         orbist_trace::skip!(
@@ -482,6 +488,7 @@ impl Default for PageState {
             mcp_result: None,
             shown_command: None,
             shown_actions: None,
+            shown_models: None,
             observe: Observe::default(),
             menu: None,
             confirming_retry: false,
@@ -879,6 +886,19 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             sources.set_provider_mode(provider, *one_active);
         }
         Intent::Refresh => sources.refresh_accounts(),
+        Intent::RefreshAccount(id) => {
+            state.settings_error = sources.refresh_account(id).err();
+        }
+        Intent::ReconnectAccount(id) => {
+            state.settings_error = sources.reconnect_account(id, true).err();
+        }
+        Intent::InspectModels(id) => {
+            state.shown_models =
+                (state.shown_models.as_deref() != Some(id.as_str())).then(|| id.clone());
+        }
+        Intent::ClaudePolling(enabled, interval) => {
+            state.settings_error = sources.set_claude_polling(*enabled, *interval).err();
+        }
         Intent::CustomEndpoint(provider) => {
             state.custom_endpoint = !state.custom_endpoint || state.pi_provider != *provider;
             state.pi_provider = *provider;

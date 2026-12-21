@@ -457,6 +457,18 @@ pub enum LocalRequest {
         change: AccountAction,
     },
     RefreshQuota,
+    RefreshAccount {
+        identity: String,
+    },
+    ReconnectAccount {
+        identity: String,
+        #[serde(default)]
+        device: bool,
+    },
+    SetClaudeUsagePolling {
+        enabled: bool,
+        interval_seconds: u64,
+    },
     StartAccountSignIn {
         provider: String,
         #[serde(default)]
@@ -778,6 +790,7 @@ pub enum AccountSetting {
     Share,
     Reserve,
     Cap,
+    Priority,
     Cooldown,
 }
 
@@ -788,6 +801,7 @@ pub enum AccountAction {
     Pause,
     Disconnect,
     FirstMate,
+    AcceptIdentity,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

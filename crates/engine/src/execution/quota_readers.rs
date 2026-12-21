@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::{
     ExtraBalance, Harness, Model, NativeLaunch, Programs, QuotaReader, QuotaWindow, Reading,
-    Sample, native::Driver, native_launch, tightest_applicable_window,
+    Sample, identity_digest, native::Driver, native_launch, tightest_applicable_window,
 };
 
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
@@ -29,6 +29,7 @@ pub struct HarnessSnapshot {
     pub windows: Vec<QuotaWindow>,
     pub balances: Vec<ExtraBalance>,
     pub models: Vec<Model>,
+    pub observed_identity: Option<String>,
 }
 
 impl HarnessSnapshot {
@@ -46,6 +47,7 @@ impl HarnessSnapshot {
             windows,
             balances,
             models,
+            observed_identity: None,
         }
     }
 }
@@ -57,6 +59,18 @@ pub trait QuotaTransport: Send + Sync {
         account: &str,
         include_models: bool,
     ) -> Result<HarnessSnapshot, String>;
+
+    fn read_snapshot_with_options(
+        &self,
+        harness: Harness,
+        account: &str,
+        include_models: bool,
+        allow_claude_usage: bool,
+    ) -> Result<HarnessSnapshot, String> {
+        orbist_trace::skip!("Default delegates to read_snapshot for custom test transports");
+        let _ = allow_claude_usage;
+        self.read_snapshot(harness, account, include_models)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -83,8 +97,21 @@ impl QuotaTransport for HarnessQuotaTransport {
         orbist_trace::skip!(
             "Delegates to HarnessQuotaReader::read_snapshot which traces completion"
         );
+        self.read_snapshot_with_options(harness, account, include_models, true)
+    }
+
+    fn read_snapshot_with_options(
+        &self,
+        harness: Harness,
+        account: &str,
+        include_models: bool,
+        allow_claude_usage: bool,
+    ) -> Result<HarnessSnapshot, String> {
+        orbist_trace::skip!(
+            "Delegates to HarnessQuotaReader::read_snapshot_with_options which traces completion"
+        );
         HarnessQuotaReader::new(harness, self.data.clone(), self.programs.clone())
-            .read_snapshot(account, include_models)
+            .read_snapshot_with_options(account, include_models, allow_claude_usage)
     }
 }
 
@@ -120,6 +147,16 @@ impl HarnessQuotaReader {
         account: &str,
         include_models: bool,
     ) -> Result<HarnessSnapshot, String> {
+        orbist_trace::skip!("Delegates to read_snapshot_with_options with Claude usage enabled");
+        self.read_snapshot_with_options(account, include_models, true)
+    }
+
+    pub fn read_snapshot_with_options(
+        &self,
+        account: &str,
+        include_models: bool,
+        allow_claude_usage: bool,
+    ) -> Result<HarnessSnapshot, String> {
         if account.is_empty()
             || account.contains(['/', '\\'])
             || matches!(account, "." | "..")
@@ -133,7 +170,7 @@ impl HarnessQuotaReader {
         let outcome = match self.harness {
             Harness::Codex => self.read_codex(account, include_models),
             Harness::Antigravity => self.read_antigravity(account, include_models),
-            Harness::Claude => self.read_claude(account, include_models),
+            Harness::Claude => self.read_claude(account, include_models, allow_claude_usage),
             Harness::Cursor | Harness::Grok | Harness::Pi => Ok(HarnessSnapshot::default()),
         };
         orbist_trace::event!(
@@ -234,10 +271,18 @@ impl HarnessQuotaReader {
         } else {
             Vec::new()
         };
-        Ok(HarnessSnapshot::from_parsed(windows, balances, models))
+        let mut snapshot = HarnessSnapshot::from_parsed(windows, balances, models);
+        snapshot.observed_identity = extract_antigravity_identity(&started)
+            .or_else(|| extract_antigravity_identity(&initialized));
+        Ok(snapshot)
     }
 
-    fn read_claude(&self, account: &str, include_models: bool) -> Result<HarnessSnapshot, String> {
+    fn read_claude(
+        &self,
+        account: &str,
+        include_models: bool,
+        allow_claude_usage: bool,
+    ) -> Result<HarnessSnapshot, String> {
         orbist_trace::skip!("read_snapshot records the harness read outcome without raw payloads");
         let root = self.login_root(account);
         let launch = if account == "system-claude" {
@@ -260,7 +305,11 @@ impl HarnessQuotaReader {
             return Err("claude account is not signed in".to_owned());
         }
         let (mut windows, mut balances) = parse_claude_snapshot(&output);
-        if windows.is_empty() && balances.is_empty() && account != "system-claude" {
+        if allow_claude_usage
+            && windows.is_empty()
+            && balances.is_empty()
+            && account != "system-claude"
+        {
             let credentials = root.join(".credentials.json");
             if credentials.is_file() {
                 let (fetched_windows, fetched_balances) = claude_usage(&credentials, self.timeout)?;
@@ -275,6 +324,21 @@ impl HarnessQuotaReader {
         };
         Ok(HarnessSnapshot::from_parsed(windows, balances, models))
     }
+}
+
+fn extract_antigravity_identity(result: &Value) -> Option<String> {
+    orbist_trace::skip!("Extracts a non-secret digest of Antigravity identity fields");
+    let raw = result
+        .pointer("/_meta/antigravity/identity")
+        .or_else(|| result.pointer("/_meta/antigravity/email"))
+        .or_else(|| result.pointer("/_meta/antigravity/accountId"))
+        .or_else(|| result.pointer("/user/email"))
+        .or_else(|| result.pointer("/account/email"))
+        .or_else(|| result.pointer("/account/id"))
+        .or_else(|| result.get("email"))
+        .or_else(|| result.get("accountId"))
+        .and_then(Value::as_str)?;
+    identity_digest(raw)
 }
 
 fn claude_usage(

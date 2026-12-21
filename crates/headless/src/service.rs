@@ -159,6 +159,7 @@ pub(crate) struct Service {
     probes: crate::integrations::Probes,
     swept: Instant,
     quota_polled: Option<Instant>,
+    claude_polled: Option<Instant>,
     quota_refreshing: bool,
     quota_transport: Arc<dyn execution::QuotaTransport>,
     recovery: view::Recovery,
@@ -296,6 +297,7 @@ impl Service {
             probes: crate::integrations::Probes::default(),
             swept: Instant::now(),
             quota_polled: None,
+            claude_polled: None,
             quota_refreshing: false,
             quota_transport,
             recovery,
@@ -612,6 +614,7 @@ impl Service {
     pub(crate) fn reset_quota_poll(&mut self) {
         orbist_trace::skip!("Test-only quota poll timer reset");
         self.quota_polled = None;
+        self.claude_polled = None;
     }
 
     fn poll_quota(&mut self, home: &mut Coordinator) {
@@ -634,9 +637,25 @@ impl Service {
         }
         let started = Instant::now();
         self.quota_polled = Some(started);
-        let targets = quota_targets(home);
+        let claude_policy =
+            execution::claude_polling_policy(&desktop::Journal(home)).unwrap_or_default();
+        let claude_elapsed = self.claude_polled.map_or(u64::MAX, |polled| {
+            u64::try_from(polled.elapsed().as_millis()).unwrap_or(u64::MAX)
+        });
+        let poll_claude = execution::should_poll_claude(false, claude_policy, claude_elapsed);
+        let allow_claude_usage = execution::may_fetch_claude_usage(false, claude_policy);
+        let targets: Vec<_> = quota_targets(home)
+            .into_iter()
+            .filter(|(harness, _)| *harness != execution::Harness::Claude || poll_claude)
+            .collect();
         if targets.is_empty() {
             return;
+        }
+        if targets
+            .iter()
+            .any(|(harness, _)| *harness == execution::Harness::Claude)
+        {
+            self.claude_polled = Some(started);
         }
         self.quota_refreshing = true;
         let transport = Arc::clone(&self.quota_transport);
@@ -646,7 +665,8 @@ impl Service {
             let results = targets
                 .into_iter()
                 .map(|(harness, account)| {
-                    let outcome = transport.read_snapshot(harness, &account, false);
+                    let outcome =
+                        transport.read_snapshot_with_options(harness, &account, false, allow_claude_usage);
                     (harness, account, outcome)
                 })
                 .collect();
@@ -669,17 +689,125 @@ impl Service {
         if let Err(error) = desktop::refresh_account_versions(home, &self.programs) {
             return refused(&error);
         }
+        let claude_policy =
+            execution::claude_polling_policy(&desktop::Journal(home)).unwrap_or_default();
+        let allow_claude_usage = execution::may_fetch_claude_usage(false, claude_policy);
         let targets = quota_targets(home);
         let results: Vec<QuotaResult> = targets
             .into_iter()
             .map(|(harness, account)| {
-                let outcome = self.quota_transport.read_snapshot(harness, &account, true);
+                let outcome = self.quota_transport.read_snapshot_with_options(
+                    harness,
+                    &account,
+                    true,
+                    allow_claude_usage,
+                );
                 (harness, account, outcome)
             })
             .collect();
         apply_quota_results(home, results, view::millis());
-        self.quota_polled = Some(Instant::now());
+        let now = Instant::now();
+        self.quota_polled = Some(now);
+        if allow_claude_usage {
+            self.claude_polled = Some(now);
+        }
         LocalReply::Done
+    }
+
+    fn refresh_account(&mut self, home: &mut Coordinator, identity: &str) -> LocalReply {
+        if !self.cloud.network_gate.allows_network() {
+            let _ = execution::mark_stale(&mut desktop::Journal(home), identity);
+            orbist_trace::event!(
+                "network.blocked",
+                "surface": "quota",
+                "mode": "offline"
+            );
+            return refused(&"Network access is disabled in offline mode");
+        }
+        let Some((harness, account)) = find_quota_target(home, identity) else {
+            return refused(&"Account disconnected");
+        };
+        orbist_trace::event!("quota.account_refresh", "provider": format!("{harness:?}"));
+        let claude_policy =
+            execution::claude_polling_policy(&desktop::Journal(home)).unwrap_or_default();
+        let allow_claude_usage = execution::may_fetch_claude_usage(false, claude_policy);
+        let outcome = self.quota_transport.read_snapshot_with_options(
+            harness,
+            &account,
+            true,
+            allow_claude_usage,
+        );
+        let failure = outcome.as_ref().err().cloned();
+        apply_quota_results(home, vec![(harness, account, outcome)], view::millis());
+        if let Some(reason) = failure {
+            refused(&reason)
+        } else {
+            LocalReply::Done
+        }
+    }
+
+    fn reconnect_account(
+        &mut self,
+        home: &mut Coordinator,
+        identity: &str,
+        device: bool,
+    ) -> LocalReply {
+        orbist_trace::skip!("SignIns records the reconnect start without credentials");
+        if !self.cloud.network_gate.allows_network() {
+            orbist_trace::event!(
+                "network.blocked",
+                "surface": "sign_in",
+                "mode": "offline"
+            );
+            return refused(&"Network access is disabled in offline mode");
+        }
+        let Some((harness, account)) = find_quota_target(home, identity) else {
+            return refused(&"Account disconnected");
+        };
+        let provider = match harness {
+            execution::Harness::Claude => "claude",
+            execution::Harness::Codex => "codex",
+            execution::Harness::Antigravity => "antigravity",
+            _ => return refused(&"This account does not support CLI reconnect"),
+        };
+        let wake = self.sign_in_wake();
+        self.sign_ins
+            .reconnect(
+                home,
+                &self.data,
+                &self.programs,
+                provider,
+                &account,
+                (device, "owner"),
+                wake,
+            )
+            .map_or_else(
+                |error| refused(&error),
+                |session| LocalReply::Output(json!({ "session": session })),
+            )
+    }
+
+    fn set_claude_usage_polling(
+        &mut self,
+        home: &mut Coordinator,
+        enabled: bool,
+        interval_seconds: u64,
+    ) -> LocalReply {
+        match execution::set_claude_polling_policy(
+            &mut desktop::Journal(home),
+            execution::ClaudePollingPolicy {
+                enabled,
+                interval_seconds,
+            },
+        ) {
+            Ok(_) => {
+                if enabled {
+                    self.claude_polled = None;
+                }
+                LocalReply::Done
+            }
+            Err(error) => refused(&error),
+        }
     }
 
     pub(crate) fn advance_home_moves(home: &mut Coordinator) {
@@ -1381,6 +1509,14 @@ impl Service {
                 done(desktop::choose_login(home, self.setup(), &agent, &mode))
             }
             LocalRequest::RefreshQuota => self.refresh_quota(home),
+            LocalRequest::RefreshAccount { identity } => self.refresh_account(home, &identity),
+            LocalRequest::ReconnectAccount { identity, device } => {
+                self.reconnect_account(home, &identity, device)
+            }
+            LocalRequest::SetClaudeUsagePolling {
+                enabled,
+                interval_seconds,
+            } => self.set_claude_usage_polling(home, enabled, interval_seconds),
             LocalRequest::StartAccountSignIn { provider, device } => {
                 self.start_account_login(home, &provider, device, "owner")
             }
@@ -1714,6 +1850,20 @@ fn mark_quota_stale(home: &mut Coordinator) {
     }
 }
 
+fn find_quota_target(home: &mut Coordinator, identity: &str) -> Option<(execution::Harness, String)> {
+    orbist_trace::skip!("Read-only lookup of a single connected or native account");
+    if let Ok(accounts) = desktop::accounts(home)
+        && let Some(account) = accounts
+            .into_iter()
+            .find(|account| account.sign_in.identity == identity)
+    {
+        return Some((account.sign_in.harness, account.sign_in.identity));
+    }
+    desktop::system_logins(home)
+        .into_iter()
+        .find(|(_, name)| name == identity)
+}
+
 fn quota_targets(home: &mut Coordinator) -> Vec<(execution::Harness, String)> {
     orbist_trace::skip!("Read-only enumeration of connected accounts for quota polling");
     let mut targets = Vec::new();
@@ -1802,14 +1952,36 @@ fn apply_quota_results(home: &mut Coordinator, results: Vec<QuotaResult>, now: u
                 } else if let Err(error) = sync_window(home, harness, &account, now) {
                     orbist_trace::err!("cannot record quota window: {error}");
                 }
-                if !snapshot.models.is_empty()
-                    && let Err(error) = execution::refresh_models(
+                if harness == execution::Harness::Antigravity
+                    && let Some(digest) = snapshot.observed_identity.as_deref()
+                    && let Err(error) = execution::record_antigravity_identity(
+                        &mut desktop::Journal(home),
+                        &account,
+                        digest,
+                    )
+                {
+                    orbist_trace::err!("cannot record antigravity identity: {error}");
+                }
+                if !snapshot.models.is_empty() {
+                    let names: Vec<&str> = snapshot
+                        .models
+                        .iter()
+                        .map(|model| model.name.as_str())
+                        .collect();
+                    if let Err(error) = execution::list_account_models(
+                        &mut desktop::Journal(home),
+                        &account,
+                        &names,
+                    ) {
+                        orbist_trace::err!("cannot record account models: {error}");
+                    }
+                    if let Err(error) = execution::refresh_models(
                         &mut desktop::Journal(home),
                         harness,
                         &snapshot.models,
-                    )
-                {
-                    orbist_trace::err!("cannot record model listing: {error}");
+                    ) {
+                        orbist_trace::err!("cannot record model listing: {error}");
+                    }
                 }
             }
             Err(reason) => {
@@ -2493,6 +2665,210 @@ done
             LocalReply::CorpusExported { .. }
         ));
         assert!(export_path.is_file());
+    }
+
+    struct RecordingTransport {
+        calls: std::sync::Mutex<Vec<(execution::Harness, String, bool, bool)>>,
+    }
+
+    impl execution::QuotaTransport for RecordingTransport {
+        fn read_snapshot(
+            &self,
+            harness: execution::Harness,
+            account: &str,
+            include_models: bool,
+        ) -> Result<execution::HarnessSnapshot, String> {
+            self.read_snapshot_with_options(harness, account, include_models, true)
+        }
+
+        fn read_snapshot_with_options(
+            &self,
+            harness: execution::Harness,
+            account: &str,
+            include_models: bool,
+            allow_claude_usage: bool,
+        ) -> Result<execution::HarnessSnapshot, String> {
+            self.calls.lock().unwrap().push((
+                harness,
+                account.to_owned(),
+                include_models,
+                allow_claude_usage,
+            ));
+            Ok(execution::HarnessSnapshot {
+                models: vec![execution::Model {
+                    name: format!("{account}-model"),
+                    reasoning: None,
+                    speed: None,
+                }],
+                ..Default::default()
+            })
+        }
+    }
+
+    fn seed_sign_in(home: &mut Coordinator, harness: execution::Harness, identity: &str) {
+        home.commit_with(
+            None,
+            &[Change::Put(Record {
+                scope: Scope::Engine,
+                key: format!("sign-in/{}/{identity}", harness as u8),
+                updated_at: 1,
+                value: serde_json::to_value(execution::SignIn {
+                    harness,
+                    method: execution::Method::Subscription,
+                    identity: identity.into(),
+                    version: "1".into(),
+                })
+                .unwrap(),
+            })],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn single_account_refresh_records_models_and_respects_claude_polling_and_offline() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut home, mut service) = open(folder.path());
+        seed_sign_in(&mut home, execution::Harness::Claude, "claude-1");
+        seed_sign_in(&mut home, execution::Harness::Codex, "codex-1");
+        let transport = Arc::new(RecordingTransport {
+            calls: std::sync::Mutex::new(Vec::new()),
+        });
+        service.set_quota_transport(transport.clone());
+        assert_eq!(
+            call(
+                &mut home,
+                &mut service,
+                LocalRequest::SetClaudeUsagePolling {
+                    enabled: false,
+                    interval_seconds: 300,
+                },
+            ),
+            LocalReply::Done
+        );
+        service.reset_quota_poll();
+        service.poll_quota(&mut home);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while service.quota_refreshing && std::time::Instant::now() < deadline {
+            service.advance(&mut home);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let polled = transport.calls.lock().unwrap().clone();
+        assert_eq!(polled.len(), 1);
+        assert_eq!(polled[0].1, "codex-1");
+
+        transport.calls.lock().unwrap().clear();
+        assert_eq!(
+            call(
+                &mut home,
+                &mut service,
+                LocalRequest::RefreshAccount {
+                    identity: "claude-1".into(),
+                },
+            ),
+            LocalReply::Done
+        );
+        assert_eq!(
+            transport.calls.lock().unwrap().clone(),
+            vec![(execution::Harness::Claude, "claude-1".into(), true, false)]
+        );
+        assert_eq!(
+            execution::account_models(&desktop::Journal(&mut home), "claude-1").unwrap(),
+            Some(vec!["claude-1-model".to_owned()])
+        );
+
+        let current_cloud = service.cloud.read(&mut home).unwrap();
+        let offline = LocalRequest::SetNetworkMode(orbist_protocol::cloud::Change::new(
+            &current_cloud,
+            orbist_protocol::cloud::NetworkMode::Offline,
+        ))
+        .keyed("acct-offline".into());
+        assert!(matches!(
+            call(&mut home, &mut service, offline),
+            LocalReply::Cloud(_)
+        ));
+        transport.calls.lock().unwrap().clear();
+        assert!(matches!(
+            call(
+                &mut home,
+                &mut service,
+                LocalRequest::RefreshAccount {
+                    identity: "claude-1".into(),
+                },
+            ),
+            LocalReply::Refused { .. }
+        ));
+        assert!(transport.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn antigravity_identity_change_sets_barrier_until_accepted() {
+        struct IdentityTransport {
+            digest: Arc<std::sync::Mutex<String>>,
+        }
+
+        impl execution::QuotaTransport for IdentityTransport {
+            fn read_snapshot(
+                &self,
+                _harness: execution::Harness,
+                _account: &str,
+                _include_models: bool,
+            ) -> Result<execution::HarnessSnapshot, String> {
+                let mut snap = execution::HarnessSnapshot::default();
+                snap.observed_identity = Some(self.digest.lock().unwrap().clone());
+                Ok(snap)
+            }
+        }
+
+        let folder = tempfile::tempdir().unwrap();
+        let (mut home, mut service) = open(folder.path());
+        seed_sign_in(&mut home, execution::Harness::Antigravity, "agy-1");
+        let digest = Arc::new(std::sync::Mutex::new("digest-a".to_owned()));
+        service.set_quota_transport(Arc::new(IdentityTransport {
+            digest: Arc::clone(&digest),
+        }));
+        assert_eq!(
+            call(
+                &mut home,
+                &mut service,
+                LocalRequest::RefreshAccount {
+                    identity: "agy-1".into(),
+                },
+            ),
+            LocalReply::Done
+        );
+        assert!(
+            !desktop::accounts(&home).unwrap()[0].native_identity_changed,
+            "first observation establishes baseline"
+        );
+        *digest.lock().unwrap() = "digest-b".to_owned();
+        assert_eq!(
+            call(
+                &mut home,
+                &mut service,
+                LocalRequest::RefreshAccount {
+                    identity: "agy-1".into(),
+                },
+            ),
+            LocalReply::Done
+        );
+        assert!(desktop::accounts(&home).unwrap()[0].native_identity_changed);
+        let pool = execution::pool_account(&desktop::Journal(&mut home), "agy-1").unwrap();
+        assert_eq!(
+            pool.metrics.get("identity_changed").map(String::as_str),
+            Some("true")
+        );
+        assert_eq!(
+            call(
+                &mut home,
+                &mut service,
+                LocalRequest::ChangeAccount {
+                    identity: "agy-1".into(),
+                    change: orbist_protocol::AccountAction::AcceptIdentity,
+                },
+            ),
+            LocalReply::Done
+        );
+        assert!(!desktop::accounts(&home).unwrap()[0].native_identity_changed);
     }
 }
 

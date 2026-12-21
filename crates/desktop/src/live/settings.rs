@@ -298,6 +298,65 @@ impl Home {
         report(desktop::accounts(&self.coordinator()), "list the accounts")
     }
 
+    fn account_identity(&self, id: &str) -> Result<String, String> {
+        orbist_trace::skip!("Looks up the private account identity matching the displayed row label");
+        self.accounts()
+            .into_iter()
+            .find(|account| format!("{:?} · {}", account.sign_in.harness, account.label) == id)
+            .map(|account| account.sign_in.identity)
+            .ok_or_else(|| "Account disconnected".to_owned())
+    }
+
+    fn project_account(
+        &self,
+        account: desktop::Account,
+        now: u64,
+        latest: &mut Option<u64>,
+        failed: &mut bool,
+    ) -> Account {
+        orbist_trace::skip!("Live account projection includes sensitive sign-in data");
+        let meter = self.meter(&account.sign_in.identity);
+        let standing = meter.standing;
+        let (windows, balances) = window_views(
+            &desktop::Journal(&mut self.coordinator()),
+            &account.sign_in.identity,
+            now,
+        );
+        *latest = (*latest).max(standing.and_then(|value| value.read_at));
+        *failed |= standing.is_none_or(|value| value.failed);
+        Account {
+            provider: format!("{:?}", account.sign_in.harness),
+            name: account.label,
+            method: self.account_summary(&account.sign_in),
+            version: account.cli_version.unwrap_or_default(),
+            origin: account.origin,
+            auth_method: account.auth_method,
+            native_identity_changed: account.native_identity_changed,
+            priority: account.priority,
+            cap: account.cap,
+            models: account.models,
+            holder: account.holder,
+            first_mate: account.first_mate,
+            plan: match standing.map_or(Allowance::Unknown, |value| value.allowance) {
+                Allowance::Unknown => tr!("allowance unknown").to_owned(),
+                Allowance::Fresh(left) => {
+                    tr!("{left} remaining · units unavailable", left = left)
+                }
+                Allowance::Stale(left) => {
+                    tr!("{left} remaining · units unavailable · stale", left = left)
+                }
+            },
+            used: meter.used,
+            expected: standing.and_then(|value| value.expected),
+            reset: meter.reset,
+            windows,
+            balances,
+            machines: account.machines,
+            active: !account.paused,
+            paused: account.paused,
+        }
+    }
+
     fn account_summary(&self, login: &execution::SignIn) -> String {
         use std::fmt::Write as _;
         orbist_trace::skip!("Read-only settings projection contains workspace and model labels");
@@ -3639,17 +3698,22 @@ impl IntelligenceSource for Home {
     }
     fn intelligence(&self) -> IntelligenceBoard {
         orbist_trace::skip!("Live account projection includes sensitive sign-in data");
-        let (remote, starting, sign_ins) = {
+        let (remote, starting, sign_ins, offline) = {
             let mirror = self.link.mirror();
+            let view = mirror.view.as_ref();
             (
                 mirror.remote,
                 mirror.starting.clone(),
-                mirror
-                    .view
-                    .as_ref()
-                    .map_or_else(Vec::new, |view| view.sign_ins.clone()),
+                view.map_or_else(Vec::new, |view| view.sign_ins.clone()),
+                view.and_then(|view| view.cloud.as_deref()).is_some_and(|cloud| {
+                    cloud.network == orbist_protocol::cloud::NetworkMode::Offline
+                }),
             )
         };
+        let claude_polling = report(
+            execution::claude_polling_policy(&desktop::Journal(&mut self.coordinator())),
+            "read Claude polling policy",
+        );
         let accounts = self.accounts();
         let mate_account = accounts
             .iter()
@@ -3662,10 +3726,13 @@ impl IntelligenceSource for Home {
             .into_iter()
             .find(|slot| slot.name == MATE_SLOT)
             .map_or_else(String::new, |slot| slot.model.name);
+        let now = now_millis();
         let mut latest = None;
         let mut failed = false;
         IntelligenceBoard {
             remote,
+            offline,
+            claude_polling,
             starting,
             sign_ins,
             provider_modes: accounts
@@ -3684,43 +3751,7 @@ impl IntelligenceSource for Home {
                 .collect(),
             accounts: accounts
                 .into_iter()
-                .map(|account| {
-                    let now = now_millis();
-                    let meter = self.meter(&account.sign_in.identity);
-                    let standing = meter.standing;
-                    let (windows, balances) = window_views(
-                        &desktop::Journal(&mut self.coordinator()),
-                        &account.sign_in.identity,
-                        now,
-                    );
-                    latest = latest.max(standing.and_then(|value| value.read_at));
-                    failed |= standing.is_none_or(|value| value.failed);
-                    Account {
-                        provider: format!("{:?}", account.sign_in.harness),
-                        name: account.label,
-                        method: self.account_summary(&account.sign_in),
-                        version: account.cli_version.unwrap_or_default(),
-                        holder: account.holder,
-                        first_mate: account.first_mate,
-                        plan: match standing.map_or(Allowance::Unknown, |value| value.allowance) {
-                            Allowance::Unknown => tr!("allowance unknown").to_owned(),
-                            Allowance::Fresh(left) => {
-                                tr!("{left} remaining · units unavailable", left = left)
-                            }
-                            Allowance::Stale(left) => {
-                                tr!("{left} remaining · units unavailable · stale", left = left)
-                            }
-                        },
-                        used: meter.used,
-                        expected: standing.and_then(|value| value.expected),
-                        reset: meter.reset,
-                        windows,
-                        balances,
-                        machines: account.machines,
-                        active: !account.paused,
-                        paused: account.paused,
-                    }
-                })
+                .map(|account| self.project_account(account, now, &mut latest, &mut failed))
                 .collect(),
             as_of: {
                 let time = latest.map_or_else(|| tr!("unknown").to_owned(), format_utc_time);
@@ -3750,6 +3781,54 @@ impl IntelligenceSource for Home {
         report(self.send(&LocalRequest::RefreshQuota), "refresh accounts");
     }
 
+    fn refresh_account(&self, id: &str) -> Result<(), String> {
+        orbist_trace::event!("desktop.refresh_account");
+        let identity = self.account_identity(id)?;
+        match self.link.request(LocalRequest::RefreshAccount { identity })? {
+            LocalReply::Done => {
+                self.settle();
+                Ok(())
+            }
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Err("Account refresh failed".into()),
+        }
+    }
+
+    fn reconnect_account(&self, id: &str, device: bool) -> Result<(), String> {
+        orbist_trace::event!("desktop.reconnect_account");
+        let identity = self.account_identity(id)?;
+        match self
+            .link
+            .request(LocalRequest::ReconnectAccount { identity, device })?
+        {
+            LocalReply::Output(_) | LocalReply::Done => {
+                self.settle();
+                Ok(())
+            }
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Err("Account reconnect failed".into()),
+        }
+    }
+
+    fn set_claude_polling(&self, enabled: bool, interval_seconds: u64) -> Result<(), String> {
+        orbist_trace::event!(
+            "desktop.claude_polling_updated",
+            "enabled": enabled,
+            "interval_seconds": interval_seconds
+        );
+        match self.link.request(LocalRequest::SetClaudeUsagePolling {
+            enabled,
+            interval_seconds,
+        })? {
+            LocalReply::Done => {
+                self.settle();
+                Ok(())
+            }
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Err("Claude polling update failed".into()),
+        }
+    }
+
     fn configure_account(
         &self,
         id: &str,
@@ -3757,13 +3836,9 @@ impl IntelligenceSource for Home {
         value: String,
     ) -> Result<(), String> {
         orbist_trace::skip!("Service records configuration without input values");
-        let account = self
-            .accounts()
-            .into_iter()
-            .find(|a| format!("{:?} · {}", a.sign_in.harness, a.label) == id)
-            .ok_or("Account disconnected")?;
+        let identity = self.account_identity(id)?;
         match self.link.request(LocalRequest::ConfigureAccount {
-            identity: account.sign_in.identity,
+            identity,
             setting,
             value,
         })? {
@@ -3777,19 +3852,15 @@ impl IntelligenceSource for Home {
     }
     fn change_account(&self, id: &str, change: AccountChange) {
         orbist_trace::skip!("The service records account changes without credentials");
-        let Some(account) = self
-            .accounts()
-            .into_iter()
-            .find(|account| format!("{:?} · {}", account.sign_in.harness, account.label) == id)
-        else {
+        let Ok(identity) = self.account_identity(id) else {
             return;
         };
-        let identity = account.sign_in.identity;
         let change = match change {
             AccountChange::Activate => AccountAction::Activate,
             AccountChange::Pause => AccountAction::Pause,
             AccountChange::Disconnect => AccountAction::Disconnect,
             AccountChange::FirstMate => AccountAction::FirstMate,
+            AccountChange::AcceptIdentity => AccountAction::AcceptIdentity,
         };
         report(
             self.send(&LocalRequest::ChangeAccount { identity, change }),

@@ -1983,6 +1983,12 @@ fn sample_account(
         plan: plan.to_owned(),
         method: "Subscription".into(),
         version: "2".into(),
+        origin: orbist_engine::execution::AccountOrigin::Saved,
+        auth_method: None,
+        native_identity_changed: false,
+        priority: 0,
+        cap: None,
+        models: Vec::new(),
         holder: machines.first().map(|s| (*s).to_owned()),
         first_mate: false,
         used: Some(used),
@@ -1993,6 +1999,35 @@ fn sample_account(
         machines: owned(machines),
         active: false,
         paused: false,
+    }
+}
+
+fn apply_fixture_metadata(accounts: &mut [Account]) {
+    for (index, entry) in accounts.iter_mut().enumerate() {
+        entry.active = index == 0 || index == 5;
+        entry.paused = index == 4;
+        match (entry.provider.as_str(), entry.name.as_str()) {
+            ("Claude", "Personal") => {
+                entry.priority = 2;
+                entry.cap = Some(3);
+                entry.models = owned(&["claude-sonnet-5-5", "claude-opus-4-6"]);
+            }
+            ("Codex", "Work") => {
+                entry.origin = orbist_engine::execution::AccountOrigin::Saved;
+                entry.priority = 1;
+                entry.cap = Some(2);
+                entry.models = owned(&["gpt-5.5", "gpt-5.4-mini"]);
+            }
+            ("Codex", "Studio") => {
+                entry.origin = orbist_engine::execution::AccountOrigin::Native;
+                entry.models = owned(&["gpt-5.5"]);
+            }
+            ("Antigravity", "Personal") => {
+                entry.auth_method = Some("oauth_personal".to_owned());
+                entry.models = owned(&["gemini-2.5-pro", "claude-sonnet-4-5"]);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -2057,12 +2092,11 @@ fn intelligence() -> IntelligenceBoard {
             &["studio-mac"],
         ),
     ];
-    for (index, entry) in accounts.iter_mut().enumerate() {
-        entry.active = index == 0 || index == 5;
-        entry.paused = index == 4;
-    }
+    apply_fixture_metadata(&mut accounts);
     IntelligenceBoard {
         remote: false,
+        offline: false,
+        claude_polling: orbist_engine::execution::ClaudePollingPolicy::default(),
         starting: None,
         sign_ins: Vec::new(),
         provider_modes: accounts
@@ -2138,7 +2172,6 @@ impl IntelligenceSource for FixtureSettings {
                 board
                     .sign_ins
                     .retain(|login| Some(&login.session) != replace.as_ref());
-                board.starting = Some(provider.clone());
                 let account = format!("{provider}-{}", board.sign_ins.len() + 1);
                 let claude = provider == "claude";
                 board.sign_ins.push(orbist_protocol::AccountSignInView {
@@ -2192,6 +2225,87 @@ impl IntelligenceSource for FixtureSettings {
         board.starting = None;
         "just now".clone_into(&mut board.as_of);
     }
+    fn refresh_account(&self, id: &str) -> Result<(), String> {
+        orbist_trace::skip!("Refreshes a single fixture account");
+        let mut board = self.intelligence.borrow_mut();
+        if !board.accounts.iter().any(|account| account.id() == id) {
+            return Err("Account disconnected".into());
+        }
+        "just now".clone_into(&mut board.as_of);
+        Ok(())
+    }
+    fn reconnect_account(&self, id: &str, device: bool) -> Result<(), String> {
+        orbist_trace::skip!("Starts a simulated reconnect for a fixture account");
+        let mut board = self.intelligence.borrow_mut();
+        let Some(account) = board.accounts.iter().find(|account| account.id() == id) else {
+            return Err("Account disconnected".into());
+        };
+        let provider = account.provider.to_ascii_lowercase();
+        let account_name = account.name.clone();
+        board.sign_ins.push(orbist_protocol::AccountSignInView {
+            session: format!("reconnect-{}", board.sign_ins.len() + 1),
+            provider: provider.clone(),
+            account: account_name,
+            needs_code: provider == "claude",
+            url: (device && provider != "claude")
+                .then(|| "https://auth.openai.com/codex/device".to_owned()),
+            device_code: device.then(|| "RECO-1234".to_owned()),
+            state: orbist_protocol::AccountSignInState::Waiting,
+            detail: String::new(),
+            recovery: String::new(),
+            install: String::new(),
+            existing: true,
+            reason: String::new(),
+        });
+        Ok(())
+    }
+    fn set_claude_polling(&self, enabled: bool, interval_seconds: u64) -> Result<(), String> {
+        orbist_trace::skip!("Stores simulated Claude usage polling policy");
+        let mut board = self.intelligence.borrow_mut();
+        board.claude_polling = orbist_engine::execution::ClaudePollingPolicy {
+            enabled,
+            interval_seconds: orbist_engine::execution::clamp_claude_interval(interval_seconds),
+        };
+        Ok(())
+    }
+    fn configure_account(
+        &self,
+        id: &str,
+        setting: orbist_protocol::local::AccountSetting,
+        value: String,
+    ) -> Result<(), String> {
+        use orbist_protocol::local::AccountSetting as Field;
+        orbist_trace::skip!("Applies fixture account setting edits in memory");
+        let mut board = self.intelligence.borrow_mut();
+        let Some(account) = board.accounts.iter_mut().find(|account| account.id() == id) else {
+            return Err("Account disconnected".into());
+        };
+        match setting {
+            Field::Priority => {
+                account.priority = value
+                    .trim()
+                    .parse::<u32>()
+                    .map_err(|_| "Enter a whole number 0 or greater")?;
+                Ok(())
+            }
+            Field::Cap if value.trim() == "off" => {
+                account.cap = None;
+                Ok(())
+            }
+            Field::Cap => {
+                account.cap = Some(
+                    value
+                        .trim()
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|n| *n > 0)
+                        .ok_or("Enter a positive whole number")?,
+                );
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
     fn change_account(&self, id: &str, change: AccountChange) {
         orbist_trace::skip!("Preview account edits stay in memory");
         let mut board = self.intelligence.borrow_mut();
@@ -2214,6 +2328,9 @@ impl IntelligenceSource for FixtureSettings {
                 board.accounts.remove(found);
             }
             AccountChange::FirstMate => id.clone_into(&mut board.mate_account),
+            AccountChange::AcceptIdentity => {
+                board.accounts[found].native_identity_changed = false;
+            }
         }
     }
 }

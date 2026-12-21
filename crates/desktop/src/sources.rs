@@ -860,6 +860,12 @@ pub struct Account {
     pub plan: String,
     pub method: String,
     pub version: String,
+    pub origin: orbist_engine::execution::AccountOrigin,
+    pub auth_method: Option<String>,
+    pub native_identity_changed: bool,
+    pub priority: u32,
+    pub cap: Option<u32>,
+    pub models: Vec<String>,
     pub holder: Option<String>,
     pub first_mate: bool,
     pub used: Option<u8>,
@@ -890,6 +896,8 @@ pub struct IntelligenceBoard {
     pub starting: Option<String>,
     pub sign_ins: Vec<orbist_protocol::AccountSignInView>,
     pub remote: bool,
+    pub offline: bool,
+    pub claude_polling: orbist_engine::execution::ClaudePollingPolicy,
     pub provider_modes: std::collections::BTreeMap<String, bool>,
     pub accounts: Vec<Account>,
     pub as_of: String,
@@ -903,6 +911,7 @@ pub enum AccountChange {
     Pause,
     Disconnect,
     FirstMate,
+    AcceptIdentity,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -934,6 +943,19 @@ pub trait IntelligenceSource {
     fn intelligence(&self) -> IntelligenceBoard;
     fn set_provider_mode(&self, provider: &str, one_active: bool);
     fn refresh_accounts(&self);
+    fn refresh_account(&self, _id: &str) -> Result<(), String> {
+        orbist_trace::skip!("Default delegates to refresh_accounts for fixture sources");
+        self.refresh_accounts();
+        Ok(())
+    }
+    fn reconnect_account(&self, _id: &str, _device: bool) -> Result<(), String> {
+        orbist_trace::skip!("Only a connected service can reconnect a CLI account");
+        Err("Connect to the Orbist service".into())
+    }
+    fn set_claude_polling(&self, _enabled: bool, _interval_seconds: u64) -> Result<(), String> {
+        orbist_trace::skip!("Only a connected service persists Claude polling policy");
+        Err("Connect to the Orbist service".into())
+    }
     fn configure_account(
         &self,
         _id: &str,

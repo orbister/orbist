@@ -1,3 +1,4 @@
+mod account_policy;
 mod actions;
 mod adapters;
 mod agents;
@@ -46,6 +47,14 @@ mod usage;
 mod vault;
 
 pub use crate::desktop::dispatch_recovery;
+pub use account_policy::{
+    AccountOrigin, AntigravityIdentityState, CLAUDE_POLL_INTERVALS, ClaudePollingPolicy,
+    DEFAULT_CLAUDE_POLL_SECONDS, IdentityCheck, accept_antigravity_identity, account_origin,
+    antigravity_auth_method, antigravity_identity_state, check_identity_change,
+    clamp_claude_interval, claude_polling_policy, clear_antigravity_identity_change,
+    identity_digest, may_fetch_claude_usage, record_antigravity_identity,
+    set_claude_polling_policy, should_poll_claude,
+};
 pub use actions::{ACTIONS, ActionError, act, mcp_request, reconcile_action};
 pub use adapters::{
     Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, mask_account_label,
@@ -98,7 +107,7 @@ pub use lease::{
     Lease, LeaseError, RefreshAttempt, authorize_epoch, bar_device, begin_refresh, finish_refresh,
     import_login, lease, store_lease, transfer_lease,
 };
-pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
+pub use models::{Model, SlotError, launch_model, listed_models, refresh_models, select_model};
 pub use native::{
     Ask, AskSummary, Cause, Client, CutOff, DriveError, NativeLaunch, Opening, Process, RiskClass,
     SYSTEM1_SESSION_ENV, ToolServer, Turn, Wire, acp_ask, classify_risk, claude_ask,
