@@ -375,7 +375,7 @@ fn partial_scan_and_agreement_clear_only_compared_setting() {
         "const timeout = 60s;\nconst retries = 3;\n",
     );
     let partial = scan_drift(&repository, &sources, &["retries"]).unwrap();
-    assert!(partial.drifts.is_empty());
+    assert!(partial.drifts.is_empty(), "{:?}", partial.drifts);
     assert_eq!(partial.agreed, ["retries"]);
     apply_drift_scan(&mut home, project, &partial).unwrap();
     let remaining = drifts(&home, project).unwrap();
@@ -388,10 +388,10 @@ fn partial_scan_and_agreement_clear_only_compared_setting() {
         "const timeout = 30s;\nconst retries = 3;\n",
     );
     let resolved = scan_drift(&repository, &sources, &[]).unwrap();
-    assert!(resolved.drifts.is_empty());
+    assert!(resolved.drifts.is_empty(), "{:?}", resolved.drifts);
     assert_eq!(resolved.agreed, ["timeout", "retries"]);
     apply_drift_scan(&mut home, project, &resolved).unwrap();
-    assert!(drifts(&home, project).unwrap().is_empty());
+    assert_eq!(drifts(&home, project).unwrap().len(), 0);
 }
 
 #[test]

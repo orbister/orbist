@@ -2761,6 +2761,10 @@ fn format_utc_time(ms: u64) -> String {
 }
 
 impl UsageSource for Home {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Usage board assembles related display data"
+    )]
     fn usage(&self, days: u16, work: usize) -> UsageBoard {
         orbist_trace::skip!("Read-only usage listing for display");
         let providers = self.accounts();

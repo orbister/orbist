@@ -981,6 +981,10 @@ impl LiveWorkspace {
             .collect()
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Mate view assembles related display data"
+    )]
     fn add_mate(&mut self, target: NavigationTarget, project: Option<&desktop::Project>) {
         orbist_trace::skip!("Assembles a mate view from the already shown state for display only");
         let id = target.conversation().0;
