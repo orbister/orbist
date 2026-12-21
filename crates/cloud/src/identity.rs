@@ -209,9 +209,48 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(33)]
     #[kani::stub(crate::envelope::random, nonce)]
-    fn profile_sign_in__issuer_nonce_audience_subject_expiry_before_discovery() {
+    fn profile_sign_in__authentication_and_binding_errors_prevent_discovery() {
         let mut profile = Profile::default();
-        let fault = kani::any::<u8>() % 8;
+        let fault = 1 + kani::any::<u8>() % 4;
+        let client = Client {
+            fault,
+            expires: kani::any(),
+            discovered: Cell::new(false),
+        };
+        let now = kani::any();
+        let result = profile.sign_in(SignIn::Provider(Issuer::GitHub), &client, "a", now);
+        assert!(!client.discovered.get());
+        assert!(profile.signed_in.is_none());
+        assert!(result.is_err());
+        kani::cover!(fault == 2 && now < client.expires);
+        std::mem::forget((profile, result));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(33)]
+    #[kani::stub(crate::envelope::random, nonce)]
+    fn profile_sign_in__invalid_subject_prevents_discovery() {
+        let mut profile = Profile::default();
+        let client = Client {
+            fault: if kani::any() { 5 } else { 6 },
+            expires: kani::any(),
+            discovered: Cell::new(false),
+        };
+        let now = kani::any();
+        let result = profile.sign_in(SignIn::Provider(Issuer::GitHub), &client, "a", now);
+        assert!(!client.discovered.get());
+        assert!(profile.signed_in.is_none());
+        assert_eq!(result, Err(Reason::Denied));
+        kani::cover!(client.fault == 6 && now < client.expires);
+        std::mem::forget((profile, result));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(33)]
+    #[kani::stub(crate::envelope::random, nonce)]
+    fn profile_sign_in__expiry_before_discovery_and_success_before_publish() {
+        let mut profile = Profile::default();
+        let fault = if kani::any() { 0 } else { 7 };
         let now = kani::any();
         let expires = kani::any();
         let client = Client {
@@ -220,7 +259,7 @@ mod proofs {
             discovered: Cell::new(false),
         };
         let result = profile.sign_in(SignIn::Provider(Issuer::GitHub), &client, "a", now);
-        let discovered = matches!(fault, 0 | 7) && now < expires;
+        let discovered = now < expires;
         assert_eq!(client.discovered.get(), discovered);
         assert_eq!(profile.signed_in.is_some(), fault == 0 && now < expires);
         assert_eq!(result.is_ok(), profile.signed_in.is_some());
