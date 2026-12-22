@@ -18,6 +18,8 @@ use crate::sources::{
     Trace, Turn, UsageBoard, UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
 };
 
+type SkillsFolderResult = Result<crate::sources::SkillsFolderOutcome, String>;
+
 pub struct FixtureSettings {
     pub fleet: RefCell<fleet::View>,
     pub(crate) cloud: RefCell<orbist_protocol::cloud::CloudView>,
@@ -36,6 +38,9 @@ pub struct FixtureSettings {
     forge: RefCell<crate::sources::ForgeBoard>,
     secrets: RefCell<SecretBoard>,
     pub end_access_error: RefCell<Option<String>>,
+    pub device_config_supported: std::cell::Cell<bool>,
+    pub open_skills_folder_result: RefCell<Option<SkillsFolderResult>>,
+    pub skill_sync_errors: RefCell<std::collections::BTreeMap<String, String>>,
     integrations: RefCell<Vec<Integration>>,
     panels: RefCell<Vec<PanelEntry>>,
     runbooks: RefCell<Vec<Runbook>>,
@@ -442,9 +447,38 @@ impl FixtureSettings {
         self.devices.borrow_mut().refusals = refusal_rows(refusals);
     }
 
+    pub fn set_device_config_supported(&self, supported: bool) {
+        orbist_trace::skip!("Toggles fixture local device configuration support for tests");
+        self.device_config_supported.set(supported);
+    }
+
+    pub fn expire_account(&self, provider: &str, name: &str) {
+        orbist_trace::skip!("Marks a fixture provider account credential expired for tests");
+        for account in &mut self.intelligence.borrow_mut().accounts {
+            if account.provider == provider && account.name == name {
+                account.credential_expired = true;
+            }
+        }
+    }
+
     pub fn clear_accounts(&self) {
-        orbist_trace::skip!("Clears sample accounts for zero-account tests");
+        orbist_trace::skip!("Removes fixture accounts to test offline no-account flows");
         self.intelligence.borrow_mut().accounts.clear();
+    }
+
+    pub fn set_open_skills_folder_result(&self, result: Option<SkillsFolderResult>) {
+        orbist_trace::skip!("Injects fixture skills folder opener outcome for tests");
+        *self.open_skills_folder_result.borrow_mut() = result;
+    }
+
+    pub fn edit_personal_skill_externally(&self, name: &str, new_hint: &str) {
+        orbist_trace::skip!("Simulates an external SKILL.md edit for conflict testing");
+        let slug = orbist_engine::work::runbook_to_skill_slug(name);
+        for book in self.runbooks.borrow_mut().iter_mut() {
+            if book.yours && orbist_engine::work::runbook_to_skill_slug(&book.name) == slug {
+                new_hint.clone_into(&mut book.hint);
+            }
+        }
     }
 }
 
@@ -524,14 +558,33 @@ fn default_appearance() -> Appearance {
     }
 }
 
+fn default_secrets() -> SecretBoard {
+    orbist_trace::skip!("Builds sample secret metadata without values");
+    let secret = |name: &str, use_note: &str, protected| Secret {
+        name: name.to_owned(),
+        use_note: use_note.to_owned(),
+        protected,
+    };
+    SecretBoard {
+        keyring: "system keyring".to_owned(),
+        unlocked: true,
+        secrets: vec![
+            secret("NPM_TOKEN", "codex may use it for FM3K-121", false),
+            secret("STRIPE_TEST_KEY", "codex may use it for FM3K-112", false),
+            secret("SENTRY_DSN", "claude may use it for FM3K-108", false),
+            secret("OPENAI_API_KEY", "not in use", false),
+            secret("DEPLOY_SSH_KEY", "not in use", true),
+            secret("PROD_DB_URL", "not in use", true),
+        ],
+        sites: vec![("linear.app".to_owned(), 2), ("vercel.com".to_owned(), 3)],
+        scopes: Vec::new(),
+        reads: vec![8, 3, 14, 6, 4, 19, 11, 2, 7, 16, 5, 9, 4, 13],
+    }
+}
+
 impl Default for FixtureSettings {
     fn default() -> Self {
         orbist_trace::skip!("Fixture defaults only");
-        let secret = |name: &str, use_note: &str, protected| Secret {
-            name: name.to_owned(),
-            use_note: use_note.to_owned(),
-            protected,
-        };
         Self {
             general: RefCell::new(preview_general()),
             appearance: RefCell::new(default_appearance()),
@@ -578,22 +631,11 @@ impl Default for FixtureSettings {
             models: RefCell::new(models()),
             intelligence: RefCell::new(intelligence()),
             forge: RefCell::default(),
-            secrets: RefCell::new(SecretBoard {
-                keyring: "system keyring".to_owned(),
-                unlocked: true,
-                secrets: vec![
-                    secret("NPM_TOKEN", "codex may use it for FM3K-121", false),
-                    secret("STRIPE_TEST_KEY", "codex may use it for FM3K-112", false),
-                    secret("SENTRY_DSN", "claude may use it for FM3K-108", false),
-                    secret("OPENAI_API_KEY", "not in use", false),
-                    secret("DEPLOY_SSH_KEY", "not in use", true),
-                    secret("PROD_DB_URL", "not in use", true),
-                ],
-                sites: vec![("linear.app".to_owned(), 2), ("vercel.com".to_owned(), 3)],
-                scopes: Vec::new(),
-                reads: vec![8, 3, 14, 6, 4, 19, 11, 2, 7, 16, 5, 9, 4, 13],
-            }),
+            secrets: RefCell::new(default_secrets()),
             end_access_error: RefCell::new(None),
+            device_config_supported: std::cell::Cell::new(true),
+            open_skills_folder_result: RefCell::new(None),
+            skill_sync_errors: RefCell::new(std::collections::BTreeMap::new()),
             integrations: RefCell::new(integrations()),
             panels: RefCell::new(default_panels()),
             runbooks: RefCell::new(runbooks()),
@@ -656,6 +698,24 @@ impl ProjectSource for FixtureSettings {
         self.projects
             .borrow_mut()
             .push(project(id, folder, goal, &[], (0, 0)));
+        Ok(())
+    }
+    fn add_repository(&self, project: usize, folder: &str) -> Result<(), String> {
+        orbist_trace::skip!("Adds an in-memory repository entry for fixture tests");
+        let name = folder.rsplit('/').next().unwrap_or(folder).trim();
+        if name.is_empty() {
+            return Err("Repository folder is required".to_owned());
+        }
+        let mut projects = self.projects.borrow_mut();
+        let Some(settings) = projects.get_mut(project) else {
+            return Ok(());
+        };
+        if !settings.project.repositories.iter().any(|r| r == name) {
+            settings.project.repositories.push(name.to_owned());
+        }
+        if settings.remote.is_empty() {
+            settings.remote = format!("github.com/octo-example/{name}");
+        }
         Ok(())
     }
     fn set_project_appearance(&self, index: usize, pair: [u8; 2]) {
@@ -794,6 +854,36 @@ fn preview_retirement_proposal(
 }
 
 impl DeviceSource for FixtureSettings {
+    fn device_request(
+        &self,
+        request: orbist_protocol::LocalRequest,
+    ) -> Option<crate::sources::DeviceReply> {
+        orbist_trace::skip!("Returns a local fixture device configuration for previews");
+        if !self.device_config_supported.get() {
+            return None;
+        }
+        let orbist_protocol::LocalRequest::DeviceConfig { device: None } = request else {
+            return None;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let revision = orbist_protocol::control::DeviceSettings::default();
+        let view = serde_json::json!({
+            "target": null,
+            "references": {},
+            "settings": {
+                "Permission": {"value": "Inherit", "winner": "Default", "policy_limit": null, "desired": null},
+                "Preset": {"value": "Balanced", "winner": "Default", "policy_limit": null, "desired": null},
+                "Cap": {"value": "2", "winner": "Default", "policy_limit": null, "desired": null},
+                "Routing": {"value": "Automatic", "winner": "Default", "policy_limit": null, "desired": null},
+                "Mcp": {"value": "Configured", "winner": "Default", "policy_limit": null, "desired": null},
+                "Diagnostics": {"value": "Normal", "winner": "Default", "policy_limit": null, "desired": null},
+            },
+            "revision": revision,
+        });
+        drop(tx.send(Ok(orbist_protocol::LocalReply::Output(view))));
+        Some(rx)
+    }
+
     fn fleet(&self) -> fleet::View {
         orbist_trace::skip!(
             "<FixtureSettings as DeviceSource>::fleet only builds view elements from current state and changes nothing"
@@ -1549,6 +1639,7 @@ fn intelligence() -> IntelligenceBoard {
             machines: owned(machines),
             active: false,
             paused: false,
+            credential_expired: false,
         }
     };
     let mut accounts = vec![
@@ -1792,22 +1883,231 @@ impl RunbookSource for FixtureSettings {
     fn runbooks(&self) -> Vec<Runbook> {
         self.runbooks.borrow().clone()
     }
+    fn skill_items(&self) -> Vec<crate::sources::SkillItem> {
+        orbist_trace::skip!(
+            "Projects fixture runbooks into skills with disk hashes and sync errors"
+        );
+        let errors = self.skill_sync_errors.borrow();
+        self.runbooks()
+            .into_iter()
+            .map(|book| {
+                let slug = orbist_engine::work::runbook_to_skill_slug(&book.name);
+                let disk_hash = book
+                    .yours
+                    .then(|| orbist_engine::work::skill_content_hash(&book.hint));
+                let sync_error = errors.get(&slug).cloned();
+                crate::sources::SkillItem {
+                    slug,
+                    description: book.hint.clone(),
+                    body: book.hint,
+                    name: book.name,
+                    on: book.on,
+                    scope: if book.yours {
+                        crate::sources::SkillScope::Personal
+                    } else {
+                        crate::sources::SkillScope::BuiltIn
+                    },
+                    project: 0,
+                    icon: book.icon,
+                    experimental: book.experimental,
+                    origin_label: if book.yours {
+                        "Personal".to_owned()
+                    } else {
+                        "Built in".to_owned()
+                    },
+                    disk_hash,
+                    sync_error,
+                }
+            })
+            .collect()
+    }
+
+    fn skills_folder(&self) -> String {
+        orbist_trace::skip!("Fixture personal skills folder path");
+        "~/.local/state/orbist/skills".to_owned()
+    }
+    fn open_skills_folder(&self) -> Result<crate::sources::SkillsFolderOutcome, String> {
+        orbist_trace::skip!("Returns injected fixture folder outcome or default ready notice");
+        if let Some(result) = self.open_skills_folder_result.borrow().clone() {
+            return result;
+        }
+        Ok(crate::sources::SkillsFolderOutcome {
+            path: self.skills_folder(),
+            opened: false,
+            note: Some(crate::sources::SkillsFolderNote::Ready),
+        })
+    }
     fn copy_runbook(&self, name: &str) {
         orbist_trace::skip!("Preview copies are confined to the fixture");
+        drop(self.copy_runbook_result(name));
+    }
+    fn copy_runbook_result(&self, name: &str) -> Result<String, String> {
+        orbist_trace::skip!("Preview copies check for duplicates and stay in memory");
         let mut books = self.runbooks.borrow_mut();
-        if let Some(mut book) = books.iter().find(|b| b.name == name).cloned() {
-            book.yours = true;
-            book.name = format!("My {name}");
-            books.push(book);
+        let copy_name = orbist_engine::work::copy_skill_name(name);
+        if books.iter().any(|b| b.yours && b.name == copy_name) {
+            return Err(format!("{copy_name} already exists"));
         }
+        let target_slug = orbist_engine::work::runbook_to_skill_slug(name);
+        let Some(mut book) = books
+            .iter()
+            .find(|b| {
+                !b.yours
+                    && (b.name == name
+                        || orbist_engine::work::runbook_to_skill_slug(&b.name) == target_slug)
+            })
+            .cloned()
+        else {
+            return Err("No such skill".to_owned());
+        };
+        book.yours = true;
+        book.name.clone_from(&copy_name);
+        books.push(book);
+        Ok(copy_name)
     }
 
     fn toggle_runbook(&self, name: &str) {
+        orbist_trace::skip!("In-memory fixture toggle for skill/runbook");
+        let slug = orbist_engine::work::runbook_to_skill_slug(name);
         for runbook in self.runbooks.borrow_mut().iter_mut() {
-            if runbook.name == name {
+            if runbook.name == name
+                || orbist_engine::work::runbook_to_skill_slug(&runbook.name) == slug
+            {
                 runbook.on = !runbook.on;
             }
         }
+    }
+
+    fn toggle_skill(&self, _project: u64, slug: &str, enabled: bool) -> Result<(), String> {
+        orbist_trace::skip!("Fixture skill toggle updates in-memory state");
+        for runbook in self.runbooks.borrow_mut().iter_mut() {
+            if orbist_engine::work::runbook_to_skill_slug(&runbook.name) == slug
+                || runbook.name == slug
+            {
+                runbook.on = enabled;
+            }
+        }
+        Ok(())
+    }
+
+    fn save_skill(
+        &self,
+        project: u64,
+        name: &str,
+        description: &str,
+        body: &str,
+        enabled: bool,
+    ) -> Result<crate::sources::SkillItem, String> {
+        orbist_trace::skip!("Delegates fixture skill save to checked save");
+        self.save_skill_checked(project, None, name, description, body, enabled, None)
+    }
+
+    fn save_skill_checked(
+        &self,
+        project: u64,
+        target_slug: Option<&str>,
+        name: &str,
+        description: &str,
+        body: &str,
+        enabled: bool,
+        expected_disk_hash: Option<&str>,
+    ) -> Result<crate::sources::SkillItem, String> {
+        orbist_trace::skip!("Fixture skill save validates and updates in-memory list");
+        let validation = orbist_engine::work::validate_skill(name, description, body);
+        if !validation.ok {
+            return Err(validation
+                .errors
+                .into_iter()
+                .map(|e| e.message)
+                .collect::<Vec<_>>()
+                .join("; "));
+        }
+        let trimmed = name.trim().to_owned();
+        let hint = if description.trim().is_empty() {
+            body.lines().next().unwrap_or_default().trim().to_owned()
+        } else {
+            description.trim().to_owned()
+        };
+        let lookup_slug = if expected_disk_hash.is_some() {
+            target_slug.unwrap_or(&validation.slug).to_owned()
+        } else {
+            validation.slug.clone()
+        };
+        let mut books = self.runbooks.borrow_mut();
+        if let Some(existing) = books
+            .iter_mut()
+            .find(|b| b.yours && orbist_engine::work::runbook_to_skill_slug(&b.name) == lookup_slug)
+        {
+            if project == 0 {
+                match expected_disk_hash {
+                    None => return Err(format!("{trimmed} already exists")),
+                    Some(expected)
+                        if orbist_engine::work::skill_content_hash(&existing.hint) != expected =>
+                    {
+                        return Err(format!("changed_on_disk:{trimmed}"));
+                    }
+                    Some(_) => {}
+                }
+            }
+            existing.name.clone_from(&trimmed);
+            existing.hint.clone_from(&hint);
+            existing.on = enabled;
+        } else if expected_disk_hash.is_some() && project == 0 {
+            return Err(format!("changed_on_disk:{trimmed}"));
+        } else {
+            books.push(Runbook {
+                name: trimmed.clone(),
+                hint: hint.clone(),
+                on: enabled,
+                yours: true,
+                icon: "runbooks",
+                experimental: false,
+            });
+        }
+        let disk_hash = (project == 0).then(|| orbist_engine::work::skill_content_hash(&hint));
+        Ok(crate::sources::SkillItem {
+            slug: lookup_slug,
+            name: trimmed,
+            description: hint,
+            body: body.to_owned(),
+            on: enabled,
+            scope: if project == 0 {
+                crate::sources::SkillScope::Personal
+            } else {
+                crate::sources::SkillScope::Project
+            },
+            project,
+            icon: "runbooks",
+            experimental: false,
+            origin_label: if project == 0 {
+                "Personal".to_owned()
+            } else {
+                "Project".to_owned()
+            },
+            disk_hash,
+            sync_error: None,
+        })
+    }
+
+    fn delete_skill(
+        &self,
+        project: u64,
+        slug: &str,
+        expected_disk_hash: Option<&str>,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("Fixture skill delete checks hash and removes from in-memory list");
+        let mut books = self.runbooks.borrow_mut();
+        if project == 0
+            && let Some(existing) = books
+                .iter()
+                .find(|b| b.yours && orbist_engine::work::runbook_to_skill_slug(&b.name) == slug)
+            && expected_disk_hash
+                != Some(orbist_engine::work::skill_content_hash(&existing.hint).as_str())
+        {
+            return Err(format!("changed_on_disk:{slug}"));
+        }
+        books.retain(|b| !b.yours || orbist_engine::work::runbook_to_skill_slug(&b.name) != slug);
+        Ok(())
     }
     fn proposal(&self) -> Option<Vec<Fact>> {
         self.feedback.borrow().proposal()

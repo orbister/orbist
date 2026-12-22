@@ -1759,6 +1759,7 @@ mod tests {
             machines: vec![],
             active: false,
             paused: false,
+            credential_expired: false,
         };
         let details = account_details(&account, "This computer");
         assert!(!details.contains("Held by"));

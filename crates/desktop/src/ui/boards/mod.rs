@@ -199,7 +199,7 @@ pub fn segmented(
     picked: usize,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
-    orbist_trace::skip!("Wrap the displayed options without changing the selected preference");
+    orbist_trace::skip!("Renders wrapped choices for the current settings scope");
     let parts: Vec<_> = options
         .into_iter()
         .enumerate()

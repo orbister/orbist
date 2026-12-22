@@ -81,6 +81,7 @@ fr: Participation
 es: Personal
 *: Pi
 de,es,fr: Plan
+de,pt-BR: Plugin
 vi,zh-Hant: Pull request
 de: Relay
 de: Review
@@ -128,6 +129,7 @@ fr,pt-BR: menu {name}
 de,pt-BR: offline
 de,pt-BR: online
 es: rev {applied}/{desired}
+fr: secrets
 fr: {a0} notes
 fr: {a0} · {a1} secrets
 es,pt-BR: {a0}: experimental

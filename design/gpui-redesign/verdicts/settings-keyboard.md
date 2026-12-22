@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 82
 Majors: 0
-Desktop tree: `7f2eb7b83925c7db617b356bc8d1b1fde33fc0ea`
+Desktop tree: `c6e3a6bfb8d2f177f786052fe52ff5eecc52f4fd`
 
 Design.md Settings opens Record/Remove/Reset in place on the chosen row; the capture does that (Search row) while the board shows it on every row.
 1. Command list differs from the board (Talk to your first mate with a key, Press the recommended choice, Make everything larger); push-to-talk row is disabled with "Voice input is not available yet". Severity: minor.
@@ -12,3 +12,5 @@ Design.md Settings opens Record/Remove/Reset in place on the chosen row; the cap
 4. Extra "Everywhere in Orbist, also while typing" line beside KEYS. Severity: minor.
 5. Key names use Ctrl+ text where the board uses Mac glyphs; acceptable on Linux. Severity: minor.
 6. Preset toggle, search keys field, group headings, sidebar selection and keycaps match the board. Severity: none.
+
+Since the last review only the navigation entry changed from Runbooks to Skills. Compared the changed area with main at full size.
