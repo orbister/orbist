@@ -714,7 +714,7 @@ fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
                 .child(action)
                 .child(keycap(Command::Open.keycap()))
                 .on_click(cx.listener(|shell, _, window, cx| {
-                    if let Focus::Crew(key) = shell.session.focus.clone() {
+                    if let Focus::Crew(key) = shell.session.focus().clone() {
                         shell.open_overlay_from(
                             Overlay::TaskDetail(key),
                             crate::card_guard::OpenSource::UserOpened,
