@@ -54,15 +54,15 @@ function crewView() {
 }
 function waitChip(k) {
   const x = S.tasks[k];
-  const words = x.state === "need" ? `${t("Needs you")}: ${t(x.card.ask).toLocaleLowerCase(S.lang)}` : t(STATE[x.state][0]);
-  return `<span role="listitem"><button type="button" class="wait surface" data-act="card:${k}">${disc(x.agent, x.state, 2.25)}<span class="grow"><span class="cut strong" style="display:block">${T(x.title)}</span><span class="small state ${STATE[x.state][1]} cut" style="display:block">${esc(words)}</span></span></button></span>`;
+  const words = x.state === "need" ? `${t("Needs you")}: ${S.lang === "en" ? t(x.card.ask).toLowerCase() : t(x.card.ask)}` : t(STATE[x.state][0]);
+  return `<span role="listitem"><button type="button" class="wait surface" data-act="card:${k}">${disc(x.agent, x.state, 2.25)}<span class="grow"><span class="cut strong" style="display:block">${T(x.title)}</span><span class="small state ${STATE[x.state][1]}" style="display:block;white-space:normal">${esc(words)}</span></span></button></span>`;
 }
 function centre() {
   const w = by("starting", "working").length, q = by("queued").length;
   const words = [w && t("{n} working", { n: w }), q && t("{n} queued", { n: q })].filter(Boolean).join(" · ") || t(by("need").length ? "Waiting for you" : "Nothing is running");
   return `<div class="centre"><span class="core">${mark()}</span><span class="muted">${esc(words)}</span></div>`;
 }
-const node = (k, left) => { const x = S.tasks[k]; return `<button type="button" class="node${left ? " left" : ""}" data-act="menu:crew:${k}" data-crew="${k}" aria-haspopup="dialog" aria-label="${T(x.title)}, ${esc(AGENTS[x.agent].name)}, ${T(STATE[x.state][0])}">${disc(x.agent, x.state)}<span class="tag"><span class="cut strong">${T(x.title)}</span><span class="cut small muted">${x.state === "working" ? esc(stepText(k)) : T(STATE[x.state][0])}</span></span></button>`; };
+const node = (k, left) => { const x = S.tasks[k]; return `<button type="button" class="node${left ? " left" : ""}" data-act="menu:crew:${k}" data-crew="${k}" aria-haspopup="dialog" aria-label="${T(x.title)}, ${esc(AGENTS[x.agent].name)}, ${T(STATE[x.state][0])}">${disc(x.agent, x.state)}<span class="tag"><span class="strong">${T(x.title)}</span><span class="cut small muted">${x.state === "working" ? esc(stepText(k)) : T(STATE[x.state][0])}</span></span></button>`; };
 // Agents stand on the left and right of the ring, so every name has room outside it.
 function orbitHtml() {
   const on = by("starting", "working", "queued");
@@ -102,7 +102,7 @@ function cardView() {
   const i = list.indexOf(k);
   if (S.cardlist || !S.tasks[k]) return `<div class="over" data-act-self="closecard"><section class="card surface" role="dialog" aria-label="${T("Cards")}" tabindex="-1">
     <header class="cardhead"><h2 class="title grow">${T("Cards")}</h2>${ibtn("x", "Close", "closecard")}</header>
-    ${list.length ? `<div class="body list flush">${list.map(k => { const x = S.tasks[k]; return `<button type="button" class="item inset" data-act="card:${k}">${agent(x.agent, 1.5)}<span class="grow"><span class="cut strong" style="display:block">${T(x.title)}</span><span class="small muted">${T(x.card.ask)}</span></span><span class="small">${state(x.state)}</span></button>`; }).join("")}</div>`
+    ${list.length ? `<div class="body list flush">${list.map(k => { const x = S.tasks[k]; return `<button type="button" class="item inset" data-act="card:${k}">${agent(x.agent, 1.5)}<span class="grow"><span class="cut strong" style="display:block">${T(x.title)}</span><span class="small muted">${x.state === "need" ? T(x.card.ask) : k}</span></span><span class="small">${state(x.state)}</span></button>`; }).join("")}</div>`
       : `<div class="body"><p class="muted">${T("No cards. Orbist puts one here when something needs you or is finished.")}</p></div>`}</section></div>`;
   const x = S.tasks[k], c = x.card, phone = S.w === "phone";
   const kinds = { question: cardQuestion, approval: cardApproval, merge: cardMerge, note: cardNote, failed: cardFailed };
@@ -274,6 +274,7 @@ function menuView() {
     card: () => mi(ic("search"), "Find in this card", "said:Find in this card", { key: MOD + "F" }) + mi(ic("message-square"), "Point at a part", "said:Point at a part") + mi(ic("panel-left"), S.set.big ? "Usual size" : "Maximize", "toggle:big") + "<hr>" + mi(ic("clock"), "Put aside", "aside:" + S.card) + mi(ic("message-square"), "Put every card aside", "asideall") + mi(ic("list-checks"), "Open task", "open:" + S.card),
     task: () => mi(ic("cpu"), "Change agent…", "said:Pick another agent") + mi(ic("server"), "Move to another computer…", "said:Pick a computer") + mi(ic("globe"), "Open its browser", "said:This task has no browser") + "<hr>" + mi(ic("trash-2"), "Drop task", "drop:" + S.open, { cls: "danger" }),
     bell: () => `<div class="row mh"><span class="grow">${T(S.missed.length ? "While you were away" : "Notifications")}</span>${S.missed.length ? btn("Clear all", "clearmissed", { kind: "quiet" }) : ""}</div>${S.missed.length ? S.missed.map(n => `<button type="button" role="menuitem" class="mi top" data-act="${n.act}"><span class="state ${n.tone}">${ic(n.icon)}</span><span class="grow"><span class="strong">${T(n.title)}</span><br><span class="small muted">${T(n.text)}</span></span><span class="small muted num">${n.time}</span></button>`).join("") : `<p class="mh">${T("Nothing new")}</p>`}`,
+    acc: () => mi(ic("pause"), "Pause", "said:Paused") + mi(ic("refresh-cw"), "Sign in again", "said:Opened your browser") + mi(ic("cpu"), "Models", "said:3 models checked") + mi(ic("sliders-horizontal"), "Use on, limits and budget…", "said:Opened the account") + "<hr>" + mi(ic("x"), "Disconnect", "said:Disconnected", { cls: "danger" }),
     crew: () => { const x = S.tasks[arg]; return `<div class="sum"><div class="row">${agent(x.agent, 1.5)}<div class="grow"><p class="strong">${T(x.title)}</p><p class="small muted">${esc(AGENTS[x.agent].name)} · ${T(place(x.place).name)} · ${esc(mins(x.min))}</p></div></div><p>${T(x.note)}</p>${x.state === "working" ? `<div>${meter(x.at / x.steps.length * 100, stepText(arg))}<p class="small muted" style="margin-top:.375rem">${esc(stepText(arg))}: ${T(x.steps[x.at])}</p></div>` : `<p class="small">${state(x.state)}</p>`}<div class="row">${btn("Stop task", "stop:" + arg)}<span class="grow"></span>${btn("Open", "open:" + arg, { kind: "primary" })}</div></div>`; },
     pick: () => PICKS[arg].map(o => mi("", o, `choose:${arg}|${o}`, { on: S.set[arg] === o })).join("")
   }[id];

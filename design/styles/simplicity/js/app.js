@@ -84,7 +84,7 @@ function draw(focus) {
   const overlays = () => (S.card || S.cardlist ? cardView() : "") + (S.pair ? pairView() : "") + (S.finding ? searchView() : "") + toastsView() + menuView();
   // Sizes that depend on the window are known before drawing.
   const px = parseFloat(document.documentElement.style.fontSize);
-  S.setw = S.w === "phone" ? S.em - 2 : S.em < 76 ? S.em - 15.5 : S.em - 19;
+  S.setw = S.w === "phone" ? S.em - 2 : S.em < 76 ? S.em - 16.75 : S.em - 19;
   app.innerHTML = inner() + overlays();
   const orbit = $("#orbit");
   if (orbit) { S.ow = orbit.clientWidth / px; S.oh = orbit.clientHeight / px; orbit.innerHTML = orbitHtml(); }
@@ -337,7 +337,7 @@ function start() {
   S.theme = p.get("theme") || "dark"; S.size = +p.get("size") || 100; S.lang = p.get("lang") || "en"; S.still = p.get("still") === "1";
   if (p.get("width")) document.body.dataset.width = p.get("width");
   demo = p.get("demo") !== "0"; sent = 0; nextKey = 35;
-  measure(); goScene(p.get("show") || "needs"); draw();
+  measure(); goScene(p.get("show") || "needs"); document.activeElement?.blur?.(); draw(S.card ? ".card" : null);
 }
 addEventListener("hashchange", start);
 start();

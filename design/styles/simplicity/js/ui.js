@@ -45,7 +45,12 @@ function pick(key, options, first, label) {
   PICKS[key] = options;
   return `<button type="button" class="pick" aria-haspopup="menu" aria-expanded="${S.menu?.id === "pick:" + key}" aria-label="${T(label)}: ${T(v)}" data-act="menu:pick:${esc(key)}"><span class="cut">${T(v)}</span>${ic("chevron-down", "s")}</button>`;
 }
-const PICKS = {};
+const PICKS = {
+  addacc: ["Claude", "Codex", "Antigravity", "Pi with a provider key", "Custom API"],
+  addproj: ["Find a repo", "Paste a GitHub link", "Folder on this computer", "New project", "Import an existing setup"],
+  addint: ["GitHub", "GitHub Enterprise", "Google", "Slack", "Notion", "Linear", "Atlassian", "MCP server"],
+  secret: ["Check it", "Copy value", "Replace"]
+};
 function field(key, first, label, o = {}) {
   const v = val(key, first);
   return `<input class="field" data-bind="${esc(key)}" value="${esc(v)}" aria-label="${T(label)}" ${attrs({ ...o, placeholder: o.placeholder && t(o.placeholder) })}>`;
