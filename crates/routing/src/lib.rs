@@ -368,12 +368,24 @@ mod tests {
                 |entry| (entry.1 % 5 != 4).then_some(entry),
                 |a, b| a.0.cmp(&b.0),
             );
-            let mut expected: Vec<_> = pool.iter().copied().filter(|entry| entry.1 % 5 != 4).collect();
+            let mut expected: Vec<_> = pool
+                .iter()
+                .copied()
+                .filter(|entry| entry.1 % 5 != 4)
+                .collect();
             expected.sort_by_key(|entry| entry.0);
             assert_eq!(ranked, expected);
-            assert!(ranked.windows(2).all(|pair| pair[0].0 < pair[1].0 || pair[0].1 < pair[1].1));
+            assert!(
+                ranked
+                    .windows(2)
+                    .all(|pair| pair[0].0 < pair[1].0 || pair[0].1 < pair[1].1)
+            );
         }
-        let tied = super::ranked_by([(1, 'a'), (0, 'b'), (1, 'c'), (0, 'd'), (1, 'e')], Some, |a, b| a.0.cmp(&b.0));
+        let tied = super::ranked_by(
+            [(1, 'a'), (0, 'b'), (1, 'c'), (0, 'd'), (1, 'e')],
+            Some,
+            |a, b| a.0.cmp(&b.0),
+        );
         assert_eq!(tied, [(0, 'b'), (0, 'd'), (1, 'a'), (1, 'c'), (1, 'e')]);
     }
 

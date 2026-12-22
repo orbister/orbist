@@ -223,8 +223,8 @@ fn mismatched_records_cannot_escape_their_scope_or_redirect_deletion()
             store.lookup(Scope::Engine, "bad"),
             Err(StoreError::Damaged(_))
         ));
-        assert_eq!(store.export(&[Scope::Engine])?.records, [keeper.clone()]);
-        assert!(store.export(&[Scope::Devices])?.records.is_empty());
+        assert_eq!(store.export(&[Scope::Engine])?.records, std::slice::from_ref(&keeper));
+        assert_eq!(store.export(&[Scope::Devices])?.records, []);
         assert_eq!(
             store.retain(
                 Scope::Engine,

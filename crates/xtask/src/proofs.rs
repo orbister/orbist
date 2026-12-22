@@ -281,7 +281,9 @@ fn kani_switches(root: &Path, listed: &Unrun) -> Result<Vec<String>, String> {
     let mut stale: BTreeSet<&str> = listed.keys().map(String::as_str).collect();
     for (path, reason) in listed {
         if reason.trim().is_empty() {
-            problems.push(format!(".config/kani.toml [kani-cfg] {path}: give the reason"));
+            problems.push(format!(
+                ".config/kani.toml [kani-cfg] {path}: give the reason"
+            ));
         }
     }
     let mut paths = Vec::new();
@@ -302,11 +304,17 @@ fn kani_switches(root: &Path, listed: &Unrun) -> Result<Vec<String>, String> {
             if !switches_on_kani(line) {
                 continue;
             }
-            let attributes = lines[at + 1..].iter().take_while(|next| next.starts_with("#["));
-            let mut item = lines[at + 1..].iter().skip_while(|next| next.starts_with("#["));
+            let attributes = lines[at + 1..]
+                .iter()
+                .take_while(|next| next.starts_with("#["));
+            let mut item = lines[at + 1..]
+                .iter()
+                .skip_while(|next| next.starts_with("#["));
             let proof = attributes.into_iter().any(|next| *next == "#[kani::proof]")
                 || item.next().is_some_and(|next| {
-                    next.trim_start_matches("pub ").trim_start_matches("pub(crate) ") == "mod proofs {"
+                    next.trim_start_matches("pub ")
+                        .trim_start_matches("pub(crate) ")
+                        == "mod proofs {"
                 });
             if proof {
                 continue;
@@ -984,19 +992,34 @@ mod tests {
             "crates/core/src/lib.rs",
             "#[cfg_attr(kani, derive(kani::Arbitrary))]\nstruct A;\n#[cfg(kani)]\nmod proofs {\n}\n#[cfg(kani)]\n#[kani::proof]\nfn case() {}\n",
         )?;
-        write(root, "crates/core/src/store.rs", "#[cfg(not(kani))]\ntype Failure = u8;\n")?;
-        write(root, "crates/core/tests/model.rs", "#[cfg(kani)]\nfn helper() {}\n")?;
+        write(
+            root,
+            "crates/core/src/store.rs",
+            "#[cfg(not(kani))]\ntype Failure = u8;\n",
+        )?;
+        write(
+            root,
+            "crates/core/tests/model.rs",
+            "#[cfg(kani)]\nfn helper() {}\n",
+        )?;
         let mut listed = Unrun::new();
         assert_eq!(
             kani_switches(root, &listed)?,
-            ["crates/core/src/store.rs:1: product code differs under Kani, so proofs would not check what runs. Prove a pure function that both builds call, or list crates/core/src/store.rs in [kani-cfg] of .config/kani.toml with the reason"]
+            [
+                "crates/core/src/store.rs:1: product code differs under Kani, so proofs would not check what runs. Prove a pure function that both builds call, or list crates/core/src/store.rs in [kani-cfg] of .config/kani.toml with the reason"
+            ]
         );
-        listed.insert("crates/core/src/store.rs".into(), "redb is not modeled".into());
-        assert!(kani_switches(root, &listed)?.is_empty());
+        listed.insert(
+            "crates/core/src/store.rs".into(),
+            "redb is not modeled".into(),
+        );
+        assert_eq!(kani_switches(root, &listed)?, Vec::<String>::new());
         listed.insert("crates/core/src/lib.rs".into(), "stale".into());
         assert_eq!(
             kani_switches(root, &listed)?,
-            [".config/kani.toml [kani-cfg] crates/core/src/lib.rs: the file no longer switches on Kani; delete the entry"]
+            [
+                ".config/kani.toml [kani-cfg] crates/core/src/lib.rs: the file no longer switches on Kani; delete the entry"
+            ]
         );
         Ok(())
     }
