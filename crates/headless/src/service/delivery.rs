@@ -615,7 +615,7 @@ mod tests {
         answer(&mut home, task, &manual.card().update, "Check again")?;
         let checking = live::release(&home, task)?.unwrap();
         assert_eq!(checking.step, Step::Check);
-        assert!(checking.hold.is_empty());
+        assert_eq!(checking.hold, "");
         Ok(())
     }
 }
