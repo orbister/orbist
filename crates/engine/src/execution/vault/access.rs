@@ -349,7 +349,16 @@ mod tests {
                 open().store("KEY", &"original".into()).unwrap();
                 let store = Store::open(&open().device.folder).unwrap();
                 store.write("desktop-KEY", b"legacy").unwrap();
-                store.write(".sealed-desktop-KEY", b"stale").unwrap();
+                if target == ".sealed-desktop-KEY" {
+                    let sealed = crate::execution::vault::sealed::seal(
+                        &store.master(true).unwrap(),
+                        &open().device.entry("desktop-KEY"),
+                        "original",
+                    )
+                    .unwrap();
+                    store.write(".sealed-desktop-KEY", &sealed).unwrap();
+                    store.write(".source-desktop-KEY", b"sealed").unwrap();
+                }
                 drop(store);
                 let result = {
                     let _fault = inject_fault(StoreFault::Remove {
@@ -418,7 +427,7 @@ mod tests {
     }
 
     #[test]
-    fn replacement_handles_marker_write_and_sync_faults() {
+    fn native_replacement_handles_marker_write_and_sync_faults() {
         use crate::execution::vault::store::{StoreFault, inject_fault};
         use secrecy::ExposeSecret;
         let data = tempfile::tempdir().unwrap();
@@ -468,70 +477,74 @@ mod tests {
             open().load("KEY").unwrap().unwrap().expose_secret(),
             "second"
         );
-        #[cfg(unix)]
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sealed_upgrade_handles_marker_write_and_sync_faults() {
+        use crate::execution::vault::store::{StoreFault, inject_fault};
+        use crate::execution::vault::tests::Broken;
+        use secrecy::ExposeSecret;
+        let data = tempfile::tempdir().unwrap();
+        let ring = Arc::new(Memory::default());
+        let offline = || DeviceVault::with_keyring(data.path(), Box::new(Broken));
+        let online = || DeviceVault::with_keyring(data.path(), Box::new(ring.clone()));
+        offline().store("key", &"sealed-v1".into()).unwrap();
         {
-            use crate::execution::vault::tests::Broken;
-            let data = tempfile::tempdir().unwrap();
-            let ring = Arc::new(Memory::default());
-            let offline = || DeviceVault::with_keyring(data.path(), Box::new(Broken));
-            let online = || DeviceVault::with_keyring(data.path(), Box::new(ring.clone()));
-            offline().store("key", &"sealed-v1".into()).unwrap();
-            {
-                let _fault = inject_fault(StoreFault::Write {
-                    name: ".source-key".to_owned(),
-                    panic: false,
-                });
-                assert!(online().store("key", &"native-v2".into()).is_err());
-            }
-            assert!(ring.secrets.lock().unwrap().is_empty());
-            assert_eq!(
-                offline().load("key").unwrap().unwrap().expose_secret(),
-                "sealed-v1"
-            );
-            {
-                let _fault = inject_fault(StoreFault::Sync { fail: true });
-                assert!(online().store("key", &"native-v2".into()).is_err());
-            }
-            assert!(ring.secrets.lock().unwrap().is_empty());
-            assert_eq!(
-                offline().load("key").unwrap().unwrap().expose_secret(),
-                "sealed-v1"
-            );
-            let store = Store::open(&online().folder).unwrap();
-            store.write(".source-key", b"staged").unwrap();
-            drop(store);
-            {
-                let _fault = inject_fault(StoreFault::Write {
-                    name: ".source-key".to_owned(),
-                    panic: false,
-                });
-                assert!(online().store("key", &"native-v2".into()).is_err());
-            }
-            assert!(ring.secrets.lock().unwrap().is_empty());
-            online().protect_output().unwrap();
-            assert_eq!(
-                std::fs::read(online().folder.join(".source-key")).unwrap(),
-                b"sealed"
-            );
-            assert_eq!(
-                offline().load("key").unwrap().unwrap().expose_secret(),
-                "sealed-v1"
-            );
-            let store = Store::open(&online().folder).unwrap();
-            store.write(".source-key", b"staged").unwrap();
-            drop(store);
-            {
-                let _fault = inject_fault(StoreFault::Sync { fail: true });
-                online().store("key", &"native-v2".into()).unwrap();
-                assert!(online().folder.join(".sealed-key").exists());
-            }
-            online().protect_output().unwrap();
-            assert!(!online().folder.join(".sealed-key").exists());
-            assert_eq!(
-                online().load("key").unwrap().unwrap().expose_secret(),
-                "native-v2"
-            );
+            let _fault = inject_fault(StoreFault::Write {
+                name: ".source-key".to_owned(),
+                panic: false,
+            });
+            assert!(online().store("key", &"native-v2".into()).is_err());
         }
+        assert!(ring.secrets.lock().unwrap().is_empty());
+        assert_eq!(
+            offline().load("key").unwrap().unwrap().expose_secret(),
+            "sealed-v1"
+        );
+        {
+            let _fault = inject_fault(StoreFault::Sync { fail: true });
+            assert!(online().store("key", &"native-v2".into()).is_err());
+        }
+        assert!(ring.secrets.lock().unwrap().is_empty());
+        assert_eq!(
+            offline().load("key").unwrap().unwrap().expose_secret(),
+            "sealed-v1"
+        );
+        let store = Store::open(&online().folder).unwrap();
+        store.write(".source-key", b"staged").unwrap();
+        drop(store);
+        {
+            let _fault = inject_fault(StoreFault::Write {
+                name: ".source-key".to_owned(),
+                panic: false,
+            });
+            assert!(online().store("key", &"native-v2".into()).is_err());
+        }
+        assert!(ring.secrets.lock().unwrap().is_empty());
+        online().protect_output().unwrap();
+        assert_eq!(
+            std::fs::read(online().folder.join(".source-key")).unwrap(),
+            b"sealed"
+        );
+        assert_eq!(
+            offline().load("key").unwrap().unwrap().expose_secret(),
+            "sealed-v1"
+        );
+        let store = Store::open(&online().folder).unwrap();
+        store.write(".source-key", b"staged").unwrap();
+        drop(store);
+        {
+            let _fault = inject_fault(StoreFault::Sync { fail: true });
+            online().store("key", &"native-v2".into()).unwrap();
+            assert!(online().folder.join(".sealed-key").exists());
+        }
+        online().protect_output().unwrap();
+        assert!(!online().folder.join(".sealed-key").exists());
+        assert_eq!(
+            online().load("key").unwrap().unwrap().expose_secret(),
+            "native-v2"
+        );
     }
 
     #[test]

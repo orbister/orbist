@@ -538,6 +538,7 @@ impl DeviceVault {
 
 impl Vault for DeviceVault {
     fn contains(&self, name: &str) -> Result<bool, VaultError> {
+        orbist_trace::skip!("Availability checks never expose credential values");
         let record = self.storage(name)?;
         if matches!(record.authority, Authority::Removing) {
             self.finish_remove(name, &record)?;

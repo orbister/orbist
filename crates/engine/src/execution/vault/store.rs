@@ -261,6 +261,7 @@ impl Store {
     }
 
     pub(super) fn remove(&self, name: &str) -> Result<(), VaultError> {
+        orbist_trace::skip!("Vault file removal operates only on private local metadata");
         #[cfg(test)]
         check_remove_fault(name)?;
         #[cfg(unix)]
