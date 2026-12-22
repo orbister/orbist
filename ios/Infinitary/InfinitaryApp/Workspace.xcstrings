@@ -4788,6 +4788,82 @@
           }
         }
       }
+    },
+    "approval_card_truncated_bytes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ bytes not shown. The computer has the full text."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ بايت غير معروض. يحتوي الكمبيوتر على النص الكامل."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ Bytes nicht angezeigt. Der Computer hat den vollständigen Text."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ bytes no se muestran. El ordenador tiene el texto completo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ octets masqués. L’ordinateur contient le texte complet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ バイトは表示されていません。全文はコンピューターにあります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@바이트가 표시되지 않았습니다. 전체 내용은 컴퓨터에 있습니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ bytes não exibidos. O computador tem o texto completo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ байт не показано. Полный текст находится на компьютере."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ byte không được hiển thị. Máy tính có đầy đủ nội dung."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有 %@ 字节未显示。电脑上有完整内容。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有 %@ 位元組未顯示。電腦上有完整內容。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

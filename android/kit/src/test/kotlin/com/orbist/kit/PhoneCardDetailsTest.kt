@@ -129,4 +129,36 @@ class PhoneCardDetailsTest {
         assertEquals("note", PhoneConversation.presentation(outcome))
         assertEquals("done", outcome.outcome)
     }
+
+    @Test
+    fun truncatedCommandAndFolderCountsAreReadWithoutHiding() {
+        val truncated = cardOf(
+            """
+            {
+              "id": "t9/approval/0",
+              "taskId": "t9",
+              "cardKind": "approval",
+              "author": "firstmate",
+              "title": "Approve on Studio: Large script",
+              "body": "<p>big</p>",
+              "createdAt": 1735000000000,
+              "actions": [],
+              "replies": false,
+              "approvalOnlyOnComputer": true,
+              "command": "echo start",
+              "commandTruncatedBytes": 1015808,
+              "folder": "/work/very-long",
+              "folderTruncatedBytes": 512
+            }
+            """.trimIndent(),
+        )
+        assertEquals(1_015_808L, truncated.approvalCommandTruncatedBytes)
+        assertEquals(512L, truncated.approvalFolderTruncatedBytes)
+
+        val untrimmed = cardOf(
+            """{"id":"t9/approval/1","taskId":"t9","cardKind":"approval","author":"firstmate","title":"Approval","body":"<p>x</p>","createdAt":0,"actions":[],"commandTruncatedBytes":0,"folderTruncatedBytes":-5}""",
+        )
+        assertNull(untrimmed.approvalCommandTruncatedBytes)
+        assertNull(untrimmed.approvalFolderTruncatedBytes)
+    }
 }

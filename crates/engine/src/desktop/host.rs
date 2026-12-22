@@ -702,6 +702,96 @@ pub fn scrubbed(text: &str) -> String {
     Scrubber::machine_text(text)
 }
 
+#[must_use]
+pub fn is_disguised_control(ch: char) -> bool {
+    orbist_trace::skip!("Pure character classification for safe display escaping");
+    if ch == '\n' || ch == '\t' {
+        return false;
+    }
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{00AD}'
+                | '\u{034F}'
+                | '\u{061C}'
+                | '\u{180E}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{2028}'..='\u{202E}'
+                | '\u{2060}'..='\u{2069}'
+                | '\u{FEFF}'
+        )
+}
+
+#[must_use]
+pub fn escape_hidden_controls(text: &str) -> String {
+    orbist_trace::skip!("Pure escaping of control, zero-width and bidi characters");
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if is_disguised_control(ch) {
+            use std::fmt::Write as _;
+            let _written = write!(out, "\\u{{{:04X}}}", ch as u32);
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+#[cfg(kani)]
+mod escape_kani {
+    use super::{escape_hidden_controls, is_disguised_control};
+
+    #[kani::proof]
+    fn escaped_single_scalar_never_retains_disguised_control() {
+        let ch: char = kani::any();
+        let mut buf = [0_u8; 4];
+        let input = ch.encode_utf8(&mut buf);
+        let escaped = escape_hidden_controls(input);
+        assert!(escaped.chars().all(|out| !is_disguised_control(out)));
+        if is_disguised_control(ch) {
+            assert!(escaped.starts_with("\\u{") && escaped.ends_with('}'));
+        } else {
+            assert_eq!(escaped, input);
+        }
+    }
+}
+
+#[cfg(test)]
+mod escape_tests {
+    use super::{escape_hidden_controls, is_disguised_control};
+
+    #[test]
+    fn escapes_bidi_ansi_nul_zero_width_and_lookalike_line_breaks() {
+        let input = "echo hi\n\t\0\x1b[31m\u{202E}txt\u{200B}\u{200C}\u{200D}\u{2066}\u{2069}\u{00AD}\u{FEFF}\u{2028}\u{2029}\u{0085}\u{000B}\u{000C}\r";
+        let got = escape_hidden_controls(input);
+        assert_eq!(
+            got,
+            "echo hi\n\t\\u{0000}\\u{001B}[31m\\u{202E}txt\\u{200B}\\u{200C}\\u{200D}\\u{2066}\\u{2069}\\u{00AD}\\u{FEFF}\\u{2028}\\u{2029}\\u{0085}\\u{000B}\\u{000C}\\u{000D}"
+        );
+        assert!(got.chars().all(|ch| !is_disguised_control(ch)));
+    }
+
+    #[test]
+    fn exhaustive_unicode_scalar_property_leaves_no_disguised_control() {
+        let mut buf = [0_u8; 4];
+        for ch in '\0'..=char::MAX {
+            let escaped = escape_hidden_controls(ch.encode_utf8(&mut buf));
+            assert!(
+                escaped.chars().all(|out| !is_disguised_control(out)),
+                "U+{:04X} survived escaping as {escaped:?}",
+                ch as u32
+            );
+            if is_disguised_control(ch) {
+                assert!(
+                    escaped.starts_with("\\u{") && escaped.ends_with('}'),
+                    "U+{:04X} was stripped instead of visibly escaped: {escaped:?}",
+                    ch as u32
+                );
+            }
+        }
+    }
+}
+
 pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Order>, ReplicaError> {
     super::fleet::reconcile(home, home.now().0)?;
     let mut waiting = Vec::new();

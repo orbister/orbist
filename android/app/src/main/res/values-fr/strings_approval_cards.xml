@@ -15,4 +15,5 @@
     <string name="card_time_minutes_ago">il y a %1$d min</string>
     <string name="card_time_hours_ago">il y a %1$d h</string>
     <string name="card_time_days_ago">il y a %1$d j</string>
+    <string name="approval_card_truncated_bytes">%1$s octets masqués. L’ordinateur contient le texte complet.</string>
 </resources>

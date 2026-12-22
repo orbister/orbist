@@ -163,8 +163,14 @@ public struct PhoneCard: Decodable, Identifiable, Sendable {
     }
     public var approvalComputer: String? { value["computer"].text.flatMap { $0.isEmpty ? nil : $0 } }
     public var approvalCommand: String? { value["command"].text.flatMap { $0.isEmpty ? nil : $0 } }
+    public var approvalCommandTruncatedBytes: Int? {
+        value["commandTruncatedBytes"].numeric.flatMap { $0.isFinite && $0 > 0 ? Int($0) : nil }
+    }
     public var approvalRisk: String? { value["risk"].text.flatMap { $0.isEmpty ? nil : $0 } }
     public var approvalFolder: String? { value["folder"].text.flatMap { $0.isEmpty ? nil : $0 } }
+    public var approvalFolderTruncatedBytes: Int? {
+        value["folderTruncatedBytes"].numeric.flatMap { $0.isFinite && $0 > 0 ? Int($0) : nil }
+    }
     public var awaiting: String? { value["awaiting"].text }
     public var sentBackAt: Double? { value["sentBackAt"].numeric }
     public var body: String { value["body"].text! }

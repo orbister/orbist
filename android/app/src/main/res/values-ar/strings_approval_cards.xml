@@ -15,4 +15,5 @@
     <string name="card_time_minutes_ago">قبل %1$d د</string>
     <string name="card_time_hours_ago">قبل %1$d س</string>
     <string name="card_time_days_ago">قبل %1$d ي</string>
+    <string name="approval_card_truncated_bytes">%1$s بايت غير معروض. يحتوي الكمبيوتر على النص الكامل.</string>
 </resources>

@@ -15,4 +15,5 @@
     <string name="card_time_minutes_ago">%1$dm ago</string>
     <string name="card_time_hours_ago">%1$dh ago</string>
     <string name="card_time_days_ago">%1$dd ago</string>
+    <string name="approval_card_truncated_bytes">%1$s bytes not shown. The computer has the full text.</string>
 </resources>

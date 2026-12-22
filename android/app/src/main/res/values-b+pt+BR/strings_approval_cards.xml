@@ -15,4 +15,5 @@
     <string name="card_time_minutes_ago">há %1$d min</string>
     <string name="card_time_hours_ago">há %1$d h</string>
     <string name="card_time_days_ago">há %1$d d</string>
+    <string name="approval_card_truncated_bytes">%1$s bytes não exibidos. O computador tem o texto completo.</string>
 </resources>

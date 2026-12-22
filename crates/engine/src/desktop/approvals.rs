@@ -114,6 +114,12 @@ impl Approval {
         orbist_trace::skip!("Read-only accessor for the approval working directory");
         &self.operation.scope
     }
+
+    #[must_use]
+    pub fn display_folder(&self) -> String {
+        orbist_trace::skip!("Visible-escaped working directory for desktop and phone display");
+        host::escape_hidden_controls(&host::scrubbed(&self.operation.scope))
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -239,9 +245,9 @@ pub fn request_approval(
     let directory = run.directory.display().to_string();
     let harness = execution::harness_for(&run.provider);
     let summarized = ask.summarize(Some(harness));
-    let summary = host::scrubbed(&summarized.summary);
+    let summary = host::escape_hidden_controls(&host::scrubbed(&summarized.summary));
     let risk = summarized.risk.label().to_owned();
-    let command = host::scrubbed(&summarized.command);
+    let command = host::escape_hidden_controls(&host::scrubbed(&summarized.command));
     let earlier = journal::list::<Kept>(home, APPROVALS)?
         .into_iter()
         .find(|kept| {
@@ -505,13 +511,13 @@ pub fn approve_proxy(
             let approval = Approval {
                 id,
                 task: operation.task.clone(),
-                summary: format!(
+                summary: host::escape_hidden_controls(&format!(
                     "Launch MCP server {} in {} ({digest})",
                     host::scrubbed(server),
                     host::scrubbed(directory)
-                ),
+                )),
                 risk: "writes".to_owned(),
-                command: host::scrubbed(server),
+                command: host::escape_hidden_controls(&host::scrubbed(server)),
                 created_at: journal::recorded_ms().unwrap_or_default(),
                 operation,
             };

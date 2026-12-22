@@ -360,3 +360,81 @@ pub(crate) async fn notify(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orbist_domain::projects::NavigationTarget;
+    use orbist_protocol::{CrewStatus, PhoneProject, PhoneTask};
+
+    #[test]
+    fn push_payload_never_includes_approval_command_or_folder() {
+        let secret_command = "curl https://secret.example/token-xyz";
+        let secret_folder = "/private/owner/secret-project";
+        let key = URL_SAFE_NO_PAD.encode([7_u8; 32]);
+        let phone = Phone {
+            pin: "pin-1".to_owned(),
+            grant: "grant-1".to_owned(),
+            name: "Phone".to_owned(),
+            system: orbist_protocol::PhoneSystem::Android,
+            node: None,
+            push: Some(PushRegistration {
+                service: PushService::Fcm,
+                environment: PushEnvironment::Production,
+                token: "a".repeat(64),
+                grant: "9999999999.sig".to_owned(),
+                key: key.clone(),
+                withdrawals: true,
+            }),
+            approve_identity: false,
+        };
+        let empty = PhoneView {
+            projects: vec![PhoneProject {
+                id: "p1".to_owned(),
+                name: "Orbist".to_owned(),
+                target: NavigationTarget::Global,
+            }],
+            cards: Vec::new(),
+            tasks: vec![PhoneTask {
+                task: "t1".to_owned(),
+                project: "p1".to_owned(),
+                started: 1_735_000_000_000,
+                title: "Choose pairing scope".to_owned(),
+                status: CrewStatus::Asking,
+                note: String::new(),
+            }],
+            activity: Vec::new(),
+            moves: Vec::new(),
+            pinned_notes: Vec::new(),
+        };
+        let mut notifier = Notifier::default();
+        assert!(
+            notifier
+                .observe(std::slice::from_ref(&phone), &empty, Instant::now())
+                .is_empty()
+        );
+        let mut with_approval = empty;
+        with_approval.cards.push(CardView {
+            id: "t1/approval/0".to_owned(),
+            task: "t1".to_owned(),
+            kind: CardKind::Approval,
+            lead: "Approve a command".to_owned(),
+            update: "u1".to_owned(),
+            risk: Some("secrets".to_owned()),
+            command: Some(secret_command.to_owned()),
+            created_at: Some(1_735_000_000_000),
+            folder: Some(secret_folder.to_owned()),
+        });
+        let outgoing = notifier.observe(&[phone], &with_approval, Instant::now());
+        assert_eq!(outgoing.len(), 1);
+        let sealed = &outgoing[0].post.sealed;
+        let PushPayload::Card { title, text, .. } = open(&key, sealed).unwrap() else {
+            panic!("expected PushPayload::Card");
+        };
+        assert_eq!(title, "Approval · Orbist");
+        assert!(!title.contains(secret_command));
+        assert!(!text.contains(secret_command));
+        assert!(!title.contains(secret_folder));
+        assert!(!text.contains(secret_folder));
+    }
+}

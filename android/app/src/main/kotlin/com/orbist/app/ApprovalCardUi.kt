@@ -146,6 +146,14 @@ internal fun ApprovalOnlyBody(card: PhoneCard, sessionComputer: String) {
                 )
             }
         }
+        card.approvalCommandTruncatedBytes?.let { hidden ->
+            Text(
+                context.getString(R.string.approval_card_truncated_bytes, java.text.NumberFormat.getIntegerInstance(PhoneFormats.locale).format(hidden)),
+                style = PhoneFonts.caption,
+                color = palette.warning,
+                modifier = Modifier.testTag("approval-command-truncated"),
+            )
+        }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(PhoneTheme.space2),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -173,6 +181,14 @@ internal fun ApprovalOnlyBody(card: PhoneCard, sessionComputer: String) {
             card.approvalFolder?.let { folder ->
                 Text("· $folder", style = PhoneFonts.caption, color = palette.secondary)
             }
+        }
+        card.approvalFolderTruncatedBytes?.let { hidden ->
+            Text(
+                context.getString(R.string.approval_card_truncated_bytes, java.text.NumberFormat.getIntegerInstance(PhoneFormats.locale).format(hidden)),
+                style = PhoneFonts.caption,
+                color = palette.warning,
+                modifier = Modifier.testTag("approval-folder-truncated"),
+            )
         }
         Text(
             context.getString(R.string.approval_card_desktop_only),

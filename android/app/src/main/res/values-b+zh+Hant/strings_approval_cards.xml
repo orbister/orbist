@@ -15,4 +15,5 @@
     <string name="card_time_minutes_ago">%1$d分鐘前</string>
     <string name="card_time_hours_ago">%1$d小時前</string>
     <string name="card_time_days_ago">%1$d天前</string>
+    <string name="approval_card_truncated_bytes">有 %1$s 位元組未顯示。電腦上有完整內容。</string>
 </resources>

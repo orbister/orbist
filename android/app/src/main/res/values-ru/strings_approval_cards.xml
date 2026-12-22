@@ -15,4 +15,5 @@
     <string name="card_time_minutes_ago">%1$d мин назад</string>
     <string name="card_time_hours_ago">%1$d ч назад</string>
     <string name="card_time_days_ago">%1$d дн назад</string>
+    <string name="approval_card_truncated_bytes">%1$s байт не показано. Полный текст находится на компьютере.</string>
 </resources>

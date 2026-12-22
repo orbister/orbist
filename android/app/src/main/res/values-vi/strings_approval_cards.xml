@@ -15,4 +15,5 @@
     <string name="card_time_minutes_ago">%1$d phút trước</string>
     <string name="card_time_hours_ago">%1$d giờ trước</string>
     <string name="card_time_days_ago">%1$d ngày trước</string>
+    <string name="approval_card_truncated_bytes">%1$s byte không được hiển thị. Máy tính có đầy đủ nội dung.</string>
 </resources>

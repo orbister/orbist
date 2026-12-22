@@ -106,6 +106,16 @@ struct ApprovalOnlyBodyView: View {
             }
             .accessibilityIdentifier("approval-command-box")
 
+            if let hidden = card.approvalCommandTruncatedBytes {
+                Text(String(
+                    format: String(localized: "approval_card_truncated_bytes", table: "Workspace"),
+                    hidden.formatted(.number.locale(PhoneFormats.locale))
+                ))
+                .font(PhoneFont.caption)
+                .foregroundStyle(PhoneTheme.warning)
+                .accessibilityIdentifier("approval-command-truncated")
+            }
+
             PhoneFlowRow(spacing: PhoneTheme.space2) {
                 HStack(spacing: 4) {
                     if risk.isUrgent {
@@ -127,6 +137,16 @@ struct ApprovalOnlyBodyView: View {
                 }
             }
             .accessibilityIdentifier("approval-meta-line")
+
+            if let hidden = card.approvalFolderTruncatedBytes {
+                Text(String(
+                    format: String(localized: "approval_card_truncated_bytes", table: "Workspace"),
+                    hidden.formatted(.number.locale(PhoneFormats.locale))
+                ))
+                .font(PhoneFont.caption)
+                .foregroundStyle(PhoneTheme.warning)
+                .accessibilityIdentifier("approval-folder-truncated")
+            }
 
             Text(String(localized: "approval_card_desktop_only", table: "Workspace"))
                 .font(PhoneFont.callout)

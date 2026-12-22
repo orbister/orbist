@@ -336,15 +336,50 @@ fn risk_words(risk: &str) -> &'static str {
     }
 }
 
+const MAX_PHONE_COMMAND_BYTES: usize = 32 * 1024;
+const MAX_PHONE_FOLDER_BYTES: usize = 1024;
+
+fn cap_utf8_bytes(text: &str, max_bytes: usize) -> (&str, Option<usize>) {
+    orbist_trace::skip!("Pure UTF-8-safe byte cap with explicit hidden-byte count");
+    if text.len() <= max_bytes {
+        return (text, None);
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    (&text[..end], Some(text.len() - end))
+}
+
+fn desktop_only_error(computer: &str) -> String {
+    orbist_trace::skip!("Pure static refusal message naming where to approve");
+    let clean = orbist_engine::desktop::escape_hidden_controls(computer.trim());
+    if clean.is_empty() {
+        "desktop-only:Commands can only be approved on the computer. Open Orbist on the computer to answer.".to_owned()
+    } else {
+        format!(
+            "desktop-only:Commands can only be approved on the computer. Open Orbist on {clean} to answer."
+        )
+    }
+}
+
 fn card_body_html(row: &CardView, computer: &str) -> String {
     orbist_trace::skip!("Pure HTML body formatter for phone cards");
-    let mut parts = vec![format!("<p>{}</p>", escape_html(&row.lead))];
+    let mut parts = vec![format!(
+        "<p>{}</p>",
+        escape_html(&orbist_engine::desktop::escape_hidden_controls(&row.lead))
+    )];
     if row.kind == CardKind::Approval {
-        let cmd = row
+        let escaped_cmd = row
             .command
             .as_deref()
             .filter(|s| !s.is_empty())
-            .unwrap_or("Command not provided");
+            .map(orbist_engine::desktop::escape_hidden_controls);
+        let (cmd, cmd_hidden) = escaped_cmd
+            .as_deref()
+            .map_or(("Command not provided", None), |text| {
+                cap_utf8_bytes(text, MAX_PHONE_COMMAND_BYTES)
+            });
         let risk = row
             .risk
             .as_deref()
@@ -354,12 +389,26 @@ fn card_body_html(row: &CardView, computer: &str) -> String {
             "<p><pre><code>{}</code></pre></p>",
             escape_html(cmd)
         ));
+        if let Some(hidden) = cmd_hidden {
+            parts.push(format!(
+                "<p>… {hidden} bytes not shown. The computer has the full text.</p>"
+            ));
+        }
         let mut details = vec![risk.to_owned()];
         if !computer.trim().is_empty() {
-            details.push(computer.trim().to_owned());
+            details.push(orbist_engine::desktop::escape_hidden_controls(
+                computer.trim(),
+            ));
         }
-        if let Some(folder) = row.folder.as_deref().filter(|s| !s.is_empty()) {
+        if let Some(raw_folder) = row.folder.as_deref().filter(|s| !s.is_empty()) {
+            let escaped_folder = orbist_engine::desktop::escape_hidden_controls(raw_folder);
+            let (folder, hidden) = cap_utf8_bytes(&escaped_folder, MAX_PHONE_FOLDER_BYTES);
             details.push(folder.to_owned());
+            if let Some(hidden) = hidden {
+                details.push(format!(
+                    "… {hidden} bytes not shown. The computer has the full text."
+                ));
+            }
         }
         parts.push(format!("<p>{}</p>", escape_html(&details.join(" · "))));
         parts.push("<p>Commands can only be approved on the computer.</p>".to_owned());
@@ -369,7 +418,7 @@ fn card_body_html(row: &CardView, computer: &str) -> String {
 
 fn card_json(row: &CardView, task: Option<&PhoneTask>, created_at: u64, computer: &str) -> Value {
     orbist_trace::skip!("Read-only escaped phone card projection");
-    let computer = computer.trim();
+    let computer = orbist_engine::desktop::escape_hidden_controls(computer.trim());
     let task_title = task
         .map(|t| strip_phone_photos(&t.title).trim())
         .filter(|s| !s.is_empty());
@@ -392,9 +441,9 @@ fn card_json(row: &CardView, task: Option<&PhoneTask>, created_at: u64, computer
     obj.insert("author".into(), json!("firstmate"));
     obj.insert(
         "title".into(),
-        json!(card_title(row, task_title, outcome_label, computer)),
+        json!(card_title(row, task_title, outcome_label, &computer)),
     );
-    obj.insert("body".into(), json!(card_body_html(row, computer)));
+    obj.insert("body".into(), json!(card_body_html(row, &computer)));
     obj.insert("createdAt".into(), json!(created_at));
     obj.insert("actions".into(), json!([]));
     if row.kind == CardKind::Outcome
@@ -408,14 +457,24 @@ fn card_json(row: &CardView, task: Option<&PhoneTask>, created_at: u64, computer
         if !computer.is_empty() {
             obj.insert("computer".into(), json!(computer));
         }
-        if let Some(cmd) = row.command.as_deref().filter(|s| !s.is_empty()) {
-            obj.insert("command".into(), json!(cmd));
+        if let Some(raw_cmd) = row.command.as_deref().filter(|s| !s.is_empty()) {
+            let escaped = orbist_engine::desktop::escape_hidden_controls(raw_cmd);
+            let (shown, hidden) = cap_utf8_bytes(&escaped, MAX_PHONE_COMMAND_BYTES);
+            obj.insert("command".into(), json!(shown));
+            if let Some(hidden) = hidden {
+                obj.insert("commandTruncatedBytes".into(), json!(hidden));
+            }
         }
         if let Some(risk) = row.risk.as_deref().filter(|s| !s.is_empty()) {
             obj.insert("risk".into(), json!(risk));
         }
-        if let Some(folder) = row.folder.as_deref().filter(|s| !s.is_empty()) {
-            obj.insert("folder".into(), json!(folder));
+        if let Some(raw_folder) = row.folder.as_deref().filter(|s| !s.is_empty()) {
+            let escaped = orbist_engine::desktop::escape_hidden_controls(raw_folder);
+            let (shown, hidden) = cap_utf8_bytes(&escaped, MAX_PHONE_FOLDER_BYTES);
+            obj.insert("folder".into(), json!(shown));
+            if let Some(hidden) = hidden {
+                obj.insert("folderTruncatedBytes".into(), json!(hidden));
+            }
         }
     }
     Value::Object(obj)
@@ -914,6 +973,7 @@ fn write(
     channel: &str,
     args: &[Value],
     fallback: String,
+    computer: &str,
 ) -> Result<PhoneRequest, String> {
     orbist_trace::skip!("Validated phone writes are traced by serve through service.request");
     let first = args.first().ok_or("missing arguments")?;
@@ -983,7 +1043,7 @@ fn write(
                 return Err("unsupported card".into());
             }
             if held.kind == CardKind::Approval {
-                return Err("approvals are desktop-only".into());
+                return Err(desktop_only_error(computer));
             }
             let answer = second
                 .as_str()
@@ -1088,7 +1148,7 @@ pub(super) fn invoke(
         if let Some(value) = read(home, &view, channel, args, host)? {
             return Ok(value);
         }
-        write(&view, channel, args, key)?
+        write(&view, channel, args, key, &home.identity().device_name)?
     };
     match serve(home, service, pin, request) {
         PhoneReply::Done | PhoneReply::Accepted { .. } => Ok(json!({"ok": true})),
@@ -1255,18 +1315,94 @@ mod tests {
                 &view,
                 "inf:cards:reply",
                 &[json!(cid), json!("allow")],
-                "k1".into()
+                "k1".into(),
+                "Studio",
             ),
-            Err("approvals are desktop-only".to_owned())
+            Err(
+                "desktop-only:Commands can only be approved on the computer. Open Orbist on Studio to answer."
+                    .to_owned()
+            )
         );
         assert_eq!(
             write(
                 &view,
                 "inf:cards:act",
                 &[json!(cid), json!("allow")],
-                "k2".into()
+                "k2".into(),
+                "Studio",
             ),
-            Err("approvals are desktop-only".to_owned())
+            Err(
+                "desktop-only:Commands can only be approved on the computer. Open Orbist on Studio to answer."
+                    .to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn approval_command_and_folder_are_capped_visibly_at_one_megabyte() {
+        let one_mb = "x".repeat(1_048_576);
+        let long_folder = format!("/{}", "dir/".repeat(400));
+        let approval = CardView {
+            id: "t1/approval/0".to_owned(),
+            task: "t1".to_owned(),
+            kind: CardKind::Approval,
+            lead: "Big command".to_owned(),
+            update: "u1".to_owned(),
+            risk: Some("writes".to_owned()),
+            command: Some(one_mb),
+            created_at: Some(1_735_000_000_000),
+            folder: Some(long_folder.clone()),
+        };
+        let wire = card_json(&approval, None, 1_735_000_000_000, "Studio");
+        let shown_cmd = wire["command"].as_str().unwrap();
+        assert_eq!(shown_cmd.len(), MAX_PHONE_COMMAND_BYTES);
+        let cmd_hidden = wire["commandTruncatedBytes"].as_u64().unwrap();
+        assert_eq!(cmd_hidden, (1_048_576 - MAX_PHONE_COMMAND_BYTES) as u64);
+
+        let shown_folder = wire["folder"].as_str().unwrap();
+        assert_eq!(shown_folder.len(), MAX_PHONE_FOLDER_BYTES);
+        let folder_hidden = wire["folderTruncatedBytes"].as_u64().unwrap();
+        assert_eq!(
+            folder_hidden,
+            (long_folder.len() - MAX_PHONE_FOLDER_BYTES) as u64
+        );
+
+        let body = wire["body"].as_str().unwrap();
+        assert!(body.contains(&format!(
+            "{cmd_hidden} bytes not shown. The computer has the full text."
+        )));
+        assert!(body.contains(&format!(
+            "{folder_hidden} bytes not shown. The computer has the full text."
+        )));
+    }
+
+    #[test]
+    fn approval_disguised_controls_are_visibly_escaped_on_phone_wire() {
+        let approval = CardView {
+            id: "t1/approval/1".to_owned(),
+            task: "t1".to_owned(),
+            kind: CardKind::Approval,
+            lead: "Check\u{202E}file".to_owned(),
+            update: "u1".to_owned(),
+            risk: Some("writes".to_owned()),
+            command: Some("echo \x1b[31m\0\u{202E}\u{200B}\u{2028}".to_owned()),
+            created_at: Some(1_735_000_000_000),
+            folder: Some("/tmp/\u{202E}repo".to_owned()),
+        };
+        let wire = card_json(&approval, None, 1_735_000_000_000, "Studio");
+        let cmd = wire["command"].as_str().unwrap();
+        assert!(cmd.contains("\\u{001B}[31m\\u{0000}\\u{202E}\\u{200B}\\u{2028}"));
+        assert!(
+            cmd.chars()
+                .all(|ch| !orbist_engine::desktop::is_disguised_control(ch))
+        );
+        let folder = wire["folder"].as_str().unwrap();
+        assert_eq!(folder, "/tmp/\\u{202E}repo");
+        assert!(
+            wire["body"]
+                .as_str()
+                .unwrap()
+                .contains("Check\\u{202E}file")
         );
     }
 
@@ -1320,7 +1456,14 @@ mod tests {
             pinned_notes: Vec::new(),
         };
         assert!(
-            write(&view, "inf:task:interrupt", &[json!("t1")], "k1".into()).is_err(),
+            write(
+                &view,
+                "inf:task:interrupt",
+                &[json!("t1")],
+                "k1".into(),
+                "Studio"
+            )
+            .is_err(),
             "Stop must refuse Working task with started == 0"
         );
         assert!(
@@ -1328,7 +1471,8 @@ mod tests {
                 &view,
                 "inf:task:steer",
                 &[json!("t1"), json!("nudge")],
-                "k2".into()
+                "k2".into(),
+                "Studio",
             )
             .is_err(),
             "Steer must refuse Working task with started == 0"

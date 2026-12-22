@@ -15,4 +15,5 @@
     <string name="card_time_minutes_ago">%1$d분 전</string>
     <string name="card_time_hours_ago">%1$d시간 전</string>
     <string name="card_time_days_ago">%1$d일 전</string>
+    <string name="approval_card_truncated_bytes">%1$s바이트가 표시되지 않았습니다. 전체 내용은 컴퓨터에 있습니다.</string>
 </resources>

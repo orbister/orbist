@@ -1622,14 +1622,18 @@ async fn approvals_are_refused_and_asking_task_rejects_working_only_steer() -> a
         "unexpected approval title: {title}"
     );
 
-    assert_eq!(
-        invoke(&mut ws, 3, "inf:cards:reply", json!([card_id, "approve"])).await["ok"],
-        false
+    let reply = invoke(&mut ws, 3, "inf:cards:reply", json!([card_id, "approve"])).await;
+    assert_eq!(reply["ok"], false);
+    assert_eq!(reply["error"]["code"], "desktop_only");
+    let reply_msg = reply["error"]["message"].as_str().unwrap();
+    assert!(
+        reply_msg.contains("Commands can only be approved on the computer.")
+            && reply_msg.contains("Open Orbist on "),
+        "unexpected desktop-only reply message: {reply_msg}"
     );
-    assert_eq!(
-        invoke(&mut ws, 4, "inf:cards:act", json!([card_id, "approve"])).await["ok"],
-        false
-    );
+    let act = invoke(&mut ws, 4, "inf:cards:act", json!([card_id, "approve"])).await;
+    assert_eq!(act["ok"], false);
+    assert_eq!(act["error"]["code"], "desktop_only");
     assert_eq!(
         invoke(&mut ws, 5, "inf:task:steer", json!([task_id, "proceed"])).await["ok"],
         false

@@ -172,12 +172,15 @@ pub(crate) fn read_with(
 }
 
 fn scrub_cards(cards: &mut [CardView]) {
-    orbist_trace::skip!("Read-only redaction of projected card text and folder");
+    orbist_trace::skip!("Read-only redaction and visible control escaping of projected cards");
     for card in cards {
-        card.lead = desktop::scrubbed(&card.lead);
+        card.lead = desktop::escape_hidden_controls(&desktop::scrubbed(&card.lead));
         card.update = desktop::scrubbed(&card.update);
+        if let Some(command) = &mut card.command {
+            *command = desktop::escape_hidden_controls(&desktop::scrubbed(command));
+        }
         if let Some(folder) = &mut card.folder {
-            *folder = desktop::scrubbed(folder);
+            *folder = desktop::escape_hidden_controls(&desktop::scrubbed(folder));
         }
     }
 }
