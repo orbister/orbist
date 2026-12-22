@@ -103,6 +103,7 @@ impl GeneralSource for Home {
             },
             keep_files: prefs.keep_files,
             keep_days: prefs.keep_days,
+            confirm_before_retry: prefs.confirm_before_retry,
         }
     }
 
@@ -127,6 +128,10 @@ impl GeneralSource for Home {
                 let keep = self.prefs.borrow().keep_files;
                 self.apply_retention(keep, days)?;
                 self.change(|prefs| prefs.keep_days = days);
+                Ok(())
+            }
+            GeneralChoice::ConfirmBeforeRetry(on) => {
+                self.change(|prefs| prefs.confirm_before_retry = on);
                 Ok(())
             }
         }
