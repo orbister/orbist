@@ -1210,15 +1210,12 @@ fn settings_budget_holds_a_real_task_and_clearing_it_releases_the_turn(cx: &mut 
     assert_eq!(crew(&settled(&home)).state, CrewState::Landed);
 }
 
-#[test]
-fn pool_switch_action_after_restart_launches_the_offered_login_once() {
+fn seed_pool_cutoff(folder: &Path) {
     use orbist_domain::projects::NavigationTarget;
     use orbist_engine::{execution, work};
     use orbist_protocol::{Capture, Command, RequestId};
-    let folder = tempfile::tempdir().expect("folder");
-    agent(folder.path(), ANSWERS);
-    let home = open(folder.path());
-    let root = folder.path().to_owned();
+    let home = open(folder);
+    let root = folder.to_owned();
     home.seed(move |engine| {
         let programs = Programs::confined(root.join("bin").as_os_str(), &root);
         let data = root.join("home");
@@ -1265,8 +1262,43 @@ fn pool_switch_action_after_restart_launches_the_offered_login_once() {
         )
         .expect("cut off");
     });
-    drop(home);
+}
+
+#[test]
+fn pool_switch_action_after_restart_launches_the_offered_login_once() {
+    use orbist_engine::execution;
+    let folder = tempfile::tempdir().expect("folder");
+    agent(folder.path(), ANSWERS);
+    seed_pool_cutoff(folder.path());
     let home = open(folder.path());
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let allowance = home.seed(|engine| {
+            execution::allowance(&desktop::Journal(engine), "team").expect("team quota")
+        });
+        if matches!(allowance, execution::Allowance::Stale(_)) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "startup quota probe did not finish: {allowance:?}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let stale = LiveWorkspace::new(Rc::clone(&home));
+    let held = stale
+        .deck("global")
+        .into_iter()
+        .find(|c| c.id == "pool/t1")
+        .expect("hold after restart");
+    assert!(
+        held.actions
+            .iter()
+            .all(|a| a.label != "Switch to Design team"),
+        "stale quota must not offer a switch"
+    );
+    home.seed(|engine| execution::reset_allowance(&mut desktop::Journal(engine), "team", 100))
+        .expect("fresh quota after restart");
     let workspace = LiveWorkspace::new(Rc::clone(&home));
     let card = workspace
         .deck("global")
@@ -1278,8 +1310,6 @@ fn pool_switch_action_after_restart_launches_the_offered_login_once() {
     workspace
         .decide(&card, &action.label, false)
         .expect("switch request");
-    home.settle();
-    let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         home.settle();
         let current = LiveWorkspace::new(Rc::clone(&home));

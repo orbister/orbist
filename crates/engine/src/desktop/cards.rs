@@ -166,8 +166,14 @@ fn pool_card(journal: &Journal<'_>, task: &TaskId) -> Result<Option<CardView>, R
         return Ok(None);
     };
     let offered = execution::switch_offer(&held);
+    let mut reason = "pool_hold";
     let pool_switch = if let Some(id) = offered
-        && execution::in_scope(journal, id, &task.0)?
+        && !execution::in_scope(journal, id, &task.0)?
+    {
+        reason = "project_scope";
+        None
+    } else if let Some(id) = offered
+        && execution::available(journal, id, &held.pool, super::host::now())?
     {
         let label = execution::pool_account(journal, id)?
             .metrics
@@ -187,14 +193,7 @@ fn pool_card(journal: &Journal<'_>, task: &TaskId) -> Result<Option<CardView>, R
         kind: CardKind::Attention,
         update: lead.clone(),
         lead,
-        reason_code: Some(
-            if offered.is_some() && pool_switch.is_none() {
-                "project_scope"
-            } else {
-                "pool_hold"
-            }
-            .into(),
-        ),
+        reason_code: Some(reason.into()),
         pool_switch,
         risk: None,
         command: None,
