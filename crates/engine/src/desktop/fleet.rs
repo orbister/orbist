@@ -363,10 +363,18 @@ pub fn may_direct(home: &Coordinator, agent: &str, task: &str) -> Result<bool, R
         return Ok(false);
     };
     let child = may_relaunch(home, agent, task)?;
-    Ok(directs(agent == task, child, mate_over(home, agent, &target)?))
+    Ok(directs(
+        agent == task,
+        child,
+        mate_over(home, agent, &target)?,
+    ))
 }
 
-pub fn mate_over(home: &Coordinator, agent: &str, target: &work::Task) -> Result<bool, ReplicaError> {
+pub fn mate_over(
+    home: &Coordinator,
+    agent: &str,
+    target: &work::Task,
+) -> Result<bool, ReplicaError> {
     orbist_trace::skip!("Read-only check that the owner gave the caller the task's target");
     Ok(match super::task_of(home, agent)? {
         Some(source) if source.workspace == target.workspace && !delegated(home, agent)? => {

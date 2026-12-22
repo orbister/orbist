@@ -737,7 +737,10 @@ fn publish(home: &mut Coordinator, agent: &str, wanted: Report) -> Result<Value,
 
 fn access(name: &str, arguments: &Value) -> Option<ToolAccess> {
     orbist_trace::skip!("Pure lookup of the access class of a tool call");
-    let declared = DECLARED.iter().find(|declared| declared.name == name)?.access;
+    let declared = DECLARED
+        .iter()
+        .find(|declared| declared.name == name)?
+        .access;
     let adds_project =
         name == "project" && arguments.get("action").and_then(Value::as_str) == Some("create");
     Some(if adds_project {
@@ -749,9 +752,11 @@ fn access(name: &str, arguments: &Value) -> Option<ToolAccess> {
 
 fn global_mate(home: &Coordinator, agent: &str) -> Result<bool, String> {
     orbist_trace::skip!("Read-only check that the owner gave the caller Global");
-    Ok(work::owner_given(home, &TaskId(agent.to_owned())).map_err(text)?
-        == Some(NavigationTarget::Global)
-        && !desktop::fleet::delegated(home, agent).map_err(text)?)
+    Ok(
+        work::owner_given(home, &TaskId(agent.to_owned())).map_err(text)?
+            == Some(NavigationTarget::Global)
+            && !desktop::fleet::delegated(home, agent).map_err(text)?,
+    )
 }
 
 fn authorize(
@@ -782,7 +787,10 @@ fn authorize(
                 return refuse(OUTSIDE);
             };
             let own = source.target.conversation().0;
-            let mate = arguments.get("mate").and_then(Value::as_str).unwrap_or(&own);
+            let mate = arguments
+                .get("mate")
+                .and_then(Value::as_str)
+                .unwrap_or(&own);
             if mate != own && !global_mate(home, agent)? {
                 return refuse("Create tasks only in your own project");
             }
@@ -1022,7 +1030,13 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let mut home = open_coordinator(&folder.path().join("plans.redb"))?;
         let mate = ask(&mut home, PRINCIPAL, true, NavigationTarget::Global, "mate");
-        let foreign = ask(&mut home, PRINCIPAL, true, NavigationTarget::Global, "foreign");
+        let foreign = ask(
+            &mut home,
+            PRINCIPAL,
+            true,
+            NavigationTarget::Global,
+            "foreign",
+        );
         let owner = backlogged_child(&mut home, &mate, "ready");
         let other = backlogged_child(&mut home, &mate, "ready");
         let own = backlogged_child(&mut home, &owner, "ready");
@@ -1037,7 +1051,10 @@ mod tests {
         };
         let foreign_step = Err("Plan steps must be new tasks or your own children".to_owned());
         for step in [&foreign, &other, &mate] {
-            assert_eq!(plan(&mut home, &owner, "shared", "open", &[step]), foreign_step);
+            assert_eq!(
+                plan(&mut home, &owner, "shared", "open", &[step]),
+                foreign_step
+            );
         }
         plan(&mut home, &owner, "shared", "open", &[&own, "draft"])?;
         for action in ["open", "revise", "run"] {
@@ -1047,11 +1064,23 @@ mod tests {
                 "{action}"
             );
         }
-        assert_eq!(plan(&mut home, &owner, "shared", "revise", &[&other]), foreign_step);
-        plan(&mut home, &owner, "shared", "revise", &[&own, "draft", "later"])?;
+        assert_eq!(
+            plan(&mut home, &owner, "shared", "revise", &[&other]),
+            foreign_step
+        );
+        plan(
+            &mut home,
+            &owner,
+            "shared",
+            "revise",
+            &[&own, "draft", "later"],
+        )?;
         plan(&mut home, &mate, "shared", "revise", &["draft"])?;
         let steps = work::plan(&home, "shared")?;
-        assert_eq!(steps.ids().map(|id| id.0.as_str()).collect::<Vec<_>>(), ["draft"]);
+        assert_eq!(
+            steps.ids().map(|id| id.0.as_str()).collect::<Vec<_>>(),
+            ["draft"]
+        );
         Ok(())
     }
 
@@ -1068,12 +1097,32 @@ mod tests {
         let cases = [
             ("report_publish", json!({"body":"progress"}), None),
             ("task_status", json!({}), None),
-            ("task_create", json!({"text":"x","criteria":"ready","mate":elsewhere}), Some("Create tasks only in your own project")),
-            ("task_assign", json!({"task":foreign,"worker":"desk"}), Some(OUTSIDE)),
-            ("crew_steer", json!({"task":foreign,"message":"adjust"}), Some(OUTSIDE)),
-            ("crew_launch", json!({"task":foreign,"criteria":"foreign"}), Some(OUTSIDE)),
+            (
+                "task_create",
+                json!({"text":"x","criteria":"ready","mate":elsewhere}),
+                Some("Create tasks only in your own project"),
+            ),
+            (
+                "task_assign",
+                json!({"task":foreign,"worker":"desk"}),
+                Some(OUTSIDE),
+            ),
+            (
+                "crew_steer",
+                json!({"task":foreign,"message":"adjust"}),
+                Some(OUTSIDE),
+            ),
+            (
+                "crew_launch",
+                json!({"task":foreign,"criteria":"foreign"}),
+                Some(OUTSIDE),
+            ),
             ("project", json!({"action":"home"}), Some(navigation)),
-            ("project", json!({"action":"create","name":"Atlas"}), Some(projects::OWNER_ONLY)),
+            (
+                "project",
+                json!({"action":"create","name":"Atlas"}),
+                Some(projects::OWNER_ONLY),
+            ),
             (TOOL_DISCOVER, json!({}), Some("no run is known")),
             ("unknown", json!({}), Some("no action unknown")),
         ];

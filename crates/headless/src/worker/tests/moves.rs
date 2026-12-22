@@ -299,16 +299,22 @@ async fn transfer_refuses_gitlinks_lfs_and_folders_before_reassignment() -> Test
     Ok(())
 }
 
-fn owner_task(j: &mut Journey, target: NavigationTarget, id: &str) -> Result<String, Box<dyn Error>> {
+fn owner_task(
+    j: &mut Journey,
+    target: NavigationTarget,
+    id: &str,
+) -> Result<String, Box<dyn Error>> {
     let ask = Request::Ask {
         request: RequestId(id.into()),
         target,
         capture: Capture::Typed(id.into()),
     };
-    Ok(work::submit_by_owner(&mut j.fleet.coordinator, "captain", &ask, None)?
-        .ok_or("missing task")?
-        .task
-        .0)
+    Ok(
+        work::submit_by_owner(&mut j.fleet.coordinator, "captain", &ask, None)?
+            .ok_or("missing task")?
+            .task
+            .0,
+    )
 }
 
 #[tokio::test]
@@ -387,6 +393,28 @@ async fn transfer_refuses_a_busy_import_checkout() -> TestResult {
     assert!(j.card()?.detail.contains("busy"));
     assert!(!target.exists());
     j.unchanged()
+}
+
+fn authority_moves_with_the_task(j: &mut Journey) -> TestResult {
+    let mate = j.order.attempt.task_id.0.clone();
+    let live: Vec<_> = j
+        .fleet
+        .coordinator
+        .assignments()
+        .filter(|(id, a)| id.task_id.0 == mate && !a.state.is_final())
+        .map(|(_, a)| a.node.clone())
+        .collect();
+    assert_eq!(live, [j.target.node.clone()]);
+    let target = orbist_engine::desktop::task_of(&j.fleet.coordinator, &mate)?
+        .ok_or("missing task")?
+        .target;
+    let peer = owner_task(j, target, "peer")?;
+    let other = owner_task(j, NavigationTarget::Global, "other")?;
+    let home = &j.fleet.coordinator;
+    assert_eq!(work::owner_given(home, &j.order.attempt.task_id)?, Some(target));
+    assert!(fleet::may_direct(home, &mate, &peer)?);
+    assert!(!fleet::may_direct(home, &mate, &other)?);
+    Ok(())
 }
 
 #[tokio::test]
@@ -474,12 +502,6 @@ async fn transfer_rechecks_readiness_after_confirmation_restart() -> TestResult 
         2
     );
     assert_eq!(Move::list(home)?[0].stage, Stage::Finished);
-    let live: Vec<_> = home
-        .assignments()
-        .filter(|(id, a)| id.task_id == successor.task_id && !a.state.is_final())
-        .map(|(_, a)| a.node.clone())
-        .collect();
-    assert_eq!(live, [j.target.node.clone()]);
     let order = &new.execution.as_ref().ok_or("missing execution")?.order;
     let path =
         crate::transfer::imported(&j.target.directory, &card.id, &order.profile, &successor)?;
@@ -492,16 +514,7 @@ async fn transfer_rechecks_readiness_after_confirmation_restart() -> TestResult 
         )?
     );
     let order = order.clone();
-    let mate = j.order.attempt.task_id.0.clone();
-    let target = orbist_engine::desktop::task_of(&j.fleet.coordinator, &mate)?
-        .ok_or("missing task")?
-        .target;
-    let peer = owner_task(&mut j, target, "peer")?;
-    let other = owner_task(&mut j, NavigationTarget::Global, "other")?;
-    let home = &j.fleet.coordinator;
-    assert_eq!(work::owner_given(home, &successor.task_id)?, Some(target));
-    assert!(fleet::may_direct(home, &mate, &peer)?);
-    assert!(!fleet::may_direct(home, &mate, &other)?);
+    authority_moves_with_the_task(&mut j)?;
     j.finish_successor(temp.path(), order, &path).await
 }
 
