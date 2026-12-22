@@ -286,7 +286,7 @@ The desktop target is Rust and GPUI. These visual choices still need a decision 
 Each `.dc.html` file is one board in the canvas's Design Component format; `canvas.json` lays the boards out on seven pages (Overview, Settings, Panels, Stage views, Cards and notes, Personal cloud and devices · v1, Mobile).
 The files render inside the canvas editor, which serves the `support.js` they load; the canvas link above shows the original import. The new boards are static studies. Settings studies show the 760 px content column inside the existing Devices view.
 
-Interface text comes from `crates/desktop/locales` through `tr!`, keyed by the English wording; `tests/i02_locales.rs` fails on view text that bypasses it.
+Interface text comes from `crates/desktop/locales` through `tr!`, keyed by the English wording; `cargo xtask locales` fails on view text that bypasses it and on text left in English in another language.
 
 ## Mobile (iOS & Android)
 
