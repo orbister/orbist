@@ -233,24 +233,24 @@ pub fn mark_stale(journal: &mut impl Durable, account: &str) -> Result<(), Repli
     store(journal, account, &ledger)
 }
 
-pub fn apply_reading(
-    journal: &mut impl Durable,
-    account: &str,
-    outcome: Result<Option<Reading>, &str>,
-    now: u64,
-) -> Result<(), ReplicaError> {
-    let mut ledger = ledger(journal, account)?;
+enum Update {
+    Ignored,
+    Unchanged,
+    Changed,
+}
+
+fn update_reading(ledger: &mut Ledger, outcome: Result<Option<Reading>, &str>, now: u64) -> Update {
+    orbist_trace::skip!("apply_reading traces quota changes after persistence");
     if ledger.meter.is_some_and(|meter| meter.read_at > now) {
-        return Ok(());
+        return Update::Ignored;
     }
-    let masked = orbist_protocol::account::mask_account(account);
     match outcome {
         Ok(Some(reading)) => {
             if ledger
                 .sample
                 .is_some_and(|known| known.window > reading.window)
             {
-                return Ok(());
+                return Update::Ignored;
             }
             let same_window = ledger
                 .sample
@@ -272,13 +272,37 @@ pub fn apply_reading(
             });
             ledger.failed = false;
             accept(
-                &mut ledger,
+                ledger,
                 Sample {
                     window: reading.window,
                     remaining: reading.remaining,
                 },
             );
-            store(journal, account, &ledger)?;
+        }
+        Ok(None) if ledger.sample.is_none() || !ledger.fresh => return Update::Unchanged,
+        Ok(None) | Err(_) => {
+            ledger.fresh = false;
+            ledger.failed = true;
+        }
+    }
+    Update::Changed
+}
+
+pub fn apply_reading(
+    journal: &mut impl Durable,
+    account: &str,
+    outcome: Result<Option<Reading>, &str>,
+    now: u64,
+) -> Result<(), ReplicaError> {
+    let mut ledger = ledger(journal, account)?;
+    match update_reading(&mut ledger, outcome, now) {
+        Update::Ignored => return Ok(()),
+        Update::Unchanged => {}
+        Update::Changed => store(journal, account, &ledger)?,
+    }
+    let masked = orbist_protocol::account::mask_account(account);
+    match outcome {
+        Ok(Some(_)) => {
             orbist_trace::event!(
                 "quota.refreshed",
                 "account": masked,
@@ -287,18 +311,10 @@ pub fn apply_reading(
             Ok(())
         }
         Ok(None) => {
-            if ledger.sample.is_some() && ledger.fresh {
-                ledger.fresh = false;
-                ledger.failed = true;
-                store(journal, account, &ledger)?;
-            }
             orbist_trace::event!("quota.unavailable", "account": masked);
             Ok(())
         }
         Err(_) => {
-            ledger.fresh = false;
-            ledger.failed = true;
-            store(journal, account, &ledger)?;
             orbist_trace::event!("quota.refresh_failed", "account": masked);
             Ok(())
         }
@@ -319,20 +335,28 @@ pub fn take_reading(
     apply_reading(journal, account, outcome, now)
 }
 
-pub fn standing(journal: &impl Durable, account: &str, now: u64) -> Result<Standing, ReplicaError> {
-    orbist_trace::skip!("Read-only quota standing projection");
-    let ledger = ledger(journal, account)?;
+fn current_allowance(ledger: &Ledger, now: u64, ttl: u64) -> (Option<Sample>, Allowance) {
+    orbist_trace::skip!("Read-only sample expiry and freshness projection");
     let meter = ledger.meter;
     let resets_at = meter.and_then(|meter| meter.resets_at);
     let sample = ledger
         .sample
         .filter(|_| resets_at.is_none_or(|reset| now < reset));
-    let current = meter.is_none_or(|meter| now.saturating_sub(meter.read_at) <= quota_ttl_ms());
+    let current = meter.is_none_or(|meter| now.saturating_sub(meter.read_at) <= ttl);
     let allowance = match sample {
         None => Allowance::Unknown,
         Some(sample) if ledger.fresh && current => Allowance::Fresh(sample.remaining),
         Some(sample) => Allowance::Stale(sample.remaining),
     };
+    (sample, allowance)
+}
+
+pub fn standing(journal: &impl Durable, account: &str, now: u64) -> Result<Standing, ReplicaError> {
+    orbist_trace::skip!("Read-only quota standing projection");
+    let ledger = ledger(journal, account)?;
+    let meter = ledger.meter;
+    let resets_at = meter.and_then(|meter| meter.resets_at);
+    let (sample, allowance) = current_allowance(&ledger, now, meter.map_or(0, |_| quota_ttl_ms()));
     let measured = sample.zip(meter);
     let expected = measured.and_then(|(_, meter)| {
         let reset = meter.resets_at?;
@@ -892,5 +916,141 @@ mod tests {
         assert_eq!(unpriced.reported_money(), None);
         assert_eq!(unpriced.estimated_money(), None);
         Ok(())
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    fn reading() -> Reading {
+        Reading {
+            window: kani::any(),
+            remaining: kani::any(),
+            limit: None,
+            resets_at: kani::any(),
+            window_ms: None,
+            percentage: false,
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn accept__window_order() {
+        let mut ledger = Ledger {
+            sample: kani::any::<Option<(u64, u64)>>()
+                .map(|(window, remaining)| Sample { window, remaining }),
+            fresh: kani::any(),
+            ..Ledger::default()
+        };
+        let old = ledger.sample;
+        let fresh = ledger.fresh;
+        let incoming = Sample {
+            window: kani::any(),
+            remaining: kani::any(),
+        };
+        accept(&mut ledger, incoming);
+        match old {
+            Some(previous) if previous.window > incoming.window => {
+                assert!(ledger.sample == old && ledger.fresh == fresh);
+            }
+            Some(previous) if previous.window == incoming.window => {
+                let kept = ledger.sample.unwrap();
+                assert!(ledger.fresh && (kept == previous || kept == incoming));
+                assert!(
+                    kept.remaining <= previous.remaining && kept.remaining <= incoming.remaining
+                );
+            }
+            _ => assert!(ledger.fresh && ledger.sample == Some(incoming)),
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn update_reading__retry() {
+        let mut ledger = Ledger::default();
+        let first = reading();
+        let at = kani::any();
+        assert!(matches!(
+            update_reading(&mut ledger, Ok(Some(first)), at),
+            Update::Changed
+        ));
+        let failure = if kani::any() {
+            Err("offline")
+        } else {
+            Ok(None)
+        };
+        let failed_at = kani::any();
+        let result = update_reading(&mut ledger, failure, failed_at);
+        assert!(matches!(result, Update::Ignored) == (failed_at < at));
+        assert!(ledger.fresh == (failed_at < at) && ledger.failed == (failed_at >= at));
+        let retry = reading();
+        let now = kani::any();
+        let result = update_reading(&mut ledger, Ok(Some(retry)), now);
+        let meter = ledger.meter.unwrap();
+        let sample = ledger.sample.unwrap();
+        if now < at || retry.window < first.window {
+            assert!(matches!(result, Update::Ignored));
+            assert!(meter.read_at == at && meter.resets_at == first.resets_at);
+            assert!(ledger.fresh == (failed_at < at) && ledger.failed == (failed_at >= at));
+            assert!(sample.window == first.window && sample.remaining == first.remaining);
+        } else {
+            assert!(matches!(result, Update::Changed) && ledger.fresh && !ledger.failed);
+            assert!(meter.read_at == now && meter.resets_at == retry.resets_at);
+            assert!(sample.window == retry.window);
+            if retry.window == first.window {
+                assert!(meter.first_at == at && meter.first_remaining == first.remaining);
+                assert!(sample.remaining == first.remaining.min(retry.remaining));
+            } else {
+                assert!(meter.first_at == now && meter.first_remaining == retry.remaining);
+                assert!(sample.remaining == retry.remaining);
+            }
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn update_reading__missing() {
+        let mut ledger = Ledger::default();
+        let result = update_reading(&mut ledger, Ok(None), kani::any());
+        assert!(matches!(result, Update::Unchanged));
+        assert!(!ledger.failed && !ledger.fresh && ledger.sample.is_none());
+        let result = update_reading(&mut ledger, Err("offline"), kani::any());
+        assert!(matches!(result, Update::Changed));
+        assert!(ledger.failed && !ledger.fresh && ledger.sample.is_none());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn current_allowance__expiry() {
+        let mut ledger = Ledger::default();
+        let read = reading();
+        let at = kani::any();
+        if kani::any() {
+            assert!(matches!(
+                update_reading(&mut ledger, Ok(Some(read)), at),
+                Update::Changed
+            ));
+            if kani::any() {
+                ledger.meter = None;
+            }
+        }
+        ledger.fresh = kani::any();
+        let now = kani::any();
+        let ttl = kani::any();
+        let (sample, allowance) = current_allowance(&ledger, now, ttl);
+        if ledger.sample.is_none()
+            || ledger.meter.is_some() && read.resets_at.is_some_and(|reset| now >= reset)
+        {
+            assert!(sample.is_none() && allowance == Allowance::Unknown);
+        } else {
+            assert!(sample == ledger.sample);
+            if !ledger.fresh || ledger.meter.is_some() && now > at.saturating_add(ttl) {
+                assert!(allowance == Allowance::Stale(read.remaining));
+            } else {
+                assert!(allowance == Allowance::Fresh(read.remaining));
+            }
+        }
     }
 }

@@ -45,3 +45,32 @@ mod tests {
         assert_eq!(admit(load(95), limits), Err(Busy::Cpu(95)));
     }
 }
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    #[kani::proof]
+    fn limits_default__ninety_percent_cpu() {
+        assert_eq!(Limits::default().max_cpu_percent, 90);
+    }
+
+    #[kani::proof]
+    fn admit__only_above_the_configured_cpu_limit_is_busy() {
+        let load = Load {
+            cpu_percent: kani::any(),
+            ram_mib: kani::any(),
+        };
+        let limits = Limits {
+            max_cpu_percent: kani::any(),
+        };
+        let result = super::admit(load, limits);
+        assert_eq!(result.is_ok(), load.cpu_percent <= limits.max_cpu_percent);
+        if let Err(Busy::Cpu(measured)) = result {
+            assert_eq!(measured, load.cpu_percent);
+        }
+        kani::cover!(load.cpu_percent == 90 && limits.max_cpu_percent == 90 && result.is_ok());
+        kani::cover!(load.cpu_percent == 91 && limits.max_cpu_percent == 90 && result.is_err());
+    }
+}

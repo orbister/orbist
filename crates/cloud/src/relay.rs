@@ -73,6 +73,7 @@ pub enum RoutePath {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct Cursor {
     pub epoch: u64,
     pub seq: u64,
@@ -87,14 +88,18 @@ pub enum CursorDecision {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CursorTracker {
-    confirmed: BTreeMap<(Id, Id), Cursor>,
+    confirmed: Vec<((Id, Id), Cursor)>,
 }
 
 impl CursorTracker {
     #[must_use]
     pub fn confirmed(&self, workspace: Id, peer: Id) -> Option<Cursor> {
         orbist_trace::skip!("Reads the confirmed cursor and records nothing");
-        self.confirmed.get(&(workspace, peer)).copied()
+        let key = (workspace, peer);
+        self.confirmed
+            .binary_search_by_key(&key, |(known, _)| *known)
+            .ok()
+            .map(|at| self.confirmed[at].1)
     }
 
     pub fn accept(&mut self, workspace: Id, peer: Id, cursor: Cursor) -> CursorDecision {
@@ -102,15 +107,22 @@ impl CursorTracker {
             "Per-frame cursor bookkeeping on the relay hot path, so tracing each frame would flood the recording"
         );
         let key = (workspace, peer);
-        if let Some(current) = self.confirmed.get(&key).copied() {
-            if cursor.epoch < current.epoch {
-                return CursorDecision::Stale;
+        match self
+            .confirmed
+            .binary_search_by_key(&key, |(known, _)| *known)
+        {
+            Ok(at) => {
+                let current = &mut self.confirmed[at].1;
+                if cursor.epoch < current.epoch {
+                    return CursorDecision::Stale;
+                }
+                if cursor.epoch == current.epoch && cursor.seq <= current.seq {
+                    return CursorDecision::Duplicate;
+                }
+                *current = cursor;
             }
-            if cursor.epoch == current.epoch && cursor.seq <= current.seq {
-                return CursorDecision::Duplicate;
-            }
+            Err(at) => self.confirmed.insert(at, (key, cursor)),
         }
-        self.confirmed.insert(key, cursor);
         CursorDecision::Deliver
     }
 }
@@ -143,6 +155,16 @@ pub struct ConnectorAllocation {
 }
 
 impl ConnectorAllocation {
+    fn check_lease(&self, lease: AllocationLease) -> Result<(), Reason> {
+        orbist_trace::skip!(
+            "Validates the active allocation and generation before a connector mutation"
+        );
+        if self.lease() != lease {
+            return Err(Reason::Stale);
+        }
+        Ok(())
+    }
+
     #[must_use]
     pub fn lease(&self) -> AllocationLease {
         orbist_trace::skip!("Builds a lease value from an allocation and mutates nothing");
@@ -192,6 +214,22 @@ pub struct SealedRelayFrame {
     pub session_id: u32,
     pub cursor: Cursor,
     pub ciphertext: Vec<u8>,
+}
+
+impl SealedRelayFrame {
+    fn validate_sender(&self, lease: AllocationLease) -> Result<(), Reason> {
+        orbist_trace::skip!("Binds opaque frames to their sending session, workspace and device");
+        if self.session_id == 0
+            || self.ciphertext.is_empty()
+            || self.ciphertext.len() > RELAY_FRAME_MAX_BYTES
+            || self.from == self.to
+            || self.workspace != lease.workspace
+            || self.from != lease.device
+        {
+            return Err(Reason::Invalid);
+        }
+        Ok(())
+    }
 }
 
 pub struct RelayPeerKey {
@@ -387,6 +425,13 @@ fn relay_aad(
     out.extend_from_slice(&len.to_be_bytes());
     out.extend_from_slice(wrapped_key);
     out
+}
+
+fn next_generation(current: u64) -> Result<u64, Reason> {
+    orbist_trace::skip!(
+        "Advances the connector generation only when the database can represent it"
+    );
+    check_sqlite_u64(current.checked_add(1).ok_or(Reason::Invalid)?)
 }
 
 fn check_sqlite_u64(value: u64) -> Result<u64, Reason> {
@@ -663,8 +708,7 @@ impl RelayRegistry {
             )
             .optional()?
             .unwrap_or(0);
-        let next = current.checked_add(1).ok_or(Reason::Invalid)?;
-        check_sqlite_u64(next)?;
+        let next = next_generation(current)?;
         tx.execute(
             "INSERT OR REPLACE INTO generations(workspace, device, last_generation) VALUES(?, ?, ?)",
             params![workspace.get(), device.get(), next],
@@ -862,9 +906,7 @@ impl RelayRegistry {
         let Some(current) = active else {
             return Err(Reason::Stale);
         };
-        if current.allocation_id != lease.allocation_id || current.generation != lease.generation {
-            return Err(Reason::Stale);
-        }
+        current.check_lease(lease)?;
         tx.execute(
             "DELETE FROM allocations WHERE workspace=? AND device=?",
             params![lease.workspace.get(), lease.device.get()],
@@ -887,9 +929,7 @@ impl RelayRegistry {
         }
         let mut current =
             Self::load_allocation_tx(&tx, lease.workspace, lease.device)?.ok_or(Reason::Stale)?;
-        if current.allocation_id != lease.allocation_id || current.generation != lease.generation {
-            return Err(Reason::Stale);
-        }
+        current.check_lease(lease)?;
         if cursor < current.cursor {
             return Err(Reason::Stale);
         }
@@ -921,9 +961,7 @@ impl RelayRegistry {
         }
         let current =
             Self::load_allocation_tx(&tx, lease.workspace, lease.device)?.ok_or(Reason::Stale)?;
-        if current.allocation_id != lease.allocation_id || current.generation != lease.generation {
-            return Err(Reason::Stale);
-        }
+        current.check_lease(lease)?;
         if resume_cursor < current.cursor {
             return Err(Reason::Stale);
         }
@@ -956,9 +994,7 @@ impl RelayRegistry {
         }
         let current =
             Self::load_allocation_tx(&tx, lease.workspace, lease.device)?.ok_or(Reason::Stale)?;
-        if current.allocation_id != lease.allocation_id || current.generation != lease.generation {
-            return Err(Reason::Stale);
-        }
+        current.check_lease(lease)?;
         let generation = Self::next_generation_tx(&tx, lease.workspace, lease.device)?;
         let upgraded = ConnectorAllocation {
             allocation_id: next_allocation_id,
@@ -986,9 +1022,7 @@ impl RelayRegistry {
         }
         let current =
             Self::load_allocation_tx(&tx, lease.workspace, lease.device)?.ok_or(Reason::Stale)?;
-        if current.allocation_id != lease.allocation_id || current.generation != lease.generation {
-            return Err(Reason::Stale);
-        }
+        current.check_lease(lease)?;
         Ok((enrollment, current))
     }
 }
@@ -1027,15 +1061,7 @@ impl RelayPassthrough {
         orbist_trace::skip!(
             "Per-frame forwarding on the relay hot path, so a trace per frame would flood the recording"
         );
-        if frame.session_id == 0
-            || frame.ciphertext.is_empty()
-            || frame.ciphertext.len() > RELAY_FRAME_MAX_BYTES
-            || frame.from == frame.to
-            || frame.workspace != sender_lease.workspace
-            || frame.from != sender_lease.device
-        {
-            return Err(Reason::Invalid);
-        }
+        frame.validate_sender(sender_lease)?;
         let (_, sender_alloc) = registry.verify_lease(sender_lease)?;
         let RoutePath::Relayed { destination } = sender_alloc.path else {
             return Err(Reason::Invalid);
@@ -1091,5 +1117,252 @@ impl RelayPassthrough {
     pub fn drop_for_device(&mut self, workspace: Id, device: Id) {
         orbist_trace::event!("relay.frames_dropped");
         self.queues.remove(&(workspace, device));
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    fn id() -> Id {
+        Id::new((kani::any::<u64>() >> 1).max(1)).unwrap()
+    }
+
+    fn allocation() -> ConnectorAllocation {
+        ConnectorAllocation {
+            workspace: id(),
+            device: id(),
+            allocation_id: id(),
+            generation: kani::any(),
+            path: RoutePath::Direct {
+                endpoint: "a".into(),
+            },
+            cursor: kani::any(),
+        }
+    }
+
+    fn routes() -> Routes {
+        Routes {
+            primary: Destination {
+                kind: ProviderKind::Docker,
+                instance: Id::default(),
+            },
+            overrides: BTreeMap::new(),
+        }
+    }
+
+    #[kani::proof]
+    fn check_sqlite_u64__entire_nonnegative_signed_range() {
+        let n = kani::any();
+        assert_eq!(
+            super::check_sqlite_u64(n),
+            if n < 1 << 63 {
+                Ok(n)
+            } else {
+                Err(Reason::Invalid)
+            }
+        );
+        kani::cover!(n == u64::MAX);
+    }
+
+    #[kani::proof]
+    fn next_generation__release_never_reuses_a_generation() {
+        let current = kani::any();
+        let next = super::next_generation(current);
+        if current < i64::MAX as u64 {
+            assert_eq!(next, Ok(current + 1));
+        } else {
+            assert_eq!(next, Err(Reason::Invalid));
+        }
+        kani::cover!(current == u64::MAX);
+        kani::cover!(current == i64::MAX as u64);
+    }
+
+    #[kani::proof]
+    fn encode_provider_kind__stable_saved_tags() {
+        assert_eq!(super::encode_provider_kind(ProviderKind::Local), 0);
+        assert_eq!(super::encode_provider_kind(ProviderKind::OrbistManaged), 1);
+        assert_eq!(super::encode_provider_kind(ProviderKind::Cloudflare), 2);
+        assert_eq!(super::encode_provider_kind(ProviderKind::Docker), 3);
+    }
+
+    #[kani::proof]
+    fn decode_provider_kind__reject_unknown_provider_tags() {
+        let byte = kani::any();
+        let result = super::decode_provider_kind(byte);
+        if byte < 4 {
+            assert_eq!(super::encode_provider_kind(result.unwrap()), byte);
+        } else {
+            assert_eq!(result, Err(Reason::Corrupt));
+        }
+    }
+
+    #[kani::proof]
+    fn connector_allocation_lease__includes_all_fencing_fields() {
+        let allocation = allocation();
+        let lease = allocation.lease();
+        assert_eq!(lease.workspace, allocation.workspace);
+        assert_eq!(lease.device, allocation.device);
+        assert_eq!(lease.allocation_id, allocation.allocation_id);
+        assert_eq!(lease.generation, allocation.generation);
+    }
+
+    #[kani::proof]
+    fn connector_allocation_check_lease__stale_cleanup_cannot_touch_another_allocation() {
+        let active = allocation();
+        let lease = AllocationLease {
+            workspace: id(),
+            device: id(),
+            allocation_id: id(),
+            generation: kani::any(),
+        };
+        let valid = lease.workspace == active.workspace
+            && lease.device == active.device
+            && lease.allocation_id == active.allocation_id
+            && lease.generation == active.generation;
+        assert_eq!(
+            active.check_lease(lease),
+            if valid { Ok(()) } else { Err(Reason::Stale) }
+        );
+        kani::cover!(valid);
+        kani::cover!(
+            lease.generation < active.generation
+                && lease.workspace == active.workspace
+                && lease.device == active.device
+                && lease.allocation_id == active.allocation_id
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn sealed_relay_frame_validate_sender__nonempty_distinct_destination_and_matching_sender() {
+        let lease = allocation().lease();
+        let empty = kani::any();
+        let frame = SealedRelayFrame {
+            workspace: id(),
+            from: id(),
+            to: id(),
+            session_id: kani::any(),
+            cursor: kani::any(),
+            ciphertext: if empty { vec![] } else { vec![kani::any()] },
+        };
+        let result = frame.validate_sender(lease);
+        assert_eq!(
+            result.is_ok(),
+            !empty
+                && frame.workspace == lease.workspace
+                && frame.from == lease.device
+                && frame.from != frame.to
+                && frame.session_id != 0
+        );
+        kani::cover!(result.is_ok());
+        kani::cover!(frame.from == frame.to && !empty && result.is_err());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn validate_path__direct_address_must_be_nonblank_and_bounded() {
+        let ch = kani::any::<u8>() & 127;
+        let endpoint = char::from(ch).into();
+        let result = super::validate_path(&RoutePath::Direct { endpoint });
+        assert_eq!(result.is_ok(), !matches!(ch, 9..=13 | 32));
+        kani::cover!(result.is_ok() && ch == b'a');
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn authorize_path__no_downgrade_to_an_unavailable_or_disabled_relay() {
+        let routes = routes();
+        let relay = RoutePath::Relayed {
+            destination: routes.primary,
+        };
+        let direct = RoutePath::Direct {
+            endpoint: "a".into(),
+        };
+        let policy = RelayPolicy {
+            enabled: kani::any(),
+            routes: &routes,
+            providers: &[],
+        };
+        assert_eq!(
+            super::authorize_path(&relay, &policy),
+            Err(if policy.enabled {
+                Reason::Unavailable
+            } else {
+                Reason::Denied
+            })
+        );
+        assert!(super::authorize_path(&direct, &policy).is_ok());
+        std::mem::forget(routes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn evaluate_relay_availability__disabled_and_unavailable_are_distinct() {
+        let routes = routes();
+        let policy = RelayPolicy {
+            enabled: kani::any(),
+            routes: &routes,
+            providers: &[],
+        };
+        let availability = super::evaluate_relay_availability(&policy);
+        if policy.enabled {
+            assert_eq!(
+                availability,
+                RelayAvailability::Unavailable {
+                    destination: routes.primary,
+                    reason: Reason::Unavailable
+                }
+            );
+        } else {
+            assert_eq!(availability, RelayAvailability::Disabled);
+        }
+        std::mem::forget(routes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn cursor_tracker_confirmed__workspace_and_peer_are_both_part_of_the_key() {
+        let mut tracker = CursorTracker::default();
+        let a = id();
+        let b = id();
+        let x = id();
+        let y = id();
+        let cursor = kani::any();
+        tracker.confirmed.push(((a, b), cursor));
+        assert_eq!(
+            tracker.confirmed(x, y),
+            if a == x && b == y { Some(cursor) } else { None }
+        );
+        kani::cover!(a == x && b == y);
+        kani::cover!(a != x && b == y);
+        std::mem::forget(tracker);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn cursor_tracker_accept__epochs_fence_replays_and_sequences_only_advance() {
+        let mut tracker = CursorTracker::default();
+        let workspace = Id::default();
+        let peer = Id::new(2).unwrap();
+        let before: Cursor = kani::any();
+        let next: Cursor = kani::any();
+        assert_eq!(
+            tracker.accept(workspace, peer, before),
+            CursorDecision::Deliver
+        );
+        let result = tracker.accept(workspace, peer, next);
+        if next.epoch < before.epoch {
+            assert_eq!(result, CursorDecision::Stale);
+        } else if next <= before {
+            assert_eq!(result, CursorDecision::Duplicate);
+        } else {
+            assert_eq!(result, CursorDecision::Deliver);
+        }
+        assert_eq!(tracker.confirmed(workspace, peer), Some(before.max(next)));
+        kani::cover!(next == before);
+        kani::cover!(next.epoch > before.epoch && next.seq == 0 && before.seq == u64::MAX);
+        std::mem::forget(tracker);
     }
 }

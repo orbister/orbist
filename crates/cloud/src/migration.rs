@@ -205,7 +205,8 @@ impl State {
         }
         Ok(())
     }
-    fn preflight(&mut self, t: &Self, p: &MovePlan, access: &Access) -> Result<(), Reason> {
+    fn preflight(&self, t: &Self, p: &MovePlan, access: &Access) -> Result<(), Reason> {
+        orbist_trace::skip!("Checks staging and capacity before journaling");
         if t.writable || t.epoch > p.epoch || t.staging.as_ref().is_some_and(|(plan, _)| plan != p)
         {
             return Err(Reason::Locked);
@@ -218,9 +219,6 @@ impl State {
             .sum::<u64>();
         if bytes > access.capacity {
             return Err(Reason::Full(Resource::Storage));
-        }
-        if self.journal.as_ref().is_none_or(|j| j.plan != *p) {
-            self.begin(p)?;
         }
         Ok(())
     }
@@ -239,6 +237,90 @@ impl State {
             phase: Phase::Preflight,
             proof: head(&self.log),
         });
+        Ok(())
+    }
+}
+impl MovePlan {
+    fn authorize(&self, consent: &Self, access: &Access) -> Result<(), Reason> {
+        orbist_trace::skip!("Checks consent before opening either store");
+        if self != consent || !access.allowed {
+            return Err(Reason::Denied);
+        }
+        Ok(())
+    }
+}
+impl Move {
+    fn verify_cutover(
+        &self,
+        plan: &MovePlan,
+        copy: Head,
+        source: Head,
+        writable: bool,
+    ) -> Result<(), Reason> {
+        orbist_trace::skip!("Compares the two final revisions before fencing or activation");
+        if *plan != self.plan || copy != self.proof || source != self.proof || writable {
+            return Err(Reason::Corrupt);
+        }
+        Ok(())
+    }
+}
+impl State {
+    fn transition(
+        &mut self,
+        authority: u64,
+        step: &Transition,
+        latest: impl FnOnce(&Self) -> crate::Digest,
+    ) -> Result<(), Reason> {
+        orbist_trace::skip!("Applies the authority gate before recording a receipt");
+        if self.epoch != authority {
+            return Err(Reason::Stale);
+        }
+        let proven = step.proof().is_none_or(|p| p == latest(self));
+        match step {
+            Transition::Freeze if self.writable => self.writable = false,
+            Transition::Fence if !self.writable => {
+                self.epoch = authority.checked_add(1).ok_or(Reason::Stale)?;
+            }
+            Transition::Activate(_) | Transition::Resume(_) if !self.writable && proven => {
+                self.writable = true;
+            }
+            Transition::Freeze | Transition::Fence => return Err(Reason::Locked),
+            _ if !proven => return Err(Reason::Corrupt),
+            _ => return Err(Reason::Locked),
+        }
+        Ok(())
+    }
+    fn rollback(
+        &mut self,
+        p: &MovePlan,
+        discard: impl FnOnce() -> Result<(), Reason>,
+    ) -> Result<(), Reason> {
+        orbist_trace::skip!("Resumes writes only after staging was discarded");
+        let j = self.journal.as_mut().ok_or(Reason::Stale)?;
+        if j.plan != *p
+            || !matches!(
+                j.phase,
+                Phase::Preflight | Phase::Copying | Phase::Paused | Phase::Verified
+            )
+        {
+            return Err(Reason::Locked);
+        }
+        discard()?;
+        j.phase = Phase::Aborted;
+        self.writable = true;
+        self.log.append(&mut self.buffer);
+        Ok(())
+    }
+    fn discard(&mut self, p: &MovePlan) -> Result<(), Reason> {
+        orbist_trace::skip!("Only the matching inactive staging area may be discarded");
+        if self.writable
+            || self.destination != p.to
+            || self.workspace != p.workspace
+            || self.staging.as_ref().is_some_and(|(plan, _)| plan != p)
+        {
+            return Err(Reason::Conflict);
+        }
+        self.staging = None;
         Ok(())
     }
 }
@@ -438,9 +520,7 @@ impl Store {
         transfer: &mut impl Transfer,
     ) -> Result<Phase, Reason> {
         orbist_trace::skip!("Provider state transitions are traced by the cloud service");
-        if p != consent || !access.allowed {
-            return Err(Reason::Denied);
-        }
+        p.authorize(consent, access)?;
         let source_tx = self.lock()?;
         let mut s = self.load()?;
         let target_tx = target.lock()?;
@@ -459,6 +539,9 @@ impl Store {
             return Ok(Phase::Active);
         }
         s.preflight(&t, p, access)?;
+        if s.journal.as_ref().is_none_or(|j| j.plan != *p) {
+            s.begin(p)?;
+        }
         let journal = s.journal.as_mut().ok_or(Reason::Stale)?;
         let phase = match journal.phase {
             Phase::Preflight => {
@@ -499,13 +582,7 @@ impl Store {
             }
             Phase::Verified | Phase::Fenced => {
                 let (plan, copy) = t.staging.as_ref().ok_or(Reason::Corrupt)?;
-                if plan != p
-                    || head(copy) != journal.proof
-                    || head(&s.log) != journal.proof
-                    || s.writable
-                {
-                    return Err(Reason::Corrupt);
-                }
+                journal.verify_cutover(plan, head(copy), head(&s.log), s.writable)?;
                 if journal.phase == Phase::Verified {
                     transfer.fence()?;
                     s.epoch = p.epoch.checked_add(1).ok_or(Reason::Stale)?;
@@ -528,32 +605,8 @@ impl Store {
         Ok(phase)
     }
     pub fn abort(&self, target: &Self, p: &MovePlan) -> Result<(), Reason> {
-        self.edit(|s| {
-            let j = s.journal.as_mut().ok_or(Reason::Stale)?;
-            if j.plan != *p
-                || !matches!(
-                    j.phase,
-                    Phase::Preflight | Phase::Copying | Phase::Paused | Phase::Verified
-                )
-            {
-                return Err(Reason::Locked);
-            }
-            target.edit(|t| {
-                if t.writable
-                    || t.destination != p.to
-                    || t.workspace != p.workspace
-                    || t.staging.as_ref().is_some_and(|(plan, _)| plan != p)
-                {
-                    return Err(Reason::Conflict);
-                }
-                t.staging = None;
-                Ok(())
-            })?;
-            j.phase = Phase::Aborted;
-            s.writable = true;
-            s.log.append(&mut s.buffer);
-            Ok(())
-        })
+        orbist_trace::skip!("Rollback is recorded in the source journal");
+        self.edit(|s| s.rollback(p, || target.edit(|t| t.discard(p))))
     }
     pub fn cleanup(&self, p: &MovePlan, confirmed: bool) -> Result<(), Reason> {
         orbist_trace::skip!("Provider state transitions are traced by the cloud service");
@@ -768,6 +821,7 @@ impl Store {
         operation: Id,
         step: &Transition,
     ) -> Result<WriteReceipt, Reason> {
+        orbist_trace::skip!("Transition receipts are recorded in the store");
         let mut receipt = None;
         self.edit(|s| {
             if s.workspace != workspace {
@@ -780,27 +834,12 @@ impl Store {
                 receipt = Some(*prior);
                 return Ok(());
             }
-            if s.epoch != authority {
-                return Err(Reason::Stale);
-            }
-            let latest = s
-                .verified
-                .last()
-                .and_then(|id| s.log.iter().find(|c| c.operation == *id))
-                .map_or([0; 32], |c| digest(&c.sealed));
-            let proven = step.proof().is_none_or(|p| p == latest);
-            match step {
-                Transition::Freeze if s.writable => s.writable = false,
-                Transition::Fence if !s.writable => {
-                    s.epoch = authority.checked_add(1).ok_or(Reason::Stale)?;
-                }
-                Transition::Activate(_) | Transition::Resume(_) if !s.writable && proven => {
-                    s.writable = true;
-                }
-                Transition::Freeze | Transition::Fence => return Err(Reason::Locked),
-                _ if !proven => return Err(Reason::Corrupt),
-                _ => return Err(Reason::Locked),
-            }
+            s.transition(authority, step, |s| {
+                s.verified
+                    .last()
+                    .and_then(|id| s.log.iter().find(|c| c.operation == *id))
+                    .map_or([0; 32], |c| digest(&c.sealed))
+            })?;
             s.bind(operation, authority, &step.preimage())?;
             receipt = s
                 .receipts
@@ -827,5 +866,319 @@ impl Store {
                     .map(|c| c.sealed.clone())
             })
             .collect())
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    fn plan() -> MovePlan {
+        MovePlan {
+            id: Id(1),
+            workspace: Id(2),
+            from: Destination {
+                kind: crate::ProviderKind::Local,
+                instance: Id(3),
+            },
+            to: Destination {
+                kind: crate::ProviderKind::Docker,
+                instance: Id(4),
+            },
+            base: 0,
+            epoch: kani::any(),
+        }
+    }
+
+    fn phase() -> Phase {
+        match kani::any::<u8>() {
+            0 => Phase::Preflight,
+            1 => Phase::Copying,
+            2 => Phase::Paused,
+            3 => Phase::Verified,
+            4 => Phase::Fenced,
+            5 => Phase::Active,
+            6 => Phase::Aborted,
+            _ => Phase::Cleaned,
+        }
+    }
+
+    fn journal(plan: MovePlan, phase: Phase) -> Move {
+        Move {
+            plan,
+            phase,
+            proof: Head {
+                revision: kani::any(),
+                manifest: [0; 32],
+            },
+        }
+    }
+
+    fn chunk(operation: u64, byte: u8) -> Chunk {
+        Chunk {
+            operation: Id(operation),
+            sealed: vec![byte],
+        }
+    }
+
+    #[kani::proof]
+    fn move_plan_authorize__consent_binds_every_field() {
+        let p = plan();
+        let mut consent = p;
+        match kani::any::<u8>() {
+            0 => consent.id = Id(5),
+            1 => consent.workspace = Id(5),
+            2 => consent.from.instance = Id(5),
+            3 => consent.to.instance = Id(5),
+            4 => consent.to.kind = crate::ProviderKind::Cloudflare,
+            5 => consent.epoch ^= 1,
+            6 => consent.base = 1,
+            _ => {}
+        }
+        let access = Access {
+            allowed: kani::any(),
+            capacity: kani::any(),
+        };
+        assert_eq!(
+            p.authorize(&consent, &access).is_ok(),
+            access.allowed && p == consent
+        );
+        kani::cover!(p == consent && access.allowed);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn state_verify__only_matching_cutover_can_resume_next_epoch() {
+        let p = plan();
+        let mut s = Store::empty(p.from, p.workspace, kani::any());
+        let mut t = Store::empty(p.to, p.workspace, false);
+        s.epoch = kani::any();
+        let phase = phase();
+        let same: bool = kani::any();
+        let retired: bool = kani::any();
+        if retired {
+            s.retired.push(p.id);
+        }
+        s.journal = Some(journal(
+            if same { p } else { MovePlan { id: Id(5), ..p } },
+            phase,
+        ));
+        let mismatch: u8 = kani::any();
+        match mismatch {
+            0 => t.destination = p.from,
+            1 => t.workspace = Id(6),
+            2 => s.workspace = Id(6),
+            3 => s.destination = p.to,
+            _ => {}
+        }
+        let ok = s.verify(&t, &p).is_ok();
+        let resumed = s.epoch.checked_sub(1) == Some(p.epoch)
+            && same
+            && matches!(phase, Phase::Active | Phase::Fenced);
+        assert_eq!(
+            ok,
+            mismatch >= 4 && !retired && (s.epoch == p.epoch || resumed)
+        );
+        kani::cover!(ok && resumed);
+        kani::cover!(!ok && s.epoch == 0 && p.epoch == u64::MAX);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn state_preflight__buffer_counts_and_newer_target_locks() {
+        let p = plan();
+        let mut s = Store::empty(p.from, p.workspace, true);
+        s.log.push(chunk(1, 1));
+        s.buffer.push(chunk(2, 2));
+        let mut t = Store::empty(p.to, p.workspace, kani::any());
+        t.epoch = kani::any();
+        let foreign: bool = kani::any();
+        t.staging = Some((
+            if foreign {
+                MovePlan { id: Id(5), ..p }
+            } else {
+                p
+            },
+            vec![],
+        ));
+        let access = Access {
+            allowed: true,
+            capacity: kani::any(),
+        };
+        let result = s.preflight(&t, &p, &access);
+        if foreign || t.writable || t.epoch > p.epoch {
+            assert_eq!(result, Err(Reason::Locked));
+        } else {
+            assert_eq!(result.is_ok(), access.capacity >= 2);
+            if access.capacity < 2 {
+                assert_eq!(result, Err(Reason::Full(Resource::Storage)));
+            }
+        }
+        kani::cover!(result.is_ok() && access.capacity == 2);
+        kani::cover!(result == Err(Reason::Full(Resource::Storage)) && access.capacity == 1);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(33)]
+    fn move_verify_cutover__both_heads_and_pause_required() {
+        let p = plan();
+        let j = journal(p, Phase::Verified);
+        let mut copy = j.proof;
+        let mut source = j.proof;
+        let mut staged = p;
+        let change: u8 = kani::any();
+        match change {
+            0 => copy.revision ^= 1,
+            1 => source.revision ^= 1,
+            2 => copy.manifest[31] = 1,
+            3 => source.manifest[0] = 1,
+            4 => staged.id = Id(5),
+            _ => {}
+        }
+        let writable = kani::any();
+        assert_eq!(
+            j.verify_cutover(&staged, copy, source, writable).is_ok(),
+            change >= 5 && !writable
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn state_rollback__discard_before_resume_preserves_pending_write() {
+        let p = plan();
+        let phase = phase();
+        let mut s = Store::empty(p.from, p.workspace, false);
+        s.journal = Some(journal(p, phase));
+        let pending = kani::any();
+        s.log.push(chunk(1, 1));
+        s.buffer.push(chunk(2, pending));
+        let mut t = Store::empty(p.to, p.workspace, kani::any());
+        let foreign: bool = kani::any();
+        t.staging = Some((
+            if foreign {
+                MovePlan { id: Id(5), ..p }
+            } else {
+                p
+            },
+            vec![],
+        ));
+        let result = s.rollback(&p, || t.discard(&p));
+        let reversible = matches!(
+            phase,
+            Phase::Preflight | Phase::Copying | Phase::Paused | Phase::Verified
+        );
+        assert_eq!(result.is_ok(), reversible && !foreign && !t.writable);
+        assert_eq!(s.writable, result.is_ok());
+        assert_eq!(t.staging.is_none(), result.is_ok());
+        assert!(s.log[0] == chunk(1, 1));
+        if result.is_ok() {
+            assert_eq!(s.journal.unwrap().phase, Phase::Aborted);
+            assert!(s.buffer.is_empty() && s.log.len() == 2 && s.log[1] == chunk(2, pending));
+        } else {
+            assert_eq!(s.journal.unwrap().phase, phase);
+            assert!(s.log.len() == 1 && s.buffer[0] == chunk(2, pending));
+        }
+        kani::cover!(result.is_ok() && phase == Phase::Verified);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn state_activate__missing_copy_or_exhausted_epoch() {
+        let p = plan();
+        let mut t = Store::empty(p.to, p.workspace, false);
+        let mut pending = vec![chunk(2, kani::any())];
+        let result = t.activate(&[], &mut pending, &[], &p);
+        assert!(!t.writable && t.activated.is_none());
+        assert_eq!(pending.len(), 1);
+        assert_eq!(
+            result,
+            if p.epoch == u64::MAX {
+                Err(Reason::Stale)
+            } else {
+                Err(Reason::Corrupt)
+            }
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn state_activate__advance_once_and_keep_workspace_receipts() {
+        let p = plan();
+        let mut t = Store::empty(p.to, p.workspace, false);
+        t.staging = Some((p, vec![chunk(1, 1)]));
+        let byte = kani::any();
+        let mut pending = vec![chunk(2, byte)];
+        let receipt = WriteReceipt {
+            workspace: p.workspace,
+            operation: Id(1),
+            epoch: p.epoch,
+            digest: [0; 32],
+        };
+        let receipts = [
+            receipt,
+            WriteReceipt {
+                workspace: Id(6),
+                ..receipt
+            },
+        ];
+        let result = t.activate(&[Id(1)], &mut pending, &receipts, &p);
+        assert_eq!(t.writable, result.is_ok());
+        if p.epoch == u64::MAX {
+            assert_eq!(result, Err(Reason::Stale));
+        } else {
+            assert!(result.is_ok());
+            assert_eq!(t.epoch, p.epoch + 1);
+            assert_eq!(t.activated, Some(p));
+            assert!(pending.is_empty() && t.staging.is_none());
+            assert_eq!(t.log.len(), 2);
+            assert_eq!(t.log[0].operation, Id(1));
+            assert_eq!(t.log[1].operation, Id(2));
+            assert_eq!(t.log[1].sealed[0], byte);
+            assert_eq!(t.verified, [Id(1)]);
+            assert_eq!(t.receipts.len(), 1);
+            assert_eq!(t.receipts[0].workspace, p.workspace);
+        }
+        kani::cover!(result.is_ok());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(33)]
+    fn state_transition__fence_invalidates_old_authority() {
+        let p = plan();
+        let mut s = Store::empty(p.from, p.workspace, true);
+        s.epoch = p.epoch;
+        let latest = [0; 32];
+        assert_eq!(
+            s.transition(p.epoch, &Transition::Fence, |_| latest),
+            Err(Reason::Locked)
+        );
+        assert!(
+            s.transition(p.epoch, &Transition::Freeze, |_| latest)
+                .is_ok()
+        );
+        assert!(!s.writable);
+        let fenced = s.transition(p.epoch, &Transition::Fence, |_| latest);
+        if p.epoch == u64::MAX {
+            assert_eq!(fenced, Err(Reason::Stale));
+            assert_eq!(s.epoch, p.epoch);
+            assert!(!s.writable);
+            return;
+        }
+        assert!(fenced.is_ok());
+        assert_eq!(s.epoch, p.epoch + 1);
+        let proof = [kani::any::<u8>(); 32];
+        let step = if kani::any() {
+            Transition::Resume(proof)
+        } else {
+            Transition::Activate(proof)
+        };
+        assert_eq!(s.transition(p.epoch, &step, |_| latest), Err(Reason::Stale));
+        assert!(!s.writable);
+        let result = s.transition(p.epoch + 1, &step, |_| latest);
+        assert_eq!(s.writable, proof[0] == 0);
+        assert_eq!(result.is_ok(), s.writable);
+        assert_eq!(s.epoch, p.epoch + 1);
+        kani::cover!(result == Err(Reason::Corrupt));
+        kani::cover!(s.writable);
     }
 }

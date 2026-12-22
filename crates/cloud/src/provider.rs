@@ -266,6 +266,26 @@ impl Service {
             pinned: false,
         }
     }
+    fn check_binding(
+        &mut self,
+        binding: Binding,
+        granted: bool,
+        unavailable: Option<Reason>,
+    ) -> Result<(), Reason> {
+        orbist_trace::skip!("Checks permission before creating any provider resource");
+        let refusal = if granted {
+            unavailable
+        } else {
+            Some(Reason::MissingScope(binding))
+        };
+        if let Some(reason) = refusal {
+            if self.destination.kind.required().contains(&binding) {
+                self.blocked = Some(reason);
+            }
+            return Err(reason);
+        }
+        Ok(())
+    }
     pub fn upgrade(
         &self,
         host: &mut dyn UpgradeHost,
@@ -311,6 +331,7 @@ impl Provider for Service {
         Ok(())
     }
     fn provision(&mut self, plan: &Plan, platform: &mut dyn Platform) -> Result<(), Reason> {
+        orbist_trace::skip!("Provider setup is traced by the caller");
         let kind = self.destination.kind;
         self.allowed.clone_from(&plan.allowed);
         self.relay_remaining = plan.relay_remaining;
@@ -322,17 +343,11 @@ impl Provider for Service {
         }
         self.blocked = None;
         for b in required.iter().chain(&plan.selected) {
-            let refusal = if plan.granted.contains(b) {
-                plan.unavailable.get(b).copied()
-            } else {
-                Some(Reason::MissingScope(*b))
-            };
-            if let Some(reason) = refusal {
-                if required.contains(b) {
-                    self.blocked = Some(reason);
-                }
-                return Err(reason);
-            }
+            self.check_binding(
+                *b,
+                plan.granted.contains(b),
+                plan.unavailable.get(b).copied(),
+            )?;
         }
         for &b in required.iter().chain(&plan.selected) {
             if let std::collections::btree_map::Entry::Vacant(entry) = self.ids.entry(b) {
@@ -440,5 +455,138 @@ impl ApprovedPlan {
             selected: self.selected.iter().copied().collect(),
             ..Plan::free()
         }
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    fn service(kind: ProviderKind) -> Service {
+        Service {
+            destination: Destination {
+                kind,
+                instance: Id(1),
+            },
+            ids: BTreeMap::new(),
+            allowed: BTreeSet::new(),
+            blocked: None,
+            relay_remaining: None,
+            limits: vec![],
+            pinned: kani::any(),
+        }
+    }
+
+    struct Host {
+        fail: u8,
+        steps: u8,
+        version: u64,
+        restored: bool,
+    }
+
+    impl UpgradeHost for Host {
+        fn step(&mut self, stage: Stage) -> Result<(), Reason> {
+            assert_eq!(self.steps, stage as u8);
+            self.steps += 1;
+            if stage == Stage::Install {
+                self.version = 2;
+            }
+            if self.fail == stage as u8 {
+                Err(Reason::Unavailable)
+            } else {
+                Ok(())
+            }
+        }
+
+        fn snapshot(&self) -> (u64, Vec<u8>) {
+            assert_eq!(self.steps, 1);
+            (self.version, vec![])
+        }
+
+        fn restore(&mut self, snapshot: (u64, Vec<u8>)) {
+            self.version = snapshot.0;
+            self.restored = true;
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn service_upgrade__compatibility_and_rollback() {
+        let kind = ProviderKind::ALL[usize::from(kani::any::<u8>() & 3)];
+        let service = service(kind);
+        let mut host = Host {
+            fail: kani::any(),
+            steps: 0,
+            version: 1,
+            restored: false,
+        };
+        let breaking = kani::any();
+        let confirmed = kani::any();
+        let compatibility = if breaking {
+            Compatibility::Breaking { confirmed }
+        } else {
+            Compatibility::Compatible
+        };
+        let result = service.upgrade(&mut host, compatibility);
+        if matches!(kind, ProviderKind::Local | ProviderKind::OrbistManaged) {
+            assert_eq!(result, Err(Reason::Unsupported));
+        } else if service.pinned {
+            assert!(result.is_ok());
+        } else if breaking && !confirmed {
+            assert_eq!(result, Err(Reason::Denied));
+        } else {
+            if host.fail < 5 {
+                assert_eq!(result, Err(Reason::Unavailable));
+                assert_eq!(host.steps, host.fail + 1);
+                assert_eq!(host.restored, host.fail != 0);
+                assert_eq!(host.version, 1);
+            } else {
+                assert!(result.is_ok());
+                assert_eq!(host.steps, 5);
+                assert!(!host.restored && host.version == 2);
+            }
+            kani::cover!(host.restored && host.fail == 4);
+            kani::cover!(result.is_ok() && breaking);
+            return;
+        }
+        assert_eq!(host.steps, 0);
+        assert!(!host.restored && host.version == 1);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn service_check_binding__missing_scope_and_paid_refusals() {
+        use Binding::*;
+        use ProviderKind::*;
+        let kind = ProviderKind::ALL[usize::from(kani::any::<u8>() & 3)];
+        let mut service = service(kind);
+        let binding = match kani::any::<u8>() {
+            0 => Session,
+            1 => Worker,
+            2 => D1,
+            3 => Volume,
+            4 => Container,
+            5 => R2,
+            _ => SqliteObject,
+        };
+        let granted = kani::any();
+        let unavailable = match kani::any::<u8>() {
+            0 => Some(Reason::Paid),
+            1 => Some(Reason::Unavailable),
+            _ => None,
+        };
+        let result = service.check_binding(binding, granted, unavailable);
+        let required = matches!(
+            (kind, binding),
+            (OrbistManaged, Session) | (Cloudflare, Worker | D1) | (Docker, Volume | Container)
+        );
+        assert_eq!(result.is_ok(), granted && unavailable.is_none());
+        if !granted {
+            assert_eq!(result, Err(Reason::MissingScope(binding)));
+        } else {
+            assert_eq!(result.err(), unavailable);
+        }
+        assert_eq!(service.blocked, if required { result.err() } else { None });
+        kani::cover!(kind == Cloudflare && binding == R2 && result == Err(Reason::Paid));
     }
 }

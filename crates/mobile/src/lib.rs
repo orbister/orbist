@@ -34,3 +34,18 @@ pub fn join_link(addresses: &[SocketAddr], pin: &str, code: &str) -> String {
     }
     link
 }
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn fits_composer__one_unicode_scalar_fits_including_surrogate_pairs() {
+        let ch: char = kani::any();
+        let mut bytes = [0; 4];
+        let text = ch.encode_utf8(&mut bytes);
+        assert!(super::fits_composer(text));
+        kani::cover!(ch.len_utf16() == 2);
+    }
+}

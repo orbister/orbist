@@ -203,3 +203,28 @@ impl Envelope {
         })
     }
 }
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+
+    use super::*;
+
+    #[kani::proof]
+    fn attempt_state_is_final__only_confirmed_success_and_failure_settle() {
+        let state = match kani::any::<u8>() % 4 {
+            0 => AttemptState::Pending,
+            1 => AttemptState::Running,
+            2 => AttemptState::Completed {
+                output: String::new(),
+            },
+            _ => AttemptState::Failed {
+                reason: String::new(),
+            },
+        };
+        assert_eq!(
+            state.is_final(),
+            !matches!(state, AttemptState::Pending | AttemptState::Running)
+        );
+    }
+}

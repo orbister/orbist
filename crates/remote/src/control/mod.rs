@@ -10,6 +10,7 @@ pub struct RunScope {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum Status {
     PreparationFailed { can_retry: bool },
     Started,
@@ -161,6 +162,7 @@ pub struct RunControl {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum Delivery {
     Received,
     Retry,
@@ -286,8 +288,8 @@ impl RunControl {
 const BRAIN_CHECK_MARGIN_MS: u64 = 5_000;
 
 #[derive(Debug)]
-pub struct BrainPermit {
-    until: Instant,
+pub struct BrainPermit<T = Instant> {
+    until: T,
     until_wall_ms: u64,
     fence: u64,
 }
@@ -303,19 +305,36 @@ pub fn permit_of(
     orbist_trace::skip!(
         "permit_of is a deterministic or low-level step of the run control bookkeeping and its owning caller records the resulting state change"
     );
+    permit_until(
+        live_fence,
+        expires_at_ms,
+        checked_at_ms,
+        |left| sent.checked_add(Duration::from_millis(left)),
+        sent_wall_ms,
+    )
+}
+
+fn permit_until<T>(
+    live_fence: Option<u64>,
+    expires_at_ms: u64,
+    checked_at_ms: u64,
+    deadline: impl FnOnce(u64) -> Option<T>,
+    sent_wall_ms: u64,
+) -> Option<BrainPermit<T>> {
+    orbist_trace::skip!("Computes both deadlines before a run is admitted");
     let left = expires_at_ms
         .saturating_sub(checked_at_ms)
         .checked_sub(BRAIN_CHECK_MARGIN_MS)?;
     Some(BrainPermit {
-        until: sent.checked_add(Duration::from_millis(left))?,
+        until: deadline(left)?,
         until_wall_ms: sent_wall_ms.checked_add(left)?,
         fence: live_fence?,
     })
 }
 
-impl BrainPermit {
+impl<T: Ord + Copy> BrainPermit<T> {
     #[must_use]
-    pub fn valid_at(&self, current_fence: Option<u64>, now: Instant, now_wall_ms: u64) -> bool {
+    pub fn valid_at(&self, current_fence: Option<u64>, now: T, now_wall_ms: u64) -> bool {
         orbist_trace::skip!(
             "BrainPermit::valid_at is a read-only or arithmetic helper for the run control bookkeeping; its caller records any transition"
         );
@@ -365,3 +384,284 @@ fn quote_remote_text(text: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    fn scope() -> RunScope {
+        RunScope {
+            origin: "o".into(),
+            task: "t".into(),
+            run: "r".into(),
+            worker: "w".into(),
+        }
+    }
+
+    fn report(sequence: u64, status: Status) -> Report {
+        Report {
+            scope: scope(),
+            sequence,
+            status,
+            summary: String::new(),
+        }
+    }
+
+    fn ongoing(s: Status) -> bool {
+        matches!(s, Status::Started | Status::Progress)
+    }
+
+    fn control(status: Status) -> RunControl {
+        let mut control = RunControl::new(scope());
+        control.log.reports.push(report(1, status));
+        control
+    }
+
+    #[kani::proof]
+    fn status_terminal__only_started_and_progress_can_continue() {
+        let s: Status = kani::any();
+        assert_eq!(s.terminal(), !ongoing(s));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn run_log_new__empty_and_unfinished() {
+        let log = RunLog::new(scope());
+        assert!(log.reports().is_empty());
+        assert!(!log.finished());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn run_log_finished__last_status_controls_completion() {
+        let status = kani::any();
+        let control = control(status);
+        assert_eq!(control.log.finished(), !ongoing(status));
+    }
+
+    fn different_scope(value: &str) -> RunScope {
+        let i = kani::any::<u8>() % 4;
+        RunScope {
+            origin: if i == 0 { value } else { "o" }.into(),
+            task: if i == 1 { value } else { "t" }.into(),
+            run: if i == 2 { value } else { "r" }.into(),
+            worker: if i == 3 { value } else { "w" }.into(),
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn run_log_receive__scope_must_be_complete() {
+        let scope = different_scope(" ");
+        let mut log = RunLog::new(scope.clone());
+        let row = Report {
+            scope,
+            sequence: 1,
+            status: Status::Started,
+            summary: String::new(),
+        };
+        assert_eq!(log.receive(row), Err(ReportError::WrongScope));
+        assert!(log.reports().is_empty());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn run_log_receive__scope_must_be_exact() {
+        let mut log = RunLog::new(scope());
+        let row = Report {
+            scope: different_scope("x"),
+            sequence: 1,
+            status: Status::Started,
+            summary: String::new(),
+        };
+        assert_eq!(log.receive(row), Err(ReportError::WrongScope));
+        assert!(log.reports().is_empty());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn run_log_receive__reject_gaps_conflicts_and_reports_after_terminal() {
+        let status = kani::any();
+        let mut log = control(status).log;
+        let sequence = kani::any::<u64>();
+        let candidate = kani::any();
+        let accepted = log.receive(report(sequence, candidate));
+        match sequence {
+            1 if status == candidate => assert_eq!(accepted, Ok(false)),
+            1 => assert_eq!(accepted, Err(ReportError::Conflict)),
+            2 if ongoing(status) => assert_eq!(accepted, Ok(true)),
+            2 => assert_eq!(accepted, Err(ReportError::Finished)),
+            _ => assert_eq!(accepted, Err(ReportError::InvalidSequence)),
+        }
+        assert_eq!(log.reports().len(), 1 + usize::from(accepted == Ok(true)));
+        assert_eq!(log.reports()[0].status, status);
+        kani::cover!(accepted == Ok(false) && !ongoing(status));
+        kani::cover!(sequence == u64::MAX);
+        kani::cover!(accepted == Ok(true) && !ongoing(candidate));
+    }
+
+    #[kani::proof]
+    fn retry_defer__bounded_schedule_and_saturating_deadline() {
+        let attempt = kani::any();
+        let now = kani::any::<u64>();
+        let mut retry = Retry {
+            attempt,
+            due_ms: kani::any(),
+        };
+        retry.defer(now);
+        let delay = match attempt {
+            0 => 250,
+            1 => 1000,
+            2 => 2000,
+            3 => 4000,
+            4 => 8000,
+            5 => 15000,
+            _ => 60000,
+        };
+        assert_eq!(retry.due_ms, now.checked_add(delay).unwrap_or(u64::MAX));
+        assert_eq!(retry.attempt, attempt.checked_add(1).unwrap_or(usize::MAX));
+        kani::cover!(attempt == usize::MAX && now == u64::MAX);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn run_control_new__no_pending_work_or_prior_decision() {
+        let control = RunControl::new(scope());
+        assert!(!control.queue_held());
+        assert!(control.pending().is_empty());
+        assert_eq!(control.due(u64::MAX), Ok(None));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn run_control_record__sequence_starts_at_one() {
+        let mut control = RunControl::new(scope());
+        let status = kani::any();
+        assert_eq!(control.record(status, String::new()), Ok(()));
+        assert_eq!(control.log().reports().len(), 1);
+        assert_eq!(control.pending()[0].sequence, 1);
+        assert_eq!(control.pending()[0].status, status);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn run_control_due__refusals_override_the_deadline() {
+        let mut c = control(Status::Progress);
+        c.refused = kani::any();
+        c.retry.due_ms = kani::any();
+        let now = kani::any();
+        let due = c.due(now);
+        if c.refused {
+            assert_eq!(due, Err(ReportError::Refused));
+        } else {
+            assert_eq!(due.unwrap().is_some(), now >= c.retry.due_ms);
+        }
+        kani::cover!(!c.refused && now == c.retry.due_ms);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn run_control_settle__only_the_pending_report_can_move_the_cursor() {
+        let mut c = control(Status::Completed);
+        let refused: bool = kani::any();
+        c.refused = refused;
+        let sequence = kani::any();
+        let sent = report(sequence, Status::Completed);
+        let result = kani::any();
+        let now = kani::any();
+        let changed = c.settle(&sent, result, now);
+        assert_eq!(changed, !refused && sequence == 1);
+        assert_eq!(
+            c.received,
+            usize::from(changed && result == Delivery::Received)
+        );
+        assert_eq!(
+            c.refused,
+            refused || (changed && result == Delivery::Refused)
+        );
+        if changed && result == Delivery::Retry {
+            assert_eq!(c.retry.attempt, 1);
+            assert_eq!(c.retry.due_ms, now.saturating_add(250));
+        } else {
+            assert_eq!(c.retry.attempt, 0);
+            assert_eq!(c.retry.due_ms, 0);
+        }
+        kani::cover!(changed && c.received == 1);
+        kani::cover!(changed && c.refused);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn run_control_request_stop__only_the_matching_live_run_is_held() {
+        let status = kani::any();
+        let mut c = control(status);
+        let mut expected = scope();
+        let mismatch = kani::any();
+        if mismatch {
+            expected.run = String::new();
+        }
+        let permitted = ongoing(status) && !mismatch;
+        assert_eq!(c.request_stop(&expected), permitted);
+        assert_eq!(c.queue_held(), permitted);
+        assert_eq!(c.pending_stop().is_some(), permitted);
+        kani::cover!(permitted);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn run_control_pending_stop__never_stop_a_finished_run() {
+        let status = kani::any();
+        let mut c = control(status);
+        c.held = kani::any();
+        assert_eq!(
+            c.pending_stop(),
+            (c.held && ongoing(status)).then_some(&c.log.scope)
+        );
+    }
+
+    #[kani::proof]
+    fn permit_until__needs_fence_margin_and_representable_deadlines() {
+        let sent = kani::any::<u64>();
+        let fence = kani::any::<Option<u64>>();
+        let checked = kani::any::<u64>();
+        let expiry = kani::any::<u64>();
+        let wall = kani::any::<u64>();
+        let result =
+            super::permit_until(fence, expiry, checked, |left| sent.checked_add(left), wall);
+        let left = expiry
+            .checked_sub(checked)
+            .and_then(|n| n.checked_sub(5000));
+        let limit = left.and_then(|n| wall.checked_add(n));
+        let until = left.and_then(|n| sent.checked_add(n));
+        assert_eq!(
+            result.is_some(),
+            fence.is_some() && limit.is_some() && until.is_some()
+        );
+        if let Some(permit) = &result {
+            assert_eq!(Some(permit.until_wall_ms), limit);
+            assert_eq!(Some(permit.until), until);
+            assert_eq!(Some(permit.fence), fence);
+        }
+        kani::cover!(left == Some(0) && result.is_some());
+    }
+
+    #[kani::proof]
+    fn brain_permit_valid_at__both_clocks_and_current_fence_are_required() {
+        let end: u64 = kani::any();
+        let offset: u64 = kani::any();
+        let permit = BrainPermit {
+            until: end,
+            until_wall_ms: kani::any(),
+            fence: kani::any(),
+        };
+        let fence = kani::any();
+        let wall = kani::any();
+        let now = offset;
+        assert_eq!(
+            permit.valid_at(fence, now, wall),
+            fence == Some(permit.fence) && offset < end && wall < permit.until_wall_ms
+        );
+        kani::cover!(wall == permit.until_wall_ms && offset < end && fence == Some(permit.fence));
+    }
+}
