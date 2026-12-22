@@ -857,10 +857,7 @@ fn only_fresh_reads_reuse_the_same_process_instance() {
         peer: LocalPeer::Owner,
     };
     let hit = |instance, access, elapsed| cached.valid(instance, access, at + elapsed);
-    let (zero, second) = (
-        std::time::Duration::ZERO,
-        std::time::Duration::from_secs(1),
-    );
+    let (zero, second) = (std::time::Duration::ZERO, std::time::Duration::from_secs(1));
     assert!(hit((7, 9), LocalAccess::Read, zero));
     assert!(!hit((7, 10), LocalAccess::Read, zero));
     assert!(!hit((6, 9), LocalAccess::Read, zero));

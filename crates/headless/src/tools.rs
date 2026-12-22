@@ -1036,13 +1036,13 @@ mod tests {
             json!({"task": own})
         );
         assert!(desktop::runs(&home)?.iter().any(|run| run.task == own));
-        let made = act(
+        let reply = act(
             &mut home,
             &agent,
             "task_create",
             json!({"text":"new work","criteria":"builds"}),
         )?;
-        let created = made["task"].as_str().unwrap();
+        let created = reply["task"].as_str().unwrap();
         assert!(desktop::fleet::may_relaunch(&home, &agent, created)?);
         assert!(desktop::runs(&home)?.iter().any(|run| run.task == created));
         Ok(())
