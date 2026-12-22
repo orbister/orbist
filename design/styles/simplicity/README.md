@@ -59,7 +59,7 @@ Button (main, second, quiet, erase), switch, segments, picker, field, search, di
 | 1000 | the section name moves above its rows. Beside a wide control the explanation moves under the setting |
 | 390 | one column, navigation on its own page |
 
-At 1440 × 900, every page except Accounts, one project and Skills fits without scrolling.
+At 1440 × 900, every page except Accounts and a project's own page fits without scrolling.
 
 **Agent icons** are Orca's, unchanged: [icons/SOURCES.md](icons/SOURCES.md). The brief also named `resources/claude.webp` and `resources/opencode.webp`. In Orca those are animated pet characters, so this style uses the marks from Orca's icon component instead.
 
@@ -95,7 +95,7 @@ With more than eight agents on the ring, the rest are behind "more". When the wi
 | Board | 3 rows of filters | one search, one agent picker | project comes from the tab, tags are found by search |
 | Knowledge | graph first | list first | graph behind one button |
 | Settings | 760 px column, an icon per row, a figure per page | wide rows | |
-| Accounts | about 2,600 px high | about 1,100 px | extra balance is in the plan line, actions in ⋯ |
+| Accounts | about 2,600 px high | about 1,000 px | extra balance is in the plan line, actions in ⋯ |
 | Usage | capacity and savings repeated from other pages | only usage | Accounts and Token optimization |
 | Limits | "1800" seconds, "200000" tokens | "30 min", "200k" | |
 | General | four red rows at the end | one row, "Show" | same words, each asks before it runs |
@@ -118,7 +118,7 @@ Hard parts:
 - **Settings rows in three layouts.** GPUI has no container queries. Measure the content width once per frame in the page and pass a layout value to the rows.
 - **A chat box that grows.** `gpui_component::input::Input` needs auto-grow with a maximum, and the ring must be laid out after it. Measure the box first, then give the rest to the canvas.
 - **Right to left.** Rows mirror, the ring does not. Names on the ring keep their side.
-- **Geist is a new font for the app.** It has no Arabic, Cyrillic beyond the basics, or CJK, so the present fallback fonts stay.
+- **Geist is a new font for the app.** It has no Arabic or CJK, so the present fallback fonts stay.
 
 ## Prior art
 
