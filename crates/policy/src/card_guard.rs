@@ -203,13 +203,14 @@ pub enum CardActionDecision {
     Block(CardActionBlock),
 }
 
-/// Only the gate may issue a token for a reviewed answer.
-///
-/// ```compile_fail
-/// use orbist_policy::card_guard::{AuthorizedCardAction, CardFingerprint};
-/// let card = CardFingerprint { id: "a".into(), revision: 1 };
-/// let forged = AuthorizedCardAction { card, answer: 1 };
-/// ```
+#[doc = r#"Only the gate may issue a token for a reviewed answer.
+
+```compile_fail
+use orbist_policy::card_guard::{AuthorizedCardAction, CardFingerprint};
+let card = CardFingerprint { id: "a".into(), revision: 1 };
+let forged = AuthorizedCardAction { card, answer: 1 };
+```
+"#]
 #[derive(Debug)]
 pub struct AuthorizedCardAction<T> {
     card: CardFingerprint,

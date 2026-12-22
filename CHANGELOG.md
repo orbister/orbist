@@ -26,6 +26,7 @@
 - Keyboard settings name shortcut conflicts and let you reassign a key or test it safely. Panels previews changes on this computer and adapts to narrow windows.
 - Settings search, automation tabs, draft status, conditions and weekday labels follow the selected language.
 - **Show composer placement labels** — The Device, Cloud · Claude and Cloud · Codex placement buttons above the composer now display their visible labels with the selected choice highlighted in the accent colour, wrap cleanly for longer translations and reveal the provider sandbox summary without overlapping crew badges or the composer.
+- **Review a card before answering (#346, #347)** — Arrivals wait while you type. A single click works once the card has stayed in place for half a second. Keyboard answers require deliberate focus. Approvals show the command, computer, folder and warnings. Typed replies deny commands. The service checks what you reviewed before allowing a command, merge or deployment.
 
 #### Features
 
@@ -34,11 +35,6 @@
 - **Import an existing agent-home** — Preview files, profiles, tools and exclusions in Settings → Projects before copying to a new folder.
 - **Dictate requests on the desktop** — Connect an OpenAI-compatible transcription endpoint and speak your request.
 - **Switch first mates and motion from the toolbar** — Open the first-mate switcher, motion controls and shortcut help by mouse or keyboard. Pause all in the tray pauses automation until you resume it.
-
-#### Fixes
-
-- **Show composer placement labels** — The Device, Cloud · Claude and Cloud · Codex placement buttons above the composer now display their visible labels with the selected choice highlighted in the accent colour, wrap cleanly for longer translations and reveal the provider sandbox summary without overlapping crew badges or the composer.
-- **Keep cards from stealing focus or hiding commands (#346, #347)** — Arriving cards no longer open over a focused field or unsent draft; they raise the waiting count and announce politely instead. Automatically opened cards omit the scrim over the composer, focus the card container rather than an action button, and ignore Enter, Space and auto-repeated keys until explicitly opened or navigated. Command approvals now share one body in the card stack and task detail sheet with the command always open (keyboard-scrollable past 6 lines), risk in words with computer and folder, collapsed `Reply instead…`, consistent button order (`Deny`, `Always for this project`, `Allow once`), and a distinct `Deny` shortcut (`Ctrl+Shift+D` / `⌘⇧D`).
 
 ### Devices
 

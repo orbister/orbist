@@ -145,7 +145,7 @@ pub(super) fn answer(
                 | (DeliveryAction::Review, Step::Review)
         ) =>
         {
-            r.approved = true
+            r.approved = true;
         }
         _ => anyhow::bail!("Invalid delivery action"),
     }
