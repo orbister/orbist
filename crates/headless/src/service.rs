@@ -236,6 +236,32 @@ fn done<E: ToString>(outcome: Result<(), E>) -> LocalReply {
     outcome.map_or_else(|error| refused(&error), |()| LocalReply::Done)
 }
 
+#[cfg(target_os = "linux")]
+fn spawn_suspend_listener(reports: &mpsc::UnboundedSender<Report>) {
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        let sender = reports.downgrade();
+        runtime.spawn(async move {
+            if let Err(error) = suspend::listen(async move || {
+                let Some(reports) = sender.upgrade() else {
+                    return false;
+                };
+                let (ready, received) = tokio::sync::oneshot::channel();
+                if reports.send(Report::BeforeSleep(ready)).is_err() {
+                    return false;
+                }
+                let _ready =
+                    tokio::time::timeout(std::time::Duration::from_secs(10), received).await;
+                true
+            })
+            .await
+            {
+                orbist_trace::event!("recovery.suspend_unavailable");
+                orbist_trace::err!("Cannot watch for sleep: {error}");
+            }
+        });
+    }
+}
+
 impl Service {
     pub(crate) fn start(
         home: &mut Coordinator,
@@ -262,28 +288,7 @@ impl Service {
         let term = home.authority_generation();
         let (reports, received) = mpsc::unbounded_channel();
         #[cfg(target_os = "linux")]
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            let sender = reports.downgrade();
-            runtime.spawn(async move {
-                if let Err(error) = suspend::listen(async move || {
-                    let Some(reports) = sender.upgrade() else {
-                        return false;
-                    };
-                    let (ready, received) = tokio::sync::oneshot::channel();
-                    if reports.send(Report::BeforeSleep(ready)).is_err() {
-                        return false;
-                    }
-                    let _ready =
-                        tokio::time::timeout(std::time::Duration::from_secs(10), received).await;
-                    true
-                })
-                .await
-                {
-                    orbist_trace::event!("recovery.suspend_unavailable");
-                    orbist_trace::err!("Cannot watch for sleep: {error}");
-                }
-            });
-        }
+        spawn_suspend_listener(&reports);
         if term.is_some() {
             let setup = Setup {
                 data: &data,
