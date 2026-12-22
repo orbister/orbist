@@ -22,9 +22,7 @@ pub struct Scrubber {
     names: Vec<String>,
 }
 
-/// Shortest environment value treated as a secret; shorter values are common words.
 const SHORTEST_SECRET_ENV: usize = 8;
-/// Shortest home path or account name that is masked.
 const SHORTEST_PRIVATE: usize = 2;
 
 #[derive(Default)]
@@ -79,6 +77,7 @@ impl Scrubber {
     }
 
     pub fn new(secrets: impl IntoIterator<Item = SecretString>) -> Result<Self, BuildError> {
+        orbist_trace::skip!("Builds a matcher over secrets without recording them");
         let secrets: Vec<SecretString> = secrets
             .into_iter()
             .filter(|secret| !secret.expose_secret().is_empty())
@@ -90,10 +89,6 @@ impl Scrubber {
         })
     }
 
-    /// A scrubber for output that leaves the service, such as history exports and task
-    /// command output. Besides credential patterns it masks registered runtime secrets,
-    /// values of environment variables with secret-looking names, home directory paths,
-    /// and the system account and `accounts` names as whole words.
     pub fn private(accounts: impl IntoIterator<Item = String>) -> Result<Self, String> {
         orbist_trace::skip!("Builds a scrubber from private values without recording them");
         let mut secrets = KNOWN
@@ -254,8 +249,6 @@ impl Scrubber {
     }
 }
 
-/// Masks values given to secret-named keys in free text: `--token=v`, `API_KEY=v`
-/// and `--token v`.
 fn scrub_assignments(text: &str) -> String {
     orbist_trace::skip!("Pure masking of secret assignments; the text is not traced");
     let key = |key: &str| {
@@ -411,7 +404,13 @@ mod tests {
         assert!(masked.contains("and [masked], not orbiteers"), "{masked}");
         let plain = Scrubber::new([]).map_err(|error| error.to_string())?;
         let plain = plain.text(&text);
-        assert!(plain.value().as_str().unwrap_or_default().contains(sentinel));
+        assert!(
+            plain
+                .value()
+                .as_str()
+                .unwrap_or_default()
+                .contains(sentinel)
+        );
         Ok(())
     }
 

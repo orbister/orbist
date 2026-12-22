@@ -1,8 +1,5 @@
-//! Which Git commands the owner may run on a selected repository, and which need confirmation.
-
 use std::fmt;
 
-/// Ordinary Git subcommands accepted as the first argument.
 const SUBCOMMANDS: &[&str] = &[
     "add",
     "blame",
@@ -36,7 +33,6 @@ const SUBCOMMANDS: &[&str] = &[
     "tag",
 ];
 
-/// Long options that start another program or write outside the repository.
 const PROGRAM_OPTIONS: &[&str] = &[
     "upload-pack",
     "receive-pack",
@@ -47,7 +43,6 @@ const PROGRAM_OPTIONS: &[&str] = &[
     "output",
 ];
 
-/// What a destructive Git command would lose.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GitLoss {
     TrackedChanges,
@@ -72,14 +67,10 @@ impl fmt::Display for GitLoss {
     }
 }
 
-/// How a permitted Git command affects existing work.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GitEffect {
-    /// Keeps existing work.
     Keeps,
-    /// Always discards or overwrites this work.
     Discards(GitLoss),
-    /// Overwrites uncommitted changes when the working tree has any.
     OverChanges,
 }
 
@@ -103,7 +94,10 @@ impl fmt::Display for GitRefusal {
             ),
             Self::Subcommand(name) => write!(f, "git {name} is not an allowed subcommand"),
             Self::ProgramOption(option) => {
-                write!(f, "{option} runs another program or writes outside the repository")
+                write!(
+                    f,
+                    "{option} runs another program or writes outside the repository"
+                )
             }
             Self::Unconfirmed { command, loss } => write!(
                 f,
@@ -121,7 +115,6 @@ fn long_name(argument: &str) -> Option<&str> {
     Some(name.split_once('=').map_or(name, |(name, _)| name))
 }
 
-/// Whether `argument` names `option` or an abbreviation Git would accept for it.
 fn is_long(argument: &str, option: &str) -> bool {
     orbist_trace::skip!("Pure option matching over Git arguments");
     long_name(argument).is_some_and(|name| !name.is_empty() && option.starts_with(name))
@@ -139,10 +132,6 @@ fn has_short(argument: &str, letter: char) -> bool {
     short_cluster(argument).is_some_and(|cluster| cluster.contains(letter))
 }
 
-/// Checks a Git argument list and returns how it affects existing work.
-///
-/// The first argument must be an allowed subcommand. Options before `--` must not start
-/// another program or write outside the repository.
 pub fn classify_git(arguments: &[&str]) -> Result<GitEffect, GitRefusal> {
     orbist_trace::skip!("Pure Git argument classification; the service records the outcome");
     let Some((&command, rest)) = arguments.split_first() else {
@@ -222,7 +211,6 @@ pub fn classify_git(arguments: &[&str]) -> Result<GitEffect, GitRefusal> {
     Ok(effect)
 }
 
-/// Decides whether a classified Git command may run now.
 pub fn admit_git(
     arguments: &[&str],
     working_changes: bool,
@@ -269,14 +257,24 @@ mod tests {
 
     #[test]
     fn only_ordinary_subcommands_run() {
-        for command in ["config", "submodule", "bisect", "archive", "clone", "filter-branch"] {
+        for command in [
+            "config",
+            "submodule",
+            "bisect",
+            "archive",
+            "clone",
+            "filter-branch",
+        ] {
             assert_eq!(
                 classify_git(&[command]),
                 Err(GitRefusal::Subcommand(command.to_owned()))
             );
         }
         assert_eq!(classify_git(&["status"]), Ok(GitEffect::Keeps));
-        assert_eq!(classify_git(&["log", "--oneline", "-5"]), Ok(GitEffect::Keeps));
+        assert_eq!(
+            classify_git(&["log", "--oneline", "-5"]),
+            Ok(GitEffect::Keeps)
+        );
     }
 
     #[test]
@@ -298,7 +296,10 @@ mod tests {
                 "{arguments:?}"
             );
         }
-        assert_eq!(classify_git(&["diff", "--no-ext-diff"]), Ok(GitEffect::Keeps));
+        assert_eq!(
+            classify_git(&["diff", "--no-ext-diff"]),
+            Ok(GitEffect::Keeps)
+        );
         assert_eq!(
             classify_git(&["log", "--", "--output=x"]),
             Ok(GitEffect::Keeps)
@@ -308,26 +309,62 @@ mod tests {
     #[test]
     fn destructive_commands_name_their_loss() {
         let table: &[(&[&str], GitEffect)] = &[
-            (&["reset", "--hard"], GitEffect::Discards(GitLoss::TrackedChanges)),
-            (&["reset", "--ha", "HEAD~1"], GitEffect::Discards(GitLoss::TrackedChanges)),
+            (
+                &["reset", "--hard"],
+                GitEffect::Discards(GitLoss::TrackedChanges),
+            ),
+            (
+                &["reset", "--ha", "HEAD~1"],
+                GitEffect::Discards(GitLoss::TrackedChanges),
+            ),
             (&["reset", "HEAD~1"], GitEffect::Keeps),
-            (&["clean", "-fd"], GitEffect::Discards(GitLoss::UntrackedFiles)),
+            (
+                &["clean", "-fd"],
+                GitEffect::Discards(GitLoss::UntrackedFiles),
+            ),
             (&["clean", "-n"], GitEffect::Keeps),
-            (&["push", "--force"], GitEffect::Discards(GitLoss::RemoteCommits)),
-            (&["push", "-f", "origin", "main"], GitEffect::Discards(GitLoss::RemoteCommits)),
-            (&["push", "origin", "+main"], GitEffect::Discards(GitLoss::RemoteCommits)),
-            (&["push", "origin", ":old"], GitEffect::Discards(GitLoss::RemoteCommits)),
-            (&["push", "--force-with-lease"], GitEffect::Discards(GitLoss::RemoteCommits)),
+            (
+                &["push", "--force"],
+                GitEffect::Discards(GitLoss::RemoteCommits),
+            ),
+            (
+                &["push", "-f", "origin", "main"],
+                GitEffect::Discards(GitLoss::RemoteCommits),
+            ),
+            (
+                &["push", "origin", "+main"],
+                GitEffect::Discards(GitLoss::RemoteCommits),
+            ),
+            (
+                &["push", "origin", ":old"],
+                GitEffect::Discards(GitLoss::RemoteCommits),
+            ),
+            (
+                &["push", "--force-with-lease"],
+                GitEffect::Discards(GitLoss::RemoteCommits),
+            ),
             (&["push", "origin", "main"], GitEffect::Keeps),
-            (&["branch", "-D", "topic"], GitEffect::Discards(GitLoss::BranchCommits)),
-            (&["branch", "-d", "-f", "topic"], GitEffect::Discards(GitLoss::BranchCommits)),
+            (
+                &["branch", "-D", "topic"],
+                GitEffect::Discards(GitLoss::BranchCommits),
+            ),
+            (
+                &["branch", "-d", "-f", "topic"],
+                GitEffect::Discards(GitLoss::BranchCommits),
+            ),
             (&["branch", "-d", "topic"], GitEffect::Keeps),
             (&["stash", "drop"], GitEffect::Discards(GitLoss::Stashes)),
             (&["stash"], GitEffect::Keeps),
-            (&["rm", "-f", "a"], GitEffect::Discards(GitLoss::TrackedChanges)),
+            (
+                &["rm", "-f", "a"],
+                GitEffect::Discards(GitLoss::TrackedChanges),
+            ),
             (&["checkout", "--", "a"], GitEffect::OverChanges),
             (&["restore", "a"], GitEffect::OverChanges),
-            (&["switch", "--discard-changes", "main"], GitEffect::OverChanges),
+            (
+                &["switch", "--discard-changes", "main"],
+                GitEffect::OverChanges,
+            ),
             (&["switch", "main"], GitEffect::Keeps),
         ];
         for (arguments, effect) in table {
@@ -367,14 +404,22 @@ mod proofs {
     use super::*;
 
     const WORDS: &[&str] = &[
-        "status", "reset", "--hard", "-c", "--upload-pack", "--", "push", "-f", "x", "checkout",
+        "status",
+        "reset",
+        "--hard",
+        "-c",
+        "--upload-pack",
+        "--",
+        "push",
+        "-f",
+        "x",
+        "checkout",
     ];
 
-    /// No argument list of up to three words starting with an option is admitted, and every
-    /// admitted destructive list was confirmed.
     #[kani::proof]
     #[kani::unwind(6)]
     fn admitted_git_never_starts_with_an_option_or_skips_confirmation() {
+        orbist_trace::skip!("Bounded proof harness; it records nothing");
         let length: usize = kani::any();
         kani::assume(length <= 3);
         let mut arguments = [""; 3];

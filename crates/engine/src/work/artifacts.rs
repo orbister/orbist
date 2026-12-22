@@ -144,8 +144,6 @@ fn confined(root: &Path, name: &str) -> Result<File, ArtifactError> {
     Ok(open_beneath(&root, relative)?)
 }
 
-/// Opens a file to share: inside `root`, and never a `.env` file or anything in `.git`,
-/// whether named directly or through a link.
 fn shareable(root: &Path, name: &str) -> Result<File, ArtifactError> {
     orbist_trace::skip!("Workspace paths are private");
     let canonical = root.canonicalize()?;
@@ -629,16 +627,22 @@ pub fn share_file(
     name: &str,
 ) -> Result<(), ArtifactError> {
     orbist_trace::skip!("Delegates to share, which commits and traces publication");
-    share(home, task, Artifact::File(&file_id(name)), root, name, None, false)
+    share(
+        home,
+        task,
+        Artifact::File(&file_id(name)),
+        root,
+        name,
+        None,
+        false,
+    )
 }
 
-/// A journal key segment for a shared file name. Distinct names give distinct ids.
 fn file_id(name: &str) -> String {
     orbist_trace::skip!("Pure artifact id encoding");
     name.replace('%', "%25").replace('/', "%2F")
 }
 
-/// Whether a path inside a project names a `.env` file or anything in `.git`.
 fn private_path(relative: &Path) -> bool {
     orbist_trace::skip!("Pure check of a path inside the project");
     relative.components().any(|part| {

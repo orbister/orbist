@@ -91,9 +91,17 @@ fn command_output_and_history_export_mask_registered_secrets() {
     let folder = tempfile::tempdir().unwrap();
     let (mut home, mut service) = open(folder.path());
     execution::Scrubber::protect(&SecretString::from(SECRET.to_owned()));
-    let task = submit(&mut home, &mut service, "secret", &format!("use {SECRET} here"));
+    let task = submit(
+        &mut home,
+        &mut service,
+        "secret",
+        &format!("use {SECRET} here"),
+    );
     give_run_directory(&mut home, &task, &folder.path().join("run"));
-    assert_eq!(call(&mut home, &mut service, allow(&task)), LocalReply::Done);
+    assert_eq!(
+        call(&mut home, &mut service, allow(&task)),
+        LocalReply::Done
+    );
 
     let ran = output(call(
         &mut home,
@@ -120,7 +128,10 @@ fn a_command_grant_covers_only_its_task_and_withdrawal_leaves_none() {
     give_run_directory(&mut home, &granted, &data.join("granted"));
     give_run_directory(&mut home, &other, &data.join("other"));
 
-    assert_eq!(call(&mut home, &mut service, allow(&granted)), LocalReply::Done);
+    assert_eq!(
+        call(&mut home, &mut service, allow(&granted)),
+        LocalReply::Done
+    );
     assert!(desktop::task_commands_allowed(data, &granted).unwrap());
     assert!(!desktop::task_commands_allowed(data, &other).unwrap());
     let journal = Store::open(&data.join("commands.redb")).unwrap();
@@ -171,7 +182,10 @@ fn commands_need_a_known_task_with_a_run_directory() {
 
     for (task, reason) in [
         ("unknown", "no such task: unknown".to_owned()),
-        (waiting.as_str(), format!("task {waiting} has no run directory")),
+        (
+            waiting.as_str(),
+            format!("task {waiting} has no run directory"),
+        ),
     ] {
         assert_eq!(refusal(call(&mut home, &mut service, allow(task))), reason);
         assert_eq!(

@@ -536,7 +536,11 @@ pub fn run_git(
         orbist_trace::event!("git.refused", "reason": "arguments");
     })?;
     let changes = effect == orbist_policy::GitEffect::OverChanges
-        && !git(repository, &["status", "--porcelain", "--untracked-files=no"])?.is_empty();
+        && !git(
+            repository,
+            &["status", "--porcelain", "--untracked-files=no"],
+        )?
+        .is_empty();
     orbist_policy::admit_git(arguments, changes, confirmed).inspect_err(|_| {
         orbist_trace::event!("git.refused", "reason": "unconfirmed");
     })?;

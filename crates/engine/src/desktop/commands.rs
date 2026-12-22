@@ -18,13 +18,11 @@ fn open_journal(data: &Path) -> Result<Store, String> {
     Store::open(&data.join(JOURNAL_FILE)).map_err(|error| error.to_string())
 }
 
-/// The policy action that one task's command grant allows; no grant covers another task.
 fn task_action(task: &str) -> String {
     orbist_trace::skip!("Pure journal key for a task's command grant");
     format!("{ACTION}/{task}")
 }
 
-/// The run directory of a known task. Commands never run anywhere else.
 fn run_directory(home: &Coordinator, task: &str) -> Result<PathBuf, String> {
     orbist_trace::skip!("Read-only task and run lookup; callers record refusals");
     if super::task_of(home, task)
@@ -75,13 +73,13 @@ pub fn withdraw_task_commands(
     Ok(())
 }
 
-/// Whether a task's command grant is in force in the policy journal.
 pub fn task_commands_allowed(data: &Path, task: &str) -> Result<bool, String> {
     orbist_trace::skip!("Read-only grant lookup");
     let journal = open_journal(data)?;
-    Ok(execution::permission(&journal, &task_action(task))
-        .map_err(|error| error.to_string())?
-        == Permission::Allow)
+    Ok(
+        execution::permission(&journal, &task_action(task)).map_err(|error| error.to_string())?
+            == Permission::Allow,
+    )
 }
 
 pub fn run_task_command(
@@ -135,8 +133,6 @@ pub fn run_task_command(
     Ok(ran)
 }
 
-/// A scrubber for output that leaves the service: registered secrets, secret-named
-/// environment values, home paths, and system and provider account names.
 fn private_scrubber(home: &Coordinator) -> Result<execution::Scrubber, String> {
     orbist_trace::skip!("Builds a scrubber from private values without recording them");
     let accounts = super::catalog::account_names(home).map_err(|error| error.to_string())?;

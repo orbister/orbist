@@ -4,6 +4,7 @@
 mod support;
 
 use std::{
+    fmt::Write as _,
     fs,
     path::Path,
     process::{Command, Output},
@@ -67,7 +68,11 @@ fn cli_ok(state: &Path, args: &[&str]) {
 fn refused(output: &Output, reason: &str) {
     assert!(!output.status.success(), "{}", text(output));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains(reason), "expected {reason:?}: {}", text(output));
+    assert!(
+        stderr.contains(reason),
+        "expected {reason:?}: {}",
+        text(output)
+    );
 }
 
 fn cli_refused(state: &Path, args: &[&str], reason: &str) {
@@ -121,7 +126,12 @@ fn landed(client: &mut Client, tasks: &[&str]) {
 }
 
 fn check_commands(state: &Path, task: &str, other: &str) {
-    let run = |task: &str, command: &str| cli(state, &["command", "run", "--task", task, "--command", command]);
+    let run = |task: &str, command: &str| {
+        cli(
+            state,
+            &["command", "run", "--task", task, "--command", command],
+        )
+    };
     refused(&run(task, "echo no"), "the task has no command grant");
     cli_refused(
         state,
@@ -144,7 +154,10 @@ fn check_commands(state: &Path, task: &str, other: &str) {
     cli_ok(state, &["command", "withdraw", "--task", task]);
     let record = cli_json(state, &["command", "record", "--task", task]);
     assert_eq!(record["granted"], false, "{record}");
-    refused(&run(task, "echo blocked"), "the command grant was withdrawn");
+    refused(
+        &run(task, "echo blocked"),
+        "the command grant was withdrawn",
+    );
 }
 
 fn check_history(state: &Path, pinned: &str, expired: &str) {
@@ -206,7 +219,11 @@ fn lessons_commands_history_and_scrubbed_export_work_through_cli() {
         &["lesson", "teach", "--project", "1", "--lesson", lesson],
     );
     let recalled = cli_json(&state, &["lesson", "recall", "--project", "1"]);
-    assert_eq!(recalled["applicable"], serde_json::json!([lesson]), "{recalled}");
+    assert_eq!(
+        recalled["applicable"],
+        serde_json::json!([lesson]),
+        "{recalled}"
+    );
     assert!(recalled["episodes"].is_array(), "{recalled}");
 
     check_commands(&state, &pinned, &other);
@@ -226,13 +243,18 @@ fn check_git_cli(state: &Path, repo: &Path) -> Value {
         "{listed}"
     );
 
-    let head = succeeded(&git_cli(state, &target, &[], &["rev-parse", "--abbrev-ref", "HEAD"]));
+    let head = succeeded(&git_cli(
+        state,
+        &target,
+        &[],
+        &["rev-parse", "--abbrev-ref", "HEAD"],
+    ));
     assert_eq!(head["output"].as_str().unwrap().trim(), "main");
 
-    let mut stale = target.clone();
-    stale["revision"] = Value::from(target["revision"].as_u64().unwrap() + 1);
+    let mut outdated = target.clone();
+    outdated["revision"] = Value::from(target["revision"].as_u64().unwrap() + 1);
     refused(
-        &git_cli(state, &stale, &[], &["status"]),
+        &git_cli(state, &outdated, &[], &["status"]),
         "the selection changed since this action was prepared",
     );
 
@@ -243,16 +265,31 @@ fn check_git_cli(state: &Path, repo: &Path) -> Value {
     let upload = format!("--upload-pack={touch}");
     let (output, touch, upload) = (output.as_str(), touch.as_str(), upload.as_str());
     for (arguments, reason) in [
-        (vec!["-c", "core.pager=touch planted", "status"], "is a Git option"),
+        (
+            vec!["-c", "core.pager=touch planted", "status"],
+            "is a Git option",
+        ),
         (vec!["-C", "/", "status"], "is a Git option"),
         (vec!["--git-dir=/tmp", "status"], "is a Git option"),
         (vec!["--work-tree", "/tmp", "status"], "is a Git option"),
         (vec!["--exec-path=/tmp", "status"], "is a Git option"),
-        (vec!["--config-env=core.pager=HOME", "log"], "is a Git option"),
-        (vec!["config", "core.sshCommand", "sh"], "not an allowed subcommand"),
-        (vec!["submodule", "foreach", "sh"], "not an allowed subcommand"),
+        (
+            vec!["--config-env=core.pager=HOME", "log"],
+            "is a Git option",
+        ),
+        (
+            vec!["config", "core.sshCommand", "sh"],
+            "not an allowed subcommand",
+        ),
+        (
+            vec!["submodule", "foreach", "sh"],
+            "not an allowed subcommand",
+        ),
         (vec!["fetch", upload, "."], "runs another program"),
-        (vec!["push", "--receive-pack", touch, "."], "runs another program"),
+        (
+            vec!["push", "--receive-pack", touch, "."],
+            "runs another program",
+        ),
         (vec!["push", "--exec", touch, "."], "runs another program"),
         (vec!["rebase", "-x", touch, "HEAD"], "runs another program"),
         (vec!["log", output], "writes outside the repository"),
@@ -279,7 +316,12 @@ fn check_git_cli(state: &Path, repo: &Path) -> Value {
         fs::read_to_string(repo.join("README.md")).unwrap(),
         "# Local edit\n"
     );
-    succeeded(&git_cli(state, &target, &["--confirm"], &["reset", "--hard"]));
+    succeeded(&git_cli(
+        state,
+        &target,
+        &["--confirm"],
+        &["reset", "--hard"],
+    ));
     assert_eq!(
         fs::read_to_string(repo.join("README.md")).unwrap(),
         "# Test repo\n"
@@ -294,7 +336,10 @@ fn check_artifacts(state: &Path, repo: &Path, task: &str) {
     fs::write(repo.join("a_b"), "flat 262\n").unwrap();
     fs::write(repo.join(".env"), "TOKEN=env-secret-262\n").unwrap();
     for name in ["note.txt", "a/b", "a_b"] {
-        cli_ok(state, &["artifact", "share", "--task", task, "--name", name]);
+        cli_ok(
+            state,
+            &["artifact", "share", "--task", task, "--name", name],
+        );
     }
     for (name, content) in [
         ("note.txt", "artifact body 262\n"),
@@ -326,7 +371,14 @@ fn check_spec(state: &Path, client: &mut Client, repo: &Path, task: &str) {
     cli_ok(
         state,
         &[
-            "spec", "publish", "--project", "1", "--update", "u-cli-1", "--content", spec,
+            "spec",
+            "publish",
+            "--project",
+            "1",
+            "--update",
+            "u-cli-1",
+            "--content",
+            spec,
         ],
     );
     assert_eq!(
@@ -352,22 +404,37 @@ fn check_spec(state: &Path, client: &mut Client, repo: &Path, task: &str) {
     assert!(exported.contains("note.txt matched"), "{exported}");
 
     assert_eq!(
-        client.call(&LocalRequest::Fleet(fleet::Action::Learning { enabled: true })),
+        client.call(&LocalRequest::Fleet(fleet::Action::Learning {
+            enabled: true
+        })),
         LocalReply::Done
     );
     for evidence in ["operator review", "second review"] {
         cli_ok(
             state,
             &[
-                "spec", "correction", "--project", "1", "--text", "keep summaries short",
-                "--evidence", evidence,
+                "spec",
+                "correction",
+                "--project",
+                "1",
+                "--text",
+                "keep summaries short",
+                "--evidence",
+                evidence,
             ],
         );
         cli_ok(
             state,
             &[
-                "spec", "failure", "--project", "1", "--text", "missing confirm flag",
-                "--evidence", evidence, "--reproducible",
+                "spec",
+                "failure",
+                "--project",
+                "1",
+                "--text",
+                "missing confirm flag",
+                "--evidence",
+                evidence,
+                "--reproducible",
             ],
         );
     }
@@ -424,21 +491,76 @@ fn git_artifacts_and_spec_actions_work_through_cli() {
     check_spec(&state, &mut client, &repo, &task);
 }
 
-/// Owner requests a managed run sends through the CLI binary, by output file name.
 const MANAGED: &[(&str, &[&str])] = &[
-    ("teach", &["lesson", "teach", "--project", "1", "--lesson", "managed lesson"]),
-    ("allow", &["command", "allow", "--task", "t1", "--limit", "9"]),
+    (
+        "teach",
+        &[
+            "lesson",
+            "teach",
+            "--project",
+            "1",
+            "--lesson",
+            "managed lesson",
+        ],
+    ),
+    (
+        "allow",
+        &["command", "allow", "--task", "t1", "--limit", "9"],
+    ),
     ("withdraw", &["command", "withdraw", "--task", "t1"]),
     ("pin", &["history", "pin", "--task", "t1"]),
     ("close", &["history", "close", "--task", "t1", "--at", "1"]),
-    ("retain", &["history", "retain", "--cutoff", "10", "--confirm"]),
+    (
+        "retain",
+        &["history", "retain", "--cutoff", "10", "--confirm"],
+    ),
     ("export", &["history", "export"]),
-    ("share", &["artifact", "share", "--task", "t1", "--name", "x"]),
+    (
+        "share",
+        &["artifact", "share", "--task", "t1", "--name", "x"],
+    ),
     ("open", &["artifact", "open", "--task", "t1", "--name", "x"]),
     ("repositories", &["repositories", "--project", "1"]),
-    ("publish", &["spec", "publish", "--project", "1", "--update", "u", "--content", "c"]),
-    ("correction", &["spec", "correction", "--project", "1", "--text", "t", "--evidence", "e"]),
-    ("failure", &["spec", "failure", "--project", "1", "--text", "t", "--evidence", "e", "--reproducible"]),
+    (
+        "publish",
+        &[
+            "spec",
+            "publish",
+            "--project",
+            "1",
+            "--update",
+            "u",
+            "--content",
+            "c",
+        ],
+    ),
+    (
+        "correction",
+        &[
+            "spec",
+            "correction",
+            "--project",
+            "1",
+            "--text",
+            "t",
+            "--evidence",
+            "e",
+        ],
+    ),
+    (
+        "failure",
+        &[
+            "spec",
+            "failure",
+            "--project",
+            "1",
+            "--text",
+            "t",
+            "--evidence",
+            "e",
+            "--reproducible",
+        ],
+    ),
 ];
 
 fn managed_agent(state: &Path, out: &Path) -> String {
@@ -448,10 +570,12 @@ fn managed_agent(state: &Path, out: &Path) -> String {
     let mut script = String::from("read line\n");
     let mut call = |name: &str, args: String| {
         let file = quote(&format!("{out}/{name}"));
-        script.push_str(&format!(
-            "{} {args} >{file}.out 2>{file}.err; echo $? >{file}.code\n",
+        writeln!(
+            script,
+            "{} {args} >{file}.out 2>{file}.err; echo $? >{file}.code",
             quote(CLI)
-        ));
+        )
+        .unwrap();
     };
     for &(name, args) in MANAGED {
         let args: Vec<String> = args.iter().map(|arg| quote(arg)).collect();
@@ -461,7 +585,7 @@ fn managed_agent(state: &Path, out: &Path) -> String {
         "git",
         format!("git --project 1 --repository 0 --revision 0 --state {state} -- status"),
     );
-    script.push_str(&format!("touch {}\n", quote(&format!("{out}/done"))));
+    writeln!(script, "touch {}", quote(&format!("{out}/done"))).unwrap();
     script.push_str(&QUICK_AGENT["read line\n".len()..]);
     script
 }
@@ -476,7 +600,12 @@ fn managed_runs_are_refused_owner_requests_that_the_owner_can_make() {
     let (_home, _) = coordinator(&state, &bin, &[]);
     let mut client = Client::connect(&state);
 
-    let task = submit(&mut client, "managed", NavigationTarget::Global, "try owner requests");
+    let task = submit(
+        &mut client,
+        "managed",
+        NavigationTarget::Global,
+        "try owner requests",
+    );
     assert_eq!(task, "t1");
     landed(&mut client, &[task.as_str()]);
     assert!(out.join("done").exists());
@@ -494,7 +623,14 @@ fn managed_runs_are_refused_owner_requests_that_the_owner_can_make() {
     assert_eq!(recalled["applicable"], serde_json::json!([]), "{recalled}");
     cli_ok(
         &state,
-        &["lesson", "teach", "--project", "1", "--lesson", "owner lesson"],
+        &[
+            "lesson",
+            "teach",
+            "--project",
+            "1",
+            "--lesson",
+            "owner lesson",
+        ],
     );
     let recalled = cli_json(&state, &["lesson", "recall", "--project", "1"]);
     assert_eq!(
