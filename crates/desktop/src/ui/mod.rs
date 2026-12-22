@@ -2393,17 +2393,10 @@ impl Shell {
                 true
             }
             Intent::ConfirmReset => {
-                let scopes: Vec<String> = [
-                    "engine",
-                    "attempts",
-                    "requests",
-                    "approvals",
-                    "effects",
-                    "checkpoints",
-                ]
-                .into_iter()
-                .map(str::to_owned)
-                .collect();
+                let scopes: Vec<String> = crate::pages::RESET_SCOPES
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect();
                 match self.workspace.reset_data(&scopes, &scopes) {
                     Ok(()) => {
                         self.pages.destructive = None;

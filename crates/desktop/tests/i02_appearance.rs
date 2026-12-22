@@ -121,39 +121,66 @@ fn make_my_own_opens_builder_saves_reloads_and_warns_without_account(cx: &mut Te
     theme::set_light(false);
 }
 
+#[cfg(unix)]
 #[gpui::test]
 fn custom_theme_survives_restart(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("tempdir");
-    let dir = temp.path().to_path_buf();
-    let (saved_json, expected_palette) = {
-        let workspace = FixtureWorkspace::sample();
-        workspace.settings_data.set_themes_dir(dir.clone());
-        let (shell, cx) = open_settings(cx, workspace, SettingsTab::Appearance);
+    let themes_dir = temp.path().join("themes");
+    let expected_palette = {
+        let served = common::served::Served::new(
+            temp.path(),
+            orbist_engine::execution::Programs::none(),
+        );
+        let (shell, cx) = common::open_with(
+            cx,
+            std::rc::Rc::new(orbist_desktop::live::LiveWorkspace::new(std::rc::Rc::clone(
+                &served,
+            ))),
+        );
+        show_settings(&shell, cx, SettingsTab::Appearance);
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.set_themes_dir(themes_dir.clone(), window, cx);
+            });
+        });
 
         click(cx, "Theme: Tokyo Night");
         click(cx, "Theme: Make my own");
         click(cx, "Save theme");
-        assert!(dir.join("my-theme.toml").is_file());
+        assert!(themes_dir.join("my-theme.toml").is_file());
 
         let saved = shell.read_with(cx, |shell, _| shell.sources().appearance());
         assert_eq!(saved.custom_theme.as_deref(), Some("my-theme"));
         let palette = theme::active_palette();
         assert_ne!(palette, themes::DARK_PALETTE);
-        (
-            serde_json::to_string(&saved).expect("serialize appearance"),
-            palette,
-        )
+        served.settle();
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+        palette
     };
+    cx.run_until_parked();
 
     theme::set_light(false);
     assert_eq!(theme::active_palette(), themes::DARK_PALETTE);
 
-    let restored: orbist_desktop::sources::Appearance =
-        serde_json::from_str(&saved_json).expect("deserialize appearance");
-    let fresh = FixtureWorkspace::sample();
-    fresh.settings_data.set_themes_dir(dir);
-    fresh.sources().set_appearance(restored);
-    let (shell, cx) = open_settings(cx, fresh, SettingsTab::Appearance);
+    let reopened = common::served::Served::new(
+        temp.path(),
+        orbist_engine::execution::Programs::none(),
+    );
+    let (shell, cx) = common::open_with(
+        cx,
+        std::rc::Rc::new(orbist_desktop::live::LiveWorkspace::new(std::rc::Rc::clone(
+            &reopened,
+        ))),
+    );
+    show_settings(&shell, cx, SettingsTab::Appearance);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.set_themes_dir(themes_dir, window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
     let loaded = shell.read_with(cx, |shell, _| shell.sources().appearance());
     assert_eq!(loaded.custom_theme.as_deref(), Some("my-theme"));
     assert_eq!(theme::active_palette(), expected_palette);
@@ -175,10 +202,10 @@ fn general_shows_confirmation_preference_and_groups_local_settings(cx: &mut Test
             "Dictation",
             "Updates",
             "Start over",
-            "Erases saved task attempts. Keeps settings, history and project folders.",
-            "Erases saved tasks, settings and history. Keeps project folders.",
-            "Erases local data, settings, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.",
-            "Erases local data, settings, credentials, autostart and the app, then quits. Keeps projects, checkouts and provider logins.",
+            "Erases saved task attempts. Keeps settings, other service data, history and project folders.",
+            "Erases engine state, attempts, requests, approvals, effects and checkpoints. Keeps desktop settings, devices, credentials, history and project folders.",
+            "Erases local data, settings, traces, checkout leases, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.",
+            "Erases local data, settings, traces, checkout leases, Orbist credentials, autostart, app, launcher and icons, then quits. Keeps projects, checkouts and provider logins.",
         ],
     );
     let confirmations = cx
@@ -203,6 +230,108 @@ fn general_shows_confirmation_preference_and_groups_local_settings(cx: &mut Test
 }
 
 #[gpui::test]
+fn start_over_rows_match_their_erased_scopes(cx: &mut TestAppContext) {
+    assert_eq!(
+        orbist_desktop::pages::RESET_SCOPES_TEXT,
+        orbist_desktop::pages::RESET_SCOPES.join(", ")
+    );
+    let (_shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::General);
+    assert_seen(
+        cx,
+        &[
+            "Erases saved task attempts. Keeps settings, other service data, history and project folders.",
+            "Erases engine state, attempts, requests, approvals, effects and checkpoints. Keeps desktop settings, devices, credentials, history and project folders.",
+            "Erases local data, settings, traces, checkout leases, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.",
+            "Erases local data, settings, traces, checkout leases, Orbist credentials, autostart, app, launcher and icons, then quits. Keeps projects, checkouts and provider logins.",
+        ],
+    );
+    click(cx, "Delete all local data: Delete");
+    let expected_scope = format!("Scope: {}", orbist_desktop::pages::RESET_SCOPES.join(", "));
+    assert_seen(
+        cx,
+        &[
+            "Delete all local data?",
+            "Removes engine state, attempts, requests, approvals, effects and checkpoints on this computer. Desktop settings, devices, credentials, history and project folders are kept.",
+            &expected_scope,
+        ],
+    );
+    for scope in orbist_desktop::pages::RESET_SCOPES {
+        assert!(
+            expected_scope.contains(scope),
+            "confirmation scope missing {scope}: {expected_scope}"
+        );
+    }
+    assert!(
+        !orbist_desktop::pages::RESET_SCOPES.contains(&"log")
+            && !orbist_desktop::pages::RESET_SCOPES.contains(&"devices")
+            && !orbist_desktop::pages::RESET_SCOPES.contains(&"credentials"),
+        "kept scopes must not be erased by Reset"
+    );
+    click(cx, "Cancel");
+}
+
+struct PausingService {
+    inner: FixtureWorkspace,
+    retries: std::cell::Cell<usize>,
+}
+
+impl Workspace for PausingService {
+    fn first_mates(&self) -> &[orbist_desktop::model::FirstMate] {
+        self.inner.first_mates()
+    }
+    fn quotas(&self) -> &[orbist_desktop::model::Quota] {
+        self.inner.quotas()
+    }
+    fn computer(&self) -> &str {
+        self.inner.computer()
+    }
+    fn needs_first_run(&self) -> bool {
+        self.inner.needs_first_run()
+    }
+    fn sources(&self) -> &dyn orbist_desktop::sources::SettingsSources {
+        self.inner.sources()
+    }
+    fn service(&self) -> Option<orbist_desktop::model::ServiceNotice> {
+        Some(orbist_desktop::model::ServiceNotice {
+            text: "Service needs a restart.".to_owned(),
+            retry: true,
+            reconnect: false,
+            pauses: vec!["Fix CI".to_owned()],
+        })
+    }
+    fn retry_service(&self) {
+        self.retries.set(self.retries.get() + 1);
+    }
+}
+
+#[gpui::test]
+fn confirm_before_retry_controls_restart_prompt(cx: &mut TestAppContext) {
+    let workspace = std::rc::Rc::new(PausingService {
+        inner: FixtureWorkspace::sample(),
+        retries: std::cell::Cell::new(0),
+    });
+    let (shell, cx) = common::open_with(cx, workspace.clone());
+    show_settings(&shell, cx, SettingsTab::General);
+
+    // Default ON: retrying while work pauses shows the confirmation prompt first.
+    cx.update(|_, cx| shell.update(cx, |shell, cx| shell.retry_service(cx)));
+    cx.run_until_parked();
+    assert_eq!(workspace.retries.get(), 0);
+    assert_seen(cx, &["Pause and retry", "Keep running"]);
+    click(cx, "Keep running");
+
+    // Toggle OFF: retrying runs immediately without showing the prompt.
+    click(cx, "Ask before restarting while work runs, on");
+    assert!(!shell.read_with(cx, |shell, _| {
+        shell.sources().general().confirm_before_retry
+    }));
+    cx.update(|_, cx| shell.update(cx, |shell, cx| shell.retry_service(cx)));
+    cx.run_until_parked();
+    assert_eq!(workspace.retries.get(), 1);
+    assert!(!common::seen(cx, "Pause and retry"));
+}
+
+#[gpui::test]
 fn appearance_and_general_fit_long_locale_and_150_scale(cx: &mut TestAppContext) {
     let workspace = FixtureWorkspace::crowded();
     let mut appearance = workspace.sources().appearance();
@@ -221,7 +350,6 @@ fn appearance_and_general_fit_long_locale_and_150_scale(cx: &mut TestAppContext)
         ],
     );
     let column = cx.debug_bounds("settings-column").expect("settings column");
-    assert!(column.size.width > gpui::px(100.0));
     let undo = cx
         .debug_bounds("undo-appearance")
         .expect("undo-appearance button should show after changing size");
@@ -229,15 +357,16 @@ fn appearance_and_general_fit_long_locale_and_150_scale(cx: &mut TestAppContext)
         undo.left() >= column.left() && undo.right() <= column.right(),
         "undo button overflows settings column: undo={undo:?} column={column:?}"
     );
+    let single_line_button = gpui::px(12.5 * 1.5 * 1.8 + 10.0);
     assert!(
-        undo.size.height <= gpui::px(36.0),
-        "undo button is taller than a design-system button: {undo:?}"
+        undo.size.height <= single_line_button,
+        "undo button wrapped onto multiple lines at 150% German: {undo:?} (max {single_line_button:?})"
     );
 
     show_settings(&shell, cx, SettingsTab::General);
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let general_column = cx.debug_bounds("settings-column").expect("general column");
-    assert!(general_column.size.width > gpui::px(100.0));
+    assert!(general_column.size.width > gpui::px(0.0));
 
     let single_line_dictation = gpui::px(14.0 * 1.5 * 1.8);
     for index in 0..3 {

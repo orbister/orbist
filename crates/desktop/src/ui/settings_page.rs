@@ -466,12 +466,7 @@ fn setting(row: &SettingsRow, first: bool, cx: &mut Context<Shell>) -> AnyElemen
                         .text_color(if danger { theme::lava() } else { theme::text() })
                         .child(row.label.clone()),
                 )
-                .children(row.hint.clone().map(|hint| {
-                    div()
-                        .text_size(size_of(12.5))
-                        .text_color(theme::quiet())
-                        .child(hint)
-                })),
+                .children(row.hint.clone().map(boards::quiet)),
         )
         .children(row.keycap.clone().map(keycap));
     if !first {
@@ -1022,9 +1017,9 @@ fn confirmation_labels(
         crate::pages::DestructivePrompt::Reset => (
             tr!("Delete all local data?"),
             tr!(
-                "Removes saved tasks, settings and history on this computer. Your project folders are kept."
+                "Removes engine state, attempts, requests, approvals, effects and checkpoints on this computer. Desktop settings, devices, credentials, history and project folders are kept."
             ),
-            "engine, attempts, requests, approvals, effects, checkpoints",
+            crate::pages::RESET_SCOPES_TEXT,
             tr!("Confirm delete"),
             Intent::ConfirmReset,
         ),
@@ -1143,7 +1138,7 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             icon: "trash",
             label: tr!("Purge task data").to_owned(),
             hint: Some(
-                tr!("Erases saved task attempts. Keeps settings, history and project folders.")
+                tr!("Erases saved task attempts. Keeps settings, other service data, history and project folders.")
                     .to_owned(),
             ),
             keycap: None,
@@ -1156,7 +1151,8 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             icon: "drop",
             label: tr!("Delete all local data").to_owned(),
             hint: Some(
-                tr!("Erases saved tasks, settings and history. Keeps project folders.").to_owned(),
+                tr!("Erases engine state, attempts, requests, approvals, effects and checkpoints. Keeps desktop settings, devices, credentials, history and project folders.")
+                    .to_owned(),
             ),
             keycap: None,
             control: Control::Button {
@@ -1168,7 +1164,7 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             icon: "reset",
             label: tr!("Reset this computer").to_owned(),
             hint: Some(
-                tr!("Erases local data, settings, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.")
+                tr!("Erases local data, settings, traces, checkout leases, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.")
                     .to_owned(),
             ),
             keycap: None,
@@ -1181,7 +1177,7 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             icon: "close",
             label: tr!("Remove the app").to_owned(),
             hint: Some(
-                tr!("Erases local data, settings, credentials, autostart and the app, then quits. Keeps projects, checkouts and provider logins.")
+                tr!("Erases local data, settings, traces, checkout leases, Orbist credentials, autostart, app, launcher and icons, then quits. Keeps projects, checkouts and provider logins.")
                     .to_owned(),
             ),
             keycap: None,

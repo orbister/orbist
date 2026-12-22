@@ -355,6 +355,17 @@ pub enum Intent {
     WithdrawMedia(orbist_protocol::MediaKind),
 }
 
+pub const RESET_SCOPES: [&str; 6] = [
+    "engine",
+    "attempts",
+    "requests",
+    "approvals",
+    "effects",
+    "checkpoints",
+];
+
+pub const RESET_SCOPES_TEXT: &str = "engine, attempts, requests, approvals, effects, checkpoints";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DestructivePrompt {
     Purge { preview: Option<usize> },
