@@ -695,12 +695,19 @@ fn approval_requires_a_person_outside_the_managed_run() {
     if let Some(state) = std::env::var_os("ORBIST_APPROVAL_CLIENT") {
         let state = std::path::PathBuf::from(state);
         let mut client = Client::connect(&state);
-        let id = fs::read_to_string(state.join("approval")).unwrap_or_else(|_| {
-            let view = client.until(|view| !view.approvals.is_empty());
-            let id = view.approvals[0].id.clone();
-            fs::write(state.join("approval"), &id).unwrap();
-            id
-        });
+        let attached = std::env::var_os("DETACHED").is_none();
+        if attached {
+            for request in [LocalRequest::View, LocalRequest::Watch] {
+                let view = Client::connect(&state).view_after(&request);
+                assert!(view.fleet.pairing.is_none());
+                assert!(view.cloud.is_none() && view.logins.is_empty());
+                assert!(view.sign_ins.is_empty() && view.forge_sign_ins.is_empty());
+                assert!(view.approvals.is_empty());
+                assert!(view.runs[0].account.is_empty());
+            }
+        }
+        client.until(|_| state.join("approval").exists());
+        let id = fs::read_to_string(state.join("approval")).unwrap();
         let requests = [
             approve(id.clone()),
             LocalRequest::Keyed {
@@ -713,14 +720,40 @@ fn approval_requires_a_person_outside_the_managed_run() {
                 edit: orbist_protocol::local::RuleEdit::Approve("saved".into()),
             },
         ];
+        #[cfg(target_os = "macos")]
+        if !attached {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while rustix::process::getppid() != Some(rustix::process::Pid::INIT) {
+                assert!(std::time::Instant::now() < deadline);
+                thread::yield_now();
+            }
+            let reply = client.call(&LocalRequest::ReadPermissions);
+            fs::write(
+                state.join("detached.tmp"),
+                serde_json::to_vec(&[reply]).unwrap(),
+            )
+            .unwrap();
+            fs::rename(state.join("detached.tmp"), state.join("detached")).unwrap();
+            return;
+        }
         let mut replies = Vec::new();
-        #[cfg(target_os = "linux")]
-        if std::env::var_os("DETACHED").is_none() {
-            let mut shared = shared_client(&state);
-            replies.push(shared.call(&requests[0]));
+        if attached {
             let task = client.view_after(&LocalRequest::View).runs[0].task.clone();
+            let evidence = |finish| LocalRequest::RecordEvidence {
+                task: task.clone(),
+                criterion: None,
+                check: Some("passed".into()),
+                finish,
+            };
+            assert_eq!(client.call(&evidence(false)), LocalReply::Done);
+            replies.push(client.call(&evidence(true)));
             let listed = client.call(&LocalRequest::Tools { agent: task });
             assert!(matches!(listed, LocalReply::Tools(_)), "{listed:?}");
+        }
+        #[cfg(target_os = "linux")]
+        if attached {
+            let mut shared = shared_client(&state);
+            replies.push(shared.call(&requests[0]));
         }
         for request in requests {
             replies.push(client.call(&request));
@@ -746,7 +779,7 @@ fn approval_requires_a_person_outside_the_managed_run() {
     let detached =
         format!("/usr/bin/setsid -f /bin/sh -c \"/usr/bin/env -i DETACHED=1 {client_cmd} &\"");
     #[cfg(not(target_os = "linux"))]
-    let detached = format!("/bin/sh -c \"DETACHED=1 {client_cmd} &\"");
+    let detached = format!("/bin/sh -c \"/usr/bin/env -i DETACHED=1 {client_cmd} &\"");
     let script = ASKS.replace(
         "read reply",
         &format!("(unset ORBIST_MANAGED_RUN; {client_cmd})\n{detached}\nread reply"),
@@ -754,6 +787,21 @@ fn approval_requires_a_person_outside_the_managed_run() {
     let bin = agent(&dir, &script);
     let (_home, _) = coordinator(&state, &bin, &[]);
     let mut client = Client::connect(&state);
+    if let LocalReply::Refused { reason } = client.call(&LocalRequest::AuthorizeDevice {
+        name: "workstation".into(),
+        profile: orbist_protocol::cloud::Profile::Worker,
+        address: None,
+        fingerprint: None,
+    }) {
+        panic!("Pairing refused: {reason}");
+    }
+    assert!(
+        client
+            .view_after(&LocalRequest::View)
+            .fleet
+            .pairing
+            .is_some()
+    );
     #[cfg(target_os = "linux")]
     let transfer = offer_connection(&state);
     assert!(matches!(
@@ -764,6 +812,9 @@ fn approval_requires_a_person_outside_the_managed_run() {
         })),
         LocalReply::Accepted { .. }
     ));
+    let pending = client.until(|view| !view.approvals.is_empty());
+    fs::write(state.join("approval.tmp"), &pending.approvals[0].id).unwrap();
+    fs::rename(state.join("approval.tmp"), state.join("approval")).unwrap();
     for label in ["attached", "detached"] {
         client.until(|view| {
             state.join(label).is_file()
@@ -771,6 +822,11 @@ fn approval_requires_a_person_outside_the_managed_run() {
         });
         let replies: Vec<LocalReply> =
             serde_json::from_slice(&fs::read(state.join(label)).unwrap()).unwrap();
+        #[cfg(target_os = "macos")]
+        if label == "detached" {
+            assert!(matches!(replies.as_slice(), [LocalReply::Output(_)]));
+            continue;
+        }
         assert!(
             replies.iter().all(
                 |reply| matches!(reply, LocalReply::Refused { reason } if reason.contains("person"))
@@ -781,6 +837,11 @@ fn approval_requires_a_person_outside_the_managed_run() {
     #[cfg(target_os = "linux")]
     transfer.join().unwrap();
     let view = client.view_after(&LocalRequest::View);
+    assert!(
+        serde_json::to_string(&view)
+            .unwrap()
+            .contains("Reported by agent: passed")
+    );
     assert_eq!(view.approvals.len(), 1);
     assert_eq!(
         client.call(&approve(view.approvals[0].id.clone())),

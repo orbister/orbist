@@ -10,7 +10,7 @@
 
 #### Fixes
 
-- Local approvals, trust changes and history deletion require a verified person. Unverified callers get a prompt to use the Orbist app.
+- Local approvals, trust changes and history deletion require a verified person. Unverified callers get a prompt to use the Orbist app. Local inspection keeps pairing and account details private. Task evidence identifies agent reports and checks them against recorded command results.
 
 - Independent reviews wait for an eligible account and recheck project access before sending a patch.
 - Delegated work uses its own project account binding. Shared accounts count each workspace run once across restarts.

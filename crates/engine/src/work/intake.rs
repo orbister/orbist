@@ -350,6 +350,43 @@ mod tests {
     }
 
     #[test]
+    fn agent_evidence_needs_the_latest_success_from_this_run() {
+        use crate::{desktop, work};
+        let (folder, mut home) = test_home();
+        let task = TaskId("a".into());
+        work::require(&mut home, &task, "verify").unwrap();
+        let report = |home: &mut Coordinator, text: &str| {
+            work::report_evidence(home, &task, None, Some(text), true).unwrap();
+            work::finish_verified(home, std::slice::from_ref(&task)).unwrap()
+        };
+        assert!(report(&mut home, "passed").is_empty());
+        assert_eq!(
+            work::evidence(&home, &task).unwrap(),
+            ["verify", "Reported by agent: passed"]
+        );
+        work::report_evidence(&mut home, &task, None, Some("passed"), false).unwrap();
+        let verified = work::finish_verified(&mut home, std::slice::from_ref(&task)).unwrap();
+        assert!(verified.is_empty());
+        desktop::allow_task_commands(&mut home, folder.path(), "a", 3).unwrap();
+        let command = |home: &mut Coordinator, cmd: &str| {
+            desktop::run_task_command(home, folder.path(), "a", cmd).unwrap()
+        };
+        let failed = command(&mut home, "echo check && exit 1");
+        assert!(!failed.succeeded);
+        assert!(report(&mut home, &failed.output).is_empty());
+        let ok = command(&mut home, "echo check");
+        assert!(ok.succeeded);
+        assert!(report(&mut home, "different").is_empty());
+        work::clear_command_success(&mut home, &task).unwrap();
+        assert!(report(&mut home, &ok.output).is_empty());
+        let ok = command(&mut home, "echo fresh");
+        work::switch_model(&mut home, &task).unwrap();
+        assert!(report(&mut home, &ok.output).is_empty());
+        let next = command(&mut home, "echo next");
+        assert_eq!(report(&mut home, &next.output), std::slice::from_ref(&task));
+    }
+
+    #[test]
     fn delegation_requires_definition() {
         use crate::{
             desktop::fleet::delegate,

@@ -206,6 +206,8 @@ pub struct CommandRecord {
     pub stopped: Option<Stop>,
     pub outputs: Vec<String>,
     #[serde(default)]
+    pub(super) last_success: Option<(u64, usize)>,
+    #[serde(default)]
     pub limits: CommandLimits,
     #[serde(default)]
     pub notice: Option<String>,
@@ -247,6 +249,19 @@ pub fn command_record(home: &Coordinator, task: &TaskId) -> Result<CommandRecord
 fn store(home: &mut Coordinator, task: &TaskId, record: &CommandRecord) -> Result<(), ToolError> {
     let change = journal::put(key(task), record)?;
     Ok(home.commit_with(None, &[change])?)
+}
+
+pub(crate) fn clear_command_success(
+    home: &mut Coordinator,
+    task: &TaskId,
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Begin each run with fresh verification while retaining prior outputs");
+    let mut record = command_record(home, task)?;
+    if record.last_success.take().is_some() {
+        home.commit_with(None, &[journal::put(key(task), &record)?])
+            .map_err(|_| ReplicaError::Unreplicated)?;
+    }
+    Ok(())
 }
 
 pub fn allow_commands(home: &mut Coordinator, task: &TaskId, limit: u32) -> Result<(), ToolError> {
@@ -375,6 +390,11 @@ pub fn run_command(
             .map(|line| line.chars().take(120).collect::<String>())
             .reduce(|a, b| format!("{a}. {b}"));
         record.outputs.push(ran.output.clone());
+        record.last_success = if ran.succeeded {
+            Some((super::generation(home, &task)?, record.outputs.len()))
+        } else {
+            None
+        };
         store(home, &task, &record)?;
     }
     orbist_trace::event!(

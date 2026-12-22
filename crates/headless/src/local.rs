@@ -171,10 +171,93 @@ fn permits(peer: &LocalPeer, request: &LocalRequest) -> bool {
                 | LocalRequest::Retry { task }
                 | LocalRequest::Steer { task, .. }
                 | LocalRequest::SteerRun { task, .. }
-                | LocalRequest::RecordEvidence { task, .. }
+                | LocalRequest::RecordEvidence {
+                    task,
+                    finish: false,
+                    ..
+                }
                 | LocalRequest::RunCommand { task, .. }
                 | LocalRequest::CommandRecord { task } => task == run,
                 _ => false,
+            }
+        }
+    }
+}
+
+fn restrict_view(view: &mut LocalView) {
+    orbist_trace::skip!("Pure projection of local run progress for inspection");
+    let mut runs = std::mem::take(&mut view.runs);
+    for run in &mut runs {
+        run.steer_target = None;
+        run.account.clear();
+        run.provider.clear();
+        run.detail.clear();
+        run.directory = None;
+    }
+    *view = LocalView {
+        runs,
+        selected: orbist_domain::projects::NavigationTarget::Global,
+        fleet: Default::default(),
+        cloud: None,
+        mates: vec![],
+        cards: vec![],
+        notices: vec![],
+        approvals: vec![],
+        turns: vec![],
+        decisions: vec![],
+        logins: vec![],
+        machines: vec![],
+        sign_ins: vec![],
+        forge_sign_ins: vec![],
+        forge: None,
+        workspace: String::new(),
+        workspaces: vec![],
+        knowledge: vec![],
+        collections: vec![],
+        artifacts: vec![],
+        suggestions: vec![],
+        preferences: vec![],
+        pinned_notes: vec![],
+    };
+}
+
+fn restrict_read(operation: LocalOperation, reply: &mut LocalReply) {
+    use serde_json::json;
+    orbist_trace::skip!("Pure projection of read replies before socket delivery");
+    match reply {
+        LocalReply::View(view) => restrict_view(view),
+        LocalReply::Status(status) => {
+            for member in &mut status.members {
+                member.name.clear();
+                member.last_failure = None;
+            }
+        }
+        LocalReply::History(page) => {
+            page.entries.clear();
+            page.sessions.clear();
+        }
+        LocalReply::Health(_) => {}
+        LocalReply::Output(data) => {
+            *data = match operation {
+                LocalOperation::ContextUsage => return,
+                LocalOperation::HeavyStatus => json!({
+                    "busy": data["busy"], "cpu_percent": data["cpu_percent"],
+                    "max_cpu_percent": data["max_cpu_percent"],
+                    "running": data["running"].as_object().map(|r| json!({"seconds":r.get("seconds")})),
+                    "last": data["last"].as_object().map(|r| json!({"succeeded":r.get("succeeded"), "stopped":r.get("stopped")})),
+                }),
+                LocalOperation::ServiceReport => json!({
+                    "service": {"platform":data["service"]["platform"], "authorized":data["service"]["authorized"]},
+                    "load":data["load"],
+                }),
+                LocalOperation::ListKnowledge => json!({"entries":[], "collections":[]}),
+                LocalOperation::RecallLessons => json!({"applicable":[], "episodes":[]}),
+                _ => serde_json::Value::Null,
+            };
+        }
+        _ => {
+            *reply = LocalReply::Refused {
+                reason: "Open the Orbist app to inspect these details.".into(),
             }
         }
     }
@@ -250,12 +333,15 @@ async fn serve(
         {
             let _present = crate::peers::local();
             loop {
-                let view = views.borrow_and_update().clone();
+                let mut view = views.borrow_and_update().clone();
                 if confirm_output(&calls, view.fleet.authority, Caller::owner())
                     .await
                     .is_err()
                 {
                     return;
+                }
+                if peer != LocalPeer::Owner {
+                    restrict_view(&mut view);
                 }
                 let sent = write(&mut stream, &LocalReply::View(Box::new(view))).await;
                 if sent.is_err() || views.changed().await.is_err() {
@@ -270,10 +356,16 @@ async fn serve(
         )
         .then(oneshot::channel)
         .unzip();
-        let call = (request, reply, Caller::owner(), completion);
-        let Some(reply) = dispatch(&calls, call, replied).await else {
+        let operation = LocalOperation::from(&request);
+        let mut caller = Caller::owner();
+        caller.managed = operation == LocalOperation::RecordEvidence && peer != LocalPeer::Owner;
+        let call = (request, reply, caller, completion);
+        let Some(mut reply) = dispatch(&calls, call, replied).await else {
             return;
         };
+        if peer != LocalPeer::Owner && operation.access() == LocalAccess::Read {
+            restrict_read(operation, &mut reply);
+        }
         if write(&mut stream, &reply).await.is_err() {
             return;
         }
@@ -370,6 +462,12 @@ fn only_people_change_policy_and_runs_cannot_claim_other_tasks() {
         }
     ));
     for operation in [
+        LocalRequest::RecordEvidence {
+            task: "own".into(),
+            criterion: None,
+            check: None,
+            finish: true,
+        },
         LocalRequest::InvitePhone,
         LocalRequest::Keyed {
             key: "q".into(),
@@ -381,5 +479,33 @@ fn only_people_change_policy_and_runs_cannot_claim_other_tasks() {
         assert!(!permits(&managed, &operation));
         assert!(!permits(&LocalPeer::Unknown, &operation));
         assert!(permits(&LocalPeer::Owner, &operation));
+    }
+}
+
+#[test]
+fn inspection_omits_private_payloads() {
+    use serde_json::json;
+    let secret = "private-example";
+    for (operation, value) in [
+        (
+            LocalOperation::ListKnowledge,
+            json!({"entries":[{"text":secret}],"collections":[secret]}),
+        ),
+        (
+            LocalOperation::RecallLessons,
+            json!({"applicable":[secret],"episodes":[secret]}),
+        ),
+        (
+            LocalOperation::HeavyStatus,
+            json!({"running":{"command":secret},"last":{"output":secret,"hook_failure":secret}}),
+        ),
+        (
+            LocalOperation::ServiceReport,
+            json!({"service":{"last_action":secret},"config":{"pre":secret},"last":secret}),
+        ),
+    ] {
+        let mut reply = LocalReply::Output(value);
+        restrict_read(operation, &mut reply);
+        assert!(!serde_json::to_string(&reply).unwrap().contains(secret));
     }
 }

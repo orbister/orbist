@@ -80,7 +80,7 @@ pub(crate) use evidence::definition;
 pub(crate) use evidence::verified_ms;
 pub use evidence::{
     Resume, criteria, evidence, finish_task, finish_verified, finished_tasks, intend_edit,
-    record_check, require, resume_point,
+    record_check, report_evidence, require, resume_point,
 };
 pub use heavy::{
     HeavyConfig, HeavyJob, HeavyReport, HeavyStatus, HostLoadProbe, Load, LoadProbe, Platform,
@@ -154,6 +154,7 @@ pub use spec::{
 pub use spent::{SpentError, answer_spent, hold_spent, spent_decisions};
 pub use sweep::{Kept, Swept, sweep_copies};
 pub use system::{Busy, Limits, admit};
+pub(crate) use tools::clear_command_success;
 pub use tools::{
     CommandLimits, CommandRecord, LocalShell, Observer, Ran, Shell, Stop, ToolError,
     allow_commands, allow_limited_commands, command_record, run_command, run_observed,

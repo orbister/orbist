@@ -2470,8 +2470,14 @@ mod cutoff_tests {
             .stderr(Stdio::piped());
         let mut driver = Driver::spawn(command)?;
         let mut pid = String::new();
-        BufReader::new(driver.0.stderr().take().ok_or(io::ErrorKind::BrokenPipe)?)
-            .read_line(&mut pid)?;
+        BufReader::new(
+            driver
+                .0
+                .stderr()
+                .take()
+                .ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?,
+        )
+        .read_line(&mut pid)?;
         let child =
             winsafe::HPROCESS::OpenProcess(PROCESS::SYNCHRONIZE, false, pid.trim().parse()?)?;
         assert_eq!(child.WaitForSingleObject(Some(0)), Ok(WAIT::TIMEOUT));

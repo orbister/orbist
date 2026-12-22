@@ -114,24 +114,22 @@ fn marker(pid: u32) -> Option<bool> {
     {
         return Some(true);
     }
-    match std::fs::read(format!("/proc/{pid}/environ")) {
-        Ok(bytes) => Some(
+    if let Ok(bytes) = std::fs::read(format!("/proc/{pid}/environ")) {
+        return Some(
             bytes
                 .split(|byte| *byte == 0)
                 .any(|field| field == MARKER.as_bytes()),
-        ),
-        Err(_) => {
-            let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-            let uid: u32 = status
-                .lines()
-                .find_map(|line| line.strip_prefix("Uid:"))?
-                .split_whitespace()
-                .next()?
-                .parse()
-                .ok()?;
-            (uid != rustix::process::getuid().as_raw()).then_some(false)
-        }
+        );
     }
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let uid: u32 = status
+        .lines()
+        .find_map(|line| line.strip_prefix("Uid:"))?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()?;
+    (uid != rustix::process::getuid().as_raw()).then_some(false)
 }
 
 #[cfg(target_os = "linux")]
@@ -170,6 +168,12 @@ fn creation(pid: u32) -> Option<u64> {
     (handle.WaitForSingleObject(Some(0)) == Ok(WAIT::TIMEOUT)).then(|| u64::from(created))
 }
 
+#[cfg(not(any(target_os = "linux", windows)))]
+fn session_root(parent: u32) -> bool {
+    orbist_trace::skip!("Use the kernel parent link to the system session manager");
+    parent == 1
+}
+
 #[cfg(not(target_os = "linux"))]
 fn snapshot(pid: u32) -> BTreeMap<u32, Process> {
     use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind};
@@ -198,9 +202,9 @@ fn snapshot(pid: u32) -> BTreeMap<u32, Process> {
         };
         #[cfg(windows)]
         let root = Some(cursor) == shell;
-        #[cfg(not(windows))]
-        let (started, root) = (process.start_time(), cursor == 1);
         let parent = process.parent().map_or(0, Pid::as_u32);
+        #[cfg(not(windows))]
+        let (started, root) = (process.start_time(), session_root(parent));
         rows.insert(
             cursor,
             Process {
@@ -234,6 +238,9 @@ pub fn local_instance(pid: u32) -> Option<(u32, u64)> {
 #[must_use]
 pub fn local_peer(peer: (u32, u64)) -> LocalPeer {
     orbist_trace::skip!("The service records refused actions without process metadata");
+    if peer.0 == std::process::id() && local_instance(peer.0) == Some(peer) {
+        return LocalPeer::Owner;
+    }
     let rows = snapshot(peer.0);
     if local_instance(peer.0) != Some(peer) {
         return LocalPeer::Unknown;
@@ -292,6 +299,21 @@ impl Drop for ManagedRun {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn launcher_and_service_share_a_local_session() {
+        let peer = local_instance(std::process::id()).unwrap();
+        assert_eq!(local_peer(peer), LocalPeer::Owner);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn launchd_children_are_session_roots() {
+        assert!(session_root(1));
+        assert!(!session_root(0));
+        assert!(!session_root(12));
+    }
 
     #[test]
     fn local_peers_need_a_complete_live_chain_and_the_original_instance() {

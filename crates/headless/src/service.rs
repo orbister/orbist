@@ -1005,6 +1005,18 @@ impl Service {
                     refused(&"Unknown browser task")
                 }
             }
+            LocalRequest::RecordEvidence {
+                task,
+                criterion,
+                check,
+                finish: false,
+            } if caller.managed => done(work::report_evidence(
+                home,
+                &TaskId(task),
+                criterion.as_deref(),
+                check.as_deref(),
+                true,
+            )),
             LocalRequest::SteerRun { .. } => refused(&"Steering needs a delivery key"),
             LocalRequest::System1Hook { event } if event.harness == "mcp" => self
                 .proxies

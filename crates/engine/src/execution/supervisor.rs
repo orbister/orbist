@@ -123,6 +123,7 @@ fn supervise(program: &OsString, args: &[OsString]) -> io::Result<ExitCode> {
         .map_or(ExitCode::FAILURE, ExitCode::from))
 }
 
+#[must_use]
 pub fn supervised_run(args: &[OsString]) -> Option<ExitCode> {
     orbist_trace::skip!("The private runner executes before the service or tracing runtime starts");
     let [_, flag, program, rest @ ..] = args else {
