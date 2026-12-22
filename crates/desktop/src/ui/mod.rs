@@ -3467,9 +3467,9 @@ impl Shell {
         cx.notify();
     }
 
-    pub(super) fn restore_recovery_backup(&mut self, backup_path: String, cx: &mut Context<Self>) {
+    pub(super) fn restore_recovery_backup(&mut self, backup_path: &str, cx: &mut Context<Self>) {
         orbist_trace::event!("desktop.recovery_restore_confirmed");
-        match self.workspace.restore_recovery_backup(&backup_path) {
+        match self.workspace.restore_recovery_backup(backup_path) {
             Ok(preserved) => {
                 self.recovery_ui.chooser_open = false;
                 self.recovery_ui.selected_backup = None;

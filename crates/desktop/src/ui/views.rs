@@ -798,31 +798,6 @@ fn recovery_details(
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     orbist_trace::skip!("Renders collapsible technical details and copy action for store recovery");
-    let fact_row = |id: &'static str, label: &'static str, value: String| {
-        control(id, Role::Label, format!("{label}: {value}"))
-            .flex()
-            .flex_col()
-            .gap(px(2.0))
-            .py(px(6.0))
-            .min_w_0()
-            .w_full()
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .text_size(size_of(12.0))
-                    .text_color(theme::muted())
-                    .child(label),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .text_size(size_of(12.5))
-                    .text_color(theme::text())
-                    .child(value),
-            )
-    };
     let toggle_label = tr!("Details");
     let copy_text = format!("{}\n{}", recovery.detail, recovery.preserved);
     let copy_label = if shell.recovery_ui.copied {
@@ -868,12 +843,12 @@ fn recovery_details(
                 .bg(theme::raised())
                 .min_w_0()
                 .w_full()
-                .child(fact_row(
+                .child(recovery_fact(
                     "store-recovery-reason",
                     tr!("Reason"),
                     recovery.detail.clone(),
                 ))
-                .child(fact_row(
+                .child(recovery_fact(
                     "store-recovery-path",
                     tr!("Original data"),
                     recovery.preserved.clone(),
@@ -977,7 +952,7 @@ fn recovery_backups(
                                 true,
                             )
                             .on_click(cx.listener(move |shell, _, _, cx| {
-                                shell.restore_recovery_backup(backup_path.clone(), cx);
+                                shell.restore_recovery_backup(&backup_path, cx);
                             })),
                         )
                         .child(
@@ -1082,39 +1057,7 @@ pub fn store_recovery(
 ) -> AnyElement {
     orbist_trace::skip!("Renders the store recovery screen without mutating saved data");
     let plan = recovery.plan();
-    let title = match plan.cause {
-        orbist_store::recovery::RecoveryCause::NewerSchema { .. } => {
-            tr!("Update Orbist to open this data")
-        }
-        orbist_store::recovery::RecoveryCause::UnfinishedUpgrade { .. } => {
-            tr!("Orbist did not finish updating saved data")
-        }
-        orbist_store::recovery::RecoveryCause::Damaged => tr!("Orbist can't read its saved data"),
-    };
-    let lead = tr!("Your files are unchanged. No tasks will start until this is fixed.");
-    let note =
-        if recovery.disk_full {
-            Some(tr!("This disk appears to be full. Free space before trying again.").to_owned())
-        } else if !recovery.folder_writable {
-            Some(
-            tr!("This data folder is read-only. Make it writable before trying again or restoring.")
-                .to_owned(),
-        )
-        } else if let orbist_store::recovery::RecoveryCause::NewerSchema { found, supported } =
-            plan.cause
-        {
-            Some(tr!(
-                "This data uses format {found}. This Orbist supports up to {supported}.",
-                found = found,
-                supported = supported
-            ))
-        } else {
-            None
-        };
-    let announcement = match &note {
-        Some(extra) => format!("{title}. {lead} {extra}"),
-        None => format!("{title}. {lead}"),
-    };
+    let (title, lead, note, announcement) = recovery_text(recovery, plan);
     let actions = recovery_actions(shell, plan, cx);
     let mut card = div()
         .id("store-recovery-card")
@@ -1241,4 +1184,71 @@ fn recovery_actions(
         );
     }
     actions
+}
+fn recovery_fact(id: &'static str, label: &'static str, value: String) -> impl IntoElement {
+    orbist_trace::skip!("Renders a labelled diagnostic value");
+    control(id, Role::Label, format!("{label}: {value}"))
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .py(px(6.0))
+        .min_w_0()
+        .w_full()
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .text_size(size_of(12.0))
+                .text_color(theme::muted())
+                .child(label),
+        )
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .text_size(size_of(12.5))
+                .text_color(theme::text())
+                .child(value),
+        )
+}
+
+fn recovery_text(
+    recovery: &crate::model::StoreRecovery,
+    plan: orbist_store::recovery::RecoveryPlan,
+) -> (&'static str, &'static str, Option<String>, String) {
+    orbist_trace::skip!("Localizes the recovery reason and announcement");
+    let title = match plan.cause {
+        orbist_store::recovery::RecoveryCause::NewerSchema { .. } => {
+            tr!("Update Orbist to open this data")
+        }
+        orbist_store::recovery::RecoveryCause::UnfinishedUpgrade { .. } => {
+            tr!("Orbist did not finish updating saved data")
+        }
+        orbist_store::recovery::RecoveryCause::Damaged => tr!("Orbist can't read its saved data"),
+    };
+    let lead = tr!("Your files are unchanged. No tasks will start until this is fixed.");
+    let note =
+        if recovery.disk_full {
+            Some(tr!("This disk appears to be full. Free space before trying again.").to_owned())
+        } else if !recovery.folder_writable {
+            Some(
+            tr!("This data folder is read-only. Make it writable before trying again or restoring.")
+                .to_owned(),
+        )
+        } else if let orbist_store::recovery::RecoveryCause::NewerSchema { found, supported } =
+            plan.cause
+        {
+            Some(tr!(
+                "This data uses format {found}. This Orbist supports up to {supported}.",
+                found = found,
+                supported = supported
+            ))
+        } else {
+            None
+        };
+    let announcement = match &note {
+        Some(extra) => format!("{title}. {lead} {extra}"),
+        None => format!("{title}. {lead}"),
+    };
+    (title, lead, note, announcement)
 }

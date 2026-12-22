@@ -749,6 +749,8 @@ fn project_steps(steps: &[orbist_protocol::PlanStepView]) -> (Vec<crate::model::
     (projected, done, total)
 }
 
+type RecoveryCache = Option<((u64, String), Option<StoreRecovery>)>;
+
 pub struct LiveWorkspace {
     navigation: Option<desktop::Navigation>,
     home: Rc<Home>,
@@ -761,7 +763,7 @@ pub struct LiveWorkspace {
     shown: Option<LocalView>,
     version: u64,
     service: Option<ServiceNotice>,
-    recovery_cache: std::cell::RefCell<Option<((u64, String), Option<StoreRecovery>)>>,
+    recovery_cache: std::cell::RefCell<RecoveryCache>,
 }
 
 impl LiveWorkspace {

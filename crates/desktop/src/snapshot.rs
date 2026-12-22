@@ -358,9 +358,39 @@ fn recovery_fixture(kind: crate::model::StoreRecoveryKind, with_backups: bool) -
     })
 }
 
+fn recovery_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Selects a saved data recovery snapshot fixture");
+    Some(match name {
+        "store-recovery-newer" => State {
+            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Newer, false),
+            ..main_state()
+        },
+        "store-recovery-migration" => State {
+            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Migration, true),
+            ..main_state()
+        },
+        "store-recovery-damaged" => State {
+            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Damaged, true),
+            ..main_state()
+        },
+        "store-recovery-damaged-de" => State {
+            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Damaged, true),
+            prepare: Some(|shell, window, cx| shell.run_setting(&Intent::Size(150), window, cx)),
+            ..main_state()
+        },
+        "store-recovery-damaged-ar" => State {
+            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Damaged, false),
+            prepare: Some(|shell, window, cx| shell.run_setting(&Intent::Size(150), window, cx)),
+            ..main_state()
+        },
+        _ => return None,
+    })
+}
+
 fn state(name: &str) -> anyhow::Result<State> {
     orbist_trace::skip!("Selects a static snapshot fixture without network access");
     if let Some(state) = card_state(name)
+        .or_else(|| recovery_state(name))
         .or_else(|| desktop_state(name))
         .or_else(|| settings_state(name))
     {
@@ -451,28 +481,6 @@ fn state(name: &str) -> anyhow::Result<State> {
             state.workspace.settings_data.set_appearance(appearance);
             state
         }
-        "store-recovery-newer" => State {
-            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Newer, false),
-            ..main_state()
-        },
-        "store-recovery-migration" => State {
-            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Migration, true),
-            ..main_state()
-        },
-        "store-recovery-damaged" => State {
-            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Damaged, true),
-            ..main_state()
-        },
-        "store-recovery-damaged-de" => State {
-            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Damaged, true),
-            prepare: Some(|shell, window, cx| shell.run_setting(&Intent::Size(150), window, cx)),
-            ..main_state()
-        },
-        "store-recovery-damaged-ar" => State {
-            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Damaged, false),
-            prepare: Some(|shell, window, cx| shell.run_setting(&Intent::Size(150), window, cx)),
-            ..main_state()
-        },
         _ => bail!("unknown fixture state {name}"),
     })
 }
