@@ -265,26 +265,19 @@ pub(crate) async fn run(
             revision,
             grants,
         } => {
-            let directory = state::directory(state, "worker")?;
-            let canonical = std::fs::canonicalize(&folder)?;
-            let repository = match repository {
-                Some(repository) => repository,
-                None => repository_identity(&canonical)?,
-            };
-            let account = account.unwrap_or_else(|| format!("system-{driver}"));
-            let profile = workload::Profile {
-                project,
-                repository,
-                revision,
-                driver,
-                account,
-                grants,
-            };
-            worker::configure(&directory.join("worker"), &canonical, &profile)?;
-            return Ok(());
+            return configure_worker(
+                state, &folder, project, driver, account, repository, revision, grants,
+            );
         }
         Command::Enroll(args) => return run_enroll(args).await,
         Command::Retire { action } => return run_retire(action),
+        command @ (Command::Lesson { .. }
+        | Command::TaskCommands { .. }
+        | Command::History { .. }
+        | Command::Artifact { .. }
+        | Command::Repositories(_)
+        | Command::Git(_)
+        | Command::Spec { .. }) => return run_feature(command).await,
         Command::Standby(follower) | Command::Witness(follower) => {
             let (home, peers) = (follower.home, follower.peers);
             (follower.node, Task::Follow { home, peers })
@@ -1186,6 +1179,52 @@ async fn desktop(command: Command) -> Result<(), RunError> {
         }
         _ => Ok(()),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn configure_worker(
+    state: Option<PathBuf>,
+    folder: &Path,
+    project: u64,
+    driver: String,
+    account: Option<String>,
+    repository: Option<String>,
+    revision: u64,
+    grants: Vec<String>,
+) -> Result<(), RunError> {
+    orbist_trace::skip!("worker::configure records the configured profile");
+    let directory = state::directory(state, "worker")?;
+    let canonical = std::fs::canonicalize(folder)?;
+    let repository = match repository {
+        Some(repository) => repository,
+        None => repository_identity(&canonical)?,
+    };
+    let account = account.unwrap_or_else(|| format!("system-{driver}"));
+    let profile = workload::Profile {
+        project,
+        repository,
+        revision,
+        driver,
+        account,
+        grants,
+    };
+    worker::configure(&directory.join("worker"), &canonical, &profile)?;
+    Ok(())
+}
+
+async fn run_feature(command: Command) -> Result<(), RunError> {
+    orbist_trace::skip!("The service records each feature request and its result");
+    let (state, request) = match command {
+        Command::Lesson { action } => crate::feature_cli::lesson_request(action),
+        Command::TaskCommands { action } => crate::feature_cli::command_request(action),
+        Command::History { action } => crate::feature_cli::history_request(action),
+        Command::Artifact { action } => crate::feature_cli::artifact_request(action),
+        Command::Repositories(args) => crate::feature_cli::repositories_request(args),
+        Command::Git(args) => crate::feature_cli::git_request(args),
+        Command::Spec { action } => crate::feature_cli::spec_request(action)?,
+        _ => return Ok(()),
+    };
+    ask_local(state, request).await
 }
 
 async fn ask_local(state: Option<PathBuf>, request: LocalRequest) -> Result<(), RunError> {

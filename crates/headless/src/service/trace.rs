@@ -196,6 +196,7 @@ macro_rules! operation_only {
             | Request::MoveRepository { .. }
             | Request::SelectRepository { .. }
             | Request::RunGit { .. }
+            | Request::ListRepositories { .. }
             | Request::SaveKnowledge { .. }
             | Request::RemoveKnowledge { .. }
             | Request::EnableKnowledgeCollection { .. }

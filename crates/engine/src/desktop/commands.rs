@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use orbist_domain::tasks::TaskId;
 use orbist_fleet::{Applied, Coordinator, FileInstaller, Job, Processes};
@@ -15,14 +18,39 @@ fn open_journal(data: &Path) -> Result<Store, String> {
     Store::open(&data.join(JOURNAL_FILE)).map_err(|error| error.to_string())
 }
 
+fn task_action(task: &str) -> String {
+    orbist_trace::skip!("Pure journal key for a task's command grant");
+    format!("{ACTION}/{task}")
+}
+
+fn run_directory(home: &Coordinator, task: &str) -> Result<PathBuf, String> {
+    orbist_trace::skip!("Read-only task and run lookup; callers record refusals");
+    if super::task_of(home, task)
+        .map_err(|error| error.to_string())?
+        .is_none()
+    {
+        return Err(format!("no such task: {task}"));
+    }
+    super::runs(home)
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .find(|run| run.task == task && run.directory.is_dir())
+        .map(|run| run.directory)
+        .ok_or_else(|| format!("task {task} has no run directory"))
+}
+
 pub fn allow_task_commands(
     home: &mut Coordinator,
     data: &Path,
     task: &str,
     limit: u32,
 ) -> Result<(), String> {
+    if let Err(reason) = run_directory(home, task) {
+        orbist_trace::event!("command.refused", "task": task, "reason": "no run directory");
+        return Err(reason);
+    }
     let mut journal = open_journal(data)?;
-    execution::permit(&mut journal, ACTION, Permission::Allow)
+    execution::permit(&mut journal, &task_action(task), Permission::Allow)
         .map_err(|error| error.to_string())?;
     let limits = execution::limits::policy(&super::Journal(home), task)
         .map_err(|error| error.to_string())?;
@@ -32,29 +60,46 @@ pub fn allow_task_commands(
     Ok(())
 }
 
+pub fn withdraw_task_commands(
+    home: &mut Coordinator,
+    data: &Path,
+    task: &str,
+) -> Result<(), String> {
+    let mut journal = open_journal(data)?;
+    execution::permit(&mut journal, &task_action(task), Permission::Ask)
+        .map_err(|error| error.to_string())?;
+    work::withdraw_commands(home, &TaskId(task.to_owned())).map_err(|error| error.to_string())?;
+    orbist_trace::event!("command.withdrawn", "task": task);
+    Ok(())
+}
+
+pub fn task_commands_allowed(data: &Path, task: &str) -> Result<bool, String> {
+    orbist_trace::skip!("Read-only grant lookup");
+    let journal = open_journal(data)?;
+    Ok(
+        execution::permission(&journal, &task_action(task)).map_err(|error| error.to_string())?
+            == Permission::Allow,
+    )
+}
+
 pub fn run_task_command(
     home: &mut Coordinator,
     data: &Path,
     task: &str,
     command: &str,
 ) -> Result<work::Ran, String> {
+    let directory = run_directory(home, task).inspect_err(|_| {
+        orbist_trace::event!("command.refused", "task": task, "reason": "no run directory");
+    })?;
     let mut journal = open_journal(data)?;
     let task_id = TaskId(task.to_owned());
-    let directory = super::runs(home)
-        .ok()
-        .and_then(|runs| {
-            runs.into_iter()
-                .find(|run| run.task == task && run.directory.is_dir())
-                .map(|run| run.directory)
-        })
-        .unwrap_or_else(|| data.to_path_buf());
-    let scrubber =
-        execution::Scrubber::new(std::iter::empty()).map_err(|error| error.to_string())?;
+    let action = task_action(task);
+    let scrubber = private_scrubber(home)?;
     let next = work::command_record(home, &task_id).map_or(0, |record| record.outputs.len()) + 1;
     let step = format!("cmd-{task}-{next}");
     let peer = home.identity().clone();
     let policy_revision =
-        execution::policy_revision(&journal, ACTION).map_err(|error| error.to_string())?;
+        execution::policy_revision(&journal, &action).map_err(|error| error.to_string())?;
     let operation = Operation {
         actor: "local".into(),
         project: "global".into(),
@@ -63,7 +108,7 @@ pub fn run_task_command(
         step: step.clone(),
         pin: peer.node_key.0.clone(),
         selection: "local".into(),
-        action: ACTION.into(),
+        action,
         command_revision: 1,
         inputs: BTreeMap::from([("command".to_owned(), command.to_owned())]),
         data_version: "1".into(),
@@ -88,12 +133,17 @@ pub fn run_task_command(
     Ok(ran)
 }
 
+fn private_scrubber(home: &Coordinator) -> Result<execution::Scrubber, String> {
+    orbist_trace::skip!("Builds a scrubber from private values without recording them");
+    let accounts = super::catalog::account_names(home).map_err(|error| error.to_string())?;
+    execution::Scrubber::private(accounts)
+}
+
 pub fn export_history(home: &Coordinator) -> Result<Export, String> {
     let records = home
         .records(Scope::Engine)
         .map_err(|error| error.to_string())?;
-    let scrubber =
-        execution::Scrubber::new(std::iter::empty()).map_err(|error| error.to_string())?;
+    let scrubber = private_scrubber(home)?;
     let exported = work::history_export(Export { schema: 1, records }, &scrubber);
     orbist_trace::event!("history.exported", "records": exported.records.len());
     Ok(exported)

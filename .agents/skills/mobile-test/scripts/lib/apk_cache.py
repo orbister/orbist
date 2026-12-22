@@ -106,7 +106,7 @@ def ensure_debug_apk(
 
     config.log(f"APK cache miss ({fp}); building debug APK with Gradle...")
     res = config.run_cmd(
-        ["./gradlew", "--no-daemon", ":app:assembleDebug"],
+        ["./gradlew", "--no-daemon", "--console=plain", ":app:assembleDebug"],
         cwd=base / "android",
         env=env,
         timeout=timeout,

@@ -6335,6 +6335,7 @@ dependencies = [
 name = "orbist-policy"
 version = "0.1.0"
 dependencies = [
+ "orbist-trace",
  "serde",
 ]
 

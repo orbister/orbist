@@ -139,7 +139,7 @@ pub use registry::{
     RegistryError, RemovalScope, RepositoryInfo, WorkspaceRecord, active_workspace, add_repository,
     cancel_setup, create_workspace, finish_setup, git_target, local_folder, move_repository,
     project_workspace, register, registered, removal_scope, remove_project, remove_repository,
-    repository_identity, repository_info, run_git, select_repository, spec_folder,
+    repositories, repository_identity, repository_info, run_git, select_repository, spec_folder,
     switch_workspace, workspaces,
 };
 pub use resources::{

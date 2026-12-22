@@ -720,6 +720,11 @@ pub enum LocalRequest {
     RunGit {
         target: GitTarget,
         arguments: Vec<String>,
+        #[serde(default)]
+        confirmed: bool,
+    },
+    ListRepositories {
+        project: u64,
     },
     ListKnowledge,
     SaveKnowledge {
@@ -1024,6 +1029,7 @@ impl LocalOperation {
             | Self::MoveRepository
             | Self::SelectRepository
             | Self::RunGit
+            | Self::ListRepositories
             | Self::SaveKnowledge
             | Self::RemoveKnowledge
             | Self::EnableKnowledgeCollection
@@ -1069,7 +1075,7 @@ fn every_local_operation_has_an_explicit_access_class() {
             LocalAccess::OwnerOnly => counts[3] += 1,
         }
     }
-    assert_eq!(counts, [10, 9, 1, 187]);
+    assert_eq!(counts, [10, 9, 1, 188]);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

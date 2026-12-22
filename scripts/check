@@ -163,6 +163,7 @@ finish() {
 
 run_check 'Git whitespace' check_whitespace
 run_check 'Git conflicts' check_conflicts
+run_check 'LocalRequest reachability' python3 scripts/check_local_requests.py
 if (( push )); then
     packages=$(changed_packages) || { printf 'Cannot compare with %s. Fetch it first.\n' "${CHECK_BASE:-origin/main}" >&2; exit 1; }
     run_check 'Rust format' format_changes
@@ -192,6 +193,7 @@ run_check 'Release notes' python3 scripts/release-notes.py validate
 PYTHONDONTWRITEBYTECODE=1 run_check 'Release notes tests' python3 -m unittest scripts/release_notes_test.py
 run_check 'Dev watch' python3 -B -m unittest scripts/dev_watch_test.py
 run_check 'Debug trace replay' python3 -B -m unittest scripts/debug_trace_test.py
+run_check 'LocalRequest reachability tests' python3 -B -m unittest scripts/check_local_requests_test.py
 run_check 'System 1 offline goldens' python3 -B -m unittest discover -s evals/system1
 run_check 'Journey probes' python3 -B -m unittest discover -s .agents/skills/multidevice-test/tests -p 'test_probes_*.py'
 run_check 'Installer syntax' sh -n packaging/install/install.sh

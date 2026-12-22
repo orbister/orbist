@@ -39,12 +39,14 @@ for cmd in python3 cargo sh; do ln -s stub "$cmd"; done
 export PATH="$PWD:$PATH"
 
 cat > expected <<'CALLS'
+called python3 scripts/check_local_requests.py
 called python3 scripts/check-spec
 called python3 scripts/check-mobile
 called python3 scripts/release-notes.py validate
 called python3 -m unittest scripts/release_notes_test.py
 called python3 -B -m unittest scripts/dev_watch_test.py
 called python3 -B -m unittest scripts/debug_trace_test.py
+called python3 -B -m unittest scripts/check_local_requests_test.py
 called python3 -B -m unittest discover -s evals/system1
 called python3 -B -m unittest discover -s .agents/skills/multidevice-test/tests -p test_probes_*.py
 called sh -n packaging/install/install.sh
@@ -67,18 +69,18 @@ called cargo test --locked --workspace --no-fail-fast
 CALLS
 check=main/scripts/check
 "$check" > full
-grep -qx '0 of 28 checks failed.' full
+grep -qx '0 of 30 checks failed.' full
 diff -u expected <(grep '^called ' full)
 mkdir unlocked
 ln -s "$(type -P false)" unlocked/flock
 PATH="$PWD/unlocked:$PATH" CI=true "$check" > ci
 diff -u expected <(grep '^called ' ci)
 GITHUB_ACTIONS=true "$check" --ci-lint > lint
-grep -qx '0 of 27 checks failed.' lint
+grep -qx '0 of 29 checks failed.' lint
 diff -u <(sed '/^called cargo test/d' expected) <(grep '^called ' lint)
 PATH="$PWD/unlocked:$PATH" "$check" --quick > quick
 grep -q 'Quick checks only' quick
-grep -qx '0 of 26 checks failed.' quick
+grep -qx '0 of 28 checks failed.' quick
 diff -u <(sed '/^called cargo clippy/,$d' expected) <(grep '^called ' quick)
 
 reject() {
@@ -99,6 +101,7 @@ git -C main update-ref refs/remotes/origin/main HEAD
 export HEAVY_ACTIVE=1
 "$check" --push > push
 diff -u - <(grep '^called ' push) <<'CALLS'
+called python3 scripts/check_local_requests.py
 called cargo --locked xtask no-comments
 called cargo --locked xtask trace-coverage
 called python3 scripts/ci_tests.py --scope
@@ -106,14 +109,14 @@ called cargo --locked xtask locales
 called cargo --locked xtask layout-tests
 called cargo --locked xtask verdicts
 CALLS
-grep -qx '0 of 9 checks failed.' push
+grep -qx '0 of 10 checks failed.' push
 mkdir -p main/crates/desktop/src
 printf '[package]\nname = "orbist-desktop"\n[[bin]]\nname = "orbist"\n' > main/crates/desktop/Cargo.toml
 touch main/crates/desktop/src/lib.rs
 if TRACE_STATUS=8 "$check" --push > push 2>&1; then exit 1; fi
 grep -qx 'called cargo clippy --locked -p orbist-desktop --all-targets --all-features --keep-going -- -D warnings' push
 grep -qxE 'FAIL Debug trace coverage \(exit 8\) \[[0-9]+s\]' push
-grep -qx '1 of 10 checks failed.' push
+grep -qx '1 of 11 checks failed.' push
 if FMT_STATUS=7 "$check" --push > push 2>&1; then exit 1; fi
 grep -qx 'called cargo fmt --all' push
 grep -qxE 'FAIL Rust format \(exit 7\) \[[0-9]+s\]' push
@@ -125,18 +128,18 @@ unset HEAVY_ACTIVE
 
 if TRACE_STATUS=8 "$check" --quick > uncovered 2>&1; then exit 1; fi
 grep -qxE 'FAIL Debug trace coverage \(exit 8\) \[[0-9]+s\]' uncovered
-grep -qx '1 of 26 checks failed.' uncovered
+grep -qx '1 of 28 checks failed.' uncovered
 
 if FMT_STATUS=7 "$check" > failed 2>&1; then exit 1; fi
 sed '/^called cargo --locked xtask no-comments/,$d' failed > early
 grep -qxE 'FAIL Rust format \(exit 7\) \[[0-9]+s\]' early
-grep -qx '1 of 28 checks failed.' failed
+grep -qx '1 of 30 checks failed.' failed
 diff -u expected <(grep '^called ' failed)
 
 mv main/.agents/skills/multidevice-test/SKILL.md unresolved
 if "$check" > dangling 2>&1; then exit 1; fi
 grep -q 'Skill symlink does not resolve to SKILL.md' dangling
-grep -qx '1 of 28 checks failed.' dangling
+grep -qx '1 of 30 checks failed.' dangling
 mv unresolved main/.agents/skills/multidevice-test/SKILL.md
 
 wait_for() {
@@ -181,12 +184,12 @@ STUB
     echo go 1<>release
     wait "$second"
     wait "$third"
-    grep -qx '0 of 28 checks failed.' second
+    grep -qx '0 of 30 checks failed.' second
     diff -u expected <(grep '^called ' second)
     status=0
     FMT_STATUS=7 "$check" --local > local-failed || status=$?
     [[ $status == 1 ]]
-    grep -qx '1 of 28 checks failed.' local-failed
+    grep -qx '1 of 30 checks failed.' local-failed
     printf '#!/bin/bash\nexec "$@" 9>&-\n' > heavy
     if "$check" --local > lost 2>&1; then exit 1; fi
     grep -q 'lock lost' lost
