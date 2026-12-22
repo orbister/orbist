@@ -2,11 +2,6 @@
 
 ## Unreleased
 
-### Settings
-
-- Integrations distinguishes configured MCP commands from missing executables and offers connection checks and recovery.
-- Secrets shows local availability and asks for confirmation before replacing a credential. Locked storage hides credential actions. Replacing a key verifies the new keyring entry before switching, and End access refuses protected or changed references. Adding a duplicate name no longer replaces the saved value.
-
 ### Diagnostics
 
 - Observe now exports recorded times and stable task IDs. Replay a corpus offline with `cargo run -p orbist-engine --example replay -- PATH/corpus.json`.
@@ -113,6 +108,9 @@
 - **Review and revoke Always grants** — See the approval policy that applies and revoke grants you no longer want.
 
 ### Settings
+
+- Integrations distinguishes configured MCP commands from missing executables and offers connection checks and recovery.
+- Secrets shows local availability and asks for confirmation before replacing a credential. Locked storage hides credential actions. Replacing a key verifies the new keyring entry before switching, and End access refuses protected or changed references. Adding a duplicate name no longer replaces the saved value.
 
 #### Features
 
