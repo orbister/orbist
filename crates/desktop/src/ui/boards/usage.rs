@@ -271,8 +271,8 @@ fn totals(board: &UsageBoard, view: UsageView) -> AnyElement {
         tr!("Per task: {a0}", a0 = board.per_task.tokens)
     };
     let days_note = match board.covered_days {
-        0 => tr!("No dated days in period"),
-        1 => tr!("Over 1 day with data"),
+        0 => tr!("No dated days in period").to_owned(),
+        1 => tr!("Over 1 day with data").to_owned(),
         n => tr!("Over {n} days with data", n = n),
     };
     let figures = [
@@ -624,6 +624,7 @@ fn went(board: &UsageBoard) -> AnyElement {
         .into_any_element()
 }
 
+#[allow(clippy::too_many_lines)]
 fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     orbist_trace::skip!("Render-only per-model usage breakdown");
     let selected_model = board
@@ -948,6 +949,7 @@ fn shortage(shortage: &Shortage) -> AnyElement {
         .into_any_element()
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     orbist_trace::skip!("Display daily usage without recording task data");
     let view = state.usage;

@@ -196,6 +196,7 @@ fn record_state(name: &str) -> State {
     state
 }
 
+#[allow(clippy::too_many_lines)]
 fn settings_state(name: &str) -> Option<State> {
     orbist_trace::skip!("Builds a static settings snapshot state");
     if matches!(name, "settings-panels-de" | "settings-keyboard-de") {

@@ -210,7 +210,7 @@ pub fn record_antigravity_identity(
     }
     let mut state = antigravity_identity_state(journal, account)?;
     if state.auth_method.is_empty() {
-        state.auth_method = antigravity_auth_method(account_origin(account), None).to_owned();
+        antigravity_auth_method(account_origin(account), None).clone_into(&mut state.auth_method);
     }
     let check = check_identity_change(state.expected_digest.as_deref(), Some(observed));
     match check {

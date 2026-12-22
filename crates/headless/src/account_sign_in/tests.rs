@@ -994,7 +994,7 @@ fn successive_adds_create_distinct_accounts_and_reconnect_keeps_folder_on_cancel
     use std::sync::Arc;
 
     let mut bench = Bench::new(None);
-    let programs = Programs::confined(&bench.folder.path().join("bin"), bench.folder.path());
+    let programs = Programs::confined(bench.folder.path().join("bin"), bench.folder.path());
     let mut sign_ins = super::SignIns::default();
     let wake: super::Wake = Arc::new(|| {});
     let first = sign_ins

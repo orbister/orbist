@@ -396,11 +396,14 @@ fn settle(home: &mut Coordinator, id: &str, session: &mut Session) {
         Err(reason) => (AccountSignInState::Failed, reason),
         Ok(outcome) => match outcome {
             Ok(_) => {
-                if session.existing && harness == Harness::Antigravity {
-                    let _ = execution::clear_antigravity_identity_change(
+                if session.existing
+                    && harness == Harness::Antigravity
+                    && let Err(error) = execution::clear_antigravity_identity_change(
                         &mut Journal(home),
                         &session.account,
-                    );
+                    )
+                {
+                    orbist_trace::err!("cannot clear Antigravity identity change: {error}");
                 }
                 (AccountSignInState::SignedIn, String::new())
             }

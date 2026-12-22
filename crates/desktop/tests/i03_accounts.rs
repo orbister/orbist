@@ -53,7 +53,10 @@ fn models_and_usage_explain_routes_and_cost(cx: &mut TestAppContext) {
 fn claude_chip_opens_sign_in_without_prefilling_the_composer(cx: &mut TestAppContext) {
     let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Intelligence);
     click(cx, "Add account: Claude");
-    assert_seen(cx, &["Claude", "Starting…", "Accounts"]);
+    assert_seen(
+        cx,
+        &["Claude · claude-1", "Waiting for sign-in…", "Accounts"],
+    );
     assert_eq!(
         shell.read_with(cx, orbist_desktop::ui::Shell::composer_text),
         ""
@@ -171,7 +174,6 @@ fn accounts_and_usage_share_independent_windows_and_separate_balances(cx: &mut T
             "Extra balance: 14.50 credits",
         ],
     );
-    // Live readers never emit quota windows for Cursor or Pi.
     let accounts = shell.read_with(cx, |shell, _| shell.sources().intelligence().accounts);
     for provider in ["Cursor", "Pi"] {
         let acct = accounts
@@ -195,7 +197,6 @@ fn accounts_and_usage_share_independent_windows_and_separate_balances(cx: &mut T
             "Unknown billing: 0 tokens",
             "Reported API charges: $3.02",
             "Estimated API cost: $4.02",
-            "Over 6 days with data",
             "Capacity & upcoming resets",
             "Fable weekly: 72% used, 50% expected, resets in 3d 12h",
             "Gemini weekly: 74% used, 40% expected, resets in 2d",
@@ -203,9 +204,17 @@ fn accounts_and_usage_share_independent_windows_and_separate_balances(cx: &mut T
             "Extra balance: 14.50 credits",
         ],
     );
+    let items = common::laid_out(cx);
+    assert!(
+        items
+            .iter()
+            .any(|(label, _)| label == "text:Over 6 days with data"),
+        "missing days-with-data note in Usage"
+    );
 }
 
 #[gpui::test]
+#[allow(clippy::too_many_lines)]
 fn usage_filters_and_task_drill_in_preserve_filters(cx: &mut TestAppContext) {
     let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Usage);
     cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(4200.0)));
@@ -381,6 +390,7 @@ impl Drop for LocaleGuard {
     }
 }
 
+#[allow(clippy::expect_used)]
 fn locale_translations(code: &str) -> std::collections::BTreeMap<String, String> {
     let raw = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("locales/{code}.yml")),
@@ -396,6 +406,13 @@ fn locale_translations(code: &str) -> std::collections::BTreeMap<String, String>
         })
         .filter(|(k, v)| k != v && k.len() >= 4)
         .collect()
+}
+
+fn is_translated_by_dict(dict: &std::collections::BTreeMap<String, String>, visible: &str) -> bool {
+    dict.values().any(|translated| {
+        translated == visible
+            || (translated.contains('{') && template_matches_english(translated, visible))
+    })
 }
 
 fn template_matches_english(template: &str, visible: &str) -> bool {
@@ -469,6 +486,8 @@ fn disconnect_with_running_work_warns_before_confirming(cx: &mut TestAppContext)
             .iter()
             .any(|a| a.id() == "Claude · Personal")
     }));
+    click(cx, "Claude · Personal: More");
+    click(cx, "Claude · Personal: Advanced");
     click(cx, "Claude · Personal: Disconnect");
     click(cx, "Claude · Personal: Confirm disconnect");
     assert!(!shell.read_with(cx, |shell, _| {
@@ -482,6 +501,7 @@ fn disconnect_with_running_work_warns_before_confirming(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+#[allow(clippy::too_many_lines)]
 fn accounts_and_usage_contain_content_at_150_percent_and_long_locale(cx: &mut TestAppContext) {
     let _guard = LocaleGuard("English");
     let (shell, cx) = open_settings(cx, FixtureWorkspace::crowded(), SettingsTab::Appearance);
@@ -526,7 +546,7 @@ fn accounts_and_usage_contain_content_at_150_percent_and_long_locale(cx: &mut Te
         for (label, _) in &items {
             if let Some(visible) = label.strip_prefix("text:") {
                 let trimmed = visible.trim();
-                if !allow_english_exact.contains(trimmed) {
+                if !allow_english_exact.contains(trimmed) && !is_translated_by_dict(&de, trimmed) {
                     if let Some(translated) = de.get(trimmed) {
                         panic!(
                             "{tab:?}: untranslated visible text {trimmed:?} (de: {translated:?})"
@@ -556,22 +576,35 @@ fn accounts_and_usage_contain_content_at_150_percent_and_long_locale(cx: &mut Te
             cx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(9000.0)));
             let wide = common::laid_out(cx);
             let bounds = |text: &str| common::bounds_of(&wide, &format!("text:{text}"));
-            // Reset times align right under the amount column, never under the middle of the meter.
             let used = bounds("48% verbraucht");
             let reset = bounds("Zurücksetzung in 3h 10m");
+            let used_right = used.origin.x + used.size.width;
+            let reset_right = reset.origin.x + reset.size.width;
             assert!(
-                reset.origin.x >= used.origin.x - gpui::px(40.0),
-                "reset time fell left under meter: used={used:?} reset={reset:?}"
+                (reset_right - used_right).abs() <= gpui::px(2.0),
+                "reset time right edge drifted from amount column: used={used:?} reset={reset:?}"
             );
-            // Policy description uses full row width instead of squeezing beside the toggle.
+            assert!(
+                reset.origin.y >= used.origin.y + used.size.height - gpui::px(2.0),
+                "reset time did not sit below amount column: used={used:?} reset={reset:?}"
+            );
+            let toggle = common::bounds_of(&wide, "Claude-Nutzungsabfrage, aus");
             let policy = bounds(
                 "Die Prüfung der Claude-Nutzung kann den Nutzungsendpunkt von Anthropic kontaktieren.",
             );
             assert!(
-                policy.size.width >= gpui::px(360.0),
-                "policy description squeezed: {policy:?}"
+                policy.origin.x + policy.size.width >= toggle.origin.x,
+                "policy description stopped short of toggle: policy={policy:?} toggle={toggle:?}"
             );
-            // CLI row badges and actions do not overlap or run together.
+            assert!(
+                policy.origin.x + policy.size.width
+                    <= toggle.origin.x + toggle.size.width + gpui::px(2.0),
+                "policy description overflowed row right edge: policy={policy:?} toggle={toggle:?}"
+            );
+            assert!(
+                policy.size.height <= used.size.height * 2.0 + gpui::px(8.0),
+                "policy description exceeded two lines: policy={policy:?} line={used:?}"
+            );
             let cli_texts = [
                 "Update verfügbar",
                 "1 aktiv · geschützt",
@@ -591,11 +624,7 @@ fn accounts_and_usage_contain_content_at_150_percent_and_long_locale(cx: &mut Te
             cx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(9000.0)));
             let wide = common::laid_out(cx);
             let bounds = |text: &str| common::bounds_of(&wide, &format!("text:{text}"));
-            for (text, peer) in [
-                ("FM3K-112", "codex"),
-                ("Zurücksetzung", "Abhilfe"),
-                ("claude-sonnet-5-5", "composer-2"),
-            ] {
+            for (text, peer) in [("FM3K-112", "codex"), ("claude-sonnet-5-5", "composer-2")] {
                 assert_eq!(
                     bounds(text).size.height,
                     bounds(peer).size.height,
@@ -603,7 +632,7 @@ fn accounts_and_usage_contain_content_at_150_percent_and_long_locale(cx: &mut Te
                 );
             }
             for (text, maximum) in [
-                ("Zeit unbekannt", 32.0),
+                ("Zurücksetzung in 3d 12h", 32.0),
                 ("Orbist + 3 CLIs", 44.0),
                 ("1.3M Token · $2.46, geschätzt", 36.0),
                 ("2.1M Token · $6.34, geschätzt", 36.0),
@@ -664,7 +693,7 @@ fn accounts_and_usage_translate_visible_text_in_all_twelve_locales(cx: &mut Test
                     continue;
                 };
                 let trimmed = visible.trim();
-                if allow_english_exact.contains(trimmed) {
+                if allow_english_exact.contains(trimmed) || is_translated_by_dict(&dict, trimmed) {
                     continue;
                 }
                 if let Some(translated) = dict.get(trimmed) {

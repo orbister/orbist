@@ -81,6 +81,7 @@ pub struct BrokenRoute {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct HostCliStatus {
     pub host: String,
     pub harness: Harness,
@@ -180,7 +181,9 @@ pub fn compare_versions(left: &str, right: &str) -> Option<std::cmp::Ordering> {
 pub fn is_outdated(installed: Option<&str>, available: Option<&str>) -> bool {
     orbist_trace::skip!("Pure outdated check between installed and available versions");
     match (installed, available) {
-        (Some(have), Some(latest)) => compare_versions(have, latest).is_some_and(|ord| ord.is_lt()),
+        (Some(have), Some(latest)) => {
+            compare_versions(have, latest).is_some_and(std::cmp::Ordering::is_lt)
+        }
         _ => false,
     }
 }
@@ -413,9 +416,19 @@ pub fn list_cli_statuses(journal: &impl Durable) -> Result<Vec<HostCliStatus>, R
 #[must_use]
 pub fn safe_cli_error(raw: &str) -> &'static str {
     orbist_trace::skip!("Maps any CLI error text to a safe static string without secrets");
-    match raw.trim() {
+    let trimmed = raw.trim();
+    match trimmed {
         "CLI update timed out" => "CLI update timed out",
         "CLI update cancelled" => "CLI update cancelled",
+        "Check failed" | "Login check failed" | "Model check failed" | "Quota check failed" => {
+            "Check failed"
+        }
+        _ if trimmed.contains("Login check failed")
+            || trimmed.contains("Model check failed")
+            || trimmed.contains("Quota check failed") =>
+        {
+            "Check failed"
+        }
         _ => "CLI update failed",
     }
 }
@@ -441,13 +454,10 @@ pub fn save_cli_status(
 
 fn scrub_cli_status(status: &mut HostCliStatus) {
     orbist_trace::skip!("Scrubs raw CLI error text before storing or returning status");
-    status.last_error = status.last_error.as_deref().map(|raw| {
-        if raw.contains("; ") {
-            "CLI update failed".to_owned()
-        } else {
-            safe_cli_error(raw).to_owned()
-        }
-    });
+    status.last_error = status
+        .last_error
+        .as_deref()
+        .map(|raw| safe_cli_error(raw).to_owned());
 }
 
 #[derive(Deserialize)]
@@ -548,24 +558,21 @@ fn record_recheck_quota(
     now: u64,
 ) -> Result<bool, ReplicaError> {
     orbist_trace::skip!("Delegates persistence to apply_snapshot and apply_reading");
-    match outcome {
-        Ok(snapshot) => {
-            if !snapshot.windows.is_empty() || !snapshot.balances.is_empty() {
-                apply_snapshot(
-                    journal,
-                    account,
-                    Ok((&snapshot.windows, &snapshot.balances)),
-                    now,
-                )?;
-            } else {
-                apply_reading(journal, account, Ok(snapshot.reading), now)?;
-            }
-            Ok(true)
+    if let Ok(snapshot) = outcome {
+        if !snapshot.windows.is_empty() || !snapshot.balances.is_empty() {
+            apply_snapshot(
+                journal,
+                account,
+                Ok((&snapshot.windows, &snapshot.balances)),
+                now,
+            )?;
+        } else {
+            apply_reading(journal, account, Ok(snapshot.reading), now)?;
         }
-        Err(_) => {
-            apply_reading(journal, account, Err("Quota check failed"), now)?;
-            Ok(false)
-        }
+        Ok(true)
+    } else {
+        apply_reading(journal, account, Err("Quota check failed"), now)?;
+        Ok(false)
     }
 }
 
@@ -650,23 +657,19 @@ pub fn recheck_harness_cli(
     let mut errors = Vec::new();
     let mut login_ok = None;
     for account in request.accounts {
-        match ops.check_login(request.harness, account) {
-            Ok(valid) => login_ok = Some(login_ok.unwrap_or(true) && valid),
-            Err(_) => {
-                errors.push("Login check failed");
-                login_ok = Some(false);
-            }
+        if let Ok(valid) = ops.check_login(request.harness, account) {
+            login_ok = Some(login_ok.unwrap_or(true) && valid);
+        } else {
+            errors.push("Login check failed");
+            login_ok = Some(false);
         }
     }
-    let models_checked = match ops.list_models(request.harness) {
-        Ok(models) => {
-            refresh_models(journal, request.harness, &models)?;
-            true
-        }
-        Err(_) => {
-            errors.push("Model check failed");
-            false
-        }
+    let models_checked = if let Ok(models) = ops.list_models(request.harness) {
+        refresh_models(journal, request.harness, &models)?;
+        true
+    } else {
+        errors.push("Model check failed");
+        false
     };
     let mut quota_checked = true;
     for account in request.accounts {
@@ -763,6 +766,10 @@ pub struct CliUpdateHold {
     pub pid: u32,
     pub start_time: u64,
     pub deadline_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updater_pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updater_start_time: Option<u64>,
 }
 
 fn wall_clock_ms() -> u64 {
@@ -787,16 +794,16 @@ pub fn process_start_time(pid: u32) -> Option<u64> {
         let fields: Vec<&str> = after_comm.split_whitespace().collect();
         fields.get(19)?.parse::<u64>().ok()
     }
-    #[cfg(all(unix, not(target_os = "linux")))]
+    #[cfg(not(target_os = "linux"))]
     {
-        use rustix::process::{Pid, test_kill_process};
-        let pid = i32::try_from(pid).ok().and_then(Pid::from_raw)?;
-        test_kill_process(pid).ok().map(|()| 0)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = pid;
-        Some(0)
+        use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+        let mut system = System::new();
+        let target = Pid::from_u32(pid);
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[target]),
+            ProcessRefreshKind::new(),
+        );
+        system.process(target).map(sysinfo::Process::start_time)
     }
 }
 
@@ -811,12 +818,18 @@ pub fn current_process_owner() -> (u32, u64) {
 }
 
 #[must_use]
+pub fn owner_matches_start(observed: Option<u64>, expected_start: u64) -> bool {
+    orbist_trace::skip!("Pure comparison checking process liveness and recycled PID start time");
+    match observed {
+        None => false,
+        Some(actual) => expected_start == 0 || actual == expected_start,
+    }
+}
+
+#[must_use]
 pub fn owner_is_live(pid: u32, expected_start: u64) -> bool {
     orbist_trace::skip!("Checks whether a CLI update hold owner process is still alive");
-    match process_start_time(pid) {
-        None => false,
-        Some(actual) => expected_start == 0 || actual == 0 || actual == expected_start,
-    }
+    owner_matches_start(process_start_time(pid), expected_start)
 }
 
 #[must_use]
@@ -826,7 +839,69 @@ pub fn hold_is_active(
     owner_alive: impl FnOnce(u32, u64) -> bool,
 ) -> bool {
     orbist_trace::skip!("Pure CLI update hold liveness and deadline check");
+    if let Some(updater_pid) = hold.updater_pid {
+        return owner_alive(updater_pid, hold.updater_start_time.unwrap_or(0));
+    }
     now_ms < hold.deadline_ms && owner_alive(hold.pid, hold.start_time)
+}
+
+pub fn record_cli_updater_process(
+    journal: &mut impl Durable,
+    host: &str,
+    harness: Harness,
+    updater_pid: u32,
+    updater_start_time: u64,
+) -> Result<(), ReplicaError> {
+    let mut hold = read_hold(journal, host, harness)?.unwrap_or(CliUpdateHold {
+        pid: std::process::id(),
+        start_time: process_start_time(std::process::id()).unwrap_or(0),
+        deadline_ms: wall_clock_ms().saturating_add(CLI_UPDATE_HOLD_TTL_MS),
+        updater_pid: None,
+        updater_start_time: None,
+    });
+    hold.updater_pid = Some(updater_pid);
+    hold.updater_start_time = Some(updater_start_time);
+    journal.record(&[journal::put(updating_key(host, harness), &hold)?])?;
+    orbist_trace::event!(
+        "cli.updater_recorded",
+        "host": host,
+        "harness": harness_key(harness),
+        "updater_pid": updater_pid
+    );
+    Ok(())
+}
+
+pub struct ManagedChild(Box<dyn process_wrap::std::ChildWrapper>);
+
+impl ManagedChild {
+    pub fn spawn(command: std::process::Command) -> std::io::Result<Self> {
+        orbist_trace::skip!(
+            "Spawns a CLI updater inside an OS process group or Windows job object"
+        );
+        let mut wrapped = process_wrap::std::CommandWrap::from(command);
+        #[cfg(unix)]
+        wrapped.wrap(process_wrap::std::ProcessGroup::leader());
+        #[cfg(windows)]
+        wrapped.wrap(process_wrap::std::JobObject);
+        wrapped.spawn().map(Self)
+    }
+
+    #[must_use]
+    pub fn id(&self) -> u32 {
+        orbist_trace::skip!("Returns the spawned CLI updater process ID");
+        self.0.id()
+    }
+
+    pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        orbist_trace::skip!("Non-blocking poll of the spawned CLI updater process");
+        self.0.try_wait()
+    }
+
+    pub fn kill_tree(&mut self) {
+        orbist_trace::skip!("Terminates the CLI updater process group or Windows job object");
+        drop(self.0.kill());
+        drop(self.0.wait());
+    }
 }
 
 fn read_hold(
@@ -900,6 +975,8 @@ pub fn set_cli_updating(
                 pid,
                 start_time,
                 deadline_ms,
+                updater_pid: None,
+                updater_start_time: None,
             },
         );
     }
@@ -938,19 +1015,18 @@ pub fn clear_stale_cli_update_holds(
             false
         } else {
             serde_json::from_value::<CliUpdateHold>(raw)
-                .ok()
-                .is_some_and(|hold| hold_is_active(&hold, now_ms, owner_is_live))
+                .is_ok_and(|hold| hold_is_active(&hold, now_ms, owner_is_live))
         };
         if !active {
             deletes.push(journal::delete(key));
         }
     }
     let cleared = deletes.len();
-    if !deletes.is_empty() {
+    if deletes.is_empty() {
+        orbist_trace::skip!("No stale CLI update holds found for host");
+    } else {
         journal.record(&deletes)?;
         orbist_trace::event!("cli.update_holds_cleared", "host": host, "count": cleared);
-    } else {
-        orbist_trace::skip!("No stale CLI update holds found for host");
     }
     Ok(cleared)
 }
@@ -959,8 +1035,10 @@ pub fn clear_local_cli_update_holds(
     journal: &mut impl Durable,
     host: &str,
 ) -> Result<usize, ReplicaError> {
-    orbist_trace::skip!("Clears all prior-process local CLI update holds on service start");
-    clear_stale_cli_update_holds(journal, host, wall_clock_ms(), true)
+    orbist_trace::skip!(
+        "Clears stale local CLI update holds on service start while preserving any live updater process"
+    );
+    clear_stale_cli_update_holds(journal, host, wall_clock_ms(), false)
 }
 
 fn begin_cli_update_record(
@@ -977,6 +1055,8 @@ fn begin_cli_update_record(
         pid,
         start_time,
         deadline_ms: now_ms.saturating_add(CLI_UPDATE_HOLD_TTL_MS),
+        updater_pid: None,
+        updater_start_time: None,
     };
     let mut scrubbed = status.clone();
     scrubbed.last_error = scrubbed

@@ -31,13 +31,15 @@ fn seed_account(journal: &mut impl Durable, harness: Harness, identity: &str) {
         identity: identity.to_owned(),
         version: "2.0.0".to_owned(),
     };
+    let value = serde_json::to_value(sign_in);
+    assert!(value.is_ok());
     let record = Record {
         scope: Scope::Engine,
         key: format!("sign-in/{identity}"),
         updated_at: 0,
-        value: serde_json::to_value(sign_in).unwrap(),
+        value: value.unwrap_or_default(),
     };
-    journal.record(&[Change::Put(record)]).unwrap();
+    assert!(journal.record(&[Change::Put(record)]).is_ok());
 }
 
 struct FakeCliHost {
@@ -311,6 +313,7 @@ fn update_protects_active_sessions_and_blocks_manual_or_offline() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn successful_update_rechecks_all_surfaces_and_flags_broken_routes_without_replacing_models() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::open(&dir.path().join("orbist.redb")).unwrap();
@@ -508,6 +511,7 @@ fn tracks_cli_versions_independently_per_host() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn update_persists_recheck_pending_and_hold_before_running() {
     use orbist_engine::execution::cli_versions::{
         CLI_UPDATE_HOLD_TTL_MS, CliUpdateHold, begin_harness_update, clear_local_cli_update_holds,
@@ -531,7 +535,6 @@ fn update_persists_recheck_pending_and_hold_before_running() {
     let _pending = begin_harness_update(&mut store, request, &ops)
         .unwrap()
         .expect("update allowed when idle");
-    // Simulate a crash/restart by dropping the store AND never using the in-memory pending handle.
     drop(store);
     let mut reopened = Store::open(&store_path).unwrap();
     assert!(
@@ -541,7 +544,6 @@ fn update_persists_recheck_pending_and_hold_before_running() {
     );
     assert!(is_cli_updating_at(&reopened, "laptop", Harness::Claude, now + 10).unwrap());
 
-    // While hold is active with live owner and before deadline, a second update attempt is blocked.
     let blocked = update_harness_cli(
         &mut reopened,
         CliUpdateRequest {
@@ -554,7 +556,6 @@ fn update_persists_recheck_pending_and_hold_before_running() {
     assert!(!blocked.updated);
     assert!(matches!(blocked.gate, UpdateGate::Busy { .. }));
 
-    // Past the deadline, the hold expires and no longer wedges the CLI.
     assert!(
         !is_cli_updating_at(
             &reopened,
@@ -575,13 +576,47 @@ fn update_persists_recheck_pending_and_hold_before_running() {
         1
     );
 
-    // An orphaned hold owned by a dead process is cleared without blocking new work.
     let dead_hold = CliUpdateHold {
         pid: u32::MAX,
         start_time: 1,
         deadline_ms: now + CLI_UPDATE_HOLD_TTL_MS,
+        updater_pid: None,
+        updater_start_time: None,
     };
     assert!(!hold_is_active(&dead_hold, now + 1, |_, _| false));
+    assert!(!orbist_engine::execution::cli_versions::owner_matches_start(Some(999), 123));
+    assert!(orbist_engine::execution::cli_versions::owner_matches_start(
+        Some(123),
+        123
+    ));
+    assert!(!orbist_engine::execution::cli_versions::owner_matches_start(None, 123));
+    let live_updater_hold = CliUpdateHold {
+        pid: u32::MAX,
+        start_time: 1,
+        deadline_ms: now,
+        updater_pid: Some(42),
+        updater_start_time: Some(77),
+    };
+    assert!(hold_is_active(
+        &live_updater_hold,
+        now + CLI_UPDATE_HOLD_TTL_MS + 10,
+        |pid, start| pid == 42 && start == 77
+    ));
+    assert!(!hold_is_active(
+        &live_updater_hold,
+        now + 1,
+        |pid, start| pid == 42 && start == 99
+    ));
+    assert_eq!(
+        orbist_engine::execution::cli_versions::safe_cli_error(
+            "Login check failed; Model check failed"
+        ),
+        "Check failed"
+    );
+    assert_eq!(
+        orbist_engine::execution::cli_versions::safe_cli_error("Quota check failed"),
+        "Check failed"
+    );
     write_cli_update_hold(&mut reopened, "laptop", Harness::Claude, dead_hold).unwrap();
     assert!(!is_cli_updating_at(&reopened, "laptop", Harness::Claude, now + 1).unwrap());
     assert_eq!(
@@ -594,7 +629,6 @@ fn update_persists_recheck_pending_and_hold_before_running() {
             .is_some_and(|s| s.recheck_pending)
     );
 
-    // Legacy bare boolean hold never wedges the CLI either.
     reopened
         .record(&[Change::Put(Record {
             scope: Scope::Engine,
@@ -605,7 +639,6 @@ fn update_persists_recheck_pending_and_hold_before_running() {
         .unwrap();
     assert!(!is_cli_updating_at(&reopened, "laptop", Harness::Claude, now + 1).unwrap());
 
-    // Error text written via save_cli_status is scrubbed even with embedded secrets.
     let mut dirty = load_cli_status(&reopened, "laptop", Harness::Claude)
         .unwrap()
         .unwrap();
@@ -617,7 +650,6 @@ fn update_persists_recheck_pending_and_hold_before_running() {
     assert_eq!(reloaded.last_error.as_deref(), Some("CLI update failed"));
     assert!(!format!("{reloaded:?}").contains("sk-secret-token-value"));
 
-    // Completing with an error after a fresh begin releases the hold while keeping recheck_pending.
     let pending2 = begin_harness_update(
         &mut reopened,
         CliUpdateRequest {

@@ -18,9 +18,9 @@ use orbist_engine::{
     execution::{
         Harness, HarnessSnapshot, Model, Programs, QuotaTransport,
         cli_versions::{
-            CliHostOps, CliInstallMethod, CliUpdatePlan, CliUpdateRequest, PendingCliUpdate,
-            begin_harness_update, detect_install_method, finish_harness_update, parse_harness_key,
-            parse_semver,
+            CliHostOps, CliInstallMethod, CliUpdatePlan, CliUpdateRequest, ManagedChild,
+            PendingCliUpdate, begin_harness_update, detect_install_method, finish_harness_update,
+            parse_harness_key, parse_semver, process_start_time,
         },
         driver_command, probe_harness_version_fresh,
     },
@@ -36,6 +36,8 @@ const UPDATE_TIMEOUT: Duration = Duration::from_secs(120);
 const UPDATE_POLL_INTERVAL: Duration = Duration::from_millis(20);
 const MAX_RELEASE_BYTES: u64 = 64 * 1024;
 
+type SpawnedHook = Arc<dyn Fn(u32, u64) + Send + Sync>;
+
 pub(crate) struct RealCliHost {
     programs: Programs,
     transport: Arc<dyn QuotaTransport>,
@@ -43,6 +45,7 @@ pub(crate) struct RealCliHost {
     allow_claude_usage: bool,
     update_timeout: Duration,
     cancel: Arc<AtomicBool>,
+    on_spawned: Option<SpawnedHook>,
     snapshots: RefCell<BTreeMap<(Harness, String), Result<HarnessSnapshot, String>>>,
 }
 
@@ -54,29 +57,6 @@ pub(crate) struct CliUpdateDone {
     pub offline: bool,
     pub pending: PendingCliUpdate,
     pub result: Result<(), String>,
-}
-
-fn kill_process_tree(child: &mut std::process::Child) {
-    orbist_trace::skip!("Terminates CLI updater and any child processes it spawned");
-    #[cfg(unix)]
-    {
-        use rustix::process::{Pid, Signal, kill_process_group};
-        if let Ok(raw) = i32::try_from(child.id())
-            && let Some(pgid) = Pid::from_raw(raw)
-        {
-            let _ = kill_process_group(pgid, Signal::TERM);
-            let deadline = Instant::now() + Duration::from_millis(120);
-            while Instant::now() < deadline {
-                if child.try_wait().ok().flatten().is_some() {
-                    return;
-                }
-                thread::sleep(Duration::from_millis(10));
-            }
-            let _ = kill_process_group(pgid, Signal::KILL);
-        }
-    }
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 impl RealCliHost {
@@ -94,6 +74,7 @@ impl RealCliHost {
             allow_claude_usage,
             update_timeout: UPDATE_TIMEOUT,
             cancel: Arc::new(AtomicBool::new(false)),
+            on_spawned: None,
             snapshots: RefCell::new(BTreeMap::new()),
         }
     }
@@ -106,6 +87,12 @@ impl RealCliHost {
         orbist_trace::skip!("Configures CLI update timeout and cancel flag");
         self.update_timeout = timeout;
         self.cancel = cancel;
+        self
+    }
+
+    pub(crate) fn with_on_spawned(mut self, hook: SpawnedHook) -> Self {
+        orbist_trace::skip!("Records spawned CLI updater PID and start time in the hold");
+        self.on_spawned = Some(hook);
         self
     }
 
@@ -159,24 +146,25 @@ fn has_http_auth_status(lower: &str) -> bool {
     })
 }
 
+const EXACT_AUTH_CODES: [&str; 9] = [
+    "invalid_api_key",
+    "invalid_grant",
+    "authentication_error",
+    "unauthorized_client",
+    "token_expired",
+    "invalid_token",
+    "not_authenticated",
+    "oauth token revoked",
+    "missing bearer",
+];
+
 fn looks_like_auth_failure(message: &str) -> bool {
     orbist_trace::skip!("Pure status-code and exact provider error code check for CLI auth errors");
     let lower = message.trim().to_ascii_lowercase();
     if has_http_auth_status(&lower) {
         return true;
     }
-    const EXACT_CODES: [&str; 9] = [
-        "invalid_api_key",
-        "invalid_grant",
-        "authentication_error",
-        "unauthorized_client",
-        "token_expired",
-        "invalid_token",
-        "not_authenticated",
-        "oauth token revoked",
-        "missing bearer",
-    ];
-    EXACT_CODES.iter().any(|code| lower.contains(code))
+    EXACT_AUTH_CODES.iter().any(|code| lower.contains(code))
 }
 
 fn release_url(harness: Harness, method: CliInstallMethod) -> Option<&'static str> {
@@ -266,27 +254,27 @@ impl CliHostOps for RealCliHost {
         if let Some(path) = self.programs.launch_path() {
             command.env("PATH", path);
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            command.process_group(0);
-        }
-        let mut child = command
+        command
             .args(&plan.args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| "Could not run CLI update".to_owned())?;
+            .stderr(Stdio::null());
+        let mut child =
+            ManagedChild::spawn(command).map_err(|_| "Could not run CLI update".to_owned())?;
+        if let Some(hook) = &self.on_spawned {
+            let pid = child.id();
+            let start_time = process_start_time(pid).unwrap_or(0);
+            hook(pid, start_time);
+        }
         let started = Instant::now();
         let status = loop {
             if self.cancel.load(Ordering::Relaxed) {
-                kill_process_tree(&mut child);
+                child.kill_tree();
                 orbist_trace::event!("cli.update_cancelled", "harness": format!("{harness:?}"));
                 return Err("CLI update cancelled".to_owned());
             }
             if started.elapsed() >= self.update_timeout {
-                kill_process_tree(&mut child);
+                child.kill_tree();
                 orbist_trace::event!("cli.update_timed_out", "harness": format!("{harness:?}"));
                 return Err("CLI update timed out".to_owned());
             }
@@ -348,7 +336,7 @@ impl CliHostOps for RealCliHost {
     }
 }
 
-fn refused(reason: impl ToString) -> LocalReply {
+fn refused(reason: &impl ToString) -> LocalReply {
     orbist_trace::skip!("Formats a refusal reply payload");
     LocalReply::Refused {
         reason: reason.to_string(),
@@ -357,12 +345,13 @@ fn refused(reason: impl ToString) -> LocalReply {
 
 pub(crate) fn list(home: &mut Coordinator) -> LocalReply {
     orbist_trace::skip!("Read-only projection of per-host CLI versions");
-    desktop::cli_versions::cli_statuses(home).map_or_else(refused, |statuses| {
-        match serde_json::to_value(statuses) {
+    desktop::cli_versions::cli_statuses(home).map_or_else(
+        |error| refused(&error),
+        |statuses| match serde_json::to_value(statuses) {
             Ok(value) => LocalReply::Output(value),
-            Err(error) => refused(error),
-        }
-    })
+            Err(error) => refused(&error),
+        },
+    )
 }
 
 pub(crate) fn check(service: &Service, home: &mut Coordinator) -> LocalReply {
@@ -372,16 +361,17 @@ pub(crate) fn check(service: &Service, home: &mut Coordinator) -> LocalReply {
             "surface": "cli_versions",
             "mode": "offline"
         );
-        return refused("Network access is disabled in offline mode");
+        return refused(&"Network access is disabled in offline mode");
     }
     let ops = service.cli_host(home);
     let now = super::view::millis();
-    desktop::cli_versions::check_cli_versions(home, &ops, now).map_or_else(refused, |statuses| {
-        match serde_json::to_value(statuses) {
+    desktop::cli_versions::check_cli_versions(home, &ops, now).map_or_else(
+        |error| refused(&error),
+        |statuses| match serde_json::to_value(statuses) {
             Ok(value) => LocalReply::Output(value),
-            Err(error) => refused(error),
-        }
-    })
+            Err(error) => refused(&error),
+        },
+    )
 }
 
 pub(crate) fn update(
@@ -394,20 +384,20 @@ pub(crate) fn update(
         "begin_harness_update and finish_update emit cli.update_started, cli.updated or cli.update_failed"
     );
     let Some(parsed_harness) = parse_harness_key(harness) else {
-        return refused(format!("unknown harness: {harness}"));
+        return refused(&format!("unknown harness: {harness}"));
     };
     let offline = !service.allows_network();
     let local_name = home.identity().device_name.clone();
     if host != local_name {
-        return refused("Update this CLI directly on its own computer");
+        return refused(&"Update this CLI directly on its own computer");
     }
     let active_sessions = match desktop::cli_versions::active_sessions_for(home, parsed_harness) {
         Ok(count) => count,
-        Err(error) => return refused(error),
+        Err(error) => return refused(&error),
     };
     let accounts = match desktop::cli_versions::accounts_for(home, parsed_harness) {
         Ok(accounts) => accounts,
-        Err(error) => return refused(error),
+        Err(error) => return refused(&error),
     };
     let ops = service.cli_host(home);
     let now = super::view::millis();
@@ -429,15 +419,27 @@ pub(crate) fn update(
                 "started": false,
             }));
         }
-        Err(error) => return refused(error),
+        Err(error) => return refused(&error),
     };
     let cancel = Arc::new(AtomicBool::new(false));
     let key = (host.to_owned(), harness.to_owned());
     service.insert_cli_update(key, Arc::clone(&cancel));
     let reports = service.reports_sender();
+    let spawn_reports = reports.clone();
+    let spawn_host = host.to_owned();
     let bg_ops = service
         .cli_host(home)
-        .with_update_controls(UPDATE_TIMEOUT, cancel);
+        .with_update_controls(UPDATE_TIMEOUT, cancel)
+        .with_on_spawned(Arc::new(move |pid, start_time| {
+            drop(
+                spawn_reports.send(super::service::Report::CliUpdateSpawned {
+                    host: spawn_host.clone(),
+                    harness: parsed_harness,
+                    pid,
+                    start_time,
+                }),
+            );
+        }));
     let bg_host = host.to_owned();
     let bg_plan = pending.update_plan.clone();
     thread::spawn(move || {
@@ -465,11 +467,12 @@ pub(crate) fn cancel(service: &mut Service, host: &str, harness: &str) -> LocalR
         orbist_trace::event!("cli.update_cancel_requested", "host": host, "harness": harness);
         LocalReply::Done
     } else {
-        refused("No CLI update is currently running")
+        refused(&"No CLI update is currently running")
     }
 }
 
 pub(crate) fn finish_update(service: &mut Service, home: &mut Coordinator, done: CliUpdateDone) {
+    orbist_trace::skip!("Delegates finished CLI update recording and recheck to engine");
     let harness_str = orbist_engine::execution::cli_versions::harness_key(done.harness).to_owned();
     service.remove_cli_update(&done.host, &harness_str);
     let ops = service.cli_host(home);
@@ -491,8 +494,10 @@ pub(crate) fn finish_update(service: &mut Service, home: &mut Coordinator, done:
         Ok(outcome) => {
             if outcome.updated
                 && let Some(version) = outcome.status.installed.as_deref()
+                && let Err(error) =
+                    desktop::cli_versions::sync_updated_version(home, done.harness, version)
             {
-                let _ = desktop::cli_versions::sync_updated_version(home, done.harness, version);
+                orbist_trace::err!("cannot sync updated CLI version: {error}");
             }
         }
         Err(error) => orbist_trace::err!("Could not finalize CLI update: {error}"),
@@ -511,22 +516,22 @@ pub(crate) fn recheck(
             "surface": "cli_recheck",
             "mode": "offline"
         );
-        return refused("Network access is disabled in offline mode");
+        return refused(&"Network access is disabled in offline mode");
     }
     let Some(harness) = parse_harness_key(harness) else {
-        return refused(format!("unknown harness: {harness}"));
+        return refused(&format!("unknown harness: {harness}"));
     };
     let local_name = home.identity().device_name.clone();
     if host != local_name {
-        return refused("Recheck this CLI directly on its own computer");
+        return refused(&"Recheck this CLI directly on its own computer");
     }
     let ops = service.cli_host(home);
     let now = super::view::millis();
     desktop::cli_versions::recheck_cli_on_host(home, host, harness, &ops, now).map_or_else(
-        refused,
+        |error| refused(&error),
         |status| match serde_json::to_value(status) {
             Ok(value) => LocalReply::Output(value),
-            Err(error) => refused(error),
+            Err(error) => refused(&error),
         },
     )
 }
@@ -688,7 +693,6 @@ mod tests {
             .trim()
             .parse()
             .expect("valid pid");
-        // Wait briefly for kernel process reap after SIGTERM/SIGKILL to process group.
         let deadline = Instant::now() + Duration::from_secs(2);
         while orbist_engine::execution::cli_versions::process_start_time(grandchild_pid).is_some()
             && Instant::now() < deadline

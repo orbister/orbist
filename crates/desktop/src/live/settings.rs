@@ -24,16 +24,15 @@ use crate::flows::{
     Build, Configuration, Download, Enrollment, Placement, Project, Voice, Workload,
 };
 use crate::sources::{
-    Account, AccountChange, AccountQuotaView, Action, ActivePreference, Amount, Appearance,
-    AppearanceSource, AutomationSource, BackgroundService, Call, CostBreakdown, CostKind, Day,
-    DecisionTarget, Device, DeviceAction, DeviceBoard, DeviceSource, HeavyGate, HeavySummary,
-    Identity, Integration, IntegrationSource, IntelligenceBoard, IntelligenceSource, Level,
-    LiveSuggestion, Mate, ModelBoard, ModelSlot, ModelSource, ModelSpend, ObserveSource,
-    PanelEntry, PanelSource, PhoneInvite, Process, ProjectChange, ProjectSettings, ProjectSource,
-    QuotaWindowView, REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource, Secret,
-    SecretBoard, SecretSource, Server, Shortage, Standby, System1Config, System1Snapshot,
-    System1Usage, TailscaleState, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageFilter,
-    UsageSource, WorkShare, WorkspaceInfo, cycle_panel, default_panels, move_panel,
+    Account, AccountChange, AccountQuotaView, Action, ActivePreference, Appearance,
+    AppearanceSource, AutomationSource, BackgroundService, Call, CostKind, DecisionTarget, Device,
+    DeviceAction, DeviceBoard, DeviceSource, HeavyGate, HeavySummary, Identity, Integration,
+    IntegrationSource, IntelligenceBoard, IntelligenceSource, Level, LiveSuggestion, Mate,
+    ModelBoard, ModelSlot, ModelSource, ObserveSource, PanelEntry, PanelSource, PhoneInvite,
+    Process, ProjectChange, ProjectSettings, ProjectSource, QuotaWindowView, REASONING, Rule,
+    RuleChoice, RuleDraft, Runbook, RunbookSource, Secret, SecretBoard, SecretSource, Server,
+    Shortage, Standby, System1Config, System1Snapshot, TailscaleState, Tone, Trace, Turn,
+    UsageBoard, UsageFilter, UsageSource, WorkspaceInfo, cycle_panel, default_panels, move_panel,
 };
 
 const MATE_SLOT: &str = "mate";
@@ -542,7 +541,7 @@ impl Home {
             .into_iter()
             .map(|turn| Turn {
                 tokens: turn.tokens.to_string(),
-                share: share(turn.tokens, total),
+                share: crate::usage_projection::share(turn.tokens, total),
                 message: turn.message,
                 calls: turn
                     .calls
@@ -3424,8 +3423,7 @@ impl IntelligenceSource for Home {
                     .map(|account| {
                         let running = running_map
                             .get(&account.sign_in.identity)
-                            .map(Vec::as_slice)
-                            .unwrap_or(&[]);
+                            .map_or(&[][..], Vec::as_slice);
                         self.project_account(account, running, now, &mut latest, &mut failed)
                     })
                     .collect()

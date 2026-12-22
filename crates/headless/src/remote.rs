@@ -464,6 +464,7 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
     orbist_trace::skip!("The remote session records refused workspace requests");
     match request {

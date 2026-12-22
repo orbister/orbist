@@ -242,7 +242,7 @@ fn push_unique(list: &mut Vec<String>, value: &str) {
     }
 }
 
-fn share(part: u64, whole: u64) -> u8 {
+pub(crate) fn share(part: u64, whole: u64) -> u8 {
     orbist_trace::skip!("Pure percentage share calculation");
     if whole == 0 {
         return 0;
@@ -566,6 +566,7 @@ fn build_recent(
 }
 
 #[must_use]
+#[allow(clippy::too_many_lines)]
 pub fn project_usage(input: UsageProjectionInput) -> UsageProjectionOutput {
     orbist_trace::skip!("Shared pure usage filtering, totals, capacity, and savings projection");
     let (filter_account_ids, filter_accounts, filter_models, filter_computers) =
@@ -719,6 +720,7 @@ pub fn project_usage(input: UsageProjectionInput) -> UsageProjectionOutput {
 mod tests {
     use super::*;
 
+    #[allow(clippy::too_many_arguments)]
     fn row(
         key: &str,
         account_id: &str,
@@ -805,6 +807,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn billing_buckets_sum_to_total_and_exclude_undated_from_period() {
         let now = 10 * DAY_MS + 1000;
         let out = project_usage(UsageProjectionInput {
@@ -879,7 +882,6 @@ mod tests {
         assert_eq!(b.undated.as_ref().map(|a| a.tokens.as_str()), Some("9000"));
         assert!(b.incomplete_dates);
 
-        // Two accounts with identical "Personal" label stay distinct and disambiguated.
         assert_eq!(b.filter_account_ids.len(), 4);
         assert_ne!(b.filter_accounts[1], b.filter_accounts[2]);
         assert!(b.filter_accounts[1].contains("Personal"));

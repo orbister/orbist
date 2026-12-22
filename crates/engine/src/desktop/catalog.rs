@@ -91,6 +91,7 @@ struct Held {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Account {
     pub sign_in: SignIn,
     pub label: String,
@@ -224,6 +225,27 @@ fn discovered_version(
     None
 }
 
+fn account_models_view(
+    home: &Coordinator,
+    sign_in: &SignIn,
+) -> Result<(Vec<String>, bool), ReplicaError> {
+    orbist_trace::skip!("Reads account-scoped or general model list for an account");
+    match journal::get::<Vec<String>>(home, &format!("account-models/{}", sign_in.identity))? {
+        Some(list) if !list.is_empty() => Ok((list, false)),
+        _ => Ok((
+            journal::get::<Vec<execution::Model>>(
+                home,
+                &format!("models/{}", sign_in.harness as u8),
+            )?
+            .unwrap_or_default()
+            .into_iter()
+            .map(|model| model.name)
+            .collect(),
+            true,
+        )),
+    }
+}
+
 pub fn accounts(home: &Coordinator) -> Result<Vec<Account>, ReplicaError> {
     orbist_trace::skip!("Read-only projection of connected accounts and fleet placement");
     let computers = fleet_computers(home)?;
@@ -260,8 +282,7 @@ pub fn accounts(home: &Coordinator) -> Result<Vec<Account>, ReplicaError> {
                 home,
                 &format!("pool-account/{}", sign_in.identity),
             )?
-            .map(|pool| pool.metrics)
-            .unwrap_or_default();
+            .map_or_default(|pool| pool.metrics);
             let label = pool_metrics
                 .get("label")
                 .cloned()
@@ -292,23 +313,7 @@ pub fn accounts(home: &Coordinator) -> Result<Vec<Account>, ReplicaError> {
             } else {
                 (None, false)
             };
-            let (models, models_are_general) = match journal::get::<Vec<String>>(
-                home,
-                &format!("account-models/{}", sign_in.identity),
-            )? {
-                Some(list) if !list.is_empty() => (list, false),
-                _ => (
-                    journal::get::<Vec<execution::Model>>(
-                        home,
-                        &format!("models/{}", sign_in.harness as u8),
-                    )?
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|model| model.name)
-                    .collect(),
-                    true,
-                ),
-            };
+            let (models, models_are_general) = account_models_view(home, &sign_in)?;
             Ok(Account {
                 sign_in,
                 label,

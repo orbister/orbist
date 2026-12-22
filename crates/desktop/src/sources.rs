@@ -869,6 +869,7 @@ pub trait IntegrationSource {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Account {
     pub provider: String,
     pub name: String,
@@ -956,6 +957,7 @@ pub struct ForgeBoard {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct CliVersionRow {
     pub host: String,
     pub harness: String,

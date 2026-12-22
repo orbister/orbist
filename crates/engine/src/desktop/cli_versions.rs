@@ -32,9 +32,20 @@ pub fn is_harness_updating(home: &mut Coordinator, harness: Harness) -> Result<b
 }
 
 pub fn clear_local_update_holds(home: &mut Coordinator) -> Result<usize, ReplicaError> {
-    orbist_trace::skip!("Clears orphaned local CLI update holds at service startup");
+    orbist_trace::skip!("Clears stale local CLI update holds at service startup");
     let host_name = home.identity().device_name.clone();
     cli_versions::clear_local_cli_update_holds(&mut Journal(home), &host_name)
+}
+
+pub fn record_updater_process(
+    home: &mut Coordinator,
+    host: &str,
+    harness: Harness,
+    pid: u32,
+    start_time: u64,
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Records the spawned CLI updater PID and start time in the active hold");
+    cli_versions::record_cli_updater_process(&mut Journal(home), host, harness, pid, start_time)
 }
 
 pub fn sync_updated_version(

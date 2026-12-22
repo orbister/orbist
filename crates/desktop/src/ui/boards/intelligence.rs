@@ -416,6 +416,7 @@ fn window_meter(window: &QuotaWindowView, fill: gpui::Hsla) -> AnyElement {
         .into_any_element()
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn window_row(id_prefix: &str, window: &QuotaWindowView) -> AnyElement {
     orbist_trace::skip!("Shared aligned quota window meter used by Accounts and Usage");
     let fill = if window.stale {
@@ -786,6 +787,7 @@ fn disconnect_confirmation(account: &Account, cx: &mut Context<Shell>) -> AnyEle
     .into_any_element()
 }
 
+#[allow(clippy::too_many_lines)]
 fn account_row(
     account: &Account,
     board: &IntelligenceBoard,

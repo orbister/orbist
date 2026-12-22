@@ -61,6 +61,12 @@ pub(crate) enum Report {
     ),
     SignIn,
     Quota(Instant, Vec<QuotaResult>),
+    CliUpdateSpawned {
+        host: String,
+        harness: execution::Harness,
+        pid: u32,
+        start_time: u64,
+    },
     CliUpdateDone(Box<crate::cli_versions::CliUpdateDone>),
     #[cfg(target_os = "linux")]
     BeforeSleep(tokio::sync::oneshot::Sender<()>),
@@ -79,6 +85,7 @@ impl Report {
             | Self::Session(..)
             | Self::SignIn
             | Self::Quota(..)
+            | Self::CliUpdateSpawned { .. }
             | Self::CliUpdateDone(..) => Ok(()),
             #[cfg(target_os = "linux")]
             Self::BeforeSleep(_) => Ok(()),
@@ -312,7 +319,9 @@ impl Service {
             developer: developer_build(),
             freeze: None,
         };
-        let _ = desktop::cli_versions::clear_local_update_holds(home);
+        if let Err(error) = desktop::cli_versions::clear_local_update_holds(home) {
+            orbist_trace::err!("cannot clear stale CLI update holds: {error}");
+        }
         service.recheck_phone_diagnostics(home);
         Ok((service, received))
     }
@@ -767,7 +776,9 @@ impl Service {
 
     fn refresh_account(&mut self, home: &mut Coordinator, identity: &str) -> LocalReply {
         if !self.cloud.network_gate.allows_network() {
-            let _ = execution::mark_stale(&mut desktop::Journal(home), identity);
+            if let Err(error) = execution::mark_stale(&mut desktop::Journal(home), identity) {
+                orbist_trace::err!("cannot mark quota stale: {error}");
+            }
             orbist_trace::event!(
                 "network.blocked",
                 "surface": "quota",
@@ -975,6 +986,7 @@ impl Service {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn take(&mut self, home: &mut Coordinator, report: Report) {
         if !self.may_publish(home) {
             self.defer_fenced_report(report);
@@ -1017,6 +1029,19 @@ impl Service {
             Report::Quota(started, results) => {
                 self.take_quota(home, started, results);
                 Ok(())
+            }
+            Report::CliUpdateSpawned {
+                host,
+                harness,
+                pid,
+                start_time,
+            } => {
+                if let Err(error) = desktop::cli_versions::record_updater_process(
+                    home, &host, harness, pid, start_time,
+                ) {
+                    orbist_trace::err!("Could not record CLI updater process: {error}");
+                }
+                return;
             }
             Report::CliUpdateDone(done) => {
                 crate::cli_versions::finish_update(self, home, *done);
@@ -2853,11 +2878,11 @@ done
 
         transport.calls.lock().unwrap().clear();
         let host = service.cli_host(&mut home);
-        let _ = execution::cli_versions::CliHostOps::check_login(
+        drop(execution::cli_versions::CliHostOps::check_login(
             &host,
             execution::Harness::Claude,
             "claude-1",
-        );
+        ));
         assert_eq!(
             transport.calls.lock().unwrap().clone(),
             vec![(execution::Harness::Claude, "claude-1".into(), true, false)]
@@ -2899,8 +2924,10 @@ done
                 _account: &str,
                 _include_models: bool,
             ) -> Result<execution::HarnessSnapshot, String> {
-                let mut snap = execution::HarnessSnapshot::default();
-                snap.observed_identity = Some(self.digest.lock().unwrap().clone());
+                let snap = execution::HarnessSnapshot {
+                    observed_identity: Some(self.digest.lock().unwrap().clone()),
+                    ..execution::HarnessSnapshot::default()
+                };
                 Ok(snap)
             }
         }
@@ -3010,7 +3037,6 @@ done
             other => panic!("expected started output, got {other:?}"),
         }
 
-        // Service immediately answers other requests while the update runs in the background.
         let list_reply = call(&mut home, &mut service, LocalRequest::CliVersions);
         assert!(matches!(list_reply, LocalReply::Output(_)));
         assert!(
@@ -3018,7 +3044,6 @@ done
                 .unwrap()
         );
 
-        // Cancelling signals the background update task cleanly.
         assert_eq!(
             call(
                 &mut home,
@@ -3048,6 +3073,106 @@ done
         .unwrap();
         assert!(status.recheck_pending);
         assert_eq!(status.last_error.as_deref(), Some("CLI update cancelled"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cli_update_hold_survives_service_restart_while_updater_child_lives() {
+        let folder = tempfile::tempdir().unwrap();
+        let store_path = folder.path().join("orbist.redb");
+        let sleep_bin = if std::path::Path::new("/bin/sleep").exists() {
+            "/bin/sleep"
+        } else {
+            "/usr/bin/sleep"
+        };
+        let mut child = std::process::Command::new(sleep_bin)
+            .arg("30")
+            .spawn()
+            .expect("spawn surviving updater process");
+        let child_pid = child.id();
+        let child_start =
+            execution::cli_versions::process_start_time(child_pid).expect("real start time");
+
+        let make_home = || {
+            let identity = PeerIdentity {
+                node_key: NodeKey("local".to_owned()),
+                tailnet_id: TailnetId("local".to_owned()),
+                device_name: "desk".to_owned(),
+            };
+            let store = Staged::new(Store::open(&store_path).unwrap());
+            let batch = store.batch();
+            let address = SocketAddr::from(([127, 0, 0, 1], 0));
+            let home = Coordinator::restore(identity, address, store).unwrap();
+            (home, batch)
+        };
+
+        let (mut home1, batch1) = make_home();
+        let actions = ToolServer {
+            program: "true".to_owned(),
+            arguments: Vec::new(),
+        };
+        let (service1, _) = Service::start(
+            &mut home1,
+            folder.path().to_owned(),
+            Programs::none(),
+            actions.clone(),
+            batch1,
+            cloud::Runtime::default(),
+        )
+        .unwrap();
+        execution::cli_versions::set_cli_updating(
+            &mut desktop::Journal(&mut home1),
+            "desk",
+            execution::Harness::Claude,
+            true,
+        )
+        .unwrap();
+        desktop::cli_versions::record_updater_process(
+            &mut home1,
+            "desk",
+            execution::Harness::Claude,
+            child_pid,
+            child_start,
+        )
+        .unwrap();
+        drop(service1);
+        drop(home1);
+
+        let (mut home2, batch2) = make_home();
+        let (service2, _) = Service::start(
+            &mut home2,
+            folder.path().to_owned(),
+            Programs::none(),
+            actions.clone(),
+            batch2,
+            cloud::Runtime::default(),
+        )
+        .unwrap();
+        assert!(
+            desktop::cli_versions::is_harness_updating(&mut home2, execution::Harness::Claude)
+                .unwrap(),
+            "hold must survive service restart while updater child is still running"
+        );
+        drop(service2);
+        drop(home2);
+
+        drop(child.kill());
+        drop(child.wait());
+        let (mut home3, batch3) = make_home();
+        let (_service3, _) = Service::start(
+            &mut home3,
+            folder.path().to_owned(),
+            Programs::none(),
+            actions,
+            batch3,
+            cloud::Runtime::default(),
+        )
+        .unwrap();
+        assert!(
+            !desktop::cli_versions::is_harness_updating(&mut home3, execution::Harness::Claude)
+                .unwrap(),
+            "hold must clear once updater child process has exited"
+        );
     }
 }
 

@@ -1277,6 +1277,7 @@ fn fixture_savings_rows() -> Vec<crate::usage_projection::UsageSavingsRow> {
     ]
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fixture_spend_row(
     key: &str,
     title: &str,
@@ -2010,6 +2011,7 @@ impl IntelligenceSource for FixtureSettings {
         Ok(())
     }
     fn intelligence(&self) -> IntelligenceBoard {
+        orbist_trace::skip!("Returns in-memory fixture intelligence board");
         let mut board = self.intelligence.borrow().clone();
         for account in &mut board.accounts {
             relocalize_account(account);

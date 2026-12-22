@@ -446,7 +446,6 @@ fn accounts_show_origins_models_polling_and_shared_routing_limits(cx: &mut TestA
     }
     assert!(!seen(cx, "Update Claude on laptop"));
 
-    // Inspect models displays the account's actual models and Hide models removes them.
     click(cx, "Claude · Personal: More");
     click(cx, "Claude · Personal: Inspect models");
     assert_seen(
@@ -462,7 +461,6 @@ fn accounts_show_origins_models_polling_and_shared_routing_limits(cx: &mut TestA
     assert!(!seen(cx, "Claude · Personal: Available models"));
     assert!(!seen(cx, "claude-opus-4-6"));
 
-    // Claude usage polling defaults OFF with an offered interval matching the real policy.
     let initial_polling =
         shell.read_with(cx, |shell, _| shell.sources().intelligence().claude_polling);
     assert!(!initial_polling.enabled);
@@ -488,7 +486,6 @@ fn accounts_show_origins_models_polling_and_shared_routing_limits(cx: &mut TestA
         900
     );
 
-    // Adding accounts creates distinct sign-in sessions.
     click(cx, "Add account: Claude");
     click(cx, "Add account: Codex");
     click(cx, "Refresh");
