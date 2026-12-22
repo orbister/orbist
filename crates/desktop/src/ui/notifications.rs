@@ -147,11 +147,56 @@ fn stack_room(width: f32, height: f32, composer: Option<(f32, f32, f32)>) -> Opt
     })
 }
 
+fn released(frozen: Option<usize>, id: usize) -> bool {
+    orbist_trace::skip!("Pure check that a notice arrived before the stack froze");
+    frozen.is_none_or(|f| id <= f)
+}
+
+fn held_alerts(feed: &Feed, frozen: Option<usize>) -> Vec<gpui::Stateful<gpui::Div>> {
+    orbist_trace::skip!("Hidden alert nodes announce urgent notices that wait behind the count");
+    feed.entries
+        .iter()
+        .filter(|t| {
+            !t.remaining.is_zero()
+                && !t.announced
+                && matches!(t.source, Source::Urgent(_))
+                && !released(frozen, t.id)
+        })
+        .map(|t| {
+            div()
+                .id(("urgent-held", t.id))
+                .role(Role::Alert)
+                .aria_label(t.text.clone())
+                .absolute()
+                .size(px(1.))
+                .overflow_hidden()
+                .child(t.text.clone())
+        })
+        .collect()
+}
+
+fn announce_visible(feed: &mut Feed, frozen: Option<usize>, limit: usize) {
+    orbist_trace::skip!("Mark shown notices and waiting urgent ones as announced");
+    for t in feed
+        .entries
+        .iter_mut()
+        .rev()
+        .filter(|t| !t.remaining.is_zero() && released(frozen, t.id))
+        .take(limit)
+    {
+        t.announced = true;
+    }
+    for t in &mut feed.entries {
+        t.announced |= matches!(t.source, Source::Urgent(_)) && !released(frozen, t.id);
+    }
+}
+
 fn visible(count: usize, expanded: bool) -> usize {
     orbist_trace::skip!("Pure visible card limit");
     count.min(if expanded { 3 } else { 1 })
 }
 
+#[allow(clippy::struct_excessive_bools)]
 pub(super) struct Stack {
     previous: Option<FocusHandle>,
     expanded: bool,
@@ -160,6 +205,8 @@ pub(super) struct Stack {
     focus: FocusHandle,
     bell: FocusHandle,
     hovered: bool,
+    frozen: Option<usize>,
+    held: bool,
     drag: Option<(usize, gpui::Pixels)>,
     pub(super) composer: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     timer: Option<(Instant, gpui::Task<()>)>,
@@ -183,6 +230,8 @@ impl Stack {
             focus,
             bell: cx.focus_handle().tab_stop(true),
             hovered: false,
+            frozen: None,
+            held: false,
             drag: None,
             composer: std::rc::Rc::default(),
             timer: None,
@@ -401,6 +450,22 @@ impl Shell {
         }
     }
 
+    pub(super) fn show_discard_confirmation(&mut self) {
+        orbist_trace::skip!("Bring the unsent message forward so its question is seen");
+        let stack = &mut self.notifications;
+        stack.all = false;
+        if let Some(index) = stack
+            .feed
+            .entries
+            .iter()
+            .position(|t| matches!(t.source, Source::Unsent(_)))
+        {
+            let mut unsent = stack.feed.entries.remove(index);
+            unsent.remaining = LIFETIME;
+            stack.feed.entries.push(unsent);
+        }
+    }
+
     pub(super) fn sync_notifications(&mut self) {
         orbist_trace::skip!("Reconciles live conditions without logging private payloads");
         let stack = &mut self.notifications;
@@ -460,11 +525,18 @@ impl Shell {
                 },
             );
         }
+        self.pages.confirming_discard &= self.workspace.unsent().is_some();
+        let stack = &mut self.notifications;
         if let Some(u) = self.workspace.unsent() {
             let words: String = u.words.chars().take(120).collect();
+            let text = if self.pages.confirming_discard {
+                tr!("Discard this unsent message? Your draft will be lost.").to_owned()
+            } else {
+                tr!("Not sent: {words}", words = words)
+            };
             stack.feed.observe(
                 Source::Unsent(u.key),
-                tr!("Not sent: {words}", words = words),
+                text,
                 Severity::Warning,
                 Topic::Outbox,
             );
@@ -485,10 +557,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> bool {
         orbist_trace::skip!("Route only notification controls without recording keystrokes");
+        let covered = self.notifications_covered();
         let stack = &mut self.notifications;
         let focused = stack.focus.contains_focused(window, cx);
         if key == "alt-t" {
-            if focused || !stack.feed.entries.iter().any(|t| !t.remaining.is_zero()) {
+            if focused || covered || !stack.feed.entries.iter().any(|t| !t.remaining.is_zero()) {
                 self.show_history(window, cx);
                 return true;
             }
@@ -513,6 +586,9 @@ impl Shell {
                 window.focus_prev(cx);
             }
         } else if !stack.all && stack.focus.is_focused(window) && matches!(key, "enter" | "space") {
+            if stack.held {
+                return true;
+            }
             if let Some(t) = stack
                 .feed
                 .entries
@@ -529,14 +605,34 @@ impl Shell {
         true
     }
 
+    fn notifications_covered(&self) -> bool {
+        orbist_trace::skip!("Pure check that a full-window surface owns the screen");
+        self.session.overlay().is_some()
+            || self.session.in_first_run()
+            || self.pages.menu.is_some()
+            || self.workspace.store_recovery().is_some()
+    }
+
     fn schedule_notifications(&mut self, window: &Window, cx: &mut Context<Self>) {
         orbist_trace::skip!("Keep a single timer for the next visible expiry");
+        let covered = self.notifications_covered() && !self.notifications.all;
         let stack = &mut self.notifications;
+        if covered {
+            stack.hovered = false;
+            stack.expanded = false;
+        }
         let now = cx.background_executor().now();
         stack.expanded &= stack.hovered || stack.focus.contains_focused(window, cx);
-        let paused = self.pages.confirming_retry
-            || stack.hovered
-            || stack.focus.contains_focused(window, cx)
+        let holding = stack.hovered || stack.focus.contains_focused(window, cx);
+        stack.frozen = match (holding, stack.frozen) {
+            (true, None) => Some(stack.feed.sequence),
+            (false, _) => None,
+            (true, held) => held,
+        };
+        let paused = covered
+            || self.pages.confirming_retry
+            || self.pages.confirming_discard
+            || holding
             || stack.all
             || !window.is_window_active();
         let deadline = stack.feed.tick(now, paused);
@@ -567,25 +663,38 @@ impl Shell {
         if stack.all {
             return Some(self.history(window, cx));
         }
-        let active = stack
+        if self.notifications_covered() {
+            return None;
+        }
+        let frozen = stack.frozen;
+        let total = stack
             .feed
             .entries
             .iter()
-            .rev()
-            .filter(|t| !t.remaining.is_zero());
-        let count = active.clone().count();
+            .filter(|t| !t.remaining.is_zero())
+            .count();
+        let count = stack
+            .feed
+            .entries
+            .iter()
+            .filter(|t| !t.remaining.is_zero() && released(frozen, t.id))
+            .count();
         let focused = stack.focus.contains_focused(window, cx);
         if count == 0 {
             let stack = &mut self.notifications;
             stack.hovered = false;
             stack.expanded = false;
             stack.all = false;
+            stack.frozen = None;
             if focused {
                 if let Some(prev) = stack.previous.take() {
                     prev.focus(window, cx);
                 } else {
                     self.sync_focus(window, cx);
                 }
+            }
+            if total > 0 {
+                cx.notify();
             }
             return None;
         }
@@ -597,6 +706,9 @@ impl Shell {
             .debug_selector(|| "notifications".to_owned())
             .capture_any_mouse_down(|_, window, _| window.prevent_default())
             .track_focus(&stack.focus)
+            .capture_key_down(cx.listener(|shell, e: &gpui::KeyDownEvent, _, _| {
+                shell.notifications.held = e.is_held;
+            }))
             .tab_group()
             .role(Role::Group)
             .aria_label(tr!("Notifications (Alt+T)"))
@@ -615,29 +727,20 @@ impl Shell {
                 shell.notifications.hovered = *hovered;
                 cx.notify();
             }))
-            .children((count > limit).then(|| expand_button(expanded, count, cx)));
+            .children((total > limit).then(|| expand_button(expanded, total, cx)));
         let view = panel
             .children(
                 stack
                     .feed
                     .entries
                     .iter()
-                    .filter(|t| !t.remaining.is_zero())
+                    .filter(|t| !t.remaining.is_zero() && released(frozen, t.id))
                     .skip(count - limit)
                     .map(|t| self.toast(t, cx)),
             )
+            .children(held_alerts(&stack.feed, frozen))
             .into_any_element();
-        for t in self
-            .notifications
-            .feed
-            .entries
-            .iter_mut()
-            .rev()
-            .filter(|t| !t.remaining.is_zero())
-            .take(limit)
-        {
-            t.announced = true;
-        }
+        announce_visible(&mut self.notifications.feed, frozen, limit);
         Some(view)
     }
     fn notification_room(&self, window: &Window) -> (gpui::Pixels, gpui::Pixels, f32) {
@@ -893,9 +996,11 @@ impl Shell {
                     vec![]
                 }
             }),
-            Source::Unsent(_) => {
-                unsent_actions(!service.is_some_and(|s| s.retry || s.reconnect), cx)
-            }
+            Source::Unsent(_) => unsent_actions(
+                !service.is_some_and(|s| s.retry || s.reconnect),
+                self.pages.confirming_discard,
+                cx,
+            ),
             _ => vec![],
         }
     }
@@ -1088,8 +1193,18 @@ fn action(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
         .child(label)
 }
 
-fn unsent_actions(keyed: bool, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+fn unsent_actions(keyed: bool, asking: bool, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     orbist_trace::skip!("Rendering outbox controls without draft contents");
+    if asking {
+        return vec![
+            action("confirm-discard-unsent", tr!("Discard"))
+                .on_click(cx.listener(|shell, _, _, cx| shell.discard_unsent(cx)))
+                .into_any_element(),
+            action("keep-unsent", tr!("Cancel"))
+                .on_click(cx.listener(|shell, _, _, cx| shell.keep_unsent(cx)))
+                .into_any_element(),
+        ];
+    }
     let retry = action("resend", tr!("Retry"))
         .on_click(cx.listener(|shell, _, _, cx| shell.resend(cx)))
         .children(keyed.then(|| keycap(keycap_for(RETRY_KEY))));

@@ -910,10 +910,25 @@ impl Shell {
     }
 
     pub fn discard_unsent(&mut self, cx: &mut Context<Self>) {
+        orbist_trace::skip!(
+            "The workspace discard is the recorded step; the first click only asks"
+        );
         if let Some(unsent) = self.workspace.unsent() {
-            self.workspace.discard(&unsent.key);
+            if self.pages.confirming_discard {
+                self.pages.confirming_discard = false;
+                self.workspace.discard(&unsent.key);
+            } else {
+                self.pages.confirming_discard = true;
+                self.show_discard_confirmation();
+            }
             cx.notify();
         }
+    }
+
+    pub fn keep_unsent(&mut self, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Cancelling the question changes no stored data");
+        self.pages.confirming_discard = false;
+        cx.notify();
     }
 
     pub fn keep_running(&mut self, cx: &mut Context<Self>) {

@@ -1,11 +1,12 @@
 mod common;
 
+use std::rc::Rc;
 use std::time::Duration;
 
-use common::{assert_seen, center_of, composer_focused, open, press, seen, type_into};
+use common::{assert_seen, center_of, composer_focused, open, open_with, press, seen, type_into};
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 use orbist_desktop::fixture::FixtureWorkspace;
-use orbist_desktop::model::ServiceNotice;
+use orbist_desktop::model::{Notice, ServiceNotice};
 
 const CLOSE: &str = "Close notification: Saved";
 
@@ -146,4 +147,67 @@ fn the_first_escape_in_the_composer_is_not_swallowed(cx: &mut TestAppContext) {
         "escape left the toast alone and reached the composer"
     );
     assert!(composer_focused(&shell, cx));
+}
+
+#[gpui::test]
+fn a_far_swipe_released_over_a_card_link_never_opens_the_card(cx: &mut TestAppContext) {
+    let text = "Review the checkout rewrite that finished on the studio computer just now";
+    let notice = Notice {
+        id: "t1".into(),
+        text: text.into(),
+    };
+    let workspace = Rc::new(FixtureWorkspace::sample().with_notices(vec![notice]));
+    let (_, cx) = open_with(cx, workspace.clone());
+    assert_seen(cx, &[text]);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let label: &'static str = Box::leak(text.to_owned().into_boxed_str());
+    let link = cx.debug_bounds(label).expect("link bounds");
+    let close: &'static str = Box::leak(format!("Close notification: {text}").into_boxed_str());
+    let closer = cx.debug_bounds(close).expect("close bounds");
+    assert!(
+        link.size.width > closer.size.width * 4.0,
+        "the link is wide enough to swipe across"
+    );
+    let y = link.center().y;
+    cx.simulate_mouse_down(
+        point(link.left() + px(8.), y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    cx.simulate_mouse_up(
+        point(link.right() - px(8.), y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    cx.run_until_parked();
+    assert!(!seen(cx, text), "the swipe closed the toast");
+    assert!(
+        workspace.log.borrow().is_empty(),
+        "the link was not opened: {:?}",
+        workspace.log.borrow()
+    );
+}
+
+#[gpui::test]
+fn enter_held_down_on_the_stack_closes_one_toast(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx, FixtureWorkspace::sample());
+    for text in ["One", "Two", "Three"] {
+        cx.update(|_, cx| shell.update(cx, |s, cx| s.set_notice(Some(text.into()), cx)));
+        let _ = seen(cx, "");
+    }
+    press(cx, "alt-t");
+    press(cx, "enter");
+    for _ in 0..4 {
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse("enter").expect("key"),
+            is_held: true,
+            prefer_character_input: false,
+        });
+    }
+    cx.run_until_parked();
+    assert!(
+        !seen(cx, "Close notification: Three"),
+        "the first press closes the newest"
+    );
+    assert_seen(cx, &["Close notification: Two", "Close notification: One"]);
 }
