@@ -1015,7 +1015,7 @@ fn pairing(
             control(
                 SharedString::from("manual-pairing-form"),
                 Role::Group,
-                tr!("Enter address and fingerprint manually").to_owned(),
+                manual_label.clone(),
             )
             .flex()
             .flex_col()

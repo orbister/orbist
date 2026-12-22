@@ -56,6 +56,13 @@ fn enroll_a_computer_from_devices(cx: &mut TestAppContext) {
     click(cx, "Pairing: Cancel");
     click(cx, "Restricted: Choose");
     click(cx, "Pairing: Authorize");
+    assert_seen(cx, &["Confirm the fingerprint on the other computer."]);
+    click(cx, "Address (for example 192.168.1.20)");
+    common::type_into(cx, "192.168.1.50");
+    click(cx, "Fingerprint from the other computer");
+    common::type_into(cx, "8EFWkwRUSVi7RgBFS1yFCW4IYc7WecS4kVEHjiuVShA");
+    click(cx, "Confirm manual entry");
+    click(cx, "Pairing: Authorize");
     assert!(!seen(cx, "Pairing: paired as Restricted"));
     assert_seen(cx, &["Live pairing unavailable in fixture mode"]);
 }

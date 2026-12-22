@@ -1352,22 +1352,24 @@ fn desktop_code_is_ephemeral_and_only_the_selected_worker_enrolls() -> anyhow::R
         .view_after(&LocalRequest::View)
         .cloud
         .unwrap();
-    let offline_reply = restarted_client.call(&LocalRequest::SetNetworkMode(
-        orbist_protocol::cloud::Change::new(
+    let offline_reply = restarted_client.call(
+        &LocalRequest::SetNetworkMode(orbist_protocol::cloud::Change::new(
             &cloud_view,
             orbist_protocol::cloud::NetworkMode::Offline,
-        ),
-    ));
+        ))
+        .keyed("pairing-offline".into()),
+    );
     let orbist_protocol::LocalReply::Cloud(offline_view) = offline_reply else {
         panic!("expected cloud view after offline: {offline_reply:?}");
     };
     assert!(std::net::TcpStream::connect(worker_port_addr).is_err());
-    let online_reply = restarted_client.call(&LocalRequest::SetNetworkMode(
-        orbist_protocol::cloud::Change::new(
+    let online_reply = restarted_client.call(
+        &LocalRequest::SetNetworkMode(orbist_protocol::cloud::Change::new(
             &offline_view,
             orbist_protocol::cloud::NetworkMode::Online,
-        ),
-    ));
+        ))
+        .keyed("pairing-online".into()),
+    );
     assert!(matches!(
         online_reply,
         orbist_protocol::LocalReply::Cloud(_)

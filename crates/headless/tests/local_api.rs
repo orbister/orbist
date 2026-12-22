@@ -780,7 +780,7 @@ fn approval_stays_with_the_owner_outside_managed_runs() {
         name: "workstation".into(),
         profile: orbist_protocol::cloud::Profile::Worker,
         address: None,
-        fingerprint: None,
+        fingerprint: Some("8EFWkwRUSVi7RgBFS1yFCW4IYc7WecS4kVEHjiuVShA".into()),
     }) {
         panic!("Pairing refused: {reason}");
     }
@@ -1005,7 +1005,7 @@ fn managed_pairing_client(state: &std::path::Path) {
             name: "rogue".into(),
             profile: orbist_protocol::cloud::Profile::Worker,
             address: None,
-            fingerprint: None,
+            fingerprint: Some("8EFWkwRUSVi7RgBFS1yFCW4IYc7WecS4kVEHjiuVShA".into()),
         },
         LocalRequest::CancelPairing {
             offer_id: offer_id.clone(),
@@ -1065,7 +1065,7 @@ fn pairing_requests_stay_with_the_owner() {
         name: "workstation".into(),
         profile: orbist_protocol::cloud::Profile::Worker,
         address: None,
-        fingerprint: None,
+        fingerprint: Some("8EFWkwRUSVi7RgBFS1yFCW4IYc7WecS4kVEHjiuVShA".into()),
     }) else {
         panic!("expected pairing view for owner");
     };
@@ -1120,7 +1120,7 @@ fn pairing_requests_stay_with_the_owner() {
         name: "workstation-2".into(),
         profile: orbist_protocol::cloud::Profile::Worker,
         address: None,
-        fingerprint: None,
+        fingerprint: Some("8EFWkwRUSVi7RgBFS1yFCW4IYc7WecS4kVEHjiuVShA".into()),
     }) else {
         panic!("expected second pairing view for owner");
     };

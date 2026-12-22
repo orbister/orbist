@@ -1260,13 +1260,12 @@ fn pairing_german_150_containment_for_confirm_waiting_and_empty(cx: &mut TestApp
 
     let folder = tempfile::tempdir().expect("tempdir");
     let served = Served::new(folder.path(), Programs::none());
-    let (shell, cx) = window(cx, &served);
-    press(cx, "enter");
-    show_settings(&shell, cx, SettingsTab::General);
-    click(cx, "Size: 150%");
     let mut appearance = served.appearance();
     "Deutsch".clone_into(&mut appearance.language);
+    appearance.scale = 150;
     served.set_appearance(appearance);
+    let (shell, cx) = window(cx, &served);
+    press(cx, "enter");
 
     let key = "8EFWkwRUSVi7RgBFS1yFCW4IYc7WecS4kVEHjiuVShA".to_owned();
     let key_b = "O1XcK5_uLQyZHJXpuA1FrudxRXxUvD9jX-AmxNDMdrQ".to_owned();
@@ -1327,7 +1326,7 @@ fn pairing_german_150_containment_for_confirm_waiting_and_empty(cx: &mut TestApp
     show_settings(&shell, cx, SettingsTab::Devices);
     let waiting_problems = common::containment_problems(cx, "pairing-waiting-de-150");
     assert!(waiting_problems.is_empty(), "waiting: {waiting_problems:?}");
-    assert_seen(cx, &["Kopplung", "Warten auf den anderen Computer"]);
+    assert_seen(cx, &["Kopplung: Warten auf den anderen Computer"]);
     assert!(served.devices().pairing.is_some());
     served.cancel_open_pairing();
     assert!(served.devices().pairing.is_none());
@@ -1342,6 +1341,7 @@ fn pairing_waiting_code_row_fits_in_german_150(cx: &mut TestAppContext) {
     let workspace = FixtureWorkspace::sample();
     let mut appearance = workspace.sources().appearance();
     "Deutsch".clone_into(&mut appearance.language);
+    appearance.scale = 150;
     workspace.sources().set_appearance(appearance);
     workspace.settings_data.set_enrollment(Some(Enrollment {
         state: Pairing::Waiting,
@@ -1365,18 +1365,23 @@ fn pairing_waiting_code_row_fits_in_german_150(cx: &mut TestAppContext) {
         }));
     let (shell, cx) = open_with(cx, Rc::new(workspace));
     press(cx, "enter");
-    show_settings(&shell, cx, SettingsTab::General);
-    click(cx, "Size: 150%");
     show_settings(&shell, cx, SettingsTab::Devices);
     let problems = common::containment_problems(cx, "pairing-waiting-code-de-150");
     assert!(problems.is_empty(), "waiting code: {problems:?}");
     assert_seen(
         cx,
         &[
-            "Warten auf den anderen Computer",
+            "Kopplung: Warten auf den anderen Computer",
             "Diesen Code an der Eingabeaufforderung einfügen",
-            "L.8EFW kwRU SVi7",
+            "Code kopieren",
         ],
+    );
+    click(cx, "Code kopieren");
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("L.8EFWkwRUSVi7RgBFS1yFCW4IYc7Wec")
     );
 }
 
@@ -1391,13 +1396,16 @@ fn live_n02_discovery_pairing_route_and_revocation(cx: &mut TestAppContext) {
     served.seed({
         let node = candidate_node.clone();
         move |coordinator| {
-            coordinator.report_discovered(orbist_protocol::fleet::DiscoveredDevice {
-                id: node.0.clone(),
-                name: "builder-linux".to_owned(),
-                address: "100.64.5.9".to_owned(),
-                transport: "Tailscale".to_owned(),
-                fingerprint: node.0,
-            });
+            coordinator.report_discovered_at(
+                orbist_protocol::fleet::DiscoveredDevice {
+                    id: node.0.clone(),
+                    name: "builder-linux".to_owned(),
+                    address: "100.64.5.9".to_owned(),
+                    transport: "Tailscale".to_owned(),
+                    fingerprint: node.0,
+                },
+                now_ms(),
+            );
         }
     });
 
