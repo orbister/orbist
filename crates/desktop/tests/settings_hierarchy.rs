@@ -593,3 +593,23 @@ fn automation_default_branch_stays_inline_and_contained(cx: &mut TestAppContext)
     }
     assert!(problems.is_empty(), "{problems:#?}");
 }
+
+#[gpui::test]
+fn german_keyboard_help_and_search_fit_at_large_scale(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Appearance);
+    click(cx, "Size: 150%");
+    orbist_desktop::locale::choose("Deutsch");
+    common::show_settings(&shell, cx, SettingsTab::Keyboard);
+    cx.simulate_resize(size(px(1540.0), px(1500.0)));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let help = cx.debug_bounds("talk-shortcut-help");
+    let column = cx.debug_bounds("settings-column");
+    let search = cx.debug_bounds("Eine Einstellung finden");
+    orbist_desktop::locale::choose("English");
+    assert!(
+        help.zip(column).is_some_and(
+            |(text, area)| text.right() <= area.right() && text.bottom() <= area.bottom()
+        )
+    );
+    assert!(search.is_some_and(|bounds| bounds.size.width >= px(270.0)));
+}

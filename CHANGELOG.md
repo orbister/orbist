@@ -19,6 +19,9 @@
 
 ### Desktop
 
+- Keyboard settings name shortcut conflicts and let you reassign a key or test it safely. Panels previews changes on this computer and adapts to narrow windows.
+- Settings search, automation tabs, draft status, conditions and weekday labels follow the selected language.
+
 #### Features
 
 - **Automation unsaved drafts, placement and dry-run simulation** — `New automation` (`N`) opens an unsaved draft editor with Name focused and discard confirmation. Rules support `Auto` vs `Pinned` computer/agent placement with optional fallback to Auto (reusing `fleet::place` and enforcing rule pin → project pin → Auto precedence, Pause holds, Explicit-only pins, and removed-computer holds). Automation leads with upcoming & failed runs, warns on invalid schedules, simulates rules without side effects, and lets you retry held occurrences without losing their history. Phones show the selected target.

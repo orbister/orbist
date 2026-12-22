@@ -175,6 +175,7 @@ scripts/check
 Useful targeted commands while iterating:
 
 - `scripts/check --quick` — fast structural, format, and xtask checks (skips Clippy and workspace tests)
+- `scripts/check --push` — formatting, comment, trace, verdict and Clippy checks for the packages a branch changes
 - `cargo test -p orbist-routing` — focused placement tests
 - `cargo xtask snapshot` — offscreen GPUI visual capture (requires GPU + Chromium)
 

@@ -672,7 +672,7 @@ async fn re_pairing_the_same_phone_stops_the_running_turn_once() -> anyhow::Resu
         .unwrap();
     let launches = directory.join("launches");
     tokio::time::timeout(Duration::from_secs(5), async {
-        while !launches.exists() {
+        while !fs::read_to_string(&launches).is_ok_and(|text| text.contains('\n')) {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
@@ -733,7 +733,7 @@ async fn re_pairing_the_same_phone_stops_the_running_turn_once() -> anyhow::Resu
                 .unwrap()
                 .filter(|directory| !directory.as_os_str().is_empty());
             if let Some(launches) = directory.map(|directory| directory.join("launches"))
-                && launches.exists()
+                && fs::read_to_string(&launches).is_ok_and(|text| text.contains('\n'))
             {
                 return launches;
             }

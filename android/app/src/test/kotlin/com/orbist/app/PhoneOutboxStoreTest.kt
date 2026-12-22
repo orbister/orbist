@@ -100,7 +100,7 @@ class PhoneOutboxStoreTest {
 
         val sealedFile = dir.listFiles()!!.single()
         val bytes = sealedFile.readBytes()
-        bytes[bytes.lastIndex] = (bytes.lastIndex.toByte().toInt() xor 0xFF).toByte()
+        bytes[bytes.lastIndex] = (bytes.last().toInt() xor 0xFF).toByte()
         sealedFile.writeBytes(bytes)
 
         val read = store.read(hostPin, phonePin)

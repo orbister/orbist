@@ -58,6 +58,7 @@ fn is_invalid_schedule(rule: &Rule) -> bool {
 }
 
 fn entry(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render localized automation labels from the current rule");
     let on = rule.state() == "On";
     let when = if rule.state() == "Draft" && rule.name != "Morning review" {
         tr!("Draft").to_owned()
@@ -69,7 +70,7 @@ fn entry(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
         rule.name,
         rule.project,
         rule.next_run,
-        rule.state()
+        crate::locale::shown(rule.state())
     );
     let open = act(
         tr!("{a0}: Open", a0 = rule.name),
@@ -981,6 +982,7 @@ pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
 const TABS: [&str; 3] = ["Setup", "History", "Notes"];
 
 fn tabs(current: usize, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render localized automation labels from the current rule");
     let items = TABS.into_iter().enumerate().map(|(index, name)| {
         let chosen = index == current;
         act(
@@ -1003,7 +1005,7 @@ fn tabs(current: usize, cx: &mut Context<Shell>) -> AnyElement {
         } else {
             theme::quiet()
         })
-        .child(name)
+        .child(crate::locale::shown(name))
     });
     div()
         .flex()
@@ -1172,6 +1174,7 @@ const WEEK: [&str; 7] = [
 ];
 
 fn week(rule: &Rule) -> AnyElement {
+    orbist_trace::skip!("Render localized automation labels from the current rule");
     let (every, time) = rule.schedule();
     let runs: Vec<&str> = WEEK
         .into_iter()
@@ -1186,7 +1189,9 @@ fn week(rule: &Rule) -> AnyElement {
             .join(", "),
         time = time
     );
-    let days = WEEK.into_iter().enumerate().map(|(index, day)| {
+    let short = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    let labels = WEEK.into_iter().zip(short);
+    let days = labels.enumerate().map(|(index, (day, label))| {
         let on = runs.contains(&day);
         let today = index == 0;
         div()
@@ -1203,13 +1208,7 @@ fn week(rule: &Rule) -> AnyElement {
                     } else {
                         theme::quiet()
                     })
-                    .child(
-                        crate::locale::shown(day)
-                            .chars()
-                            .take(3)
-                            .collect::<String>()
-                            .to_uppercase(),
-                    ),
+                    .child(crate::locale::shown(label).to_uppercase()),
             )
             .child(
                 div()
@@ -1272,7 +1271,10 @@ fn exact(rule: &Rule, state: &PageState) -> AnyElement {
         .gap(px(10.0))
         .child(line(tr!("Exact text"), declared))
         .children(preview.map(|preview| line(tr!("Preview"), preview)))
-        .child(line(tr!("State"), rule.state().to_owned()))
+        .child(line(
+            tr!("State"),
+            crate::locale::shown(rule.state()).to_owned(),
+        ))
         .into_any_element()
 }
 
@@ -1391,7 +1393,7 @@ pub fn rule(
         div()
             .text_size(size_of(13.0))
             .text_color(theme::quiet())
-            .child(rule.state())
+            .child(crate::locale::shown(rule.state()))
             .into_any_element(),
     ];
     let mut body = vec![tabs(state.rule.tab, cx)];
