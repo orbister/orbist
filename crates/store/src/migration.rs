@@ -5,20 +5,24 @@ use std::{
 
 use redb::{Database, ReadOnlyDatabase, ReadableDatabase, ReadableTable, TableDefinition};
 
-use crate::{Change, Migration, Record, Scope, StoreError, records};
+use crate::{Change, Migration, Scope, StoreError, records};
 
 const META: TableDefinition<&str, u64> = TableDefinition::new("meta");
 const SCHEMA_KEY: &str = "schema";
 
-pub(crate) fn supported(migrations: &[Migration]) -> u64 {
+pub(crate) type Step<T> = fn(T) -> Result<T, String>;
+
+pub(crate) fn supported<T>(migrations: &[Step<T>]) -> u64 {
+    orbist_trace::skip!("The supported schema is determined only by the ordered migration count");
     migrations.iter().fold(1, |version, _| version + 1)
 }
 
-pub(crate) fn upgrade(
-    mut records: Vec<Record>,
+pub(crate) fn upgrade<T>(
+    mut records: T,
     from: u64,
-    migrations: &[Migration],
-) -> Result<Vec<Record>, StoreError> {
+    migrations: &[Step<T>],
+) -> Result<T, StoreError> {
+    orbist_trace::skip!("Runs private migration steps before a caller publishes any data");
     let supported = supported(migrations);
     if from > supported {
         return Err(StoreError::Newer {
@@ -139,4 +143,197 @@ pub(crate) fn publish(staging: &Path, path: &Path) -> Result<(), StoreError> {
         File::open(parent.unwrap_or(Path::new(".")))?.sync_all()?;
     }
     Ok(())
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case, dead_code)]
+
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed};
+
+    fn pass(records: Vec<crate::Record>) -> Result<Vec<crate::Record>, String> {
+        Ok(records)
+    }
+
+    fn first(steps: u8) -> Result<u8, String> {
+        assert_eq!(steps, 0);
+        Ok(1)
+    }
+
+    fn second(steps: u8) -> Result<u8, String> {
+        assert_eq!(steps, 1);
+        Ok(2)
+    }
+
+    fn fail(_: u8) -> Result<u8, String> {
+        Err(String::new())
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn supported__current_and_pending_schemas() {
+        assert_eq!(super::supported(crate::MIGRATIONS), crate::CURRENT_SCHEMA);
+        let migrations: [Migration; 3] = [pass; 3];
+        let count = usize::from(kani::any::<u8>() % 4);
+        assert_eq!(super::supported(&migrations[..count]), 1 + count as u64);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn upgrade__run_only_pending_steps_and_attribute_first_error() {
+        let from = kani::any::<u64>();
+        kani::assume(from >= 1);
+        let fail_first = kani::any();
+        let fail_second = kani::any();
+        let steps: [Step<u8>; 2] = [
+            if fail_first { fail } else { first },
+            if fail_second { fail } else { second },
+        ];
+        let completed = (from - 1).min(2) as u8;
+        let result = super::upgrade(completed, from, &steps);
+        if from > 3 {
+            assert!(
+                matches!(&result, Err(StoreError::Newer { found, supported: 3 }) if *found == from)
+            );
+        } else if from == 1 && fail_first {
+            assert!(matches!(
+                &result,
+                Err(StoreError::Migration { from: 1, to: 2, .. })
+            ));
+        } else if from <= 2 && fail_second {
+            assert!(matches!(
+                &result,
+                Err(StoreError::Migration { from: 2, to: 3, .. })
+            ));
+        } else {
+            assert!(matches!(&result, Ok(2)));
+        }
+        kani::cover!(from == u64::MAX);
+        kani::cover!(from == 1 && fail_first && fail_second);
+        kani::cover!(from == 1 && !fail_first && fail_second);
+        kani::cover!(from == 2 && fail_first && result.is_ok());
+        kani::cover!(from == 3 && result.is_ok());
+        std::mem::forget(result);
+    }
+
+    static EXISTS: AtomicBool = AtomicBool::new(false);
+    static VERSION: AtomicU64 = AtomicU64::new(0);
+    static FAIL_AT: AtomicU8 = AtomicU8::new(0);
+    static STEP: AtomicU8 = AtomicU8::new(0);
+
+    const PROBE: u8 = 1;
+    const CREATE: u8 = 2;
+    const READ: u8 = 3;
+    const COPY: u8 = 4;
+    const MIGRATE: u8 = 5;
+    const REMOVE: u8 = 6;
+    const PUBLISH: u8 = 7;
+
+    fn transition(before: u8, after: u8) -> std::io::Result<()> {
+        assert_eq!(STEP.swap(after, Relaxed), before);
+        if FAIL_AT.load(Relaxed) == after {
+            Err(std::io::ErrorKind::Other.into())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn exists(path: &Path) -> std::io::Result<bool> {
+        assert_eq!(path.as_os_str(), "d");
+        transition(0, PROBE)?;
+        Ok(EXISTS.load(Relaxed))
+    }
+
+    fn create_staged(path: &Path, schema: u64) -> Result<(), StoreError> {
+        assert_eq!(path.as_os_str(), "s");
+        assert_eq!(schema, 3);
+        Ok(transition(PROBE, CREATE)?)
+    }
+
+    fn read(path: &Path, scratch: &Path) -> Result<u64, StoreError> {
+        assert_eq!(path.as_os_str(), "d");
+        assert_eq!(scratch.as_os_str(), "s");
+        transition(PROBE, READ)?;
+        Ok(VERSION.load(Relaxed))
+    }
+
+    fn copy<P: AsRef<Path>, Q: AsRef<Path>>(src: P, dst: Q) -> std::io::Result<u64> {
+        assert_eq!(src.as_ref().as_os_str(), "d");
+        assert_eq!(dst.as_ref().as_os_str(), "s");
+        transition(READ, COPY)?;
+        Ok(1)
+    }
+
+    fn migrate_staged(path: &Path, from: u64, steps: &[Migration]) -> Result<(), StoreError> {
+        assert_eq!(path.as_os_str(), "s");
+        assert_eq!(from, VERSION.load(Relaxed));
+        assert_eq!(steps.len(), 2);
+        Ok(transition(COPY, MIGRATE)?)
+    }
+
+    fn remove<P: AsRef<Path>>(path: P) -> std::io::Result<()> {
+        assert_eq!(path.as_ref().as_os_str(), "s");
+        assert_eq!(FAIL_AT.load(Relaxed), MIGRATE);
+        transition(MIGRATE, REMOVE)
+    }
+
+    fn publish_staged(staging: &Path, path: &Path) -> Result<(), StoreError> {
+        assert_eq!(staging.as_os_str(), "s");
+        assert_eq!(path.as_os_str(), "d");
+        let prior = if EXISTS.load(Relaxed) {
+            MIGRATE
+        } else {
+            CREATE
+        };
+        assert_ne!(FAIL_AT.load(Relaxed), prior);
+        Ok(transition(prior, PUBLISH)?)
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    #[kani::stub(std::path::Path::try_exists, exists)]
+    #[kani::stub(super::create, create_staged)]
+    #[kani::stub(super::version, read)]
+    #[kani::stub(std::fs::copy, copy)]
+    #[kani::stub(super::migrate, migrate_staged)]
+    #[kani::stub(std::fs::remove_file, remove)]
+    #[kani::stub(super::publish, publish_staged)]
+    fn prepare__no_publication_before_success() {
+        let present = kani::any();
+        let version = kani::any();
+        let failure: u8 = kani::any();
+        EXISTS.store(present, Relaxed);
+        VERSION.store(version, Relaxed);
+        FAIL_AT.store(failure, Relaxed);
+        let result = super::prepare(Path::new("d"), Path::new("s"), &[pass, pass]);
+        let step = STEP.load(Relaxed);
+        if failure == PROBE || present && failure == READ {
+            assert_eq!(step, failure);
+            assert!(result.is_err());
+        } else if present && version > 3 {
+            assert_eq!(step, READ);
+            assert!(
+                matches!(&result, Err(StoreError::Newer { found, supported: 3 }) if *found == version)
+            );
+        } else if present && version == 3 {
+            assert_eq!(step, READ);
+            assert!(result.is_ok());
+        } else if (!present && failure == CREATE) || (present && failure == COPY) {
+            assert_eq!(step, failure);
+            assert!(result.is_err());
+        } else if present && failure == MIGRATE {
+            assert_eq!(step, REMOVE);
+            assert!(result.is_err());
+        } else {
+            assert_eq!(step, PUBLISH);
+            assert_eq!(result.is_ok(), failure != PUBLISH);
+        }
+        kani::cover!(step == REMOVE);
+        kani::cover!(present && version == 1 && step == PUBLISH && result.is_ok());
+        kani::cover!(!present && step == PUBLISH && result.is_ok());
+        kani::cover!(present && version == u64::MAX && step == READ);
+        kani::cover!(failure == PUBLISH && step == PUBLISH);
+        std::mem::forget(result);
+    }
 }

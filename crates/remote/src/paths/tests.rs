@@ -798,3 +798,66 @@ fn backwards_timestamps_never_panic_or_produce_zero_delay() {
     assert!(!decision.delay.is_zero());
     assert!(decision.delay >= REOPEN_FIRST);
 }
+
+#[test]
+fn order_direct_addresses_matches_the_indexed_sort() {
+    let pool = [
+        SocketAddr::from(([10, 0, 0, 1], 42)),
+        SocketAddr::from(([10, 0, 0, 1], 43)),
+        SocketAddr::from(([192, 168, 1, 9], 42)),
+        SocketAddr::from(([100, 64, 0, 2], 7)),
+        SocketAddr::from(([100, 100, 1, 1], 7)),
+        SocketAddr::from(([127, 0, 0, 1], 9)),
+        SocketAddr::from(([8, 8, 8, 8], 53)),
+        SocketAddr::from(([1, 1, 1, 1], 0)),
+        "[::1]:9".parse().unwrap(),
+        "[fd7a:115c:a1e0::1]:7".parse().unwrap(),
+        "[2001:db8::1]:443".parse().unwrap(),
+    ];
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    for _ in 0..3000 {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let addresses: Vec<SocketAddr> = (0..seed % 9)
+            .map(|at| pool[usize::try_from((seed >> (at * 4)) % 11).unwrap()])
+            .collect();
+        let mut indexed: Vec<_> = addresses
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(_, addr)| addr.port() != 0)
+            .map(|(i, addr)| (addr, i))
+            .collect();
+        indexed.sort_unstable();
+        indexed.dedup_by_key(|(addr, _)| *addr);
+        indexed.sort_unstable_by_key(|(addr, i)| (classify_direct_address(*addr), *i));
+        let reference: Vec<SocketAddr> = indexed.into_iter().map(|(addr, _)| addr).collect();
+        assert_eq!(order_direct_addresses(&addresses), reference);
+    }
+}
+
+#[test]
+fn order_direct_addresses_handles_fifty_thousand_peer_addresses_quickly() {
+    let addresses: Vec<SocketAddr> = (0..50_000_u32)
+        .map(|at| {
+            let [_, b, c, d] = at.to_be_bytes();
+            let first = [10, 100, 8, 127][usize::from(d % 4)];
+            SocketAddr::from(([first, b, c, d], 1 + u16::from(d % 2)))
+        })
+        .collect();
+    let started = std::time::Instant::now();
+    let ordered = order_direct_addresses(&addresses);
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    let mut unique = addresses.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(ordered.len(), unique.len());
+    assert!(
+        ordered
+            .windows(2)
+            .all(|pair| classify_direct_address(pair[0]) <= classify_direct_address(pair[1]))
+    );
+    let doubled: Vec<SocketAddr> = addresses.iter().chain(&addresses).copied().collect();
+    assert_eq!(order_direct_addresses(&doubled), ordered);
+}

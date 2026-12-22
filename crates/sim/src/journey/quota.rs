@@ -17,6 +17,19 @@ fn units(text: &str) -> Result<u64, Unsupported> {
     text.parse().map_err(|_| Unsupported("quota units"))
 }
 
+fn launch_allowed(
+    samples: impl Iterator<Item = Result<Allowance, Unsupported>>,
+) -> Result<bool, Unsupported> {
+    let mut empty = true;
+    for sample in samples {
+        empty = false;
+        if let Allowance::Fresh(1..) = sample? {
+            return Ok(true);
+        }
+    }
+    Ok(empty)
+}
+
 impl Sim {
     pub(super) fn hold_task(&mut self, task: &str) -> Result<(), Unsupported> {
         let mut journal = self.world.journal(&self.world.home)?;
@@ -25,15 +38,12 @@ impl Sim {
 
     pub(super) fn may_launch(&self) -> Result<bool, Unsupported> {
         let journal = self.world.journal(&self.world.home)?;
-        if self.world.accounts.is_empty() {
-            return Ok(true);
-        }
-        for account in &self.world.accounts {
-            if let Allowance::Fresh(1..) = allowance(&journal, account).map_err(|_| FAILED)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        launch_allowed(
+            self.world
+                .accounts
+                .iter()
+                .map(|account| allowance(&journal, account).map_err(|_| FAILED)),
+        )
     }
 
     pub(super) fn report_allowance(
@@ -95,5 +105,34 @@ impl Sim {
     pub(super) fn charged(&self, account: &str) -> Result<Vec<String>, Unsupported> {
         let journal = self.world.journal(&self.world.home)?;
         charges(&journal, account).map_err(|_| FAILED)
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn launch_allowed__fresh_balance_or_no_accounts() {
+        let accounts: usize = kani::any();
+        kani::assume(accounts <= 3);
+        let states: [u8; 3] = kani::any();
+        let units: [u64; 3] = kani::any();
+        let allowed = launch_allowed((0..accounts).map(|i| match states[i] {
+            0 => Err(FAILED),
+            1 => Ok(Allowance::Unknown),
+            2 => Ok(Allowance::Stale(units[i])),
+            _ => Ok(Allowance::Fresh(units[i])),
+        }));
+        let usable = (0..accounts).find(|&i| states[i] >= 3 && units[i] > 0);
+        let error = (0..accounts).find(|&i| states[i] == 0);
+        if error.is_some_and(|i| i < usable.unwrap_or(accounts)) {
+            assert!(allowed.is_err());
+        } else {
+            assert_eq!(allowed.unwrap(), accounts == 0 || usable.is_some());
+        }
+        kani::cover!(accounts == 3 && usable == Some(2) && error.is_none());
+        kani::cover!(accounts == 2 && usable.is_none() && error.is_none());
     }
 }

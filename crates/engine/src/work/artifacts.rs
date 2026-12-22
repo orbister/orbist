@@ -98,7 +98,7 @@ impl Artifact<'_> {
         if invalid_segment(&task.0) || id.is_empty() || invalid_segment(id) {
             return Err(ArtifactError::Escaped);
         }
-        Ok(format!("artifact/{}/{kind}/{id}", task.0))
+        Ok(["artifact/", &task.0, "/", kind, "/", id].concat())
     }
 }
 
@@ -613,4 +613,66 @@ pub fn share_file(
     orbist_trace::skip!("Delegates to share, which commits and traces publication");
     let id = name.replace('/', "_");
     share(home, task, Artifact::File(&id), root, name, None, false)
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn invalid_segment__no_embedded_separator_or_dot_traversal() {
+        let a = kani::any::<u8>() & 127;
+        let b = kani::any::<u8>() & 127;
+        let bytes = [a, b];
+        let segment = std::str::from_utf8(&bytes).unwrap();
+        assert_eq!(
+            super::invalid_segment(segment),
+            a == b'/' || b == b'/' || (a == b'.' && b == b'.')
+        );
+        assert_eq!(
+            super::invalid_segment(&segment[..1]),
+            matches!(a, b'.' | b'/')
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn artifact_key__dot_and_empty_segments_are_rejected() {
+        let t = TaskId("t".into());
+        let id = if kani::any() { "." } else { "" };
+        assert!(matches!(
+            Artifact::File(id).key(&t),
+            Err(ArtifactError::Escaped)
+        ));
+        assert!(matches!(
+            Artifact::Proof(id).key(&t),
+            Err(ArtifactError::Escaped)
+        ));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn artifact_key__reject_nested_ids() {
+        let t = TaskId("t".into());
+        assert!(matches!(
+            Artifact::File("x/y").key(&t),
+            Err(ArtifactError::Escaped)
+        ));
+        assert!(matches!(
+            Artifact::Proof("x/y").key(&t),
+            Err(ArtifactError::Escaped)
+        ));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(7)]
+    fn artifact_key__proof_and_file_do_not_alias() {
+        let t = TaskId("t".into());
+        let file = Artifact::File("p").key(&t);
+        let proof = Artifact::Proof("p").key(&t);
+        kani::cover!(file.is_ok() && proof.is_ok());
+        assert_ne!(file.unwrap(), proof.unwrap());
+    }
 }

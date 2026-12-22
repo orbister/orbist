@@ -1,5 +1,4 @@
 use std::{
-    collections::BTreeMap,
     future::Future,
     net::SocketAddr,
     sync::{Arc, PoisonError, RwLock},
@@ -109,22 +108,58 @@ impl DeviceKey {
     }
 }
 
+type Trusted = Vec<(String, PeerIdentity)>;
+
 #[derive(Debug, Clone, Default)]
-pub struct Roster(Arc<RwLock<BTreeMap<String, PeerIdentity>>>);
+pub struct Roster(Arc<RwLock<Trusted>>);
+
+fn position(trusted: &[(String, PeerIdentity)], fingerprint: &str) -> Option<usize> {
+    orbist_trace::skip!("Finds one trusted fingerprint in the roster entries");
+    trusted.iter().position(|(known, _)| known == fingerprint)
+}
+
+fn revoke(trusted: &mut Trusted, fingerprint: &str) {
+    orbist_trace::skip!("Removes only the entry for the revoked fingerprint");
+    if let Some(at) = position(trusted, fingerprint) {
+        trusted.remove(at);
+    }
+}
+
+fn identify(
+    trusted: &[(String, PeerIdentity)],
+    certificates: Option<&[CertificateDer<'_>]>,
+    address: SocketAddr,
+) -> Result<PeerIdentity, NetError> {
+    orbist_trace::skip!("Identifies a peer from its first certificate against the roster entries");
+    let certificate = certificates
+        .and_then(<[_]>::first)
+        .ok_or(NetError::UnknownPeer(address))?;
+    let fingerprint = fingerprint_of(certificate)?;
+    position(trusted, &fingerprint)
+        .map(|at| trusted[at].1.clone())
+        .ok_or(NetError::UnknownPeer(address))
+}
 
 impl Roster {
     pub fn trust(&self, fingerprint: String, identity: PeerIdentity) {
-        self.0
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(fingerprint, identity);
+        orbist_trace::skip!(
+            "Records a pinned peer in memory; the pairing caller traces the trust decision"
+        );
+        let mut trusted = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        match position(&trusted, &fingerprint) {
+            Some(at) => trusted[at].1 = identity,
+            None => trusted.push((fingerprint, identity)),
+        }
     }
 
     pub fn forget(&self, fingerprint: &str) {
-        self.0
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(fingerprint);
+        orbist_trace::skip!(
+            "Drops a pinned peer in memory; the revoking caller traces the decision"
+        );
+        revoke(
+            &mut self.0.write().unwrap_or_else(PoisonError::into_inner),
+            fingerprint,
+        );
     }
 
     fn known(
@@ -132,16 +167,14 @@ impl Roster {
         certificates: Option<&[CertificateDer<'_>]>,
         address: SocketAddr,
     ) -> Result<PeerIdentity, NetError> {
-        let certificate = certificates
-            .and_then(<[_]>::first)
-            .ok_or(NetError::UnknownPeer(address))?;
-        let fingerprint = fingerprint_of(certificate)?;
-        self.0
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&fingerprint)
-            .cloned()
-            .ok_or(NetError::UnknownPeer(address))
+        orbist_trace::skip!(
+            "Reads the roster under its lock; the handshake caller traces the verdict"
+        );
+        identify(
+            &self.0.read().unwrap_or_else(PoisonError::into_inner),
+            certificates,
+            address,
+        )
     }
 }
 
@@ -533,4 +566,128 @@ async fn explain_refusal<S: AsyncWrite + Unpin>(stream: &mut S) {
         stream.shutdown().await
     };
     let _ignored = timeout(Duration::from_secs(1), sent).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn peer(name: &str) -> PeerIdentity {
+        PeerIdentity {
+            node_key: NodeKey(name.into()),
+            tailnet_id: TailnetId("t".into()),
+            device_name: name.into(),
+        }
+    }
+
+    #[test]
+    fn roster_identifies_the_first_certificate_and_forgets_only_the_revoked_peer()
+    -> Result<(), NetError> {
+        let [a, b] = [DeviceKey::generate()?, DeviceKey::generate()?];
+        let roster = Roster::default();
+        roster.trust(a.fingerprint()?, peer("a"));
+        roster.trust(b.fingerprint()?, peer("b"));
+        roster.trust(a.fingerprint()?, peer("a2"));
+        let address = SocketAddr::from(([10, 0, 0, 1], 42));
+        let first = CertificateDer::from(a.certificate());
+        let second = CertificateDer::from(b.certificate());
+        let both = [first.clone(), second.clone()];
+        assert_eq!(roster.known(Some(&both), address)?, peer("a2"));
+        let reversed = [second.clone(), first.clone()];
+        assert_eq!(roster.known(Some(&reversed), address)?, peer("b"));
+        assert!(
+            matches!(roster.known(Some(&[]), address), Err(NetError::UnknownPeer(at)) if at == address)
+        );
+        assert!(
+            matches!(roster.known(None, address), Err(NetError::UnknownPeer(at)) if at == address)
+        );
+        roster.forget(&b.fingerprint()?);
+        assert!(roster.known(Some(&[second]), address).is_err());
+        assert_eq!(roster.known(Some(&[first]), address)?, peer("a2"));
+        assert_eq!(
+            roster
+                .0
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .len(),
+            1
+        );
+        Ok(())
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case, dead_code)]
+    use super::*;
+
+    fn fingerprint(cert: &CertificateDer<'_>) -> Result<String, NetError> {
+        match cert.as_ref() {
+            [1] => Ok("a".into()),
+            [2] => Ok("b".into()),
+            _ => Err(NetError::DeviceKey(String::new())),
+        }
+    }
+
+    fn identity() -> PeerIdentity {
+        PeerIdentity {
+            node_key: NodeKey("n".into()),
+            tailnet_id: TailnetId("t".into()),
+            device_name: "d".into(),
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    #[kani::stub(super::fingerprint_of, fingerprint)]
+    fn identify__only_the_first_certificate_can_identify_a_trusted_peer() {
+        let trusted = [(String::from("a"), identity())];
+        let address = SocketAddr::from(([10, 0, 0, 1], 42));
+        let code = kani::any::<u8>();
+        let first = [code];
+        let last = [1];
+        let certificates = [
+            CertificateDer::from(first.as_slice()),
+            CertificateDer::from(last.as_slice()),
+        ];
+        let peer = super::identify(&trusted, Some(&certificates), address);
+        assert_eq!(peer.is_ok(), code == 1);
+        if let Ok(peer) = &peer {
+            assert_eq!(peer, &identity());
+        }
+        kani::cover!(code == 2 && peer.is_err());
+        kani::cover!(peer.is_ok());
+        std::mem::forget(peer);
+        std::mem::forget(trusted);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    #[kani::stub(super::fingerprint_of, fingerprint)]
+    fn roster_known__missing_certificates_never_authorize() {
+        let roster = Roster::default();
+        let address = SocketAddr::from(([10, 0, 0, 1], 42));
+        let certs = if kani::any() { None } else { Some(&[][..]) };
+        assert!(matches!(roster.known(certs,address),Err(NetError::UnknownPeer(a)) if a==address));
+        std::mem::forget(roster);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    #[kani::stub(super::fingerprint_of, fingerprint)]
+    fn revoke__revocation_is_scoped_to_the_matching_peer() {
+        let mut trusted = vec![(String::from("a"), identity())];
+        let matched = kani::any();
+        super::revoke(&mut trusted, if matched { "a" } else { "b" });
+        assert_eq!(trusted.is_empty(), matched);
+        let certs = [CertificateDer::from(&[1][..])];
+        let address = SocketAddr::from(([10, 0, 0, 1], 42));
+        assert_eq!(
+            super::identify(&trusted, Some(&certs), address).is_err(),
+            matched
+        );
+        kani::cover!(matched);
+        kani::cover!(!matched);
+        std::mem::forget(trusted);
+    }
 }

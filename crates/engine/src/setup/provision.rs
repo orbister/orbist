@@ -35,6 +35,7 @@ fn is_single_name(part: &str) -> bool {
 }
 
 pub fn validate_relative_path(relative: &Path) -> Result<(), SetupError> {
+    orbist_trace::skip!("Checks a private relative path before writing a managed file");
     let mut count = 0usize;
     for component in relative.components() {
         match component {
@@ -43,12 +44,16 @@ pub fn validate_relative_path(relative: &Path) -> Result<(), SetupError> {
             | Component::ParentDir
             | Component::RootDir
             | Component::Prefix(_) => {
-                return Err(SetupError::PathEscape(relative.display().to_string()));
+                return Err(SetupError::PathEscape(
+                    relative.to_string_lossy().into_owned(),
+                ));
             }
         }
     }
     if count == 0 {
-        return Err(SetupError::PathEscape(relative.display().to_string()));
+        return Err(SetupError::PathEscape(
+            relative.to_string_lossy().into_owned(),
+        ));
     }
     Ok(())
 }
@@ -201,4 +206,80 @@ pub fn provision_host_package(
     }
     host.install(name, version)?;
     Ok(ProvisionOutcome::Applied)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_paths_reject_every_escape_shape() {
+        for path in ["", "/a", ".", "..", "../a", "a/..", "a/../b"] {
+            assert!(
+                matches!(
+                    validate_relative_path(Path::new(path)),
+                    Err(SetupError::PathEscape(_))
+                ),
+                "{path}"
+            );
+        }
+        for path in ["a", "a/b", "a/b/c"] {
+            assert!(validate_relative_path(Path::new(path)).is_ok(), "{path}");
+        }
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn is_single_name__one_normal_component_only() {
+        let ch = kani::any::<u8>() & 127;
+        let bytes = [ch];
+        let text = std::str::from_utf8(&bytes).unwrap();
+        assert_eq!(super::is_single_name(text), ch != b'.' && ch != b'/');
+        assert!(!super::is_single_name(".."));
+        assert!(!super::is_single_name("x/y"));
+        assert!(!super::is_single_name(""));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn validate_relative_path__reject_absolute_empty_and_current() {
+        let path = match kani::any::<u8>() {
+            0 => "",
+            1 => "/a",
+            _ => ".",
+        };
+        let result = super::validate_relative_path(Path::new(path));
+        assert!(matches!(result, Err(SetupError::PathEscape(_))));
+        std::mem::forget(result);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn validate_relative_path__reject_parent() {
+        let result = super::validate_relative_path(Path::new(".."));
+        assert!(matches!(result, Err(SetupError::PathEscape(_))));
+        std::mem::forget(result);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn validate_relative_path__reject_parent_after_name() {
+        let result = super::validate_relative_path(Path::new("a/.."));
+        assert!(matches!(result, Err(SetupError::PathEscape(_))));
+        std::mem::forget(result);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn validate_relative_path__allow_nested_file() {
+        let result = super::validate_relative_path(Path::new("a/b"));
+        assert!(result.is_ok());
+        kani::cover!(result.is_ok());
+    }
 }

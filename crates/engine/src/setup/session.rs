@@ -689,3 +689,77 @@ fn read_existing_if_safe(workspace: &Path, relative: &Path) -> Result<Option<Vec
         Err(error) => Err(error.into()),
     }
 }
+
+#[test]
+fn setup_consent_is_specific_to_the_granted_step_and_kind() {
+    let kinds = [
+        ConsentKind::Destructive,
+        ConsentKind::SystemPrivilege,
+        ConsentKind::NewTrust,
+    ];
+    for granted in kinds {
+        let mut grants = SetupGrants::local_only();
+        grants.grant_consent("a", granted);
+        for requested in kinds {
+            assert_eq!(grants.has_consent("a", requested), requested == granted);
+            assert!(!grants.has_consent("b", requested));
+        }
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    #[kani::proof]
+    fn setup_grants_local_only__no_implicit_consent() {
+        let grants = SetupGrants::local_only();
+        assert!(grants.allow_local_workspace);
+        assert!(grants.consented_steps.is_empty());
+        std::mem::forget(grants);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn setup_grants_has_consent__requires_matching_step_and_kind() {
+        let kind = kani::any();
+        let requested = kani::any();
+        let same = kani::any();
+        let mut grants = SetupGrants::local_only();
+        let mut kinds = BTreeSet::new();
+        assert!(kinds.insert(kind));
+        assert!(grants.consented_steps.insert("a".into(), kinds).is_none());
+        assert_eq!(
+            grants.has_consent(if same { "a" } else { "b" }, requested),
+            same && kind == requested
+        );
+        kani::cover!(
+            kind == ConsentKind::Destructive && requested == ConsentKind::SystemPrivilege && same
+        );
+        std::mem::forget(grants);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn setup_session_update_state__failures_then_holds_then_unfinished_steps() {
+        let mut session = SetupSession::new("s", super::super::TargetOs::Linux, "x", vec![]);
+        let pending = kani::any();
+        let held = kani::any();
+        let failed = kani::any();
+        session.update_state(SessionProgress {
+            completed: kani::any(),
+            pending,
+            held,
+            failed,
+        });
+        let expected = match (failed, held, pending) {
+            (0, 0, 0) => SessionState::Pending,
+            (0, 0, _) => SessionState::InProgress,
+            (0, _, _) => SessionState::Paused,
+            _ => SessionState::Failed,
+        };
+        assert_eq!(session.state, expected);
+        std::mem::forget(session);
+    }
+}

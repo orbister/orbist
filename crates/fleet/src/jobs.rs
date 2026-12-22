@@ -64,20 +64,8 @@ pub fn cleanup_matching(
             continue;
         }
         let job: Job = serde_json::from_value(record.value)?;
-        if job.scope != scope || pid.is_some_and(|p| p != job.pid) || job.pid == 0 {
+        if !job.settle(processes, scope, pid, &mut cleanup) {
             continue;
-        }
-        match processes.identity(job.pid) {
-            Some(running) if running != job.identity => {
-                cleanup.unresolved.push(job.pid);
-                continue;
-            }
-            Some(_) if !processes.terminate(job.pid) => {
-                cleanup.unresolved.push(job.pid);
-                continue;
-            }
-            Some(_) => cleanup.terminated.push(job.pid),
-            None => {}
         }
         settled.push(Change::Delete {
             scope: Scope::Engine,
@@ -86,4 +74,114 @@ pub fn cleanup_matching(
     }
     journal.record(&settled)?;
     Ok(cleanup)
+}
+
+impl Job {
+    fn settle(
+        &self,
+        processes: &mut impl Processes,
+        scope: &str,
+        pid: Option<u32>,
+        cleanup: &mut Cleanup,
+    ) -> bool {
+        orbist_trace::skip!(
+            "Checks the registered job identity before cleanup and returns whether to forget it"
+        );
+        if self.scope != scope || pid.is_some_and(|p| p != self.pid) || self.pid == 0 {
+            return false;
+        }
+        if let Some(running) = processes.identity(self.pid) {
+            if running != self.identity || !processes.terminate(self.pid) {
+                cleanup.unresolved.push(self.pid);
+                return false;
+            }
+            cleanup.terminated.push(self.pid);
+        }
+        true
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    struct Table {
+        pid: u32,
+        present: bool,
+        started: u64,
+        same_command: bool,
+        signal_ok: bool,
+        called: bool,
+    }
+    impl Processes for Table {
+        fn identity(&self, pid: u32) -> Option<Identity> {
+            assert_eq!(pid, self.pid);
+            if self.present {
+                Some(Identity {
+                    started: self.started,
+                    command: if self.same_command { "x" } else { "y" }.into(),
+                })
+            } else {
+                None
+            }
+        }
+        fn terminate(&mut self, pid: u32) -> bool {
+            assert_eq!(pid, self.pid);
+            assert!(!self.called);
+            self.called = true;
+            self.signal_ok
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn job_settle__only_targeted_process_with_matching_identity_can_be_stopped() {
+        let job = Job {
+            pid: kani::any(),
+            identity: Identity {
+                started: kani::any(),
+                command: "x".into(),
+            },
+            scope: "s".into(),
+        };
+        let mut processes = Table {
+            pid: job.pid,
+            present: kani::any(),
+            started: kani::any(),
+            same_command: kani::any(),
+            signal_ok: kani::any(),
+            called: false,
+        };
+        let mut cleanup = Cleanup::default();
+        let scope = kani::any();
+        let pid = kani::any();
+        let settled = job.settle(
+            &mut processes,
+            if scope { "s" } else { "z" },
+            pid,
+            &mut cleanup,
+        );
+        let target = scope && job.pid > 0 && pid.is_none_or(|p| p == job.pid);
+        let stop = target
+            && processes.present
+            && job.identity.started == processes.started
+            && processes.same_command;
+        assert_eq!(processes.called, stop);
+        assert_eq!(
+            settled,
+            (target && !processes.present) || (stop && processes.signal_ok)
+        );
+        assert_eq!(
+            cleanup.terminated.len(),
+            usize::from(stop && processes.signal_ok)
+        );
+        assert_eq!(
+            cleanup.unresolved.len(),
+            usize::from(target && processes.present && !settled)
+        );
+        kani::cover!(target && processes.present && job.identity.started != processes.started);
+        kani::cover!(settled && processes.called);
+        kani::cover!(processes.called && !settled);
+    }
 }

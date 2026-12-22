@@ -42,12 +42,18 @@ pub fn set_task_project(
 }
 
 pub fn in_scope(journal: &impl Durable, account: &str, task: &str) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read only the project needed for restricted accounts");
     let allowed: Option<Vec<String>> = journal::read(journal, &format!("use-on/{account}"))?;
     let Some(allowed) = allowed else {
         return Ok(true);
     };
     let project: Option<String> = journal::read(journal, &format!("task-project/{task}"))?;
-    Ok(project.is_some_and(|project| allowed.contains(&project)))
+    Ok(allows_project(&allowed, project.as_ref()))
+}
+
+fn allows_project(allowed: &[String], project: Option<&String>) -> bool {
+    orbist_trace::skip!("Check account scope without logging project names");
+    project.is_some_and(|project| allowed.contains(project))
 }
 
 pub fn list_account_models(
@@ -63,4 +69,32 @@ pub fn account_models(
     account: &str,
 ) -> Result<Option<Vec<String>>, ReplicaError> {
     journal::read(journal, &format!("account-models/{account}"))
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn allows_project__explicit_membership() {
+        let first = kani::any();
+        let second = kani::any();
+        let known: bool = kani::any();
+        let count = kani::any::<usize>();
+        kani::assume(count <= 2);
+        let projects = [
+            String::from(if first { "a" } else { "b" }),
+            String::from(if second { "a" } else { "c" }),
+        ];
+        let project = String::from("a");
+        let allowed = allows_project(&projects[..count], known.then_some(&project));
+        assert_eq!(
+            allowed,
+            known && ((count >= 1 && first) || (count == 2 && second))
+        );
+        kani::cover!(allowed && !first);
+        kani::cover!(!allowed && known && count == 0);
+    }
 }

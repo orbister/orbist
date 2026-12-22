@@ -412,22 +412,6 @@ pub fn record_owner_message(home: &mut Coordinator, task: &str) -> Result<(), Re
     .map_err(|_| ReplicaError::Unreplicated)
 }
 
-#[cfg(kani)]
-#[kani::proof]
-fn crew_direct_only_self_and_children() {
-    orbist_trace::skip!("Bounded delegation policy");
-    let own = kani::any();
-    let child = kani::any();
-    assert_eq!(directs(own, child, false), own || child);
-    let project = NavigationTarget::Project(ProjectId(kani::any()));
-    let other = NavigationTarget::Project(ProjectId(kani::any()));
-    kani::assume(project != other);
-    assert!(!covers(None, project));
-    assert!(!covers(Some(project), other));
-    assert!(!covers(Some(project), NavigationTarget::Global));
-    assert!(covers(Some(NavigationTarget::Global), other));
-}
-
 pub fn delegated(home: &Coordinator, task: &str) -> Result<bool, ReplicaError> {
     orbist_trace::skip!("Read-only role lookup from durable task delegation");
     Ok(origin(home, task)?.is_some())
@@ -1809,4 +1793,31 @@ fn routing_cannot_relax_participation() {
         .installed
         .insert(SettingKey::Routing, SettingValue::Automatic);
     assert_eq!(routing_mode(Automatic, &settings), Automatic);
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    #[kani::proof]
+    fn directs__a_task_without_a_role_reaches_itself_and_its_children() {
+        let own: bool = kani::any();
+        let child: bool = kani::any();
+        let reached = super::directs(own, child, false);
+        assert_eq!(reached, own | child);
+        kani::cover!(!reached);
+    }
+
+    #[kani::proof]
+    fn covers__a_project_role_stays_in_its_project() {
+        let project = NavigationTarget::Project(ProjectId(kani::any()));
+        let other = NavigationTarget::Project(ProjectId(kani::any()));
+        kani::assume(project != other);
+        kani::cover!(project != other);
+        assert!(!super::covers(None, project));
+        assert!(!super::covers(Some(project), other));
+        assert!(!super::covers(Some(project), NavigationTarget::Global));
+        assert!(super::covers(Some(NavigationTarget::Global), other));
+    }
 }

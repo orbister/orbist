@@ -42,6 +42,8 @@ jobs:
       run_model: ${{ steps.scope.outputs.run_model }}
       run_journeys: ${{ steps.scope.outputs.run_journeys }}
       run_release: ${{ steps.scope.outputs.run_release }}
+      run_proofs: ${{ steps.scope.outputs.run_proofs }}
+      proof_groups: ${{ steps.scope.outputs.proof_groups }}
       full: ${{ steps.scope.outputs.full }}
       run_captures: ${{ steps.scope.outputs.run_captures }}
     steps:
@@ -377,6 +379,36 @@ jobs:
       release_sha: ${{ inputs.release_sha }}
       prebuilt: ${{ needs.release-build.result == 'success' }}
 
+  proofs:
+    needs: scope
+    if: needs.scope.outputs.run_proofs == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.scope.outputs.proof_groups) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release_sha || github.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/ci-rust-cache
+        with:
+          family: proofs-${{ matrix.group }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: ./.github/actions/ci-kani
+
+      - name: Verify the proofs
+        run: |
+          ulimit -v 12582912
+          scripts/kani --group "$GROUP"
+        env:
+          KANI_JOBS: "1"
+          GROUP: ${{ matrix.group }}
+
   # Renders evidence for people. Lint decides whether verdicts are missing or outdated, so `check`
   # does not wait for this job.
   captures:
@@ -456,7 +488,7 @@ jobs:
           retention-days: 14
 
   check:
-    needs: [scope, lint, linux, release-build, release-boundary, platform, windows-desktop, model-sweep, journeys]
+    needs: [scope, lint, linux, release-build, release-boundary, platform, windows-desktop, model-sweep, journeys, proofs]
     if: always()
     runs-on: *linux
     timeout-minutes: 5
@@ -484,6 +516,7 @@ jobs:
           verify_result "${{ needs.scope.outputs.run_journeys }}" "${{ needs.journeys.result }}"
           verify_result "${{ needs.scope.outputs.run_release }}" "${{ needs.release-build.result }}"
           verify_result "${{ needs.scope.outputs.run_release }}" "${{ needs.release-boundary.result }}"
+          verify_result "${{ needs.scope.outputs.run_proofs }}" "${{ needs.proofs.result }}"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: &source inputs.release_sha == '' && github.event_name == 'workflow_dispatch'

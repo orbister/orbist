@@ -54,6 +54,7 @@ pub enum StepScope {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum ConsentKind {
     SystemPrivilege,
     Destructive,

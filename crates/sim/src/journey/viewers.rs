@@ -65,6 +65,20 @@ fn shown(card: &Card) -> String {
     format!("{}:{}", card.id, card.revision)
 }
 
+impl Intent {
+    fn due(&self, from: &str, device: &str, receipts_only: bool) -> bool {
+        from == device && (!receipts_only || matches!(self, Self::Seen(_)))
+    }
+}
+
+fn hold_cleanup<T: PartialEq>(held: &mut Vec<T>, label: T, reachable: bool) -> bool {
+    held.retain(|other| *other != label);
+    if !reachable {
+        held.push(label);
+    }
+    !reachable
+}
+
 impl Sim {
     pub(super) fn view(&mut self, device: &str, action: Action<'_>) -> Result<bool, Unsupported> {
         match action {
@@ -195,22 +209,17 @@ impl Sim {
     }
 
     pub(crate) fn deliver_queued(&mut self, device: &str) -> Result<(), Unsupported> {
-        let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.world.views.queued)
-            .into_iter()
-            .partition(|(from, _)| from == device);
-        self.world.views.queued = kept;
-        for (_, intent) in due {
-            self.apply_intent(device, &intent)?;
-        }
-        Ok(())
+        self.deliver_intents(device, false)
     }
 
     pub(crate) fn deliver_receipts(&mut self, device: &str) -> Result<(), Unsupported> {
-        let seen =
-            |(from, intent): &(String, Intent)| from == device && matches!(intent, Intent::Seen(_));
+        self.deliver_intents(device, true)
+    }
+
+    fn deliver_intents(&mut self, device: &str, receipts_only: bool) -> Result<(), Unsupported> {
         let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.world.views.queued)
             .into_iter()
-            .partition(seen);
+            .partition(|(from, intent)| intent.due(from, device, receipts_only));
         self.world.views.queued = kept;
         for (_, intent) in due {
             self.apply_intent(device, &intent)?;
@@ -292,11 +301,8 @@ impl Sim {
     fn clean_up(&mut self) -> Result<(), Unsupported> {
         for target in work::pending_cleanup(&self.coordinator).map_err(|_| FAILED)? {
             let label = format!("{}:{}", target.machine, target.file);
-            self.world.held_claims.retain(|held| *held != label);
-            if !self.world.connected(&target.machine, &self.home)
-                || !self.world.running(&target.machine)
-            {
-                self.world.held_claims.push(label);
+            let reachable = self.world.reachable(&target.machine, &self.home);
+            if hold_cleanup(&mut self.world.held_claims, label, reachable) {
                 continue;
             }
             if let Some(worktree) = self.world.devices.worktree(&target.machine) {
@@ -342,5 +348,44 @@ impl Sim {
             ),
             _ => None,
         }
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn intent_due__reconnect_and_receipts() {
+        let card = Card {
+            id: String::new(),
+            revision: kani::any(),
+        };
+        let answer = kani::any();
+        let intent = if answer {
+            Intent::Answer(card, String::new())
+        } else {
+            Intent::Seen(card)
+        };
+        let own = kani::any();
+        let device = if own { "a" } else { "b" };
+        assert_eq!(intent.due("a", device, false), own);
+        assert_eq!(intent.due("a", device, true), own && !answer);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn hold_cleanup__replay_after_reset() {
+        let mut held = vec![0u8];
+        let reachable: bool = kani::any();
+        assert_ne!(hold_cleanup(&mut held, 1, reachable), reachable);
+        assert_ne!(hold_cleanup(&mut held, 1, reachable), reachable);
+        assert_eq!(held.len(), if reachable { 1 } else { 2 });
+        if !reachable {
+            assert_eq!(held[1], 1);
+        }
+        assert!(!hold_cleanup(&mut held, 1, true));
+        assert_eq!(held, [0]);
     }
 }

@@ -280,3 +280,223 @@ mod tests {
         assert_eq!(recover_effect(ConfirmedSuccess), PreserveSuccess);
     }
 }
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+
+    use super::*;
+    use PromotionAuthorization::*;
+    use PromotionBlock::*;
+
+    #[kani::proof]
+    fn may_auto_recover() {
+        use RecoveryState::*;
+        let n = kani::any();
+        assert_eq!(super::may_auto_recover(Interrupted, n), n <= 2);
+        assert!(!super::may_auto_recover(Stopped, n));
+        assert!(!super::may_auto_recover(Settled, n));
+        assert!(!super::may_auto_recover(WaitingOnUser, n));
+    }
+
+    #[kani::proof]
+    fn recover_effect() {
+        use EffectDecision::*;
+        use EffectOutcome::*;
+        assert_eq!(super::recover_effect(ConfirmedNotApplied), MayAttempt);
+        assert_eq!(super::recover_effect(Uncertain), HoldForReconciliation);
+        assert_eq!(super::recover_effect(ConfirmedSuccess), PreserveSuccess);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(21)]
+    fn promotion_block_fmt() {
+        use std::fmt::{self, Display, Write};
+        let (block, prefix) = match kani::any::<u8>() % 8 {
+            0 => (InvalidTopology, "Check"),
+            1 => (IneligibleCandidate, "This computer"),
+            2 => (StaleEpoch, "The home"),
+            3 => (StaleData, "Wait"),
+            4 => (PriorLeaderUnfenced, "The current home"),
+            5 => (HandoffOrManualRecoveryRequired, "Hand off"),
+            6 => (InvalidVotes, "Votes"),
+            _ => (MajorityRequired, "Reconnect a majority"),
+        };
+        let mut output = String::new();
+        let message = fmt::from_fn(|f| PromotionBlock::fmt(&block, f));
+        assert!(write!(&mut output, "{message}").is_ok());
+        assert!(output.starts_with(prefix));
+        assert!(output.ends_with('.'));
+    }
+
+    const TWO: CommittedTopology<'_> = CommittedTopology {
+        data_voters: &["a", "b"],
+        witness: None,
+        leader: "a",
+        epoch: 7,
+    };
+    const THREE: CommittedTopology<'_> = CommittedTopology {
+        data_voters: &["a", "b", "c"],
+        ..TWO
+    };
+    const WITNESS: CommittedTopology<'_> = CommittedTopology {
+        witness: Some("c"),
+        ..TWO
+    };
+    const READY: PromotionEvidence<'_> = PromotionEvidence {
+        candidate: "b",
+        epoch: 8,
+        eligible: true,
+        data_current: true,
+        prior_leader_fenced: true,
+        authorization: PlannedHandoff,
+    };
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn admit_promotion__safety() {
+        let (topology, authorization) = match kani::any::<u8>() % 4 {
+            0 => (TWO, PlannedHandoff),
+            1 => (TWO, AuthorizedManualRecovery),
+            2 => (THREE, VerifiedVotes(&["b", "c"])),
+            _ => (WITNESS, VerifiedVotes(&["b", "c"])),
+        };
+        let evidence = PromotionEvidence {
+            authorization,
+            epoch: kani::any(),
+            eligible: kani::any(),
+            prior_leader_fenced: kani::any(),
+            data_current: kani::any(),
+            ..READY
+        };
+        let result = admit_promotion(&topology, &evidence);
+        let expected = match (
+            evidence.eligible,
+            evidence.epoch,
+            evidence.data_current,
+            evidence.prior_leader_fenced,
+        ) {
+            (false, _, _, _) => Err(IneligibleCandidate),
+            (true, 0..=7, _, _) => Err(StaleEpoch),
+            (true, _, false, _) => Err(StaleData),
+            (true, _, true, false) => Err(PriorLeaderUnfenced),
+            (true, _, true, true) => Ok(()),
+        };
+        assert_eq!(result, expected);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn admit_promotion__votes() {
+        let witness = kani::any();
+        let topology = if witness { WITNESS } else { THREE };
+        let voter = || ["a", "b", "c", "x"][usize::from(kani::any::<u8>() % 4)];
+        let votes = [voter(), voter(), voter()];
+        let votes = &votes[..usize::from(kani::any::<u8>() % 4)];
+        let evidence = PromotionEvidence {
+            authorization: VerifiedVotes(votes),
+            ..READY
+        };
+        let result = admit_promotion(&topology, &evidence);
+        let mut mask = 0u8;
+        for vote in votes {
+            mask |= match *vote {
+                "a" => 1,
+                "b" => 2,
+                "c" => 4,
+                _ => 8,
+            };
+        }
+        if mask >= 8 || mask.count_ones() as usize != votes.len() {
+            assert_eq!(result, Err(InvalidVotes));
+        } else {
+            match mask {
+                3 | 6 | 7 => assert_eq!(result, Ok(())),
+                5 if !witness => assert_eq!(result, Ok(())),
+                5 => assert_eq!(result, Err(InvalidVotes)),
+                _ => assert_eq!(result, Err(MajorityRequired)),
+            }
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn admit_promotion__authority() {
+        let votes = ["a", "b"];
+        let voted = PromotionEvidence {
+            authorization: VerifiedVotes(&votes),
+            ..READY
+        };
+        assert_eq!(
+            admit_promotion(&TWO, &voted),
+            Err(HandoffOrManualRecoveryRequired)
+        );
+        let manual = PromotionEvidence {
+            authorization: if kani::any() {
+                PlannedHandoff
+            } else {
+                AuthorizedManualRecovery
+            },
+            ..READY
+        };
+        let topology = if kani::any() { THREE } else { WITNESS };
+        assert_eq!(admit_promotion(&topology, &manual), Err(MajorityRequired));
+        assert_eq!(
+            admit_promotion(
+                &TWO,
+                &PromotionEvidence {
+                    candidate: "a",
+                    ..manual
+                }
+            ),
+            Err(IneligibleCandidate)
+        );
+        assert_eq!(
+            admit_promotion(
+                &WITNESS,
+                &PromotionEvidence {
+                    candidate: if kani::any() { "c" } else { "x" },
+                    ..voted
+                }
+            ),
+            Err(IneligibleCandidate)
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn admit_promotion__invalid_topology() {
+        let topology = match kani::any::<u8>() % 8 {
+            0 => CommittedTopology {
+                data_voters: &[],
+                ..TWO
+            },
+            1 => CommittedTopology {
+                data_voters: &["a", "b", "c", "d"],
+                ..TWO
+            },
+            2 => CommittedTopology {
+                data_voters: &["a", "a", "b"],
+                ..TWO
+            },
+            3 => CommittedTopology {
+                data_voters: &["a", "", "b"],
+                ..TWO
+            },
+            4 => CommittedTopology { leader: "x", ..TWO },
+            5 => CommittedTopology {
+                witness: Some("b"),
+                ..TWO
+            },
+            6 => CommittedTopology {
+                witness: Some(""),
+                ..TWO
+            },
+            _ => CommittedTopology {
+                witness: Some("w"),
+                ..THREE
+            },
+        };
+        assert_eq!(admit_promotion(&topology, &READY), Err(InvalidTopology));
+    }
+}

@@ -27,6 +27,7 @@ pub type Values = std::collections::BTreeMap<SettingKey, SettingValue>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum SettingKey {
     Preset,
     Cap,
@@ -40,6 +41,7 @@ pub enum SettingKey {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum SettingValue {
     Balanced,
     Background,
@@ -133,5 +135,86 @@ impl DeviceSettings {
     pub fn pending(&self) -> bool {
         orbist_trace::skip!("Read-only receipt comparison");
         self.desired != self.applied
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+
+    use super::*;
+    use SettingValue as V;
+
+    #[kani::proof]
+    fn setting_value_reference__only_machine_login_profiles() {
+        let value: V = kani::any();
+        let reference = value.reference();
+        assert_eq!(
+            reference.is_some(),
+            matches!(value, V::SystemCodex | V::SystemClaude | V::SystemAgy)
+        );
+        if reference.is_some() {
+            assert!(value.pi_provider().is_none());
+        }
+    }
+
+    #[kani::proof]
+    fn setting_value_pi_provider__only_reviewed_providers() {
+        let value: V = kani::any();
+        let provider = value.pi_provider();
+        assert_eq!(
+            provider.is_some(),
+            matches!(value, V::Grok | V::OpenRouter | V::Kimi)
+        );
+        assert!(!provider.is_some_and(str::is_empty));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn setting_key_choices__caps_and_login_references_are_separate() {
+        let value: V = kani::any();
+        let key: SettingKey = kani::any();
+        let choices = key.choices();
+        assert!(!choices.is_empty());
+        assert_eq!(
+            choices.iter().filter(|&&v| v == value).count(),
+            usize::from(choices.contains(&value))
+        );
+        if value.reference().is_some() || value.pi_provider().is_some() {
+            assert_eq!(choices.contains(&value), key == SettingKey::Reference);
+        }
+        if key == SettingKey::Cap {
+            assert_eq!(choices.contains(&value), matches!(value, V::One | V::Two));
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn device_settings_agent_cap__unapplied_changes_cannot_increase_capacity() {
+        let mut settings = DeviceSettings::default();
+        settings.values.insert(SettingKey::Cap, SettingValue::Two);
+        assert_eq!(settings.agent_cap(), None);
+        let value = kani::any();
+        settings.installed.insert(SettingKey::Cap, value);
+        let cap = settings.agent_cap();
+        assert_eq!(cap == Some(1), value == V::One);
+        assert_eq!(cap == Some(2), value == V::Two);
+        assert!(matches!(cap, None | Some(1..=2)));
+        std::mem::forget(settings);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn device_settings_pending__both_older_and_newer_receipts_are_pending() {
+        let settings = DeviceSettings {
+            desired: kani::any(),
+            applied: kani::any(),
+            failed: kani::any(),
+            ..Default::default()
+        };
+        assert_eq!(!settings.pending(), settings.applied == settings.desired);
+        kani::cover!(settings.pending() && settings.applied > settings.desired);
+        kani::cover!(settings.pending() && settings.applied < settings.desired);
+        std::mem::forget(settings);
     }
 }
