@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, Role, SharedString, Styled, div,
-    prelude::FluentBuilder, px,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
+    Styled, div, prelude::FluentBuilder, px,
 };
 use orbist_engine::desktop::RulePlacement;
 
