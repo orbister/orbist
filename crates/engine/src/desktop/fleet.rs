@@ -467,14 +467,13 @@ fn task_order(
     home: &mut Coordinator,
     policy: &execution::limits::Limits,
     task: &work::Task,
-    node: &NodeKey,
-    profile: &Profile,
+    node: NodeKey,
+    mut profile: Profile,
     attempt: AttemptRef,
 ) -> Result<Order, ReplicaError> {
     orbist_trace::skip!("Pure order assembly from stored grants; place records the placement");
-    let mut applied = profile.clone();
     let allowed = effective_grants(home, task)?;
-    applied.grants.retain(|g| allowed.contains(g));
+    profile.grants.retain(|g| allowed.contains(g));
     let origin =
         origin(home, &task.id.0)?.map_or_else(|| task.target.conversation().0, |o| o.parent);
     let remaining_micros =
@@ -489,9 +488,8 @@ fn task_order(
                 context: policy.context,
             }),
         attempt,
-        worker: node.clone(),
+        worker: node,
         origin,
-        profile: applied,
         prompt: host::with_definition(
             home,
             task,
@@ -499,6 +497,7 @@ fn task_order(
             false,
         )?,
         instructions: work::instructions(home, task.target)?,
+        profile,
         handoff: None,
     })
 }
@@ -1494,7 +1493,7 @@ pub(super) fn place(
         now,
     };
     let (node, profile) = match choose_worker(home, &workers, &ask)? {
-        Ok(chosen) => chosen,
+        Ok((node, profile)) => (node.clone(), profile.clone()),
         Err(reason) => return hold(home, run, &reason),
     };
     let attempt = next_attempt(home, &task.id).ok_or(ReplicaError::Contested)?;

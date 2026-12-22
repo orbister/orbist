@@ -1151,7 +1151,7 @@ fn runs(
                 .map_or_else(|| tr!("Set cap to run").into(), |value| value.to_string()),
             vec![
                 field(tr!("Project cap"), &shell.forms.cap)
-                    .w(px(120.))
+                    .w(size_of(120.))
                     .into_any_element(),
                 outline(
                     tr!("Save project cap"),

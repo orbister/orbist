@@ -522,7 +522,11 @@ fn is_host_only_request(request: &LocalRequest) -> bool {
             | LocalRequest::AllowTaskSpend { .. }
             | LocalRequest::SwitchHeldAccount { .. }
             | LocalRequest::RefreshQuota
-            | LocalRequest::CliVersions | LocalRequest::CheckCliVersions | LocalRequest::UpdateCli { .. } | LocalRequest::CancelCliUpdate { .. } | LocalRequest::RecheckCli { .. }
+            | LocalRequest::CliVersions
+            | LocalRequest::CheckCliVersions
+            | LocalRequest::UpdateCli { .. }
+            | LocalRequest::CancelCliUpdate { .. }
+            | LocalRequest::RecheckCli { .. }
             | LocalRequest::StoreCredential { .. }
             | LocalRequest::PiKey { .. }
             | LocalRequest::CustomEndpoint { .. }

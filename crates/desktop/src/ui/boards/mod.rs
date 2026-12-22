@@ -138,9 +138,10 @@ pub fn outline(
     intent: Intent,
     cx: &mut Context<Shell>,
 ) -> Stateful<Div> {
+    orbist_trace::skip!("Render a settings outline control at the selected scale");
     act(label, intent, cx)
         .flex_none()
-        .h(px(30.0))
+        .min_h(size_of(30.0))
         .px(px(12.0))
         .rounded(px(10.0))
         .border_1()
@@ -155,9 +156,10 @@ pub fn link(
     intent: Intent,
     cx: &mut Context<Shell>,
 ) -> Stateful<Div> {
+    orbist_trace::skip!("Render a settings link control at the selected scale");
     act(label, intent, cx)
         .flex_none()
-        .h(px(28.0))
+        .min_h(size_of(28.0))
         .px(px(6.0))
         .gap(px(4.0))
         .text_size(size_of(13.0))
@@ -395,7 +397,7 @@ pub fn item(
     let text = text.into();
     act(label, intent, cx)
         .justify_start()
-        .h(px(30.0))
+        .min_h(size_of(30.0))
         .px(px(10.0))
         .gap(px(10.0))
         .text_size(size_of(13.0))

@@ -30,7 +30,6 @@ orbist-fleet = { path = "../fleet" }
 orbist-net = { path = "../net" }
 orbist-policy = { path = "../policy" }
 orbist-protocol = { path = "../protocol" }
-orbist-policy = { path = "../policy" }
 orbist-routing = { path = "../routing" }
 orbist-store = { path = "../store" }
 orbist-system1 = { path = "../system1" }

@@ -574,7 +574,7 @@ fn account_identity_block(account: &Account) -> AnyElement {
     let show_origin = account.provider == "Codex"
         || account.origin == orbist_engine::execution::AccountOrigin::Native;
     div()
-        .min_w(px(130.0))
+        .min_w(size_of(130.0))
         .flex_1()
         .flex()
         .flex_col()
@@ -638,7 +638,7 @@ fn identity_recovery_row(account: &Account, cx: &mut Context<Shell>) -> AnyEleme
         .child(
             div()
                 .flex_1()
-                .min_w(px(180.0))
+                .min_w(size_of(180.0))
                 .text_size(size_of(12.0))
                 .text_color(theme::lava())
                 .child(tr!(
@@ -1051,7 +1051,7 @@ fn add_accounts(remote: bool, cx: &mut Context<Shell>) -> AnyElement {
             .child(name)
             .child(icon("plus", 12.0, theme::quiet()))
         };
-        chip.h(px(36.0))
+        chip.min_h(size_of(36.0))
             .px(px(14.0))
             .rounded_full()
             .border_1()
@@ -1167,7 +1167,7 @@ pub(super) fn sheet(
             rows.push(
                 row(name)
                     .child(quiet(name))
-                    .child(mono(value.to_owned(), 13.0).flex_1().min_w(px(150.0)))
+                    .child(mono(value.to_owned(), 13.0).flex_1().min_w(size_of(150.0)))
                     .child(outline(
                         tr!("Copy {name}", name = name),
                         tr!("Copy"),
@@ -1480,7 +1480,7 @@ fn account_edit_card(
     ))
 }
 
-fn account_priority_section(board: &IntelligenceBoard, cx: &mut Context<Shell>) -> AnyElement {
+fn account_priorities(board: &IntelligenceBoard, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Displays account priority values shared with Accounts");
     let rows = board.accounts.iter().map(|account| {
         let id = account.id();
@@ -1502,7 +1502,7 @@ fn account_priority_section(board: &IntelligenceBoard, cx: &mut Context<Shell>) 
             ])
             .into_any_element()
     });
-    section(tr!("Account priority"), divided(rows))
+    divided(rows).into_any_element()
 }
 
 fn account_concurrency_section(board: &IntelligenceBoard, cx: &mut Context<Shell>) -> AnyElement {
@@ -1827,7 +1827,7 @@ fn connection_check_row(state: &PageState, cx: &mut Context<Shell>) -> AnyElemen
         .child(
             div()
                 .flex_1()
-                .min_w(px(150.0))
+                .min_w(size_of(150.0))
                 .flex()
                 .flex_col()
                 .gap(px(3.0))
@@ -1937,7 +1937,7 @@ fn system1_disabled_key_row() -> AnyElement {
                 gpui::Role::Label,
                 tr!("API key field disabled until System 1 is switched on"),
             )
-            .h(px(34.0))
+            .min_h(size_of(34.0))
             .px(px(12.0))
             .flex()
             .items_center()
@@ -2167,7 +2167,7 @@ fn search_service_form(shell: &Shell, kind: MediaKind, cx: &mut Context<Shell>) 
     };
     let save = act(label, Intent::SaveSearchService, cx)
         .flex_none()
-        .h(px(34.0))
+        .min_h(size_of(34.0))
         .px(px(14.0))
         .rounded(px(10.0))
         .border_1()
@@ -2187,13 +2187,13 @@ fn search_service_form(shell: &Shell, kind: MediaKind, cx: &mut Context<Shell>) 
         .flex_wrap()
         .items_center()
         .gap(px(10.0))
-        .child(field(tr!("Service name"), &shell.forms.search_provider).w(px(160.0)))
+        .child(field(tr!("Service name"), &shell.forms.search_provider).w(size_of(160.0)))
         .child(
             field(tr!("Endpoint URL (optional)"), &shell.forms.search_endpoint)
                 .flex_1()
-                .min_w(px(180.0)),
+                .min_w(size_of(180.0)),
         )
-        .child(field(tr!("API key (optional)"), &shell.forms.search_api_key).w(px(180.0)))
+        .child(field(tr!("API key (optional)"), &shell.forms.search_api_key).w(size_of(180.0)))
         .child(save)
         .child(cancel)
         .into_any_element()
@@ -2351,9 +2351,9 @@ fn table(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyE
         .flex()
         .px(px(16.0))
         .py(px(10.0))
-        .child(div().w(px(200.0)).child(heading(tr!("Kind of task"))))
+        .child(div().w(size_of(200.0)).child(heading(tr!("Kind of task"))))
         .child(div().flex_1().child(heading(tr!("Preferred model"))))
-        .child(div().w(px(150.0)).child(heading(tr!("Reasoning"))))
+        .child(div().w(size_of(150.0)).child(heading(tr!("Reasoning"))))
         .into_any_element();
     let mut rows = vec![header];
     for (index, task) in board.tasks.iter().enumerate() {
@@ -2388,7 +2388,7 @@ fn table(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyE
                 .gap(px(0.0))
                 .child(
                     div()
-                        .w(px(200.0))
+                        .w(size_of(200.0))
                         .flex()
                         .items_center()
                         .gap(px(10.0))
@@ -2397,7 +2397,7 @@ fn table(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyE
                         .child(task.kind.clone()),
                 )
                 .child(div().flex_1().min_w_0().flex().child(model))
-                .child(div().w(px(150.0)).flex().child(reasoning))
+                .child(div().w(size_of(150.0)).flex().child(reasoning))
                 .into_any_element(),
         );
     }
@@ -2477,7 +2477,7 @@ fn simulator(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyEl
             .child(
                 field(tr!("Sample task"), &shell.forms.sim_prompt)
                     .flex_1()
-                    .min_w(px(160.0)),
+                    .min_w(size_of(160.0)),
             )
             .child(captioned(tr!("Simulate task kind"), kind_pick))
             .child(captioned(tr!("Simulate level"), level_pick))
@@ -2522,7 +2522,7 @@ fn simulator_result(sim: &crate::sources::RouteSimulationView) -> Vec<AnyElement
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(150.0))
+                    .min_w(size_of(150.0))
                     .flex()
                     .flex_col()
                     .gap(px(3.0))
@@ -2779,8 +2779,8 @@ fn budget_control(
             .max_w_full()
             .child(
                 field(tr!("Budget USD"), &shell.forms.budget)
-                    .w(px(120.0))
-                    .min_w(px(80.0)),
+                    .w(size_of(120.0))
+                    .min_w(size_of(80.0)),
             )
             .child(outline(tr!("Save"), tr!("Save"), Intent::SaveBudget, cx))
             .child(outline(tr!("Clear"), tr!("Clear"), Intent::ClearBudget, cx))
@@ -2816,8 +2816,8 @@ fn budget_control(
         )
     };
     act(spoken, Intent::EditBudget, cx)
-        .min_h(px(30.0))
-        .min_w(px(96.0))
+        .min_h(size_of(30.0))
+        .min_w(size_of(96.0))
         .max_w_full()
         .px(px(12.0))
         .py(px(4.0))
@@ -2872,7 +2872,7 @@ fn limits(
                 .child(
                     div()
                         .flex_1()
-                        .min_w(px(150.0))
+                        .min_w(size_of(150.0))
                         .flex()
                         .flex_col()
                         .gap(px(3.0))
@@ -3019,7 +3019,18 @@ fn routing_sections(
     vec![
         section(tr!("Levels"), levels(board, state, cx)),
         section(tr!("First mate"), mate(&accounts, board, state, cx)),
-        section(tr!("Account priority"), priority(board, cx)),
+        section(
+            tr!("Account priority"),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(priority(board, cx))
+                .children(
+                    (!accounts.accounts.is_empty()).then(|| account_priorities(&accounts, cx)),
+                )
+                .children(account_edit_card(state, shell, cx)),
+        ),
         section(tr!("Task routing"), routing(board, cx)),
         table(board, state, cx),
         section(tr!("Simulate a task"), simulator(shell, state, cx)),
@@ -3106,11 +3117,6 @@ pub fn view(
     }
     if state.tab == SettingsTab::Routing {
         body.extend(routing_sections(shell, &board, state, cx));
-        let accounts = shell.sources().intelligence();
-        if !accounts.accounts.is_empty() {
-            body.push(account_priority_section(&accounts, cx));
-            body.extend(account_edit_card(state, shell, cx));
-        }
     }
     if state.tab == SettingsTab::Limits {
         let accounts = shell.sources().intelligence();

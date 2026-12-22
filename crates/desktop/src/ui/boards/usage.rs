@@ -159,7 +159,7 @@ fn controls(
         .collect();
     let work = dropdown(tr!("Work"), &current, options, state, cx);
     let wrapped = act(tr!("Wrapped"), Intent::Menu("wrapped".into()), cx)
-        .h(px(30.0))
+        .min_h(size_of(30.0))
         .px(px(14.0))
         .rounded(px(10.0))
         .border_1()
@@ -326,7 +326,7 @@ fn totals(board: &UsageBoard, view: UsageView) -> AnyElement {
         let spoken = format!("{name}: {value}");
         control(SharedString::from(spoken.clone()), Role::Group, spoken)
             .flex_1()
-            .min_w(px(160.0))
+            .min_w(size_of(160.0))
             .flex()
             .flex_col()
             .gap(px(4.0))
@@ -654,7 +654,7 @@ fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<A
             )
             .justify_start()
             .gap(px(12.0))
-            .h(px(44.0))
+            .min_h(size_of(44.0))
             .px(px(16.0))
             .child(agent(&model.provider))
             .child(
@@ -683,7 +683,7 @@ fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<A
                     .text_color(theme::quiet())
                     .flex_none()
             }))
-            .child(mono(value, 12.5).w(px(60.0)).flex_none())
+            .child(mono(value, 12.5).w(size_of(60.0)).flex_none())
             .into_any_element()
         })
         .collect();
@@ -768,7 +768,7 @@ fn task_row(
         .w_full()
         .justify_start()
         .flex_wrap()
-        .min_h(px(44.0))
+        .min_h(size_of(44.0))
         .px(px(16.0))
         .gap(px(12.0))
         .child(mark(Cue::tone(task.tone), color, 7.0))
@@ -781,7 +781,7 @@ fn task_row(
         .child(
             div()
                 .flex_1()
-                .min_w(px(140.0))
+                .min_w(size_of(140.0))
                 .text_size(size_of(13.5))
                 .child(task.title.clone()),
         )
@@ -796,7 +796,7 @@ fn task_row(
                 .text_color(theme::quiet())
                 .flex_none()
         }))
-        .child(mono(value.to_owned(), 12.5).w(px(64.0)).flex_none())
+        .child(mono(value.to_owned(), 12.5).w(size_of(64.0)).flex_none())
         .into_any_element()
 }
 
@@ -821,7 +821,12 @@ fn task_detail(task: &TaskSpend, view: UsageView, cx: &mut Context<Shell>) -> An
             .flex_wrap()
             .gap(px(12.0))
             .text_size(size_of(13.0))
-            .child(div().w(px(96.0)).text_color(theme::quiet()).child(name))
+            .child(
+                div()
+                    .w(size_of(96.0))
+                    .text_color(theme::quiet())
+                    .child(name),
+            )
             .child(mono(text, 12.5))
     });
     card()

@@ -729,6 +729,8 @@ fn filled_merge_card() -> orbist_protocol::CardView {
     };
 
     CardView {
+        reason_code: None,
+        pool_switch: None,
         id: "delivery/task-1".into(),
         task: "task-1".into(),
         kind: CardKind::Merge,

@@ -84,7 +84,7 @@ fn plan(
     }
     let next = next_attempt(home, &task.id).ok_or("No successor available.")?;
     let mut successor =
-        task_order(home, &policy, &task, target, &profile.clone(), next).map_err(text)?;
+        task_order(home, &policy, &task, target.clone(), profile.clone(), next).map_err(text)?;
     successor.handoff = Some(id.into());
     let revision = revision(home, &task.id, project).map_err(text)?;
     Ok(Move {

@@ -332,6 +332,8 @@ fn empty_merge_card_and_file_cap_and_review_title(cx: &mut TestAppContext) {
     );
     assert_eq!(many_files.truncated, 4);
     let capped_row = CardView {
+        reason_code: None,
+        pool_switch: None,
         id: "delivery/capped".to_owned(),
         task: "t".to_owned(),
         kind: CardKind::Merge,
@@ -351,6 +353,8 @@ fn empty_merge_card_and_file_cap_and_review_title(cx: &mut TestAppContext) {
     assert!(drawn_texts(cx_cap).iter().any(|t| t == "and 4 more"));
 
     let review_row = CardView {
+        reason_code: None,
+        pool_switch: None,
         id: "review/t1".to_owned(),
         task: "t1".to_owned(),
         kind: CardKind::Merge,

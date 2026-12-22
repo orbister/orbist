@@ -144,9 +144,9 @@ pub use quota::{
     Allowance, CommandReader, ExtraBalance, QuotaError, QuotaReader, QuotaWindow, Reading, Sample,
     Standing, WindowStanding, account_token_totals, admit_shared_run, allowance, apply_reading,
     apply_snapshot, balances, charges, effective_standing_for_model, mark_stale, merge_window,
-    observe_spend, quota_as_of, quota_ttl_ms, record_system1, record_token_usage, record_usage, refresh_quota,
-    report_quota, reset_allowance, set_price, spend, spend_at, spend_reported_at, standing,
-    take_reading, tightest_applicable_window, token_breakdown, unresolved_usage,
+    observe_spend, quota_as_of, quota_ttl_ms, record_system1, record_token_usage, record_usage,
+    refresh_quota, report_quota, reset_allowance, set_price, spend, spend_at, spend_reported_at,
+    standing, take_reading, tightest_applicable_window, token_breakdown, unresolved_usage,
     window_applies_to_model, window_remaining_percent, window_standing, windows,
 };
 pub(crate) use quota::{Stamp, account_spend, project_spend};
@@ -174,7 +174,7 @@ pub use routing::{
     withdraw_account,
 };
 pub(crate) use routing::{account_preview, capacity_key, check_destination, held, telemetry_key};
-pub(crate) use scope::preview_project as allows_project;
+pub(crate) use scope::preview_project;
 pub use scope::{
     RoleBinding, account_models, bind_role, in_scope, list_account_models, role_binding,
     set_task_project, set_use_on,

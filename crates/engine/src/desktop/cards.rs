@@ -187,7 +187,8 @@ fn push_delivery_cards(
             }),
         };
         cards.push(CardView {
- reason_code: None, pool_switch: None,
+            reason_code: None,
+            pool_switch: None,
             id: format!("merge/{}", task.0),
             task: task.0.clone(),
             kind: CardKind::Merge,
@@ -206,7 +207,8 @@ fn push_delivery_cards(
             task.0, review.revision, review.brief, evidence
         );
         cards.push(CardView {
- reason_code: None, pool_switch: None,
+            reason_code: None,
+            pool_switch: None,
             id: format!("review/{}", task.0),
             task: task.0.clone(),
             kind: CardKind::Merge,
@@ -225,7 +227,8 @@ fn push_delivery_cards(
     if checks.len() > work::criteria(home, task)?.len() {
         let lead = checks.join("\n");
         cards.push(CardView {
- reason_code: None, pool_switch: None,
+            reason_code: None,
+            pool_switch: None,
             id: format!("evidence/{}", task.0),
             task: task.0.clone(),
             kind: CardKind::Evidence,
@@ -241,7 +244,8 @@ fn push_delivery_cards(
         Ok(None) => {}
         Err(_) => {
             cards.push(CardView {
- reason_code: None, pool_switch: None,
+                reason_code: None,
+                pool_switch: None,
                 id: format!("delivery/{}", task.0),
                 task: task.0.clone(),
                 kind: CardKind::Merge,
@@ -294,7 +298,8 @@ fn pool_card(journal: &Journal<'_>, task: &TaskId) -> Result<Option<CardView>, R
         update: lead.clone(),
         lead,
         reason_code: Some(reason.into()),
-        pool_switch, merge: None,
+        pool_switch,
+        merge: None,
         risk: None,
         command: None,
     }))

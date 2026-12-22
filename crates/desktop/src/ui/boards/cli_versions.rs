@@ -224,7 +224,7 @@ fn manual_command_line(entry: &CliVersionRow, cx: &mut Context<Shell>) -> AnyEle
         .child(
             mono(entry.manual_command.clone(), 12.0)
                 .flex_1()
-                .min_w(px(140.0))
+                .min_w(size_of(140.0))
                 .text_color(theme::muted()),
         )
         .child(outline(

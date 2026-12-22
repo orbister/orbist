@@ -93,6 +93,8 @@ fn card_state(name: &str) -> Option<State> {
         "card-merge" | "card-merge-de" | "card-merge-ar" => cards(vec![cases::merge()], None),
         "card-merge-empty" => {
             let row = orbist_protocol::CardView {
+                reason_code: None,
+                pool_switch: None,
                 id: "delivery/empty".to_owned(),
                 task: "task-empty".to_owned(),
                 kind: orbist_protocol::CardKind::Merge,
@@ -677,7 +679,8 @@ fn skills_state(name: &str) -> Option<State> {
 
 fn settings_state(name: &str) -> Option<State> {
     orbist_trace::skip!("Builds a static settings snapshot state");
-    if let Some(state) = appearance_or_general_state(name).or_else(|| limits_or_routing_state(name)) {
+    if let Some(state) = appearance_or_general_state(name).or_else(|| limits_or_routing_state(name))
+    {
         return Some(state);
     }
     if matches!(name, "settings-panels-de" | "settings-keyboard-de") {
@@ -1193,7 +1196,10 @@ pub fn capture(name: &str, output: &Path, width: f32, height: f32) -> anyhow::Re
         anyhow::Ok(())
     })?;
     let language = match name {
-        "settings-pairing-de" | "settings-pairing-empty-de" | "settings-pairing-waiting-de" | "settings-schedule-preview-long"
+        "settings-pairing-de"
+        | "settings-pairing-empty-de"
+        | "settings-pairing-waiting-de"
+        | "settings-schedule-preview-long"
         | "settings-keyboard-de"
         | "settings-panels-de"
         | "store-recovery-damaged-de"

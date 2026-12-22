@@ -535,7 +535,8 @@ mod proofs {
                 timeout: kani::any(),
                 max_rss: kani::any(),
             },
-            large_input: kani::any(), ask_above_micros: kani::any(),
+            large_input: kani::any(),
+            ask_above_micros: kani::any(),
             cache_ttl: BTreeMap::new(),
         }
     }

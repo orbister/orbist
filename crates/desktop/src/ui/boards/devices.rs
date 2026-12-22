@@ -953,7 +953,7 @@ fn wrap_line(spoken: String, title: String, text: String) -> Stateful<Div> {
     row(spoken).flex_wrap().child(
         div()
             .flex_1()
-            .min_w(px(180.0))
+            .min_w(size_of(180.0))
             .flex()
             .flex_col()
             .gap(px(2.0))

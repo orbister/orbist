@@ -713,3 +713,76 @@ fn accounts_and_usage_translate_visible_text_in_all_twelve_locales(cx: &mut Test
         }
     }
 }
+
+#[gpui::test]
+fn account_unavailable_stays_on_one_line_at_150(cx: &mut TestAppContext) {
+    let _guard = common::LocaleGuard::choose("English");
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::crowded(), SettingsTab::Appearance);
+    click(cx, "Size: 150%");
+    show_settings(&shell, cx, SettingsTab::Intelligence);
+    let items = common::laid_out(cx);
+    let status = common::bounds_of(&items, "text:unavailable");
+    let amount = common::bounds_of(&items, "text:48% used");
+    let column = common::bounds_of(&items, "settings-column");
+    assert!(
+        status.size.height < amount.size.height * 1.5 && status.right() <= column.right(),
+        "{status:?} vs {amount:?}"
+    );
+}
+
+#[gpui::test]
+fn pairing_labels_above_inputs_at_150(cx: &mut TestAppContext) {
+    use orbist_desktop::model::Workspace as _;
+    let mut locale = common::LocaleGuard::choose("English");
+    let workspace = FixtureWorkspace::sample();
+    workspace.sources().set_enrollment(Some(Default::default()));
+    let (shell, cx) = open_settings(cx, workspace, SettingsTab::Appearance);
+    click(cx, "Size: 150%");
+    for language in ["English", "Deutsch"] {
+        locale.set(language);
+        show_settings(&shell, cx, SettingsTab::Devices);
+        let items = common::laid_out(cx);
+        let form = common::bounds_of(
+            &items,
+            orbist_desktop::locale::shown("Enter address and fingerprint manually"),
+        );
+        cx.simulate_accessibility_activation();
+        let tree = common::a11y_tree(cx);
+        for (key, hint) in [
+            ("Address (for example 192.168.1.20)", "192.168.1.20"),
+            ("Fingerprint from the other computer", "8EFWkwRU…"),
+        ] {
+            let name = orbist_desktop::locale::shown(key);
+            let field = common::bounds_of(&items, name);
+            let label = common::bounds_of(&items, &format!("text:{name}"));
+            assert!(
+                tree["nodes"].as_object().is_some_and(|nodes| nodes
+                    .values()
+                    .any(|node| node["aria"]["placeholder"] == hint)),
+                "missing {hint}"
+            );
+            let hint_width = cx.update(|window, _| {
+                window
+                    .text_system()
+                    .shape_line(
+                        hint.into(),
+                        window.rem_size(),
+                        &[window.text_style().to_run(hint.len())],
+                        None,
+                    )
+                    .width
+            });
+            assert!(
+                hint_width + gpui_component::Size::default().input_px() * 2.0 <= field.size.width,
+                "{hint} exceeds {field:?}"
+            );
+            assert!(
+                label.bottom() <= field.top()
+                    && label.left() >= form.left()
+                    && label.right() <= form.right()
+                    && field.right() <= form.right(),
+                "{language} {key}: {label:?} {field:?} {form:?}"
+            );
+        }
+    }
+}

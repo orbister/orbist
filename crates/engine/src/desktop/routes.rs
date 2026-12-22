@@ -302,7 +302,7 @@ fn route_in_scope(
         Some(NavigationTarget::Project(id)) => id.0.to_string(),
         _ => "global".into(),
     };
-    execution::allows_project(&Journal(home), id, Some(&project))
+    execution::preview_project(&Journal(home), id, Some(&project))
 }
 
 fn capacity_rejection(
