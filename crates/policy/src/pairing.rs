@@ -367,10 +367,77 @@ mod tests {
 
 #[cfg(kani)]
 mod proofs {
+    #![allow(non_snake_case)]
     use super::*;
 
     #[kani::proof]
-    fn kani_is_valid_node_key_checks_canonical_padding() {
+    fn base64url_value__alphabet() {
+        let byte: u8 = kani::any();
+        let decoded = base64url_value(byte);
+        assert_eq!(
+            decoded.is_some(),
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')
+        );
+        if let Some(value) = decoded {
+            assert!(value < 64);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(16)]
+    fn display_join_code__round_trip() {
+        let code = if kani::any() { "L.ABCDE" } else { "L.ABC" };
+        let shown = display_join_code(code);
+        assert_eq!(normalize_join_code(&shown), code);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(16)]
+    fn normalize_join_code__separators() {
+        let code = if kani::any() { " L.A B " } else { "L.A\tB" };
+        assert_eq!(normalize_join_code(code), "L.AB");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(16)]
+    fn group_fingerprint__prefix() {
+        let short: bool = kani::any();
+        let shown = group_fingerprint("ABCDE", if short { 4 } else { 5 });
+        assert_eq!(shown, if short { "ABCD" } else { "ABCD E" });
+    }
+
+    #[kani::proof]
+    fn is_discovery_expired__deadline() {
+        let seen: u64 = kani::any();
+        let now: u64 = kani::any();
+        let ttl: u64 = kani::any();
+        let expired = is_discovery_expired(seen, now, ttl);
+        assert_eq!(
+            expired,
+            ttl == 0 || seen.checked_add(ttl).is_some_and(|end| now >= end)
+        );
+    }
+
+    #[kani::proof]
+    fn decide_discovery_admission__cap() {
+        let exists = kani::any();
+        let count = kani::any();
+        let cap = kani::any();
+        let decision = decide_discovery_admission(exists, count, cap);
+        assert_eq!(decision == DiscoveryAdmission::Replace, exists);
+        assert_eq!(
+            decision == DiscoveryAdmission::EvictOldest,
+            !exists && count >= cap
+        );
+        assert_eq!(
+            decision == DiscoveryAdmission::Insert,
+            !exists && count < cap
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(48)]
+    fn is_canonical_base64url__node_padding() {
         orbist_trace::skip!("Kani proof harness; never executed at runtime");
         let mut bytes = [b'A'; NODE_KEY_LEN];
         let last: u8 = kani::any();
@@ -381,16 +448,21 @@ mod proofs {
     }
 
     #[kani::proof]
-    fn kani_is_valid_node_key_rejects_other_lengths() {
+    #[kani::unwind(48)]
+    fn is_valid_node_key__other_lengths() {
         orbist_trace::skip!("Kani proof harness; never executed at runtime");
         let len: usize = kani::any();
         kani::assume(len <= 46 && len != NODE_KEY_LEN);
         let buf = [b'A'; 46];
-        assert!(!is_canonical_base64url(&buf[..len], NODE_KEY_LEN, 0x03));
+        kani::cover!(len == NODE_KEY_LEN - 1);
+        assert!(!is_valid_node_key(
+            std::str::from_utf8(&buf[..len]).unwrap()
+        ));
     }
 
     #[kani::proof]
-    fn kani_lan_code_checks_v4_and_v6_padding() {
+    #[kani::unwind(52)]
+    fn is_valid_lan_code_format__v4_v6_padding() {
         orbist_trace::skip!("Kani proof harness; never executed at runtime");
         let is_v6: bool = kani::any();
         let last: u8 = kani::any();
@@ -399,16 +471,20 @@ mod proofs {
         } else {
             LAN_CODE_V4_LEN
         };
-        let mut buf = [b'A'; LAN_CODE_V6_LEN];
-        buf[len - 1] = last;
-        let accepted = is_canonical_base64url(&buf[..len], LAN_CODE_V4_LEN, 0x0f)
-            || is_canonical_base64url(&buf[..len], LAN_CODE_V6_LEN, 0x0f);
+        kani::assume(last.is_ascii());
+        kani::cover!(is_v6 && last == b'A');
+        kani::cover!(!is_v6 && last == b'B');
+        let mut buf = [b'A'; LAN_CODE_V6_LEN + 2];
+        buf[0] = b'L';
+        buf[1] = b'.';
+        buf[len + 1] = last;
+        let accepted = is_valid_lan_code_format(std::str::from_utf8(&buf[..len + 2]).unwrap());
         let expected = base64url_value(last).is_some_and(|v| v & 0x0f == 0);
         assert_eq!(accepted, expected);
     }
 
     #[kani::proof]
-    fn kani_decide_pairing_attempt_enforces_all_guards() {
+    fn decide_pairing_attempt__all_guards() {
         orbist_trace::skip!("Kani proof harness; never executed at runtime");
         let input = AuthorizeInput {
             now_ms: kani::any(),
@@ -430,7 +506,8 @@ mod proofs {
     }
 
     #[kani::proof]
-    fn kani_choose_discovered_index_requires_exact_match() {
+    #[kani::unwind(5)]
+    fn choose_discovered_index__exact_match() {
         orbist_trace::skip!("Kani proof harness; never executed at runtime");
         let choices = ["k0", "k1", "k2"];
         let len: usize = kani::any();
@@ -450,6 +527,7 @@ mod proofs {
             _ => None,
         };
         let result = choose_discovered_index(&list[..len], selected);
+        kani::cover!(result == Ok(Some(2)));
         match (selected, result) {
             (None, Ok(None)) => assert_eq!(len, 0),
             (Some(key), Ok(Some(idx))) => {

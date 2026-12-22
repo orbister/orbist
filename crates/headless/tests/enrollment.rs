@@ -1363,9 +1363,18 @@ fn desktop_code_is_ephemeral_and_only_the_selected_worker_enrolls() -> anyhow::R
         panic!("expected cloud view after offline: {offline_reply:?}");
     };
     assert!(std::net::TcpStream::connect(worker_port_addr).is_err());
+    assert_eq!(
+        offline_view.network,
+        orbist_protocol::cloud::NetworkMode::Offline
+    );
+    let current = restarted_client
+        .view_after(&LocalRequest::View)
+        .cloud
+        .unwrap();
+    assert_eq!(current.network, offline_view.network);
     let online_reply = restarted_client.call(
         &LocalRequest::SetNetworkMode(orbist_protocol::cloud::Change::new(
-            &offline_view,
+            &current,
             orbist_protocol::cloud::NetworkMode::Online,
         ))
         .keyed("pairing-online".into()),

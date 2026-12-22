@@ -1329,6 +1329,7 @@ fn pairing_german_150_containment_for_confirm_waiting_and_empty(cx: &mut TestApp
     assert_seen(cx, &["Kopplung: Warten auf den anderen Computer"]);
     assert!(served.devices().pairing.is_some());
     served.cancel_open_pairing();
+    served.settle();
     assert!(served.devices().pairing.is_none());
 }
 
