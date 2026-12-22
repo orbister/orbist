@@ -113,19 +113,6 @@ jobs:
       - name: Capture the J12 desktop walk and compare with stored fixtures
         run: xvfb-run -a cargo test --locked -p orbist-desktop --features snapshot --test j12_walk -- --ignored
 
-      - name: Render desktop pairing at 150 percent
-        run: |
-          mkdir -p target/pairing
-          target/debug/orbist --snapshot settings-pairing-de target/pairing/settings-pairing-de.png 1540 965
-          target/debug/orbist --snapshot settings-pairing-scale-150 target/pairing/settings-pairing-scale-150.png 1480 950
-      - name: Upload pairing captures
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: desktop-pairing-${{ github.sha }}
-          path: target/pairing/
-          if-no-files-found: error
-          retention-days: 14
-
       - name: Upload walk captures
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

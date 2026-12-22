@@ -1248,9 +1248,20 @@ fn desktop_code_is_ephemeral_and_only_the_selected_worker_enrolls() -> anyhow::R
     assert!(!offer.join_command.contains(code));
     let view = client.view_after(&LocalRequest::View);
     assert!(!serde_json::to_string(&view)?.contains(code));
+    let payload = URL_SAFE_NO_PAD.decode(code.strip_prefix("L.").unwrap())?;
+    let listener_addr = SocketAddr::from((
+        [127, 0, 0, 1],
+        u16::from_be_bytes([payload[16], payload[17]]),
+    ));
+    let stalled = std::net::TcpStream::connect(listener_addr)?;
+    stalled.set_nonblocking(true)?;
     let impostor = dir.path().join("impostor");
     let wrong = desktop_join(&impostor, &offer.join_command, code)?;
     assert!(!wrong.status.success());
+    assert_eq!(
+        stalled.peek(&mut [0]).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
     let joined = desktop_join(&worker, &offer.join_command, code)?;
     assert!(
         joined.status.success(),
@@ -1258,11 +1269,6 @@ fn desktop_code_is_ephemeral_and_only_the_selected_worker_enrolls() -> anyhow::R
         String::from_utf8_lossy(&joined.stderr)
     );
     assert!(String::from_utf8_lossy(&joined.stderr).contains(&pin[..12]));
-    let payload = URL_SAFE_NO_PAD.decode(code.strip_prefix("L.").unwrap())?;
-    let listener_addr = SocketAddr::from((
-        [127, 0, 0, 1],
-        u16::from_be_bytes([payload[16], payload[17]]),
-    ));
     assert!(
         std::net::TcpStream::connect(listener_addr).is_err(),
         "pairing listener must close after the code is used"
