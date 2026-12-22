@@ -1,13 +1,9 @@
-/// Duration after which a pending Stop request escalates to "Still running" with Retry.
 pub const STOP_PENDING_TIMEOUT_MS: u64 = 10_000;
 
-/// Guard window after a stop lands so a double-click cannot accidentally hit Continue.
 pub const STOP_LANDED_GUARD_MS: u64 = 500;
 
-/// Short fixed grace period between a polite stop (`SIGTERM`) and forced termination (`SIGKILL`).
 pub const STOP_GRACE_PERIOD_MS: u64 = 2_000;
 
-/// Pure UI lifecycle phase for a single task's Stop control.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum StopPhase {
     #[default]
@@ -17,10 +13,6 @@ pub enum StopPhase {
     StillRunning,
 }
 
-/// Canonical task state for Stop eligibility and terminal truthfulness.
-///
-/// One list of stoppable states drives the Stop button, Stop all count, search entry,
-/// and coordinator service: `Queued`, `Blocked` (held), `Asking`, and `Working`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskStopState {
     Queued,
@@ -33,9 +25,6 @@ pub enum TaskStopState {
 }
 
 impl TaskStopState {
-    /// Returns true if a task in this state may be stopped by the user.
-    ///
-    /// Covers queued, blocked/held, waiting, asking, between-turns, and working tasks.
     #[must_use]
     pub const fn is_stoppable(self) -> bool {
         orbist_trace::skip!("Pure canonical stoppable-state check");
@@ -45,7 +34,6 @@ impl TaskStopState {
         )
     }
 
-    /// Returns true only for a confirmed final stopped state.
     #[must_use]
     pub const fn is_final_stopped(self) -> bool {
         orbist_trace::skip!("Pure confirmed final-stopped predicate");
@@ -53,7 +41,6 @@ impl TaskStopState {
     }
 }
 
-/// Canonical report outcome code matching `StopOutcomeKind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopOutcomeCode {
     Stopped = 0,
@@ -61,7 +48,6 @@ pub enum StopOutcomeCode {
     Failed = 2,
 }
 
-/// Known membership and reachability state of a paired worker device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FleetWorkerState {
     Unknown,
@@ -70,35 +56,22 @@ pub enum FleetWorkerState {
     Online,
 }
 
-/// Truthful outcome classification when stopping a task assigned to a paired worker device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FleetStopDisposition {
-    /// Queued assignment was never offered to the worker AND was finalized in the same transaction.
     StoppedBeforeStart,
-    /// Stop order is recorded and waiting for confirmation; work is NOT confirmed stopped.
     StopRequested,
-    /// Worker is offline/stale/unreachable; stop order is queued for reconnect, not confirmed.
     DeviceUnreachable,
-    /// Worker is revoked; cannot deliver a stop order to it.
     DeviceRevoked,
-    /// Worker record is missing from coordinator membership.
     DeviceUnknown,
-    /// Coordinator refused to record the stop order.
     Refused,
 }
 
-/// Exact attempt identity guard: a stop aimed at a finished attempt never affects a newer one.
 #[must_use]
 pub fn attempt_matches(requested: &str, live: &str) -> bool {
     orbist_trace::skip!("Pure exact-match attempt guard");
     !requested.is_empty() && !live.is_empty() && requested == live
 }
 
-/// Classify the truthful result of requesting a stop on a fleet-assigned task.
-///
-/// `StoppedBeforeStart` is returned ONLY when the assignment was never offered, the stop
-/// was accepted, AND the coordinator confirmed the assignment is now in a final state.
-/// If it was not finalized (or cannot be known), report `StopRequested` instead of `Stopped`.
 #[must_use]
 pub const fn classify_fleet_stop(
     worker: FleetWorkerState,
@@ -128,10 +101,6 @@ pub const fn classify_fleet_stop(
     }
 }
 
-/// Classify a stop report outcome strictly from the task's actual state.
-///
-/// Returns `StopOutcomeCode::Stopped` ONLY when `state == TaskStopState::StoppedFinal`.
-/// Landed, failed, queued, blocked, asking, and working tasks never report `Stopped`.
 #[must_use]
 pub const fn report_outcome_for_state(
     state: TaskStopState,
@@ -154,10 +123,6 @@ pub const fn report_outcome_for_state(
     }
 }
 
-/// Advance a task's Stop control phase based on current workspace state and elapsed wait.
-///
-/// Only a confirmed `TaskStopState::StoppedFinal` enters or stays in `StopPhase::StoppedLanded`.
-/// Landed, failed, re-queued, blocked, asking, and working tasks keep their own state.
 #[must_use]
 pub const fn stop_phase_transition(
     current: StopPhase,
@@ -214,16 +179,12 @@ pub const fn stop_phase_transition(
     }
 }
 
-/// Returns true only after the post-stop click guard elapses so repeated Stop clicks
-/// cannot immediately trigger Continue.
 #[must_use]
 pub const fn continue_click_allowed(elapsed_since_landed_ms: u64) -> bool {
     orbist_trace::skip!("Pure click-guard timing check");
     elapsed_since_landed_ms >= STOP_LANDED_GUARD_MS
 }
 
-/// Summarize per-task outcomes into `(stopped, stop_requested, failed)` without dropping or
-/// double-counting any entry.
 #[must_use]
 pub fn summarize_outcomes(outcomes: &[StopOutcomeCode]) -> (usize, usize, usize) {
     orbist_trace::skip!("Pure outcome aggregation over typed codes");
@@ -347,7 +308,6 @@ mod tests {
             ),
             StopPhase::StoppedLanded
         );
-        // Landed, failed-other, and re-queued tasks must NEVER turn into StoppedLanded.
         assert_eq!(
             stop_phase_transition(StopPhase::Stopping, TaskStopState::Landed, true, 500, false),
             StopPhase::Idle
@@ -462,6 +422,7 @@ mod proofs {
     use super::*;
 
     fn any_task_state() -> TaskStopState {
+        orbist_trace::skip!("Bounded Kani symbolic input helper");
         let idx: u8 = kani::any();
         kani::assume(idx < 7);
         [

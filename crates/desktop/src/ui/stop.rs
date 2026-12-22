@@ -524,11 +524,7 @@ fn subtask_confirm(
         .into_any_element()
 }
 
-fn checkpoint_confirm(
-    id_prefix: &'static str,
-    key: &str,
-    cx: &mut Context<Shell>,
-) -> AnyElement {
+fn checkpoint_confirm(id_prefix: &'static str, key: &str, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Pure UI builder for inline checkpoint stop confirmation");
     let confirm_task = key.to_owned();
     let keep_task = key.to_owned();

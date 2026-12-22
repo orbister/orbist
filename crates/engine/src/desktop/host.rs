@@ -46,7 +46,6 @@ pub enum RunState {
 }
 
 impl RunState {
-    /// Map a stored engine run state to the canonical domain stop state.
     #[must_use]
     pub const fn to_stop_state(self) -> orbist_domain::stop::TaskStopState {
         orbist_trace::skip!("Pure mapping from engine RunState to domain TaskStopState");
@@ -59,7 +58,6 @@ impl RunState {
         }
     }
 
-    /// One canonical stoppable-state check derived from `orbist_domain::stop::TaskStopState`.
     #[must_use]
     pub const fn is_stoppable(self) -> bool {
         orbist_trace::skip!("Pure canonical stoppable-state check");
@@ -68,7 +66,6 @@ impl RunState {
 }
 
 impl Run {
-    /// Map this run record to the canonical domain stop state, preserving confirmed stops.
     #[must_use]
     pub fn to_stop_state(&self) -> orbist_domain::stop::TaskStopState {
         orbist_trace::skip!("Pure mapping from engine Run to domain TaskStopState");
@@ -96,6 +93,7 @@ pub struct Run {
 
 impl Run {
     pub(super) fn waiting(task: &str) -> Self {
+        orbist_trace::skip!("Pure Run constructor for a newly queued task");
         Self {
             task: task.to_owned(),
             state: RunState::Waiting,
@@ -113,7 +111,6 @@ impl Run {
 pub const STOP_TREE_PREFIX: &str = "stop-tree/";
 pub const EMERGENCY_HOLD_DETAIL: &str = "Held after Stop all. Resume to continue.";
 
-/// Returns true when the coordinator is holding all automatic work after "Stop all".
 #[must_use]
 pub fn emergency_hold(home: &Coordinator) -> bool {
     orbist_trace::skip!("Read-only emergency hold check");
@@ -152,8 +149,6 @@ pub fn is_stop_tree_marked(home: &Coordinator, task: &str) -> Result<bool, Repli
     Ok(journal::get::<bool>(home, &format!("{STOP_TREE_PREFIX}{task}"))?.unwrap_or(false))
 }
 
-/// Returns true when a stop has been requested for `task` via local stop, tree stop,
-/// or a live paired-device assignment.
 pub fn is_stop_requested(home: &mut Coordinator, task: &str) -> Result<bool, ReplicaError> {
     orbist_trace::skip!("Read-only check whether any stop path marked this task");
     if is_stop_tree_marked(home, task)? {
@@ -1169,7 +1164,8 @@ fn save_started(
 ) -> Result<(), ReplicaError> {
     orbist_trace::skip!("Thin save wrapper; begin and save callers record the transition");
     let current = attempt_number(home, &working.task)?;
-    let from_queued = run_of(home, &working.task)?.is_some_and(|run| run.state == RunState::Waiting);
+    let from_queued =
+        run_of(home, &working.task)?.is_some_and(|run| run.state == RunState::Waiting);
     if current == 0 || !from_queued {
         let next = current.saturating_add(1);
         commit(
@@ -2450,7 +2446,6 @@ mod stop_invariants_tests {
             "transitioning from queued to running must keep one attempt number"
         );
 
-        // Starting a fresh retry after failure DOES increment.
         let mut failed = working.clone();
         failed.state = RunState::Failed;
         save(&mut home, &failed).unwrap();
@@ -2557,7 +2552,6 @@ mod stop_invariants_tests {
     fn emergency_hold_gates_rules_recovery_and_pools() {
         let dir = tempfile::tempdir().unwrap();
         let mut home = test_home(dir.path());
-        // Seed an approved periodic rule that would be due right now.
         let rule = serde_json::json!({
             "id": 1,
             "name": "nightly",

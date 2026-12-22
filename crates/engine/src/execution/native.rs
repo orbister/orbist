@@ -2108,8 +2108,6 @@ fn surviving_pids(leader_pid: i32, tracked: &[i32]) -> Vec<i32> {
 
 const WINDOWS_STOP_WAIT_LIMIT: Duration = Duration::from_millis(500);
 
-/// Wait on the inner child process (never the job object) up to `limit`.
-/// Returns `true` if the child exited within `limit`, `false` otherwise.
 fn wait_inner_bounded(child: &mut dyn ChildWrapper, limit: Duration) -> bool {
     orbist_trace::skip!("Bounded inner-child wait avoids Windows job-object hangs");
     let deadline = Instant::now() + limit;
@@ -2123,8 +2121,6 @@ fn wait_inner_bounded(child: &mut dyn ChildWrapper, limit: Duration) -> bool {
     }
 }
 
-/// Kill the child tree without blocking on a Windows job object, then wait on
-/// the inner child with a bounded timeout.
 fn start_kill_and_wait_inner(child: &mut dyn ChildWrapper, limit: Duration) -> bool {
     orbist_trace::skip!("Non-blocking kill followed by bounded inner-child wait");
     if child.start_kill().is_err() {
@@ -2168,9 +2164,6 @@ impl Driver {
         Ok(None)
     }
 
-    /// Politely terminate the provider process group (and discovered escaped descendants)
-    /// with `SIGTERM` first, then force `SIGKILL` after `grace`.
-    /// Returns any tracked PIDs that could not be stopped.
     pub(crate) fn stop_politely(&mut self, grace: Duration) -> Vec<i32> {
         #[cfg(unix)]
         {
@@ -2190,11 +2183,9 @@ impl Driver {
                 "descendants": tracked.len(),
                 "grace_ms": u64::try_from(grace.as_millis()).unwrap_or(u64::MAX),
             );
-            // Step 1: polite SIGTERM to process group and any escaped descendants.
             signal_pid_and_group(leader_pid, &tracked, rustix::process::Signal::TERM);
             let deadline = Instant::now() + grace;
             while Instant::now() < deadline {
-                // Keep picking up any new descendants spawned before exit.
                 for pid in collect_descendants(leader_pid) {
                     if !tracked.contains(&pid) {
                         tracked.push(pid);
@@ -2207,7 +2198,6 @@ impl Driver {
                 }
                 thread::sleep(Duration::from_millis(25));
             }
-            // Step 2: force SIGKILL after grace period.
             for pid in collect_descendants(leader_pid) {
                 if !tracked.contains(&pid) {
                     tracked.push(pid);
@@ -2233,10 +2223,8 @@ impl Driver {
         }
         #[cfg(not(unix))]
         {
-            let exited = start_kill_and_wait_inner(
-                &mut *self.child,
-                grace.min(WINDOWS_STOP_WAIT_LIMIT),
-            );
+            let exited =
+                start_kill_and_wait_inner(&mut *self.child, grace.min(WINDOWS_STOP_WAIT_LIMIT));
             if exited {
                 Vec::new()
             } else {
@@ -2437,6 +2425,7 @@ impl Process {
 
 impl Wire for Process {
     fn send(&mut self, message: &Value) -> io::Result<()> {
+        orbist_trace::skip!("Writes raw JSON-RPC frame to provider stdin without tracing payload");
         if self.stop.load(Ordering::SeqCst) {
             return Err(self.stop_error());
         }

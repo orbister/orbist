@@ -1262,6 +1262,7 @@ impl Workspace for LiveWorkspace {
     }
 
     fn stop_task(&self, task: &str, attempt: Option<&str>, tree: bool) -> Result<bool, String> {
+        orbist_trace::skip!("Delegates to stop_task_checked, which records desktop.stop_task");
         match self.stop_task_checked(task, attempt, tree, false)? {
             crate::model::StopTaskOutcome::Stopped => Ok(true),
             crate::model::StopTaskOutcome::StopRequested => Ok(false),
@@ -1283,48 +1284,47 @@ impl Workspace for LiveWorkspace {
             .as_ref()
             .is_some_and(|view| !stop_protocol_supported(view.local_api_version));
         let request = stop_request_for_version(task, attempt, tree, confirm_checkpoint, too_old)?;
-        let result = match self.home.link.request(request) {
-            Ok(orbist_protocol::LocalReply::Done) => {
-                Ok(crate::model::StopTaskOutcome::StopRequested)
-            }
-            Ok(orbist_protocol::LocalReply::StopReport(report)) => {
-                if report.tasks.iter().any(|item| {
-                    item.reason_code
-                        == Some(orbist_protocol::StopReasonCode::CheckpointConfirmRequired)
-                }) {
-                    Ok(crate::model::StopTaskOutcome::CheckpointConfirmRequired)
-                } else {
-                    let failures: Vec<_> = report
-                        .tasks
-                        .iter()
-                        .filter(|item| item.outcome == orbist_protocol::StopOutcomeKind::Failed)
-                        .map(|item| {
-                            let reason = crate::ui::stop_reason_text(item);
-                            match &item.device {
-                                Some(device) => format!("{} ({device}): {reason}", item.task),
-                                None => format!("{}: {reason}", item.task),
-                            }
-                        })
-                        .collect();
-                    if failures.is_empty() {
-                        if report
+        let result =
+            match self.home.link.request(request) {
+                Ok(orbist_protocol::LocalReply::Done) => {
+                    Ok(crate::model::StopTaskOutcome::StopRequested)
+                }
+                Ok(orbist_protocol::LocalReply::StopReport(report)) => {
+                    if report.tasks.iter().any(|item| {
+                        item.reason_code
+                            == Some(orbist_protocol::StopReasonCode::CheckpointConfirmRequired)
+                    }) {
+                        Ok(crate::model::StopTaskOutcome::CheckpointConfirmRequired)
+                    } else {
+                        let failures: Vec<_> = report
                             .tasks
                             .iter()
-                            .all(|item| item.outcome == orbist_protocol::StopOutcomeKind::Stopped)
-                        {
-                            Ok(crate::model::StopTaskOutcome::Stopped)
+                            .filter(|item| item.outcome == orbist_protocol::StopOutcomeKind::Failed)
+                            .map(|item| {
+                                let reason = crate::ui::stop_reason_text(item);
+                                match &item.device {
+                                    Some(device) => format!("{} ({device}): {reason}", item.task),
+                                    None => format!("{}: {reason}", item.task),
+                                }
+                            })
+                            .collect();
+                        if failures.is_empty() {
+                            if report.tasks.iter().all(|item| {
+                                item.outcome == orbist_protocol::StopOutcomeKind::Stopped
+                            }) {
+                                Ok(crate::model::StopTaskOutcome::Stopped)
+                            } else {
+                                Ok(crate::model::StopTaskOutcome::StopRequested)
+                            }
                         } else {
-                            Ok(crate::model::StopTaskOutcome::StopRequested)
+                            Err(failures.join("; "))
                         }
-                    } else {
-                        Err(failures.join("; "))
                     }
                 }
-            }
-            Ok(orbist_protocol::LocalReply::Refused { reason }) => Err(reason),
-            Ok(other) => Err(format!("Unexpected reply: {other:?}")),
-            Err(error) => Err(error),
-        };
+                Ok(orbist_protocol::LocalReply::Refused { reason }) => Err(reason),
+                Ok(other) => Err(format!("Unexpected reply: {other:?}")),
+                Err(error) => Err(error),
+            };
         orbist_trace::event!(
             "desktop.stop_task",
             "task": task,
@@ -2044,8 +2044,7 @@ mod tests {
                 task: "ORB-1".to_owned()
             })
         );
-        let tree_old =
-            super::stop_request_for_version("ORB-1", Some("ORB-1:2"), true, false, true);
+        let tree_old = super::stop_request_for_version("ORB-1", Some("ORB-1:2"), true, false, true);
         assert!(tree_old.is_err());
         assert_eq!(
             super::stop_request_for_version("ORB-1", Some("ORB-1:2"), true, true, false),
@@ -2059,7 +2058,6 @@ mod tests {
     }
 }
 
-/// Returns true when the connected service advertises the current stop protocol level.
 #[must_use]
 pub fn stop_protocol_supported(version: u32) -> bool {
     orbist_trace::skip!("Pure protocol version check for stop compatibility");
@@ -2068,13 +2066,12 @@ pub fn stop_protocol_supported(version: u32) -> bool {
 
 fn stop_too_old_message() -> String {
     orbist_trace::skip!("Pure translated message for older local API services");
-    tr!("This Orbist service is too old to support this stop action. Update or restart the service.")
-        .to_owned()
+    tr!(
+        "This Orbist service is too old to support this stop action. Update or restart the service."
+    )
+    .to_owned()
 }
 
-/// Selects `StopAttempt` for current services, falls back to `Stop` for single-task
-/// stops on older services, and refuses tree stops on older services based strictly on
-/// protocol version rather than error wording.
 pub fn stop_request_for_version(
     task: &str,
     attempt: Option<&str>,

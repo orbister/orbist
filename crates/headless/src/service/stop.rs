@@ -265,6 +265,7 @@ fn stop_descendants(
     now_ms: u64,
     seen: &mut BTreeSet<String>,
 ) -> Vec<StopTaskReport> {
+    orbist_trace::skip!("Per-child stop calls record run.stop_fleet or run.stop_requested");
     let Ok(descendants) = desktop::fleet::child_tasks(home, root) else {
         return vec![StopTaskReport {
             task: root.to_owned(),
@@ -684,7 +685,6 @@ mod tests {
             find(queued_task).reason_code,
             Some(StopReasonCode::StoppedBeforeStart)
         );
-        // Queued unoffered assignment MUST be finalized in the same transaction.
         assert!(
             home.assignment(&AttemptRef {
                 task_id: TaskId(queued_task.to_owned()),
@@ -726,7 +726,6 @@ mod tests {
         assert_eq!(find(waiting_task).outcome, StopOutcomeKind::Stopped);
         assert_eq!(find(asking_task).outcome, StopOutcomeKind::Stopped);
         assert!(desktop::emergency_hold(&home));
-        // Emergency hold blocks prepare_runs until ResumeAll.
         assert!(
             desktop::prepare_runs(&mut home, service.setup())
                 .unwrap()
@@ -738,8 +737,6 @@ mod tests {
         );
         assert!(!desktop::emergency_hold(&home));
 
-        // Reconnect the offline worker, deliver the queued stop, report cancellation,
-        // and confirm the assignment is now final.
         let offline_attempt = AttemptRef {
             task_id: TaskId(offline_task.to_owned()),
             attempt_id: AttemptId("1".to_owned()),
@@ -916,7 +913,6 @@ mod tests {
             Some(StopReasonCode::DeviceUnreachable)
         );
 
-        // A child created while its parent is being stopped must be stopped as well.
         desktop::fleet::delegate(&mut home, &parent, child_late, "late").unwrap();
         let late_run = desktop::runs(&home)
             .unwrap()
@@ -1068,7 +1064,11 @@ mod tests {
             LocalReply::Done
         );
         assert!(desktop::pending_approvals(&home).unwrap().is_empty());
-        assert!(orbist_engine::work::blocked(&home, task).unwrap().is_empty());
+        assert!(
+            orbist_engine::work::blocked(&home, task)
+                .unwrap()
+                .is_empty()
+        );
 
         let late_approve = call(
             &mut home,
@@ -1105,9 +1105,14 @@ mod tests {
         std::fs::create_dir_all(&work_dir).unwrap();
         let (mut home, mut service) = open(dir.path());
         let task = "TASK-CP";
-        put_run(&mut home, &make_run(&work_dir, task, desktop::RunState::Working));
+        put_run(
+            &mut home,
+            &make_run(&work_dir, task, desktop::RunState::Working),
+        );
         let stop_switch = Arc::new(AtomicBool::new(false));
-        service.stops.insert(task.to_owned(), Arc::clone(&stop_switch));
+        service
+            .stops
+            .insert(task.to_owned(), Arc::clone(&stop_switch));
         let evidence = orbist_fleet::TurnEvidence {
             attempt: orbist_domain::tasks::AttemptId(task.to_owned()),
             objective: "checkpoint test".to_owned(),
@@ -1145,7 +1150,9 @@ mod tests {
         );
         assert_eq!(item.outcome, StopOutcomeKind::Failed);
         assert!(
-            item.reason.as_deref().is_none_or(|r| !r.contains("secret-folder-name")),
+            item.reason
+                .as_deref()
+                .is_none_or(|r| !r.contains("secret-folder-name")),
             "checkpoint prompt must not leak raw folder path: {:?}",
             item.reason
         );

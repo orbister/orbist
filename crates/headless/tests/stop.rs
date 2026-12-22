@@ -340,14 +340,12 @@ fn stale_stop_never_cancels_a_queued_retry_and_hold_survives_restart() {
             .any(|run| run.task == task && run.status == CrewStatus::Failed && run.stopped)
     });
 
-    // Engage emergency hold via StopAll so the queued retry stays queued (not started yet!).
     let LocalReply::StopReport(_) = client.call(&LocalRequest::StopAll) else {
         panic!("expected StopReport");
     };
     let view = client.until(|view| view.fleet.stop_hold);
     assert!(view.fleet.stop_hold);
 
-    // Queue a retry while held: its attempt id MUST differ from attempt_1 immediately!
     assert_eq!(
         client.call(&LocalRequest::Retry { task: task.clone() }),
         LocalReply::Done
@@ -369,7 +367,6 @@ fn stale_stop_never_cancels_a_queued_retry_and_hold_survives_restart() {
         .unwrap();
     assert_ne!(attempt_1, retry_attempt);
 
-    // Stale stop aimed at attempt_1 MUST NOT cancel the queued retry!
     let stale_reply = client.call(&LocalRequest::StopAttempt {
         task: task.clone(),
         attempt: attempt_1,
@@ -384,7 +381,6 @@ fn stale_stop_never_cancels_a_queued_retry_and_hold_survives_restart() {
     });
     assert!(still_queued.fleet.stop_hold);
 
-    // Restart the service: emergency hold MUST persist and queued retry MUST stay held.
     drop(client);
     drop(service);
     let (_service2, _) = coordinator(&state, &bin, &[]);
@@ -398,7 +394,6 @@ fn stale_stop_never_cancels_a_queued_retry_and_hold_survives_restart() {
     });
     assert!(after_restart.fleet.stop_hold);
 
-    // Stopping the queued task with its REAL attempt id finalizes it as stopped.
     assert_eq!(
         client2.call(&LocalRequest::StopAttempt {
             task: task.clone(),
@@ -415,7 +410,6 @@ fn stale_stop_never_cancels_a_queued_retry_and_hold_survives_restart() {
     });
     assert!(view.fleet.stop_hold);
 
-    // Resume lifts the hold cleanly.
     assert_eq!(client2.call(&LocalRequest::ResumeAll), LocalReply::Done);
     client2.until(|view| !view.fleet.stop_hold);
 }

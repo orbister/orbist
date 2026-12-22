@@ -145,6 +145,7 @@ pub(super) fn forget_approval_keys(
 }
 
 pub(super) fn forget_approvals(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Commits approval key deletions; caller records the stop or failure");
     let changes = forget_approval_keys(home, task)?;
     super::records::commit(home, &changes)
 }

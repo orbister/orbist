@@ -23,11 +23,10 @@ pub use local::{
     AccountAction, AccountSignInState, AccountSignInView, ApprovalView, ArtifactView, CardKind,
     CardView, Credential, CrewStatus, CrewView, DecisionView, DesktopRequest,
     KnowledgeCollectionView, KnowledgeKind, KnowledgeNodeView, LOCAL_API_VERSION, LocalReply,
-    LocalRequest, LocalView,
-    LoginView, MachineView, MateView, MediaKind, MemberHealth, MemberHealthView, NoticeView,
-    PinnedNoteView, PlanStepState, PlanStepView, PreferenceView, ProjectEdit, RecoveryView,
-    RuleEdit, RunView, StatusView, StopAllReport, StopOutcomeKind, StopReasonCode, StopTaskReport,
-    SuggestionView, TaskTraceView, TurnView, WorkspaceView,
+    LocalRequest, LocalView, LoginView, MachineView, MateView, MediaKind, MemberHealth,
+    MemberHealthView, NoticeView, PinnedNoteView, PlanStepState, PlanStepView, PreferenceView,
+    ProjectEdit, RecoveryView, RuleEdit, RunView, StatusView, StopAllReport, StopOutcomeKind,
+    StopReasonCode, StopTaskReport, SuggestionView, TaskTraceView, TurnView, WorkspaceView,
 };
 pub use message::{
     AttemptReport, AttemptState, DriverReport, Envelope, HealthReport, Heartbeat, Message,

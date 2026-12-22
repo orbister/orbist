@@ -55,8 +55,6 @@ fn pid_alive(pid: i32) -> bool {
     }
 }
 
-/// Data-only fixture workspace. Never fakes `stop_task`, `stop_all`, `resume_all`,
-/// `continue_task`, `task_attempt`, or `task_stop_requested`.
 struct StopWorkspace {
     inner: FixtureWorkspace,
     mates: Vec<FirstMate>,
@@ -362,7 +360,6 @@ fn live_stop_from_summary_and_record_kills_real_provider_process_group(cx: &mut 
     wait_live(&shell, &home, cx, |w| w.task_stopped(&crew.key));
     assert_seen(cx, &["Stopped", continue_label.as_str()]);
 
-    // Also stop a second real provider task directly from the task record footer.
     let pids_dir2 = folder.path().join("pids2");
     write_hanging_agent(folder.path(), &pids_dir2);
     let ws2 = LiveWorkspace::new(Rc::clone(&home));
@@ -436,7 +433,6 @@ fn live_stop_all_stops_two_tasks_holds_work_across_restart_until_resume(cx: &mut
     wait_live(&shell, &home, cx, Workspace::stop_held);
     assert_seen(cx, &["All work held after Stop all", "Resume work"]);
 
-    // Queue a new task while held: it MUST remain queued (never start automatically).
     let ws_held = LiveWorkspace::new(Rc::clone(&home));
     assert!(ws_held.ask("global", "Queued while held"));
     wait_live(&shell, &home, cx, |w| {
@@ -446,7 +442,6 @@ fn live_stop_all_stops_two_tasks_holds_work_across_restart_until_resume(cx: &mut
             .any(|c| c.state == CrewState::Queued)
     });
 
-    // Restart the real service right after Stop all: emergency hold MUST persist!
     drop(home);
     drop(served);
     let served2 = open_served(folder.path());
@@ -454,7 +449,6 @@ fn live_stop_all_stops_two_tasks_holds_work_across_restart_until_resume(cx: &mut
     refresh_live(&shell, &home2, cx);
     assert_seen(cx, &["All work held after Stop all", "Resume work"]);
 
-    // Stop the queued task directly from its record button while held.
     let queued = LiveWorkspace::new(Rc::clone(&home2))
         .first_mates()
         .iter()
@@ -468,7 +462,6 @@ fn live_stop_all_stops_two_tasks_holds_work_across_restart_until_resume(cx: &mut
     click(cx, &queued_stop);
     wait_live(&shell, &home2, cx, |w| w.task_stopped(&queued.key));
 
-    // Press Resume work to clear the emergency hold.
     click(cx, "Resume work");
     wait_live(&shell, &home2, cx, |w| !w.stop_held());
     assert!(!seen(cx, "All work held after Stop all"));
@@ -504,7 +497,6 @@ fn live_stop_parent_with_offline_paired_child_reports_device_and_delivers_on_rec
     let parent_pids = read_pids(&pids_dir, "pid", 1);
     let parent_key = parent.key.clone();
 
-    // Seed a real paired worker device that receives a child order while online, then goes offline.
     let rt = std::sync::Arc::new(
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -618,7 +610,6 @@ fn live_stop_parent_with_offline_paired_child_reports_device_and_delivers_on_rec
 
     wait_gone(&parent_pids, Duration::from_secs(10));
     assert_seen(cx, &["dark-box"]);
-    // Reconnect dark-box, sync work, verify stop delivered, send Cancelled, and verify final.
     let (delivered_stops, is_final) = served.seed(move |coord| {
         rt.block_on(async move {
             let (home_net, worker_net, mut dev, profile) =
@@ -886,7 +877,6 @@ fn stop_ui_stays_contained_at_100_and_150_in_en_de_ar(cx: &mut TestAppContext) {
             });
             for (width, height) in [(1440.0, 900.0), (1000.0, 700.0)] {
                 cx.simulate_resize(size(px(width), px(height)));
-                // Check crew summary Stop button containment.
                 cx.update(|window, cx| {
                     shell.update(cx, |shell, cx| {
                         shell.activate("orbist", window, cx);
@@ -900,7 +890,6 @@ fn stop_ui_stays_contained_at_100_and_150_in_en_de_ar(cx: &mut TestAppContext) {
                     &format!("summary {language} {scale:?} {width}x{height}"),
                     &[stop_title.as_str()],
                 ));
-                // Check task record Stop button containment.
                 open_record(&shell, cx, "ORB-26");
                 problems.extend(bounds_check(
                     cx,
@@ -908,7 +897,6 @@ fn stop_ui_stays_contained_at_100_and_150_in_en_de_ar(cx: &mut TestAppContext) {
                     &format!("record {language} {scale:?} {width}x{height}"),
                     &[drop_task, stop_title.as_str()],
                 ));
-                // Check Stop all confirmation dialog containment.
                 press(cx, &primary_key("k"));
                 click(cx, stop_all_entry);
                 problems.extend(bounds_check(
@@ -1046,10 +1034,12 @@ fn live_checkpoint_confirm_stop_and_keep_running(cx: &mut TestAppContext) {
     );
     assert!(!seen(cx, "checkpoint-work-dir"));
 
-    // Keep running dismisses the question and leaves the task alive.
     click(cx, "Keep running");
     assert_seen(cx, &[stop_label.as_str()]);
-    assert!(!seen(cx, "Stop again to confirm discarding checkpointed work."));
+    assert!(!seen(
+        cx,
+        "Stop again to confirm discarding checkpointed work."
+    ));
     assert!(
         LiveWorkspace::new(Rc::clone(&home))
             .first_mates()
@@ -1058,7 +1048,6 @@ fn live_checkpoint_confirm_stop_and_keep_running(cx: &mut TestAppContext) {
             .any(|c| c.key == task.key && c.state == CrewState::Working)
     );
 
-    // Press Stop again and confirm discarding checkpointed work.
     click(cx, &stop_label);
     assert_seen(cx, &["Stop again to confirm discarding checkpointed work."]);
     click(cx, "Stop");
