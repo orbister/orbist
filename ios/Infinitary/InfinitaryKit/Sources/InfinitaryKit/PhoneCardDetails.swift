@@ -72,7 +72,7 @@ public enum PhoneCardDetails {
     /// Returns a valid epoch-millisecond timestamp for formatting, or nil for missing,
     /// zero, negative, or non-finite values.
     public static func validTimestampMs(_ raw: Double?) -> Double? {
-        guard let raw, raw.isFinite, raw > 0 else { return nil }
+        guard let raw, positiveInt(raw) != nil else { return nil }
         return raw
     }
 

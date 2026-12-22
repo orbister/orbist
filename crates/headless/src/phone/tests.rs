@@ -1594,9 +1594,14 @@ async fn approvals_are_refused_and_asking_task_rejects_working_only_steer() -> a
     home.service.run_with_service(move |coordinator, _| {
         let ask = orbist_engine::execution::Ask {
             tool: "request_approval".to_owned(),
-            detail: "Run rm -rf".to_owned(),
+            detail: "Run rm -rf\u{202E}\\u{202E}".to_owned(),
         };
         orbist_engine::desktop::request_approval(coordinator, &approval_task, &ask).unwrap();
+        let view = crate::view::read(coordinator).unwrap();
+        assert_eq!(
+            view.approvals[0].command.as_deref(),
+            Some(r"Run rm -rf\u{202E}\\u{202E}")
+        );
     });
 
     let cards = invoke(&mut ws, 2, "inf:cards:list", json!([])).await["value"]
@@ -1613,7 +1618,7 @@ async fn approvals_are_refused_and_asking_task_rejects_working_only_steer() -> a
     assert_eq!(card["projectId"], "global");
     assert_eq!(card["replies"], false);
     assert_eq!(card["approvalOnlyOnComputer"], true);
-    assert_eq!(card["command"], "Run rm -rf");
+    assert_eq!(card["command"], r"Run rm -rf\u{202E}\\u{202E}");
     assert!(card["risk"].as_str().is_some_and(|r| !r.is_empty()));
     assert!(card["createdAt"].as_u64().is_some_and(|at| at > 0));
     let title = card["title"].as_str().unwrap();

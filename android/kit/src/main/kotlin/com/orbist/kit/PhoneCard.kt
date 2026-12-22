@@ -48,6 +48,8 @@ class PhoneCard private constructor(val value: JsonObject) {
         get() = value["approvalOnlyOnComputer"].flag
             || cardKind == "approval"
             || (cardKind == null && value["title"].text == "Approval")
+    val approvalLead: String? get() = value["lead"].text?.takeIf { it.isNotEmpty() }
+    fun truncatedBytes(field: String): Long? = PhoneCardDetails.positiveLong(value["${field}TruncatedBytes"].numeric)
     val approvalComputer: String? get() = value["computer"].text?.takeIf { it.isNotBlank() }
     val approvalCommand: String? get() = value["command"].text?.takeIf { it.isNotEmpty() }
     val approvalCommandTruncatedBytes: Long?

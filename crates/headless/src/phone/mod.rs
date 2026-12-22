@@ -414,11 +414,18 @@ fn narrowed(view: LocalView, moves: Vec<PhoneMove>, project: Option<&str>) -> Ph
             })
         })
         .collect();
-    let shown = |task: &str| project.is_none() || tasks.iter().any(|held| held.task == task);
+    let by_task: std::collections::HashMap<_, _> = tasks
+        .iter()
+        .map(|task| (task.task.as_str(), task))
+        .collect();
+    let shown = |task: &str| project.is_none() || by_task.contains_key(task);
     let cards = view
         .cards
         .into_iter()
-        .filter(|card| shown(&card.task))
+        .filter(|card| {
+            shown(&card.task)
+                && channels::valid_card_ids(card, by_task.get(card.task.as_str()).copied())
+        })
         .collect();
     let activity = view
         .turns

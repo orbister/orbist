@@ -384,7 +384,7 @@ struct PhoneConversationSheet: View {
                                 id: card.id,
                                 title: ApprovalCardStrings.title(card, sessionComputer: session.mac.name),
                                 presentation: PhoneConversation.presentation(card),
-                                taskKey: card.taskKey,
+                                taskKey: card.taskKey.map { key in card.truncatedBytes("taskKey").map { "\(key) · \(ApprovalCardStrings.notice($0))" } ?? key },
                                 open: openCard,
                                 accessibilityDescription: ApprovalCardStrings.accessibilityLabel(card)
                             )

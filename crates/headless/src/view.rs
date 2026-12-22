@@ -94,9 +94,10 @@ pub(crate) fn read_with(
             .map(|approval| ApprovalView {
                 id: approval.id.clone(),
                 task: approval.task.clone(),
-                summary: approval.summary.clone(),
+                summary: desktop::escape_one_line(&approval.summary),
                 risk: (!approval.risk.is_empty()).then(|| approval.risk.clone()),
-                command: (!approval.command.is_empty()).then(|| approval.command.clone()),
+                command: (!approval.command.is_empty())
+                    .then(|| desktop::escape_one_line(&approval.command)),
             })
             .collect(),
         turns: Vec::new(),
@@ -554,7 +555,7 @@ fn mate(
         } = plan_fields(plan_info, status, &snapshot.runs);
         let mut note = question
             .clone()
-            .or_else(|| approval.map(|approval| approval.summary.clone()))
+            .or_else(|| approval.map(|approval| desktop::escape_one_line(&approval.summary)))
             .or_else(|| run.map(|run| run.detail.clone()))
             .unwrap_or_default();
         project_reminder(

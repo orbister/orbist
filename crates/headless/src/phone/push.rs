@@ -115,7 +115,7 @@ fn cut(text: &str, limit: usize) -> String {
 
 fn clean(text: &str) -> String {
     orbist_trace::skip!("Redacts and escapes push notification text once before truncation");
-    orbist_engine::desktop::escape_one_line(&orbist_engine::desktop::scrubbed(text))
+    orbist_engine::desktop::wire_text(text, usize::MAX, false, false).0
 }
 
 fn title(card: &CardView, view: &PhoneView) -> String {

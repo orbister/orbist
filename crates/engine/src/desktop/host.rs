@@ -829,7 +829,7 @@ pub fn wire_text(
     inline_marker: bool,
 ) -> (String, Option<usize>) {
     orbist_trace::skip!("Single scrub-escape-cap pipeline for phone card wire strings");
-    let scrubbed = scrubbed(raw);
+    let scrubbed = Scrubber::display_text(raw);
     let (shown, hidden) = escape_and_cap(&scrubbed, max_bytes, allow_newlines);
     if hidden.is_none() || !inline_marker {
         return (shown, hidden);
@@ -1022,6 +1022,34 @@ mod escape_tests {
                         stack.push(next);
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn wire_text_masks_split_secrets_without_losing_other_controls() {
+        let key = "registered-372-credential";
+        super::Scrubber::protect(&secrecy::SecretString::from(key.to_owned()));
+        for hidden in ['\u{200B}', '\u{202E}', '\u{E0041}'] {
+            for at in [1, 4, 7] {
+                let split = |s: &str| format!("{}{hidden}{}", &s[..at], &s[at..]);
+                let show = |raw: &str| super::wire_text(raw, 256, false, false).0;
+                assert_eq!(
+                    show(&format!("a\t{} z", split(key))),
+                    r"a\u{0009}[masked] z"
+                );
+                assert_eq!(
+                    show(&format!("{}: Bearer private", split("Authorization"))),
+                    format!("{}: [redacted]", escape_one_line(&split("Authorization")))
+                );
+                assert_eq!(
+                    show(&format!("https://{}@host/path", split("u:private"))),
+                    "https://[masked]@host/path"
+                );
+                assert_eq!(
+                    show(&format!("{}u:private@host/path", split("https://"))),
+                    format!("{}[masked]@host/path", escape_one_line(&split("https://")))
+                );
             }
         }
     }

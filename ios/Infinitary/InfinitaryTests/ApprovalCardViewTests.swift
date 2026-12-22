@@ -20,6 +20,8 @@ import XCTest
             "replies": false,
             "approvalOnlyOnComputer": true,
             "computer": "Studio",
+            "lead": "Command revision changed. Always is unavailable",
+            "leadTruncatedBytes": 123,
             "command": "git push",
             "risk": "secrets",
             "folder": "/work/orbist",
@@ -104,6 +106,10 @@ import XCTest
             "Expected card-title element in rendered approval card"
         )
         XCTAssertEqual(title.label, "Choose pairing scope, Attention, 5m ago")
+        XCTAssertTrue(elements.contains { $0.label == "Command revision changed. Always is unavailable" })
+        XCTAssertTrue(elements.contains { $0.identifier == "approval-lead-truncated" })
+        XCTAssertTrue(elements.contains { $0.label == "· \u{2068}Studio\u{2069}" })
+        XCTAssertTrue(elements.contains { $0.label == "· \u{2068}/work/orbist\u{2069}" })
         XCTAssertNil(elements.first { $0.identifier == "card-reply" }, "Approval card must not render reply input")
         XCTAssertTrue(
             elements.compactMap(\.view).allSatisfy { !($0 is UITextField) && !($0 is UITextView) },

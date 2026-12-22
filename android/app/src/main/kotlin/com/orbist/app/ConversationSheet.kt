@@ -485,7 +485,10 @@ private fun CardsView(
             for (card in waiting) {
                 val displayTitle = ApprovalCardStrings.title(context, card, hostName)
                 val a11y = ApprovalCardStrings.accessibilityLabel(context, card)
-                Tile(card.id, displayTitle, PhoneConversation.presentation(card), card.taskKey, openCard, accessibilityDescription = a11y)
+                val key = card.taskKey?.let { key ->
+                    card.truncatedBytes("taskKey")?.let { "$key · ${ApprovalCardStrings.notice(context, it)}" } ?: key
+                }
+                Tile(card.id, displayTitle, PhoneConversation.presentation(card), key, openCard, accessibilityDescription = a11y)
                 card.createdAtMs?.let { atMs ->
                     ConversationTime.whenAt(atMs.toDouble())?.let { formatted ->
                         Text(formatted, style = PhoneFonts.caption, color = palette.muted)

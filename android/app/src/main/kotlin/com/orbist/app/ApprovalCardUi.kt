@@ -38,6 +38,18 @@ import java.time.format.FormatStyle
 
 internal object ApprovalCardStrings {
     fun title(context: Context, card: PhoneCard, sessionComputer: String): String {
+        val title = baseTitle(context, card, sessionComputer)
+        val field = if ((card.isApprovalOnlyOnComputer || card.cardKind == "outcome") && card.taskTitle != null) "taskTitle" else "title"
+        val omitted = card.truncatedBytes(field) ?: return title
+        return "$title · ${notice(context, omitted)}"
+    }
+
+    fun notice(context: Context, bytes: Long): String = context.getString(
+        R.string.approval_card_truncated_bytes,
+        java.text.NumberFormat.getIntegerInstance(PhoneFormats.locale).format(bytes),
+    )
+
+    private fun baseTitle(context: Context, card: PhoneCard, sessionComputer: String): String {
         if (card.isApprovalOnlyOnComputer) {
             val host = PhoneCardDetails.computerName(card, sessionComputer)
             val task = card.taskTitle?.takeIf { it.isNotBlank() }
@@ -129,6 +141,17 @@ internal fun ApprovalOnlyBody(card: PhoneCard, sessionComputer: String) {
             .testTag("approval-readonly-body"),
         verticalArrangement = Arrangement.spacedBy(PhoneTheme.space3),
     ) {
+        card.approvalLead?.let { Text(it, style = PhoneFonts.callout, color = palette.text) }
+        for (field in listOf("lead", "computer", "risk")) {
+            card.truncatedBytes(field)?.let { hidden ->
+                Text(
+                    ApprovalCardStrings.notice(context, hidden),
+                    style = PhoneFonts.caption,
+                    color = palette.warning,
+                    modifier = Modifier.testTag("approval-$field-truncated"),
+                )
+            }
+        }
         Box(
             Modifier
                 .fillMaxWidth()
@@ -179,9 +202,9 @@ internal fun ApprovalOnlyBody(card: PhoneCard, sessionComputer: String) {
                     color = if (risk.urgent) palette.warning else palette.secondary,
                 )
             }
-            Text("· $computer", style = PhoneFonts.caption, color = palette.secondary)
+            Text("· \u2068$computer\u2069", style = PhoneFonts.caption, color = palette.secondary)
             card.approvalFolder?.let { folder ->
-                Text("· $folder", style = PhoneFonts.caption, color = palette.secondary)
+                Text("· \u2068$folder\u2069", style = PhoneFonts.caption, color = palette.secondary)
             }
         }
         card.approvalFolderTruncatedBytes?.let { hidden ->

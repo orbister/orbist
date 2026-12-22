@@ -3,6 +3,18 @@ import SwiftUI
 
 enum ApprovalCardStrings {
     static func title(_ card: PhoneCard, sessionComputer: String) -> String {
+        let title = baseTitle(card, sessionComputer: sessionComputer)
+        let field = (card.isApprovalOnlyOnComputer || card.cardKind == "outcome") && card.taskTitle != nil ? "taskTitle" : "title"
+        guard let omitted = card.truncatedBytes(field) else { return title }
+        return "\(title) · \(notice(omitted))"
+    }
+
+    static func notice(_ bytes: Int) -> String {
+        String(format: String(localized: "approval_card_truncated_bytes", table: "Workspace"),
+               bytes.formatted(.number.locale(PhoneFormats.locale)))
+    }
+
+    private static func baseTitle(_ card: PhoneCard, sessionComputer: String) -> String {
         if card.isApprovalOnlyOnComputer {
             let host = PhoneCardDetails.computerName(card, fallback: sessionComputer)
             if let task = card.taskTitle, !task.isEmpty {
@@ -90,6 +102,17 @@ struct ApprovalOnlyBodyView: View {
             fallback: String(localized: "approval_card_command_missing", table: "Workspace")
         )
         VStack(alignment: .leading, spacing: PhoneTheme.space3) {
+            if let lead = card.approvalLead {
+                Text(lead).font(PhoneFont.callout).foregroundStyle(PhoneTheme.text)
+            }
+            ForEach(["lead", "computer", "risk"], id: \.self) { field in
+                if let hidden = card.truncatedBytes(field) {
+                    Text(ApprovalCardStrings.notice(hidden))
+                        .font(PhoneFont.caption)
+                        .foregroundStyle(PhoneTheme.warning)
+                        .accessibilityIdentifier("approval-\(field)-truncated")
+                }
+            }
             ScrollView {
                 Text(command)
                     .font(PhoneFont.mono)
@@ -127,11 +150,11 @@ struct ApprovalOnlyBodyView: View {
                         .font(PhoneFont.caption)
                         .foregroundStyle(risk.isUrgent ? PhoneTheme.warning : PhoneTheme.secondary)
                 }
-                Text("· \(computer)")
+                Text("· \u{2068}\(computer)\u{2069}")
                     .font(PhoneFont.caption)
                     .foregroundStyle(PhoneTheme.secondary)
                 if let folder = card.approvalFolder, !folder.isEmpty {
-                    Text("· \(folder)")
+                    Text("· \u{2068}\(folder)\u{2069}")
                         .font(PhoneFont.caption)
                         .foregroundStyle(PhoneTheme.secondary)
                 }

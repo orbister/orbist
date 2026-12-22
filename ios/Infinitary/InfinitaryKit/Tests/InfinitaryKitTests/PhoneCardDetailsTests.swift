@@ -156,6 +156,7 @@ struct PhoneCardDetailsTests {
           "asked": {"at": 1735000000000, "text": "q", "through": 1e30}
         }
         """)
+        #expect(overflow.createdAtMs == nil)
         #expect(overflow.approvalCommandTruncatedBytes == nil)
         #expect(overflow.approvalFolderTruncatedBytes == nil)
         #expect(overflow.asked?.through == nil)

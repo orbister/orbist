@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.res.Configuration
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
@@ -77,6 +78,8 @@ class ApprovalCardUiTest {
         "replies" to JsonPrimitive(false),
         "approvalOnlyOnComputer" to JsonPrimitive(true),
         "computer" to JsonPrimitive("Studio"),
+        "lead" to JsonPrimitive("Command revision changed. Always is unavailable"),
+        "leadTruncatedBytes" to JsonPrimitive(123),
         "command" to JsonPrimitive("git push"),
         "risk" to JsonPrimitive("secrets"),
         "folder" to JsonPrimitive("/work/orbist"),
@@ -107,6 +110,10 @@ class ApprovalCardUiTest {
             listOf("Choose pairing scope, Attention, 5m ago"),
             titleNode.config.getOrNull(SemanticsProperties.ContentDescription),
         )
+        compose.onNodeWithText("Command revision changed. Always is unavailable").assertExists()
+        compose.onNodeWithTag("approval-lead-truncated").assertExists()
+        compose.onNodeWithText("· \u2068Studio\u2069").assertExists()
+        compose.onNodeWithText("· \u2068/work/orbist\u2069").assertExists()
         compose.onNodeWithTag("approval-readonly-body").assertIsDisplayed()
         compose.onNodeWithTag("card-reply").assertDoesNotExist()
         compose.onAllNodes(

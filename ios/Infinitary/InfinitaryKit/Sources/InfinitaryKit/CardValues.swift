@@ -153,13 +153,16 @@ public struct PhoneCard: Decodable, Identifiable, Sendable {
     public var outcome: String? { value["outcome"].text.flatMap { $0.isEmpty ? nil : $0 } }
     /// Creation time in epoch milliseconds, or nil when missing, zero, negative, or non-finite.
     public var createdAtMs: Double? {
-        guard let at = value["createdAt"].numeric, at.isFinite, at > 0 else { return nil }
-        return at
+        PhoneCardDetails.validTimestampMs(value["createdAt"].numeric)
     }
     public var isApprovalOnlyOnComputer: Bool {
         value["approvalOnlyOnComputer"].flag
             || cardKind == "approval"
             || (cardKind == nil && value["title"].text == "Approval")
+    }
+    public var approvalLead: String? { value["lead"].text.flatMap { $0.isEmpty ? nil : $0 } }
+    public func truncatedBytes(_ field: String) -> Int? {
+        PhoneCardDetails.positiveInt(value["\(field)TruncatedBytes"].numeric)
     }
     public var approvalComputer: String? { value["computer"].text.flatMap { $0.isEmpty ? nil : $0 } }
     public var approvalCommand: String? { value["command"].text.flatMap { $0.isEmpty ? nil : $0 } }
