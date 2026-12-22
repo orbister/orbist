@@ -389,7 +389,7 @@ pub(super) fn stop_attempt(
             Err(error) => return refused(&error),
         };
         if let Some(at) = checkpoint
-            && !service.confirm_stop(task, run.started, at)
+            && (requested_attempt.is_some() || !service.confirm_stop(task, run.started, at))
         {
             if requested_attempt.is_some() {
                 return LocalReply::StopReport(StopAllReport {
@@ -1144,16 +1144,14 @@ mod tests {
             .unwrap();
         let attempt = crate::view::attempt_id(&home, &run).unwrap();
 
-        let first = call(
-            &mut home,
-            &mut service,
-            LocalRequest::StopAttempt {
-                task: task.to_owned(),
-                attempt: attempt.clone(),
-                tree: false,
-                confirm_checkpoint: false,
-            },
-        );
+        let request = LocalRequest::StopAttempt {
+            task: task.to_owned(),
+            attempt: attempt.clone(),
+            tree: false,
+            confirm_checkpoint: false,
+        };
+        let first = call(&mut home, &mut service, request.clone());
+        assert_eq!(call(&mut home, &mut service, request), first);
         let LocalReply::StopReport(report) = first else {
             panic!("expected typed StopReport for checkpoint prompt, got {first:?}");
         };

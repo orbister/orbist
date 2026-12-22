@@ -620,7 +620,10 @@ fn live_stop_parent_with_offline_paired_child_reports_device_and_delivers_on_rec
     click(cx, "Stop 2 tasks");
 
     wait_gone(&parent_pids, Duration::from_secs(10));
-    assert_seen(cx, &["dark-box"]);
+    assert_seen(
+        cx,
+        &["CHILD-REMOTE (dark-box): Device dark-box is unreachable; stop queued for reconnect"],
+    );
     let (delivered_stops, is_final) = served.seed(move |coord| {
         run_peer(move || async move {
             let (home_net, worker_net, mut dev, profile) =

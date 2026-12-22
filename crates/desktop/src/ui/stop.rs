@@ -1085,16 +1085,17 @@ fn report_banner(
             ),
     )
     .when(stop_held, |card| {
+        let text = if remote {
+            tr!("Resume work on the home computer.")
+        } else {
+            tr!("All work held after Stop all")
+        };
         card.child(
-            div()
+            control("stop-report-hold", Role::Label, text)
                 .min_w_0()
                 .text_size(size_of(12.0))
                 .text_color(theme::lava())
-                .child(if remote {
-                    tr!("Resume work on the home computer.")
-                } else {
-                    tr!("All work held after Stop all")
-                }),
+                .child(text),
         )
     })
     .children(failures.into_iter().map(|item| {
