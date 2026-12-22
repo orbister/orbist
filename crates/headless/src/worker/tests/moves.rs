@@ -404,14 +404,17 @@ fn authority_moves_with_the_task(j: &mut Journey) -> TestResult {
         .filter(|(id, a)| id.task_id.0 == mate && !a.state.is_final())
         .map(|(_, a)| a.node.clone())
         .collect();
-    assert_eq!(live, [j.target.node.clone()]);
+    assert_eq!(live, std::slice::from_ref(&j.target.node));
     let target = orbist_engine::desktop::task_of(&j.fleet.coordinator, &mate)?
         .ok_or("missing task")?
         .target;
     let peer = owner_task(j, target, "peer")?;
     let other = owner_task(j, NavigationTarget::Global, "other")?;
     let home = &j.fleet.coordinator;
-    assert_eq!(work::owner_given(home, &j.order.attempt.task_id)?, Some(target));
+    assert_eq!(
+        work::owner_given(home, &j.order.attempt.task_id)?,
+        Some(target)
+    );
     assert!(fleet::may_direct(home, &mate, &peer)?);
     assert!(!fleet::may_direct(home, &mate, &other)?);
     Ok(())
