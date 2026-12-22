@@ -34,7 +34,6 @@ pub(crate) enum ToolAccess {
     Scoped,
     Children,
     Navigation,
-    OwnerOnly,
     Granted,
 }
 
@@ -109,9 +108,9 @@ pub(crate) const DECLARED: [Declared; 12] = [
     },
     Declared {
         name: "project",
-        description: "Global only. Only the owner adds or clones projects. Never search disk. Use home, board or settings to navigate, progress or usage for output cards. Supply name or project/id.",
+        description: "Global only, for the task the owner gave. create with name and folder or HTTPS repo. Omit unknown folder to ask once with picker. Never search disk. Use home, board or settings to navigate, progress or usage for output cards. Supply name or project/id.",
         required: &["action"],
-        optional: &["name"],
+        optional: &["name", "folder", "repo"],
         access: ToolAccess::Navigation,
     },
     Declared {
@@ -505,10 +504,10 @@ fn check_steps(
     orbist_trace::skip!("Pure plan step decision; the refusal event records the outcome");
     for step in steps {
         if desktop::task_of(home, &step.id.0).map_err(text)?.is_some()
-            && !desktop::fleet::may_relaunch(home, agent, &step.id.0).map_err(text)?
+            && !desktop::fleet::may_direct(home, agent, &step.id.0).map_err(text)?
         {
             orbist_trace::event!("tool.delegation_refused");
-            return Err("Plan steps must be new tasks or your own children".into());
+            return Err("Plan steps must be new tasks or tasks you direct".into());
         }
     }
     Ok(())
@@ -735,19 +734,12 @@ fn publish(home: &mut Coordinator, agent: &str, wanted: Report) -> Result<Value,
     Ok(json!({"task":agent,"released":released}))
 }
 
-fn access(name: &str, arguments: &Value) -> Option<ToolAccess> {
-    orbist_trace::skip!("Pure lookup of the access class of a tool call");
-    let declared = DECLARED
+fn access(name: &str) -> Option<ToolAccess> {
+    orbist_trace::skip!("Pure lookup of the access class of a tool");
+    DECLARED
         .iter()
-        .find(|declared| declared.name == name)?
-        .access;
-    let adds_project =
-        name == "project" && arguments.get("action").and_then(Value::as_str) == Some("create");
-    Some(if adds_project {
-        ToolAccess::OwnerOnly
-    } else {
-        declared
-    })
+        .find(|declared| declared.name == name)
+        .map(|declared| declared.access)
 }
 
 fn global_mate(home: &Coordinator, agent: &str) -> Result<bool, String> {
@@ -771,7 +763,6 @@ fn authorize(
         Err(reason.to_owned())
     };
     match access {
-        ToolAccess::OwnerOnly => refuse(projects::OWNER_ONLY),
         ToolAccess::Navigation if !global_mate(home, agent)? => {
             refuse("Only a Global task the owner gave can open projects")
         }
@@ -813,7 +804,7 @@ pub(crate) fn act(
     orbist_trace::skip!(
         "Carries tool call arguments and results, which must stay out of the trace"
     );
-    let access = access(name, &arguments).ok_or_else(|| format!("no action {name}"))?;
+    let access = access(name).ok_or_else(|| format!("no action {name}"))?;
     authorize(home, agent, access, &arguments)?;
     match name {
         "project" => projects::handle(home, agent, read(arguments)?),
@@ -1020,9 +1011,7 @@ mod tests {
         for name in ORBIST_ACTIONS {
             assert!(DECLARED.iter().any(|tool| tool.name == name), "{name}");
         }
-        let create = json!({"action":"create"});
-        assert_eq!(access("project", &create), Some(ToolAccess::OwnerOnly));
-        assert_eq!(access("other", &create), None);
+        assert_eq!(access("other"), None);
     }
 
     #[test]
@@ -1049,7 +1038,7 @@ mod tests {
                 json!({"criteria":"ready","plan":name,"action":action,"steps":Value::from(steps).to_string()}),
             )
         };
-        let foreign_step = Err("Plan steps must be new tasks or your own children".to_owned());
+        let foreign_step = Err("Plan steps must be new tasks or tasks you direct".to_owned());
         for step in [&foreign, &other, &mate] {
             assert_eq!(
                 plan(&mut home, &owner, "shared", "open", &[step]),
@@ -1080,6 +1069,22 @@ mod tests {
         assert_eq!(
             steps.ids().map(|id| id.0.as_str()).collect::<Vec<_>>(),
             ["draft"]
+        );
+        plan(&mut home, &owner, "itself", "open", &[&owner, &own])?;
+        plan(&mut home, &mate, "global", "open", &[&mate, &foreign, &other])?;
+        let (one, two) = two_projects(&mut home, folder.path())?;
+        let first = ask(&mut home, PRINCIPAL, true, one, "first");
+        let peer = ask(&mut home, PRINCIPAL, true, one, "peer");
+        let elsewhere = ask(&mut home, PRINCIPAL, true, two, "elsewhere");
+        let rule = ask(&mut home, "rules", false, one, "rule/r/1");
+        plan(&mut home, &first, "one", "open", &[&peer])?;
+        assert_eq!(
+            plan(&mut home, &first, "two", "open", &[&elsewhere]),
+            foreign_step
+        );
+        assert_eq!(
+            plan(&mut home, &rule, "rule", "open", &[&peer]),
+            foreign_step
         );
         Ok(())
     }
@@ -1120,8 +1125,8 @@ mod tests {
             ("project", json!({"action":"home"}), Some(navigation)),
             (
                 "project",
-                json!({"action":"create","name":"Atlas"}),
-                Some(projects::OWNER_ONLY),
+                json!({"action":"create","name":"Atlas","folder":folder.path()}),
+                Some(navigation),
             ),
             (TOOL_DISCOVER, json!({}), Some("no run is known")),
             ("unknown", json!({}), Some("no action unknown")),
@@ -1136,11 +1141,91 @@ mod tests {
                 }
             }
         }
-        assert_eq!(
-            act(&mut home, &mate, "project", json!({"action":"create"})),
-            Err(projects::OWNER_ONLY.into())
-        );
         assert_eq!(desktop::projects(&home)?.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_owners_global_task_adds_projects() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let mut home = open_coordinator(&folder.path().join("adds.redb"))?;
+        let (one, _) = two_projects(&mut home, folder.path())?;
+        let global = NavigationTarget::Global;
+        let mate = ask(&mut home, PRINCIPAL, true, global, "mate");
+        let crew = backlogged_child(&mut home, &mate, "ready");
+        let project_mate = ask(&mut home, PRINCIPAL, true, one, "project");
+        let rule = ask(&mut home, "rules", false, global, "rule/r/1");
+        let legacy = ask(&mut home, PRINCIPAL, false, global, "legacy");
+        let atlas = folder.path().join("atlas");
+        std::fs::create_dir(&atlas)?;
+        let clone = folder.path().join("clone");
+        let repo = "https://localhost/team/atlas.git";
+        for agent in [&crew, &project_mate, &rule, &legacy] {
+            for args in [
+                json!({"action":"create","name":"Atlas","folder":atlas}),
+                json!({"action":"create","repo":repo,"folder":clone}),
+                json!({"action":"create","name":"Atlas"}),
+            ] {
+                assert_eq!(
+                    act(&mut home, agent, "project", args),
+                    Err("Only a Global task the owner gave can open projects".into())
+                );
+            }
+        }
+        assert_eq!(desktop::projects(&home)?.len(), 2);
+        assert_eq!(desktop::navigation(&home)?, None);
+        let refused = |home: &mut Coordinator, repo: &str, folder: Value| {
+            act(
+                home,
+                &mate,
+                "project",
+                json!({"action":"create","repo":repo,"folder":folder}),
+            )
+            .unwrap_err()
+        };
+        let https = "Use an HTTPS repository URL without credentials";
+        for url in [
+            "http://example.com/team/atlas.git",
+            "https://user:secret@example.com/team/atlas.git",
+            "ssh://example.com/team/atlas.git",
+        ] {
+            assert_eq!(refused(&mut home, url, json!(clone)), https);
+        }
+        assert_eq!(
+            refused(&mut home, "https://example.com/", json!(clone)),
+            "Missing repository name"
+        );
+        for dest in [json!("atlas"), json!(atlas)] {
+            assert_eq!(
+                refused(&mut home, repo, dest),
+                "Choose a new absolute destination"
+            );
+        }
+        assert_eq!(
+            refused(&mut home, repo, json!(clone)),
+            "Could not clone repository"
+        );
+        assert!(!clone.exists());
+        assert_eq!(desktop::projects(&home)?.len(), 2);
+        let created = act(
+            &mut home,
+            &mate,
+            "project",
+            json!({"action":"create","name":"Atlas","folder":atlas}),
+        )?;
+        let atlas_mate = created["mate"].as_str().ok_or("missing mate")?;
+        assert_eq!(desktop::projects(&home)?.len(), 3);
+        let dispatched = act(
+            &mut home,
+            &mate,
+            "task_create",
+            json!({"text":"wire the api","criteria":"ready","mate":atlas_mate}),
+        )?;
+        let task = dispatched["task"].as_str().ok_or("missing task")?;
+        let placed = desktop::task_of(&home, task)?.ok_or("missing task")?;
+        assert_eq!(placed.target.conversation().0, atlas_mate);
+        steer_from(&mut home, &mate, task)?;
+        assert_eq!(work::pending(&home, &TaskId(task.to_owned()))?.len(), 1);
         Ok(())
     }
 
@@ -1348,23 +1433,31 @@ mod tests {
         };
         let agent = submit(&mut home, NavigationTarget::Global, "create");
         let project = |home: &mut Coordinator, args| act(home, &agent, "project", args);
-        for args in [
-            json!({"action":"create","name":"Atlas"}),
-            json!({"action":"create","name":"Atlas","folder":folder.path()}),
-            json!({"action":"create","repo":"https://example.com/team/atlas.git"}),
-            json!({"action":"create","repo":"https://example.com/team/atlas.git","folder":folder.path()}),
-        ] {
-            assert_eq!(project(&mut home, args), Err(projects::OWNER_ONLY.into()));
-        }
+        let ask = project(&mut home, json!({"action":"create","name":"Atlas"}))?;
+        assert_eq!(ask["question"].as_str().unwrap().matches('?').count(), 1);
+        assert_eq!(
+            desktop::navigation(&home)?.unwrap().destination,
+            Destination::Folder
+        );
         assert_eq!(desktop::projects(&home)?, []);
-        assert!(!folder.path().join("atlas").exists());
-        let path = folder.path().to_str().unwrap();
-        crate::settings::add_project(&mut home, path, "Atlas", Some("Atlas"))?;
-        project(&mut home, json!({"action":"home","name":"Atlas"}))?;
+        let create = project(
+            &mut home,
+            json!({"action":"create","name":"Atlas","folder":folder.path()}),
+        )?;
         let snapshot = view::read(&mut home)?;
         assert_eq!(snapshot.mates.len(), 2);
         assert_eq!(snapshot.selected, snapshot.mates[1].target);
+        assert_eq!(create["mate"], snapshot.mates[1].id);
         let first = desktop::projects(&home)?[0].settings.appearance.unwrap();
+        let other = tempfile::tempdir()?;
+        project(
+            &mut home,
+            json!({"action":"create","name":"Other","folder":other.path()}),
+        )?;
+        assert_ne!(
+            desktop::projects(&home)?[1].settings.appearance,
+            Some(first)
+        );
         for (action, destination) in [
             ("home", Destination::Home),
             ("board", Destination::Board),

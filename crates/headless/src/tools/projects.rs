@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
+    path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -31,6 +32,8 @@ enum Action {
 pub(super) struct Request {
     action: Action,
     name: Option<String>,
+    folder: Option<PathBuf>,
+    repo: Option<String>,
 }
 
 fn go(
@@ -40,7 +43,9 @@ fn go(
     name: Option<String>,
 ) -> Result<Value, String> {
     orbist_trace::skip!("Desktop records the typed navigation without folder details");
-    work::select(home, PRINCIPAL, target).map_err(|e| format!("{e:?}"))?;
+    if destination != Destination::Folder {
+        work::select(home, PRINCIPAL, target).map_err(|e| format!("{e:?}"))?;
+    }
     let nonce = getrandom::u64().map_err(|e| e.to_string())?;
     desktop::navigate(
         home,
@@ -52,10 +57,83 @@ fn go(
         },
     )
     .map_err(text)?;
+    if destination == Destination::Folder {
+        return Ok(json!({"question":"Which folder should I use? Choose a folder in the picker."}));
+    }
     Ok(json!({"mate":target.conversation().0,"destination":destination}))
 }
 
-pub(super) const OWNER_ONLY: &str = "Only the owner can add or clone a project.";
+fn clone_repo(repo: &str, folder: Option<PathBuf>) -> Result<PathBuf, String> {
+    orbist_trace::skip!("Repository URLs and destination paths are private");
+    let path = repo
+        .strip_prefix("https://")
+        .filter(|s| {
+            s.contains('/')
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+        })
+        .ok_or("Use an HTTPS repository URL without credentials")?;
+    let leaf = path
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(".git");
+    if leaf.is_empty() || leaf == "." || leaf == ".." {
+        return Err("Missing repository name".into());
+    }
+    let dest = match folder {
+        Some(path) => path,
+        None => std::env::home_dir()
+            .ok_or("Missing home folder")?
+            .join(leaf),
+    };
+    if !dest.is_absolute() || dest.exists() {
+        return Err("Choose a new absolute destination".into());
+    }
+    let status = std::process::Command::new("git")
+        .args(["clone", "--quiet", "--", repo])
+        .arg(&dest)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ALLOW_PROTOCOL", "https")
+        .output()
+        .map_err(text)?
+        .status;
+    if !status.success() {
+        return Err("Could not clone repository".into());
+    }
+    Ok(dest)
+}
+
+fn create(
+    home: &mut Coordinator,
+    name: Option<&str>,
+    folder: Option<PathBuf>,
+    repo: Option<String>,
+) -> Result<Value, String> {
+    orbist_trace::skip!("add_project and the navigation commit record project creation");
+    let path = match repo {
+        Some(url) => Some(clone_repo(&url, folder)?),
+        None => folder,
+    };
+    let Some(path) = path.filter(|p| p.is_absolute() && p.is_dir()) else {
+        return go(
+            home,
+            NavigationTarget::Global,
+            Destination::Folder,
+            name.map(String::from),
+        );
+    };
+    let id = crate::settings::add_project(
+        home,
+        path.to_str().ok_or("Invalid path")?,
+        name.unwrap_or_default(),
+        name,
+    )?;
+    if !work::project_enabled(home, id).map_err(text)? {
+        return Err("Project unavailable".into());
+    }
+    go(home, NavigationTarget::Project(id), Destination::Home, None)
+}
 
 pub(super) fn handle(
     home: &mut Coordinator,
@@ -63,10 +141,18 @@ pub(super) fn handle(
     request: Request,
 ) -> Result<Value, String> {
     orbist_trace::skip!("Navigation and summary commits record the action");
-    let Request { action, name, .. } = request;
+    let Request {
+        action,
+        name,
+        folder,
+        repo,
+    } = request;
     let name = name.as_deref().map(str::trim).filter(|s| !s.is_empty());
     if name.is_some_and(|s| s.len() > 256 || s.chars().any(char::is_control)) {
         return Err("Invalid project name".into());
+    }
+    if matches!(action, Action::Create) {
+        return create(home, name, folder, repo);
     }
     let view = view::read(home).map_err(text)?;
     let summary = matches!(action, Action::Progress | Action::Usage);
@@ -126,7 +212,7 @@ pub(super) fn handle(
             .map_err(text)?;
             return Ok(json!({"card":id,"summary":lead}));
         }
-        Action::Create => return Err(OWNER_ONLY.into()),
+        Action::Create => return Err("Missing folder".into()),
     };
     go(home, selected[0].target, destination, None)
 }
