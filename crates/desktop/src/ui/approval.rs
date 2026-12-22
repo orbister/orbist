@@ -262,7 +262,11 @@ fn measured_preview(
         let remaining = handle.max_offset().y + handle.offset().y + clipped;
         let row = size_of(18.0).to_pixels(window.rem_size());
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let hidden = (f32::from(remaining) / f32::from(row)).ceil() as usize;
+        let hidden = if remaining <= px(0.5) {
+            0
+        } else {
+            (f32::from(remaining) / f32::from(row)).ceil() as usize
+        };
         let measured = (fp.clone(), hidden, expanded);
         let _updated = entity.update(cx, |shell, cx| {
             if shell.approval_preview.as_ref() != Some(&measured) {
@@ -375,7 +379,6 @@ fn meta_row(card: &Card, inline: bool) -> AnyElement {
         theme::muted()
     };
     let meta = meta_line(card);
-    let rtl = &*rust_i18n::locale() == "ar";
     let row = control(
         SharedString::from(if inline {
             "approval-meta-inline"
@@ -394,39 +397,21 @@ fn meta_row(card: &Card, inline: bool) -> AnyElement {
     .text_size(size_of(12.0))
     .text_color(risk_color)
     .child(icon(risk.icon, 13.0, risk_color));
-    if rtl {
-        let mut children = Vec::new();
-        for (idx, part) in meta_parts(card).into_iter().enumerate() {
-            if idx > 0 {
-                children.push(div().flex_none().child("·").into_any_element());
-            }
-            let selector = part.clone();
-            children.push(
-                div()
-                    .min_w_0()
-                    .debug_selector(move || selector)
-                    .child(part)
-                    .into_any_element(),
-            );
+    let mut children = Vec::new();
+    for (idx, part) in meta_parts(card).into_iter().enumerate() {
+        if idx > 0 {
+            children.push(div().flex_none().child("·").into_any_element());
         }
-        row.children(children).into_any_element()
-    } else {
-        let mut children = Vec::new();
-        for (idx, part) in meta_parts(card).into_iter().enumerate() {
-            if idx > 0 {
-                children.push(div().flex_none().child("·").into_any_element());
-            }
-            let selector = part.clone();
-            children.push(
-                div()
-                    .min_w_0()
-                    .debug_selector(move || selector)
-                    .child(part)
-                    .into_any_element(),
-            );
-        }
-        row.children(children).into_any_element()
+        let selector = part.clone();
+        children.push(
+            div()
+                .min_w_0()
+                .debug_selector(move || selector)
+                .child(part)
+                .into_any_element(),
+        );
     }
+    row.children(children).into_any_element()
 }
 
 fn reply_row(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> AnyElement {

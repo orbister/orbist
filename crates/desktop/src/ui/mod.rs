@@ -236,6 +236,7 @@ pub struct Shell {
     results_scroll: ScrollHandle,
     card_guard: crate::card_guard::CardGuardState,
     press_state: CardPressState,
+    rendered_once: std::cell::Cell<bool>,
     card_clock_start: std::time::Instant,
     card_clock_offset_ms: u64,
     card_focus: FocusHandle,
@@ -383,6 +384,7 @@ impl Shell {
             results_scroll: ScrollHandle::new(),
             card_guard: crate::card_guard::CardGuardState::default(),
             press_state: CardPressState::default(),
+            rendered_once: std::cell::Cell::new(false),
             card_clock_start: std::time::Instant::now(),
             card_clock_offset_ms: 0,
             card_focus: cx.focus_handle(),
@@ -1082,11 +1084,33 @@ impl Shell {
         orbist_trace::skip!("Classifies current keyboard field and IME composition state");
         if self.is_ime_composing(cx) {
             crate::card_guard::FieldState::Composing
-        } else if Self::any_field_focused(window) {
+        } else if self.any_field_focused_safe(window, cx) {
             crate::card_guard::FieldState::Focused
         } else {
             crate::card_guard::FieldState::Clear
         }
+    }
+
+    fn any_field_focused_safe(&self, window: &Window, cx: &App) -> bool {
+        orbist_trace::skip!("Avoids GPUI context_stack panic before the first rendered frame");
+        if self.rendered_once.get() {
+            return Self::any_field_focused(window);
+        }
+        [
+            &self.composer,
+            &self.reply,
+            &self.query,
+            &self.steering,
+            &self.browser_field,
+            &self.browser_password,
+            &self.joining.link,
+            &self.new_folder,
+            &self.new_goal,
+            &self.wording,
+        ]
+        .into_iter()
+        .any(|field| field.focus_handle(cx).is_focused(window))
+            || self.forms.any_focused(window, cx)
     }
 
     fn draft_state(&self, cx: &App) -> crate::card_guard::DraftState {
@@ -1169,10 +1193,11 @@ impl Shell {
                 let position = position.unwrap_or_else(|| self.deck.position(&cards));
                 self.deck.select(&cards, position);
                 self.load_reply(window, cx);
-                let fp = self
-                    .deck
-                    .current(&cards)
-                    .map(crate::card_guard::card_fingerprint);
+                let current = self.deck.current(&cards);
+                if let Some(card) = current {
+                    self.announced_waiting.insert(card.id.clone());
+                }
+                let fp = current.map(crate::card_guard::card_fingerprint);
                 if open_source == crate::card_guard::OpenSource::Automatic {
                     self.card_guard.open_automatic(fp, now);
                 } else {
@@ -1281,6 +1306,9 @@ impl Shell {
             match (self.session.focus(), self.session.overlay()) {
                 (_, Some(Overlay::Search)) => self.query.focus_handle(cx).focus(window, cx),
                 (_, Some(Overlay::Connect)) => self.joining.link.focus_handle(cx).focus(window, cx),
+                (_, Some(Overlay::Cards)) if matches!(self.session.stage(), Stage::Viewer(_)) => {
+                    self.root_focus.focus(window, cx);
+                }
                 (_, Some(Overlay::Cards)) => self.card_focus.focus(window, cx),
                 (Focus::Composer, _) => self.composer.focus_handle(cx).focus(window, cx),
                 _ => self.root_focus.focus(window, cx),
@@ -1581,7 +1609,7 @@ impl Shell {
         self.press_state.pending_press = Some(CardPress {
             key,
             card,
-            _position: position,
+            position,
             bounds,
             at_ms: now,
             age_at_down_ms: age,
@@ -1603,9 +1631,11 @@ impl Shell {
             return Some(route);
         }
         let current_bounds = self.press_state.button_bounds.get(key).copied();
-        let moved = press
-            .as_ref()
-            .is_some_and(|p| self.press_state.moved_at > p.at_ms || current_bounds != p.bounds);
+        let moved = press.as_ref().is_some_and(|p| {
+            self.press_state.moved_at > p.at_ms
+                || current_bounds != p.bounds
+                || p.bounds.is_some_and(|b| !b.contains(&p.position))
+        });
         let record = press.as_ref().map(|p| crate::card_guard::CardPressRecord {
             button_key: p.key.clone(),
             card: p.card.clone(),
@@ -4378,6 +4408,7 @@ impl Render for Shell {
             Some(Overlay::Connect) => Some(first_run::connect_overlay(self, cx)),
             Some(Overlay::Settings) | None => None,
         };
+        let entity = cx.weak_entity();
         div()
             .key_context(ROOT)
             .track_focus(&self.root_focus)
@@ -4388,6 +4419,19 @@ impl Render for Shell {
             .bg(theme::void())
             .text_color(theme::text())
             .font_family(theme::sans())
+            .child(
+                gpui::canvas(
+                    move |_, _, cx| {
+                        let _updated = entity.update(cx, |shell, _| {
+                            shell.rendered_once.set(true);
+                        });
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .w(px(0.0))
+                .h(px(0.0)),
+            )
             .on_action(cx.listener(|shell, _: &Open, window, cx| shell.open_focused(window, cx)))
             .on_action(cx.listener(|shell, _: &RetryService, _, cx| shell.retry_service(cx)))
             .on_action(cx.listener(|shell, _: &PreviousItem, window, cx| {
@@ -4452,7 +4496,7 @@ struct DecisionButton {
 struct CardPress {
     key: String,
     card: crate::card_guard::CardFingerprint,
-    _position: gpui::Point<gpui::Pixels>,
+    position: gpui::Point<gpui::Pixels>,
     bounds: Option<gpui::Bounds<gpui::Pixels>>,
     at_ms: u64,
     age_at_down_ms: u64,

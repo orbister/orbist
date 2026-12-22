@@ -2556,6 +2556,7 @@ fn completion_card_opens_automatically_and_notification_focuses_it(cx: &mut Test
             shell.focus_root_for_test(window, cx);
         });
     });
+    cx.run_until_parked();
     first.seed(|engine| {
         let run = desktop::Run {
             task: "t2".into(),
@@ -2579,6 +2580,7 @@ fn completion_card_opens_automatically_and_notification_focuses_it(cx: &mut Test
             )
             .expect("seed second done run");
     });
+    first.settle();
     for _ in 0..3 {
         cx.executor().advance_clock(Duration::from_secs(2));
         cx.run_until_parked();
@@ -2654,7 +2656,6 @@ fn waiting_task_detail_shows_inline_decision_and_resolves_approval(cx: &mut Test
         shell.update(cx, |shell, cx| {
             shell.tick(window, cx);
             shell.open_overlay(Overlay::TaskDetail("t1".into()), window, cx);
-            shell.advance_card_clock_for_test(orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
         });
     });
     cx.run_until_parked();
@@ -2665,6 +2666,11 @@ fn waiting_task_detail_shows_inline_decision_and_resolves_approval(cx: &mut Test
             "Allow once, ⏎",
         ],
     );
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            shell.advance_card_clock_for_test(orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
+        });
+    });
     click(cx, "Allow once, ⏎");
     first.settle();
     let remaining_after_allow = first.seed(|engine| {

@@ -650,12 +650,17 @@ fn approval_200_line_command_scrolls_by_keyboard_with_buttons_visible(cx: &mut T
     );
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.update(|_, cx| shell.update(cx, |shell, _| shell.advance_card_clock_for_test(501)));
     assert!(shell.read_with(cx, |shell, _| {
         shell
             .current_card()
             .is_some_and(|c| !shell.is_card_armed(&c))
     }));
+    assert!(
+        !common::seen(cx, "Scroll to the end or show all lines before allowing."),
+        "second card command must be completely visible before Allow once"
+    );
     common::click(cx, "Allow once");
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.deck().answer("t2")),
@@ -1250,7 +1255,7 @@ fn ctrl_j_opens_newly_arrived_waiting_card_not_deck_current(cx: &mut TestAppCont
         "Ctrl+J must open the newly arrived waiting card, not the previous deck current"
     );
     cx.update(|_, cx| shell.update(cx, |shell, _| shell.advance_card_clock_for_test(501)));
-    let at = common::center_of(cx, "Allow once");
+    let at = common::center_of(cx, "Allow once, ⏎");
     cx.update(|window, cx| {
         window.dispatch_event(
             gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
@@ -1521,9 +1526,11 @@ fn unarmed_auto_card_single_click_after_grace_answers(cx: &mut TestAppContext) {
     let workdir = folder.path().join("work");
     std::fs::create_dir_all(&workdir).expect("work directory");
     seed_run(&first, "t1", &workdir);
+    let _posted = watch(&shell, cx);
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| shell.focus_root_for_test(window, cx));
     });
+    cx.run_until_parked();
     first.seed(|engine| {
         let _ = desktop::request_approval(
             engine,
@@ -1536,8 +1543,19 @@ fn unarmed_auto_card_single_click_after_grace_answers(cx: &mut TestAppContext) {
         .expect("seed approval");
     });
     first.settle();
-    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.tick(window, cx)));
-    cx.run_until_parked();
+    for _ in 0..3 {
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        overlay(&shell, cx),
+        Some(orbist_desktop::session::Overlay::Cards),
+        "idle arriving card must open automatically"
+    );
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.card_open_source()),
+        orbist_desktop::card_guard::OpenSource::Automatic
+    );
     let card = shell.read_with(cx, |shell, _| shell.current_card().expect("auto card"));
     assert!(!shell.read_with(cx, |shell, _| shell.is_card_armed(&card)));
     cx.update(|_, cx| {
@@ -1609,9 +1627,11 @@ fn keyboard_click_on_unarmed_auto_card_does_not_answer(cx: &mut TestAppContext) 
     let workdir = folder.path().join("work");
     std::fs::create_dir_all(&workdir).expect("work directory");
     seed_run(&first, "t1", &workdir);
+    let _posted = watch(&shell, cx);
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| shell.focus_root_for_test(window, cx));
     });
+    cx.run_until_parked();
     first.seed(|engine| {
         let _ = desktop::request_approval(
             engine,
@@ -1624,8 +1644,15 @@ fn keyboard_click_on_unarmed_auto_card_does_not_answer(cx: &mut TestAppContext) 
         .expect("seed approval");
     });
     first.settle();
-    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.tick(window, cx)));
-    cx.run_until_parked();
+    for _ in 0..3 {
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        overlay(&shell, cx),
+        Some(orbist_desktop::session::Overlay::Cards),
+        "idle arriving card must open automatically"
+    );
     let card = shell.read_with(cx, |shell, _| shell.current_card().expect("auto card"));
     assert!(!shell.read_with(cx, |shell, _| shell.is_card_armed(&card)));
     cx.update(|_, cx| {
@@ -1637,19 +1664,58 @@ fn keyboard_click_on_unarmed_auto_card_does_not_answer(cx: &mut TestAppContext) 
         orbist_desktop::card_guard::CARD_SETTLE_MS + 1,
     ));
     cx.run_until_parked();
-    common::tab_to(cx, "Allow once");
-    assert!(!shell.read_with(cx, |shell, _| shell.is_card_armed(&card)));
     press(cx, "enter");
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.deck().answer(&card.id)),
         None,
-        "Enter on an unarmed button must not answer"
+        "Enter on an unarmed auto-opened card must not answer"
     );
     press(cx, "space");
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.deck().answer(&card.id)),
         None,
-        "Space on an unarmed button must not answer"
+        "Space on an unarmed auto-opened card must not answer"
+    );
+}
+
+#[gpui::test]
+fn unarmed_turned_card_blocks_keys_and_accepts_single_click(cx: &mut TestAppContext) {
+    let _locale = lock_locale();
+    orbist_desktop::locale::choose("English");
+    let first_card = approval_card(Some("echo one"), Some("writes"));
+    let mut second_card = approval_card(Some("echo two"), Some("writes"));
+    second_card.id = "t2".into();
+    second_card.task = Some("t2".into());
+    let (shell, cx) = common::open_cards(cx, vec![first_card, second_card]);
+    press(cx, &common::primary_key("shift-]"));
+    let turned = shell.read_with(cx, |shell, _| shell.current_card().expect("second card"));
+    assert!(!shell.read_with(cx, |shell, _| shell.is_card_armed(&turned)));
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            shell.advance_card_clock_for_test(orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
+        });
+    });
+    cx.executor().advance_clock(Duration::from_millis(
+        orbist_desktop::card_guard::CARD_SETTLE_MS + 1,
+    ));
+    cx.run_until_parked();
+    press(cx, "enter");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer(&turned.id)),
+        None,
+        "Enter on an unarmed turned card must not answer"
+    );
+    press(cx, "space");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer(&turned.id)),
+        None,
+        "Space on an unarmed turned card must not answer"
+    );
+    common::click(cx, "Allow once");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer(&turned.id)),
+        Some(orbist_desktop::deck::Answer::Action(0)),
+        "mouse click on settled unarmed card answers once"
     );
 }
 

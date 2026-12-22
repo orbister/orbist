@@ -1,4 +1,4 @@
-use gpui::{AppContext, ClipboardItem, Context, Entity, Subscription, Window};
+use gpui::{AppContext, ClipboardItem, Context, Entity, Focusable, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
 
 use super::Shell;
@@ -102,8 +102,8 @@ impl Forms {
         }
     }
 
-    pub fn is_composing(&self, cx: &gpui::App) -> bool {
-        orbist_trace::skip!("Checks IME composition across every settings form input");
+    fn inputs(&self) -> [&Entity<InputState>; 32] {
+        orbist_trace::skip!("Lists every settings form input for focus and IME checks");
         [
             &self.mcp_name,
             &self.endpoint,
@@ -138,8 +138,20 @@ impl Forms {
             &self.shared_instructions,
             &self.private_instructions,
         ]
-        .into_iter()
-        .any(|field| field.read(cx).is_composing())
+    }
+
+    pub fn is_composing(&self, cx: &gpui::App) -> bool {
+        orbist_trace::skip!("Checks IME composition across every settings form input");
+        self.inputs()
+            .into_iter()
+            .any(|field| field.read(cx).is_composing())
+    }
+
+    pub fn any_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+        orbist_trace::skip!("Checks keyboard focus across every settings form input");
+        self.inputs()
+            .into_iter()
+            .any(|field| field.focus_handle(cx).is_focused(window))
     }
 
     pub(super) fn translate_placeholders(&self, window: &mut Window, cx: &mut Context<Shell>) {
