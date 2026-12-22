@@ -509,10 +509,26 @@ mod recovery {
             let cards = desktop::task_cards(&mut coord, &TaskId(task.into()), Some(run)).unwrap();
             let card = cards.iter().find(|c| c.id.starts_with("pool/")).unwrap();
             assert!(card.lead.contains("Switch to Design team"), "{card:?}");
+            execution::set_use_on(&mut Journal(&mut coord), "other", &["999"]).unwrap();
+            let cards = desktop::task_cards(&mut coord, &TaskId(task.into()), Some(run)).unwrap();
+            assert!(cards.iter().any(|card| card.id.starts_with("pool/")
+                && card.pool_switch.is_none()
+                && card.lead.contains("not allowed")));
+            assert!(!desktop::switch_held_account(&mut coord, task, "other", 12).unwrap());
+            execution::set_task_project(&mut Journal(&mut coord), task, "global").unwrap();
+            execution::set_use_on(&mut Journal(&mut coord), "other", &["global"]).unwrap();
             drop(coord);
             let mut coord = reopen(setup);
             assert!(!desktop::switch_held_account(&mut coord, task, "Design team", 12).unwrap());
             assert!(desktop::switch_held_account(&mut coord, task, "other", 12).unwrap());
+            execution::set_use_on(&mut Journal(&mut coord), "other", &["999"]).unwrap();
+            let cards = desktop::task_cards(&mut coord, &TaskId(task.into()), Some(run)).unwrap();
+            assert!(cards.iter().any(|card| card.id.starts_with("pool/")
+                && card.pool_switch.is_none()
+                && card.lead.contains("not allowed")));
+            assert!(!desktop::switch_held_account(&mut coord, task, "other", 12).unwrap());
+            execution::set_task_project(&mut Journal(&mut coord), task, "global").unwrap();
+            execution::set_use_on(&mut Journal(&mut coord), "other", &["global"]).unwrap();
             drop(coord);
             let mut coord = reopen(setup);
             assert!(!desktop::switch_held_account(&mut coord, task, "other", 12).unwrap());

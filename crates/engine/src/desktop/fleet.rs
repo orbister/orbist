@@ -785,13 +785,6 @@ pub(super) fn place(
     };
     let attempt = next_attempt(home, &task.id).ok_or(ReplicaError::Contested)?;
     let profile = choices[node.0.as_str()].clone();
-    match host::account_capacity(home, &profile.account, None)? {
-        host::Capacity::Spent => return hold(home, run, host::ACCOUNT_HOLD),
-        host::Capacity::Busy => {
-            return hold(home, run, "Account capacity reserved by another turn.");
-        }
-        host::Capacity::Ready => {}
-    }
     let order = task_order(home, &policy, &task, node, &profile, attempt)?;
     if !admit_order(home, &task, &order)? {
         return hold(
@@ -825,6 +818,13 @@ fn dispatch(home: &mut Coordinator, run: &Run, order: Order) -> Result<bool, Rep
         detail: "Assigned. Waiting for the provider to start.".into(),
         ..run.clone()
     };
+    match host::account_capacity(home, &order.profile.account, None)? {
+        host::Capacity::Spent => return hold(home, run, host::ACCOUNT_HOLD),
+        host::Capacity::Busy => {
+            return hold(home, run, "Account capacity reserved by another turn.");
+        }
+        host::Capacity::Ready => {}
+    }
     let change = journal::put(format!("{}{}", host::RUNS, run.task), &assigned)?;
     match home.dispatch_order(order, &[change]) {
         Ok(()) => Ok(true),

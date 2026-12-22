@@ -2114,3 +2114,4 @@ _version: 1
 "Allow ${amount} more": "السماح بمبلغ إضافي ${amount}"
 "Budget reached for {task} · ${spent} of ${limit} · Limits": "بلغت {task} الحد · ${spent} من ${limit} · الحدود"
 "Usage unknown for {task} · limit ${limit}": "إنفاق {task} غير معروف · الحد ${limit}"
+"Saved key status": "حالة المفتاح المحفوظ"

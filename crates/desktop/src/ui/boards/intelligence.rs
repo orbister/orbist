@@ -1072,7 +1072,7 @@ fn connection_check_row(state: &PageState, cx: &mut Context<Shell>) -> AnyElemen
     let test_note = state.system1_test.as_deref().unwrap_or(tr!(
         "Checks local key readiness only. Never submits samples silently."
     ));
-    row(format!("row-{}", tr!("Connection check")))
+    row(format!("row-{}", tr!("Saved key status")))
         .child(super::super::common::glyph("check", 16.0, theme::muted()))
         .child(
             div()
@@ -1082,12 +1082,12 @@ fn connection_check_row(state: &PageState, cx: &mut Context<Shell>) -> AnyElemen
                 .flex_col()
                 .gap(px(3.0))
                 .child(
-                    label(tr!("Connection check")).child(
+                    label(tr!("Saved key status")).child(
                         div()
                             .min_w_0()
                             .text_size(size_of(14.0))
                             .font_weight(gpui::FontWeight::MEDIUM)
-                            .child(tr!("Connection check")),
+                            .child(tr!("Saved key status")),
                     ),
                 )
                 .child(label(test_note.to_owned()).child(quiet(test_note.to_owned()))),
@@ -1343,52 +1343,77 @@ fn append_switches(
     }
 }
 
-fn sample_comparison(config: Option<&System1Config>) -> AnyElement {
-    orbist_trace::skip!("Pure local before/after estimate without external calls");
-    let enabled = config.is_some_and(|c| c.enabled);
-    let compress = config.is_some_and(|c| c.compress);
-    let prune = config.is_some_and(|c| c.prune);
-    let skills = config.is_some_and(|c| c.skills);
-    let before_tokens: u64 = 18_400;
-    let saved_compress: u64 = if enabled && compress { 6_200 } else { 0 };
-    let saved_prune: u64 = if enabled && prune { 2_100 } else { 0 };
-    let saved_skills: u64 = if enabled && skills { 1_300 } else { 0 };
-    let after_tokens = before_tokens.saturating_sub(saved_compress + saved_prune + saved_skills);
-    let tools_text = if enabled && prune {
-        tr!("38 → 12 tools (pruned 26 unused)")
+fn sample_comparison(
+    config: Option<&System1Config>,
+    state: &PageState,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Run the real local schema pruner on the selected sample");
+    let choices = [tr!("Build something new"), tr!("Review local edits")];
+    let selected = usize::from(state.sample_review);
+    let picker = dropdown(
+        tr!("Sample task"),
+        choices[selected],
+        choices
+            .iter()
+            .enumerate()
+            .map(|(i, name)| ((*name).to_owned(), Intent::SampleReview(i == 1)))
+            .collect(),
+        state,
+        cx,
+    );
+    let names = if state.sample_review {
+        &["git_diff", "read_file", "review_comments", "list_files"][..]
     } else {
-        tr!("38 → 38 tools (no pruning)")
+        &[
+            "create_file",
+            "write_file",
+            "read_file",
+            "run_tests",
+            "list_files",
+        ][..]
     };
-    let delta_text = if enabled {
-        tr!(
-            "{before} → {after} tokens (est. net saved, no paid call made)",
-            before = before_tokens,
-            after = after_tokens
-        )
-    } else {
-        tr!("System 1 is off · 18,400 → 18,400 tokens (baseline)").to_owned()
+    let schemas=names.iter().map(|name| format!(r#"{{"name":"{name}","inputSchema":{{"type":"object","properties":{{"path":{{"type":"string"}}}}}}}}"#)).collect::<Vec<_>>();
+    let tools = names
+        .iter()
+        .zip(&schemas)
+        .map(|(name, schema)| orbist_system1::Tool {
+            name: (*name).to_owned(),
+            schema_bytes: u32::try_from(schema.len()).unwrap_or(u32::MAX),
+            relevance: orbist_system1::relevance(names[0], name, schema),
+        })
+        .collect::<Vec<_>>();
+    let pruning = config.is_some_and(|c| c.enabled && c.prune);
+    let policy = orbist_system1::PrunePolicy {
+        max_bytes: if pruning { 256 } else { u32::MAX },
+        required: vec![names[0].into()],
+        called: vec![],
     };
+    let kept = orbist_system1::prune(&tools, &policy);
+    let delivered = kept
+        .iter()
+        .map(|i| schemas[*i].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let savings = orbist_system1::savings(&schemas.join("\n"), &delivered);
+    let delta_text = tr!(
+        "{before} → {after} tokens (est. net saved, no paid call made)",
+        before = savings.before,
+        after = savings.after
+    );
     let cost = tr!(
         "Estimated cost at $1 per million tokens · ${before} → ${after}",
-        before = "0.0184",
-        after = format!("0.{:04}", after_tokens / 100)
+        before = orbist_engine::execution::limits::format_budget_usd(savings.before),
+        after = orbist_engine::execution::limits::format_budget_usd(savings.after)
     );
-    let mut changes = Vec::new();
-    if saved_compress > 0 {
-        changes.push(tr!("Compressed build logs (diagnostics preserved)"));
-    }
-    if saved_prune > 0 {
-        changes.push(tr!("Pruned unused MCP tool schemas"));
-    }
-    if saved_skills > 0 {
-        changes.push(tr!("Injected only prompt-relevant skill descriptions"));
-    }
-    let what_changed = if changes.is_empty() {
-        tr!("No optimizations applied in this preview.").to_owned()
+    let tools_text = format!("{} → {}", tools.len(), kept.len());
+    let changes = if kept.len() < tools.len() {
+        tr!("Pruned unused MCP tool schemas")
     } else {
-        changes.join(" · ")
+        tr!("No optimizations applied in this preview.")
     };
     divided([
+        row(tr!("Sample task")).child(picker).into_any_element(),
         row(delta_text.clone())
             .child(titled(
                 tr!("Tokens (local estimate)").to_owned(),
@@ -1396,11 +1421,11 @@ fn sample_comparison(config: Option<&System1Config>) -> AnyElement {
             ))
             .into_any_element(),
         row(cost.clone()).child(quiet(cost)).into_any_element(),
-        row(tools_text)
-            .child(titled(tr!("MCP tools").to_owned(), tools_text.to_owned()))
+        row(tools_text.clone())
+            .child(titled(tr!("MCP tools").to_owned(), tools_text))
             .into_any_element(),
-        row(what_changed.clone())
-            .child(titled(tr!("What changed").to_owned(), what_changed))
+        row(changes)
+            .child(titled(tr!("What changed").to_owned(), changes.to_owned()))
             .into_any_element(),
     ])
     .into_any_element()
@@ -2323,6 +2348,8 @@ pub fn view(
                     .system1
                     .as_ref()
                     .map(|s| s.pending.as_ref().unwrap_or(&s.effective)),
+                state,
+                cx,
             ),
         ));
         let learning = shell.sources().fleet().learning;

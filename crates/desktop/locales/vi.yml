@@ -2063,3 +2063,4 @@ _version: 1
 "Allow ${amount} more": "Cho phép thêm ${amount}"
 "Budget reached for {task} · ${spent} of ${limit} · Limits": "{task} đã hết ngân sách · ${spent} trên ${limit} · Hạn mức"
 "Usage unknown for {task} · limit ${limit}": "Chưa rõ chi phí {task} · hạn mức ${limit}"
+"Saved key status": "Trạng thái khóa đã lưu"

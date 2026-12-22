@@ -2063,3 +2063,4 @@ _version: 1
 "Allow ${amount} more": "追加で${amount}を許可"
 "Budget reached for {task} · ${spent} of ${limit} · Limits": "{task} の予算到達 · ${limit} のうち ${spent} · 上限"
 "Usage unknown for {task} · limit ${limit}": "{task} の使用量不明 · 上限 ${limit}"
+"Saved key status": "保存済みキーの状態"

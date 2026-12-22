@@ -1,4 +1,5 @@
 mod operation;
+pub mod spending;
 
 pub use operation::{Grant, Lifetime, Operation, Outdated, Review, decide};
 

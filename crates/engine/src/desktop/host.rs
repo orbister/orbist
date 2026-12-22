@@ -340,6 +340,7 @@ pub fn switch_held_account(
     };
     if run.state != RunState::WaitingOnUser
         || recovery_state(home, task)? != RecoveryState::Interrupted
+        || !execution::in_scope(&Journal(home), target, task)?
         || !pool_logins(home, &run.provider)?
             .iter()
             .any(|id| id == target)

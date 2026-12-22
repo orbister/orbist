@@ -149,7 +149,10 @@ fn pool_card(journal: &Journal<'_>, task: &TaskId) -> Result<Option<CardView>, R
     let Some(held) = execution::assignment(journal, &task.0)?.filter(|a| a.held) else {
         return Ok(None);
     };
-    let pool_switch = if let Some(id) = execution::switch_offer(&held) {
+    let offered = execution::switch_offer(&held);
+    let pool_switch = if let Some(id) = offered
+        && execution::in_scope(journal, id, &task.0)?
+    {
         let label = execution::pool_account(journal, id)?
             .metrics
             .remove("label")
@@ -163,6 +166,7 @@ fn pool_card(journal: &Journal<'_>, task: &TaskId) -> Result<Option<CardView>, R
     };
     let lead = match &pool_switch {
         Some(offer) => format!("Account pool on hold. Switch to {}", offer.label),
+        None if offered.is_some() => "Account not allowed for this project".to_owned(),
         None => held.blocked.map_or_else(
             || "Account pool on hold.".to_owned(),
             |reason| format!("Account pool on hold. {reason}."),

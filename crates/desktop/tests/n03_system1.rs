@@ -510,10 +510,14 @@ mod recorded {
                 "Configure a provider in system1-providers.json on this computer first.",
                 "Enable System 1, off",
                 "Applied revision 0",
-                "Connection check",
+                "Saved key status",
                 "Sample comparison · local estimate",
             ],
         );
+        assert_seen(cx, &["5 → 5"]);
+        click(cx, "Sample task: Build something new");
+        click(cx, "Sample task option: Review local edits");
+        assert_seen(cx, &["4 → 4"]);
         click(cx, "Decision & extraction chain: Cheapest slotted");
         click(
             cx,

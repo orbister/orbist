@@ -2044,3 +2044,4 @@ _version: 1
 "Allow ${amount} more": "再允许 ${amount}"
 "Budget reached for {task} · ${spent} of ${limit} · Limits": "{task} 已达预算 · ${spent} / ${limit} · 限额"
 "Usage unknown for {task} · limit ${limit}": "{task} 用量未知 · 限额 ${limit}"
+"Saved key status": "已保存密钥状态"

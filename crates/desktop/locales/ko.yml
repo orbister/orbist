@@ -2063,3 +2063,4 @@ _version: 1
 "Allow ${amount} more": "${amount} 추가 허용"
 "Budget reached for {task} · ${spent} of ${limit} · Limits": "{task} 예산 도달 · ${limit} 중 ${spent} · 한도"
 "Usage unknown for {task} · limit ${limit}": "{task} 사용량 알 수 없음 · 한도 ${limit}"
+"Saved key status": "저장된 키 상태"

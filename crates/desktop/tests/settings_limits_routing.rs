@@ -154,7 +154,7 @@ fn system1_setup_wizard_handles_missing_key_and_cancel(cx: &mut TestAppContext) 
         &[
             "API key (off until setup)",
             "Sample comparison · local estimate",
-            "Connection check",
+            "Saved key status",
         ],
     );
     click(cx, "Enable System 1, off");

@@ -252,6 +252,7 @@ pub enum Intent {
     System1SaveAndEnable,
     System1CancelSetup,
     System1TestConnection,
+    SampleReview(bool),
     EditBudget,
     CancelBudget,
     SaveBudget,
@@ -423,6 +424,7 @@ pub struct PageState {
     pub custom_endpoint: bool,
     pub pi_provider: Option<&'static str>,
     pub vault_notice: Option<String>,
+    pub sample_review: bool,
     pub budget_editing: bool,
     pub budget_error: Option<String>,
     pub system1_setup: Option<System1Setup>,
@@ -506,6 +508,7 @@ impl Default for PageState {
             custom_endpoint: false,
             pi_provider: None,
             vault_notice: None,
+            sample_review: false,
             budget_editing: false,
             budget_error: None,
             system1_setup: None,
@@ -845,6 +848,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
                 }
             }
         }
+        Intent::SampleReview(review) => state.sample_review = *review,
         Intent::EditBudget => {
             state.budget_editing = true;
             state.budget_error = None;

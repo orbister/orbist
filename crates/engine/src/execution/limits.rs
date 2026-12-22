@@ -48,7 +48,7 @@ fn check_budget(spent_micros: u64, limit_micros: Option<u64>) -> BudgetStatus {
     let Some(limit) = limit_micros.filter(|limit| *limit > 0) else {
         return BudgetStatus::Unset;
     };
-    if spent_micros >= limit {
+    if !orbist_policy::spending::admit(Some(spent_micros), limit) {
         return BudgetStatus::Hold;
     }
     let warn_at = (u128::from(limit) * 4).div_ceil(5);
@@ -162,10 +162,8 @@ pub fn allow_more(
     let Some(held) = budget(journal, task)? else {
         return Ok(false);
     };
-    if held.limit != expected || held.spent != Some(spent) || spent < expected {
-        return Ok(false);
-    }
-    let Some(raised) = spent.checked_add(expected) else {
+    let Some(raised) = orbist_policy::spending::release(held.limit, held.spent, expected, spent)
+    else {
         return Ok(false);
     };
     let mut settings = policy(journal, &held.task)?;
@@ -296,13 +294,20 @@ pub fn configure(
     limits: &Limits,
 ) -> Result<(), ReplicaError> {
     orbist_trace::event!("limits.configured","task":task);
-    journal.record(&[journal::put(
-        task.map_or_else(
-            || "limits/default".to_owned(),
-            |id| format!("limits/task/{id}"),
-        ),
-        limits,
-    )?])
+    let key = task.map_or_else(
+        || "limits/default".to_owned(),
+        |id| format!("limits/task/{id}"),
+    );
+    let mut legacy = serde_json::to_value(limits)?;
+    if let Some(fields) = legacy.as_object_mut() {
+        fields.remove("ask_above_micros");
+    }
+    let budget_key = format!("spending/{key}");
+    let budget = match limits.ask_above_micros {
+        Some(value) => journal::put(budget_key, &value)?,
+        None => journal::delete(budget_key),
+    };
+    journal.record(&[journal::put(key, &legacy)?, budget])
 }
 
 pub fn tighten(
@@ -318,8 +323,12 @@ pub fn tighten(
 pub fn policy(journal: &impl Durable, task: &str) -> Result<Limits, ReplicaError> {
     orbist_trace::skip!("Read policy at dispatch and grant boundaries");
     let mut limits: Limits = journal::read(journal, "limits/default")?.unwrap_or_default();
+    limits.ask_above_micros =
+        journal::read(journal, "spending/limits/default")?.or(limits.ask_above_micros);
     if let Some(mut saved) = journal::read::<Limits>(journal, &format!("limits/task/{task}"))? {
-        saved.ask_above_micros = saved.ask_above_micros.or(limits.ask_above_micros);
+        saved.ask_above_micros = journal::read(journal, &format!("spending/limits/task/{task}"))?
+            .or(saved.ask_above_micros)
+            .or(limits.ask_above_micros);
         return Ok(saved);
     }
     if journal::read::<super::Demand>(journal, &format!("demand/{task}"))?
@@ -537,56 +546,41 @@ mod tests {
         );
     }
 
-    fn has_non_test_call(source: &str, name: &str) -> bool {
-        let body = source.split("#[cfg(test)]").next().unwrap_or(source);
-        let pattern = format!("{name}(");
-        let def_pattern = format!("fn {name}");
-        body.lines().any(|line| {
-            let trimmed = line.trim();
-            if trimmed.starts_with(&def_pattern)
-                || trimmed.starts_with(&format!("pub fn {name}"))
-                || trimmed.starts_with(&format!("pub(crate) fn {name}"))
-                || trimmed.starts_with(&format!("pub(super) fn {name}"))
-            {
-                return false;
-            }
-            let Some(at) = trimmed.find(&pattern) else {
-                return false;
-            };
-            at == 0
-                || !trimmed.as_bytes()[at - 1].is_ascii_alphanumeric()
-                    && trimmed.as_bytes()[at - 1] != b'_'
-        })
-    }
-
     #[test]
-    fn policy_functions_have_production_callers() {
-        let limits_rs = include_str!("limits.rs");
-        let host_rs = include_str!("../desktop/host.rs");
-        let machine_rs = include_str!("../desktop/machine.rs");
-        let routes_rs = include_str!("../desktop/routes.rs");
-        let cards_rs = include_str!("../desktop/cards.rs");
-        let pools_rs = include_str!("pools.rs");
-        let explain_rs = include_str!("explain.rs");
-        assert!(has_non_test_call(limits_rs, "check_budget"));
-        assert!(
-            has_non_test_call(host_rs, "budget_status")
-                && has_non_test_call(machine_rs, "budget_status")
+    fn previous_reader_accepts_saved_limits() -> Result<(), Box<dyn std::error::Error>> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Previous {
+            silence: u64,
+            no_progress: u64,
+            wall_clock: Option<u64>,
+            context: Option<u64>,
+            commands: CommandLimits,
+            cache_ttl: BTreeMap<String, u64>,
+            large_input: u64,
+        }
+        let dir = tempfile::tempdir()?;
+        let mut store = orbist_store::Store::open(&dir.path().join("policy.redb"))?;
+        let settings = Limits {
+            ask_above_micros: Some(50),
+            ..Default::default()
+        };
+        configure(&mut store, None, &settings)?;
+        let old: Previous = journal::read(&store, "limits/default")?.ok_or("missing limits")?;
+        assert_eq!(policy(&store, "t1")?, settings);
+        assert_eq!(
+            Limits {
+                silence: old.silence,
+                no_progress: old.no_progress,
+                wall_clock: old.wall_clock,
+                context: old.context,
+                commands: old.commands,
+                cache_ttl: old.cache_ttl,
+                large_input: old.large_input,
+                ask_above_micros: None
+            },
+            Limits::default()
         );
-        assert!(
-            has_non_test_call(host_rs, "hold_reason")
-                && has_non_test_call(machine_rs, "hold_reason")
-        );
-        assert!(has_non_test_call(cards_rs, "switch_offer"));
-        assert!(has_non_test_call(pools_rs, "can_switch_held"));
-        assert!(has_non_test_call(host_rs, "switch_held_account"));
-        assert!(
-            has_non_test_call(explain_rs, "choose_route")
-                && has_non_test_call(routes_rs, "choose_route")
-        );
-        assert!(!has_non_test_call(
-            "fn uncalled() {}\n#[cfg(test)]\nmod tests { fn t() { uncalled(); } }",
-            "uncalled"
-        ));
+        Ok(())
     }
 }

@@ -2117,3 +2117,4 @@ _version: 1
 "Allow ${amount} more": "Allow ${amount} more"
 "Budget reached for {task} · ${spent} of ${limit} · Limits": "Budget reached for {task} · ${spent} of ${limit} · Limits"
 "Usage unknown for {task} · limit ${limit}": "Usage unknown for {task} · limit ${limit}"
+"Saved key status": "Saved key status"

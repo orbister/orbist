@@ -743,8 +743,8 @@ fn total_spend(
             let money = ledger
                 .stamps
                 .get(charge)
-                .and_then(|stamp| stamp.reported_money().or_else(|| stamp.estimated_money()))?;
-            total = total.saturating_add(money);
+                .and_then(|stamp| stamp.reported_money().or_else(|| stamp.estimated_money()));
+            total = orbist_policy::spending::add(Some(total), money)?;
         }
     }
     Some(total)
@@ -764,6 +764,34 @@ pub(super) fn receipts(journal: &impl Durable) -> Result<Vec<Entry>, ReplicaErro
         }
     }
     Ok(entries)
+}
+
+fn system1_charge(
+    ledger: &mut Ledger,
+    op: &Operation,
+    charge: &str,
+    spend: &orbist_system1::Spend,
+) {
+    orbist_trace::skip!("Attribute managed System 1 receipts to the owning task");
+    if matches!(op.source, super::Source::Managed) {
+        ledger
+            .charge_tasks
+            .insert(charge.to_owned(), op.session.clone());
+    }
+    if let Some(amount) = spend.input.and_then(|i| i.checked_add(spend.output?)) {
+        charge_once(ledger, charge, amount, op.timestamp);
+        ledger.stamps.insert(
+            charge.to_owned(),
+            Stamp {
+                at: op.timestamp,
+                money: spend.usd_micros,
+                reported: spend.usd_micros.is_some(),
+                estimated_money: None,
+            },
+        );
+    } else if !ledger.charges.iter().any(|s| s == charge) {
+        ledger.unresolved.insert(charge.to_owned());
+    }
 }
 
 pub fn record_system1(
@@ -846,25 +874,7 @@ pub fn record_system1(
                 charge = turn;
             }
         }
-        if matches!(op.source, super::Source::Managed) {
-            ledger
-                .charge_tasks
-                .insert(charge.to_owned(), op.session.clone());
-        }
-        if let Some(amount) = spend.input.and_then(|i| i.checked_add(spend.output?)) {
-            charge_once(&mut ledger, charge, amount, op.timestamp);
-            ledger.stamps.insert(
-                charge.to_owned(),
-                Stamp {
-                    at: op.timestamp,
-                    money: spend.usd_micros,
-                    reported: spend.usd_micros.is_some(),
-                    estimated_money: None,
-                },
-            );
-        } else if !ledger.charges.iter().any(|s| s == charge) {
-            ledger.unresolved.insert(charge.to_owned());
-        }
+        system1_charge(&mut ledger, op, charge, spend);
     }
     ledger.system1.insert(
         key,

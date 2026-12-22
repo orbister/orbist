@@ -2063,3 +2063,4 @@ _version: 1
 "Allow ${amount} more": "Разрешить ещё ${amount}"
 "Budget reached for {task} · ${spent} of ${limit} · Limits": "Бюджет {task} исчерпан · ${spent} из ${limit} · Лимиты"
 "Usage unknown for {task} · limit ${limit}": "Расход {task} неизвестен · лимит ${limit}"
+"Saved key status": "Состояние сохранённого ключа"

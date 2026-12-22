@@ -2063,3 +2063,4 @@ _version: 1
 "Allow ${amount} more": "Permitir mais ${amount}"
 "Budget reached for {task} · ${spent} of ${limit} · Limits": "Orçamento de {task} atingido · ${spent} de ${limit} · Limites"
 "Usage unknown for {task} · limit ${limit}": "Uso desconhecido de {task} · limite ${limit}"
+"Saved key status": "Estado da chave salva"
