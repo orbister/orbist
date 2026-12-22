@@ -1,14 +1,35 @@
 #![allow(clippy::expect_used)]
 mod common;
 
-use common::{click, open_settings, seen};
+use common::{assert_seen, center_of, click, open_settings, seen};
 use gpui::TestAppContext;
 use orbist_desktop::fixture::FixtureWorkspace;
 use orbist_desktop::pages::SettingsTab;
 use orbist_desktop::session::Panel;
 
+use std::sync::{Mutex, MutexGuard};
+
+static LOCALE: Mutex<()> = Mutex::new(());
+
+struct LocaleGuard(#[allow(dead_code)] MutexGuard<'static, ()>);
+
+impl LocaleGuard {
+    fn lock(language: &str) -> Self {
+        let guard = LOCALE.lock().unwrap_or_else(|e| e.into_inner());
+        orbist_desktop::locale::choose(language);
+        Self(guard)
+    }
+}
+
+impl Drop for LocaleGuard {
+    fn drop(&mut self) {
+        orbist_desktop::locale::choose("English");
+    }
+}
+
 #[gpui::test]
 fn panel_settings_drive_the_rails(cx: &mut TestAppContext) {
+    let _locale = LocaleGuard::lock("English");
     let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Panels);
     click(cx, "Activity: Collapsed");
     click(cx, "Activity: Hidden");
@@ -32,6 +53,7 @@ fn panel_settings_drive_the_rails(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn panels_can_be_moved_and_removed(cx: &mut TestAppContext) {
+    let _locale = LocaleGuard::lock("English");
     let (_, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Panels);
     assert!(seen(cx, "Activity: left rail, Collapsed"));
     click(cx, "Activity: Move");
@@ -46,6 +68,7 @@ fn panels_can_be_moved_and_removed(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn batches_can_open_and_hide(cx: &mut TestAppContext) {
+    let _locale = LocaleGuard::lock("English");
     orbist_trace::skip!("Verify the optional delivery panel from both rails and settings");
     let (shell, cx) = common::open(cx, FixtureWorkspace::sample());
     click(cx, "Batches");
@@ -63,6 +86,7 @@ fn batches_can_open_and_hide(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn independent_rails_follow_window_size_and_keep_the_conversation(cx: &mut TestAppContext) {
+    let _locale = LocaleGuard::lock("English");
     use gpui::{px, size};
     use orbist_desktop::flows::Scale;
     let (shell, cx) = common::open(cx, FixtureWorkspace::every_state());
@@ -141,15 +165,176 @@ fn independent_rails_follow_window_size_and_keep_the_conversation(cx: &mut TestA
 
 #[gpui::test]
 fn german_create_panel_prompt_stays_in_sidebar(cx: &mut TestAppContext) {
+    let _locale = LocaleGuard::lock("English");
     let (shell, cx) = common::open(cx, FixtureWorkspace::sample());
-    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
     orbist_desktop::locale::choose("Deutsch");
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
     shell.update(cx, |shell, cx| shell.toggle_panel(Panel::Tasks, cx));
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let sidebar = cx.debug_bounds("shell-sidebar").expect("sidebar");
     let prompt = cx
         .debug_bounds("Eigenen Bereich erstellen")
         .expect("new panel button");
-    orbist_desktop::locale::choose("English");
     assert!(prompt.left() >= sidebar.left() && prompt.right() <= sidebar.right());
+}
+
+#[gpui::test]
+fn preview_updates_immediately_and_restores_defaults(cx: &mut TestAppContext) {
+    let _locale = LocaleGuard::lock("English");
+    let (_, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Panels);
+    assert_seen(
+        cx,
+        &[
+            "Window preview: 3 left, 3 right",
+            "3 left · 3 right · 1 hidden",
+            "Default layout · On this computer",
+        ],
+    );
+    assert!(center_of(cx, "Window preview: 3 left, 3 right").y < center_of(cx, "Left Top").y);
+
+    click(cx, "Activity: Collapsed");
+    assert_seen(
+        cx,
+        &[
+            "Window preview: 2 left, 3 right",
+            "2 left · 3 right · 2 hidden",
+            "Customized · On this computer",
+        ],
+    );
+
+    click(cx, "Tasks: Move");
+    click(cx, "Tasks: Move");
+    assert_seen(
+        cx,
+        &[
+            "Window preview: 1 left, 4 right",
+            "1 left · 4 right · 2 hidden",
+            "Tasks: right rail, Collapsed",
+        ],
+    );
+
+    click(cx, "Reset to defaults: Reset");
+    assert_seen(
+        cx,
+        &[
+            "Window preview: 3 left, 3 right",
+            "3 left · 3 right · 1 hidden",
+            "Default layout · On this computer",
+            "Tasks: left rail, Collapsed",
+            "Activity: left rail, Collapsed",
+        ],
+    );
+}
+
+#[gpui::test]
+fn panels_fit_narrow_window_and_long_locales_at_150_percent(cx: &mut TestAppContext) {
+    let _locale = LocaleGuard::lock("English");
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Appearance);
+    click(cx, "Size: 150%");
+    common::show_settings(&shell, cx, SettingsTab::Panels);
+    cx.simulate_resize(gpui::size(
+        gpui::px(common::MINIMUM_WINDOW.0),
+        gpui::px(9000.0),
+    ));
+    assert!(center_of(cx, "Left Top").y < center_of(cx, "Right Top").y);
+
+    let mut problems = Vec::new();
+    for language in ["English", "Deutsch", "Tiếng Việt"] {
+        orbist_desktop::locale::choose(language);
+        common::show_settings(&shell, cx, SettingsTab::Panels);
+        cx.simulate_resize(gpui::size(
+            gpui::px(common::MINIMUM_WINDOW.0),
+            gpui::px(9000.0),
+        ));
+        problems.extend(common::containment_problems(
+            cx,
+            &format!("Panels, {language}, 150%, narrow"),
+        ));
+    }
+    orbist_desktop::locale::choose("English");
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+#[gpui::test]
+fn right_rail_remove_controls_fit_when_sidebar_appears(cx: &mut TestAppContext) {
+    let _locale = LocaleGuard::lock("English");
+    let (_, cx) = open_settings(cx, FixtureWorkspace::crowded(), SettingsTab::Panels);
+    for width in [900.0, 999.0, 1000.0] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(4000.0)));
+        let problems = common::containment_problems(cx, &format!("Panels at {width}"));
+        assert!(problems.is_empty(), "{problems:#?}");
+    }
+}
+
+#[gpui::test]
+fn german_shell_at_150_percent_and_1000px_keeps_composer_and_settings(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, px, size};
+    use orbist_desktop::flows::Scale;
+    let _locale = LocaleGuard::lock("English");
+    let (shell, cx) = common::open(cx, FixtureWorkspace::every_state());
+    orbist_desktop::locale::choose("Deutsch");
+    cx.simulate_resize(size(px(1000.0), px(700.0)));
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.set_scale(Scale::Percent(150), window, cx);
+        });
+    });
+    let settings_label = shell.read_with(cx, |shell, _| {
+        shell
+            .keymap()
+            .label(orbist_desktop::keys::Command::Settings)
+    });
+    let mut failures = Vec::new();
+    for (name, open_panel, held) in [
+        ("rest", false, Modifiers::none()),
+        ("panel-open", true, Modifiers::none()),
+        ("ctrl-held", false, Modifiers::control()),
+        ("panel-open-ctrl-held", true, Modifiers::control()),
+    ] {
+        shell.update(cx, |shell, cx| {
+            if (shell.session().panel() == Some(Panel::Tasks)) != open_panel {
+                shell.toggle_panel(Panel::Tasks, cx);
+            }
+        });
+        cx.simulate_modifiers_change(held);
+        if held.modified() {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(320));
+        }
+        cx.run_until_parked();
+        let items = common::laid_out(cx);
+        let find = |selector: &str| {
+            items
+                .iter()
+                .find(|(label, _)| label == selector)
+                .map(|(_, bounds)| *bounds)
+        };
+        let settings = find(&settings_label);
+        let composer = cx.debug_bounds("stage-composer");
+        let input = find("composer-input");
+        let dictation = find("In der Cloud aufzeichnen");
+        eprintln!(
+            "{name}: settings={settings:?} composer={composer:?} input={input:?} dictation={dictation:?}"
+        );
+        match settings {
+            Some(s) if s.left() >= px(0.0) && s.right() <= px(1000.0) => {}
+            other => failures.push(format!("{name}: Settings leaves window: {other:?}")),
+        }
+        match (composer, input, dictation) {
+            (Some(c), Some(i), Some(d))
+                if c.left() >= px(0.0)
+                    && c.right() <= px(1000.0)
+                    && i.left() >= c.left()
+                    && i.right() <= c.right()
+                    && i.top() >= c.top()
+                    && i.bottom() <= c.bottom()
+                    && i.size.width >= px(160.0)
+                    && i.size.height >= px(24.0)
+                    && d.left() >= c.left()
+                    && d.right() <= c.right()
+                    && d.bottom() <= c.bottom() => {}
+            other => failures.push(format!("{name}: Composer/input/dictation bad: {other:?}")),
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
 }

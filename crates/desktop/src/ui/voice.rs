@@ -68,6 +68,8 @@ impl Shell {
         orbist_trace::skip!("Render static recording labels even with motion disabled");
         let mut controls = div()
             .flex()
+            .flex_none()
+            .whitespace_nowrap()
             .items_center()
             .gap(px(6.))
             .text_size(size_of(12.));

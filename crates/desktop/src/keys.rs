@@ -253,12 +253,11 @@ impl Keymap {
     #[must_use]
     pub fn conflict(&self, command: Command, keystroke: &str) -> Option<Command> {
         orbist_trace::skip!("Check private chords without dispatching any action");
-        if reserved_action(keystroke).is_some() {
-            return Some(if keystroke == "alt-m" {
-                Command::Talk
-            } else {
-                Command::Abandon
-            });
+        if let Some(reserved) = reserved_command(keystroke) {
+            return Some(reserved);
+        }
+        if matches!(command, Command::Talk | Command::Abandon) {
+            return Some(command);
         }
         Command::ALL
             .into_iter()
@@ -292,11 +291,18 @@ impl Keymap {
     }
 }
 
+pub(crate) fn reserved_command(stroke: &str) -> Option<Command> {
+    orbist_trace::skip!("Static voice bindings, no shortcut logging");
+    [Command::Talk, Command::Abandon]
+        .into_iter()
+        .find(|command| command.default_keystroke() == stroke)
+}
+
 pub(crate) fn reserved_action(stroke: &str) -> Option<&'static str> {
     orbist_trace::skip!("Static voice bindings, no shortcut logging");
-    match stroke {
-        "alt-m" => Some("Talk to your first mate"),
-        "alt-b" => Some("Abandon"),
+    match reserved_command(stroke)? {
+        Command::Talk => Some("Talk to your first mate"),
+        Command::Abandon => Some("Abandon"),
         _ => None,
     }
 }
@@ -312,4 +318,23 @@ fn only_voice_shortcuts_are_reserved() {
     if let Ok(text) = std::str::from_utf8(&stroke) {
         assert_eq!(reserved_action(text).is_some(), matches!(key, b'm' | b'b'));
     }
+}
+
+pub(crate) fn editor_navigation(stroke: &str) -> bool {
+    orbist_trace::skip!("Static recovery keys for the shortcut editor");
+    matches!(stroke, "enter" | "escape" | "tab" | "shift-tab")
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn editor_navigation_preserves_modified_commands() {
+    orbist_trace::skip!("Bounded editor navigation proof");
+    let (plain, modified) = match kani::any::<u8>() {
+        0 => ("enter", "alt-enter"),
+        1 => ("escape", "shift-escape"),
+        2 => ("tab", "ctrl-tab"),
+        _ => ("shift-tab", "ctrl-shift-tab"),
+    };
+    assert!(editor_navigation(plain));
+    assert!(!editor_navigation(modified));
 }

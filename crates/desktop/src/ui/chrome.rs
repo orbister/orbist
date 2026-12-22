@@ -45,6 +45,8 @@ fn tabs(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
             )
             .role(Role::Tab)
             .aria_selected(active)
+            .flex_none()
+            .whitespace_nowrap()
             .h(size_of(26.0))
             .px(px(10.0))
             .text_size(size_of(12.5))
@@ -116,13 +118,14 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     };
     let tool_row = div()
         .flex()
+        .flex_none()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(4.0))
         .child(shell.toolbar.button(Menu::Motion, cx))
         .child(shell.toolbar.button(Menu::Keys, cx))
         .child(
             tool("search", shell.keymap.label(Command::Search), "search")
-                .px(px(8.0))
+                .px(px(6.0))
                 .child(keycap(shell.keymap.keycap(Command::Search)))
                 .on_click(open(Overlay::Search, cx)),
         )
@@ -132,7 +135,7 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 labelled(Command::Board.name(), &shell.keymap.keycap(Command::Board)),
                 "board",
             )
-            .px(px(8.0))
+            .px(px(6.0))
             .child(keycap(shell.keymap.keycap(Command::Board)))
             .on_click(cx.listener(|shell, _, window, cx| {
                 shell.show_stage(Stage::Board, window, cx);
@@ -141,7 +144,7 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .child({
             let count = shell.cards().len();
             tool("cards", shell.keymap.label(Command::Cards), "doc")
-                .px(px(8.0))
+                .px(px(6.0))
                 .children((count > 0).then(|| {
                     control(
                         "cards-count",
@@ -159,7 +162,7 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         })
         .child(
             tool("settings", shell.keymap.label(Command::Settings), "sliders")
-                .px(px(8.0))
+                .px(px(6.0))
                 .child(keycap(shell.keymap.keycap(Command::Settings)))
                 .on_click(open(Overlay::Settings, cx)),
         );
@@ -169,16 +172,29 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .child(
             div()
                 .flex()
+                .flex_1()
+                .min_w_0()
                 .items_center()
                 .gap(px(8.0))
                 .child(icon("brand", 20.0, theme::accent()))
                 .children(workspace_badge(shell, cx))
-                .children(tabs(shell, cx))
+                .child(
+                    div()
+                        .flex()
+                        .min_w_0()
+                        .flex_shrink()
+                        .overflow_hidden()
+                        .items_center()
+                        .gap(px(4.0))
+                        .children(tabs(shell, cx)),
+                )
                 .child(shell.toolbar.button(Menu::Mates, cx))
                 .child(
-                    tool("add-project", tr!("Add project").to_owned(), "plus").on_click(
-                        cx.listener(|shell, _, window, cx| shell.add_project(window, cx)),
-                    ),
+                    tool("add-project", tr!("Add project").to_owned(), "plus")
+                        .flex_none()
+                        .on_click(
+                            cx.listener(|shell, _, window, cx| shell.add_project(window, cx)),
+                        ),
                 )
                 .child(
                     control(
@@ -186,6 +202,7 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                         Role::Group,
                         shell.keymap.label(Command::SwitchFirstMate),
                     )
+                    .flex_none()
                     .child(keycap(shell.keymap.keycap(Command::SwitchFirstMate))),
                 ),
         )

@@ -595,7 +595,7 @@ fn composer(
         .min_h(size_of(42.0))
         .py(px(5.0))
         .flex_wrap()
-        .rounded_full()
+        .rounded(px(22.0))
         .border_1()
         .border_color(theme::hairline_strong())
         .bg(theme::composer())

@@ -280,7 +280,9 @@ fn navigation(shell: &Shell, title: &str, narrow: bool, cx: &mut Context<Shell>)
         .children(groups);
     div()
         .when(narrow, |nav| nav.w_full().px(px(12.0)))
-        .when(!narrow, |nav| nav.w(px(200.0)).flex_none())
+        .when(!narrow, |nav| {
+            nav.w(size_of(200.0)).min_w(px(200.0)).flex_none()
+        })
         .flex()
         .flex_col()
         .gap(px(12.0))
@@ -579,28 +581,52 @@ fn talk_row() -> gpui::Stateful<gpui::Div> {
         .flex()
         .items_center()
         .gap(px(10.0))
-        .h(px(34.0))
+        .min_h(px(34.0))
+        .py(px(4.0))
         .px(px(16.0))
         .child(icon("mic", 14.0, theme::quiet()))
         .child(
             div()
                 .flex_1()
+                .min_w_0()
                 .text_size(size_of(13.0))
                 .text_color(theme::muted())
                 .child(name),
         )
         .child(
             div()
+                .debug_selector(|| "talk-shortcut-help".to_owned())
+                .flex_1()
+                .min_w_0()
                 .text_size(size_of(12.0))
                 .text_color(theme::quiet())
                 .child(reason),
         )
 }
 
+fn key_control(
+    control: gpui::Stateful<gpui::Div>,
+    cx: &Context<Shell>,
+    activate: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + Copy + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    orbist_trace::skip!("Keyboard and pointer share an activation handler");
+    control
+        .focusable()
+        .tab_stop(true)
+        .focus(|style| style.border_2().border_color(theme::accent()))
+        .on_action(cx.listener(move |shell, _: &super::Open, window, cx| {
+            activate(shell, window, cx);
+            cx.stop_propagation();
+        }))
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            activate(shell, window, cx);
+        }))
+}
+
 fn key_actions(shell: &Shell, command: Command, cx: &mut Context<Shell>) -> gpui::Div {
     let act = |id: &'static str, name: &str| {
         button((id, command as usize), labelled(name, command.name()))
-            .h(px(26.0))
+            .min_h(px(26.0))
             .px(px(10.0))
             .border_1()
             .border_color(theme::hairline_strong())
@@ -622,33 +648,36 @@ fn key_actions(shell: &Shell, command: Command, cx: &mut Context<Shell>) -> gpui
         .pl(px(42.0))
         .pr(px(16.0))
         .pb(px(10.0))
-        .child(
+        .child(key_control(
             act("record", tr!("Record"))
                 .border_color(theme::accent())
                 .bg(theme::accent().opacity(0.1))
                 .child(dot(theme::accent(), 5.0))
-                .child(tr!("Record").to_owned())
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.key_test_mode = false;
-                    shell.recording = Some(command);
-                    shell.root_focus.focus(window, cx);
-                    cx.notify();
-                })),
-        )
-        .child(
-            act("remove", tr!("Remove"))
-                .child(tr!("Remove").to_owned())
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.remove_key(command, window, cx);
-                })),
-        )
-        .child(
-            act("reset", tr!("Reset"))
-                .child(tr!("Reset").to_owned())
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    let _collision_is_shown = shell.reset_key(command, window, cx);
-                })),
-        )
+                .child(tr!("Record").to_owned()),
+            cx,
+            move |shell, window, cx| {
+                shell.key_test_mode = false;
+                shell.key_test_result = None;
+                shell.collision = None;
+                shell.recording = Some(command);
+                shell.root_focus.focus(window, cx);
+                cx.notify();
+            },
+        ))
+        .child(key_control(
+            act("remove", tr!("Remove")).child(tr!("Remove").to_owned()),
+            cx,
+            move |shell, window, cx| {
+                shell.remove_key(command, window, cx);
+            },
+        ))
+        .child(key_control(
+            act("reset", tr!("Reset")).child(tr!("Reset").to_owned()),
+            cx,
+            move |shell, window, cx| {
+                let _collision_is_shown = shell.reset_key(command, window, cx);
+            },
+        ))
         .child(div().flex_1())
         .child(
             control(
@@ -678,7 +707,7 @@ fn key_row(shell: &Shell, command: Command, cx: &mut Context<Shell>) -> gpui::Di
     .flex()
     .items_center()
     .gap(px(10.0))
-    .h(px(34.0))
+    .min_h(px(34.0))
     .px(px(16.0))
     .cursor_pointer()
     .child(icon(command_icon(command), 14.0, theme::quiet()))
@@ -694,12 +723,15 @@ fn key_row(shell: &Shell, command: Command, cx: &mut Context<Shell>) -> gpui::Di
             .changed(command)
             .then(|| dot(theme::accent(), 5.0)),
     )
-    .child(super::common::full_keycap(cap))
-    .on_click(cx.listener(move |shell, _, _, cx| {
+    .child(super::common::full_keycap(cap));
+    let row = key_control(row, cx, move |shell, _, cx| {
+        shell.collision = None;
+        shell.key_test_mode = false;
+        shell.key_test_result = None;
         shell.recording = None;
         shell.views.key_row = command;
         cx.notify();
-    }));
+    });
     div()
         .flex()
         .flex_col()
@@ -753,18 +785,11 @@ fn key_tools(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Div {
                 .child(preset(tr!("Tmux"), false)),
         )
         .child(div().flex_1())
-        .child(
-            button("test-keys", tr!("Test shortcuts"))
-                .child(tr!("Test shortcuts"))
-                .focusable()
-                .tab_stop(true)
-                .focus(|style| style.border_2().border_color(theme::accent()))
-                .on_action(cx.listener(|shell, _: &super::Open, window, cx| {
-                    shell.start_key_test(window, cx);
-                    cx.stop_propagation();
-                }))
-                .on_click(cx.listener(|shell, _, window, cx| shell.start_key_test(window, cx))),
-        )
+        .child(key_control(
+            button("test-keys", tr!("Test shortcuts")).child(tr!("Test shortcuts")),
+            cx,
+            Shell::start_key_test,
+        ))
         .child(super::boards::field(tr!("Search keys"), &shell.forms.key_search).w(px(220.0)))
 }
 
@@ -785,6 +810,43 @@ fn keyboard_filter(shell: &Shell, cx: &Context<Shell>) -> (String, bool) {
             .to_lowercase()
             .contains(&query);
     (query, talk_matches)
+}
+
+fn key_collision(shell: &Shell, cx: &Context<Shell>) -> Option<gpui::Div> {
+    orbist_trace::skip!("Render private shortcut conflict and optional reassignment");
+    let (command, stroke, owner) = shell.collision.as_ref()?;
+    let name = owner
+        .map(Command::name)
+        .or_else(|| crate::keys::reserved_action(stroke).map(crate::locale::shown))?;
+    let text = tr!(
+        "{a0} already runs {a1}",
+        a0 = crate::keys::keycap_for(stroke),
+        a1 = name
+    );
+    Some(
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                control("collision", Role::Alert, text.clone())
+                    .text_size(size_of(13.0))
+                    .text_color(theme::ember())
+                    .child(text),
+            )
+            .children(owner.map(|_| {
+                let label = tr!("Reassign to {action}", action = command.name());
+                key_control(
+                    button("reassign", label.clone())
+                        .child(label)
+                        .text_size(size_of(13.0))
+                        .text_color(theme::accent()),
+                    cx,
+                    Shell::reassign_key,
+                )
+            })),
+    )
 }
 
 fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
@@ -844,6 +906,7 @@ fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .flex()
                 .items_center()
                 .justify_between()
+                .gap(px(12.0))
                 .px(px(4.0))
                 .child(heading(tr!("Keys")))
                 .child(
@@ -861,12 +924,7 @@ fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .clone()
                 .map(|text| control("key-test-result", Role::Label, text.clone()).child(text)),
         )
-        .children(shell.collision.clone().map(|text| {
-            control("collision", Role::Alert, text.clone())
-                .text_size(size_of(13.0))
-                .text_color(theme::ember())
-                .child(text)
-        }))
+        .children(key_collision(shell, cx))
         .child(
             div()
                 .rounded(px(12.0))
