@@ -1,12 +1,8 @@
 # settings-models
 
 Verdict: pass
-Score: 89
+Score: 88
 Majors: 0
-Desktop tree: `9c7e5318563c9c9c354032c12305970df2d6f1e5`
+Desktop tree: `c6e3a6bfb8d2f177f786052fe52ff5eecc52f4fd`
 
-Judged against Set-Models and design.md Intelligence > Models. Issue #276 changed this page on purpose, so items that differ from the older board follow design.md.
-
-1. Breadcrumb shows three levels, the title is Models, and the sidebar marks the page. Severity: none.
-2. Rows in each card have distinct icons. Severity: none.
-3. Model pickers differ in width by name length. Severity: minor.
+The "unsupported" banner with Retry is gone; savings, System 1 switches and helpers moved up unchanged and fit.
