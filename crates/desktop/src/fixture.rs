@@ -471,6 +471,7 @@ impl Workspace for FixtureWorkspace {
     fn retry_service(&self) {
         orbist_trace::skip!("Fixture records the retry and the service comes back");
         self.log.borrow_mut().push("retry".to_owned());
+        self.recovery_retried.set(true);
         self.service.take();
     }
 
@@ -542,11 +543,6 @@ impl Workspace for FixtureWorkspace {
             recovery.readable_records,
             1,
         ))
-    }
-
-    fn retry_service(&self) {
-        orbist_trace::skip!("Records retry service in fixture workspace");
-        self.recovery_retried.set(true);
     }
 
     fn knowledge_used(&self, _key: &str) -> usize {
