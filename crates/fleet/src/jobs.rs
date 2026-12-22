@@ -17,9 +17,24 @@ pub struct Job {
 }
 
 pub trait Processes {
+    fn supports_identity(&self) -> bool {
+        orbist_trace::skip!("Default capability check for process identity verification");
+        true
+    }
+
     fn identity(&self, pid: u32) -> Option<Identity>;
 
+    fn confirmed_exited(&self, _pid: u32) -> bool {
+        orbist_trace::skip!("Missing process information alone cannot establish exit");
+        false
+    }
+
     fn terminate(&mut self, pid: u32) -> bool;
+
+    fn terminate_registered(&mut self, pid: u32, _identity: &Identity) -> bool {
+        orbist_trace::skip!("Process tables without native handles use the verified table entry");
+        self.terminate(pid)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,14 +105,28 @@ impl Job {
         if self.scope != scope || pid.is_some_and(|p| p != self.pid) || self.pid == 0 {
             return false;
         }
-        if let Some(running) = processes.identity(self.pid) {
-            if running != self.identity || !processes.terminate(self.pid) {
-                cleanup.unresolved.push(self.pid);
-                return false;
-            }
-            cleanup.terminated.push(self.pid);
+        if !processes.supports_identity() {
+            cleanup.unresolved.push(self.pid);
+            return false;
         }
-        true
+        match processes.identity(self.pid) {
+            Some(running)
+                if running != self.identity
+                    || !processes.terminate_registered(self.pid, &self.identity) =>
+            {
+                cleanup.unresolved.push(self.pid);
+                false
+            }
+            Some(_) => {
+                cleanup.terminated.push(self.pid);
+                true
+            }
+            None if processes.confirmed_exited(self.pid) => true,
+            None => {
+                cleanup.unresolved.push(self.pid);
+                false
+            }
+        }
     }
 }
 
@@ -113,8 +142,17 @@ mod proofs {
         same_command: bool,
         signal_ok: bool,
         called: bool,
+        supported: bool,
+        exited: bool,
     }
     impl Processes for Table {
+        fn supports_identity(&self) -> bool {
+            self.supported
+        }
+        fn confirmed_exited(&self, pid: u32) -> bool {
+            assert_eq!(pid, self.pid);
+            self.exited
+        }
         fn identity(&self, pid: u32) -> Option<Identity> {
             assert_eq!(pid, self.pid);
             if self.present {
@@ -152,6 +190,8 @@ mod proofs {
             same_command: kani::any(),
             signal_ok: kani::any(),
             called: false,
+            supported: kani::any(),
+            exited: kani::any(),
         };
         let mut cleanup = Cleanup::default();
         let scope = kani::any();
@@ -164,13 +204,15 @@ mod proofs {
         );
         let target = scope && job.pid > 0 && pid.is_none_or(|p| p == job.pid);
         let stop = target
+            && processes.supported
             && processes.present
             && job.identity.started == processes.started
             && processes.same_command;
         assert_eq!(processes.called, stop);
         assert_eq!(
             settled,
-            (target && !processes.present) || (stop && processes.signal_ok)
+            (target && processes.supported && !processes.present && processes.exited)
+                || (stop && processes.signal_ok)
         );
         assert_eq!(
             cleanup.terminated.len(),
@@ -178,10 +220,11 @@ mod proofs {
         );
         assert_eq!(
             cleanup.unresolved.len(),
-            usize::from(target && processes.present && !settled)
+            usize::from(target && !settled)
         );
         kani::cover!(target && processes.present && job.identity.started != processes.started);
         kani::cover!(settled && processes.called);
         kani::cover!(processes.called && !settled);
+        kani::cover!(target && !processes.present && !processes.exited && !settled);
     }
 }

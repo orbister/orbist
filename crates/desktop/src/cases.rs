@@ -25,6 +25,7 @@ pub fn crew_card(crew: &Crewmate) -> Card {
             .action(primary("Choose"))
             .action(secondary("Not now", Hotkey::Primary("shift-m"))),
         CrewState::Failed => card
+            .task(&crew.key)
             .steps(
                 "What happened",
                 vec![
@@ -33,6 +34,7 @@ pub fn crew_card(crew: &Crewmate) -> Card {
                 ],
             )
             .action(primary("Retry"))
+            .action(secondary("Clean up session…", Hotkey::None))
             .action(secondary("Not now", Hotkey::Primary("shift-m"))),
         CrewState::Queued | CrewState::Blocked | CrewState::Working | CrewState::Landed => card
             .facts(vec![
@@ -98,12 +100,14 @@ pub fn stalled() -> Card {
 
 #[must_use]
 pub fn turn_failed() -> Card {
+    orbist_trace::skip!("Static fixture card for a failed turn");
     Card::new(
         "turn-failed",
         Chip::Attention,
         "The turn failed",
         "FM3K-118 · codex · 6m",
     )
+    .task("FM3K-118")
     .lead("Nothing was lost. The task keeps its place.")
     .figure(Figure::Log {
         lines: [
@@ -115,7 +119,7 @@ pub fn turn_failed() -> Card {
         .to_vec(),
     })
     .action(primary("Retry"))
-    .action(secondary("Discard", Hotkey::None))
+    .action(secondary("Clean up session…", Hotkey::None))
 }
 
 #[must_use]

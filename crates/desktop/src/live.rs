@@ -1021,6 +1021,9 @@ impl LiveWorkspace {
             self.updates.insert(row.id.clone(), row.update.clone());
         }
         for task in seen.map_or(&[][..], |mate| &mate.crew) {
+            if task.closed {
+                continue;
+            }
             let key = task.task.clone();
             let run = view.and_then(|view| view.runs.iter().find(|run| run.task == key));
             let state = runs::state_of(task.status);
@@ -1596,6 +1599,47 @@ impl Workspace for LiveWorkspace {
         result
     }
 
+    fn preview_clean_session(
+        &self,
+        task: &str,
+    ) -> Result<crate::model::SessionCleanupPreview, String> {
+        orbist_trace::skip!("Read-only preview request for session cleanup");
+        match self.home.link.request(LocalRequest::PreviewCleanSession {
+            task: task.to_owned(),
+        })? {
+            orbist_protocol::LocalReply::Output(value) => {
+                serde_json::from_value(value).map_err(|error| error.to_string())
+            }
+            orbist_protocol::LocalReply::Refused { reason } => Err(reason),
+            other => Err(format!("Unexpected cleanup preview reply: {other:?}")),
+        }
+    }
+
+    fn clean_session(
+        &self,
+        task: &str,
+        options: orbist_protocol::SessionCleanupOptions,
+    ) -> Result<crate::model::SessionCleanupResult, String> {
+        match self.home.link.request(LocalRequest::CleanSession {
+            task: task.to_owned(),
+            options,
+            request_id: None,
+        })? {
+            orbist_protocol::LocalReply::Output(value) => {
+                let result: crate::model::SessionCleanupResult =
+                    serde_json::from_value(value).map_err(|error| error.to_string())?;
+                orbist_trace::event!(
+                    "desktop.session_cleaned",
+                    "task": task,
+                    "deleted_history": result.history_deleted,
+                );
+                Ok(result)
+            }
+            orbist_protocol::LocalReply::Refused { reason } => Err(reason),
+            other => Err(format!("Unexpected cleanup reply: {other:?}")),
+        }
+    }
+
     fn notices(&self) -> Vec<Notice> {
         self.notices
             .iter()
@@ -2021,6 +2065,7 @@ mod tests {
             backlogged: false,
             steps: Vec::new(),
             copy_path: None,
+            closed: false,
         }
     }
 

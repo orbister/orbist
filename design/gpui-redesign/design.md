@@ -251,6 +251,8 @@ The window reads from the Orbist service on this computer and says when it canno
 
 **Confirmation.** An action that would interrupt running work asks first, in the place it was pressed: one sentence that names what will pause, the action that goes ahead and the one that keeps things as they are. Retry and Pause and retry carry the Alt+R keycap (⌥R on macOS). With no work running it acts at once. Retry with work running reads "Retrying restarts the service and pauses this work until it is back: …" with Pause and retry and Keep running.
 
+**Session cleanup.** Failed cards show **Clean up session…** next to **Retry**; the task detail sheet and task record footer expose the same button. Opening it presents a confirmation sheet with four choices: **Stop leftover process** (on), **Forget resumable session** (on), **Remove from stage and lists** (on), and **Delete transcript and history** (off). Enabling history deletion previews the affected record counts across synced peers and requires a second explicit confirmation checkbox; pinned and depended-on tasks explain why history deletion is refused, running tasks explain that the task must be stopped first, and offline remote workers note that process cleanup will be queued once for reconnect. Turning deletion off resets its confirmation. Leaving removal and deletion off keeps the task on stage. A failed process stop lists the unresolved process IDs for inspection on the worker.
+
 Boards: `Stg-*`.
 
 ## Cards and notes

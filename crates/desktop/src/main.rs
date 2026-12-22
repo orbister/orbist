@@ -79,6 +79,7 @@ fn tray(automation: &MenuItem) -> anyhow::Result<TrayIcon> {
 const USAGE: &str = "Usage: orbist [--debug] [--headless [ARGS...]] | --version | --snapshot <state> <output.png> <width> <height> | --help
 
 Options:
+  task clean <id> [--yes]        Clean up a failed or finished agent session
   clean [--yes] [--dry-run]      Reset local Orbist data
   uninstall [--yes] [--dry-run]  Reset and remove this installation
   --debug      Write a local debug trace

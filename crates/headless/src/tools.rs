@@ -38,11 +38,12 @@ pub(crate) enum ToolAccess {
 }
 
 pub(crate) const APPROVAL: &str = "approval_request";
+pub(crate) const TASK_CLEAN: &str = "task_clean";
 pub(crate) const TOOL_DISCOVER: &str = "tool_discover";
 pub(crate) const TOOL_SCHEMA: &str = "tool_schema";
 const MCP_CATALOG_PREFIX: &str = "mcp-catalog/";
 
-pub(crate) const DECLARED: [Declared; 12] = [
+pub(crate) const DECLARED: [Declared; 13] = [
     Declared {
         name: "system1_requery",
         description: "Read a bounded page of approved tool output",
@@ -69,6 +70,19 @@ pub(crate) const DECLARED: [Declared; 12] = [
         description: "Place a task on a paired worker device",
         required: &["task", "worker"],
         optional: &[],
+        access: ToolAccess::Scoped,
+    },
+    Declared {
+        name: "task_clean",
+        description: "Clean up a failed or finished agent session: stop registered leftover processes, forget the resumable provider session, close the task, and optionally delete transcript and history when explicitly confirmed.",
+        required: &["task"],
+        optional: &[
+            "stop_process",
+            "forget_session",
+            "close_task",
+            "delete_history",
+            "confirm_delete_history",
+        ],
         access: ToolAccess::Scoped,
     },
     Declared {
@@ -809,6 +823,52 @@ fn authorize(
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ParsedTaskClean {
+    pub(crate) task: String,
+    pub(crate) options: orbist_protocol::SessionCleanupOptions,
+}
+
+fn strict_bool(arguments: &Value, name: &str, default: bool) -> Result<bool, String> {
+    orbist_trace::skip!("Pure strict boolean parser for MCP task_clean arguments");
+    match arguments.get(name) {
+        None | Some(Value::Null) => Ok(default),
+        Some(Value::Bool(value)) => Ok(*value),
+        Some(Value::String(text)) if text.eq_ignore_ascii_case("true") => Ok(true),
+        Some(Value::String(text)) if text.eq_ignore_ascii_case("false") => Ok(false),
+        Some(_) => Err(format!("invalid boolean for `{name}`")),
+    }
+}
+
+pub(crate) fn parse_task_clean(
+    home: &mut Coordinator,
+    agent: &str,
+    arguments: &Value,
+) -> Result<ParsedTaskClean, String> {
+    orbist_trace::skip!("Validates MCP task_clean arguments, caller mate scope, and eligibility");
+    let task = arguments
+        .get("task")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "missing field `task`".to_owned())?;
+    if task.is_empty() || task.contains('/') {
+        return Err("Invalid task ID.".to_owned());
+    }
+    known(home, task)?;
+    authorize(home, agent, ToolAccess::Scoped, arguments)?;
+    let options = orbist_protocol::SessionCleanupOptions {
+        stop_process: strict_bool(arguments, "stop_process", true)?,
+        forget_session: strict_bool(arguments, "forget_session", true)?,
+        close_task: strict_bool(arguments, "close_task", true)?,
+        delete_history: strict_bool(arguments, "delete_history", false)?,
+        delete_history_confirmed: strict_bool(arguments, "confirm_delete_history", false)?,
+    };
+    crate::settings::check_clean_session(home, task, options)?;
+    Ok(ParsedTaskClean {
+        task: task.to_owned(),
+        options,
+    })
+}
+
 pub(crate) fn act(
     home: &mut Coordinator,
     agent: &str,
@@ -845,6 +905,16 @@ pub(crate) fn act(
             runbook(home, agent, &wanted.name)
         }
         "report_publish" => publish(home, agent, read(arguments)?),
+        TASK_CLEAN => {
+            let parsed = parse_task_clean(home, agent, &arguments)?;
+            if parsed.options.delete_history {
+                return Err(
+                    "History deletion via MCP requires human approval bound to this task."
+                        .to_owned(),
+                );
+            }
+            crate::settings::clean_session(home, &parsed.task, parsed.options, None)
+        }
         TOOL_DISCOVER => {
             let wanted: Discover = read(arguments)?;
             let toolset = validated_toolset(home, agent)?;
@@ -1011,6 +1081,7 @@ mod tests {
                 ("task_create", ToolAccess::OwnProject),
                 ("task_status", ToolAccess::Read),
                 ("task_assign", ToolAccess::Scoped),
+                (TASK_CLEAN, ToolAccess::Scoped),
                 ("crew_launch", ToolAccess::Children),
                 ("crew_steer", ToolAccess::Scoped),
                 (APPROVAL, ToolAccess::OwnRun),
@@ -1798,7 +1869,7 @@ mod tests {
         tools.push("docs.search".to_owned());
         execution::set_toolset(&mut Journal(&mut home), &task, &Toolset { tools, limit: 8 })?;
 
-        let held = "10 tools exceed the limit of 8";
+        let held = "11 tools exceed the limit of 8";
         assert_eq!(offered(&mut home, &task), Err(held.to_owned()));
         assert_eq!(
             act(&mut home, &task, TOOL_DISCOVER, json!({})),

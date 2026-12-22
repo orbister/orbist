@@ -186,6 +186,8 @@ macro_rules! operation_only {
             | Request::RunCommand { .. }
             | Request::PinTask { .. }
             | Request::CloseTask { .. }
+            | Request::PreviewCleanSession { .. }
+            | Request::CleanSession { .. }
             | Request::RetainTasks { .. }
             | Request::ExportHistory
             | Request::SetCopyRetention { .. }

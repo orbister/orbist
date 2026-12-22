@@ -285,13 +285,14 @@ pub struct Action {
 
 #[must_use]
 pub fn glyph(label: &str) -> Option<&'static str> {
+    orbist_trace::skip!("Pure action-label to icon-name lookup");
     match label {
         "Run in Terminal" => Some("terminal"),
         "Open settings" => Some("general"),
         "Sign in" => Some("user"),
         "Retry" => Some("reset"),
         "Nudge" => Some("bolt"),
-        "Discard" => Some("trash"),
+        "Discard" | "Clean up session…" => Some("trash"),
         "Back to backlog" => Some("back"),
         _ => None,
     }
@@ -502,6 +503,8 @@ impl Card {
             "Rewind conversation only" if self.id.starts_with("rewind/") => {
                 tr!("Rewind conversation only")
             }
+            "Clean up session…" => tr!("Clean up session…"),
+            "Retry" => tr!("Retry"),
             "Reconcile" if self.id.starts_with("effect/") => tr!("Reconcile"),
             label => label,
         }

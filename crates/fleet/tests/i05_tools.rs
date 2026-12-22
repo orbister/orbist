@@ -19,6 +19,10 @@ impl Processes for Table {
         self.running.get(&pid).cloned()
     }
 
+    fn confirmed_exited(&self, pid: u32) -> bool {
+        !self.running.contains_key(&pid)
+    }
+
     fn terminate(&mut self, pid: u32) -> bool {
         self.terminated.push(pid);
         self.running.remove(&pid).is_some()
@@ -75,4 +79,24 @@ fn cleanup_registered_jobs() {
         }
     );
     assert_eq!(table.terminated, [1]);
+}
+
+#[test]
+fn unverifiable_jobs_stay_registered_until_exit_is_confirmed() {
+    struct Unreadable;
+    impl Processes for Unreadable {
+        fn identity(&self, _: u32) -> Option<Identity> {
+            None
+        }
+        fn terminate(&mut self, _: u32) -> bool {
+            false
+        }
+    }
+    let mut journal = Store::open(&scratch("denied-job").join("orbist.redb")).unwrap();
+    register_job(&mut journal, &job(7, "task/t")).unwrap();
+    for _ in 0..2 {
+        let result = cleanup_jobs(&mut journal, &mut Unreadable, "task/t").unwrap();
+        assert_eq!(result.unresolved, [7]);
+        assert!(result.terminated.is_empty());
+    }
 }

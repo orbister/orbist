@@ -282,7 +282,40 @@ pub struct Shell {
     revision: u32,
     resumed: bool,
     found: Vec<String>,
+    cleanup_dialog: Option<CleanupDialog>,
     _subscriptions: Vec<Subscription>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CleanupOption {
+    StopProcess,
+    ForgetSession,
+    CloseTask,
+    DeleteHistory,
+    ConfirmDeleteHistory,
+}
+
+pub struct CleanupDialog {
+    pub task: String,
+    pub title: String,
+    pub preview: crate::model::SessionCleanupPreview,
+    pub options: orbist_protocol::SessionCleanupOptions,
+    pub error: Option<String>,
+}
+
+impl CleanupDialog {
+    fn can_confirm(&self) -> bool {
+        orbist_trace::skip!("Mirror engine eligibility before enabling session cleanup");
+        orbist_engine::work::plan_session_cleanup(orbist_engine::work::SessionCleanupInput {
+            running: self.preview.running,
+            pinned: self.preview.pinned,
+            has_dependents: self.preview.has_dependents,
+            remote_assigned: self.preview.remote_worker.is_some(),
+            remote_offline: self.preview.remote_offline,
+            options: self.options,
+        })
+        .is_ok()
+    }
 }
 
 fn restored(
@@ -455,6 +488,7 @@ impl Shell {
             revision: 0,
             resumed,
             found: Vec::new(),
+            cleanup_dialog: None,
             _subscriptions: subscriptions,
         };
         shell.apply_appearance(window, cx);
@@ -1005,7 +1039,133 @@ impl Shell {
         self.sync_focus(window, cx);
     }
 
+    pub fn open_cleanup_dialog(&mut self, task: String, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.cleanup_dialog_opened", "task": &task);
+        let title = self
+            .workspace
+            .first_mates()
+            .iter()
+            .flat_map(|mate| mate.crew.iter())
+            .find(|crew| crew.key == task)
+            .map_or_else(|| task.clone(), |crew| format!("{task} · {}", crew.title));
+        let preview = match self.workspace.preview_clean_session(&task) {
+            Ok(preview) => preview,
+            Err(error) => {
+                self.set_notice(Some(error), cx);
+                return;
+            }
+        };
+        self.cleanup_dialog = Some(CleanupDialog {
+            task,
+            title,
+            preview,
+            options: orbist_protocol::SessionCleanupOptions::default(),
+            error: None,
+        });
+        cx.notify();
+    }
+
+    pub fn toggle_cleanup_option(&mut self, option: CleanupOption, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Toggles a checkbox in the session cleanup confirmation dialog");
+        if let Some(dialog) = &mut self.cleanup_dialog {
+            match option {
+                CleanupOption::StopProcess => {
+                    dialog.options.stop_process = !dialog.options.stop_process;
+                }
+                CleanupOption::ForgetSession => {
+                    dialog.options.forget_session = !dialog.options.forget_session;
+                }
+                CleanupOption::CloseTask => {
+                    dialog.options.close_task = !dialog.options.close_task;
+                }
+                CleanupOption::DeleteHistory => {
+                    dialog.options.delete_history = !dialog.options.delete_history;
+                    if !dialog.options.delete_history {
+                        dialog.options.delete_history_confirmed = false;
+                    }
+                }
+                CleanupOption::ConfirmDeleteHistory => {
+                    dialog.options.delete_history_confirmed =
+                        !dialog.options.delete_history_confirmed;
+                }
+            }
+            dialog.error = None;
+            cx.notify();
+        }
+    }
+
+    pub fn close_cleanup_dialog(&mut self, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Closes the session cleanup dialog without applying changes");
+        self.cleanup_dialog = None;
+        cx.notify();
+    }
+
+    pub fn confirm_cleanup_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dialog) = &mut self.cleanup_dialog else {
+            return;
+        };
+        if !dialog.can_confirm() {
+            return;
+        }
+        let task = dialog.task.clone();
+        let options = dialog.options;
+        match self.workspace.clean_session(&task, options) {
+            Ok(result) => {
+                orbist_trace::event!(
+                    "desktop.cleanup_dialog_confirmed",
+                    "task": &task,
+                    "deleted_history": result.history_deleted,
+                    "queued_remote": result.queued_remote.is_some(),
+                );
+                self.cleanup_dialog = None;
+                if result.closed || result.history_deleted {
+                    self.left_canvas.insert(task);
+                    self.dismiss(window, cx);
+                }
+                self.refresh(window, cx);
+                self.notice = Some(if !result.unresolved_pids.is_empty() {
+                    let pids = result
+                        .unresolved_pids
+                        .iter()
+                        .map(u32::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    tr!(
+                        "Could not stop processes {pids}. Check them on the worker.",
+                        pids = pids
+                    )
+                } else if result.history_deleted {
+                    tr!("Session cleaned up and history deleted").to_owned()
+                } else if result.queued_remote.is_some() {
+                    tr!("Session cleaned up; remote process stop queued for reconnect").to_owned()
+                } else {
+                    tr!("Session cleaned up").to_owned()
+                });
+                cx.notify();
+            }
+            Err(error) => {
+                orbist_trace::event!(
+                    "desktop.cleanup_dialog_refused",
+                    "task": &task,
+                );
+                if let Some(dialog) = &mut self.cleanup_dialog {
+                    dialog.error = Some(error);
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    pub fn cleanup_dialog_open(&self) -> bool {
+        orbist_trace::skip!("Read-only accessor for cleanup dialog visibility in tests");
+        self.cleanup_dialog.is_some()
+    }
+
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cleanup_dialog.is_some() {
+            self.close_cleanup_dialog(cx);
+            return;
+        }
         if self.session.in_first_run() && !self.connects_first_run() {
             self.account_choice(SignInChoice::Skip, window, cx);
             return;
@@ -1897,7 +2057,10 @@ impl Shell {
         cx.notify();
     }
 
-    pub(crate) fn act(&mut self, action: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn act(&mut self, action: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cleanup_dialog.is_some() {
+            return;
+        }
         let Some(card) = self.active_card() else {
             return;
         };
@@ -1912,6 +2075,10 @@ impl Shell {
         );
         if chosen.hotkey == Hotkey::Escape {
             self.dismiss(window, cx);
+        } else if chosen.label.as_str() == "Clean up session…" {
+            if let Some(task) = card.task {
+                self.open_cleanup_dialog(task, cx);
+            }
         } else if chosen.primary && !card.evidence.is_empty() {
             self.show_stage(Stage::Viewer(0), window, cx);
         } else if chosen.primary && matches!(chosen.label.as_ref(), "Answer" | "Choose") {
@@ -4155,8 +4322,12 @@ impl Shell {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::skip!("Key dispatch leaves scale tracing to run_setting");
+        if self.cleanup_dialog.is_some() {
+            return;
+        }
         let keystroke = &event.keystroke;
         if !event.is_held
             && !self.session.in_first_run()
@@ -4272,6 +4443,13 @@ impl Shell {
             return;
         }
         let stroke = spelled(&event.keystroke);
+        if self.cleanup_dialog.is_some() {
+            cx.stop_propagation();
+            if stroke == "escape" {
+                self.close_cleanup_dialog(cx);
+            }
+            return;
+        }
         if self.key_test_mode {
             self.key_test_mode = false;
             if self.session.overlay() == Some(&Overlay::Settings)
@@ -4750,6 +4928,11 @@ impl Render for Shell {
                 Stage::Viewer(index) => Some(stages::viewer(self, *index, cx)),
                 _ => None,
             })
+            .children(
+                self.cleanup_dialog
+                    .as_ref()
+                    .map(|dialog| cards::cleanup_dialog(dialog, cx)),
+            )
             .children(self.render_notifications(window, cx))
             .children(self.toolbar_popup(cx))
     }

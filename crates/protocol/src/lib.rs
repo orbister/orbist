@@ -27,7 +27,8 @@ pub use local::{
     MAX_MERGE_PATH_LEN, MachineView, MateView, MediaKind, MemberHealth, MemberHealthView,
     MergeCardView, MergeCheckView, MergeChecksView, MergeFileView, MergeFilesView, NoticeView,
     PinnedNoteView, PlanStepState, PlanStepView, PreferenceView, ProjectEdit, RecoveryView,
-    RuleEdit, RunView, StatusView, SuggestionView, TaskTraceView, TurnView, WorkspaceView,
+    RuleEdit, RunView, SessionCleanupOptions, StatusView, SuggestionView, TaskTraceView, TurnView,
+    WorkspaceView,
 };
 pub use message::{
     AttemptReport, AttemptState, DriverReport, Envelope, HealthReport, Heartbeat, Message,

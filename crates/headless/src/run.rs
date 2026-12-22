@@ -1265,8 +1265,28 @@ async fn coordinate_heartbeat<T: Transport>(
     pins: &mut Vec<HomePin>,
 ) {
     orbist_trace::skip!("Frequent coordinator heartbeat tick");
-    if let Err(error) = orbist_engine::desktop::resume_pools(coordinator, now().0 / 1000) {
+    let current = now();
+    if let Err(error) = orbist_engine::desktop::resume_pools(coordinator, current.0 / 1000) {
         orbist_trace::err!("cannot resume held account turns: {error}");
+    }
+    let online_workers: Vec<orbist_protocol::NodeKey> = coordinator
+        .worker_profiles()
+        .filter(|(node, ..)| {
+            coordinator
+                .status(node, current)
+                .is_some_and(|status| status.liveness == orbist_fleet::Liveness::Online)
+        })
+        .map(|(node, ..)| node.clone())
+        .collect();
+    for worker in online_workers {
+        if let Err(error) =
+            orbist_engine::work::dispatch_pending_remote_cleanups(coordinator, &worker, current.0)
+        {
+            orbist_trace::err!(
+                "cannot dispatch pending session cleanup for {}: {error}",
+                worker.0
+            );
+        }
     }
     if let Some(updater) = &agents.updater
         && let Err(error) = updater.lead_workers(coordinator, workers)
@@ -1476,6 +1496,7 @@ async fn session<C: Connection>(
 
 type WorkerLogin = (u64, std::sync::mpsc::Receiver<bool>);
 
+#[allow(clippy::too_many_lines)]
 async fn follow_orders<T: Transport>(
     login: &mut Option<WorkerLogin>,
     worker: Option<&mut Worker>,
@@ -1570,6 +1591,52 @@ async fn follow_orders<T: Transport>(
             device.report_control_outcome(order.id, None, Some(format!("limit:{limit}")));
             if let Err(error) = device.sync(transport).await {
                 orbist_trace::err!("cannot report concurrency limit: {error}");
+            }
+        }
+        DeviceControl::CleanSession {
+            task,
+            stop_process,
+            forget_session,
+            attempt,
+        } => {
+            orbist_trace::event!(
+                "worker.control_clean_session",
+                "task": task.as_str(),
+                "stop_process": stop_process,
+                "forget_session": forget_session,
+            );
+            match worker {
+                Some(worker) => match worker.clean_session(
+                    &task,
+                    stop_process,
+                    forget_session,
+                    attempt.as_deref(),
+                    &mut orbist_engine::desktop::HostProcesses,
+                ) {
+                    Ok(cleanup) if !cleanup.unresolved.is_empty() => {
+                        device.report_control(
+                            order.id,
+                            Some(format!("unresolved pids: {:?}", cleanup.unresolved)),
+                        );
+                    }
+                    Ok(cleanup) => {
+                        let outcome = format!(
+                            "cleaned:{}:{}",
+                            cleanup.terminated.len(),
+                            cleanup.unresolved.len()
+                        );
+                        device.report_control_outcome(order.id, None, Some(outcome));
+                    }
+                    Err(error) => {
+                        device.report_control(order.id, Some(error.to_string()));
+                    }
+                },
+                None => {
+                    device.report_control(order.id, Some("worker unavailable".to_owned()));
+                }
+            }
+            if let Err(error) = device.sync(transport).await {
+                orbist_trace::err!("cannot report session cleanup outcome: {error}");
             }
         }
     }

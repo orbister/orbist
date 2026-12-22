@@ -32,6 +32,7 @@ pub use service::cloud::{
 pub use standalone::dispatch;
 mod state;
 pub mod system1;
+mod task_cli;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 mod tools;

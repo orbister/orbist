@@ -553,6 +553,8 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::StopHeavy
         | LocalRequest::PinTask { .. }
         | LocalRequest::CloseTask { .. }
+        | LocalRequest::PreviewCleanSession { .. }
+        | LocalRequest::CleanSession { .. }
         | LocalRequest::RetainTasks { .. }
         | LocalRequest::ExportHistory
         | LocalRequest::SetCopyRetention { .. }
@@ -3556,6 +3558,12 @@ fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_recor
         LocalRequest::CloseTask {
             task: "1".into(),
             at: 1,
+        },
+        LocalRequest::PreviewCleanSession { task: "1".into() },
+        LocalRequest::CleanSession {
+            task: "1".into(),
+            options: orbist_protocol::SessionCleanupOptions::default(),
+            request_id: None,
         },
         LocalRequest::RetainTasks {
             cutoff: 1,

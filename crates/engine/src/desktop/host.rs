@@ -296,6 +296,7 @@ fn requeue(
 ) -> Result<(), ReplicaError> {
     let restart_pending = source.is_some();
     let mut changes = queue_changes(task, source)?;
+    changes.push(journal::delete(format!("closed/{task}")));
     changes.extend(attempt);
     journal.record(&changes)?;
     orbist_trace::event!("run.queued", "task": task, "restart": restart_pending);
@@ -1776,6 +1777,16 @@ pub fn drive_checked(
     client: &dyn Client,
     check: impl FnOnce() -> std::io::Result<()>,
 ) -> Result<Turn, DriveError> {
+    orbist_trace::skip!("Thin wrapper over drive_registered, which carries the turn");
+    drive_registered(order, client, check, |_| {})
+}
+
+pub fn drive_registered(
+    order: &Order,
+    client: &dyn Client,
+    check: impl FnOnce() -> std::io::Result<()>,
+    on_spawn: impl FnOnce(u32),
+) -> Result<Turn, DriveError> {
     let started = Instant::now();
     orbist_trace::event!(
         "driver.start",
@@ -1792,6 +1803,7 @@ pub fn drive_checked(
             order.stop_switch(),
             check,
         )?;
+        on_spawn(process.id());
         process.monitor(order.limits.clone(), client);
         let opening = Opening {
             resume: order.resume.as_deref(),

@@ -21,6 +21,7 @@
 
 - **Recover interrupted work** — Review runs that stopped unexpectedly and choose how to continue. Checkpoint restores are protected.
 - **Reach local service features from the CLI** — `orbist --headless` adds `lesson`, `command`, `history`, `artifact`, `repositories`, `git` and `spec`. Managed runs may read lessons and run commands and record evidence for their own task; everything else needs the owner. A command grant covers one task with a run directory, and `--limit` sets how many times the same command may fail in a row. `history retain` needs `--confirm`. `artifact share` takes files from the task's project folder and refuses `.env` files and `.git`. `git` accepts ordinary subcommands on the selected repository at the revision `repositories` shows, refuses options before the subcommand and options that run other programs, and needs `--confirm` for commands that discard work.
+- **Clean up failed agent sessions** — Stop registered leftover processes, forget the resumable provider session, close the task off the stage while keeping history, or explicitly confirm deleting transcript and history across synced peers from failed cards, the task view, CLI (`orbist task clean`) and MCP (`task_clean`). Unverified processes remain visible. MCP deletion always needs a fresh human decision.
 
 ### Desktop
 

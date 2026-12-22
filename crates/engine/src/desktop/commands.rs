@@ -158,7 +158,7 @@ fn reap_heavy_jobs(home: &mut Coordinator) -> Result<(), String> {
     let ended: Vec<u32> = super::jobs(home)
         .map_err(|error| error.to_string())?
         .into_iter()
-        .filter(|job| job.scope == HEAVY_SCOPE && super::HostProcesses.identity(job.pid).is_none())
+        .filter(|job| job.scope == HEAVY_SCOPE && super::HostProcesses.confirmed_exited(job.pid))
         .map(|job| job.pid)
         .collect();
     for pid in ended {
