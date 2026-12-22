@@ -140,3 +140,10 @@ origin = "https://github.com/stablyai/orca.git"
 revision = "d933089ca2bbc3779eaa61726398a50f4b61e706"
 license = "MIT"
 notice = "notices/orca-MIT.txt"
+
+[[dependency]]
+name = "orca-agent-icons"
+origin = "https://github.com/stablyai/orca.git"
+revision = "42c50570bb6a78e90d728960df73b125277e77c5"
+license = "MIT"
+notice = "notices/orca-MIT.txt"
