@@ -2082,11 +2082,11 @@ fn proc_is_alive(pid: i32) -> bool {
 fn signal_pid_and_group(leader_pid: i32, tracked: &[i32], signal: rustix::process::Signal) {
     orbist_trace::skip!("Signal helper for graceful/forced process-tree stop");
     if let Some(pgid) = rustix::process::Pid::from_raw(leader_pid) {
-        drop(rustix::process::kill_process_group(pgid, signal));
+        let _ = rustix::process::kill_process_group(pgid, signal).ok();
     }
     for &pid in tracked {
         if let Some(raw) = rustix::process::Pid::from_raw(pid) {
-            drop(rustix::process::kill_process(raw, signal));
+            let _ = rustix::process::kill_process(raw, signal).ok();
         }
     }
 }
