@@ -224,7 +224,14 @@ fn fence_proxy_launch() {
     assert!(!run("approved"));
     let view = api.view_after(&LocalRequest::View);
     let reviewed = support::reviewed_approval(&view);
-    let LocalRequest::Approve { ref approval, ref digest, .. } = reviewed else { unreachable!() };
+    let LocalRequest::Approve {
+        ref approval,
+        ref digest,
+        ..
+    } = reviewed
+    else {
+        unreachable!()
+    };
 
     write_server("changed");
     for request in [
@@ -249,10 +256,7 @@ fn fence_proxy_launch() {
             .any(|c| c.id == *approval && c.lead.contains("revision changed"))
     );
     write_server("v1");
-    assert_eq!(
-        api.call(&reviewed),
-        LocalReply::Done
-    );
+    assert_eq!(api.call(&reviewed), LocalReply::Done);
     assert!(!run("swapped"));
     assert!(!dir.path().join("swapped").exists());
     write_server("v2");

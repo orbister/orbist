@@ -931,10 +931,17 @@ fn wrapped_long_line_requires_show_all_before_allow(cx: &mut TestAppContext) {
         shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
         None
     );
-    let more = common::laid_out(cx).into_iter().find(|(text,_)| text.ends_with(" more lines, show all")).expect("wrapped rows must be counted").0;
+    let more = common::laid_out(cx)
+        .into_iter()
+        .find(|(text, _)| text.ends_with(" more lines, show all"))
+        .expect("wrapped rows must be counted")
+        .0;
     press(cx, "home");
     press(cx, "enter");
-    assert_eq!(shell.read_with(cx, |shell, _| shell.deck().answer("t1")), None);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
+        None
+    );
     common::click(cx, &more);
     common::click(cx, "Allow once, ⏎");
     assert_eq!(

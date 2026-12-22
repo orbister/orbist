@@ -398,10 +398,7 @@ fn proxy_uses_project_settings_and_records_flushed_page() {
     let view = api.view_after(&LocalRequest::View);
     let reviewed = support::reviewed_approval(&view);
 
-    assert_eq!(
-        api.call(&reviewed),
-        LocalReply::Done
-    );
+    assert_eq!(api.call(&reviewed), LocalReply::Done);
     token::credential(&state, None).unwrap();
     assert!(!command.status().unwrap().success());
     token::provision(&state).unwrap();

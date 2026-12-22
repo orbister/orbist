@@ -949,7 +949,11 @@ impl LiveWorkspace {
         })
     }
 
-    fn validate_decision(&self, card: &Card, decision: &crate::card::DecisionAnswer) -> Result<(), String> {
+    fn validate_decision(
+        &self,
+        card: &Card,
+        decision: &crate::card::DecisionAnswer,
+    ) -> Result<(), String> {
         orbist_trace::skip!("Reject unsupported cards and non-action delivery replies");
         if self
             .projected_cards
@@ -958,8 +962,7 @@ impl LiveWorkspace {
         {
             return Err("Unsupported card kind".into());
         }
-        if card.chip == Chip::Merge && !matches!(decision, crate::card::DecisionAnswer::Action(_))
-        {
+        if card.chip == Chip::Merge && !matches!(decision, crate::card::DecisionAnswer::Action(_)) {
             return Err("Free-text replies cannot merge or deploy.".into());
         }
         Ok(())

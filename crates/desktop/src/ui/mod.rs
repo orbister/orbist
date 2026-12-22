@@ -644,9 +644,15 @@ impl Shell {
         });
     }
 
-    pub(crate) fn expand_approval_command(&mut self, fp: &crate::card_guard::CardFingerprint, cx: &mut Context<Self>) {
+    pub(crate) fn expand_approval_command(
+        &mut self,
+        fp: &crate::card_guard::CardFingerprint,
+        cx: &mut Context<Self>,
+    ) {
         orbist_trace::event!("desktop.approval_command_expanded", "card": &fp.id);
-        if let Some((shown, _, expanded)) = &mut self.approval_preview && shown == fp {
+        if let Some((shown, _, expanded)) = &mut self.approval_preview
+            && shown == fp
+        {
             *expanded = true;
             cx.notify();
         }
@@ -3765,7 +3771,11 @@ impl Render for Shell {
         } else {
             active_fp
         };
-        if self.approval_preview.as_ref().is_some_and(|(fp, _, _)| Some(fp) != active_fp.as_ref()) {
+        if self
+            .approval_preview
+            .as_ref()
+            .is_some_and(|(fp, _, _)| Some(fp) != active_fp.as_ref())
+        {
             self.approval_preview = None;
             self.approval_cmd_scroll = ScrollHandle::new();
             self.approval_cmd_index = 0;

@@ -355,7 +355,12 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
             card: drift_card.id.clone(),
             update: previous_update.into(),
             answer: "Acknowledge".into(),
-            digest: Some(orbist_protocol::local::card_digest(previous_update, "", "", &[])),
+            digest: Some(orbist_protocol::local::card_digest(
+                previous_update,
+                "",
+                "",
+                &[]
+            )),
         }),
         LocalReply::Refused { .. }
     ));

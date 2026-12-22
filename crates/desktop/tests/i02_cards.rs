@@ -504,10 +504,10 @@ fn accessible_appearance(cx: &mut TestAppContext) {
             });
         });
         press(cx, &primary_key("enter"));
-    assert_eq!(answer(&shell, cx, "merge"), None);
-    press(cx, "tab");
-    cx.update(|_, cx| shell.update(cx, |shell, _| shell.advance_card_clock_for_test(501)));
-    let merge = format!("Merge when checks pass, {}", keycap("enter"));
+        assert_eq!(answer(&shell, cx, "merge"), None);
+        press(cx, "tab");
+        cx.update(|_, cx| shell.update(cx, |shell, _| shell.advance_card_clock_for_test(501)));
+        let merge = format!("Merge when checks pass, {}", keycap("enter"));
         assert_seen(cx, &[&merge, "Risk: Low", "Figure: rows"]);
         let rem = cx.update(|window, _| f32::from(window.rem_size()));
         assert!((rem - 16.0 * f32::from(percent) / 100.0).abs() < 0.01);

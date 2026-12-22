@@ -17,7 +17,6 @@ use crate::theme;
 
 pub const VISIBLE_LINES: usize = 6;
 
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RiskDisplay {
     pub label: &'static str,
@@ -183,9 +182,13 @@ pub fn location_state(card: &Card) -> LocationState {
 #[must_use]
 pub fn command_visibility(shell: &Shell, card: &Card) -> CommandVisibility {
     orbist_trace::skip!("Pure check whether every wrapped line of the command has been shown");
-    if shell.approval_preview.as_ref().is_some_and(|(shown, hidden, expanded)| {
-        *shown == card_guard::card_fingerprint(card) && (*hidden == 0 || *expanded)
-    }) {
+    if shell
+        .approval_preview
+        .as_ref()
+        .is_some_and(|(shown, hidden, expanded)| {
+            *shown == card_guard::card_fingerprint(card) && (*hidden == 0 || *expanded)
+        })
+    {
         CommandVisibility::AllVisible
     } else {
         CommandVisibility::Truncated
@@ -276,7 +279,9 @@ fn command_box(
     orbist_trace::skip!("Renders the always-open keyboard-scrollable approval command box");
     let lines = command_lines(card);
     let fp = card_guard::card_fingerprint(card);
-    let (hidden, expanded) = shell.approval_preview.as_ref()
+    let (hidden, expanded) = shell
+        .approval_preview
+        .as_ref()
         .filter(|(shown, _, _)| shown == &fp)
         .map_or((0, false), |(_, hidden, expanded)| (*hidden, *expanded));
     let has_command = command_state(card) == CommandState::Present;
