@@ -49,8 +49,7 @@ pub(crate) fn prepare(
         create(staging, supported(migrations))?;
         return publish(staging, path);
     }
-    let probe = crate::sibling(path, "probe");
-    let found = version(path, &probe)?;
+    let found = version(path)?;
     let supported = supported(migrations);
     if found > supported {
         return Err(StoreError::Newer { found, supported });
@@ -58,10 +57,6 @@ pub(crate) fn prepare(
     if found < supported {
         crate::remove_if_present(staging)?;
         fs::copy(path, staging)?;
-        if let Err(error) = migrate(staging, found, migrations) {
-            drop(fs::remove_file(staging));
-            return Err(error);
-        }
         if let Err(error) = recovery::create_backup(path, supported) {
             drop(fs::remove_file(staging));
             return Err(match error {
@@ -69,6 +64,10 @@ pub(crate) fn prepare(
                 recovery::RestoreError::Store(err) => err,
                 other => StoreError::Damaged(other.to_string()),
             });
+        }
+        if let Err(error) = migrate(staging, found, migrations) {
+            drop(fs::remove_file(staging));
+            return Err(error);
         }
         publish(staging, path)?;
     } else if fs::symlink_metadata(staging).is_ok() {
@@ -95,16 +94,18 @@ fn create(path: &Path, version: u64) -> Result<(), StoreError> {
     transaction.commit().map_err(StoreError::database)
 }
 
-fn version(path: &Path, scratch: &Path) -> Result<u64, StoreError> {
+fn version(path: &Path) -> Result<u64, StoreError> {
+    orbist_trace::skip!(
+        "Probes a private copy when redb needs writable recovery to read the schema"
+    );
     if let Ok(database) = ReadOnlyDatabase::open(path) {
         return read_version(&database);
     }
-    fs::copy(path, scratch)?;
-    let version = Database::open(scratch)
-        .map_err(StoreError::database)
-        .and_then(|database| read_version(&database));
-    fs::remove_file(scratch)?;
-    version
+    let mut probe = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+    io::copy(&mut File::open(path)?, &mut probe)?;
+    let scratch = probe.into_temp_path();
+    let database = Database::open(&scratch).map_err(StoreError::database)?;
+    read_version(&database)
 }
 
 fn read_version(database: &impl ReadableDatabase) -> Result<u64, StoreError> {

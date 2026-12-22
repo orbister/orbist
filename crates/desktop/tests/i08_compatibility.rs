@@ -214,6 +214,7 @@ fn recovery_screen_migration_and_damaged_backup_confirmation(cx: &mut TestAppCon
             schema_found: None,
             schema_supported: 1,
             backups: vec![orbist_desktop::model::RecoveryBackup {
+                digest: [0; 32],
                 path: "/tmp/backups/orbist-v1-1.redb".into(),
                 name: "orbist-v1-1.redb".into(),
                 schema: 1,
@@ -267,6 +268,7 @@ fn recovery_screen_bounds_at_100_and_150_in_en_de_ar(cx: &mut TestAppContext) {
                 ] {
                     let backups = if with_backup {
                         vec![orbist_desktop::model::RecoveryBackup {
+                digest: [0;32],
                             path: "/home/user/.local/state/orbist/coordinator/backups/orbist-v1-1766000000000.redb".into(),
                             name: "orbist-v1-1766000000000.redb".into(),
                             schema: 1,
@@ -336,14 +338,47 @@ fn recovery_screen_bounds_at_100_and_150_in_en_de_ar(cx: &mut TestAppContext) {
 }
 
 #[cfg(unix)]
+#[allow(clippy::expect_used)]
+fn check_update_feed_in_child() -> bool {
+    if std::env::var_os("ORBIST_RECOVERY_FEED_CHILD").is_some() {
+        return false;
+    }
+    let server = tiny_http::Server::http("127.0.0.1:0").expect("local update feed");
+    let url = format!("http://{}/update-manifest.json", server.server_addr());
+    let responder = std::thread::spawn(move || {
+        let request = server
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("feed request")
+            .expect("the recovery action must contact the feed");
+        assert_eq!(request.url(), "/update-manifest.json");
+        let manifest = serde_json::json!({
+            "schemaVersion": 1, "version": "v99.8.7", "channel": "stable",
+            "minSupportedVersion": "v0.0.0",
+            "releaseNotesUrl": "https://orbister.github.io/orbist/docs/whats-new/",
+            "artifacts": [], "changes": []
+        });
+        request
+            .respond(tiny_http::Response::from_string(manifest.to_string()))
+            .expect("feed reply");
+    });
+    let child = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args(["--exact", "live_newer_store_shows_recovery_and_holds_work"])
+        .env("ORBIST_RECOVERY_FEED_CHILD", "1")
+        .env("ORBIST_MANIFEST_URL", url)
+        .output()
+        .expect("recovery client");
+    assert!(child.status.success(), "{child:?}");
+    responder.join().expect("update feed was used");
+    true
+}
+
+#[cfg(unix)]
 #[gpui::test]
 #[allow(clippy::expect_used)]
 fn live_newer_store_shows_recovery_and_holds_work(cx: &mut TestAppContext) {
-    use std::path::Path;
     use std::rc::Rc;
     use std::time::{Duration, Instant};
 
-    use orbist_desktop::live::{Home, LiveWorkspace, service};
     use orbist_desktop::model::Workspace;
     use orbist_store::{Migration, Record, Store};
 
@@ -352,6 +387,9 @@ fn live_newer_store_shows_recovery_and_holds_work(cx: &mut TestAppContext) {
         Ok(rows)
     }
     const FUTURE: &[Migration] = &[future_schema];
+    if check_update_feed_in_child() {
+        return;
+    }
 
     let dir = tempfile::tempdir().expect("temp dir");
     let data = dir.path().join("data");
@@ -360,27 +398,7 @@ fn live_newer_store_shows_recovery_and_holds_work(cx: &mut TestAppContext) {
     drop(Store::open_with(&store_path, FUTURE).expect("newer store"));
     let before = std::fs::read(&store_path).expect("original bytes");
 
-    let folder = data.clone();
-    let home = Home::supervised(
-        &data,
-        Box::new(move || {
-            let launched = service::launch(
-                Path::new(env!("CARGO_BIN_EXE_orbist")),
-                &["--headless", "coordinator"],
-                &folder,
-                &service::nodes(false, false),
-                &[],
-            )?;
-            Ok(service::Found {
-                directory: folder.clone(),
-                fallback: launched.fallback,
-                kind: service::ServiceKind::External,
-            })
-        }),
-    )
-    .expect("desktop home");
-
-    let live = Rc::new(LiveWorkspace::new(Rc::clone(&home)));
+    let (live, _service) = supervised_recovery(&data);
     let (shell, cx) = open_with(cx, Rc::clone(&live) as Rc<dyn Workspace>);
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
@@ -403,6 +421,15 @@ fn live_newer_store_shows_recovery_and_holds_work(cx: &mut TestAppContext) {
         ],
     );
     assert!(!live.ask("global", "start work"));
+    click(cx, "Check for updates");
+    cx.run_until_parked();
+    assert_seen(
+        cx,
+        &[
+            "Update available: v99.8.7. Download and install it, then reopen Orbist.",
+            "Open releases",
+        ],
+    );
     assert_eq!(std::fs::read(&store_path).expect("unchanged bytes"), before);
 }
 
@@ -410,11 +437,9 @@ fn live_newer_store_shows_recovery_and_holds_work(cx: &mut TestAppContext) {
 #[gpui::test]
 #[allow(clippy::expect_used)]
 fn live_unfinished_upgrade_and_damaged_restore_end_to_end(cx: &mut TestAppContext) {
-    use std::path::Path;
     use std::rc::Rc;
     use std::time::{Duration, Instant};
 
-    use orbist_desktop::live::{Home, LiveWorkspace, service};
     use orbist_desktop::model::Workspace;
     use orbist_store::{Change, Record, Scope, Store, recovery};
 
@@ -426,7 +451,7 @@ fn live_unfinished_upgrade_and_damaged_restore_end_to_end(cx: &mut TestAppContex
     store
         .apply(&[Change::Put(Record {
             scope: Scope::Engine,
-            key: "task/keep".into(),
+            key: "recovery-test/keep".into(),
             updated_at: 1,
             value: serde_json::json!({"title": "kept"}),
         })])
@@ -436,26 +461,7 @@ fn live_unfinished_upgrade_and_damaged_restore_end_to_end(cx: &mut TestAppContex
     std::fs::create_dir(data.join("orbist.redb.migrating")).expect("block staging");
     let original = std::fs::read(&store_path).expect("original bytes");
 
-    let folder = data.clone();
-    let home = Home::supervised(
-        &data,
-        Box::new(move || {
-            let launched = service::launch(
-                Path::new(env!("CARGO_BIN_EXE_orbist")),
-                &["--headless", "coordinator"],
-                &folder,
-                &service::nodes(false, false),
-                &[],
-            )?;
-            Ok(service::Found {
-                directory: folder.clone(),
-                fallback: launched.fallback,
-                kind: service::ServiceKind::External,
-            })
-        }),
-    )
-    .expect("desktop home");
-    let live = Rc::new(LiveWorkspace::new(Rc::clone(&home)));
+    let (live, _service) = supervised_recovery(&data);
     let (shell, cx) = open_with(cx, Rc::clone(&live) as Rc<dyn Workspace>);
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
@@ -474,6 +480,7 @@ fn live_unfinished_upgrade_and_damaged_restore_end_to_end(cx: &mut TestAppContex
         original
     );
 
+    assert_live_export(cx, &data);
     std::fs::remove_dir(data.join("orbist.redb.migrating")).expect("unblock staging");
     let corrupt = b"corrupted bytes from disk failure";
     std::fs::write(&store_path, corrupt).expect("corrupt store");
@@ -490,7 +497,7 @@ fn live_unfinished_upgrade_and_damaged_restore_end_to_end(cx: &mut TestAppContex
     }
     assert_seen(cx, &["Restore a backup…", "Open data folder"]);
     click(cx, "Restore a backup…");
-    let size_kb = (backup.byte_len.saturating_add(1023)) / 1024;
+    let size_kb = backup.byte_len.div_ceil(1024);
     let backup_label = format!("{} · 1 records · {size_kb} KB", backup.name);
     click(cx, &backup_label);
     assert_eq!(std::fs::read(&store_path).expect("still corrupt"), corrupt);
@@ -510,7 +517,143 @@ fn live_unfinished_upgrade_and_damaged_restore_end_to_end(cx: &mut TestAppContex
         corrupt
     );
     assert_eq!(
-        std::fs::read(&store_path).expect("restored bytes"),
+        std::fs::read(&backup.path).expect("selected backup"),
         original
     );
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !live.connected() {
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.tick(window, cx)));
+        cx.run_until_parked();
+        assert!(
+            Instant::now() < deadline,
+            "restored service did not reconnect"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(live.store_recovery().is_none());
+}
+
+#[cfg(unix)]
+struct RecoveryService(std::sync::Arc<std::sync::atomic::AtomicU32>);
+
+#[cfg(unix)]
+impl Drop for RecoveryService {
+    fn drop(&mut self) {
+        let pid = self.0.load(std::sync::atomic::Ordering::SeqCst);
+        if pid != 0 {
+            std::process::Command::new("kill")
+                .arg(pid.to_string())
+                .status()
+                .ok();
+        }
+    }
+}
+
+#[cfg(unix)]
+#[allow(clippy::expect_used)]
+fn supervised_recovery(
+    data: &std::path::Path,
+) -> (
+    std::rc::Rc<orbist_desktop::live::LiveWorkspace>,
+    RecoveryService,
+) {
+    use orbist_desktop::live::{Home, LiveWorkspace, service};
+    use std::{path::Path, rc::Rc, sync::Arc};
+    let service_pid = RecoveryService(Arc::default());
+    let pid = Arc::clone(&service_pid.0);
+    let folder = data.to_owned();
+    let home = Home::supervised(
+        data,
+        Box::new(move || {
+            let launched = service::launch(
+                Path::new(env!("CARGO_BIN_EXE_orbist")),
+                &["--headless", "coordinator"],
+                &folder,
+                &service::nodes(false, false),
+                &[],
+            )?;
+            if let Some(id) = launched.started {
+                pid.store(id, std::sync::atomic::Ordering::SeqCst);
+            }
+            Ok(service::Found {
+                directory: folder.clone(),
+                fallback: launched.fallback,
+                kind: service::ServiceKind::External,
+            })
+        }),
+    )
+    .expect("desktop home");
+
+    let live = Rc::new(LiveWorkspace::new(home));
+    (live, service_pid)
+}
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+#[allow(clippy::expect_used)]
+fn live_damage_without_a_copy_opens_the_data_folder(cx: &mut TestAppContext) {
+    use std::{
+        fs,
+        os::unix::fs::PermissionsExt,
+        time::{Duration, Instant},
+    };
+    let root = tempfile::tempdir().expect("data folder");
+    if std::env::var_os("ORBIST_FOLDER_CHILD").is_none() {
+        let opener = root.path().join("xdg-open");
+        fs::write(
+            &opener,
+            r#"#!/bin/sh
+printf '%s' "$1" > "$1/opened"
+"#,
+        )
+        .expect("write test opener");
+        fs::set_permissions(&opener, fs::Permissions::from_mode(0o700)).expect("executable");
+        let child = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "live_damage_without_a_copy_opens_the_data_folder",
+            ])
+            .env("ORBIST_FOLDER_CHILD", "1")
+            .env("PATH", root.path())
+            .output()
+            .expect("recovery client");
+        assert!(child.status.success(), "{child:?}");
+        return;
+    }
+    let data = root.path();
+    fs::write(data.join("orbist.redb"), b"broken").expect("invalid store");
+    let (live, _service) = supervised_recovery(data);
+    let (shell, cx) = open_with(cx, live);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !common::seen(cx, "Orbist can't read its saved data") {
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.tick(window, cx)));
+        cx.run_until_parked();
+        assert!(Instant::now() < deadline, "missing damaged data screen");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!common::seen(cx, "Restore a backup…"));
+    click(cx, "Open data folder");
+    assert_eq!(
+        fs::read_to_string(data.join("opened")).expect("opener receipt"),
+        data.to_string_lossy()
+    );
+}
+
+#[cfg(unix)]
+#[allow(clippy::expect_used)]
+fn assert_live_export(cx: &mut gpui::VisualTestContext, data: &std::path::Path) {
+    click(cx, "Export readable data");
+    let export = std::fs::read_dir(data)
+        .expect("exports")
+        .flatten()
+        .find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("orbist-export-")
+        })
+        .expect("live export");
+    let records: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(export.path()).expect("export file")).expect("JSON");
+    assert_eq!(records["records"][0]["key"], "recovery-test/keep");
 }

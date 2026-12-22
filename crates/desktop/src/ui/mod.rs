@@ -3483,6 +3483,7 @@ impl Shell {
                 });
             }
             Err(error) => {
+                self.recovery_ui.selected_backup = None;
                 self.recovery_ui.status =
                     Some(tr!("Could not restore backup: {error}", error = error));
             }

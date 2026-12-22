@@ -325,6 +325,7 @@ fn recovery_fixture(kind: crate::model::StoreRecoveryKind, with_backups: bool) -
     let backups = if with_backups {
         vec![
             crate::model::RecoveryBackup {
+                digest: [0;32],
                 path: "/home/user/.local/state/orbist/coordinator/backups/orbist-v1-1766000000000.redb".to_owned(),
                 name: "orbist-v1-1766000000000.redb".to_owned(),
                 schema: 1,
@@ -333,6 +334,7 @@ fn recovery_fixture(kind: crate::model::StoreRecoveryKind, with_backups: bool) -
                 byte_len: 131_072,
             },
             crate::model::RecoveryBackup {
+                digest: [0;32],
                 path: "/home/user/.local/state/orbist/coordinator/backups/orbist-v1-1765913600000.redb".to_owned(),
                 name: "orbist-v1-1765913600000.redb".to_owned(),
                 schema: 1,

@@ -307,6 +307,7 @@ pub enum StoreRecoveryKind {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecoveryBackup {
+    pub digest: [u8; 32],
     pub path: String,
     pub name: String,
     pub schema: u64,

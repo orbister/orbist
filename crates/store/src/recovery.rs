@@ -1,15 +1,16 @@
 use std::{
     collections::BTreeSet,
     fs::{self, File},
-    io::{self, Write},
+    io::{self, Read as _, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use redb::{ReadOnlyDatabase, ReadableDatabase, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
-use crate::{Scope, StoreError, acquire, records, remove_if_present, sibling};
+use crate::{Scope, StoreError, acquire, records, sibling};
 
 const META: TableDefinition<&str, u64> = TableDefinition::new("meta");
 const SCHEMA_KEY: &str = "schema";
@@ -107,6 +108,7 @@ pub struct BackupInfo {
     pub record_count: usize,
     pub modified_unix_secs: u64,
     pub byte_len: u64,
+    pub digest: [u8; 32],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,17 +127,26 @@ pub struct RecoveryReport {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RestoreConfirmation<'a> {
-    Confirmed { store: &'a Path, backup: &'a Path },
+    Confirmed {
+        store: &'a Path,
+        backup: &'a Path,
+        digest: [u8; 32],
+    },
     Missing,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RestoreStep {
+    AcquireLock,
     VerifyBackup,
     EnsureDir,
+    SyncParent,
+    CreateOriginalCopy,
     CopyOriginal,
     SyncOriginalCopy,
     PublishOriginalCopy,
+    SyncBackupDir,
+    CreateStaging,
     CopyBackupToStaging,
     VerifyStaging,
     SyncStaging,
@@ -157,8 +168,10 @@ pub enum RestoreError {
     Unconfirmed,
     #[error("backup is not valid or compatible: {0}")]
     InvalidBackup(String),
-    #[error("the store is in use by another process")]
-    Locked,
+    #[error(
+        "The backup replaced the store. The original is in {preserved}. Restart to check the restored data. {reason}"
+    )]
+    Published { preserved: PathBuf, reason: String },
     #[error("restore failed at {step:?}: {source}")]
     Io {
         step: RestoreStep,
@@ -209,6 +222,8 @@ pub fn is_disk_full_text(reason: &str) -> bool {
         || text.contains("disk quota")
         || text.contains("file too large")
         || text.contains("storage full")
+        || text.contains("no space")
+        || text.contains("not enough space")
 }
 
 fn data_dir(store_path: &Path) -> &Path {
@@ -260,26 +275,13 @@ fn is_regular_file(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file())
 }
 
-fn check_folder_writable(dir: &Path) -> bool {
-    orbist_trace::skip!("Probes whether the store folder permits creating recovery files");
-    let stamp = unix_ms();
-    for attempt in 0u32..16 {
-        let probe = dir.join(format!(".orbist-write-probe-{stamp}-{attempt}"));
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&probe)
-        {
-            Ok(file) => {
-                drop(file);
-                drop(fs::remove_file(&probe));
-                return true;
-            }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(_) => return false,
-        }
-    }
-    false
+fn probe_folder(dir: &Path) -> io::Result<()> {
+    orbist_trace::skip!(
+        "Checks that the data folder can store bytes without touching existing files"
+    );
+    let mut probe = tempfile::NamedTempFile::new_in(dir)?;
+    probe.write_all(&[0])?;
+    probe.as_file().sync_all()
 }
 
 fn unique_backup_path(dir: &Path, stem: &str, label: &str) -> io::Result<PathBuf> {
@@ -360,9 +362,9 @@ pub fn verify_backup(path: &Path, supported: u64) -> Result<BackupInfo, RestoreE
         .map_err(|error| RestoreError::InvalidBackup(error.to_string()))?;
     let schema = read_schema_readonly(path)
         .map_err(|error| RestoreError::InvalidBackup(error.to_string()))?;
-    if schema > supported {
+    if schema == 0 || schema > supported {
         return Err(RestoreError::InvalidBackup(format!(
-            "backup schema {schema} is newer than supported schema {supported}"
+            "backup schema {schema} is outside supported versions 1 through {supported}"
         )));
     }
     let db = ReadOnlyDatabase::open(path)
@@ -381,7 +383,19 @@ pub fn verify_backup(path: &Path, supported: u64) -> Result<BackupInfo, RestoreE
         .and_then(|name| name.to_str())
         .unwrap_or("backup.redb")
         .to_owned();
+    let mut digest = Sha256::new();
+
+    let mut input = File::open(path).map_err(StoreError::Io)?;
+    let mut block = [0; 8192];
+    loop {
+        let count = input.read(&mut block).map_err(StoreError::Io)?;
+        if count == 0 {
+            break;
+        }
+        digest.update(&block[..count]);
+    }
     let info = BackupInfo {
+        digest: digest.finalize().into(),
         path: path.to_path_buf(),
         name,
         schema,
@@ -403,10 +417,13 @@ pub fn discover_backups(store_path: &Path, supported: u64) -> Vec<BackupInfo> {
     let dir = data_dir(store_path);
     let stem = store_stem(store_path);
     let mut candidates = BTreeSet::new();
+    let prefix = format!("{stem}-");
     if let Ok(entries) = fs::read_dir(dir.join(BACKUPS_DIR)) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) == Some("redb") {
+            if entry.file_name().to_string_lossy().starts_with(&prefix)
+                && path.extension().and_then(|ext| ext.to_str()) == Some("redb")
+            {
                 candidates.insert(path);
             }
         }
@@ -425,11 +442,9 @@ pub fn discover_backups(store_path: &Path, supported: u64) -> Vec<BackupInfo> {
             }
         }
     }
-    for suffix in ["migrating", "bak"] {
-        let path = sibling(store_path, suffix);
-        if is_regular_file(&path) {
-            candidates.insert(path);
-        }
+    let legacy = sibling(store_path, "bak");
+    if is_regular_file(&legacy) {
+        candidates.insert(legacy);
     }
     let mut verified: Vec<BackupInfo> = candidates
         .into_iter()
@@ -443,60 +458,67 @@ pub fn discover_backups(store_path: &Path, supported: u64) -> Vec<BackupInfo> {
     verified
 }
 
-pub fn create_backup(store_path: &Path, supported: u64) -> Result<BackupInfo, RestoreError> {
-    if !is_regular_file(store_path) {
+fn at<T>(
+    step: RestoreStep,
+    result: io::Result<T>,
+    hook: &mut impl FnMut(RestoreStep) -> io::Result<()>,
+) -> Result<T, RestoreError> {
+    orbist_trace::skip!(
+        "Attaches the completed recovery step to filesystem errors and fault injection"
+    );
+    result
+        .and_then(|value| hook(step).map(|()| value))
+        .map_err(|source| RestoreError::Io { step, source })
+}
+
+fn preserve_original(
+    store: &Path,
+    label: &str,
+    hook: &mut impl FnMut(RestoreStep) -> io::Result<()>,
+) -> Result<PathBuf, RestoreError> {
+    orbist_trace::skip!("Callers record publication only after both directory entries are durable");
+    let parent = data_dir(store);
+    let dir = parent.join(BACKUPS_DIR);
+    at(RestoreStep::EnsureDir, fs::create_dir_all(&dir), hook)?;
+    if !fs::symlink_metadata(&dir).map_err(StoreError::Io)?.is_dir() || !is_regular_file(store) {
         return Err(RestoreError::InvalidBackup(
-            "source store is missing or not a regular file".to_owned(),
+            "expected a regular store and local backup directory".into(),
         ));
     }
+    at(RestoreStep::SyncParent, sync_dir(parent), hook)?;
+    let dest = unique_backup_path(&dir, &store_stem(store), label).map_err(StoreError::Io)?;
+    let mut tmp = at(
+        RestoreStep::CreateOriginalCopy,
+        tempfile::NamedTempFile::new_in(&dir),
+        hook,
+    )?;
+    let mut original = File::open(store).map_err(StoreError::Io)?;
+    at(
+        RestoreStep::CopyOriginal,
+        io::copy(&mut original, &mut tmp),
+        hook,
+    )?;
+    at(
+        RestoreStep::SyncOriginalCopy,
+        tmp.as_file().sync_all(),
+        hook,
+    )?;
+    at(
+        RestoreStep::PublishOriginalCopy,
+        tmp.persist_noclobber(&dest).map_err(|err| err.error),
+        hook,
+    )?;
+    at(RestoreStep::SyncBackupDir, sync_dir(&dir), hook)?;
+    Ok(dest)
+}
+
+pub fn create_backup(store_path: &Path, supported: u64) -> Result<BackupInfo, RestoreError> {
     let schema = read_schema_readonly(store_path)
         .map_err(|error| RestoreError::InvalidBackup(error.to_string()))?;
-    let dir = data_dir(store_path).join(BACKUPS_DIR);
-    fs::create_dir_all(&dir).map_err(|source| RestoreError::Io {
-        step: RestoreStep::EnsureDir,
-        source,
-    })?;
-    let stem = store_stem(store_path);
-    let label = format!("v{schema}");
-    let dest = unique_backup_path(&dir, &stem, &label).map_err(|source| RestoreError::Io {
-        step: RestoreStep::CopyOriginal,
-        source,
-    })?;
-    let tmp = sibling(&dest, "tmp");
-    let copied = (|| -> Result<BackupInfo, RestoreError> {
-        fs::copy(store_path, &tmp).map_err(|source| RestoreError::Io {
-            step: RestoreStep::CopyOriginal,
-            source,
-        })?;
-        File::options()
-            .write(true)
-            .open(&tmp)
-            .and_then(|file| file.sync_all())
-            .map_err(|source| RestoreError::Io {
-                step: RestoreStep::SyncOriginalCopy,
-                source,
-            })?;
-        fs::rename(&tmp, &dest).map_err(|source| RestoreError::Io {
-            step: RestoreStep::PublishOriginalCopy,
-            source,
-        })?;
-        sync_dir(&dir).map_err(|source| RestoreError::Io {
-            step: RestoreStep::SyncDir,
-            source,
-        })?;
-        verify_backup(&dest, supported.max(schema))
-    })();
-    if copied.is_err() {
-        drop(fs::remove_file(&tmp));
-    }
-    if let Ok(ref info) = copied {
-        orbist_trace::event!(
-            "store.backup_created",
-            "schema": info.schema,
-            "records": info.record_count
-        );
-    }
-    copied
+    let dest = preserve_original(store_path, &format!("v{schema}"), &mut |_| Ok(()))?;
+    let info = verify_backup(&dest, supported)?;
+    orbist_trace::event!("store.backup_created", "schema": info.schema, "records": info.record_count);
+    Ok(info)
 }
 
 pub fn restore_backup(
@@ -505,134 +527,81 @@ pub fn restore_backup(
     supported: u64,
     confirmation: RestoreConfirmation<'_>,
 ) -> Result<RestoreReceipt, RestoreError> {
-    orbist_trace::skip!("Delegates to restore_backup_with_hook with no injected faults");
+    orbist_trace::skip!("Production restore has no fault injector");
     restore_backup_with_hook(store_path, backup_path, supported, confirmation, |_| Ok(()))
 }
 
-fn preserve_original(
-    store_path: &Path,
-    backups_dir: &Path,
-    before_step: &mut impl FnMut(RestoreStep) -> io::Result<()>,
-) -> Result<Option<PathBuf>, RestoreError> {
-    orbist_trace::skip!("Restore records preservation after publication");
-    let io_err = |step, source| RestoreError::Io { step, source };
-    if store_path.try_exists().map_err(StoreError::Io)? {
-        let stem = store_stem(store_path);
-        let dest = unique_backup_path(backups_dir, &stem, "before-restore")
-            .map_err(|source| io_err(RestoreStep::CopyOriginal, source))?;
-        let tmp = sibling(&dest, "tmp");
-        let copy_result = (|| -> Result<PathBuf, RestoreError> {
-            before_step(RestoreStep::CopyOriginal)
-                .map_err(|source| io_err(RestoreStep::CopyOriginal, source))?;
-            fs::copy(store_path, &tmp)
-                .map_err(|source| io_err(RestoreStep::CopyOriginal, source))?;
-            before_step(RestoreStep::SyncOriginalCopy)
-                .map_err(|source| io_err(RestoreStep::SyncOriginalCopy, source))?;
-            File::options()
-                .write(true)
-                .open(&tmp)
-                .and_then(|file| file.sync_all())
-                .map_err(|source| io_err(RestoreStep::SyncOriginalCopy, source))?;
-            before_step(RestoreStep::PublishOriginalCopy)
-                .map_err(|source| io_err(RestoreStep::PublishOriginalCopy, source))?;
-            fs::rename(&tmp, &dest)
-                .map_err(|source| io_err(RestoreStep::PublishOriginalCopy, source))?;
-            sync_dir(backups_dir)
-                .map_err(|source| io_err(RestoreStep::PublishOriginalCopy, source))?;
-            Ok(dest)
-        })();
-        match copy_result {
-            Ok(path) => Ok(Some(path)),
-            Err(error) => {
-                drop(fs::remove_file(&tmp));
-                Err(error)
-            }
-        }
-    } else {
-        Ok(None)
-    }
-}
-
-pub fn restore_backup_with_hook(
+fn restore_backup_with_hook(
     store_path: &Path,
     backup_path: &Path,
     supported: u64,
     confirmation: RestoreConfirmation<'_>,
-    mut before_step: impl FnMut(RestoreStep) -> io::Result<()>,
+    mut hook: impl FnMut(RestoreStep) -> io::Result<()>,
 ) -> Result<RestoreReceipt, RestoreError> {
-    if confirmation
-        != (RestoreConfirmation::Confirmed {
-            store: store_path,
-            backup: backup_path,
-        })
-    {
+    let RestoreConfirmation::Confirmed {
+        store,
+        backup,
+        digest,
+    } = confirmation
+    else {
+        return Err(RestoreError::Unconfirmed);
+    };
+    if store != store_path || backup != backup_path || store == backup {
         return Err(RestoreError::Unconfirmed);
     }
-    let _lease = acquire(&sibling(store_path, "lock")).map_err(|error| match error {
-        StoreError::Locked => RestoreError::Locked,
-        other => RestoreError::Store(other),
-    })?;
-    let io_err = |step, source| RestoreError::Io { step, source };
-
-    before_step(RestoreStep::VerifyBackup)
-        .map_err(|source| io_err(RestoreStep::VerifyBackup, source))?;
+    let _lease = acquire(&sibling(store_path, "lock"))?;
+    at(RestoreStep::AcquireLock, Ok(()), &mut hook)?;
+    if let Ok(found) = read_schema_readonly(store_path)
+        && found > supported
+    {
+        return Err(StoreError::Newer { found, supported }.into());
+    }
     let backup = verify_backup(backup_path, supported)?;
-
+    if digest != backup.digest {
+        return Err(RestoreError::Unconfirmed);
+    }
+    at(RestoreStep::VerifyBackup, Ok(()), &mut hook)?;
     let parent = data_dir(store_path);
-    let backups_dir = parent.join(BACKUPS_DIR);
-    before_step(RestoreStep::EnsureDir).map_err(|source| io_err(RestoreStep::EnsureDir, source))?;
-    fs::create_dir_all(&backups_dir).map_err(|source| io_err(RestoreStep::EnsureDir, source))?;
-
-    let preserved_original = preserve_original(store_path, &backups_dir, &mut before_step)?;
-    let staging = sibling(store_path, "restoring");
-    let stage_result = (|| -> Result<(), RestoreError> {
-        remove_if_present(&staging).map_err(RestoreError::Store)?;
-        before_step(RestoreStep::CopyBackupToStaging)
-            .map_err(|source| io_err(RestoreStep::CopyBackupToStaging, source))?;
-        fs::copy(backup_path, &staging)
-            .map_err(|source| io_err(RestoreStep::CopyBackupToStaging, source))?;
-        before_step(RestoreStep::VerifyStaging)
-            .map_err(|source| io_err(RestoreStep::VerifyStaging, source))?;
-        let staged = verify_backup(&staging, supported)?;
-        if staged.schema != backup.schema || staged.record_count != backup.record_count {
-            return Err(RestoreError::InvalidBackup(
-                "staged copy did not match the selected backup".to_owned(),
-            ));
-        }
-        before_step(RestoreStep::SyncStaging)
-            .map_err(|source| io_err(RestoreStep::SyncStaging, source))?;
-        File::options()
-            .write(true)
-            .open(&staging)
-            .and_then(|file| file.sync_all())
-            .map_err(|source| io_err(RestoreStep::SyncStaging, source))?;
-        before_step(RestoreStep::ReplaceOriginal)
-            .map_err(|source| io_err(RestoreStep::ReplaceOriginal, source))?;
-        fs::rename(&staging, store_path)
-            .map_err(|source| io_err(RestoreStep::ReplaceOriginal, source))?;
-        before_step(RestoreStep::SyncDir).map_err(|source| io_err(RestoreStep::SyncDir, source))?;
-        sync_dir(parent).map_err(|source| io_err(RestoreStep::SyncDir, source))?;
-        Ok(())
-    })();
-    if let Err(error) = stage_result {
-        drop(fs::remove_file(&staging));
-        return Err(error);
+    let preserved = preserve_original(store_path, "before-restore", &mut hook)?;
+    let mut staging = at(
+        RestoreStep::CreateStaging,
+        tempfile::NamedTempFile::new_in(parent),
+        &mut hook,
+    )?;
+    let mut source = File::open(backup_path).map_err(StoreError::Io)?;
+    at(
+        RestoreStep::CopyBackupToStaging,
+        io::copy(&mut source, &mut staging),
+        &mut hook,
+    )?;
+    at(
+        RestoreStep::SyncStaging,
+        staging.as_file().sync_all(),
+        &mut hook,
+    )?;
+    let staging = staging.into_temp_path();
+    let staged = verify_backup(&staging, supported)?;
+    if staged.digest != backup.digest {
+        return Err(RestoreError::InvalidBackup("staged copy changed".into()));
     }
-
-    let migrating = sibling(store_path, "migrating");
-    if is_regular_file(&migrating) {
-        drop(fs::remove_file(&migrating));
-    }
-
-    orbist_trace::event!(
-        "store.backup_restored",
-        "schema": backup.schema,
-        "records": backup.record_count,
-        "preserved": preserved_original.is_some()
-    );
+    at(RestoreStep::VerifyStaging, Ok(()), &mut hook)?;
+    staging
+        .persist(store_path)
+        .map_err(|err| RestoreError::Io {
+            step: RestoreStep::ReplaceOriginal,
+            source: err.error,
+        })?;
+    hook(RestoreStep::ReplaceOriginal)
+        .and_then(|()| sync_dir(parent))
+        .and_then(|()| hook(RestoreStep::SyncDir))
+        .map_err(|error| RestoreError::Published {
+            preserved: preserved.clone(),
+            reason: error.to_string(),
+        })?;
+    orbist_trace::event!("store.backup_restored", "schema": backup.schema, "records": backup.record_count);
     Ok(RestoreReceipt {
         restored_from: backup.path,
-        preserved_original,
+        preserved_original: Some(preserved),
         backup_schema: backup.schema,
         restored_records: backup.record_count,
     })
@@ -667,10 +636,14 @@ pub fn export_readable(
     };
     let bytes = serde_json::to_vec_pretty(&payload)
         .map_err(|error| StoreError::Damaged(error.to_string()))?;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(destination)?;
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options.open(destination)?;
     let write_result = file.write_all(&bytes).and_then(|()| file.sync_all());
     drop(file);
     if let Err(error) = write_result {
@@ -726,8 +699,9 @@ pub fn inspect(store_path: &Path, supported: u64, error_hint: Option<&str>) -> R
     let hint_damaged = hint.contains("the store is damaged")
         || hint.contains("store database error")
         || hint.contains("manual recovery");
-    let folder_writable = check_folder_writable(dir);
-    let disk_full = is_disk_full_text(hint);
+    let probe = probe_folder(dir);
+    let disk_full = is_disk_full_text(hint) || probe.as_ref().is_err_and(is_disk_full_error);
+    let folder_writable = probe.is_ok() && !disk_full;
     let (schema_found_disk, readable_records, skipped_records, scan_failed) =
         scan_readable(store_path);
     let schema_found = schema_found_disk.or_else(|| parse_newer_schema(hint));
@@ -805,6 +779,8 @@ mod kani_proofs {
         orbist_trace::skip!("Symbolic recovery inputs exist only during Kani verification");
         let facts = any_facts();
         let plan = decide_recovery(facts);
+        kani::cover!(facts.verified_backup_count == 0 && !plan.can_restore);
+        kani::cover!(!facts.folder_writable && !plan.can_export_readable);
         if facts.verified_backup_count == 0 || !facts.folder_writable {
             assert!(!plan.can_restore);
         }
@@ -825,6 +801,8 @@ mod kani_proofs {
         orbist_trace::skip!("Symbolic recovery inputs exist only during Kani verification");
         let facts = any_facts();
         let plan = decide_recovery(facts);
+        kani::cover!(matches!(plan.cause, RecoveryCause::NewerSchema { .. }));
+        kani::cover!(matches!(plan.main_action, RecoveryAction::OpenDataFolder));
         match plan.cause {
             RecoveryCause::NewerSchema { .. } => {
                 assert_eq!(plan.main_action, RecoveryAction::CheckForUpdates);
@@ -950,8 +928,137 @@ mod tests {
         assert!(!damaged_readonly.can_export_readable);
     }
 
+    const STEPS: &[RestoreStep] = &[
+        RestoreStep::AcquireLock,
+        RestoreStep::VerifyBackup,
+        RestoreStep::EnsureDir,
+        RestoreStep::SyncParent,
+        RestoreStep::CreateOriginalCopy,
+        RestoreStep::CopyOriginal,
+        RestoreStep::SyncOriginalCopy,
+        RestoreStep::PublishOriginalCopy,
+        RestoreStep::SyncBackupDir,
+        RestoreStep::CreateStaging,
+        RestoreStep::CopyBackupToStaging,
+        RestoreStep::SyncStaging,
+        RestoreStep::VerifyStaging,
+        RestoreStep::ReplaceOriginal,
+        RestoreStep::SyncDir,
+    ];
+    const CORRUPT: &[u8] = b"damaged data with irreplaceable contents";
+
+    fn assert_restart(store: &Path, backup: &Path, step: RestoreStep, selected: &[u8]) {
+        assert_eq!(fs::read(backup).unwrap(), selected);
+        let dir = data_dir(store);
+        let original_kept = fs::read_dir(dir.join(BACKUPS_DIR))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .contains("before-restore")
+                    && fs::read(entry.path()).unwrap() == CORRUPT
+            });
+        if matches!(step, RestoreStep::ReplaceOriginal | RestoreStep::SyncDir) {
+            assert!(original_kept, "lost original after {step:?}");
+            assert_eq!(fs::read(store).unwrap(), selected);
+            assert_eq!(
+                Store::open(store)
+                    .unwrap()
+                    .records(Scope::Engine)
+                    .unwrap()
+                    .len(),
+                2
+            );
+        } else {
+            assert_eq!(fs::read(store).unwrap(), CORRUPT);
+            let error = Store::open(store).err().unwrap();
+            let report = inspect(store, 1, Some(&error.to_string()));
+            assert_eq!(report.plan.cause, RecoveryCause::Damaged);
+            assert_eq!(report.plan.main_action, RecoveryAction::RestoreBackup);
+            assert!(report.backups.iter().any(|info| info.path == backup));
+            assert_eq!(fs::read(store).unwrap(), CORRUPT);
+        }
+    }
+
     #[test]
-    fn restore_refuses_unconfirmed_and_preserves_original_on_every_fault() {
+    fn restore_survives_exit_full_disk_and_read_only_after_each_step() {
+        const CHILD: &str = "ORBIST_RESTORE_CRASH_AT";
+        if let Ok(index) = std::env::var(CHILD) {
+            let step = STEPS[index.parse::<usize>().unwrap()];
+            let store = PathBuf::from(std::env::var_os("ORBIST_RESTORE_PATH").unwrap());
+            let backup = sibling(&store, "bak");
+            restore_backup_with_hook(
+                &store,
+                &backup,
+                1,
+                RestoreConfirmation::Confirmed {
+                    store: &store,
+                    backup: &backup,
+                    digest: verify_backup(&backup, 1).unwrap().digest,
+                },
+                |done| {
+                    if done == step {
+                        std::process::exit(73);
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+            panic!("missed {step:?}");
+        }
+        let seed = tempfile::tempdir().unwrap();
+        let path = seed.path().join("data");
+        drop(seed_store(&path));
+        let selected = fs::read(path).unwrap();
+        for (index, &step) in STEPS.iter().enumerate() {
+            for failure in [
+                None,
+                Some(io::ErrorKind::StorageFull),
+                Some(io::ErrorKind::ReadOnlyFilesystem),
+            ] {
+                let dir = tempfile::tempdir().unwrap();
+                let store = dir.path().join("orbist.redb");
+                let backup = sibling(&store, "bak");
+                fs::write(&store, CORRUPT).unwrap();
+                fs::write(&backup, &selected).unwrap();
+                if let Some(kind) = failure {
+                    let mut seen = Vec::new();
+                    let result = restore_backup_with_hook(
+                        &store,
+                        &backup,
+                        1,
+                        RestoreConfirmation::Confirmed {
+                            store: &store,
+                            backup: &backup,
+                            digest: verify_backup(&backup, 1).unwrap().digest,
+                        },
+                        |done| {
+                            seen.push(done);
+                            if done == step {
+                                return Err(kind.into());
+                            }
+                            Ok(())
+                        },
+                    );
+                    assert_eq!(seen, &STEPS[..=index]);
+                    assert!(result.is_err(), "{step:?} {kind:?}");
+                } else {
+                    let status = std::process::Command::new(std::env::current_exe().unwrap())
+                        .args(["--exact", "recovery::tests::restore_survives_exit_full_disk_and_read_only_after_each_step"])
+                        .env(CHILD, index.to_string()).env("ORBIST_RESTORE_PATH", &store)
+                        .output().unwrap();
+                    assert_eq!(status.status.code(), Some(73), "{step:?} {status:?}");
+                }
+                assert_restart(&store, &backup, step, &selected);
+            }
+        }
+    }
+
+    #[test]
+    fn restore_refuses_unconfirmed_and_preserves_original() {
         let dir = tempfile::tempdir().unwrap();
         let store_path = dir.path().join("orbist.redb");
         drop(seed_store(&store_path));
@@ -963,50 +1070,6 @@ mod tests {
         assert!(matches!(refused, Err(RestoreError::Unconfirmed)));
         assert_eq!(fs::read(&store_path).unwrap(), corrupt);
 
-        let steps = [
-            RestoreStep::VerifyBackup,
-            RestoreStep::EnsureDir,
-            RestoreStep::CopyOriginal,
-            RestoreStep::SyncOriginalCopy,
-            RestoreStep::PublishOriginalCopy,
-            RestoreStep::CopyBackupToStaging,
-            RestoreStep::VerifyStaging,
-            RestoreStep::SyncStaging,
-            RestoreStep::ReplaceOriginal,
-            RestoreStep::SyncDir,
-        ];
-        for fault_step in steps {
-            fs::write(&store_path, corrupt).unwrap();
-            let err = restore_backup_with_hook(
-                &store_path,
-                &backup.path,
-                1,
-                RestoreConfirmation::Confirmed {
-                    store: &store_path,
-                    backup: &backup.path,
-                },
-                |step| {
-                    if step == fault_step {
-                        Err(io::Error::new(
-                            io::ErrorKind::StorageFull,
-                            "no space left on device",
-                        ))
-                    } else {
-                        Ok(())
-                    }
-                },
-            );
-            assert!(err.is_err(), "step {fault_step:?} should fail");
-            if fault_step != RestoreStep::SyncDir {
-                assert_eq!(
-                    fs::read(&store_path).unwrap(),
-                    corrupt,
-                    "original bytes changed on fault at {fault_step:?}"
-                );
-            }
-        }
-
-        fs::write(&store_path, corrupt).unwrap();
         let receipt = restore_backup(
             &store_path,
             &backup.path,
@@ -1014,6 +1077,7 @@ mod tests {
             RestoreConfirmation::Confirmed {
                 store: &store_path,
                 backup: &backup.path,
+                digest: backup.digest,
             },
         )
         .unwrap();
@@ -1022,6 +1086,78 @@ mod tests {
         assert_eq!(fs::read(preserved).unwrap(), corrupt);
         let reopened = Store::open(&store_path).unwrap();
         assert_eq!(reopened.records(Scope::Engine).unwrap().len(), 2);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn restore_fails_closed_on_a_real_file_size_limit() {
+        const KEY: &str = "ORBIST_LIMIT_RESTORE";
+        if let Some(path) = std::env::var_os(KEY) {
+            let store = PathBuf::from(path);
+            let backup = sibling(&store, "bak");
+            let result = restore_backup(
+                &store,
+                &backup,
+                1,
+                RestoreConfirmation::Confirmed {
+                    store: &store,
+                    backup: &backup,
+                    digest: verify_backup(&backup, 1).unwrap().digest,
+                },
+            );
+            assert!(
+                matches!(result, Err(RestoreError::Io {step: RestoreStep::CopyOriginal, source}) if is_disk_full_error(&source))
+            );
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("orbist.redb");
+        let backup = sibling(&store, "bak");
+        drop(seed_store(&backup));
+        let bytes = fs::read(&backup).unwrap();
+        let original = vec![7; 16384];
+        fs::write(&store, &original).unwrap();
+        let output = std::process::Command::new("bash")
+            .args(["-c", r#"trap '' XFSZ && ulimit -f 1 && exec "$1" --exact recovery::tests::restore_fails_closed_on_a_real_file_size_limit"#, "limit"])
+            .arg(std::env::current_exe().unwrap()).env(KEY, &store).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(fs::read(&store).unwrap(), original);
+        assert_eq!(fs::read(&backup).unwrap(), bytes);
+        let report = inspect(&store, 1, Some("store I/O error: File too large"));
+        assert!(report.disk_full && !report.plan.can_restore);
+        assert_eq!(report.plan.main_action, RecoveryAction::OpenDataFolder);
+    }
+
+    #[test]
+    fn consent_does_not_follow_a_changed_copy_or_another_store() {
+        let root = tempfile::tempdir().unwrap();
+        let store = root.path().join("orbist.redb");
+        let prefs = root.path().join("desktop.redb");
+        drop(seed_store(&store));
+        drop(seed_store(&prefs));
+        let selected = create_backup(&store, 1).unwrap();
+        create_backup(&prefs, 1).unwrap();
+        let probe = sibling(&store, "probe");
+        fs::write(&store, CORRUPT).unwrap();
+        fs::hard_link(&store, &probe).unwrap();
+        assert!(Store::open(&store).is_err());
+        assert_eq!(fs::read(&probe).unwrap(), CORRUPT);
+        assert_eq!(discover_backups(&store, 1), vec![selected.clone()]);
+        let replacement = root.path().join("replacement");
+        drop(Store::open(&replacement).unwrap());
+        fs::copy(replacement, &selected.path).unwrap();
+        let result = restore_backup(
+            &store,
+            &selected.path,
+            1,
+            RestoreConfirmation::Confirmed {
+                store: &store,
+                backup: &selected.path,
+                digest: selected.digest,
+            },
+        );
+        assert!(matches!(result, Err(RestoreError::Unconfirmed)));
+        assert_eq!(fs::read(&store).unwrap(), CORRUPT);
     }
 
     #[test]
@@ -1097,6 +1233,7 @@ mod tests {
                 RestoreConfirmation::Confirmed {
                     store: &store_path,
                     backup: &backup.path,
+                    digest: backup.digest,
                 },
             );
             assert!(err.is_err());

@@ -1693,6 +1693,7 @@ impl Workspace for LiveWorkspace {
                         .backups
                         .into_iter()
                         .map(|backup| crate::model::RecoveryBackup {
+                            digest: backup.digest,
                             path: backup.path.display().to_string(),
                             name: backup.name,
                             schema: backup.schema,
@@ -1722,6 +1723,16 @@ impl Workspace for LiveWorkspace {
 
     fn restore_recovery_backup(&self, backup_path: &str) -> Result<String, String> {
         let store_path = self.home.folder.join("orbist.redb");
+        let recovery = self
+            .store_recovery()
+            .filter(|state| state.plan().can_restore)
+            .ok_or_else(|| orbist_store::recovery::RestoreError::Unconfirmed.to_string())?;
+        let digest = recovery
+            .backups
+            .iter()
+            .find(|copy| copy.path == backup_path)
+            .ok_or_else(|| orbist_store::recovery::RestoreError::Unconfirmed.to_string())?
+            .digest;
         let backup = Path::new(backup_path);
         let receipt = orbist_store::recovery::restore_backup(
             &store_path,
@@ -1730,9 +1741,19 @@ impl Workspace for LiveWorkspace {
             orbist_store::recovery::RestoreConfirmation::Confirmed {
                 store: &store_path,
                 backup,
+                digest,
             },
         )
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| {
+            *self.recovery_cache.borrow_mut() = None;
+            if matches!(
+                error,
+                orbist_store::recovery::RestoreError::Published { .. }
+            ) {
+                self.home.link.retry();
+            }
+            error.to_string()
+        })?;
         orbist_trace::event!(
             "desktop.recovery_restored",
             "records": receipt.restored_records,
