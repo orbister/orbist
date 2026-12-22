@@ -1,4 +1,5 @@
 mod appearance;
+pub(super) use appearance::ThemeBuilder;
 mod automation;
 pub(super) mod cloud;
 mod devices;
@@ -198,6 +199,7 @@ pub fn segmented(
     picked: usize,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    orbist_trace::skip!("Renders wrapped choices for the current settings scope");
     let parts: Vec<_> = options
         .into_iter()
         .enumerate()
@@ -224,6 +226,8 @@ pub fn segmented(
     div()
         .flex()
         .flex_none()
+        .max_w_full()
+        .flex_wrap()
         .gap(px(2.0))
         .p(px(2.0))
         .rounded(px(8.0))

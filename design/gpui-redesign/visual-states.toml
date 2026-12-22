@@ -765,6 +765,94 @@ width = 1280
 height = 940
 
 [[state]]
+name = "settings-appearance-tokyo-night"
+width = 1280
+height = 1720
+design = "Settings"
+
+[[state.board]]
+file = "Set-Appearance.dc.html"
+width = 1280
+height = 1720
+
+[[state]]
+name = "settings-appearance-dracula"
+width = 1280
+height = 1720
+design = "Settings"
+
+[[state.board]]
+file = "Set-Appearance.dc.html"
+width = 1280
+height = 1720
+
+[[state]]
+name = "settings-appearance-catppuccin-mocha"
+width = 1280
+height = 1720
+design = "Settings"
+
+[[state.board]]
+file = "Set-Appearance.dc.html"
+width = 1280
+height = 1720
+
+[[state]]
+name = "settings-appearance-builder"
+width = 1280
+height = 2300
+design = "Settings"
+
+[[state.board]]
+file = "Set-Appearance.dc.html"
+width = 1280
+height = 1720
+
+[[state]]
+name = "settings-appearance-long"
+width = 1280
+height = 1720
+design = "Settings"
+
+[[state.board]]
+file = "Set-Appearance.dc.html"
+width = 1280
+height = 1720
+
+[[state]]
+name = "settings-appearance-150"
+width = 1280
+height = 2000
+design = "Settings"
+
+[[state.board]]
+file = "Set-Appearance.dc.html"
+width = 1280
+height = 1720
+
+[[state]]
+name = "settings-general-long"
+width = 1280
+height = 2150
+design = "Settings"
+
+[[state.board]]
+file = "Set-Appearance.dc.html"
+width = 1280
+height = 1720
+
+[[state]]
+name = "settings-general-150"
+width = 1280
+height = 2450
+design = "Settings"
+
+[[state.board]]
+file = "Set-Appearance.dc.html"
+width = 1280
+height = 1720
+
+[[state]]
 name = "composer-placement-codex"
 width = 1440
 height = 900
@@ -789,3 +877,47 @@ width = 1440
 height = 900
 props = {showKey=false}
 state = {sel=""}
+
+[[state]]
+name = "settings-skills-preview"
+width = 1280
+height = 1400
+design = "Settings"
+
+[[state.board]]
+file = "Set-Runbooks.dc.html"
+width = 1280
+height = 1720
+
+[[state]]
+name = "settings-skills-copy"
+width = 1280
+height = 1400
+design = "Settings"
+
+[[state.board]]
+file = "Set-Runbooks.dc.html"
+width = 1280
+height = 1720
+
+[[state]]
+name = "settings-skills-long"
+width = 1280
+height = 900
+design = "Settings"
+
+[[state.board]]
+file = "Set-Runbooks.dc.html"
+width = 1280
+height = 1720
+
+[[state]]
+name = "settings-projects-150"
+width = 1280
+height = 1400
+design = "Settings"
+
+[[state.board]]
+file = "Set-ProjectPage.dc.html"
+width = 1280
+height = 2000

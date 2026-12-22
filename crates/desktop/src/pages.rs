@@ -79,7 +79,7 @@ impl SettingsTab {
             Self::Routing => Crumb::Named("Routing"),
             Self::Limits => Crumb::Named("Limits & safeguards"),
             Self::Usage => Crumb::Named("Usage & costs"),
-            Self::Runbooks => Crumb::Named("Runbooks"),
+            Self::Runbooks => Crumb::Named("Skills"),
             Self::Automation => Crumb::Named("Automation"),
             Self::Integrations => Crumb::Named("Integrations"),
             Self::Secrets => Crumb::Named("Secrets"),
@@ -156,6 +156,17 @@ pub enum Intent {
     ReviewConfiguration(String, crate::configuration::Operation),
     Configuration(String, crate::configuration::Operation),
     Theme(usize),
+    CustomTheme(String),
+    OpenThemeBuilder(Option<String>),
+    CloseThemeBuilder,
+    ToggleThemeBase,
+    SaveCustomTheme,
+    RenameCustomTheme(String),
+    DuplicateCustomTheme(String),
+    DeleteCustomTheme(String),
+    OpenThemesFolder,
+    AskEditTheme,
+    ResetAppearance,
     CardSize(usize),
     NextFont(usize),
     NextStyle,
@@ -303,6 +314,23 @@ pub enum Intent {
     ResetPanels,
     CopyRunbook(String),
     ToggleRunbook(String),
+    ViewSkill(String),
+    CloseSkillView,
+    NewSkill,
+    EditSkill(String),
+    ReloadSkill(String),
+    CancelSkillEdit,
+    SaveSkill,
+    SkillScope(u64),
+    PromptDeleteSkill,
+    ConfirmDeleteSkill(u64, String),
+    CancelDeleteSkill,
+    ToggleSkill(u64, String, bool),
+    ValidateSkill,
+    PreviewSkill,
+    OpenSkillsFolder,
+    ValidateProject(usize),
+    ProjectRecovery(usize, &'static str),
     ApproveProposal,
     ApproveWording(String),
     DismissProposal,
@@ -344,6 +372,17 @@ pub enum Intent {
     },
     WithdrawMedia(orbist_protocol::MediaKind),
 }
+
+pub const RESET_SCOPES: [&str; 6] = [
+    "engine",
+    "attempts",
+    "requests",
+    "approvals",
+    "effects",
+    "checkpoints",
+];
+
+pub const RESET_SCOPES_TEXT: &str = "engine, attempts, requests, approvals, effects, checkpoints";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DestructivePrompt {
@@ -418,6 +457,52 @@ pub struct PageState {
     pub destructive: Option<DestructivePrompt>,
     pub usage: UsageView,
     pub rule: RuleView,
+    pub skill: SkillView,
+    pub validated_project: Option<usize>,
+    pub draft_project: Option<usize>,
+}
+
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Clone, Debug, Default)]
+pub struct SkillEditor {
+    pub is_new: bool,
+    pub project: u64,
+    pub original_slug: Option<String>,
+    pub loaded_name: String,
+    pub enabled: bool,
+    pub confirm_delete: bool,
+    pub disk_hash: Option<String>,
+    pub changed_on_disk: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct SkillNotice {
+    pub message: String,
+    pub is_error: bool,
+    pub action_label: Option<String>,
+    pub action_slug: Option<String>,
+    pub open_editor: bool,
+    pub reload: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct SkillTestResult {
+    pub slug: String,
+    pub name: String,
+    pub ok: bool,
+    pub summary: String,
+    pub failed_step: Option<usize>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SkillView {
+    pub viewing: Option<String>,
+    pub editing: Option<SkillEditor>,
+    pub notice: Option<SkillNotice>,
+    pub highlight: Option<String>,
+    pub last_preview: Option<orbist_engine::work::SkillPreview>,
+    pub last_validation: Option<orbist_engine::work::SkillValidation>,
+    pub recent_results: Vec<SkillTestResult>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -452,6 +537,10 @@ impl PageState {
         self.confirming_fsevents = false;
         self.media_form = None;
         self.rule = RuleView::default();
+        self.skill.viewing = None;
+        if let Some(editing) = &mut self.skill.editing {
+            editing.confirm_delete = false;
+        }
         self.cloud.open(tab, sources);
     }
 }
@@ -485,6 +574,9 @@ impl Default for PageState {
             destructive: None,
             usage: UsageView::default(),
             rule: RuleView::default(),
+            skill: SkillView::default(),
+            validated_project: None,
+            draft_project: None,
         }
     }
 }
@@ -622,7 +714,14 @@ fn view(intent: &Intent, state: &mut PageState) {
 fn look(intent: &Intent, sources: &dyn SettingsSources) -> Effect {
     orbist_trace::skip!("Appearance choices trace where the setting is applied");
     match intent {
-        Intent::Theme(theme) => change(sources, |appearance| appearance.theme = *theme),
+        Intent::Theme(theme) => change(sources, |appearance| {
+            appearance.theme = *theme;
+            appearance.custom_theme = None;
+        }),
+        Intent::CustomTheme(slug) => change(sources, |appearance| {
+            appearance.custom_theme = Some(slug.clone());
+        }),
+        Intent::ResetAppearance => change(sources, crate::sources::Appearance::reset_display),
         Intent::CardSize(size) => change(sources, |appearance| appearance.card_size = *size),
         Intent::NextFont(slot) => change(sources, |appearance| match slot {
             0 => appearance.app_font = (appearance.app_font + 1) % APP_FONTS.len(),
@@ -701,6 +800,8 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         Intent::Cloud(action) => state.cloud.apply(action, sources),
         Intent::Open(tab) => state.open(*tab, sources),
         Intent::Theme(..)
+        | Intent::CustomTheme(..)
+        | Intent::ResetAppearance
         | Intent::CardSize(..)
         | Intent::NextFont(..)
         | Intent::NextStyle
@@ -1003,6 +1104,23 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::EditMcp(..)
         | Intent::SaveMcp
         | Intent::Policy(..)
+        | Intent::ViewSkill(_)
+        | Intent::CloseSkillView
+        | Intent::NewSkill
+        | Intent::EditSkill(_)
+        | Intent::ReloadSkill(_)
+        | Intent::CancelSkillEdit
+        | Intent::SaveSkill
+        | Intent::SkillScope(_)
+        | Intent::PromptDeleteSkill
+        | Intent::ConfirmDeleteSkill(..)
+        | Intent::CancelDeleteSkill
+        | Intent::ToggleSkill(..)
+        | Intent::ValidateSkill
+        | Intent::PreviewSkill
+        | Intent::OpenSkillsFolder
+        | Intent::ValidateProject(_)
+        | Intent::ProjectRecovery(..)
         | Intent::RunMcp(..)
         | Intent::ConfirmMcp
         | Intent::NeedsAccount
@@ -1035,7 +1153,16 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::PromptRemoval(_)
         | Intent::ConfirmRemoval(_)
         | Intent::CancelDestructive
-        | Intent::ToggleRecoveryGuide => {}
+        | Intent::ToggleRecoveryGuide
+        | Intent::OpenThemeBuilder(_)
+        | Intent::CloseThemeBuilder
+        | Intent::ToggleThemeBase
+        | Intent::SaveCustomTheme
+        | Intent::RenameCustomTheme(_)
+        | Intent::DuplicateCustomTheme(_)
+        | Intent::DeleteCustomTheme(_)
+        | Intent::OpenThemesFolder
+        | Intent::AskEditTheme => {}
     }
     Effect::None
 }

@@ -1,13 +1,14 @@
 # settings-appearance
 
 Verdict: pass
-Score: 88
+Score: 92
 Majors: 0
-Desktop tree: `7f2eb7b83925c7db617b356bc8d1b1fde33fc0ea`
+Desktop tree: `c6e3a6bfb8d2f177f786052fe52ff5eecc52f4fd`
 
-1. Section order Language, Appearance, Theme, Fonts, Ambient music matches Set-Appearance; size steps 80-150%, theme preview tiles with checked Dark, stepped bars for Window wash and Volume present. Severity: none.
-2. Window wash and Volume add minus and plus buttons the board lacks; reasonable affordance. Severity: minor.
-3. Extra Reduce motion row, Follow the system theme row and a Voice and notices section below; current interaction rules win. Severity: none.
-4. Group crew animation by project shows On; board shows Off; sample data. Severity: minor.
-5. Theme tiles: sidebar mini block differs from board (stripe at left versus full column) and Make my own tile draws a plus; minor. Severity: minor.
-6. Size row uses T icon against board Aa. Severity: minor.
+1. The preview shows a sample task, the active values and `Restore defaults`. Dark is marked as selected. Severity: none.
+2. Nothing is clipped, overlaps or wraps raggedly in the visible sections. Severity: none.
+3. The theme tiles stop before the right edge of the cards above and below them. Severity: minor.
+4. The frame ends at Ambient music; that section is not reviewed here. Severity: minor.
+5. The search field has no search icon or shortcut hint, on this branch and on main. Severity: minor.
+
+Since the last review only the navigation entry changed from Runbooks to Skills. Compared the changed area with main at full size.

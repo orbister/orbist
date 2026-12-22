@@ -183,8 +183,108 @@ fn record_state(name: &str) -> State {
     state
 }
 
+fn preview_skill(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>, german: bool) {
+    orbist_trace::skip!("Prepares a static workflow preview for offscreen rendering");
+    shell.show_settings(SettingsTab::Runbooks, window, cx);
+    shell.run_setting(&Intent::NewSkill, window, cx);
+    shell.forms.skill_name.update(cx, |input, cx| {
+        input.set_value(
+            if german {
+                "Freigabe prüfen"
+            } else {
+                "Release verification"
+            },
+            window,
+            cx,
+        );
+    });
+    shell.forms.skill_body.update(cx, |input, cx| {
+        input.set_value(
+            if german {
+                "1. {{input}} lesen\n2. git push origin main"
+            } else {
+                "1. Read {{input}}\n2. git push origin main"
+            },
+            window,
+            cx,
+        );
+    });
+    shell.forms.skill_sample.update(cx, |input, cx| {
+        input.set_value("PR #42", window, cx);
+    });
+    shell.run_setting(&Intent::PreviewSkill, window, cx);
+}
+
+fn appearance_or_general_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Builds theme, builder, locale and scale snapshot states");
+    let (tab, prepare): (SettingsTab, Prepare) = match name {
+        "settings-appearance-light" => (SettingsTab::Appearance, light),
+        "settings-appearance-tokyo-night" => (SettingsTab::Appearance, |shell, window, cx| {
+            shell.run_setting(&Intent::Theme(2), window, cx);
+        }),
+        "settings-appearance-dracula" => (SettingsTab::Appearance, |shell, window, cx| {
+            shell.run_setting(&Intent::Theme(3), window, cx);
+        }),
+        "settings-appearance-catppuccin-mocha" => (SettingsTab::Appearance, |shell, window, cx| {
+            shell.run_setting(&Intent::Theme(4), window, cx);
+        }),
+        "settings-appearance-builder" => {
+            let mut state = open(Overlay::Settings);
+            state.tab = Some(SettingsTab::Appearance);
+            let dir =
+                std::env::temp_dir().join(format!("orbist-snapshot-themes-{}", std::process::id()));
+            let seed = crate::themes::seed_from_palette(
+                "Harbor Slate",
+                crate::themes::TOKYO_NIGHT_PALETTE,
+            );
+            drop(crate::themes::save_theme(&dir, "Harbor Slate", &seed));
+            state.workspace.settings_data.set_themes_dir(dir);
+            state.prepare = Some(|shell, window, cx| {
+                shell.run_setting(&Intent::Theme(2), window, cx);
+                shell.run_setting(
+                    &Intent::OpenThemeBuilder(Some("harbor-slate".to_owned())),
+                    window,
+                    cx,
+                );
+            });
+            return Some(state);
+        }
+        "settings-appearance-long" => {
+            let mut state = open(Overlay::Settings);
+            state.tab = Some(SettingsTab::Appearance);
+            let mut appearance = state.workspace.settings_data.appearance();
+            "Deutsch".clone_into(&mut appearance.language);
+            state.workspace.settings_data.set_appearance(appearance);
+            return Some(state);
+        }
+        "settings-appearance-150" => (SettingsTab::Appearance, |shell, window, cx| {
+            shell.run_setting(&Intent::Size(150), window, cx);
+        }),
+        "settings-general-long" => {
+            let mut state = open(Overlay::Settings);
+            state.tab = Some(SettingsTab::General);
+            let mut appearance = state.workspace.settings_data.appearance();
+            "Deutsch".clone_into(&mut appearance.language);
+            state.workspace.settings_data.set_appearance(appearance);
+            return Some(state);
+        }
+        "settings-general-150" => (SettingsTab::General, |shell, window, cx| {
+            shell.run_setting(&Intent::Size(150), window, cx);
+        }),
+        _ => return None,
+    };
+    Some(State {
+        tab: Some(tab),
+        prepare: Some(prepare),
+        ..open(Overlay::Settings)
+    })
+}
+
 fn settings_state(name: &str) -> Option<State> {
     orbist_trace::skip!("Builds a static settings snapshot state");
+    if let Some(state) = appearance_or_general_state(name) {
+        return Some(state);
+    }
     if matches!(name, "settings-panels-de" | "settings-keyboard-de") {
         return Some(State {
             tab: Some(if name == "settings-panels-de" {
@@ -196,18 +296,47 @@ fn settings_state(name: &str) -> Option<State> {
             ..open(Overlay::Settings)
         });
     }
-    if name == "settings-appearance-light" {
-        return Some(State {
-            tab: Some(SettingsTab::Appearance),
-            prepare: Some(light),
-            ..open(Overlay::Settings)
-        });
-    }
     if name == "settings-devices-invite" {
         return Some(State {
             prepare: Some(|shell, window, cx| {
                 shell.show_settings(SettingsTab::Devices, window, cx);
                 shell.run_setting(&Intent::InvitePhone, window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    if matches!(
+        name,
+        "settings-skills-preview" | "settings-skills-long" | "settings-skills-copy"
+    ) {
+        let mut state = open(Overlay::Settings);
+        state.prepare = Some(match name {
+            "settings-skills-long" => {
+                state.workspace = FixtureWorkspace::crowded();
+                let mut appearance = state.workspace.settings_data.appearance();
+                "Deutsch".clone_into(&mut appearance.language);
+                state.workspace.settings_data.set_appearance(appearance);
+                |shell, window, cx| preview_skill(shell, window, cx, true)
+            }
+            "settings-skills-copy" => |shell, window, cx| {
+                shell.show_settings(SettingsTab::Runbooks, window, cx);
+                shell.run_setting(
+                    &Intent::CopyRunbook("Delivery judgment".to_owned()),
+                    window,
+                    cx,
+                );
+            },
+            _ => |shell, window, cx| preview_skill(shell, window, cx, false),
+        });
+        return Some(state);
+    }
+    if name == "settings-projects-150" {
+        return Some(State {
+            workspace: FixtureWorkspace::every_state(),
+            prepare: Some(|shell, window, cx| {
+                shell.set_scale(crate::flows::Scale::Percent(150), window, cx);
+                shell.show_settings(SettingsTab::ProjectPage(0), window, cx);
+                shell.run_setting(&Intent::ValidateProject(0), window, cx);
             }),
             ..open(Overlay::Settings)
         });

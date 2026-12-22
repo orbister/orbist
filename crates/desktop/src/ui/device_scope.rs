@@ -27,6 +27,16 @@ pub(super) struct Scope {
     write_failed: bool,
 }
 
+pub(super) fn local_group_heading(shell: &Shell) -> String {
+    orbist_trace::skip!("Labels computer-scoped Settings rows per ADR 0019");
+    let choices = shell.choices();
+    if choices.len() <= 1 {
+        tr!("On this computer").to_owned()
+    } else {
+        tr!("On {computer}", computer = choices[0].name)
+    }
+}
+
 pub(super) fn title(shell: &Shell) -> &'static str {
     orbist_trace::skip!("Static page scope classification");
     match shell.pages.tab {
@@ -397,9 +407,94 @@ fn unavailable_page(body: gpui::Div, device: &Choice, cx: &mut Context<Shell>) -
         .into_any_element()
 }
 
+fn single_local_projects_row(shell: &Shell) -> bool {
+    orbist_trace::skip!(
+        "Projects renders its single local tool-permission setting as a normal row"
+    );
+    shell.pages.tab == SettingsTab::Projects
+        && shell.scope.node.is_none()
+        && shell.choices().len() < 2
+        && shell.scope.error.is_none()
+        && shell
+            .scope
+            .config
+            .as_ref()
+            .is_some_and(|config| !config.failed && !config.pending())
+}
+
+pub(in crate::ui) fn local_projects_permission_row(
+    shell: &Shell,
+    cx: &mut Context<Shell>,
+) -> Option<AnyElement> {
+    orbist_trace::skip!("Renders local tool permission as a normal row in Projects");
+    if !single_local_projects_row(shell) {
+        return None;
+    }
+    let key = SettingKey::Permission;
+    let row = &shell.scope.view["settings"][format!("{key:?}")];
+    let (Some(value), Some(source)) = (row["value"].as_str(), row["winner"].as_str()) else {
+        return Some(
+            super::boards::row(tr!("unsupported"))
+                .child(tr!("unsupported"))
+                .into_any_element(),
+        );
+    };
+    let limit = row["policy_limit"]
+        .as_str()
+        .map_or_else(String::new, |limit| tr!(" · limit {limit}", limit = limit));
+    let desired = row["desired"].as_str().map_or_else(String::new, |desired| {
+        tr!(
+            " · desired {desired}",
+            desired = setting_label(key, desired)
+        )
+    });
+    let label = tr!(
+        "{key}: {value}",
+        key = key_label(key),
+        value = setting_label(key, value)
+    );
+    let detail = tr!(
+        "{label} · {source}{limit}{desired}",
+        label = label,
+        source = label_for(source),
+        limit = limit,
+        desired = desired
+    );
+    let id = ("device-row", key as usize);
+    let current = row["desired"].as_str().unwrap_or(value);
+    if next_value(key, current, &shell.scope.view["references"]).is_none() {
+        Some(
+            super::boards::row(label.clone())
+                .child(control(id, Role::Label, label).child(detail))
+                .into_any_element(),
+        )
+    } else {
+        Some(
+            super::boards::row(label.clone())
+                .child(
+                    button(id, label)
+                        .flex_1()
+                        .min_w_0()
+                        .justify_start()
+                        .text_color(theme::text())
+                        .child(super::boards::label(detail.clone()).min_w_0().child(detail))
+                        .focusable()
+                        .tab_stop(true)
+                        .focus(|style| style.border_2().border_color(theme::accent()))
+                        .on_action(cx.listener(move |shell, _: &super::Open, _, cx| {
+                            shell.toggle_device(key, cx);
+                            cx.stop_propagation();
+                        }))
+                        .on_click(cx.listener(move |shell, _, _, cx| shell.toggle_device(key, cx))),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
 pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     orbist_trace::skip!("Display resolved rows without exposing local editors on another computer");
-    if title(shell).is_empty() {
+    if title(shell).is_empty() || single_local_projects_row(shell) {
         return None;
     }
     let choices = shell.choices();
@@ -606,7 +701,7 @@ fn rows(shell: &Shell, device: &Choice, mut body: gpui::Div, cx: &mut Context<Sh
             body = body.child(
                 button(id, label)
                     .p(px(6.))
-                    .child(detail)
+                    .child(super::boards::label(detail.clone()).child(detail))
                     .focusable()
                     .tab_stop(true)
                     .focus(|style| style.border_2().border_color(theme::accent()))

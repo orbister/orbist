@@ -1,8 +1,8 @@
 # settings-integrations
 
 Verdict: pass
-Score: 91
+Score: 86
 Majors: 0
-Desktop tree: `767a06b3f3452c68dcaf4ecd193675146b1cbf53`
+Desktop tree: `c6e3a6bfb8d2f177f786052fe52ff5eecc52f4fd`
 
-Compared with the imported Settings board and design.md for #288. Health, identity, action counts and reconnect controls fit without overlap. The fixture exercises the unsupported device banner with Retry. The grid wraps before the edge and leaves space around the disabled sign-in explanations.
+The "unsupported" row is gone; the connected services and Connect tiles moved up unchanged. The computer row still reads "MCP: Configured servers · Default" in larger centered text than the cards around it. Severity: minor, reworked in #341. All rows, counts and tiles fit.

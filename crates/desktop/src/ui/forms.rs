@@ -1,5 +1,5 @@
 use gpui::{AppContext, ClipboardItem, Context, Entity, Subscription, Window};
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState, TextareaState};
 
 use super::Shell;
 use crate::pages::{Intent, SettingsTab};
@@ -40,6 +40,19 @@ pub struct Forms {
     pub spec_path: Entity<InputState>,
     pub shared_instructions: Entity<InputState>,
     pub private_instructions: Entity<InputState>,
+    pub skill_name: Entity<InputState>,
+    pub skill_description: Entity<InputState>,
+    pub skill_body: Entity<TextareaState>,
+    pub skill_sample: Entity<InputState>,
+    pub theme_name: Entity<InputState>,
+    pub theme_bg: Entity<InputState>,
+    pub theme_surface: Entity<InputState>,
+    pub theme_raised: Entity<InputState>,
+    pub theme_text: Entity<InputState>,
+    pub theme_muted: Entity<InputState>,
+    pub theme_accent: Entity<InputState>,
+    pub theme_danger: Entity<InputState>,
+    pub theme_hairline: Entity<InputState>,
 }
 
 impl Forms {
@@ -83,6 +96,23 @@ impl Forms {
             spec_path: input("docs/product.md", false),
             shared_instructions: input(tr!("Shared AGENTS.md rules"), false),
             private_instructions: input(tr!("Private rules on this computer"), false),
+            skill_name: input(tr!("Skill name"), false),
+            skill_description: input(tr!("Short description"), false),
+            skill_sample: input(tr!("Sample input for dry run"), false),
+            theme_name: input(tr!("Theme name"), false),
+            theme_bg: input("#1a1b26", false),
+            theme_surface: input("#24283b", false),
+            theme_raised: input("#292e42", false),
+            theme_text: input("#c0caf5", false),
+            theme_muted: input("#9aa5ce", false),
+            theme_accent: input("#7aa2f7", false),
+            theme_danger: input("#f7768e", false),
+            theme_hairline: input("#7aa2f733", false),
+            skill_body: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .rows(4)
+                    .placeholder(tr!("Steps or instructions (use {{input}} for sample data)"))
+            }),
         }
     }
 
@@ -92,6 +122,7 @@ impl Forms {
             (&self.settings_search, tr!("Find a setting")),
             (&self.only_if, tr!("Optional condition")),
             (&self.key_search, tr!("Search keys")),
+            (&self.theme_name, tr!("Theme name")),
         ] {
             field.update(cx, |input, cx| input.set_placeholder(hint, window, cx));
         }
@@ -153,6 +184,26 @@ impl Forms {
                     ) && let SettingsTab::AutomationRule(index) = shell.pages.tab
                     {
                         shell.run_setting(&Intent::TurnOn(index), window, cx);
+                    }
+                })
+            }),
+        );
+        subscriptions.extend(
+            [
+                &self.theme_name,
+                &self.theme_bg,
+                &self.theme_surface,
+                &self.theme_raised,
+                &self.theme_text,
+                &self.theme_muted,
+                &self.theme_accent,
+                &self.theme_danger,
+                &self.theme_hairline,
+            ]
+            .map(|field| {
+                cx.subscribe_in(field, window, |shell, _, event, _, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        shell.sync_theme_draft(cx);
                     }
                 })
             }),

@@ -1,8 +1,8 @@
 # settings-secrets
 
 Verdict: pass
-Score: 91
+Score: 82
 Majors: 0
-Desktop tree: `767a06b3f3452c68dcaf4ecd193675146b1cbf53`
+Desktop tree: `c6e3a6bfb8d2f177f786052fe52ff5eecc52f4fd`
 
-Compared with the imported Settings board and design.md for #288. The unlocked status and metadata fit beside the controls. The replacement prompt names the use and keeps Cancel and Confirm together. The input shows only its placeholder. The sample device source reports unsupported with Retry.
+The Retry button is gone and the page moved up. The computer row still says "unsupported", as on main. Severity: minor, reworked in #341. Secret rows, actions, protected secrets and signed-in sites fit.
