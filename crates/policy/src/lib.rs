@@ -1,6 +1,7 @@
 pub mod desktop;
 mod git;
 mod operation;
+pub mod spending;
 
 pub use git::{GitEffect, GitLoss, GitRefusal, admit_git, classify_git};
 pub use operation::{Grant, Lifetime, Operation, Outdated, Review, decide};

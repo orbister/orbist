@@ -1910,6 +1910,10 @@ impl Shell {
             "action": chosen.label,
             "primary": chosen.primary
         );
+        if card.id.starts_with("budget/") && chosen.label == tr!("Change limit") {
+            self.run_setting(&Intent::Open(SettingsTab::Limits), window, cx);
+            return;
+        }
         if chosen.hotkey == Hotkey::Escape {
             self.dismiss(window, cx);
         } else if chosen.primary && !card.evidence.is_empty() {
@@ -3847,6 +3851,13 @@ impl Shell {
                 cx.set_reduce_motion(self.toolbar.system_reduced || reduced);
             }
             Effect::None => {}
+        }
+        if self.pages.system1_setup.is_some()
+            && matches!(intent, Intent::System1(_) | Intent::System1SetupProvider(_))
+        {
+            self.forms
+                .system1_key
+                .update(cx, |input, cx| input.focus(window, cx));
         }
         if matches!(intent, Intent::NextLanguage) {
             self.refresh_locale(window, cx);

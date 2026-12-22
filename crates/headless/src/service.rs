@@ -86,6 +86,9 @@ impl Report {
 
 fn authorize_launch(home: &mut Coordinator, task: &str) -> Result<(), Refusal> {
     orbist_trace::skip!("Recheck current limits at the driver spawn boundary");
+    if desktop::monitor_budget(home, task).unwrap_or(true) {
+        return Err(Refusal::Revoked);
+    }
     match desktop::machine::blocked(home, task) {
         Ok(None) => authorize_spawn(home, task),
         _ => Err(Refusal::Revoked),
@@ -530,12 +533,14 @@ impl Service {
         }
     }
 
-    pub(crate) fn advance(&mut self, home: &mut Coordinator) {
-        orbist_trace::skip!("Service loop delegates to traced delivery and run transitions");
-        if let Some(freeze) = &mut self.freeze {
-            freeze.heartbeat(now_millis());
-        }
+    fn check_active_runs(&mut self, home: &mut Coordinator) {
+        orbist_trace::skip!(
+            "Budget monitoring and revocation record the reason for stopping a run"
+        );
         for (task, stop) in &self.stops {
+            if !stop.load(Ordering::SeqCst) && desktop::monitor_budget(home, task).unwrap_or(true) {
+                stop.store(true, Ordering::SeqCst);
+            }
             if !stop.load(Ordering::SeqCst) && home.check_caller(task) == Err(Refusal::Revoked) {
                 stop.store(true, Ordering::SeqCst);
                 let prefix = format!("{task}/");
@@ -545,6 +550,14 @@ impl Service {
                 }
             }
         }
+    }
+
+    pub(crate) fn advance(&mut self, home: &mut Coordinator) {
+        orbist_trace::skip!("Service loop delegates to traced delivery and run transitions");
+        if let Some(freeze) = &mut self.freeze {
+            freeze.heartbeat(now_millis());
+        }
+        self.check_active_runs(home);
         for report in std::mem::take(&mut self.deferred) {
             self.take(home, report);
         }
@@ -1188,6 +1201,8 @@ impl Service {
                 | LocalRequest::Browser { .. }
                 | LocalRequest::StoreCredential { .. }
                 | LocalRequest::ReplaceCredential { .. }
+                | LocalRequest::SaveSystem1Token { .. }
+                | LocalRequest::System1Providers
                 | LocalRequest::PiKey { .. }
                 | LocalRequest::CustomEndpoint { .. }
                 | LocalRequest::CheckSecret { .. }
@@ -1408,6 +1423,29 @@ impl Service {
             LocalRequest::Retry { task } => retry(home, &task),
             LocalRequest::Stop { task } => self.stop(home, &task),
             LocalRequest::Steer { task, message } => steer(home, &task, &message),
+            LocalRequest::AllowTaskSpend {
+                task,
+                expected,
+                spent,
+                receipt,
+            } => match execution::limits::allow_more(
+                &mut desktop::Journal(home),
+                &task,
+                expected,
+                spent,
+                receipt.as_deref(),
+            ) {
+                Ok(true) => LocalReply::Done,
+                Ok(false) => refused(&"Budget changed. Refresh the task."),
+                Err(error) => refused(&error),
+            },
+            LocalRequest::SwitchHeldAccount { task, account } => {
+                match desktop::switch_held_account(home, &task, &account, view::millis() / 1000) {
+                    Ok(true) => LocalReply::Done,
+                    Ok(false) => refused(&"Account switch is no longer available."),
+                    Err(error) => refused(&error),
+                }
+            }
             request => self.answer_device(home, request),
         }
     }
@@ -1640,7 +1678,20 @@ impl Service {
                 task,
                 Err(STOPPED.to_owned().into()),
             )),
-            _ => refused(&"nothing is running"),
+            RunState::Done => {
+                let id = orbist_domain::tasks::TaskId(task.to_owned());
+                let Ok(Some(release)) = execution::forge::live::release(home, &id) else {
+                    return refused(&"nothing is running");
+                };
+                if !release.hold.starts_with("Budget ") {
+                    return refused(&"nothing is running");
+                }
+                match delivery::answer(home, &id, &release.card().update, "Cancel delivery") {
+                    Ok(()) => LocalReply::Done,
+                    Err(error) => refused(&error),
+                }
+            }
+            RunState::Failed => refused(&"nothing is running"),
         }
     }
 

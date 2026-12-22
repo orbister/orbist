@@ -5,6 +5,19 @@ use orbist_store::Store;
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 
 #[test]
+fn sample_price_only_applies_to_the_model_priced_by_the_owner() -> Result {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(&dir.path().join("sample.redb"))?;
+    set_account_metric(&mut store, "a", "model", "one")?;
+    assert_eq!(pool_account(&store, "a")?.sample_cost("one", 100), None);
+    set_account_metric(&mut store, "a", "price", "500000")?;
+    assert_eq!(pool_account(&store, "a")?.sample_cost("one", 100), Some(50));
+    set_account_metric(&mut store, "a", "model", "two")?;
+    assert_eq!(pool_account(&store, "a")?.sample_cost("two", 100), None);
+    Ok(())
+}
+
+#[test]
 fn require_future_reset_and_strict_hold() {
     let mut held = Assignment {
         account: Some("a".into()),
@@ -394,5 +407,72 @@ fn spread_sequential_launches_after_release() -> Result {
         assert_eq!(launch.account, ["a", "b", "c"][i % 3]);
         crate::execution::finish_agent(&mut store, dir.path(), "task")?;
     }
+    Ok(())
+}
+
+#[test]
+fn switch_held_account_moves_turn_to_sibling_once_across_restart() -> Result {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("switch.redb");
+    {
+        let mut store = Store::open(&path)?;
+        bind_pool(&mut store, "task", "a", "gemini", "Pinned:a")?;
+        register_pool(&mut store, "b", "gemini")?;
+        let signal = CutOff {
+            cause: Cause::Quota,
+            pool: "gemini".into(),
+            resets_at: Some(600),
+        };
+        record_cut_off(&mut store, "task", 10, Some(&signal), |_| Ok(None))?;
+        let held = assignment(&store, "task")?.ok_or("missing hold")?;
+        assert_eq!(switch_offer(&held), Some("b"));
+        assert!(!can_switch_held(&held, "a"));
+        assert!(can_switch_held(&held, "b"));
+        register_pool(&mut store, "unrelated", "other")?;
+        assert!(!switch_held_account(
+            &mut store,
+            "task",
+            "unrelated",
+            12,
+            Vec::new()
+        )?);
+        set_account_metric(&mut store, "b", "enabled", "false")?;
+        assert!(!switch_held_account(
+            &mut store,
+            "task",
+            "b",
+            12,
+            Vec::new()
+        )?);
+        assert!(
+            assignment(&store, "task")?
+                .ok_or("missing after refusal")?
+                .held
+        );
+        set_account_metric(&mut store, "b", "enabled", "true")?;
+        assert!(switch_held_account(
+            &mut store,
+            "task",
+            "b",
+            12,
+            Vec::new()
+        )?);
+        let after = assignment(&store, "task")?.ok_or("missing after switch")?;
+        assert_eq!(after.account.as_deref(), Some("b"));
+        assert!(!after.held && !after.cut_off);
+        assert_eq!(after.offers, Vec::<String>::new());
+        assert_eq!(after.turns.len(), 1);
+        assert!(after.turns[0].starts_with("b:"));
+    }
+    let mut reopened = Store::open(&path)?;
+    assert!(!switch_held_account(
+        &mut reopened,
+        "task",
+        "b",
+        20,
+        Vec::new()
+    )?);
+    let after_restart = assignment(&reopened, "task")?.ok_or("missing after restart")?;
+    assert_eq!(after_restart.turns.len(), 1);
     Ok(())
 }

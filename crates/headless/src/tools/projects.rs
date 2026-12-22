@@ -200,6 +200,8 @@ pub(super) fn handle(
             desktop::publish_summary(
                 home,
                 &CardView {
+                    reason_code: None,
+                    pool_switch: None,
                     id: id.clone(),
                     task: agent.into(),
                     kind: CardKind::Evidence,

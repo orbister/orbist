@@ -26,7 +26,7 @@ use crate::{
 };
 
 pub(super) const RUNS: &str = "desktop/run/";
-use execution::limits::{self, Observation};
+use execution::limits::{self, BudgetStatus, Observation};
 const CONTINUE: &str =
     "Continue the task where you stopped. Do not repeat work that is already done.";
 const NATIVE: [(Harness, &str); 4] = [
@@ -332,6 +332,38 @@ pub(super) fn queue_changes(
     ])
 }
 
+pub fn switch_held_account(
+    home: &mut Coordinator,
+    task: &str,
+    target: &str,
+    at: u64,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!(
+        "The pool switch commits recovery, assignment and desktop queue atomically"
+    );
+    let Some(run) = run_of(home, task)? else {
+        return Ok(false);
+    };
+    if run.state != RunState::WaitingOnUser
+        || recovery_state(home, task)? != RecoveryState::Interrupted
+        || !execution::in_scope(&Journal(home), target, task)?
+        || !pool_logins(home, &run.provider)?
+            .iter()
+            .any(|id| id == target)
+        || !matches!(account_capacity(home, target, None)?, Capacity::Ready)
+    {
+        return Ok(false);
+    }
+    let source = checkpoints::restart_source(home, &run)?;
+    execution::switch_held_account(
+        &mut Journal(home),
+        task,
+        target,
+        at,
+        queue_changes(task, source)?,
+    )
+}
+
 pub fn resume_pools(home: &mut Coordinator, at: u64) -> Result<(), ReplicaError> {
     orbist_trace::event!("pools.resume", "at": at);
     for task in execution::held_assignments(&Journal(home))? {
@@ -381,6 +413,10 @@ pub fn recover_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<(), Repl
         .collect();
     for run in cut {
         if run.state == RunState::Working {
+            if !super::fleet::assigned(home, &run.task) {
+                let charge = local_charge(home, &run)?;
+                execution::record_usage(&mut Journal(home), &run.account, &charge, None)?;
+            }
             release(home, setup, &run.task)?;
         }
         recover_run(home, run, false)?;
@@ -783,16 +819,8 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
                 continue;
             }
         }
-        if let Some(NavigationTarget::Project(id)) =
-            task_of(home, &run.task)?.map(|task| task.target)
-            && let Some(project) = super::all_projects(home)?.into_iter().find(|p| p.id == id)
-            && project.at_limit(home)?
-        {
-            refuse(
-                home,
-                run,
-                "Project cost limit reached. Edit the cap before retrying.",
-            )?;
+        if let Some(reason) = spending_hold(home, &run.task)? {
+            super::fleet::hold(home, &run, reason)?;
             continue;
         }
         if super::fleet::place(home, &run, local_ready, home.now().0)? {
@@ -990,17 +1018,11 @@ fn compose_prompt(prompt: String, resumed: bool, messages: &[(String, String)]) 
     }
 }
 
-fn save_started(
-    home: &mut Coordinator,
-    working: &Run,
-    messages: Vec<(String, String)>,
-) -> Result<(), ReplicaError> {
-    orbist_trace::skip!("Thin save wrapper; begin and save callers record the transition");
-    if messages.is_empty() {
-        save(home, working)
-    } else {
-        super::fleet::begin(home, working, messages)
-    }
+fn local_charge(home: &Coordinator, run: &Run) -> Result<String, ReplicaError> {
+    orbist_trace::skip!("Use the durable launch number even when retries start in the same second");
+    let task = &run.task;
+    let turn: u64 = journal::get(home, &format!("spending/turn/{task}"))?.unwrap_or(0);
+    Ok(format!("{task}/{}/{turn}", run.started))
 }
 
 fn apply_native_env(
@@ -1244,13 +1266,13 @@ fn append_inventory(
 }
 
 #[derive(PartialEq, Eq)]
-enum Capacity {
+pub(super) enum Capacity {
     Busy,
     Spent,
     Ready,
 }
 
-fn account_capacity(
+pub(super) fn account_capacity(
     home: &mut Coordinator,
     account: &str,
     own_review: Option<&TaskId>,
@@ -1274,13 +1296,16 @@ fn account_capacity(
         }
     }
     if let Some(limit) = metrics.get("budget").and_then(|v| v.parse::<u64>().ok()) {
-        let spent = super::spends(home)?
-            .into_iter()
-            .filter(|s| s.account == account)
-            .filter_map(|s| s.money)
-            .fold(0u64, u64::saturating_add);
-        if spent >= limit {
+        if account_at_limit(home, account, limit)? {
             return Ok(Capacity::Spent);
+        }
+        if super::fleet::account_busy(home, account)
+            || execution::forge::live::releases(home)?
+                .iter()
+                .any(|r| r.pending && r.reviewing == account && Some(&r.task) != own_review)
+            || local_busy(home)?.iter().any(|run| run.account == account)
+        {
+            return Ok(Capacity::Busy);
         }
     }
     Ok(Capacity::Ready)
@@ -1316,6 +1341,9 @@ fn route_launch(
     mode: &str,
 ) -> Result<Option<(execution::AgentLaunch, Option<execution::Decision>)>, ReplicaError> {
     orbist_trace::skip!("The agent and refusal paths record the selected login or hold");
+    if mode == "Auto" {
+        super::routes::prepare_auto_route(home, &run.task)?;
+    }
     let Some(chosen) = launch_login(home, &run.task, mode)? else {
         if let Ok(login) = execution::resolve_mode(&Journal(home), mode) {
             let reading =
@@ -1339,7 +1367,16 @@ fn route_launch(
         return refuse(home, run.clone(), "Account exhausted. No eligible sibling.").map(|()| None);
     };
     let decision = if mode == "Auto" && chosen == "Auto" {
-        execution::decide_route(&Journal(home), &run.task)?
+        let selected = super::routes::dispatch_route(home, &run.task)?;
+        if selected.is_none() && execution::route_job(&Journal(home), &run.task)?.is_some() {
+            return super::fleet::hold(
+                home,
+                run,
+                "No eligible route. Review Routing and account availability.",
+            )
+            .map(|_| None);
+        }
+        selected
     } else {
         None
     };
@@ -1381,7 +1418,7 @@ fn route_launch(
         match account_capacity(home, account, None)? {
             Capacity::Busy => return Ok(None),
             Capacity::Spent => {
-                return refuse(home, run.clone(), "Account spending budget reached").map(|()| None);
+                return super::fleet::hold(home, run, ACCOUNT_HOLD).map(|_| None);
             }
             Capacity::Ready => {}
         }
@@ -1405,7 +1442,10 @@ fn apply_route_model(
 ) -> Result<String, ReplicaError> {
     orbist_trace::skip!("The attempt stamp records the native model selection");
     let selected = match decision {
-        Some(route) => Some(route.model),
+        Some(route) => {
+            execution::record_dispatch(&mut Journal(home), &run.task, &route)?;
+            Some(route.model)
+        }
         None if execution::routing_mode(&Journal(home))?
             .as_deref()
             .unwrap_or("Active")
@@ -1594,6 +1634,7 @@ fn prepare(
 ) -> Result<Option<Order>, ReplicaError> {
     orbist_trace::event!("run.prepared", "task": run.task);
     let busy = local_busy(home)?;
+    let budget = limits::budget_status(&Journal(home), &run.task)?;
     if !local_slot(home, busy.len())? {
         return Ok(None);
     }
@@ -1679,11 +1720,18 @@ fn prepare(
     let limits = launch_limits(home, &run, resume.is_some(), started)?;
     let working = Run {
         state: RunState::Working,
+        detail: if budget == BudgetStatus::Warn {
+            BUDGET_WARNING.to_owned()
+        } else if budget_detail(&run.detail) {
+            String::new()
+        } else {
+            run.detail
+        },
         started,
         ..run
     };
     work::clear_command_success(home, &task.id)?;
-    save_started(home, &working, messages)?;
+    super::fleet::begin(home, &working, messages)?;
     Ok(Some(Order {
         limits,
         task: task.id.0,
@@ -1974,6 +2022,138 @@ fn settle_failed(
     super::approvals::forget_approvals(home, task)
 }
 
+pub(super) const ACCOUNT_HOLD: &str = "Account spending budget reached or usage unknown. Review usage or raise the budget in Accounts.";
+pub(super) const PROJECT_HOLD: &str =
+    "Project cost limit reached or usage unknown. Review usage or raise the project cap.";
+
+pub fn spending_hold(
+    home: &mut Coordinator,
+    task: &str,
+) -> Result<Option<&'static str>, ReplicaError> {
+    orbist_trace::skip!("Shared admission before local, worker and independent review dispatch");
+    if let Some(budget) = limits::budget(&Journal(home), task)? {
+        if let Some(reason) = budget.status().hold_reason() {
+            return Ok(Some(reason));
+        }
+        let sibling = |other: &str| other != task && budget.family.contains(other);
+        if runs(home)?.iter().any(|run| {
+            sibling(&run.task)
+                && (run.state == RunState::Working || super::fleet::assigned(home, &run.task))
+        }) || execution::forge::live::releases(home)?
+            .iter()
+            .any(|release| {
+                release.pending && !release.reviewing.is_empty() && sibling(&release.task.0)
+            })
+        {
+            return Ok(Some(
+                "Budget reserved by another family task. Waiting for usage.",
+            ));
+        }
+    }
+    project_hold(home, Some(task), true)
+}
+
+pub(super) fn project_hold(
+    home: &Coordinator,
+    task: Option<&str>,
+    admission: bool,
+) -> Result<Option<&'static str>, ReplicaError> {
+    orbist_trace::skip!("Check the current project cap before placement and during execution");
+    let target = match task {
+        Some(task) => task_of(home, task)?.map(|task| task.target),
+        None => work::selected(home, "local")?,
+    };
+    let Some(target @ NavigationTarget::Project(id)) = target else {
+        return Ok(None);
+    };
+    let Some(project) = super::all_projects(home)?
+        .into_iter()
+        .find(|p| p.id == id && p.settings.cost_limit == 1)
+    else {
+        return Ok(None);
+    };
+    if project.at_limit(home)? {
+        return Ok(Some(PROJECT_HOLD));
+    }
+    if admission {
+        if execution::forge::live::releases(home)?.iter().any(|r| {
+            r.pending
+                && r.project == id
+                && !r.reviewing.is_empty()
+                && Some(r.task.0.as_str()) != task
+        }) {
+            return Ok(Some(
+                "Budget reserved by another project task. Waiting for usage.",
+            ));
+        }
+        for other in runs(home)?
+            .into_iter()
+            .filter(|r| r.state == RunState::Working || super::fleet::assigned(home, &r.task))
+        {
+            if Some(other.task.as_str()) != task
+                && task_of(home, &other.task)?.is_some_and(|t| t.target == target)
+            {
+                return Ok(Some(
+                    "Budget reserved by another project task. Waiting for usage.",
+                ));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn account_at_limit(
+    home: &mut Coordinator,
+    account: &str,
+    limit: u64,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Unpriced usage cannot establish account headroom");
+    Ok(execution::account_spend(&Journal(home), account)?.is_none_or(|spent| spent >= limit))
+}
+
+pub(super) fn budget_detail(detail: &str) -> bool {
+    orbist_trace::skip!("Identify only spending notices on a run");
+    detail.starts_with("Budget ") || matches!(detail, ACCOUNT_HOLD | PROJECT_HOLD)
+}
+
+const BUDGET_WARNING: &str =
+    "Approaching run limit: 80% of budget spent. Review Limits & safeguards.";
+
+pub fn monitor_budget(home: &mut Coordinator, task: &str) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Service polling updates the run only on a budget transition");
+    let budget = limits::budget_status(&Journal(home), task)?;
+    let Some(mut run) = run_of(home, task)?.filter(|r| r.state == RunState::Working) else {
+        return Ok(false);
+    };
+    let mut reason = budget
+        .hold_reason()
+        .or(project_hold(home, Some(task), false)?);
+    if reason.is_none()
+        && let Some(limit) = execution::pool_account(&Journal(home), &run.account)?
+            .metrics
+            .get("budget")
+            .and_then(|v| v.parse().ok())
+        && account_at_limit(home, &run.account, limit)?
+    {
+        reason = Some(ACCOUNT_HOLD);
+    }
+    let detail = if let Some(reason) = reason {
+        reason
+    } else if budget == BudgetStatus::Warn {
+        BUDGET_WARNING
+    } else if run.detail == BUDGET_WARNING {
+        ""
+    } else {
+        return Ok(false);
+    };
+    if run.detail != detail {
+        detail.clone_into(&mut run.detail);
+        save(home, &run)?;
+        orbist_trace::event!("budget.changed", "task":task, "hold":reason.is_some());
+    }
+    Ok(reason.is_some())
+}
+
 pub fn observation(
     home: &mut Coordinator,
     task: &str,
@@ -1983,7 +2163,16 @@ pub fn observation(
     let Some(mut run) = run_of(home, task)?.filter(|r| r.state == RunState::Working) else {
         return Ok(());
     };
+    if let Observation::Spend(tokens, billed) = event {
+        let charge = local_charge(home, &run)?;
+        execution::observe_spend(&mut Journal(home), &run.account, &charge, *tokens, *billed)?;
+        monitor_budget(home, task)?;
+        return Ok(());
+    }
     if let Observation::Warning(reason) = event {
+        if budget_detail(&run.detail) {
+            return Ok(());
+        }
         run.detail = reason.map_or_else(String::new, |reason| {
             format!("Approaching run limit: {reason}")
         });
@@ -2017,7 +2206,7 @@ fn interrupt(
     run.ended = now();
     run.state = RunState::Failed;
     let mut retry = false;
-    if timeout {
+    if timeout || budget_detail(&run.detail) {
         let state = recovery_state(home, &task)?;
         if !execution::unreconciled(&Journal(home), &task)?
             && execution::pending_effects(&Journal(home), &task)?.is_empty()
@@ -2056,6 +2245,14 @@ pub fn settle_run(
     let Some(run) = run_of(home, task)? else {
         return Ok(());
     };
+    if outcome.is_err() && run.state == RunState::Working {
+        let charge = local_charge(home, &run)?;
+        execution::record_usage(&mut Journal(home), &run.account, &charge, None)?;
+    }
+    if outcome.is_err() && run.state == RunState::Working && budget_detail(&run.detail) {
+        let reason = run.detail.clone();
+        return interrupt(home, setup, run, reason, false);
+    }
     note_fast_failure(home, &run, &outcome)?;
     if let Err(DriveError::Io(error)) = &outcome {
         let timeout = error.kind() == std::io::ErrorKind::TimedOut;
@@ -2075,9 +2272,11 @@ pub fn settle_run(
     };
     super::approvals::forget_approvals(home, task)?;
     note_session(home, task, &turn.session)?;
+    let charge = local_charge(home, &run)?;
     if turn.tokens > 0 {
-        let charge = format!("{task}/{}", run.started);
-        execution::spend(&mut Journal(home), &run.account, &charge, turn.tokens)?;
+        execution::observe_spend(&mut Journal(home), &run.account, &charge, turn.tokens, None)?;
+    } else {
+        execution::record_usage(&mut Journal(home), &run.account, &charge, None)?;
     }
     let ended = now();
     let duration_ms = ended.saturating_sub(run.started).saturating_mul(1000);

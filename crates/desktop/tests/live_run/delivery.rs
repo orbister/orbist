@@ -243,6 +243,53 @@ fn pending_review_reserves_its_only_account_slot_across_restart() {
 }
 
 #[test]
+fn settings_budget_interrupts_review_before_the_provider_starts() {
+    use orbist_desktop::sources::ModelSource;
+    let dir = tempfile::tempdir().expect("workspace");
+    let (home, mut permit) = claim_review(dir.path());
+    home.seed(|engine| {
+        execution::spend_reported_at(
+            &mut desktop::Journal(engine),
+            "author",
+            "t1/prior",
+            1,
+            1_000_000,
+            1,
+        )
+    })
+    .expect("bill author");
+    home.set_budget("1").expect("set budget");
+    home.settle();
+    std::io::Write::write_all(&mut permit, b"continue\n").expect("continue");
+    await_state(&home, |w| {
+        assert!(
+            !dir.path().join("bin/claude.reviews").exists(),
+            "review provider started while capped"
+        );
+        w.deck("project/1")
+            .iter()
+            .any(|c| c.id.starts_with("budget/"))
+    });
+    home.seed(|engine| {
+        let review = execution::forge::live::releases(engine)
+            .expect("releases")
+            .remove(0);
+        assert!(
+            review.approved && !review.pending,
+            "approval lost on budget hold"
+        );
+        assert!(review.hold.starts_with("Budget "), "{}", review.hold);
+    });
+    fs::remove_file(dir.path().join("bin/gh.gate")).expect("remove gate");
+    home.set_budget("").expect("clear budget");
+    await_state(&home, |w| {
+        w.deck("project/1")
+            .iter()
+            .any(|c| c.lead.contains("Reviewed by · team"))
+    });
+}
+
+#[test]
 fn detached_pr_review_and_sha_guard_are_live_cards() {
     let dir = tempfile::tempdir().expect("workspace");
     let (home, mut permit) = claim_review(dir.path());
@@ -361,10 +408,9 @@ fn quick_checks_then_stops_at_missing_merge_grant_and_priced_cap() {
     assert_eq!(home.projects()[0].cap, Some(10));
     assert!(LiveWorkspace::new(Rc::clone(&home)).ask("project/1", "another task"));
     await_state(&home, |w| {
-        w.first_mates()
+        w.deck("project/1")
             .iter()
-            .flat_map(|m| &m.crew)
-            .any(|c| c.note.contains("Project cost limit reached"))
+            .any(|c| c.id == "held/t2" && c.lead.contains("Project cost limit reached"))
     });
     assert!(!dir.path().join("home/copies/t2").exists());
 }

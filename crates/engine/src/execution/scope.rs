@@ -56,6 +56,16 @@ fn allows_project(allowed: &[String], project: Option<&String>) -> bool {
     project.is_some_and(|project| allowed.contains(project))
 }
 
+pub(crate) fn preview_project(
+    journal: &impl Durable,
+    account: &str,
+    project: Option<&str>,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read the same project restriction without creating a simulation task");
+    let allowed: Option<Vec<String>> = journal::read(journal, &format!("use-on/{account}"))?;
+    Ok(allowed.is_none_or(|list| project.is_some_and(|p| list.iter().any(|name| name == p))))
+}
+
 pub fn list_account_models(
     journal: &mut impl Durable,
     account: &str,

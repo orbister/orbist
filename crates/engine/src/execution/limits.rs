@@ -1,7 +1,7 @@
 use crate::{journal, work::CommandLimits};
 use orbist_fleet::{Durable, ReplicaError};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -13,6 +13,8 @@ pub struct Limits {
     pub commands: CommandLimits,
     pub cache_ttl: BTreeMap<String, u64>,
     pub large_input: u64,
+    #[serde(default)]
+    pub ask_above_micros: Option<u64>,
 }
 
 impl Default for Limits {
@@ -26,7 +28,271 @@ impl Default for Limits {
             commands: CommandLimits::default(),
             cache_ttl: BTreeMap::new(),
             large_input: 200_000,
+            ask_above_micros: None,
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BudgetStatus {
+    Unset,
+    Within,
+    Warn,
+    Hold,
+    Unknown,
+}
+
+#[must_use]
+fn check_budget(spent_micros: u64, limit_micros: Option<u64>) -> BudgetStatus {
+    orbist_trace::skip!("Pure budget threshold comparison with overflow-safe arithmetic");
+    let Some(limit) = limit_micros.filter(|limit| *limit > 0) else {
+        return BudgetStatus::Unset;
+    };
+    if !orbist_policy::spending::admit(Some(spent_micros), limit) {
+        return BudgetStatus::Hold;
+    }
+    let warn_at = (u128::from(limit) * 4).div_ceil(5);
+    if u128::from(spent_micros) >= warn_at {
+        BudgetStatus::Warn
+    } else {
+        BudgetStatus::Within
+    }
+}
+
+impl BudgetStatus {
+    #[must_use]
+    pub fn hold_reason(self) -> Option<&'static str> {
+        orbist_trace::skip!("Pure explanation for the local run and its attention card");
+        match self {
+            Self::Hold => Some(
+                "Budget reached. Raise or clear the budget in Limits & safeguards to continue.",
+            ),
+            Self::Unknown => Some(
+                "Budget usage unknown. Review unpriced or missing usage, or clear the budget in Limits & safeguards.",
+            ),
+            Self::Unset | Self::Within | Self::Warn => None,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Budget {
+    pub task: String,
+    pub spent: Option<u64>,
+    pub limit: u64,
+    pub unknown: usize,
+    pub receipt: Option<String>,
+    known: u64,
+    missing: BTreeSet<(String, String)>,
+    pub(crate) family: BTreeSet<String>,
+}
+
+impl Budget {
+    #[must_use]
+    pub fn remaining(&self) -> u64 {
+        orbist_trace::skip!("Missing usage grants no further spending");
+        self.spent
+            .map_or(0, |spent| self.limit.saturating_sub(spent))
+    }
+
+    #[must_use]
+    pub fn status(&self) -> BudgetStatus {
+        orbist_trace::skip!("Report the tightest task or ancestor threshold");
+        self.spent.map_or(BudgetStatus::Unknown, |spent| {
+            check_budget(spent, Some(self.limit))
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct Parent {
+    parent: String,
+}
+
+pub fn budget(journal: &impl Durable, task: &str) -> Result<Option<Budget>, ReplicaError> {
+    orbist_trace::skip!("Resolve each ancestor's allowance against its entire subtree");
+    let prefix = "desktop/origin/";
+    let mut current = task.to_owned();
+    let mut seen = BTreeSet::new();
+    let mut result: Option<Budget> = None;
+    loop {
+        if !seen.insert(current.clone()) {
+            return Err(ReplicaError::Contested);
+        }
+        let parent = journal::read::<Parent>(journal, &format!("{prefix}{current}"))?;
+        let ceiling =
+            if parent.is_some() {
+                journal::read(journal, &format!("spending/limits/task/{current}"))?.or(
+                    journal::read::<Limits>(journal, &format!("limits/task/{current}"))?
+                        .and_then(|saved| saved.ask_above_micros),
+                )
+            } else {
+                policy(journal, &current)?.ask_above_micros
+            };
+        if let Some(limit) = ceiling.filter(|v| *v > 0) {
+            let links = journal::entries_in::<Parent>(journal, prefix)?;
+            let mut family = BTreeSet::from([current.clone()]);
+            loop {
+                let before = family.len();
+                for (key, link) in &links {
+                    if family.contains(&link.parent) {
+                        family.insert(key[prefix.len()..].to_owned());
+                    }
+                }
+                if family.len() == before {
+                    break;
+                }
+            }
+            let (known, mut missing) = super::quota::family_receipts(journal, &family)?;
+            let accepted: BTreeSet<(String, String)> =
+                journal::read(journal, &format!("spending/accepted/{current}"))?
+                    .unwrap_or_default();
+            missing.retain(|id| !accepted.contains(id));
+            let receipt = if missing.is_empty() {
+                None
+            } else {
+                use sha2::{Digest, Sha256};
+                let bytes = serde_json::to_vec(&(&current, known, &missing))?;
+                Some(orbist_fleet::checkpoint::hex(&Sha256::digest(bytes)))
+            };
+            let spent = missing.is_empty().then_some(known);
+            let candidate = Budget {
+                known,
+                unknown: missing.len(),
+                receipt,
+                missing,
+                task: current.clone(),
+                spent,
+                limit,
+                family: BTreeSet::new(),
+            };
+            if result
+                .as_ref()
+                .is_none_or(|b| candidate.remaining() < b.remaining())
+            {
+                result = Some(candidate);
+            }
+            if let Some(held) = &mut result {
+                held.family = family;
+            }
+        }
+        let Some(parent) = parent else {
+            break;
+        };
+        current = parent.parent;
+    }
+    Ok(result)
+}
+
+pub fn allow_more(
+    journal: &mut impl Durable,
+    task: &str,
+    expected: u64,
+    spent: u64,
+    receipt: Option<&str>,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Revalidate the exact held receipt and reject duplicate card actions");
+    let Some(held) = budget(journal, task)? else {
+        return Ok(false);
+    };
+    if held.limit != expected || held.receipt.as_deref() != receipt {
+        return Ok(false);
+    }
+    let mut changes = Vec::new();
+    let raised = if receipt.is_some() {
+        let Some(raised) = held.known.checked_add(expected) else {
+            return Ok(false);
+        };
+        let key = format!("spending/accepted/{}", held.task);
+        let mut accepted: BTreeSet<(String, String)> =
+            journal::read(journal, &key)?.unwrap_or_default();
+        accepted.extend(held.missing);
+        changes.push(journal::put(key, &accepted)?);
+        raised
+    } else if let Some(raised) =
+        orbist_policy::spending::release(held.limit, held.spent, expected, spent)
+    {
+        raised
+    } else {
+        return Ok(false);
+    };
+    changes.push(journal::put(
+        format!("spending/limits/task/{}", held.task),
+        &raised,
+    )?);
+    journal.record(&changes)?;
+    Ok(true)
+}
+
+pub fn attempt_spend(journal: &impl Durable, attempt: &str) -> Result<Option<u64>, ReplicaError> {
+    orbist_trace::skip!("Read only receipts for the signed worker attempt");
+    super::quota::spent_micros(journal, &BTreeSet::from([attempt.to_owned()]))
+}
+
+pub fn budget_status(journal: &impl Durable, task: &str) -> Result<BudgetStatus, ReplicaError> {
+    orbist_trace::skip!("Check the task and all ancestor spending caps");
+    Ok(budget(journal, task)?.map_or(BudgetStatus::Unset, |b| b.status()))
+}
+
+pub fn parse_budget_usd(raw: &str) -> Result<Option<u64>, &'static str> {
+    orbist_trace::skip!("Pure USD budget string parser producing microdollars");
+    let trimmed = raw.trim().trim_start_matches('$').trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.starts_with('-') {
+        return Err("Enter a positive amount.");
+    }
+    let (whole_str, frac_str) = match trimmed.split_once('.') {
+        Some((w, f)) => {
+            if f.contains('.') {
+                return Err("Enter a valid dollar amount.");
+            }
+            (w, f)
+        }
+        None => (trimmed, ""),
+    };
+    if (whole_str.is_empty() && frac_str.is_empty())
+        || !whole_str.bytes().all(|b| b.is_ascii_digit())
+        || !frac_str.bytes().all(|b| b.is_ascii_digit())
+        || frac_str.len() > 6
+    {
+        return Err("Enter a valid dollar amount (up to 6 decimal places).");
+    }
+    let whole = if whole_str.is_empty() {
+        0_u64
+    } else {
+        whole_str
+            .parse::<u64>()
+            .map_err(|_| "Amount is too large.")?
+    };
+    let mut frac = 0_u64;
+    let mut scale = 100_000_u64;
+    for b in frac_str.bytes() {
+        frac = frac.saturating_add(u64::from(b - b'0').saturating_mul(scale));
+        scale /= 10;
+    }
+    let total = whole
+        .checked_mul(1_000_000)
+        .and_then(|base| base.checked_add(frac))
+        .ok_or("Amount is too large.")?;
+    if total == 0 {
+        return Err("Enter an amount greater than 0, or clear the limit.");
+    }
+    Ok(Some(total))
+}
+
+#[must_use]
+pub fn format_budget_usd(micros: u64) -> String {
+    orbist_trace::skip!("Pure microdollar formatter without currency symbol");
+    let whole = micros / 1_000_000;
+    let frac = micros % 1_000_000;
+    let sub = format!("{frac:06}");
+    let trimmed = sub.trim_end_matches('0');
+    if trimmed.len() <= 2 {
+        format!("{whole}.{:02}", frac / 10_000)
+    } else {
+        format!("{whole}.{trimmed}")
     }
 }
 
@@ -40,6 +306,11 @@ impl Limits {
         self.context = self.context.into_iter().chain(request.context).min();
         self.commands.timeout = self.commands.timeout.min(request.commands.timeout);
         self.commands.max_rss = self.commands.max_rss.min(request.commands.max_rss);
+        self.ask_above_micros = self
+            .ask_above_micros
+            .into_iter()
+            .chain(request.ask_above_micros)
+            .min();
         self
     }
 
@@ -75,13 +346,20 @@ pub fn configure(
     limits: &Limits,
 ) -> Result<(), ReplicaError> {
     orbist_trace::event!("limits.configured","task":task);
-    journal.record(&[journal::put(
-        task.map_or_else(
-            || "limits/default".to_owned(),
-            |id| format!("limits/task/{id}"),
-        ),
-        limits,
-    )?])
+    let key = task.map_or_else(
+        || "limits/default".to_owned(),
+        |id| format!("limits/task/{id}"),
+    );
+    let mut legacy = serde_json::to_value(limits)?;
+    if let Some(fields) = legacy.as_object_mut() {
+        fields.remove("ask_above_micros");
+    }
+    let budget_key = format!("spending/{key}");
+    let budget = match limits.ask_above_micros {
+        Some(value) => journal::put(budget_key, &value)?,
+        None => journal::delete(budget_key),
+    };
+    journal.record(&[journal::put(key, &legacy)?, budget])
 }
 
 pub fn tighten(
@@ -96,10 +374,17 @@ pub fn tighten(
 
 pub fn policy(journal: &impl Durable, task: &str) -> Result<Limits, ReplicaError> {
     orbist_trace::skip!("Read policy at dispatch and grant boundaries");
-    if let Some(saved) = journal::read(journal, &format!("limits/task/{task}"))? {
+    let mut limits: Limits = journal::read(journal, "limits/default")?.unwrap_or_default();
+    limits.ask_above_micros =
+        journal::read(journal, "spending/limits/default")?.or(limits.ask_above_micros);
+    let task_limit: Option<u64> = journal::read(journal, &format!("spending/limits/task/{task}"))?;
+    if let Some(mut saved) = journal::read::<Limits>(journal, &format!("limits/task/{task}"))? {
+        saved.ask_above_micros = task_limit
+            .or(saved.ask_above_micros)
+            .or(limits.ask_above_micros);
         return Ok(saved);
     }
-    let mut limits: Limits = journal::read(journal, "limits/default")?.unwrap_or_default();
+    limits.ask_above_micros = task_limit.or(limits.ask_above_micros);
     if journal::read::<super::Demand>(journal, &format!("demand/{task}"))?
         .is_some_and(|d| d.priority == super::Priority::Interactive)
     {
@@ -141,6 +426,7 @@ pub struct Daily {
 
 #[derive(Clone, Debug)]
 pub enum Observation {
+    Spend(u64, Option<u64>),
     Warning(Option<&'static str>),
     Input(u64),
     Compaction,
@@ -183,7 +469,7 @@ pub fn observe(
             totals.compactions += 1;
             "compaction".into()
         }
-        Observation::Warning(_) => return Ok(()),
+        Observation::Warning(_) | Observation::Spend(..) => return Ok(()),
     };
     totals.entries += 1;
     let index = totals.entries;
@@ -249,7 +535,7 @@ mod proofs {
                 timeout: kani::any(),
                 max_rss: kani::any(),
             },
-            large_input: kani::any(),
+            large_input: kani::any(), ask_above_micros: kani::any(),
             cache_ttl: BTreeMap::new(),
         }
     }
@@ -344,5 +630,124 @@ mod proofs {
         kani::cover!(now.checked_sub(last) == Some(300));
         kani::cover!(now < last);
         std::mem::forget(limits);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn budget_parse_format_and_thresholds() {
+        assert_eq!(parse_budget_usd(""), Ok(None));
+        assert_eq!(parse_budget_usd("   "), Ok(None));
+        assert_eq!(
+            parse_budget_usd("0"),
+            Err("Enter an amount greater than 0, or clear the limit.")
+        );
+        assert_eq!(parse_budget_usd("-5"), Err("Enter a positive amount."));
+        assert_eq!(
+            parse_budget_usd("abc"),
+            Err("Enter a valid dollar amount (up to 6 decimal places).")
+        );
+        assert_eq!(parse_budget_usd("5.00"), Ok(Some(5_000_000)));
+        assert_eq!(parse_budget_usd("$12.5"), Ok(Some(12_500_000)));
+        assert_eq!(parse_budget_usd("1234567.89"), Ok(Some(1_234_567_890_000)));
+        assert_eq!(format_budget_usd(5_000_000), "5.00");
+        assert_eq!(format_budget_usd(12_500_000), "12.50");
+        assert_eq!(format_budget_usd(1_234_567_890_000), "1234567.89");
+        assert_eq!(format_budget_usd(1_234_567), "1.234567");
+
+        assert_eq!(check_budget(100, None), BudgetStatus::Unset);
+        assert_eq!(check_budget(100, Some(0)), BudgetStatus::Unset);
+        assert_eq!(
+            check_budget(3_999_999, Some(5_000_000)),
+            BudgetStatus::Within
+        );
+        assert_eq!(check_budget(4_000_000, Some(5_000_000)), BudgetStatus::Warn);
+        assert_eq!(check_budget(4_999_999, Some(5_000_000)), BudgetStatus::Warn);
+        assert_eq!(check_budget(5_000_000, Some(5_000_000)), BudgetStatus::Hold);
+        assert_eq!(check_budget(u64::MAX, Some(u64::MAX)), BudgetStatus::Hold);
+        assert_eq!(
+            check_budget(u64::MAX - 1, Some(u64::MAX)),
+            BudgetStatus::Warn
+        );
+    }
+
+    #[test]
+    fn tighten_never_raises_budget_limit() {
+        let base = Limits {
+            ask_above_micros: Some(5_000_000),
+            ..Limits::default()
+        };
+        let looser = Limits {
+            ask_above_micros: Some(20_000_000),
+            ..Limits::default()
+        };
+        let tighter = Limits {
+            ask_above_micros: Some(2_000_000),
+            ..Limits::default()
+        };
+        assert_eq!(
+            base.clone().tightened(&looser).ask_above_micros,
+            Some(5_000_000)
+        );
+        assert_eq!(base.tightened(&tighter).ask_above_micros, Some(2_000_000));
+        let unset = Limits::default();
+        assert_eq!(unset.tightened(&tighter).ask_above_micros, Some(2_000_000));
+    }
+
+    #[test]
+    fn expiry_warns_at_eighty_percent_and_stops_at_limit() {
+        let limits = Limits::default();
+        assert_eq!(limits.expiry(0, 479, 0, true), None);
+        assert_eq!(limits.expiry(0, 480, 0, true), Some("TimedOut: silence"));
+        assert_eq!(limits.expiry(0, 600, 0, false), Some("TimedOut: silence"));
+        assert_eq!(
+            limits.expiry(0, 0, 1800, false),
+            Some("Stalled: no progress")
+        );
+        assert_eq!(
+            limits.expiry(7200, 0, 0, false),
+            Some("TimedOut: wall clock")
+        );
+    }
+
+    #[test]
+    fn previous_reader_accepts_saved_limits() -> Result<(), Box<dyn std::error::Error>> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Previous {
+            silence: u64,
+            no_progress: u64,
+            wall_clock: Option<u64>,
+            context: Option<u64>,
+            commands: CommandLimits,
+            cache_ttl: BTreeMap<String, u64>,
+            large_input: u64,
+        }
+        let dir = tempfile::tempdir()?;
+        let mut store = orbist_store::Store::open(&dir.path().join("policy.redb"))?;
+        let settings = Limits {
+            ask_above_micros: Some(50),
+            ..Default::default()
+        };
+        configure(&mut store, None, &settings)?;
+        let old: Previous = journal::read(&store, "limits/default")?.ok_or("missing limits")?;
+        assert_eq!(policy(&store, "t1")?, settings);
+        assert_eq!(
+            Limits {
+                silence: old.silence,
+                no_progress: old.no_progress,
+                wall_clock: old.wall_clock,
+                context: old.context,
+                commands: old.commands,
+                cache_ttl: old.cache_ttl,
+                large_input: old.large_input,
+                ask_above_micros: None
+            },
+            Limits::default()
+        );
+        Ok(())
     }
 }

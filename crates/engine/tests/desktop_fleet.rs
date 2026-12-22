@@ -178,6 +178,7 @@ fn make_event(
     tokens: u64,
 ) -> Event {
     Event {
+        billed_micros: None,
         report: Report {
             scope: RunScope {
                 origin: order.origin.clone(),

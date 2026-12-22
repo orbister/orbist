@@ -535,6 +535,9 @@ pub(super) fn worker_blocked(
 
 pub fn blocked(home: &mut Coordinator, task: &str) -> Result<Option<&'static str>, ReplicaError> {
     orbist_trace::skip!("Repeated queue and authorization checks, holds recorded by the caller");
+    if let Some(reason) = execution::limits::budget_status(&Journal(home), task)?.hold_reason() {
+        return Ok(Some(reason));
+    }
     let node = &home.identity().node_key;
     let config = home.device_settings(node)?;
     if config.pending() {

@@ -175,6 +175,17 @@ width = 1440
 height = 1250
 
 [[state]]
+name = "card-attention-held"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Attention.dc.html"
+width = 1440
+height = 1250
+
+[[state]]
 name = "card-action"
 width = 1440
 height = 900
@@ -953,6 +964,72 @@ width = 1000
 height = 700
 design = "The main screen"
 board = []
+
+[[state]]
+name = "settings-limits-unset"
+width = 1280
+height = 1100
+design = "Settings"
+
+[[state.board]]
+file = "Set-Intelligence.dc.html"
+width = 1280
+height = 1100
+
+[[state]]
+name = "settings-limits-unset-de"
+width = 640
+height = 900
+design = "Settings"
+
+[[state.board]]
+file = "Set-Intelligence.dc.html"
+width = 640
+height = 900
+
+[[state]]
+name = "settings-limits-scale"
+width = 1280
+height = 1200
+design = "Settings"
+
+[[state.board]]
+file = "Set-Intelligence.dc.html"
+width = 1280
+height = 1200
+
+[[state]]
+name = "settings-token-setup"
+width = 1280
+height = 1840
+design = "Settings"
+
+[[state.board]]
+file = "Set-Intelligence.dc.html"
+width = 1280
+height = 1200
+
+[[state]]
+name = "settings-routing-sim"
+width = 1280
+height = 2520
+design = "Settings"
+
+[[state.board]]
+file = "Set-Intelligence.dc.html"
+width = 1280
+height = 1200
+
+[[state]]
+name = "settings-routing-configured"
+width = 1280
+height = 2640
+design = "Settings"
+
+[[state.board]]
+file = "Set-Intelligence.dc.html"
+width = 1280
+height = 1200
 
 [[state]]
 name = "settings-appearance-tokyo-night"

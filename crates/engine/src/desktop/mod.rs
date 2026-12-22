@@ -14,7 +14,9 @@ mod records;
 mod restore;
 mod routes;
 pub(crate) mod runner;
-pub use routes::{RouteDetails, latest_route, route_details};
+pub use routes::{
+    RouteDetails, RouteSimulation, latest_route, route_details, simulate_route, simulate_task_route,
+};
 
 pub use activity::{
     CostKind, DailyUsage, HostProcesses, Member, Spend, Trace, check_jobs, diagnostic_events, jobs,
@@ -44,9 +46,9 @@ pub use decisions::{Decision, answer, decisions, record_decision};
 pub(crate) use host::working;
 pub use host::{
     Order, Run, RunState, Setup, admit_workspace, choose_login, dispatch_recovery, drive,
-    drive_checked, login_mode, note_session, observation, prepare_runs, publish_report, queue_run,
-    recover_runs, resume_pools, review_available, runs, scrubbed, settle_run, system_logins,
-    task_of,
+    drive_checked, login_mode, monitor_budget, note_session, observation, prepare_runs,
+    publish_report, queue_run, recover_runs, resume_pools, review_available, runs, scrubbed,
+    settle_run, spending_hold, switch_held_account, system_logins, task_of,
 };
 pub use journal::Journal;
 pub use projects::{

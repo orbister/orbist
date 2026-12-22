@@ -60,6 +60,29 @@ pub fn sign_in() -> Card {
 }
 
 #[must_use]
+pub fn held_account() -> Card {
+    orbist_trace::skip!("Static fixture card for a held pinned account switch");
+    Card::new(
+        "pool/FM3K-104",
+        Chip::Attention,
+        "Account pool on hold",
+        "FM3K-104 · work-a · codex",
+    )
+    .lead("Account pool on hold. Switch to work-b")
+    .rows(
+        "Route",
+        vec![
+            fact("Pinned account", "work-a · quota exhausted").tone(Tone::Lava),
+            fact("Available sibling", "work-b · 62% remaining"),
+            fact("Tier", "high · build"),
+            fact("Tier reason", "System 1 tiers off · selected level high"),
+        ],
+    )
+    .action(primary("Switch to work-b"))
+    .action(secondary("Acknowledge", Hotkey::Primary("shift-m")))
+}
+
+#[must_use]
 pub fn allowance() -> Card {
     Card::new(
         "allowance",

@@ -226,6 +226,32 @@ pub fn laid_out(cx: &mut VisualTestContext) -> Vec<(String, gpui::Bounds<gpui::P
     found
 }
 
+pub fn text_escaping(
+    items: &[(String, gpui::Bounds<gpui::Pixels>)],
+    controls: &[(String, gpui::Bounds<gpui::Pixels>)],
+) -> Vec<String> {
+    let slack = gpui::px(1.0);
+    let area = |bounds: &gpui::Bounds<gpui::Pixels>| {
+        f32::from(bounds.size.width) * f32::from(bounds.size.height)
+    };
+    let mut problems = Vec::new();
+    for (label, bounds) in items {
+        if !label.starts_with("text:") || bounds.size.width <= gpui::px(0.0) {
+            continue;
+        }
+        let nearest = controls
+            .iter()
+            .filter(|(_, ctrl)| ctrl.contains(&bounds.origin))
+            .min_by(|(_, one), (_, other)| area(one).total_cmp(&area(other)));
+        if let Some((name, ctrl)) = nearest
+            && (bounds.right() > ctrl.right() + slack || bounds.left() < ctrl.left() - slack)
+        {
+            problems.push(format!("{label:?} overflows control {name:?}"));
+        }
+    }
+    problems
+}
+
 pub fn escaping(
     items: &[(String, gpui::Bounds<gpui::Pixels>)],
     column: gpui::Bounds<gpui::Pixels>,

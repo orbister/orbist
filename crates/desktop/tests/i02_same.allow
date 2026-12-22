@@ -153,3 +153,6 @@ pt-BR: {name} · {share}% · {tokens} tokens
 pt-BR: {online} online · {offline} offline
 pt-BR: {site}: {logins} logins
 ar,de,es,ja,ko,pt-BR,vi,zh-Hans,zh-Hant: {used} / {total} GB
+es,fr,pt-BR: {minutes} min
+fr: Silence
+fr: Budget USD

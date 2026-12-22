@@ -10,3 +10,6 @@ workspace = true
 [dependencies]
 orbist-trace = { path = "../trace" }
 serde = { version = "1", features = ["derive"] }
+
+[target.'cfg(not(kani))'.dependencies]
+orbist-trace = { path = "../trace" }

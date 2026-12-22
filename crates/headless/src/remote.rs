@@ -421,6 +421,7 @@ fn local_fleet_request(request: &LocalRequest) -> bool {
             | LocalRequest::ImportHome { .. }
             | LocalRequest::MachinePolicy { .. }
             | LocalRequest::SetRunLimits { .. }
+            | LocalRequest::PromoteRoute { .. }
             | LocalRequest::SetRoutingMode { .. }
             | LocalRequest::ChangeAccount { .. }
             | LocalRequest::SetProviderMode { .. }
@@ -473,7 +474,6 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
     }
 }
 
-#[allow(clippy::too_many_lines)]
 fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
     orbist_trace::skip!("The remote session records refused workspace requests");
     match request {
@@ -482,97 +482,119 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
             role.access() == Access::Work && key.choices().contains(value)
         }
         LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. } => true,
-        LocalRequest::Shutdown
-        | LocalRequest::ShutdownIfIdle { .. }
-        | LocalRequest::ReadPermissions
-        | LocalRequest::RevokeAlways { .. }
-        | LocalRequest::Approve {
-            lifetime: orbist_protocol::local::ApprovalLifetime::AlwaysV1,
-            ..
-        }
-        | LocalRequest::RequerySystem1 { .. }
-        | LocalRequest::System1Hook { .. }
-        | LocalRequest::Tool { .. }
-        | LocalRequest::Tools { .. }
-        | LocalRequest::RequestDesktop { .. }
-        | LocalRequest::DecideDesktop { .. }
-        | LocalRequest::AllowDesktop { .. }
-        | LocalRequest::ForgetDesktop { .. }
-        | LocalRequest::ContextUsage
-        | LocalRequest::DecideRoute { .. }
-        | LocalRequest::RefreshQuota
-        | LocalRequest::StartAccountSignIn { .. }
-        | LocalRequest::Browser { .. }
-        | LocalRequest::AccountSignInCode { .. }
-        | LocalRequest::ConfigureAccount { .. }
-        | LocalRequest::ConfigureIntegration { .. }
-        | LocalRequest::CheckIntegration { .. }
-        | LocalRequest::SetIntegrationPolicy { .. }
-        | LocalRequest::InvokeIntegration { .. }
-        | LocalRequest::EnableIntegration { .. }
-        | LocalRequest::EnableAction { .. }
-        | LocalRequest::RemoveIntegration { .. }
-        | LocalRequest::AdmitSharedRun { .. }
-        | LocalRequest::StartForgeSignIn { .. }
-        | LocalRequest::CancelForgeSignIn { .. }
-        | LocalRequest::Deliver { .. }
-        | LocalRequest::EditProject {
-            edit:
-                orbist_protocol::ProjectEdit::Grant(..)
-                | orbist_protocol::ProjectEdit::AskBeforeTools(..)
-                | orbist_protocol::ProjectEdit::Cap(..)
-                | orbist_protocol::ProjectEdit::CostLimit(..)
-                | orbist_protocol::ProjectEdit::Rigor(..)
-                | orbist_protocol::ProjectEdit::Delivery(..)
-                | orbist_protocol::ProjectEdit::Autonomy(..),
-            ..
-        }
-        | LocalRequest::DisconnectForge { .. }
-        | LocalRequest::ConfigureMediaProvider { .. }
-        | LocalRequest::WithdrawMediaProvider { .. }
-        | LocalRequest::InvokeMediaProvider { .. }
-        | LocalRequest::ExpireSession { .. }
-        | LocalRequest::TeachLesson { .. }
-        | LocalRequest::RecallLessons { .. }
-        | LocalRequest::SaveRunbook { .. }
-        | LocalRequest::ListSkills { .. }
-        | LocalRequest::SaveSkill { .. }
-        | LocalRequest::DeleteSkill { .. }
-        | LocalRequest::CopySkill { .. }
-        | LocalRequest::ToggleSkill { .. }
-        | LocalRequest::OpenSkillsFolder
-        | LocalRequest::AllowCommands { .. }
-        | LocalRequest::WithdrawCommands { .. }
-        | LocalRequest::RunCommand { .. }
-        | LocalRequest::CommandRecord { .. }
-        | LocalRequest::ApplySetting { .. }
-        | LocalRequest::DeviceSignIn { .. }
-        | LocalRequest::AppliedSettings
-        | LocalRequest::StartHeavy { .. }
-        | LocalRequest::HeavyStatus
-        | LocalRequest::StopHeavy
-        | LocalRequest::PinTask { .. }
-        | LocalRequest::CloseTask { .. }
-        | LocalRequest::RetainTasks { .. }
-        | LocalRequest::ExportHistory
-        | LocalRequest::SetCopyRetention { .. }
-        | LocalRequest::ExportData { .. }
-        | LocalRequest::PreviewRetain { .. }
-        | LocalRequest::ConfirmRetain { .. }
-        | LocalRequest::ResetData { .. }
-        | LocalRequest::CheckProcess { .. }
-        | LocalRequest::SetHeavyConfig { .. }
-        | LocalRequest::RunHeavy { .. }
-        | LocalRequest::ServiceReport
-        | LocalRequest::RunServiceAction { .. }
-        | LocalRequest::PinNote { .. }
-        | LocalRequest::UnpinNote { .. }
-        | LocalRequest::ApproveAlways { .. }
-        | LocalRequest::StartFreeze { .. }
-        | LocalRequest::StopFreeze
-        | LocalRequest::ExportCorpus { .. } => false,
+        _ if is_host_only_request(request) => false,
         _ => role.access() == Access::Work && !local_context_request(request),
     }
+}
+
+#[allow(clippy::too_many_lines)]
+fn is_host_only_request(request: &LocalRequest) -> bool {
+    orbist_trace::skip!("Static allowlist check for host-only local requests");
+    matches!(
+        request,
+        LocalRequest::EditRule { .. }
+            | LocalRequest::RemoveRule { .. }
+            | LocalRequest::Shutdown
+            | LocalRequest::ShutdownIfIdle { .. }
+            | LocalRequest::ReadPermissions
+            | LocalRequest::RevokeAlways { .. }
+            | LocalRequest::Approve {
+                lifetime: orbist_protocol::local::ApprovalLifetime::AlwaysV1,
+                ..
+            }
+            | LocalRequest::RequerySystem1 { .. }
+            | LocalRequest::System1Hook { .. }
+            | LocalRequest::Tool { .. }
+            | LocalRequest::Tools { .. }
+            | LocalRequest::RequestDesktop { .. }
+            | LocalRequest::DecideDesktop { .. }
+            | LocalRequest::AllowDesktop { .. }
+            | LocalRequest::ForgetDesktop { .. }
+            | LocalRequest::ContextUsage
+            | LocalRequest::DecideRoute { .. }
+            | LocalRequest::SampleTaskTokens { .. }
+            | LocalRequest::SimulateRoute { .. }
+            | LocalRequest::System1Providers
+            | LocalRequest::SaveSystem1Token { .. }
+            | LocalRequest::AllowTaskSpend { .. }
+            | LocalRequest::SwitchHeldAccount { .. }
+            | LocalRequest::RefreshQuota
+            | LocalRequest::StoreCredential { .. }
+            | LocalRequest::PiKey { .. }
+            | LocalRequest::CustomEndpoint { .. }
+            | LocalRequest::CheckSecret { .. }
+            | LocalRequest::RemoveSecret { .. }
+            | LocalRequest::SaveSecret { .. }
+            | LocalRequest::StartAccountSignIn { .. }
+            | LocalRequest::Browser { .. }
+            | LocalRequest::AccountSignInCode { .. }
+            | LocalRequest::ConfigureAccount { .. }
+            | LocalRequest::ConfigureIntegration { .. }
+            | LocalRequest::CheckIntegration { .. }
+            | LocalRequest::SetIntegrationPolicy { .. }
+            | LocalRequest::InvokeIntegration { .. }
+            | LocalRequest::EnableIntegration { .. }
+            | LocalRequest::EnableAction { .. }
+            | LocalRequest::RemoveIntegration { .. }
+            | LocalRequest::AdmitSharedRun { .. }
+            | LocalRequest::StartForgeSignIn { .. }
+            | LocalRequest::CancelForgeSignIn { .. }
+            | LocalRequest::Deliver { .. }
+            | LocalRequest::EditProject {
+                edit: orbist_protocol::ProjectEdit::Grant(..)
+                    | orbist_protocol::ProjectEdit::AskBeforeTools(..)
+                    | orbist_protocol::ProjectEdit::Cap(..)
+                    | orbist_protocol::ProjectEdit::CostLimit(..)
+                    | orbist_protocol::ProjectEdit::Rigor(..)
+                    | orbist_protocol::ProjectEdit::Delivery(..)
+                    | orbist_protocol::ProjectEdit::Autonomy(..),
+                ..
+            }
+            | LocalRequest::DisconnectForge { .. }
+            | LocalRequest::ConfigureMediaProvider { .. }
+            | LocalRequest::WithdrawMediaProvider { .. }
+            | LocalRequest::InvokeMediaProvider { .. }
+            | LocalRequest::ExpireSession { .. }
+            | LocalRequest::TeachLesson { .. }
+            | LocalRequest::RecallLessons { .. }
+            | LocalRequest::SaveRunbook { .. }
+            | LocalRequest::ListSkills { .. }
+            | LocalRequest::SaveSkill { .. }
+            | LocalRequest::DeleteSkill { .. }
+            | LocalRequest::CopySkill { .. }
+            | LocalRequest::ToggleSkill { .. }
+            | LocalRequest::OpenSkillsFolder
+            | LocalRequest::AllowCommands { .. }
+            | LocalRequest::WithdrawCommands { .. }
+            | LocalRequest::RunCommand { .. }
+            | LocalRequest::CommandRecord { .. }
+            | LocalRequest::ApplySetting { .. }
+            | LocalRequest::DeviceSignIn { .. }
+            | LocalRequest::AppliedSettings
+            | LocalRequest::StartHeavy { .. }
+            | LocalRequest::HeavyStatus
+            | LocalRequest::StopHeavy
+            | LocalRequest::PinTask { .. }
+            | LocalRequest::CloseTask { .. }
+            | LocalRequest::RetainTasks { .. }
+            | LocalRequest::ExportHistory
+            | LocalRequest::SetCopyRetention { .. }
+            | LocalRequest::ExportData { .. }
+            | LocalRequest::PreviewRetain { .. }
+            | LocalRequest::ConfirmRetain { .. }
+            | LocalRequest::ResetData { .. }
+            | LocalRequest::CheckProcess { .. }
+            | LocalRequest::SetHeavyConfig { .. }
+            | LocalRequest::RunHeavy { .. }
+            | LocalRequest::ServiceReport
+            | LocalRequest::RunServiceAction { .. }
+            | LocalRequest::PinNote { .. }
+            | LocalRequest::UnpinNote { .. }
+            | LocalRequest::ApproveAlways { .. }
+            | LocalRequest::StartFreeze { .. }
+            | LocalRequest::StopFreeze
+            | LocalRequest::ExportCorpus { .. }
+    )
 }
 
 pub(crate) fn for_peer(view: &mut LocalView, caller: &Caller) {
@@ -3987,11 +4009,34 @@ fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
             name: "project".into(),
             arguments: serde_json::json!({"action":"create"}),
         },
+        LocalRequest::ConfigureAccount {
+            identity: "a".into(),
+            setting: orbist_protocol::local::AccountSetting::Budget,
+            value: "100".into(),
+        },
+        LocalRequest::SampleTaskTokens { task: "t1".into() },
+        LocalRequest::AllowTaskSpend {
+            task: "t1".into(),
+            expected: 100,
+            spent: 100,
+            receipt: None,
+        },
+        LocalRequest::SwitchHeldAccount {
+            task: "t1".into(),
+            account: "other".into(),
+        },
+        LocalRequest::SaveSystem1Token {
+            key_name: "test".into(),
+            value: orbist_protocol::local::Credential(String::new()),
+        },
         LocalRequest::SetRunLimits {
             task: None,
             limits: serde_json::json!({}),
         },
         LocalRequest::ContextUsage,
+        LocalRequest::PromoteRoute {
+            account: "account".into(),
+        },
         LocalRequest::SetRoutingMode {
             mode: "Active".into(),
         },

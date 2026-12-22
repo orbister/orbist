@@ -107,6 +107,8 @@ struct Ledger {
     charges: Vec<String>,
     #[serde(default)]
     unresolved: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    charge_tasks: BTreeMap<String, String>,
     #[serde(default)]
     costs: Vec<u64>,
     #[serde(default)]
@@ -445,9 +447,10 @@ fn charge_once(ledger: &mut Ledger, charge: &str, amount: u64, at: u64) -> bool 
     }
     ledger.charges.push(charge.to_owned());
     ledger.costs.push(amount);
-    let money = ledger
-        .price
-        .map(|price| amount.saturating_mul(price) / PRICED_TOKENS);
+    let money = ledger.price.map(|price| {
+        let micros = (u128::from(amount) * u128::from(price)).div_ceil(u128::from(PRICED_TOKENS));
+        u64::try_from(micros).unwrap_or(u64::MAX)
+    });
     ledger.stamps.insert(
         charge.to_owned(),
         Stamp {
@@ -514,6 +517,48 @@ pub fn admit_shared_run(
     }
     store(journal, account, &ledger)?;
     Ok(true)
+}
+
+pub fn observe_spend(
+    journal: &mut impl Durable,
+    account: &str,
+    charge: &str,
+    tokens: u64,
+    billed: Option<u64>,
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Replace cumulative provider observations without charging a turn twice");
+    let mut ledger = ledger(journal, account)?;
+    let at = wall_clock();
+    if let Some(index) = ledger.charges.iter().position(|id| id == charge) {
+        let Some(previous) = ledger.costs.get_mut(index) else {
+            return Err(ReplicaError::Contested);
+        };
+        let delta = tokens.saturating_sub(*previous);
+        *previous = (*previous).max(tokens);
+        if !ledger.meter.is_some_and(|m| m.percentage)
+            && let Some(sample) = &mut ledger.sample
+        {
+            sample.remaining = sample.remaining.saturating_sub(delta);
+        }
+        if let Some(stamp) = ledger.stamps.get_mut(charge)
+            && !stamp.reported
+        {
+            stamp.money = ledger.price.map(|price| {
+                let micros =
+                    (u128::from(*previous) * u128::from(price)).div_ceil(u128::from(PRICED_TOKENS));
+                u64::try_from(micros).unwrap_or(u64::MAX)
+            });
+        }
+    } else {
+        charge_once(&mut ledger, charge, tokens, at);
+    }
+    if let Some(money) = billed
+        && let Some(stamp) = ledger.stamps.get_mut(charge)
+    {
+        stamp.money = Some(stamp.reported_money().unwrap_or_default().max(money));
+        stamp.reported = true;
+    }
+    store(journal, account, &ledger)
 }
 
 pub fn spend_at(
@@ -669,6 +714,104 @@ pub fn account_token_totals(
     Ok(totals)
 }
 
+pub(super) fn spent_micros(
+    journal: &impl Durable,
+    tasks: &BTreeSet<String>,
+) -> Result<Option<u64>, ReplicaError> {
+    orbist_trace::skip!("Only task family receipts, including unpriced attempts");
+    Ok(total_spend(
+        journal::scan::<Ledger>(journal, "quota/")?,
+        |task| tasks.contains(task),
+    ))
+}
+
+pub(crate) fn account_spend(
+    journal: &impl Durable,
+    account: &str,
+) -> Result<Option<u64>, ReplicaError> {
+    orbist_trace::skip!("Read one account's receipts at admission and continuation");
+    Ok(total_spend([ledger(journal, account)?], |_| true))
+}
+
+pub(crate) fn project_spend(
+    home: &orbist_fleet::Coordinator,
+    tasks: &std::collections::HashSet<String>,
+) -> Result<Option<u64>, ReplicaError> {
+    orbist_trace::skip!("Restrict recorded and unresolved receipts to the project's tasks");
+    Ok(total_spend(
+        journal::list::<Ledger>(home, "quota/")?,
+        |task| tasks.contains(task),
+    ))
+}
+
+fn visit_receipts(
+    ledger: &Ledger,
+    includes: impl Fn(&str) -> bool,
+    mut visit: impl FnMut(&str, Option<u64>),
+) {
+    orbist_trace::skip!("Attribute unknown and priced receipts with the same task lookup");
+    let belongs = |id: &str| {
+        includes(ledger.charge_tasks.get(id).map_or_else(
+            || id.split_once('/').map_or(id, |(task, _)| task),
+            String::as_str,
+        ))
+    };
+    for id in &ledger.unresolved {
+        if belongs(id) {
+            visit(id, None);
+        }
+    }
+    for id in &ledger.charges {
+        if belongs(id) && !id.starts_with(r#"["shared","#) {
+            visit(
+                id,
+                ledger
+                    .stamps
+                    .get(id)
+                    .and_then(|stamp| stamp.reported_money().or_else(|| stamp.estimated_money())),
+            );
+        }
+    }
+}
+
+fn total_spend(
+    ledgers: impl IntoIterator<Item = Ledger>,
+    includes: impl Fn(&str) -> bool,
+) -> Option<u64> {
+    orbist_trace::skip!("Account and project limits never accept unpriced receipts");
+    let mut total = Some(0);
+    for ledger in ledgers {
+        visit_receipts(&ledger, &includes, |_, money| {
+            total = orbist_policy::spending::add(total, money);
+        });
+    }
+    total
+}
+
+type MissingReceipts = BTreeSet<(String, String)>;
+
+pub(super) fn family_receipts(
+    journal: &impl Durable,
+    tasks: &BTreeSet<String>,
+) -> Result<(u64, MissingReceipts), ReplicaError> {
+    orbist_trace::skip!("Only an explicit task grant can exclude these exact unpriced charges");
+    let mut known = 0u64;
+    let mut missing = BTreeSet::new();
+    for (account, ledger) in journal::entries_in::<Ledger>(journal, "quota/")? {
+        visit_receipts(
+            &ledger,
+            |task| tasks.contains(task),
+            |id, money| match money {
+                Some(value) => known = known.saturating_add(value),
+                None => {
+                    missing.insert((account.clone(), id.to_owned()));
+                }
+            },
+        );
+    }
+    Ok((known, missing))
+}
+
 pub(crate) fn costs(journal: &impl Durable, account: &str) -> Result<Vec<u64>, ReplicaError> {
     Ok(ledger(journal, account)?.costs)
 }
@@ -683,6 +826,34 @@ pub(super) fn receipts(journal: &impl Durable) -> Result<Vec<Entry>, ReplicaErro
         }
     }
     Ok(entries)
+}
+
+fn system1_charge(
+    ledger: &mut Ledger,
+    op: &Operation,
+    charge: &str,
+    spend: &orbist_system1::Spend,
+) {
+    orbist_trace::skip!("Attribute managed System 1 receipts to the owning task");
+    if matches!(op.source, super::Source::Managed) {
+        ledger
+            .charge_tasks
+            .insert(charge.to_owned(), op.session.clone());
+    }
+    if let Some(amount) = spend.input.and_then(|i| i.checked_add(spend.output?)) {
+        charge_once(ledger, charge, amount, op.timestamp);
+        ledger.stamps.insert(
+            charge.to_owned(),
+            Stamp {
+                at: op.timestamp,
+                money: spend.usd_micros,
+                reported: spend.usd_micros.is_some(),
+                estimated_money: None,
+            },
+        );
+    } else if !ledger.charges.iter().any(|s| s == charge) {
+        ledger.unresolved.insert(charge.to_owned());
+    }
 }
 
 pub fn record_system1(
@@ -765,20 +936,7 @@ pub fn record_system1(
                 charge = turn;
             }
         }
-        if let Some(amount) = spend.input.and_then(|i| i.checked_add(spend.output?)) {
-            charge_once(&mut ledger, charge, amount, op.timestamp);
-            ledger.stamps.insert(
-                charge.to_owned(),
-                Stamp {
-                    at: op.timestamp,
-                    money: spend.usd_micros,
-                    reported: spend.usd_micros.is_some(),
-                    estimated_money: None,
-                },
-            );
-        } else if !ledger.charges.iter().any(|s| s == charge) {
-            ledger.unresolved.insert(charge.to_owned());
-        }
+        system1_charge(&mut ledger, op, charge, spend);
     }
     ledger.system1.insert(
         key,

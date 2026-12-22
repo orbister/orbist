@@ -128,7 +128,7 @@ fn launch(
     })
 }
 
-fn prune_policy(max_bytes: u32) -> PrunePolicy {
+pub(crate) fn prune_policy(max_bytes: u32) -> PrunePolicy {
     PrunePolicy {
         max_bytes,
         required: vec!["approval_request".into(), "system1_requery".into()],

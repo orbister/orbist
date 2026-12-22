@@ -355,7 +355,15 @@ fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
     first.settle();
     assert!(!first.runbooks()[0].on);
 
-    assert_eq!(first.models().levels[0].preferred, "claude-sonnet-5-5");
+    let models = first.models();
+    assert_eq!(
+        models
+            .levels
+            .iter()
+            .find(|level| level.name == "Deep")
+            .map(|level| level.preferred.as_str()),
+        Some("claude-sonnet-5-5")
+    );
     assert_eq!(first.usage(30, 0).total.tokens, "1200");
     assert_eq!(first.secrets().secrets[0].name, "DEPLOY_KEY");
 
@@ -1888,6 +1896,8 @@ fn live_route_preview_keeps_upstream_and_provider_mode_persists(cx: &mut TestApp
             "Allowance: Unknown",
             "Preview: local-model · Claude-team",
             "Tier: high · build",
+            "Tier reason: task level high (System 1 tiers off)",
+            "Availability weighting: Off",
         ],
     );
     let before = first.models();
@@ -3784,4 +3794,78 @@ fn credential_fields_never_become_recovered_composer_drafts(cx: &mut TestAppCont
         .to_string();
     assert!(records.contains("DRAFT_TOKEN"));
     assert!(!records.contains("canary"));
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn routing_creates_named_slots_from_the_selected_provider(cx: &mut TestAppContext) {
+    use orbist_desktop::sources::ModelSlot;
+    let dir = tempfile::tempdir().expect("home");
+    let first = home(dir.path());
+    signed_in(&first, &[Harness::Claude, Harness::Codex]);
+    first.seed(|engine| {
+        let journal = &mut desktop::Journal(engine);
+        let listed = |name: &str, reasoning: &str| Model {
+            name: name.into(),
+            reasoning: Some(reasoning.into()),
+            speed: None,
+        };
+        let model = listed("existing", "low");
+        refresh_models(journal, Harness::Claude, std::slice::from_ref(&model)).expect("Claude");
+        select_model(journal, "mate", Harness::Claude, &model).expect("mate only");
+        refresh_models(
+            journal,
+            Harness::Codex,
+            &[listed("new", "low"), listed("new", "high")],
+        )
+        .expect("Codex");
+    });
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(2400.)));
+    common::show_settings(&shell, cx, SettingsTab::Routing);
+    assert_seen(
+        cx,
+        &[
+            "Low model: Unassigned",
+            "Medium model: Unassigned",
+            "High model: Unassigned",
+        ],
+    );
+    click(cx, "Low model: Unassigned");
+    click(cx, "Low model option: Codex · new");
+    first.settle();
+    first.set_reasoning(ModelSlot::Level(0), 2);
+    first.set_model(ModelSlot::Fallback(0), "Claude · existing");
+    first.settle();
+    common::show_settings(&shell, cx, SettingsTab::Routing);
+    let board = first.models();
+    assert_eq!(board.levels.len(), 3);
+    assert_eq!(board.levels[0].preferred, "new");
+    assert_eq!(board.levels[0].fallback, "existing");
+    assert_eq!(board.levels[0].reasoning, "high");
+    assert_eq!(board.levels[1].preferred, "Unassigned");
+    let simulation = first
+        .simulate_route("Build", "Low", "Build")
+        .expect("local route");
+    assert_eq!(simulation.model.as_deref(), Some("new"));
+    assert_eq!(simulation.account.as_deref(), Some("Codex-team"));
+    first.seed(|engine| {
+        let slots = desktop::slots(engine).expect("slots");
+        assert!(
+            slots
+                .iter()
+                .any(|s| s.name == "low" && s.harness == Harness::Codex)
+        );
+        assert!(
+            slots
+                .iter()
+                .any(|s| s.name == "low-fallback" && s.harness == Harness::Claude)
+        );
+        assert!(
+            slots
+                .iter()
+                .any(|s| s.name == "mate" && s.model.name == "existing")
+        );
+    });
 }

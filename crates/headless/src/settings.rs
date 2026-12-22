@@ -543,6 +543,10 @@ fn data_request(home: &mut Coordinator, data: &Path, request: &LocalRequest) -> 
                 .map(|lines| LocalReply::Output(json!(lines)))
                 .map_err(text),
         )),
+        LocalRequest::PromoteRoute { account } => Some(settings_reply(execution::promote_route(
+            &mut Journal(home),
+            account,
+        ))),
         LocalRequest::SetRoutingMode { mode } => {
             if !matches!(mode.as_str(), "Active" | "Preview" | "Upstream") {
                 return Some(LocalReply::Refused {
@@ -580,6 +584,41 @@ fn data_request(home: &mut Coordinator, data: &Path, request: &LocalRequest) -> 
                         .map(LocalReply::Output)
                         .map_err(text)
                 }),
+        )),
+        LocalRequest::SampleTaskTokens { task } => {
+            Some(output(crate::tools::sample(home, task, data)))
+        }
+        LocalRequest::SimulateRoute {
+            task_kind,
+            level,
+            stage,
+        } => Some(data_reply(
+            desktop::simulate_route(home, task_kind, level, stage)
+                .map_err(text)
+                .and_then(|mut sim| {
+                    for (_, reason) in &mut sim.rejected {
+                        *reason = match reason.as_str() {
+                            text if text.starts_with("Project cost limit") => "project_limit",
+                            text if text.starts_with("Budget reserved") => "reserved",
+                            "Quota exhausted" => "quota",
+                            "Account not allowed for this project" => "project_scope",
+                            "No eligible computer capacity" => "capacity",
+                            "Account spending budget reached" => "account_limit",
+                            "Paused" => "paused",
+                            "Unassigned" => "unassigned",
+                            _ => "unavailable",
+                        }
+                        .into();
+                    }
+                    serde_json::to_value(sim)
+                        .map(LocalReply::Output)
+                        .map_err(text)
+                }),
+        )),
+        LocalRequest::System1Providers => Some(data_reply(
+            serde_json::to_value(execution::provider::provider_statuses(data))
+                .map(LocalReply::Output)
+                .map_err(text),
         )),
         _ => storage_request(home, data, request),
     }
@@ -1684,6 +1723,10 @@ fn apply_service_settings(home: &mut Coordinator, data: &Path, request: LocalReq
             value,
             expected_use,
         } => crate::credentials::store(home, data, name, value.0, Some(&expected_use)),
+        LocalRequest::SaveSystem1Token { key_name, value } => {
+            execution::provider::store_token(data, &key_name, Some(value.0))
+                .map_err(|error| error.to_string())
+        }
         LocalRequest::PiKey { provider, key } => {
             crate::credentials::pi_key(home, data, &provider, key.0)
         }

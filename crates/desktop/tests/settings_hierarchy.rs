@@ -236,7 +236,7 @@ fn unsupported_device_settings_offer_keyboard_retry(cx: &mut TestAppContext) {
     assert_seen(cx, &["unsupported", "Retry"]);
     common::tab_to(cx, "Retry");
     press(cx, "enter");
-    assert_seen(cx, &["unsupported", "Retry"]);
+    assert_seen(cx, &["unsupported", "Retry", "Simulate a task"]);
 }
 
 #[gpui::test]

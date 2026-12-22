@@ -2042,6 +2042,7 @@ impl Drop for Driver {
 }
 
 pub struct Process {
+    usage_tokens: u64,
     started: Instant,
     progress: Instant,
     heard: Instant,
@@ -2144,6 +2145,7 @@ impl Process {
         })?;
         Ok(Self {
             driver,
+            usage_tokens: 0,
             _managed: managed,
             started: Instant::now(),
             progress: Instant::now(),
@@ -2238,6 +2240,32 @@ impl Wire for Process {
             serde_json::from_slice(&frame).map_err(|_| io::ErrorKind::InvalidData)?;
         if !message.is_object() {
             return Err(io::ErrorKind::InvalidData.into());
+        }
+        if let Some(cost) = message["total_cost_usd"]
+            .as_f64()
+            .filter(|n| n.is_finite() && *n >= 0.0)
+        {
+            let usage = &message["usage"];
+            let tokens = [
+                "input_tokens",
+                "output_tokens",
+                "cache_creation_input_tokens",
+                "cache_read_input_tokens",
+            ]
+            .iter()
+            .filter_map(|key| usage[*key].as_u64())
+            .fold(0_u64, u64::saturating_add);
+            let micros = format!("{:.0}", (cost * 1_000_000.0).ceil())
+                .parse()
+                .unwrap_or(u64::MAX);
+            (self.observer)(Observation::Spend(tokens, Some(micros)));
+        } else if message["method"] == "thread/tokenUsage/updated"
+            && let Some(total) = message
+                .pointer("/params/tokenUsage/last/totalTokens")
+                .and_then(Value::as_u64)
+        {
+            self.usage_tokens = self.usage_tokens.saturating_add(total);
+            (self.observer)(Observation::Spend(self.usage_tokens, None));
         }
         self.heard = Instant::now();
         if progress_frame(&message) {

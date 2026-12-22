@@ -93,7 +93,7 @@ fn intelligence_pages_preserve_controls(cx: &mut TestAppContext) {
     assert_seen(
         cx,
         &[
-            "Ask before spending more than $5.00",
+            "Ask before spending more than $5.00 · per task",
             "Global instructions and skills: research-notes (User), release-checklist (Project)",
         ],
     );
@@ -105,7 +105,7 @@ fn intelligence_pages_preserve_controls(cx: &mut TestAppContext) {
         cx,
         &[
             "Setting Usage reporting",
-            "Silence (seconds)",
+            "Silence",
             "Context ceiling (tokens)",
         ],
     );

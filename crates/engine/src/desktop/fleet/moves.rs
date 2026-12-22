@@ -83,7 +83,8 @@ fn plan(
         return Err("The account lease is held by another computer. Move the account to the destination in Devices first.".into());
     }
     let next = next_attempt(home, &task.id).ok_or("No successor available.")?;
-    let mut successor = task_order(home, &policy, &task, target, profile, next).map_err(text)?;
+    let mut successor =
+        task_order(home, &policy, &task, target, &profile.clone(), next).map_err(text)?;
     successor.handoff = Some(id.into());
     let revision = revision(home, &task.id, project).map_err(text)?;
     Ok(Move {

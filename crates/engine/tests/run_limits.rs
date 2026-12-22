@@ -147,3 +147,126 @@ fn warm_only_until_ttl() -> Result<(), Box<dyn std::error::Error>> {
     );
     Ok(())
 }
+
+#[test]
+fn simulated_routes_follow_saved_order_and_match_real_decisions()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut home = home(&scratch("routing-parity"));
+    for (account, model, local) in [
+        ("first", "model-a", true),
+        ("fallback", "model-b", true),
+        ("upstream", "model-c", false),
+    ] {
+        execution::add_route_option(
+            &mut Journal(&mut home),
+            execution::RouteOption {
+                account: account.to_owned(),
+                model: model.to_owned(),
+                local,
+            },
+        )?;
+    }
+    for mode in ["Active", "Preview", "Upstream"] {
+        execution::set_routing_mode(&mut Journal(&mut home), mode)?;
+        for level in ["Low", "Medium", "High"] {
+            for stage in ["Plan", "Build", "Verify"] {
+                execution::keep_route_job(
+                    &mut Journal(&mut home),
+                    "sample",
+                    &execution::RouteJob {
+                        mode: mode.into(),
+                        level: level.to_ascii_lowercase(),
+                        stage: stage.to_ascii_lowercase(),
+                        budget: None,
+                        estimate: 0,
+                    },
+                )?;
+                let expected = execution::decide_route_at(&Journal(&mut home), "sample", 0)?
+                    .ok_or("no route")?;
+                for kind in ["Build", "Review"] {
+                    let preview = desktop::simulate_route(&mut home, kind, level, stage)?;
+                    assert_eq!(preview.assumption, "local_preview");
+                    assert_eq!(preview.model.as_deref(), Some(expected.model.as_str()));
+                    assert_eq!(Some(&preview.tier), expected.tier.as_ref());
+                    assert_eq!(Some(&preview.tier_reason), expected.tier_reason.as_ref());
+                    assert_eq!(preview.mode, mode);
+                    assert_eq!(
+                        preview.account,
+                        Some(orbist_protocol::account::mask_account(&expected.account))
+                    );
+                    assert_eq!(preview.allowance, expected.certainty);
+                }
+            }
+        }
+    }
+    assert_eq!(desktop::runs(&home)?.len(), 0);
+    assert_eq!(desktop::spends(&home)?.len(), 0);
+    Ok(())
+}
+
+#[test]
+fn reprioritizing_a_rule_changes_the_next_preview_and_dispatch()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut home = home(&scratch("routing-priority"));
+    let journal = &mut Journal(&mut home);
+    for (id, local) in [("one", true), ("upstream", false), ("two", true)] {
+        execution::add_route_option(
+            journal,
+            execution::RouteOption {
+                account: id.into(),
+                model: format!("model-{id}"),
+                local,
+            },
+        )?;
+    }
+    execution::keep_route_job(
+        journal,
+        "task",
+        &execution::RouteJob {
+            mode: "Active".into(),
+            level: "low".into(),
+            stage: "build".into(),
+            estimate: 0,
+            budget: None,
+        },
+    )?;
+    assert_eq!(
+        execution::decide_route(journal, "task")?
+            .ok_or("route")?
+            .account,
+        "one"
+    );
+    execution::promote_route(journal, "two")?;
+    execution::promote_route(journal, "missing")?;
+    assert_eq!(
+        execution::decide_route(journal, "task")?
+            .ok_or("route")?
+            .account,
+        "two"
+    );
+    assert_eq!(
+        desktop::simulate_route(&mut home, "Build", "Low", "Build")?
+            .model
+            .as_deref(),
+        Some("model-two")
+    );
+    let journal = &mut Journal(&mut home);
+    execution::set_account_metric(journal, "two", "budget", "100")?;
+    execution::spend_reported_at(journal, "two", "prior", 10, 100, 1)?;
+    let preview = desktop::simulate_route(&mut home, "Build", "Low", "Build")?;
+    assert_eq!(preview.model.as_deref(), Some("model-one"));
+    assert!(
+        preview
+            .rejected
+            .iter()
+            .any(|(_, why)| why.contains("budget"))
+    );
+    execution::set_account_metric(&mut Journal(&mut home), "two", "budget", "101")?;
+    assert_eq!(
+        desktop::simulate_route(&mut home, "Build", "Low", "Build")?
+            .model
+            .as_deref(),
+        Some("model-two")
+    );
+    Ok(())
+}

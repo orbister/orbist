@@ -229,6 +229,24 @@ impl Host for Installed {
 }
 
 #[test]
+fn simulation_with_account_but_no_model_has_no_route() {
+    let mut engine = home(&scratch("routing-no-model"));
+    let scrubber = Scrubber::new([SecretString::from("unused-secret".to_owned())]).unwrap();
+    connect(
+        &mut Journal(&mut engine),
+        &mut Installed,
+        &scrubber,
+        Harness::Claude,
+        Method::Subscription,
+    )
+    .unwrap();
+    let result =
+        orbist_engine::desktop::simulate_route(&mut engine, "Build", "Medium", "Build").unwrap();
+    assert_eq!(result.rule, "No eligible route");
+    assert!(result.model.is_none() && result.account.is_none() && result.computer.is_none());
+}
+
+#[test]
 fn accounts_usage_and_models_are_listed_and_changed() {
     let path = scratch("desktop-accounts");
     let mut engine = home(&path);
@@ -1327,4 +1345,161 @@ fn seed_accounts(engine: &mut orbist_fleet::Coordinator, worker: &NodeKey) {
         )
         .unwrap();
     }
+}
+
+#[test]
+fn route_card_labels_the_selected_level_without_a_judge() {
+    use orbist_engine::execution::{
+        RouteJob, RouteOption, add_route_option, decide_route, keep_route_job,
+    };
+    let mut engine = home(&scratch("tier-card"));
+    let journal = &mut Journal(&mut engine);
+    add_route_option(
+        journal,
+        RouteOption {
+            account: "local".into(),
+            model: "selected".into(),
+            local: true,
+        },
+    )
+    .unwrap();
+    add_route_option(
+        journal,
+        RouteOption {
+            account: "work".into(),
+            model: "baseline".into(),
+            local: false,
+        },
+    )
+    .unwrap();
+    keep_route_job(
+        journal,
+        "task",
+        &RouteJob {
+            mode: "Active".into(),
+            level: "low".into(),
+            stage: "build".into(),
+            budget: None,
+            estimate: 0,
+        },
+    )
+    .unwrap();
+    let chosen = decide_route(journal, "task").unwrap().unwrap();
+    assert_eq!(chosen.tier.as_deref(), Some("low"));
+    let details = orbist_engine::desktop::route_details(&mut engine, "task").unwrap();
+    assert!(details.contains(&("Tier".into(), "low · build".into())));
+    assert!(details.contains(&("Tier reason".into(), chosen.tier_reason.unwrap())));
+    assert!(details.contains(&("Availability weighting".into(), "Off".into())));
+}
+
+#[test]
+fn simulation_falls_back_by_provider_and_explains_quota_scope_and_capacity() {
+    use orbist_engine::{desktop::simulate_route, execution};
+    let mut engine = home(&scratch("routing-fallback"));
+    let scrubber = Scrubber::new([SecretString::from("unused-secret".to_owned())]).unwrap();
+    for (harness, slot) in [(Harness::Claude, "low"), (Harness::Codex, "low-fallback")] {
+        let journal = &mut Journal(&mut engine);
+        connect(
+            journal,
+            &mut Installed,
+            &scrubber,
+            harness,
+            Method::Subscription,
+        )
+        .unwrap();
+        let model = Model {
+            name: format!("model-{slot}"),
+            reasoning: None,
+            speed: None,
+        };
+        refresh_models(journal, harness, std::slice::from_ref(&model)).unwrap();
+        select_model(journal, slot, harness, &model).unwrap();
+    }
+    let preview = |home: &mut orbist_fleet::Coordinator| {
+        simulate_route(home, "Build", "Low", "Build").unwrap()
+    };
+    assert_eq!(preview(&mut engine).model.as_deref(), Some("model-low"));
+    let reading = execution::Reading {
+        window: 1,
+        remaining: 0,
+        limit: Some(100),
+        resets_at: None,
+        window_ms: None,
+        percentage: false,
+    };
+    execution::apply_reading(
+        &mut Journal(&mut engine),
+        "Claude-team",
+        Ok(Some(reading)),
+        10,
+    )
+    .unwrap();
+    let fallback = preview(&mut engine);
+    assert_eq!(fallback.model.as_deref(), Some("model-low-fallback"));
+    assert!(
+        fallback
+            .rejected
+            .iter()
+            .any(|(_, why)| why == "Quota exhausted")
+    );
+    execution::set_account_metric(&mut Journal(&mut engine), "Codex-team", "cap", "0").unwrap();
+    let full = preview(&mut engine);
+    assert!(full.account.is_none());
+    assert!(
+        full.rejected
+            .iter()
+            .any(|(_, why)| why.contains("capacity"))
+    );
+    execution::set_use_on(&mut Journal(&mut engine), "Codex-team", &["another"]).unwrap();
+    let restricted = preview(&mut engine);
+    assert!(restricted.model.is_none());
+    assert!(
+        restricted
+            .rejected
+            .iter()
+            .any(|(_, why)| why.contains("project"))
+    );
+}
+
+#[test]
+fn fresh_simulation_respects_the_selected_projects_total_cap() {
+    use orbist_domain::projects::NavigationTarget;
+    use orbist_engine::{desktop::simulate_route, execution};
+    let dir = scratch("project-preview");
+    let mut home = home(&dir);
+    let id = project(&mut home, &dir, "Ship");
+    let task = ask(&mut home, id, "previous");
+    let mut settings = projects(&home).unwrap().remove(0).settings;
+    settings.cost_limit = 1;
+    settings.cap = Some(100);
+    save_project(&mut home, id, &settings).unwrap();
+    let journal = &mut Journal(&mut home);
+    spend_reported_at(journal, "work", &task.0, 1, 100, 1).unwrap();
+    for (account, local) in [("work", true), ("upstream", false)] {
+        execution::add_route_option(
+            journal,
+            execution::RouteOption {
+                account: account.into(),
+                model: "test-model".into(),
+                local,
+            },
+        )
+        .unwrap();
+    }
+    work::select(&mut home, "local", NavigationTarget::Project(id)).unwrap();
+    let held = simulate_route(&mut home, "Build", "Medium", "Build").unwrap();
+    assert!(held.model.is_none());
+    assert!(
+        held.rejected
+            .iter()
+            .any(|(_, reason)| reason.contains("Project cost limit"))
+    );
+    work::select(&mut home, "local", NavigationTarget::Global).unwrap();
+    assert_eq!(
+        simulate_route(&mut home, "Build", "Medium", "Build")
+            .unwrap()
+            .model
+            .as_deref(),
+        Some("test-model")
+    );
 }

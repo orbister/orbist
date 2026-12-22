@@ -75,13 +75,18 @@ pub fn refresh_models(
     journal.record(&changes)
 }
 
+pub fn listed_models(journal: &impl Durable, harness: Harness) -> Result<Vec<Model>, ReplicaError> {
+    orbist_trace::skip!("Read the same provider catalog used for model selection");
+    Ok(journal::read(journal, &listing_key(harness))?.unwrap_or_default())
+}
+
 pub fn select_model(
     journal: &mut impl Durable,
     slot: &str,
     harness: Harness,
     model: &Model,
 ) -> Result<(), SlotError> {
-    let listing: Vec<Model> = journal::read(journal, &listing_key(harness))?.unwrap_or_default();
+    let listing = listed_models(journal, harness)?;
     if !listing.contains(model) {
         orbist_trace::event!("model.unlisted", "slot": slot, "harness": harness, "model": model.name);
         return Err(SlotError::Unlisted);

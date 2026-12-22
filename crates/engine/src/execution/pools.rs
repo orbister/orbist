@@ -27,6 +27,19 @@ pub struct PoolAccount {
     pub pools: BTreeMap<String, Vec<Window>>,
 }
 
+impl PoolAccount {
+    #[must_use]
+    pub fn sample_cost(&self, model: &str, tokens: u64) -> Option<u64> {
+        orbist_trace::skip!("Local estimate only for the model selected when the price was set");
+        if model.is_empty() || self.metrics.get("price_model")? != model {
+            return None;
+        }
+        let price = self.metrics.get("price")?.parse::<u64>().ok()?;
+        let micros = (u128::from(price) * u128::from(tokens)).div_ceil(1_000_000);
+        u64::try_from(micros).ok()
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Assignment {
     pub account: Option<String>,
@@ -176,6 +189,12 @@ pub fn set_account_metric(
 ) -> Result<(), ReplicaError> {
     orbist_trace::skip!("Account settings record the field without exposing its value");
     let mut known = pool_account(journal, account)?;
+    if key == "price" {
+        known.metrics.remove("price_model");
+        if let Some(model) = known.metrics.get("model").cloned() {
+            known.metrics.insert("price_model".into(), model);
+        }
+    }
     if matches!(key, "cooldown" | "cap") && value == "off" {
         known.metrics.remove(key);
     } else {
@@ -735,6 +754,64 @@ pub fn held_assignments(journal: &impl Durable) -> Result<Vec<String>, ReplicaEr
         .filter(|(_, held)| held.held)
         .map(|(key, _)| key[ASSIGNMENTS.len()..].to_owned())
         .collect())
+}
+
+#[must_use]
+pub fn switch_offer(held: &Assignment) -> Option<&str> {
+    orbist_trace::skip!("Pure extraction of the single offered sibling account id");
+    held.offers
+        .iter()
+        .find_map(|offer| offer.strip_prefix("Switch to "))
+        .filter(|sibling| !sibling.trim().is_empty())
+}
+
+#[must_use]
+pub fn can_switch_held(held: &Assignment, target: &str) -> bool {
+    orbist_trace::skip!("Pure admission check for a manual pinned-account switch");
+    held.held
+        && held.cut_off
+        && !target.trim().is_empty()
+        && held.account.as_deref() != Some(target)
+        && switch_offer(held) == Some(target)
+}
+
+pub(crate) fn switch_held_account(
+    journal: &mut impl Durable,
+    task: &str,
+    target: &str,
+    now: u64,
+    mut changes: Vec<Change>,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::event!("pool.switch_requested", "task": task, "target": target, "now": now);
+    let Some(mut held) = assignment(journal, task)? else {
+        return Ok(false);
+    };
+    if !can_switch_held(&held, target) {
+        return Ok(false);
+    }
+    let weighed = weigh(journal, &held.pool, task)?;
+    let exhausted = held.account.clone().unwrap_or_default();
+    let eligible = widest_sibling(
+        &states(&weighed, &held.pool, Some(now)),
+        request(journal, task)?,
+        &exhausted,
+    );
+    let target_available = available(journal, target, &held.pool, now)?;
+    if !target_available || eligible != Some(target) {
+        return Ok(false);
+    }
+    let point = match held.resume.take() {
+        Some(resume) => resume.point,
+        None => super::interrupted_point(journal, task)?,
+    };
+    let Ok(recovery) = super::recovery_change(journal, task, RecoveryState::Interrupted)? else {
+        return Ok(false);
+    };
+    changes.push(recovery);
+    held.account = Some(target.to_owned());
+    dispatch_turn(journal, task, held, &point, changes)?;
+    orbist_trace::event!("pool.switch_applied", "task": task, "target": target);
+    Ok(true)
 }
 
 #[cfg(test)]
