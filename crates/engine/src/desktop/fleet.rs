@@ -1431,6 +1431,26 @@ fn turn_key(task: &str, id: &AttemptRef) -> String {
     )
 }
 
+fn record_worker_receipt(home: &mut Coordinator, id: &AttemptRef) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Reconcile each started worker attempt before releasing its reservation");
+    let Some(execution) = home.assignment(id).and_then(|a| a.execution.as_deref()) else {
+        return Ok(());
+    };
+    let task = &id.task_id.0;
+    if execution.events.iter().any(|ev| ev.started.is_some()) {
+        let account = execution.order.profile.account.clone();
+        let tokens = execution.events.last().map_or(0, |ev| ev.tokens);
+        let charge = format!("{task}/worker/{}", id.attempt_id.0);
+        let billed = execution.events.last().and_then(|ev| ev.billed_micros);
+        if tokens == 0 && billed.is_none() {
+            execution::record_usage(&mut Journal(home), &account, &charge, None)?;
+        } else {
+            execution::observe_spend(&mut Journal(home), &account, &charge, tokens, billed)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), ReplicaError> {
     moves::activate(home, now_ms)?;
     let ended: Vec<_> = home
@@ -1442,21 +1462,8 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
         .collect();
     let mut changed = false;
     for id in ended {
-        let Some(execution) = home.assignment(&id).and_then(|a| a.execution.as_deref()) else {
-            continue;
-        };
+        record_worker_receipt(home, &id)?;
         let task = &id.task_id.0;
-        if execution.events.iter().any(|ev| ev.started.is_some()) {
-            let account = execution.order.profile.account.clone();
-            let tokens = execution.events.last().map_or(0, |ev| ev.tokens);
-            let charge = format!("{task}/worker/{}", id.attempt_id.0);
-            let billed = execution.events.last().and_then(|ev| ev.billed_micros);
-            if tokens == 0 && billed.is_none() {
-                execution::record_usage(&mut Journal(home), &account, &charge, None)?;
-            } else {
-                execution::observe_spend(&mut Journal(home), &account, &charge, tokens, billed)?;
-            }
-        }
         let hold = execution::limits::budget_status(&Journal(home), task)?.hold_reason();
         let Some(execution) = home.assignment(&id).and_then(|a| a.execution.as_deref()) else {
             continue;
