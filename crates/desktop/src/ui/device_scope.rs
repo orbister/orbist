@@ -513,6 +513,43 @@ fn no_local_connection_settings(shell: &Shell) -> bool {
             && (!row["value"].is_string() || !row["winner"].is_string()))
 }
 
+fn device_error(
+    body: gpui::Div,
+    shell: &Shell,
+    message: &str,
+    cx: &mut Context<Shell>,
+) -> gpui::Div {
+    orbist_trace::skip!("Show recovery instructions without exposing device errors");
+    let message = if matches!(
+        shell.pages.tab,
+        SettingsTab::Secrets | SettingsTab::Integrations
+    ) {
+        if message == "unsupported" {
+            tr!("Update Orbist on this computer to change its settings here.")
+        } else {
+            tr!("Could not load settings. Check the connection and try again.")
+        }
+    } else {
+        label_for(message)
+    };
+    body.child(control("device-error", Role::Alert, message).child(message))
+        .child(
+            button("retry-device-settings", tr!("Retry"))
+                .self_start()
+                .px(px(12.))
+                .py(px(6.))
+                .child(tr!("Retry"))
+                .focusable()
+                .tab_stop(true)
+                .focus(|style| style.border_2().border_color(theme::accent()))
+                .on_action(cx.listener(|shell, _: &super::Open, _, cx| {
+                    shell.retry_device_settings(cx);
+                    cx.stop_propagation();
+                }))
+                .on_click(cx.listener(|shell, _, _, cx| shell.retry_device_settings(cx))),
+        )
+}
+
 pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     orbist_trace::skip!("Display resolved rows without exposing local editors on another computer");
     if title(shell).is_empty()
@@ -567,35 +604,7 @@ pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
         body = body.child(control("editing-device", Role::Label, label.clone()).child(label));
     }
     if let Some(message) = &shell.scope.error {
-        let message = if matches!(
-            shell.pages.tab,
-            SettingsTab::Secrets | SettingsTab::Integrations
-        ) {
-            if message == "unsupported" {
-                tr!("Update Orbist on this computer to change its settings here.")
-            } else {
-                tr!("Could not load settings. Check the connection and try again.")
-            }
-        } else {
-            label_for(message)
-        };
-        body = body
-            .child(control("device-error", Role::Alert, message).child(message))
-            .child(
-                button("retry-device-settings", tr!("Retry"))
-                    .self_start()
-                    .px(px(12.))
-                    .py(px(6.))
-                    .child(tr!("Retry"))
-                    .focusable()
-                    .tab_stop(true)
-                    .focus(|style| style.border_2().border_color(theme::accent()))
-                    .on_action(cx.listener(|shell, _: &super::Open, _, cx| {
-                        shell.retry_device_settings(cx);
-                        cx.stop_propagation();
-                    }))
-                    .on_click(cx.listener(|shell, _, _, cx| shell.retry_device_settings(cx))),
-            );
+        body = device_error(body, shell, message, cx);
     }
     if device.node.is_some()
         && matches!(

@@ -442,15 +442,8 @@ fn locked_notice() -> AnyElement {
         .into_any_element()
 }
 
-pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
-    orbist_trace::skip!("Render only access metadata");
-    let board = shell.sources().secrets();
-    let open: Vec<_> = board
-        .secrets
-        .iter()
-        .filter(|entry| !entry.protected)
-        .map(|entry| secret(entry, board.unlocked, shell, cx))
-        .collect();
+fn protected_and_sites(board: &SecretBoard, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render protected reference and site labels locally");
     let protected = board
         .secrets
         .iter()
@@ -486,7 +479,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         tr!("Show the signed-in sites"),
         cx,
     );
-    let pair = div()
+    div()
         .flex()
         .gap(px(16.0))
         .child(
@@ -499,7 +492,18 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
                 .flex_1()
                 .child(section(tr!("Signed-in sites"), signed)),
         )
-        .into_any_element();
+        .into_any_element()
+}
+
+pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!("Render only access metadata");
+    let board = shell.sources().secrets();
+    let open: Vec<_> = board
+        .secrets
+        .iter()
+        .filter(|entry| !entry.protected)
+        .map(|entry| secret(entry, board.unlocked, shell, cx))
+        .collect();
     let mut sections = vec![keyring(&board, cx)];
     if !board.unlocked {
         sections.push(locked_notice());
@@ -520,7 +524,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         sections.push(section(heading, add(shell, cx)));
     }
     sections.push(section(tr!("Secrets"), divided(open)));
-    sections.push(pair);
+    sections.push(protected_and_sites(&board, cx));
     if board.unlocked {
         sections.push(section(tr!("Move from another tool"), bring(shell, cx)));
     }
