@@ -236,7 +236,10 @@ pub struct Shell {
     settings_scroll: ScrollHandle,
     deck: Deck,
     reply: Entity<InputState>,
+    pub(crate) collapsed_sides: [bool; 2],
     keymap: Keymap,
+    hint_timer: Option<gpui::Task<()>>,
+    pub(crate) revealed: gpui::Modifiers,
     recall: Option<(usize, String)>,
     scope: device_scope::Scope,
     pages: PageState,
@@ -251,6 +254,8 @@ pub struct Shell {
     recording: Option<Command>,
     key_test_mode: bool,
     key_test_result: Option<String>,
+    key_cleaned_notice: Option<String>,
+    key_cleaned_shown: bool,
     appearance_undo: Option<(Intent, crate::sources::Appearance)>,
     pub(super) themes_dir_override: Option<std::path::PathBuf>,
     pub(super) themes_catalog: crate::themes::ThemeCatalog,
@@ -338,6 +343,11 @@ impl Shell {
                     shortcut(event, window, cx);
                 }
             }),
+            cx.observe_window_activation(window, |shell, window, cx| {
+                if !window.is_window_active() {
+                    shell.hide_hints(cx);
+                }
+            }),
             cx.observe_window_appearance(window, Shell::apply_theme),
             cx.subscribe_in(&reply, window, Self::reply_event),
             cx.subscribe_in(&composer, window, Self::composer_event),
@@ -347,14 +357,17 @@ impl Shell {
         let initial_themes_dir = themes_dir_override
             .clone()
             .unwrap_or_else(crate::themes::themes_dir);
-        let themes_catalog = crate::themes::load_dir(&initial_themes_dir);
+        let key_cleaned_notice = workspace.take_keymap_notice();
         let (session, resumed) = restored(workspace.as_ref(), &composer, window, cx);
         let mut shell = Self {
             talk: voice::Talk::default(),
             dictation: dictation::Dictation::new(window, cx),
             updates: updates::Updates::default(),
             views: Views::default(),
+            collapsed_sides: workspace.collapsed_sides(),
             keymap: workspace.keymap(),
+            hint_timer: None,
+            revealed: gpui::Modifiers::none(),
             workspace,
             session,
             motion,
@@ -389,9 +402,11 @@ impl Shell {
             recording: None,
             key_test_mode: false,
             key_test_result: None,
+            key_cleaned_notice,
+            key_cleaned_shown: false,
             appearance_undo: None,
             themes_dir_override,
-            themes_catalog,
+            themes_catalog: crate::themes::load_dir(&initial_themes_dir),
             theme_notice: None,
             theme_builder: None,
             collision: None,
@@ -810,7 +825,7 @@ impl Shell {
         orbist_trace::skip!("Restoring saved appearance during shell initialization");
         self.apply_theme(window, cx);
         self.set_scale(
-            Scale::clamped(self.sources().appearance().scale),
+            Scale::Percent(self.sources().appearance().scale.clamp(64, 150)),
             window,
             cx,
         );
@@ -982,6 +997,12 @@ impl Shell {
         }
         self.recording = None;
         self.key_test_mode = false;
+        if self.session.overlay() == Some(&Overlay::Settings)
+            && self.pages.tab == SettingsTab::Keyboard
+            && self.key_cleaned_shown
+        {
+            self.key_cleaned_notice = None;
+        }
         self.pages.cloud.exported_kit = None;
         self.forms
             .recovery_kit
@@ -1922,6 +1943,7 @@ impl Shell {
             "Activity" => Panel::Activity,
             "Batches" => Panel::Batches,
             "Tasks" => Panel::Tasks,
+            "Knowledge" => Panel::Knowledge,
             _ => return,
         };
         let shown = self.sources().panel_visibility(name) == Visibility::Shown;
@@ -1972,8 +1994,9 @@ impl Shell {
     }
 
     pub fn set_scale(&mut self, scale: Scale, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Window presentation only, shortcut and layout preferences stay local");
         self.scale = scale;
-        let size = px(16.0 * scale.factor());
+        let size = px(20.0 * scale.factor());
         Theme::global_mut(cx).font_size = size;
         window.set_rem_size(size);
         cx.notify();
@@ -2172,9 +2195,10 @@ impl Shell {
         self.key_test_mode = false;
         self.key_test_result = None;
         let outcome = self.keymap.record(command, keystroke);
-        self.collision = outcome
-            .err()
-            .map(|other| (command, keystroke.to_owned(), Some(other)));
+        self.collision = outcome.err().map(|other| {
+            let reassignable = (!crate::keys::is_reserved_stroke(keystroke)).then_some(other);
+            (command, keystroke.to_owned(), reassignable)
+        });
         if outcome.is_ok() {
             self.workspace.save_keymap(&self.keymap);
         }
@@ -2252,6 +2276,11 @@ impl Shell {
         self.recording = None;
         self.key_test_mode = false;
         self.key_test_result = None;
+        if tab == SettingsTab::Keyboard {
+            self.key_cleaned_shown = true;
+        } else if self.key_cleaned_shown {
+            self.key_cleaned_notice = None;
+        }
         self.pages.open(tab, self.workspace.sources());
         self.refresh_device(cx);
         self.check_configuration(&Intent::Open(tab), cx);
@@ -3169,11 +3198,16 @@ impl Shell {
         if self.handle_theme_intent(intent, window, cx) {
             return;
         }
-        if matches!(intent, Intent::Open(_)) {
+        if let Intent::Open(tab) = intent {
             self.recording = None;
             self.key_test_mode = false;
             self.key_test_result = None;
             self.collision = None;
+            if *tab == SettingsTab::Keyboard {
+                self.key_cleaned_shown = true;
+            } else if self.key_cleaned_shown {
+                self.key_cleaned_notice = None;
+            }
         }
         if let Intent::MediaForm(kind) = intent {
             if kind.is_none()
@@ -3360,7 +3394,7 @@ impl Shell {
         }
         self.sources().set_appearance(current.clone());
         self.apply_theme(window, cx);
-        self.set_scale(Scale::clamped(current.scale), window, cx);
+        self.set_scale(Scale::Percent(current.scale.clamp(64, 150)), window, cx);
         self.apply_card_size();
         self.refresh(window, cx);
         cx.notify();
@@ -3522,7 +3556,7 @@ impl Shell {
             }
         }
         if matches!(self.session.stage(), Stage::Viewer(_)) {
-            if spelled(keystroke) == primary_keystroke("s") {
+            if self.keymap.matches(Command::Save, &spelled(keystroke)) {
                 self.save_viewed(cx);
                 return;
             }
@@ -3617,6 +3651,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         orbist_trace::skip!("Shortcut dispatch must not record input or recalled text");
+        if !event.keystroke.is_modifier_key() {
+            self.hide_hints(cx);
+        }
         if !event
             .context_stack
             .iter()
@@ -3656,13 +3693,7 @@ impl Shell {
         if let Some(command) = self.recording {
             cx.stop_propagation();
             if !event.keystroke.is_modifier_key() {
-                if reserved_action(&stroke).is_some() {
-                    self.recording = None;
-                    self.collision = Some((command, stroke, None));
-                    cx.notify();
-                } else {
-                    let _collision_is_shown = self.record_key(command, &stroke, window, cx);
-                }
+                let _collision_is_shown = self.record_key(command, &stroke, window, cx);
             }
             return;
         }
@@ -3736,11 +3767,11 @@ impl Shell {
                 self.deck.toggle_maximized();
                 cx.notify();
             }
-            Command::FindInCard | Command::PointAt => {
-                if self.session.overlay() != Some(&Overlay::Cards) {
-                    return;
+            Command::Talk | Command::Abandon => unreachable!(),
+            Command::Save => {
+                if matches!(self.session.stage(), Stage::Viewer(_)) {
+                    self.save_viewed(cx);
                 }
-                self.set_notice(Some(command.name().to_owned()), cx);
             }
             Command::Open => window.dispatch_action(Box::new(Open), cx),
             Command::Dismiss => self.dismiss(window, cx),
@@ -3838,15 +3869,36 @@ impl Shell {
         cx.notify();
     }
 
+    fn hide_hints(&mut self, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Transient shortcut badges never log keyboard input");
+        self.hint_timer = None;
+        if self.revealed.modified() {
+            self.revealed = gpui::Modifiers::none();
+            cx.notify();
+        }
+    }
+
     fn modifiers_changed(
         &mut self,
         event: &ModifiersChangedEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        orbist_trace::skip!("Releasing Shift during steering leaves focus and draft text private");
-        if !event.modifiers.modified() && !self.steering.focus_handle(cx).is_focused(window) {
-            self.session.end_switch();
+        orbist_trace::skip!("Unrelated modifier releases must preserve the focused input");
+        self.hide_hints(cx);
+        let held = event.modifiers;
+        if held.modified() && !held.function {
+            self.hint_timer = Some(cx.spawn(async move |shell, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(300))
+                    .await;
+                let _window_closed = shell.update(cx, |shell, cx| {
+                    shell.revealed = held;
+                    cx.notify();
+                });
+            }));
+        }
+        if !held.modified() && self.session.end_switch() {
             self.remember_view();
             self.sync_focus(window, cx);
         }
@@ -3911,6 +3963,7 @@ impl Render for Shell {
         if cx.reduce_motion() {
             self.changes.clear();
         }
+        let _hints = common::hint_scope(self.revealed);
         let body = if let Some(recovery) = self.workspace.store_recovery() {
             views::store_recovery(self, &recovery, cx)
         } else if self.session.in_first_run() {

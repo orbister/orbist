@@ -4,7 +4,6 @@ ar,de,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: %F %TZ
 fr: 2 styles
 fr: Accent
 fr: Actions
-de,fr: Agent
 fr: Agents
 *: Alt
 *: Alt M
@@ -16,7 +15,6 @@ de: Board
 de,pt-BR: Branch
 de,pt-BR: Branch {branch}
 de: Browser
-fr: Budget USD
 de: Builds
 ja,ko,pt-BR,vi,zh-Hans,zh-Hant: CPU {cpu}% · {ram} MiB
 *: Clairic
@@ -30,7 +28,6 @@ vi: Cloudflare Clef and Clairic · OpenRouter TypeSafe Jev · Google Gemini
 *: Codex · {label}
 fr: Collections
 es: Color
-de: Computer
 de: Computer {a0}
 de: Computer · {machine}
 de: Computer: {name}
@@ -44,7 +41,6 @@ de: Crew
 fr: Danger
 fr: Destination
 *: Docker
-es: Error
 *: Esc
 es: General
 *: GitHub
@@ -55,7 +51,6 @@ de: Graph
 de,es,pt-BR,vi: Hook: {failure}
 *: INF
 de,es,pt-BR: Info
-de,fr: Information
 es: Inspector
 fr: Instructions
 fr: Intelligence
@@ -72,8 +67,6 @@ de: Name: {a0}
 fr: Net · {value}
 de,es,pt-BR: Normal
 fr: Notes
-fr: Notification
-fr: Notifications (Alt+T)
 de,pt-BR: Offline
 de,pt-BR: Online
 *: OpenRouter
@@ -87,7 +80,6 @@ de: Panels
 fr: Participation
 es: Personal
 *: Pi
-fr: Placement
 de,es,fr: Plan
 de,pt-BR: Plugin
 vi,zh-Hant: Pull request
@@ -96,7 +88,6 @@ de: Review
 de: Route
 de: Routing
 fr: Secrets
-fr: Service
 fr: Session {a0}
 fr: Sessions
 *: Shift
@@ -149,7 +140,5 @@ de,es,fr,ja,ko,pt-BR,vi,zh-Hans,zh-Hant: {ms} ms
 de,pt-BR: {name} · Offline
 pt-BR: {name} · {a0} links
 pt-BR: {name} · {share}% · {tokens} tokens
-de,pt-BR: {online} online · {offline} offline
 pt-BR: {site}: {logins} logins
-es,pt-BR: {tokens} tokens
 ar,de,es,ja,ko,pt-BR,vi,zh-Hans,zh-Hant: {used} / {total} GB

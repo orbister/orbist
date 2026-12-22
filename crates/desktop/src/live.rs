@@ -183,15 +183,25 @@ impl Home {
         orbist_trace::skip!("Initializes the local vault matcher before connecting");
         orbist_engine::execution::DeviceVault::new(folder).protect_output()?;
         let desktop = Store::open(&folder.join("desktop.redb"))?;
-        let mut prefs: Prefs = desktop
+        let saved_prefs = desktop
             .records(Scope::Engine)?
             .into_iter()
             .find(|record| record.key == PREFS)
-            .map(|record| serde_json::from_value(record.value))
+            .map(|record| Prefs::from_saved_value(record.value))
             .transpose()
-            .context("the saved desktop settings are unreadable")?
-            .unwrap_or_default();
+            .context("the saved desktop settings are unreadable")?;
+        let (mut prefs, cleaned_keymap) = saved_prefs.unwrap_or_else(|| (Prefs::default(), false));
+        prefs.upgrade_scale();
         prefs.upgrade_panels();
+        if cleaned_keymap {
+            let value = serde_json::to_value(&prefs)?;
+            desktop.apply(&[Change::Put(Record {
+                scope: Scope::Engine,
+                key: PREFS.to_owned(),
+                updated_at: 0,
+                value,
+            })])?;
+        }
         let link = Link::new(start, folder.join("outbox.json"))?;
         let coordinator = restore(&link)?;
         let diagnostics = diagnostics::State::new(prefs.reporting, folder);
@@ -1115,6 +1125,21 @@ impl Workspace for LiveWorkspace {
     fn keymap(&self) -> crate::keys::Keymap {
         orbist_trace::skip!("Reading private keyboard preferences");
         self.home.prefs.borrow().keymap.clone()
+    }
+
+    fn take_keymap_notice(&self) -> Option<String> {
+        orbist_trace::skip!("Consume one-time keymap cleanup notice");
+        self.home.prefs.borrow_mut().keymap_notice.take()
+    }
+
+    fn collapsed_sides(&self) -> [bool; 2] {
+        orbist_trace::skip!("Load independent rail preferences");
+        self.home.prefs.borrow().collapsed_sides
+    }
+
+    fn save_collapsed_sides(&self, sides: [bool; 2]) {
+        orbist_trace::skip!("Rail toggles trace the change before saving");
+        self.home.change(|prefs| prefs.collapsed_sides = sides);
     }
 
     fn save_keymap(&self, keymap: &crate::keys::Keymap) {

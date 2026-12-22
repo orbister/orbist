@@ -22,6 +22,8 @@
 
 ### Desktop
 
+- The sidebar shows panel names and opens one panel at a time. Sidebar and crew collapse choices persist independently. Default text and icons are 25% larger. Previous custom sizes carry over.
+- Hold modifiers briefly to reveal matching shortcuts. Remaps update accessible names. Talk and Abandon remain reserved. Releasing Shift keeps text focus, and silence leaves a retry notice. Removed two inactive card commands.
 #### Fixes
 
 - **Named themes now apply their real palettes** — Tokyo Night, Dracula and Catppuccin Mocha each apply distinct surface, text, accent and hairline colors across the app instead of falling back to Dark. Theme preview tiles read from the same palette table. (#322)

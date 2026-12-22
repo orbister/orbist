@@ -6,7 +6,12 @@ use crate::sources::{Appearance, PanelEntry, default_panels};
 #[serde(default)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct Prefs {
+    #[serde(default)]
+    pub scaled_rem: bool,
+    pub collapsed_sides: [bool; 2],
     pub keymap: crate::keys::Keymap,
+    #[serde(skip)]
+    pub keymap_notice: Option<String>,
     pub first_run_done: bool,
     pub updates: crate::updates::Preferences,
     pub recent: Vec<String>,
@@ -36,7 +41,10 @@ impl Default for Prefs {
     fn default() -> Self {
         orbist_trace::skip!("Default local preferences contain no user actions");
         Self {
+            scaled_rem: true,
+            collapsed_sides: [false; 2],
             keymap: crate::keys::Keymap::default(),
+            keymap_notice: None,
             first_run_done: false,
             updates: crate::updates::Preferences::default(),
             recent: Vec::new(),
@@ -83,6 +91,37 @@ impl Default for Prefs {
 }
 
 impl Prefs {
+    pub fn from_saved_value(value: serde_json::Value) -> Result<(Self, bool), serde_json::Error> {
+        let cleaned = value.get("keymap").map(crate::keys::Keymap::clean_json);
+        let mut prefs: Self = serde_json::from_value(value)?;
+        let mut changed = false;
+        if let Some((keymap, entries)) = cleaned {
+            prefs.keymap = keymap;
+            if !entries.is_empty() {
+                changed = true;
+                orbist_trace::event!("desktop.keymap_cleaned", "count": entries.len());
+                prefs.keymap_notice = Some(
+                    tr!("Some saved shortcuts conflicted or used reserved keys and were cleared.")
+                        .to_owned(),
+                );
+            }
+        }
+        Ok((prefs, changed))
+    }
+
+    pub fn upgrade_scale(&mut self) {
+        if !self.scaled_rem {
+            let from = self.appearance.scale;
+            self.appearance.scale = orbist_policy::desktop::upgrade_scale(self.scaled_rem, from);
+            self.scaled_rem = true;
+            orbist_trace::event!(
+                "desktop.scale_migrated",
+                "from": from,
+                "to": self.appearance.scale
+            );
+        }
+    }
+
     pub fn upgrade_panels(&mut self) {
         orbist_trace::skip!("Backfill newly introduced panels in older local preferences");
         if self.panel_version == 0 {
@@ -104,6 +143,24 @@ impl Prefs {
 #[cfg(test)]
 mod tests {
     use super::Prefs;
+
+    #[test]
+    fn custom_zoom_migrates_once() -> serde_json::Result<()> {
+        for (old, new) in [(80, 64), (90, 72), (100, 100), (125, 100), (150, 120)] {
+            let mut prefs = Prefs::default();
+            prefs.appearance.scale = old;
+            let mut saved = serde_json::to_value(prefs)?;
+            if let Some(map) = saved.as_object_mut() {
+                map.remove("scaled_rem");
+            }
+            let mut prefs: Prefs = serde_json::from_value(saved)?;
+            prefs.upgrade_scale();
+            let mut restarted: Prefs = serde_json::from_value(serde_json::to_value(prefs)?)?;
+            restarted.upgrade_scale();
+            assert_eq!(restarted.appearance.scale, new);
+        }
+        Ok(())
+    }
     use crate::keys::Command;
 
     #[test]

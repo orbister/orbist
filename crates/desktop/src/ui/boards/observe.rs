@@ -76,6 +76,8 @@ fn call(call: &Call) -> AnyElement {
     };
     label(format!("{} {args}{failed}", call.tool))
         .flex()
+        .flex_wrap()
+        .min_w_0()
         .items_center()
         .gap(px(8.0))
         .pl(px(28.0))
@@ -98,6 +100,7 @@ fn call(call: &Call) -> AnyElement {
 }
 
 fn turn(number: usize, message: &str, turn: &Turn) -> AnyElement {
+    orbist_trace::skip!("Pure render of one Observe turn row");
     div()
         .flex()
         .flex_col()
@@ -105,6 +108,8 @@ fn turn(number: usize, message: &str, turn: &Turn) -> AnyElement {
         .child(
             div()
                 .flex()
+                .flex_wrap()
+                .min_w_0()
                 .items_center()
                 .gap(px(8.0))
                 .child(icon("clock", 12.0, theme::quiet()))
@@ -221,7 +226,8 @@ fn detail(trace: &Trace, state: &PageState, cx: &mut Context<Shell>) -> AnyEleme
         });
     div()
         .flex_1()
-        .min_w_0()
+        .min_w(px(320.0))
+        .max_w_full()
         .flex()
         .flex_col()
         .child(header)
@@ -330,9 +336,11 @@ pub fn view(
     let joined = card()
         .id("orbist-developer-tools")
         .flex_row()
+        .flex_wrap()
         .child(
             div()
                 .w(px(230.0))
+                .max_w_full()
                 .flex_none()
                 .flex()
                 .flex_col()

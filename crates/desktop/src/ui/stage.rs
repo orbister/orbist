@@ -3,8 +3,9 @@ use std::f32::consts::{PI, TAU};
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, BoxShadow, Context, Hsla, IntoElement, ParentElement,
-    Role, StatefulInteractiveElement, Styled, WeakEntity, canvas, div, point, px, svg,
+    Animation, AnimationExt, AnyElement, BoxShadow, Context, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Role, StatefulInteractiveElement, Styled, WeakEntity, canvas, div, point, px,
+    svg,
 };
 
 use super::common::{button, control, icon, keycap, mono, size_of};
@@ -238,6 +239,7 @@ fn needs_you_badge(key: &str, diameter: f32) -> AnyElement {
     .absolute()
     .top(px(diameter + 4.0))
     .left(px(-14.0))
+    .whitespace_nowrap()
     .px(px(6.0))
     .py(px(1.5))
     .rounded(px(999.0))
@@ -400,9 +402,14 @@ const COMPOSER_WIDTH: f32 = 680.0;
 const COMPOSER_HEIGHT: f32 = 48.0;
 const STAGE_PAD_BOTTOM: f32 = 12.0;
 
-fn asking_tether(from: (f32, f32), stage_height: f32) -> [super::draw::CubicSegment; 2] {
+fn asking_tether_in(
+    from: (f32, f32),
+    stage_height: f32,
+    stage_width: f32,
+) -> [super::draw::CubicSegment; 2] {
     orbist_trace::skip!("Pure Bezier geometry for the orbit-to-composer tether");
-    let composer_left = (STAGE_WIDTH - COMPOSER_WIDTH) / 2.0;
+    let composer_width = COMPOSER_WIDTH.min((stage_width - 2.0 * STAGE_GUTTER_X).max(0.0));
+    let composer_left = (stage_width - composer_width) / 2.0;
     let composer_mid_y = stage_height - STAGE_PAD_BOTTOM - COMPOSER_HEIGHT / 2.0;
     [
         (
@@ -416,6 +423,11 @@ fn asking_tether(from: (f32, f32), stage_height: f32) -> [super::draw::CubicSegm
             (composer_left, composer_mid_y),
         ),
     ]
+}
+
+#[cfg(test)]
+fn asking_tether(from: (f32, f32), stage_height: f32) -> [super::draw::CubicSegment; 2] {
+    asking_tether_in(from, stage_height, STAGE_WIDTH)
 }
 
 fn layer(paint: impl FnOnce(gpui::Point<gpui::Pixels>, &mut gpui::Window) + 'static) -> AnyElement {
@@ -436,25 +448,29 @@ fn layer_bounds(
     .into_any_element()
 }
 
-fn scenery(scene: &Scene, elapsed: f32) -> Vec<AnyElement> {
-    let placements = orbit(&scene.crew, elapsed);
+fn scenery(scene: &Scene, elapsed: f32, fit: f32) -> Vec<AnyElement> {
+    let stage_width = STAGE_WIDTH * fit;
+    let mut placements = orbit(&scene.crew, elapsed);
+    for placed in &mut placements {
+        placed.x *= fit;
+    }
     let asking = placements
         .iter()
         .find(|placed| placed.state == CrewState::Asking)
         .map(|placed| (placed.x, placed.y + placed.diameter / 2.0 + 2.0));
-    let back = layer(|origin, window| {
-        let center = (RING.center_x, RING.center_y);
-        let radius = (RING.radius_x, RING.radius_y);
+    let back = layer(move |origin, window| {
+        let center = (RING.center_x * fit, RING.center_y);
+        let radius = (RING.radius_x * fit, RING.radius_y);
         Brush::solid(origin, 1.0, theme::hairline()).arc(center, radius, PI, TAU, window);
         Brush {
             dashes: &[2.0, 4.0],
             ..Brush::solid(origin, 1.0, theme::hairline_strong())
         }
         .curve(
-            (60.0, 440.0),
-            (93.0, 420.0),
-            (127.0, 420.0),
-            (160.0, 440.0),
+            (60.0 * fit, 440.0),
+            (93.0 * fit, 420.0),
+            (127.0 * fit, 420.0),
+            (160.0 * fit, 440.0),
             window,
         );
     });
@@ -464,7 +480,7 @@ fn scenery(scene: &Scene, elapsed: f32) -> Vec<AnyElement> {
     let halo = layer(move |origin, window| {
         for band in 1..=GLOW_BANDS {
             Brush::solid(origin, 1.0, tint.opacity(0.14 / f32::from(GLOW_BANDS))).disc(
-                (RING.center_x, RING.center_y),
+                (RING.center_x * fit, RING.center_y),
                 GLOW_RADIUS * f32::from(band) / f32::from(GLOW_BANDS),
                 window,
             );
@@ -472,7 +488,7 @@ fn scenery(scene: &Scene, elapsed: f32) -> Vec<AnyElement> {
     });
     let mate = control("first-mate", Role::Image, tr!("First mate"))
         .absolute()
-        .left(px(290.0))
+        .left(px(RING.center_x * fit - 90.0))
         .top(px(160.0))
         .size(px(180.0))
         .flex()
@@ -487,8 +503,8 @@ fn scenery(scene: &Scene, elapsed: f32) -> Vec<AnyElement> {
         .into_any_element();
     let front = layer_bounds(move |bounds, window| {
         let origin = bounds.origin;
-        let center = (RING.center_x, RING.center_y);
-        let radius = (RING.radius_x, RING.radius_y);
+        let center = (RING.center_x * fit, RING.center_y);
+        let radius = (RING.radius_x * fit, RING.radius_y);
         Brush::solid(origin, 1.0, theme::ring_front()).arc(center, radius, 0.0, PI, window);
         if let Some(from) = asking {
             let height = f32::from(bounds.size.height);
@@ -496,7 +512,7 @@ fn scenery(scene: &Scene, elapsed: f32) -> Vec<AnyElement> {
                 dashes: &[3.0, 5.0],
                 ..Brush::solid(origin, 1.2, tint.opacity(0.8))
             }
-            .curves(from, &asking_tether(from, height), window);
+            .curves(from, &asking_tether_in(from, height, stage_width), window);
         }
     });
     let pods = |behind: bool| {
@@ -518,14 +534,16 @@ fn scenery(scene: &Scene, elapsed: f32) -> Vec<AnyElement> {
     layers
 }
 
-fn orbit_view(shell: &Shell, scene: Scene, cx: &mut Context<Shell>) -> AnyElement {
+fn orbit_view(shell: &Shell, scene: Scene, fit: f32, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Paint the orbit at its stage origin on each animation frame");
     let base = div().absolute().top(px(0.)).left(px(0.)).size_full();
     let paused = shell.clock_paused();
     match shell.motion {
-        Motion::Frozen(elapsed) => base.children(scenery(&scene, elapsed)).into_any_element(),
+        Motion::Frozen(elapsed) => base
+            .children(scenery(&scene, elapsed, fit))
+            .into_any_element(),
         Motion::Live if paused || cx.reduce_motion() => {
-            base.children(scenery(&scene, 0.0)).into_any_element()
+            base.children(scenery(&scene, 0.0, fit)).into_any_element()
         }
         Motion::Live => base
             .with_animation(
@@ -534,7 +552,7 @@ fn orbit_view(shell: &Shell, scene: Scene, cx: &mut Context<Shell>) -> AnyElemen
                     .repeat_synced()
                     .with_max_fps(CLOCK_FPS),
                 move |element, delta| {
-                    element.children(scenery(&scene, delta * f32::from(CLOCK_SECONDS)))
+                    element.children(scenery(&scene, delta * f32::from(CLOCK_SECONDS), fit))
                 },
             )
             .into_any_element(),
@@ -556,7 +574,7 @@ fn composer(
         };
         button("composer-waiting", label.clone())
             .flex_none()
-            .h(px(26.0))
+            .h(size_of(24.0))
             .px(px(9.0))
             .rounded(px(999.0))
             .border_1()
@@ -587,10 +605,13 @@ fn composer(
         .child(mark(provider, false, 14.0, theme::accent()))
     });
     div()
+        .debug_selector(|| "stage-composer".to_owned())
         .flex_none()
-        .w(px(COMPOSER_WIDTH))
-        .h(px(COMPOSER_HEIGHT))
-        .rounded_full()
+        .w_full()
+        .min_h(size_of(42.0))
+        .py(px(5.0))
+        .flex_wrap()
+        .rounded(px(22.0))
         .border_1()
         .border_color(theme::hairline_strong())
         .bg(theme::composer())
@@ -601,13 +622,15 @@ fn composer(
         .pr(px(8.0))
         .children(replying)
         .children(waiting_pill)
-        .child(shell.composer_input(cx))
+        .child(shell.composer_input(cx).min_w(size_of(112.0)))
         .child(shell.talk_control(cx))
         .child(shell.dictation.control(cx))
         .into_any_element()
 }
 
-fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
+#[allow(clippy::too_many_lines)]
+fn summary(shell: &Shell, crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render crew summary card using the current keymap");
     let color = state_color(crew.state);
     let steps = (0..crew.steps_total).map(|step| {
         let fill = if step < crew.steps_done {
@@ -677,7 +700,7 @@ fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
                         ),
                 )
                 .child(
-                    button("close-summary", Command::Dismiss.accessible_label())
+                    button("close-summary", shell.keymap.label(Command::Dismiss))
                         .size(px(24.0))
                         .child(icon("close", 12.0, theme::muted()))
                         .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
@@ -694,18 +717,21 @@ fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
                 .child(fact("crew", crew.size.letter())),
         )
         .child(
-            button("summary-action", labelled(action, &Command::Open.keycap()))
-                .h(px(34.0))
-                .rounded(px(10.0))
-                .border_1()
-                .border_color(color)
-                .text_size(size_of(13.0))
-                .child(action)
-                .child(keycap(Command::Open.keycap()))
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.session.open_selected_detail();
-                    shell.sync_focus(window, cx);
-                })),
+            button(
+                "summary-action",
+                labelled(action, &shell.keymap.keycap(Command::Open)),
+            )
+            .h(px(34.0))
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(color)
+            .text_size(size_of(13.0))
+            .child(action)
+            .child(keycap(shell.keymap.keycap(Command::Open)))
+            .on_click(cx.listener(|shell, _, window, cx| {
+                shell.session.open_selected_detail();
+                shell.sync_focus(window, cx);
+            })),
         )
         .into_any_element()
 }
@@ -787,8 +813,14 @@ fn pinned_notes_layer(
     )
 }
 
+#[cfg(test)]
 pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    view_in(shell, STAGE_WIDTH, cx)
+}
+
+pub(super) fn view_in(shell: &Shell, avail_width: f32, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Stage rendering delegates recording events to the composer");
+    let fit = (avail_width / STAGE_WIDTH).clamp(0.35, 1.0);
     let mate = shell.workspace.first_mate(shell.session.active());
     let crew: Vec<Crewmate> = mate
         .map_or_else(Vec::new, |mate| mate.crew.clone())
@@ -819,20 +851,28 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let stage = div()
         .relative()
         .flex_none()
-        .w(px(STAGE_WIDTH))
-        .min_h(px(STAGE_HEIGHT))
+        .w_full()
+        .max_w(size_of(660.0))
+        .h_full()
+        .max_h(px(STAGE_HEIGHT + 48.0))
         .flex()
         .flex_col()
         .items_center()
-        .pt(px(PLACEMENT_TOP))
+        .gap(px(12.0))
         .pb(px(STAGE_PAD_BOTTOM))
-        .gap(px(8.))
-        .child(orbit_view(shell, scene, cx))
+        .justify_end()
+        .child(
+            div()
+                .absolute()
+                .top(px(0.))
+                .h_full()
+                .w(px(STAGE_WIDTH * fit))
+                .child(orbit_view(shell, scene, fit, cx)),
+        )
         .child(
             div()
                 .flex_none()
-                .min_h(px(38.))
-                .w(px(COMPOSER_WIDTH))
+                .w_full()
                 .child(super::provider::placement(shell, cx)),
         )
         .child(composer(shell, asking, waiting, cx));
@@ -840,13 +880,14 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .flex_1()
         .min_w_0()
         .h_full()
+        .overflow_hidden()
         .relative()
         .flex()
         .items_center()
         .justify_center()
         .child(stage)
         .children(pinned_notes_layer(&pinned_notes, cx))
-        .children(chosen.map(|crew| summary(&crew, cx)))
+        .children(chosen.map(|crew| summary(shell, &crew, cx)))
         .into_any_element()
 }
 

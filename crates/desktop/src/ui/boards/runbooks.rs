@@ -91,6 +91,9 @@ fn tile(
                 Intent::CopyRunbook(skill.name.clone()),
                 cx,
             )
+            .max_w_full()
+            .h_auto()
+            .min_h(px(28.0))
             .into_any_element(),
         )
     } else if !is_built_in && skill.scope != SkillScope::Plugin {
