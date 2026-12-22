@@ -127,6 +127,7 @@ def proof_groups():
 
     path = Path(__file__).resolve().parents[1] / ".config/kani.toml"
     groups = tomllib.loads(path.read_text())
+    groups.pop("unrun", None)
     expected = Counter(SUITES["core"].keys())
     assigned = Counter(package for group in groups.values() for package in group)
     if assigned != expected or not all(groups.values()):

@@ -20,6 +20,8 @@ In packages with I/O, prove the actual decision or state transition with modeled
 - Free `foo`: harness `foo` or `foo__<case>`. Method `foo` on `BarBaz`: `bar_baz_foo` or `bar_baz_foo__<case>`.
 - Each case must call the target directly and contain `assert!`, `assert_eq!`, `assert_ne!` or `kani::assert`.
 - A harness that uses `kani::assume` must also use `kani::cover!`, so a vacuous proof shows up.
+- A `#[kani::proof]` in a package with no group fails `cargo xtask proofs`, because nothing would run it. Put the pure decision in a crate Kani builds (such as `orbist-policy`) and call it from the app. The `[unrun]` table in `.config/kani.toml` names the exact exempt harnesses with reason and issue. The check fails on entries whose harness is gone, so the list only shrinks. Never count `[unrun]` harnesses as proved.
+- When a harness runs async I/O, locks or large containers, move the decision into a small pure function that production calls, prove that, and cover the I/O with native tests.
 - No source comments (`cargo xtask no-comments`). Stable Clippy does not compile `cfg(kani)` code, so review proofs by hand.
 
 ## Commands

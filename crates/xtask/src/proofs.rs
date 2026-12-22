@@ -12,6 +12,7 @@ use syn::{
 };
 
 type Groups = BTreeMap<String, BTreeMap<String, Vec<String>>>;
+type Unrun = BTreeMap<String, String>;
 
 struct Production {
     line: usize,
@@ -45,8 +46,17 @@ pub(super) fn check(root: &Path, args: &[OsString]) -> Result<bool, String> {
         _ => return Err("Usage: cargo xtask proofs [--list [GROUP] | --all-functions]".into()),
     };
     let manifest = super::read_text(&root.join(".config/kani.toml"))?;
-    let groups: Groups =
+    let mut table: toml::Table =
         toml::from_str(&manifest).map_err(|e| format!(".config/kani.toml: {e}"))?;
+    let unrun: Unrun = table
+        .remove("unrun")
+        .map(toml::Value::try_into)
+        .transpose()
+        .map_err(|e| format!(".config/kani.toml [unrun]: {e}"))?
+        .unwrap_or_default();
+    let groups: Groups = toml::Value::Table(table)
+        .try_into()
+        .map_err(|e| format!(".config/kani.toml: {e}"))?;
     let mut packages = BTreeSet::new();
     let mut clean = true;
     for (group, members) in groups {
@@ -67,6 +77,16 @@ pub(super) fn check(root: &Path, args: &[OsString]) -> Result<bool, String> {
         return Err(
             "No Kani packages selected. Check .config/kani.toml and the group name.".into(),
         );
+    }
+    if selected.is_none() && !list {
+        let (problems, listed) = ungrouped_harnesses(root, &packages, &unrun)?;
+        for problem in &problems {
+            eprintln!("{problem}");
+        }
+        eprintln!(
+            "{listed} harnesses in packages without a Kani group are listed in [unrun] and are not proved"
+        );
+        clean &= problems.is_empty();
     }
     if !clean {
         eprintln!(
@@ -139,6 +159,95 @@ fn check_package(
         "{package}: {harnesses} Kani harnesses, {covered}/{functions} production functions with a direct harness"
     );
     Ok(clean && harnesses > 0)
+}
+
+fn ungrouped_harnesses(
+    root: &Path,
+    grouped: &BTreeSet<String>,
+    unrun: &Unrun,
+) -> Result<(Vec<String>, usize), String> {
+    let mut problems = Vec::new();
+    let mut listed = 0;
+    let mut stale: BTreeSet<&str> = unrun.keys().map(String::as_str).collect();
+    for (key, reason) in unrun {
+        if reason.trim().is_empty() {
+            problems.push(format!(
+                ".config/kani.toml [unrun] {key}: give the reason and issue"
+            ));
+        }
+    }
+    let crates = root.join("crates");
+    let mut dirs = Vec::new();
+    for entry in fs::read_dir(&crates).map_err(|e| format!("{}: {e}", crates.display()))? {
+        let path = entry
+            .map_err(|e| format!("{}: {e}", crates.display()))?
+            .path();
+        if path.join("Cargo.toml").is_file() {
+            dirs.push(path);
+        }
+    }
+    dirs.sort();
+    for dir in dirs {
+        let manifest: toml::Table = toml::from_str(&super::read_text(&dir.join("Cargo.toml"))?)
+            .map_err(|e| format!("{}: {e}", dir.join("Cargo.toml").display()))?;
+        let Some(package) = manifest
+            .get("package")
+            .and_then(|package| package.get("name"))
+            .and_then(toml::Value::as_str)
+        else {
+            continue;
+        };
+        if grouped.contains(package) {
+            continue;
+        }
+        let mut paths = Vec::new();
+        sources(&dir.join("src"), &mut paths)?;
+        paths.sort();
+        for path in paths {
+            let shown = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let text = super::read_text(&path)?;
+            let lines: Vec<&str> = text.lines().collect();
+            for (at, line) in lines.iter().enumerate() {
+                if line.trim() != "#[kani::proof]" {
+                    continue;
+                }
+                let name = lines[at + 1..]
+                    .iter()
+                    .map(|line| line.trim())
+                    .find(|line| !line.starts_with("#["))
+                    .and_then(proof_name)
+                    .unwrap_or_default();
+                let key = format!("{shown}:{name}");
+                if stale.remove(key.as_str()) {
+                    listed += 1;
+                } else {
+                    problems.push(format!(
+                        "{shown}:{}: harness `{name}` is in {package}, which has no group in .config/kani.toml, so nothing runs it. Put the pure decision in orbist-policy or another crate Kani builds, prove it there and call it from {package}",
+                        at + 1
+                    ));
+                }
+            }
+        }
+    }
+    for key in stale {
+        problems.push(format!(
+            ".config/kani.toml [unrun] {key}: the harness no longer exists; delete the entry"
+        ));
+    }
+    Ok((problems, listed))
+}
+
+fn proof_name(line: &str) -> Option<&str> {
+    let rest = line
+        .trim_start_matches("pub(crate) ")
+        .trim_start_matches("pub ")
+        .trim_start_matches("async ")
+        .strip_prefix("fn ")?;
+    rest.split(['(', '<']).next().map(str::trim)
 }
 
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
@@ -678,5 +787,85 @@ mod proofs {
     fn snake__method_prefixes_keep_acronyms_together() {
         assert_eq!(super::snake("ABCd"), "ab_cd");
         assert_eq!(super::snake("A1B"), "a1_b");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Test = Result<(), Box<dyn std::error::Error>>;
+
+    fn write(root: &Path, path: &str, text: &str) -> Test {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().ok_or("no parent")?)?;
+        fs::write(path, text)?;
+        Ok(())
+    }
+
+    #[test]
+    fn harnesses_outside_every_group_must_be_listed_and_listed_ones_must_exist() -> Test {
+        let root = tempfile::tempdir()?;
+        let root = root.path();
+        write(
+            root,
+            "crates/core/Cargo.toml",
+            "[package]\nname = \"orbist-core\"\n",
+        )?;
+        write(
+            root,
+            "crates/core/src/lib.rs",
+            "#[kani::proof]\nfn proved() {}\n",
+        )?;
+        write(
+            root,
+            "crates/app/Cargo.toml",
+            "[package]\nname = \"orbist-app\"\n",
+        )?;
+        write(
+            root,
+            "crates/app/src/ui/keys.rs",
+            "#[cfg(kani)]\n#[kani::proof]\n#[kani::unwind(2)]\nfn listed() {}\nmod proofs {\n    #[kani::proof]\n    fn new_case() {}\n}\n",
+        )?;
+        let grouped = BTreeSet::from(["orbist-core".to_owned()]);
+        let reason = "The GPUI crate does not build under Kani (#329)".to_owned();
+        let mut unrun = Unrun::from([(
+            "crates/app/src/ui/keys.rs:listed".to_owned(),
+            reason.clone(),
+        )]);
+        let (problems, listed) = ungrouped_harnesses(root, &grouped, &unrun)?;
+        assert_eq!(listed, 1);
+        assert_eq!(problems.len(), 1);
+        assert!(
+            problems[0]
+                .starts_with("crates/app/src/ui/keys.rs:6: harness `new_case` is in orbist-app")
+        );
+        unrun.insert("crates/app/src/ui/keys.rs:new_case".into(), reason.clone());
+        unrun.insert("crates/app/src/ui/keys.rs:removed".into(), reason);
+        let (problems, listed) = ungrouped_harnesses(root, &grouped, &unrun)?;
+        assert_eq!(listed, 2);
+        assert_eq!(
+            problems,
+            [
+                ".config/kani.toml [unrun] crates/app/src/ui/keys.rs:removed: the harness no longer exists; delete the entry"
+            ]
+        );
+        unrun.remove("crates/app/src/ui/keys.rs:removed");
+        unrun.insert("crates/app/src/ui/keys.rs:listed".into(), " ".into());
+        let (problems, listed) = ungrouped_harnesses(root, &grouped, &unrun)?;
+        assert_eq!(listed, 2);
+        assert_eq!(
+            problems,
+            [
+                ".config/kani.toml [unrun] crates/app/src/ui/keys.rs:listed: give the reason and issue"
+            ]
+        );
+        unrun.clear();
+        let grouped = BTreeSet::from(["orbist-core".to_owned(), "orbist-app".to_owned()]);
+        assert_eq!(
+            ungrouped_harnesses(root, &grouped, &unrun)?,
+            (Vec::new(), 0)
+        );
+        Ok(())
     }
 }

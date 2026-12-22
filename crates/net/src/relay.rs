@@ -888,6 +888,13 @@ fn take_id(next: &mut u64) -> Option<u64> {
     Some(id)
 }
 
+fn allocation_id(next: &mut u64) -> Result<u64, NetError> {
+    orbist_trace::skip!(
+        "Admits one allocation identifier or refuses at exhaustion before any entry exists"
+    );
+    take_id(next).ok_or_else(|| NetError::Relay("relay allocation identifiers exhausted".into()))
+}
+
 impl<T> RelayState<T> {
     fn new() -> Self {
         orbist_trace::skip!(
@@ -909,8 +916,7 @@ impl<T> RelayState<T> {
         orbist_trace::skip!(
             "RelayState::insert_allocation is a deterministic or low-level step of the relay protocol helper and its owning caller records the resulting state change"
         );
-        let id = take_id(&mut self.next_allocation_id)
-            .ok_or_else(|| NetError::Relay("relay allocation identifiers exhausted".into()))?;
+        let id = allocation_id(&mut self.next_allocation_id)?;
         let allocation = Allocation { id, host_pin, key };
         match self.allocations.binary_search_by_key(&id, |known| known.id) {
             Ok(at) => self.allocations[at] = allocation,
@@ -1862,20 +1868,19 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(2)]
-    fn relay_state_insert_allocation__no_entry_at_exhaustion() {
-        let mut state = RelayState::<()>::new();
-        let start = kani::any();
-        state.next_allocation_id = start;
-        let result = state.insert_allocation("n".into(), RelayKey([7; 32]));
-        assert_eq!(result.is_ok(), start < u64::MAX);
-        assert_eq!(state.allocations.len(), usize::from(start < u64::MAX));
-        if start < u64::MAX {
-            assert_eq!(result.unwrap(), start);
-            assert_eq!(state.allocations[0].id, start);
+    fn allocation_id__no_id_at_exhaustion() {
+        let start = kani::any::<u64>();
+        let mut next = start;
+        let result = super::allocation_id(&mut next);
+        if start == u64::MAX {
+            assert!(matches!(result, Err(NetError::Relay(_))));
+            assert_eq!(next, start);
+        } else {
+            assert_eq!(result.ok(), Some(start));
+            assert_eq!(next, start + 1);
         }
-        kani::cover!(start == u64::MAX && state.allocations.is_empty());
-        std::mem::forget(state);
+        kani::cover!(start == u64::MAX);
+        kani::cover!(start == u64::MAX - 1);
     }
 
     #[kani::proof]

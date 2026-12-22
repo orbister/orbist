@@ -234,6 +234,21 @@ fn length(index: u64) -> usize {
     usize::try_from(index).unwrap_or(usize::MAX)
 }
 
+fn receipt_terms(
+    previous: u64,
+    generation: u64,
+    from_prior: bool,
+    current: bool,
+    position: (u64, u64),
+    fenced_at: (u64, u64),
+) -> (bool, bool) {
+    orbist_trace::skip!("Pure comparison of a fence receipt with the local promise and position");
+    (
+        from_prior && generation > previous,
+        current && position >= fenced_at,
+    )
+}
+
 fn append_batch<T>(log: &[Entry<T>], after: u64) -> Option<&[Entry<T>]> {
     orbist_trace::skip!("Pure slice of the local log for one replication batch");
     let start = length(after);
@@ -805,11 +820,17 @@ impl<T: Clone> Node<T> {
         let previous = self.state.promised;
         let prior = self.state.leader.clone();
         let (generation, fenced, current) = match fence {
-            Some(Fence::Receipt(receipt)) => (
-                receipt.generation,
-                receipt.node == prior && receipt.generation > previous,
-                self.state.current && self.position() >= receipt.position,
-            ),
+            Some(Fence::Receipt(receipt)) => {
+                let (fenced, current) = receipt_terms(
+                    previous,
+                    receipt.generation,
+                    receipt.node == prior,
+                    self.state.current,
+                    self.position(),
+                    receipt.position,
+                );
+                (receipt.generation, fenced, current)
+            }
             Some(Fence::VerifiedOff) | None => (
                 previous
                     .checked_add(1)
@@ -1098,6 +1119,37 @@ mod tests {
         };
         assert!(!standby.on_vote_reply(&reply).unwrap());
         assert!(standby.authority().is_none());
+    }
+
+    #[test]
+    fn planned_and_replayed_fences_apply_the_receipt_terms() {
+        for generation in [2, 3, 1_000, u64::MAX] {
+            for value in [0, 7, u8::MAX] {
+                let mut new = pair("b");
+                new.log.push(Entry {
+                    generation: 1,
+                    index: 1,
+                    writer: "a".into(),
+                    payload: Payload::Data(value),
+                });
+                let receipt = FenceReceipt {
+                    node: "a".into(),
+                    generation,
+                    position: (1, 1),
+                };
+                assert_eq!(new.accept_handoff(&receipt), Ok(generation));
+                assert_eq!(new.authority(), Some(generation));
+                assert_eq!(new.state.leader, "b");
+                assert_eq!(new.log[0].payload, Payload::Data(value));
+                assert_eq!(new.position(), (generation, 2));
+                assert_eq!(new.log[1].payload, Payload::Barrier);
+                assert_eq!(new.log[1].writer, "b");
+                assert_eq!(new.commit(), 0);
+                assert!(new.accept_handoff(&receipt).is_err());
+                assert_eq!(new.position(), (generation, 2));
+                assert_eq!(new.authority(), Some(generation));
+            }
+        }
     }
 
     #[test]
@@ -1666,53 +1718,34 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(3)]
-    fn node_accept_handoff__planned_fence() {
-        let mut new = pair("b");
-        let value = kani::any();
-        new.log = Vec::with_capacity(2);
-        new.log.push(data(1, value));
+    fn receipt_terms__planned_fence_from_the_prior_leader() {
+        let previous: u64 = kani::any();
         let generation: u64 = kani::any();
-        kani::assume(generation > 1);
-        let receipt = FenceReceipt {
-            node: "a".into(),
-            generation,
-            position: (1, 1),
-        };
-        let result = new.accept_handoff(&receipt);
-        kani::cover!(result.is_ok());
-        assert_eq!(result, Ok(generation));
-        assert_eq!(new.authority(), Some(generation));
-        assert_eq!(new.state.leader, "b");
-        assert_eq!(new.log[0].payload, Payload::Data(value));
-        assert_eq!(new.position(), (generation, 2));
-        assert_eq!(new.log[1].payload, Payload::Barrier);
-        assert_eq!(new.log[1].writer, "b");
-        assert_eq!(new.commit(), 0);
-        forget(new);
+        let from_prior: bool = kani::any();
+        let current: bool = kani::any();
+        let position: (u64, u64) = kani::any();
+        let fenced_at: (u64, u64) = kani::any();
+        let (fenced, caught_up) = super::receipt_terms(
+            previous, generation, from_prior, current, position, fenced_at,
+        );
+        assert_eq!(fenced, from_prior && generation > previous);
+        let reached =
+            position.0 > fenced_at.0 || position.0 == fenced_at.0 && position.1 >= fenced_at.1;
+        assert_eq!(caught_up, current && reached);
+        kani::cover!(fenced && caught_up && generation == u64::MAX);
+        kani::cover!(fenced && !caught_up && current);
     }
 
     #[kani::proof]
-    #[kani::unwind(3)]
-    fn node_accept_handoff__replayed_fence() {
+    fn receipt_terms__replayed_fence_never_fences() {
+        let previous: u64 = kani::any();
         let generation: u64 = kani::any();
-        kani::assume(generation > 1);
-        let mut new = pair("b");
-        new.state.promised = generation;
-        new.state.leading = true;
-        new.state.leader = "b".into();
-        new.log = vec![data(1, kani::any())];
-        new.push(Payload::Barrier);
-        let receipt = FenceReceipt {
-            node: "a".into(),
-            generation,
-            position: (1, 1),
-        };
-        kani::cover!(generation == u64::MAX);
-        assert!(new.accept_handoff(&receipt).is_err());
-        assert_eq!(new.position(), (generation, 2));
-        assert_eq!(new.authority(), Some(generation));
-        forget(new);
+        kani::assume(generation <= previous);
+        let position: (u64, u64) = kani::any();
+        let (fenced, _) =
+            super::receipt_terms(previous, generation, true, true, position, position);
+        assert!(!fenced);
+        kani::cover!(generation == previous && generation == u64::MAX);
     }
 
     #[kani::proof]

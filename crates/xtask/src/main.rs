@@ -1,4 +1,6 @@
+#[cfg(not(kani))]
 mod layout_tests;
+#[cfg(not(kani))]
 mod locales;
 mod proofs;
 mod release;
@@ -50,7 +52,9 @@ fn run(args: &[OsString]) -> Result<bool, String> {
         }
         [command] if command == "engine-plan" => scenarios::engine_plan(&root),
         [command, names @ ..] if command == "snapshot" => snapshot::capture(&root, names),
+        #[cfg(not(kani))]
         [command] if command == "layout-tests" => layout_tests::check(&root),
+        #[cfg(not(kani))]
         [command] if command == "locales" => locales::check(&root),
         [command] if command == "verdicts" => verdicts::check(&root),
         [command] if command == "release-boundary" => release::check(&root, None),
@@ -210,5 +214,29 @@ mod tests {
             fn borrow<'a>(s: &'a str) -> &'a str { s }
         "##;
         assert_eq!(comment_lines(source).next(), None);
+    }
+
+    #[test]
+    fn modules_that_use_the_lexer_are_left_out_of_kani_builds() -> Result<(), String> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let main = read_text(&dir.join("main.rs"))?;
+        let lines: Vec<&str> = main.lines().collect();
+        for (at, line) in lines.iter().enumerate() {
+            let Some(module) = line
+                .strip_prefix("mod ")
+                .and_then(|rest| rest.strip_suffix(';'))
+            else {
+                continue;
+            };
+            let source = read_text(&dir.join(format!("{module}.rs")))?;
+            if source.contains("ra_ap_rustc_lexer") || source.contains("rust_tokens") {
+                assert_eq!(
+                    at.checked_sub(1).map(|before| lines[before]),
+                    Some("#[cfg(not(kani))]"),
+                    "mod {module} uses the lexer, which Kani builds leave out"
+                );
+            }
+        }
+        Ok(())
     }
 }

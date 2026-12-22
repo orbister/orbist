@@ -160,6 +160,15 @@ impl<S: AsyncWrite + Unpin> FramedConnection<S> {
     }
 }
 
+fn body_length(header: [u8; 4]) -> Result<usize, NetError> {
+    orbist_trace::skip!(
+        "Decodes a network-order frame header and refuses it above the frame limit"
+    );
+    let length = usize::try_from(u32::from_be_bytes(header)).unwrap_or(usize::MAX);
+    frame_length(length)?;
+    Ok(length)
+}
+
 impl<S: AsyncRead + Unpin> FramedConnection<S> {
     pub async fn receive_frame(&mut self) -> Result<Vec<u8>, NetError> {
         orbist_trace::skip!(
@@ -173,10 +182,9 @@ impl<S: AsyncRead + Unpin> FramedConnection<S> {
 
     async fn receive_length(&mut self) -> Result<usize, NetError> {
         orbist_trace::skip!("Rejects an invalid network-order header before allocating the body");
-        let length = self.stream.read_u32().await.map_err(closed)?;
-        let length = usize::try_from(length).unwrap_or(usize::MAX);
-        frame_length(length)?;
-        Ok(length)
+        let mut header = [0; 4];
+        self.stream.read_exact(&mut header).await.map_err(closed)?;
+        body_length(header)
     }
 }
 
@@ -205,6 +213,85 @@ fn closed(error: io::Error) -> NetError {
         NetError::Closed
     } else {
         NetError::Io(error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orbist_protocol::{NodeKey, TailnetId};
+
+    fn peer() -> PeerIdentity {
+        PeerIdentity {
+            node_key: NodeKey("n".into()),
+            tailnet_id: TailnetId("t".into()),
+            device_name: "d".into(),
+        }
+    }
+
+    async fn receive(wire: &[u8]) -> (Result<Vec<u8>, NetError>, &[u8]) {
+        let mut rx = FramedConnection::new(peer(), wire);
+        let frame = rx.receive_frame().await;
+        (frame, rx.stream)
+    }
+
+    #[tokio::test]
+    async fn exact_and_empty_bodies_leave_the_next_frame_untouched() {
+        for (first, next) in [(0, 0), (7, 9), (u8::MAX, 1)] {
+            let wire = [0, 0, 0, 1, first, next];
+            let (frame, rest) = receive(&wire).await;
+            assert_eq!(frame.ok(), Some(vec![first]));
+            assert_eq!(rest, [next]);
+        }
+        let wire = [0, 0, 0, 0, 5];
+        let (frame, rest) = receive(&wire).await;
+        assert_eq!(frame.ok(), Some(Vec::new()));
+        assert_eq!(rest, [5]);
+    }
+
+    #[tokio::test]
+    async fn truncated_header_or_body_is_closed() {
+        for wire in [&[][..], &[0, 0], &[0, 0, 0, 2, 1], &[0, 0, 0, 3]] {
+            let (frame, _) = receive(wire).await;
+            assert!(matches!(frame, Err(NetError::Closed)));
+        }
+    }
+
+    #[tokio::test]
+    async fn oversized_header_is_refused_before_reading_the_body() {
+        let limit = u32::try_from(crate::MAX_FRAME_BYTES).unwrap_or(u32::MAX);
+        let mut wire = (limit + 1).to_be_bytes().to_vec();
+        wire.extend([1, 2]);
+        let (frame, rest) = receive(&wire).await;
+        assert!(
+            matches!(frame, Err(NetError::FrameTooLarge(n)) if n == crate::MAX_FRAME_BYTES + 1)
+        );
+        assert_eq!(rest, [1, 2]);
+        let mut wire = limit.to_be_bytes().to_vec();
+        wire.resize(4 + crate::MAX_FRAME_BYTES, 3);
+        let (frame, rest) = receive(&wire).await;
+        assert_eq!(
+            frame.map(|body| body.len()).ok(),
+            Some(crate::MAX_FRAME_BYTES)
+        );
+        assert_eq!(rest, &[] as &[u8]);
+    }
+
+    #[tokio::test]
+    async fn split_reads_reassemble_header_and_body() {
+        let (mut tx, rx) = tokio::io::duplex(2);
+        let writer = tokio::spawn(async move {
+            for chunk in [&[0][..], &[0, 0], &[3, 1], &[2], &[3, 0], &[0, 0, 1, 4]] {
+                tx.write_all(chunk).await?;
+                tokio::task::yield_now().await;
+            }
+            Ok::<_, io::Error>(())
+        });
+        let mut rx = FramedConnection::new(peer(), rx);
+        assert_eq!(rx.receive_frame().await.ok(), Some(vec![1, 2, 3]));
+        assert_eq!(rx.receive_frame().await.ok(), Some(vec![4]));
+        assert!(matches!(writer.await, Ok(Ok(()))));
+        assert!(matches!(rx.receive_frame().await, Err(NetError::Closed)));
     }
 }
 
@@ -255,34 +342,27 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(2)]
-    fn framed_connection_receive_frame__exact_body_leaves_next_frame_untouched() {
-        let first = kani::any();
-        let next = kani::any();
-        let wire = [0, 0, 0, 1, first, next];
-        let mut rx = FramedConnection::new(peer(), wire.as_slice());
-        let result = kani::block_on(rx.receive_frame()).unwrap();
-        assert_eq!(result, [first]);
-        assert_eq!(rx.stream, &[next]);
-    }
-
-    #[kani::proof]
-    #[kani::unwind(2)]
-    fn framed_connection_receive_frame__empty_body() {
-        let wire = [0, 0, 0, 0, kani::any::<u8>()];
-        let mut rx = FramedConnection::new(peer(), wire.as_slice());
-        let result = kani::block_on(rx.receive_frame()).unwrap();
-        assert!(result.is_empty());
-        assert_eq!(rx.stream, &wire[4..]);
-    }
-
-    #[kani::proof]
-    #[kani::unwind(3)]
-    fn framed_connection_receive_frame__truncation_is_closed() {
-        let wire = [0, 0, 0, 2, kani::any::<u8>()];
-        let mut rx = FramedConnection::new(peer(), wire.as_slice());
-        let result = kani::block_on(rx.receive_frame());
-        assert!(matches!(result, Err(NetError::Closed)));
+    fn body_length__network_order_within_the_frame_limit() {
+        let header: [u8; 4] = kani::any();
+        let wire = u32::from(header[0]) << 24
+            | u32::from(header[1]) << 16
+            | u32::from(header[2]) << 8
+            | u32::from(header[3]);
+        match super::body_length(header) {
+            Ok(length) => {
+                assert_eq!(length, wire as usize);
+                assert!(wire <= 1_048_576);
+            }
+            Err(NetError::FrameTooLarge(length)) => {
+                assert_eq!(length, wire as usize);
+                assert!(wire > 1_048_576);
+            }
+            _ => unreachable!(),
+        }
+        kani::cover!(wire == 0);
+        kani::cover!(wire == 1_048_576);
+        kani::cover!(wire == 1_048_577);
+        kani::cover!(wire == u32::MAX);
     }
 
     #[kani::proof]

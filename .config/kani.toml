@@ -85,8 +85,9 @@ xtask = [
 orbist-net = [
     "address.rs:AddressBook::new",
     "address.rs:AddressBook::reachable",
-    "keyed.rs:Roster::forget",
     "keyed.rs:Roster::known",
+    "keyed.rs:identify",
+    "keyed.rs:revoke",
     "lib.rs:Transport::connect",
     "lib.rs:embedded_identity",
     "lib.rs:frame_length",
@@ -103,15 +104,15 @@ orbist-net = [
     "race.rs:prefer_error",
     "relay.rs:RelayRole::as_str",
     "relay.rs:RelayRole::parse",
-    "relay.rs:RelayState::insert_allocation",
     "relay.rs:RelayState::new",
     "relay.rs:RelayState::revoke_allocation",
+    "relay.rs:allocation_id",
     "relay.rs:ascii",
     "relay.rs:take_id",
     "relay.rs:valid_pin",
-    "tailscale.rs:FramedConnection::receive_frame",
     "tailscale.rs:FramedConnection::receive_length",
     "tailscale.rs:FramedConnection::send_frame",
+    "tailscale.rs:body_length",
     "tailscale.rs:closed",
 ]
 
@@ -237,6 +238,7 @@ orbist-fleet = [
     "consensus.rs:Node::release",
     "consensus.rs:Node::restart",
     "consensus.rs:Node::take_over",
+    "consensus.rs:receipt_terms",
     "delivery.rs:on_offer",
     "delivery.rs:on_withdrawal",
     "election.rs:Watchdog::ready",
@@ -325,3 +327,11 @@ orbist-engine = [
     "work/tools.rs:CommandRecord::is_granted",
     "work/tools.rs:tree_rss",
 ]
+
+[unrun]
+"crates/desktop/src/keys.rs:only_voice_shortcuts_are_reserved" = "orbist-desktop (GPUI) does not build under Kani; move the decision to a core crate (#329)"
+"crates/desktop/src/keys.rs:editor_navigation_preserves_modified_commands" = "orbist-desktop (GPUI) does not build under Kani; move the decision to a core crate (#329)"
+"crates/desktop/src/ui/boards/panels.rs:verify_next_panel_place_cycles_all_four_slots" = "orbist-desktop (GPUI) does not build under Kani; move the decision to a core crate (#329)"
+"crates/desktop/src/ui/boards/panels.rs:verify_visibility_cycle_returns_after_three_steps" = "orbist-desktop (GPUI) does not build under Kani; move the decision to a core crate (#329)"
+"crates/desktop/src/ui/boards/panels.rs:verify_stack_panel_rails_bounds" = "orbist-desktop (GPUI) does not build under Kani; move the decision to a core crate (#329)"
+"crates/desktop/src/ui/boards/panels.rs:verify_panel_layout_summary_counts_conserve_total" = "orbist-desktop (GPUI) does not build under Kani; move the decision to a core crate (#329)"
