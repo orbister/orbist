@@ -95,3 +95,55 @@ fn swiping_dismisses_only_far_drags_and_never_runs_the_action(cx: &mut TestAppCo
     );
     assert!(!seen(cx, confirmation), "a swipe never starts the retry");
 }
+
+fn two_toasts() -> FixtureWorkspace {
+    let service = ServiceNotice {
+        text: "Service stopped".into(),
+        retry: false,
+        reconnect: false,
+        pauses: Vec::new(),
+    };
+    FixtureWorkspace::sample().with_service(service)
+}
+
+#[gpui::test]
+fn the_stack_closes_after_more_is_clicked_and_the_pointer_leaves(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx, two_toasts());
+    cx.update(|_, cx| shell.update(cx, |shell, cx| shell.set_notice(Some("Saved".into()), cx)));
+    assert_seen(cx, &["1 more"]);
+    let more = center_of(cx, "1 more");
+    cx.simulate_mouse_move(more, None, Modifiers::default());
+    cx.simulate_click(more, Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_mouse_move(point(px(4.), px(300.)), None, Modifiers::default());
+    wait(cx, 60);
+    assert!(!seen(cx, CLOSE), "nothing keeps the toasts alive");
+    assert!(!seen(cx, "Service stopped"));
+}
+
+#[gpui::test]
+fn the_stack_closes_after_alt_t_and_a_click_into_the_composer(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx, FixtureWorkspace::sample());
+    cx.update(|_, cx| shell.update(cx, |shell, cx| shell.set_notice(Some("Saved".into()), cx)));
+    press(cx, "alt-t");
+    let composer = center_of(cx, "composer");
+    cx.simulate_click(composer, Modifiers::default());
+    cx.simulate_mouse_move(point(px(4.), px(300.)), None, Modifiers::default());
+    wait(cx, 60);
+    assert!(!seen(cx, CLOSE));
+}
+
+#[gpui::test]
+fn the_first_escape_in_the_composer_is_not_swallowed(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx, FixtureWorkspace::sample());
+    cx.update(|_, cx| shell.update(cx, |shell, cx| shell.set_notice(Some("Saved".into()), cx)));
+    let over = center_of(cx, CLOSE);
+    cx.simulate_mouse_move(over, None, Modifiers::default());
+    cx.simulate_mouse_move(point(px(4.), px(300.)), None, Modifiers::default());
+    press(cx, "escape");
+    assert!(
+        seen(cx, CLOSE),
+        "escape left the toast alone and reached the composer"
+    );
+    assert!(composer_focused(&shell, cx));
+}

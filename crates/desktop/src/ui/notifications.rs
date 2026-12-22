@@ -495,7 +495,7 @@ impl Shell {
             stack.previous = window.focused(cx);
             stack.expanded = true;
             stack.focus.focus(window, cx);
-        } else if key == "escape" && (focused || stack.expanded || stack.all) {
+        } else if key == "escape" && (focused || stack.all) {
             stack.expanded = false;
             stack.hovered = false;
             stack.all = false;
@@ -533,10 +533,10 @@ impl Shell {
         orbist_trace::skip!("Keep a single timer for the next visible expiry");
         let stack = &mut self.notifications;
         let now = cx.background_executor().now();
+        stack.expanded &= stack.hovered || stack.focus.contains_focused(window, cx);
         let paused = self.pages.confirming_retry
             || stack.hovered
             || stack.focus.contains_focused(window, cx)
-            || stack.expanded
             || stack.all
             || !window.is_window_active();
         let deadline = stack.feed.tick(now, paused);
