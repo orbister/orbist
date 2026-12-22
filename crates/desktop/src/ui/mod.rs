@@ -2586,16 +2586,11 @@ impl Shell {
         *intent == Intent::AddProject && !self.submit_project(window, cx)
     }
 
-    pub(crate) fn run_setting(
-        &mut self,
-        intent: &Intent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        orbist_trace::event!("desktop.setting_action", "action": intent.as_ref());
+    fn guard_rule_draft(&mut self, intent: &Intent, cx: &mut Context<Self>) -> bool {
+        orbist_trace::skip!("Setting action recorded before draft navigation");
         if self.pages.rule.draft.is_some() {
             match intent {
-                Intent::Open(tab) if *tab == self.pages.tab => return,
+                Intent::Open(tab) if *tab == self.pages.tab => return true,
                 Intent::Open(tab) => {
                     if self.draft_is_dirty(cx) {
                         if let Some(draft) = &mut self.pages.rule.draft {
@@ -2603,7 +2598,7 @@ impl Shell {
                             draft.pending_exit = Some(pages::DraftExit::Open(*tab));
                         }
                         cx.notify();
-                        return;
+                        return true;
                     }
                     self.pages.rule.draft = None;
                     self.pages.rule.simulation = None;
@@ -2615,7 +2610,7 @@ impl Shell {
                             draft.pending_exit = Some(pages::DraftExit::CloseSettings);
                         }
                         cx.notify();
-                        return;
+                        return true;
                     }
                     self.pages.rule.draft = None;
                     self.pages.rule.simulation = None;
@@ -2623,6 +2618,17 @@ impl Shell {
                 _ => {}
             }
         }
+        false
+    }
+
+    pub(crate) fn run_setting(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::event!("desktop.setting_action", "action": intent.as_ref());
+        if self.guard_rule_draft(intent, cx) { return; }
         if matches!(
             intent,
             Intent::Theme(_)

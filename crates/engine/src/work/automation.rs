@@ -94,7 +94,13 @@ pub fn pause_rule(home: &mut Coordinator, id: &str, paused: bool) -> Result<(), 
 
 pub fn pause_all(home: &mut Coordinator, paused: bool) -> Result<(), ReplicaError> {
     let change = journal::put(PAUSED.to_owned(), &paused)?;
-    commit(home, &[change])?;
+    let mut changes = vec![change];
+    if paused {
+        for rule in crate::desktop::rules(home)? {
+            changes.extend(crate::desktop::runner::discard_pending(home, rule.id)?);
+        }
+    }
+    commit(home, &changes)?;
     orbist_trace::event!("automation.pause_changed", "paused": paused);
     Ok(())
 }

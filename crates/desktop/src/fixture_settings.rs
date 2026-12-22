@@ -499,17 +499,9 @@ fn preview_general() -> GeneralView {
     }
 }
 
-impl Default for FixtureSettings {
-    fn default() -> Self {
-        orbist_trace::skip!("Fixture defaults only");
-        let secret = |name: &str, use_note: &str, protected| Secret {
-            name: name.to_owned(),
-            use_note: use_note.to_owned(),
-            protected,
-        };
-        Self {
-            general: RefCell::new(preview_general()),
-            appearance: RefCell::new(Appearance {
+fn preview_appearance() -> Appearance {
+ orbist_trace::skip!("Static fixture appearance");
+Appearance {
                 theme: 0,
                 language: "English".to_owned(),
                 scale: 100,
@@ -527,7 +519,19 @@ impl Default for FixtureSettings {
                 reading_font: 0,
                 code_font: 0,
                 style: 0,
-            }),
+            }
+}
+impl Default for FixtureSettings {
+    fn default() -> Self {
+        orbist_trace::skip!("Fixture defaults only");
+        let secret = |name: &str, use_note: &str, protected| Secret {
+            name: name.to_owned(),
+            use_note: use_note.to_owned(),
+            protected,
+        };
+        Self {
+            general: RefCell::new(preview_general()),
+            appearance: RefCell::new(preview_appearance()),
             voice: RefCell::new(Voice {
                 download: Download::Ready,
                 muted: false,

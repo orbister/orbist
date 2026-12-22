@@ -390,11 +390,11 @@ fn placement_controls(
                     .justify_between()
                     .gap(px(10.0))
                     .child(titled(
-                        tr!("Fall back to Auto if unavailable"),
-                        tr!("Runs on Auto with a note when offline or out of quota"),
+                        tr!("Use project placement if unavailable"),
+                        tr!("Uses the project pin or Auto and records why"),
                     ))
                     .child(switch(
-                        tr!("Fall back to Auto if unavailable"),
+                        tr!("Use project placement if unavailable"),
                         fallback_to_auto,
                         Intent::SetRulePlacement(rule_index, placement.clone(), !fallback_to_auto),
                         cx,
@@ -459,17 +459,21 @@ fn localize_reason(reason: &orbist_engine::desktop::RuleReason) -> String {
             device = device,
             cause = localize_cause(*cause)
         ),
+        Reason::ProjectMissing => tr!("Project missing. Choose another project.").to_owned(),
+        Reason::DeclarationChanged => tr!("Rule file changed. Restore the approved text.").to_owned(),
+        Reason::UnsupportedActions => tr!("Edit unsupported actions in Requires").to_owned(),
         Reason::CannotVerifyPlacement => tr!("Could not verify placement").to_owned(),
     }
 }
 
 fn localize_history_note(entry: &crate::sources::RuleHistoryEntry) -> String {
     orbist_trace::skip!("Translates structured or legacy automation history notes");
-    if let Some(reason) = &entry.reason {
-        return localize_reason(reason);
-    }
-    orbist_engine::desktop::RuleReason::parse_legacy(&entry.note)
-        .map_or_else(|| entry.note.clone(), |parsed| localize_reason(&parsed))
+    let reason = entry.reason.clone().or_else(|| orbist_engine::desktop::RuleReason::parse_legacy(&entry.note));
+    let note = reason.as_ref().map_or_else(|| entry.note.clone(), localize_reason);
+    if entry.missed { format!("{} · {note}", tr!("Missed")) }
+    else if entry.retryable { format!("{} · {note}", tr!("Waiting")) }
+    else if entry.failed { format!("{} · {note}", tr!("Failed")) }
+    else { note }
 }
 
 fn localize_warning(
@@ -883,12 +887,12 @@ pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
                     .min_h(px(36.0))
                     .child(icon("alert", 15.0, theme::lava()))
                     .child(titled(name.clone(), note))
-                    .child(outline(
+                    .when(run.retryable, |el| el.child(outline(
                         tr!("{name}: Retry", name = name),
                         tr!("Retry"),
                         Intent::RetryRuleRun(index, run.occurrence),
                         cx,
-                    ))
+                    )))
                     .into_any_element(),
             );
         }
@@ -1366,7 +1370,7 @@ fn history(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElement {
                     })
                     .child(note),
             );
-        if run.failed {
+        if run.retryable {
             line = line.child(outline(
                 tr!("Retry"),
                 tr!("Retry"),

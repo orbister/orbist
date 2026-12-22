@@ -446,6 +446,9 @@ pub fn save_rule_at(
         None => journal::delete(cursor),
     };
     let mut changes = vec![journal::put(key, &saved)?, timing];
+    if saved.approved.is_none() {
+        changes.extend(super::runner::discard_pending(home, id)?);
+    }
     if rule.id == 0 {
         changes.push(journal::put("desktop/last-rule".into(), &id)?);
     }
@@ -454,5 +457,8 @@ pub fn save_rule_at(
 }
 
 pub fn remove_rule(home: &mut Coordinator, id: u64) -> Result<(), ReplicaError> {
-    commit(home, &[journal::delete(format!("{RULES}{id:020}"))])
+    orbist_trace::event!("rule.removed", "rule": id);
+    let mut changes = super::runner::discard_pending(home, id)?;
+    changes.push(journal::delete(format!("{RULES}{id:020}")));
+    commit(home, &changes)
 }

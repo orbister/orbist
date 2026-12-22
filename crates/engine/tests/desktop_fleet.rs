@@ -1426,10 +1426,11 @@ fn approved_automation(project: ProjectId, worker: &NodeKey) -> desktop::Rule {
 
 fn commit_rule(folder: &Path, rule: &desktop::Rule) -> TestResult {
     fs::create_dir_all(folder.join(".orbist/rules"))?;
-    fs::write(folder.join(".orbist/rules/1.txt"), rule.declared())?;
+    let path = format!(".orbist/rules/{}.txt", rule.id);
+    fs::write(folder.join(&path), rule.declared())?;
     for args in [
         vec!["branch", "-M", "main"],
-        vec!["add", "-f", ".orbist/rules/1.txt"],
+        vec!["add", "-f", &path],
         vec![
             "-c",
             "user.name=Test",
@@ -1512,6 +1513,10 @@ async fn automation_replays_once_on_reconnect_and_dispatches_only_the_pinned_pro
             .placement_summary
             .contains("Fell back to project placement")
     );
+    for at in [25001, 25002] {
+        let next = desktop::RuleEvent { id: at.to_string(), ..event.clone() };
+        assert!(desktop::run_rules(&mut coord, at, &[next])?[0].task.is_none());
+    }
     poll_worker(&mut coord, &home, &mut device, &worker, &poll(26000), 26000).await?;
     orbist_engine::execution::reset_allowance(
         &mut desktop::Journal(&mut coord),
@@ -1529,12 +1534,23 @@ async fn automation_replays_once_on_reconnect_and_dispatches_only_the_pinned_pro
         &chosen.account,
         100,
     )?;
-    let fired = desktop::run_rules(&mut coord, 26000, &[])?;
-    assert_eq!(fired.len(), 1);
-    assert_eq!(fired[0].at, 25000);
+    let second = desktop::Rule { id: 2, ..rule.clone() };
+    commit_rule(&repo, &second)?;
+    desktop::save_rule(&mut coord, &second)?;
+    orbist_engine::execution::reset_allowance(&mut desktop::Journal(&mut coord), &chosen.account, 1)?;
+    let fired = desktop::run_rules(&mut coord, 26000, std::slice::from_ref(&event))?;
+    assert_eq!(fired.len(), 2);
+    assert!(fired[1].task.is_none());
+    desktop::pause_runner_rule(&mut coord, second.id, true)?;
+    let fired = &fired[..1];
+    assert_eq!(fired[0].at, 25002);
     assert_eq!(desktop::run_rules(&mut coord, 26001, &[event])?, []);
     desktop::retry_rule_run(&mut coord, rule.id, &fired[0].occurrence)?;
-    assert_eq!(desktop::rule_runs(&coord, rule.id)?, fired);
+    desktop::retry_rule_run(&mut coord, rule.id, &held[0].occurrence)?;
+    let history = desktop::rule_runs(&coord, rule.id)?;
+    assert_eq!(history.len(), 3);
+    assert!(history[..2].iter().all(|run| run.missed));
+    assert_eq!(history.iter().filter(|run| run.task.is_some()).count(), 1);
     let setup = Programs::none();
     assert!(desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &setup))?.is_empty());
     let batch = poll_worker(&mut coord, &home, &mut device, &worker, &poll(27000), 27000).await?;
@@ -1697,18 +1713,16 @@ async fn automation_fallback_holds_when_project_pinned_worker_is_unavailable() -
     };
     let fired = desktop::run_rules(&mut coord, 6000, &[event])?;
     assert_eq!(fired.len(), 1);
-    let task_id = fired[0].task.as_ref().ok_or("missing task")?.0.clone();
-    assert!(
-        desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &Programs::none()))?.is_empty()
-    );
-    let run = desktop::runs(&coord)?
-        .into_iter()
-        .find(|r| r.task == task_id)
-        .ok_or("missing run")?;
-    assert!(
-        run.detail.to_ascii_lowercase().contains("paused"),
-        "expected project-pinned worker pause reason, got: {}",
-        run.detail
-    );
+    assert!(fired[0].task.is_none());
+    assert!(fired[0].note.as_deref().unwrap().contains("paused"));
+    orbist_engine::execution::reset_allowance(&mut desktop::Journal(&mut coord), &exhausted.account, 100)?;
+    let released = desktop::run_rules(&mut coord, 6001, &[])?;
+    assert_eq!(released.len(), 1);
+    assert!(released[0].task.is_some());
+    orbist_engine::execution::reset_allowance(&mut desktop::Journal(&mut coord), &exhausted.account, 0)?;
+    desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &Programs::none()))?;
+    let history = desktop::rule_runs(&coord, rule.id)?;
+    assert!(history[0].note.as_deref().unwrap().contains("Fell back to project"));
+    assert!(desktop::fleet::view(&coord, 6002)?.attempts.is_empty());
     Ok(())
 }

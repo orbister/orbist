@@ -664,10 +664,28 @@ pub(super) fn classify_rule_target(input: RuleTargetInput) -> PinnedTargetState 
     }
 }
 
+fn queued_blocker(home: &Coordinator, worker: &fleet::Worker, account: &str) -> Result<Option<PinnedTargetState>, ReplicaError> {
+    orbist_trace::skip!("Read pending rule reservations before admitting another task");
+    let mut slots = 0;
+    let mut quota = 0;
+    for run in super::runs(home)?.into_iter().filter(|run| run.state == RunState::Waiting) {
+        if let Some(RulePlacement::Pinned { device, account: reserved, .. }) = journal::get(home, &format!("desktop/rule-placement/{}", run.task))?
+            && device == worker.id.0 {
+            slots += 1;
+            if reserved.as_deref().is_none_or(|id| id == account) { quota += 1; }
+        }
+    }
+    if slots >= worker.free_slots { return Ok(Some(PinnedTargetState::Workload)); }
+    let preview = execution::account_preview(home, account)?;
+    Ok(matches!(execution::allowance(&preview, account)?, execution::Allowance::Fresh(left) if left <= quota).then_some(PinnedTargetState::OutOfQuota))
+}
+
 pub(super) fn rule_target(
     home: &Coordinator,
     node: &NodeKey,
-    rule: &super::Rule,
+    project: Option<ProjectId>,
+    placement: &RulePlacement,
+    admitting: bool,
     now: u64,
 ) -> Result<PinnedTargetState, ReplicaError> {
     use PinnedTargetState as State;
@@ -723,16 +741,26 @@ pub(super) fn rule_target(
     let mut profile_error = None;
     if let Some(worker) = &worker
         && worker_availability == WorkerAvailability::Available
-        && let Some(project) = rule.project.map(ProjectId)
+        && let Some(project) = project
         && let Some(folder) = project_folder(home, project)?
         && let Ok(repository) = work::repository_identity(&folder)
         && work::project_enabled(home, project)?
         && !work::local_folder(home, project)?
     {
         project_ready = true;
-        profile_error = rule_profile(home, worker, project, &repository, &rule.placement, now)?
-            .err()
-            .filter(|state| !matches!(state, State::Ready | State::ExplicitOnly));
+        profile_error = if matches!(placement, RulePlacement::Auto) {
+            let mut unavailable = Some(State::Unavailable);
+            for profile in home.worker_profiles().filter(|(id, ..)| *id == node).flat_map(|(_, profiles, ..)| profiles)
+                .filter(|p| p.project == project.0 && p.repository == repository) {
+                unavailable = account_blocker(home, worker, profile, now)?;
+                if unavailable.is_none() { break; }
+            }
+            unavailable
+        } else { match rule_profile(home, worker, project, &repository, placement, now)? {
+                Ok(profile) if admitting => queued_blocker(home, worker, &profile.account)?,
+                Ok(_) => None,
+                Err(state) => Some(state),
+            } };
     }
     Ok(classify_rule_target(RuleTargetInput {
         liveness,
@@ -1131,10 +1159,31 @@ pub(super) fn place(
     let Some(task) = super::task_of(home, &run.task)? else {
         return Ok(false);
     };
-    let rule_pin = journal::get::<super::RulePlacement>(
+    let mut rule_pin = journal::get::<super::RulePlacement>(
         home,
         &format!("desktop/rule-placement/{}", run.task),
     )?;
+    if let (Some(pin @ RulePlacement::Pinned { device, .. }), NavigationTarget::Project(project)) = (&rule_pin, &task.target)
+        && let Some((id, occurrence)) = journal::get::<(u64, String)>(home, &format!("desktop/rule-fallback/{}", run.task))?
+    {
+        let target_state = rule_target(home, &NodeKey(device.clone()), Some(*project), pin, false, now)?;
+        let decision = super::decide_rule_placement(&super::RulePlacementInput {
+            rule_placement: pin, fallback_to_auto: true,
+            project_pinned: placement(home, *project)? != Placement::Auto, target_state
+        });
+        match &decision {
+            super::RulePlacementDecision::Hold { reason } => return hold(home, run, reason),
+            super::RulePlacementDecision::FollowProjectPin { note } | super::RulePlacementDecision::RunAuto { note } => {
+                let key = super::runner::run_key(id, &occurrence);
+                let mut history: super::RuleRun = journal::get(home, &key)?.ok_or(ReplicaError::Contested)?;
+                history.note.clone_from(note);
+                history.reason = Some(decision.structured_reason());
+                rule_pin = Some(RulePlacement::Auto);
+                home.commit_with(None, &[journal::put(key, &history)?, journal::put(format!("desktop/rule-placement/{}", run.task), &RulePlacement::Auto)?]).map_err(|_| ReplicaError::Unreplicated)?;
+            }
+            super::RulePlacementDecision::RunPinned { .. } => {}
+        }
+    }
     let pinned_rule = rule_pin
         .as_ref()
         .filter(|pin| matches!(pin, RulePlacement::Pinned { .. }));

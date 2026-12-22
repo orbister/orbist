@@ -1195,7 +1195,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <label class="list-row"><input name="auto" type="checkbox" checked> Auto (let Orbist decide)</label>
       <fieldset hidden><label>Computer <select name="computer"><option>studio</option><option>laptop</option></select></label>
         <label>Agent <select name="agent"><option>Codex</option></select></label>
-        <label><input type="checkbox" name="fallback"> Fall back to Auto if unavailable</label></fieldset>
+        <label><input type="checkbox" name="fallback"> Use project placement if unavailable</label></fieldset>
       <button type="button" id="rule-back">Back</button><button type="button" id="rule-simulate">Simulate</button>
       <button id="rule-save">Save draft</button><button type="button" id="rule-transition" hidden>Turn on</button><p role="status" id="rule-result"></p></form>`;
     if (id === "automation") html += panel("Schedule preview", `<div class="list-row"><span class="grow">Example · every day at 08:30 · UTC</span><button id="automation-preview" type="button">Preview</button></div><p id="automation-preview-result" role="status">Sample only · No work will run.</p>`);

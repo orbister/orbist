@@ -1004,6 +1004,8 @@ pub struct Rule {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuleHistoryEntry {
+    pub missed: bool,
+    pub retryable: bool,
     pub occurrence: String,
     pub day: String,
     pub note: String,
@@ -1253,6 +1255,8 @@ pub trait AutomationSource {
             .map(|(i, (day, note))| {
                 let lower = note.to_ascii_lowercase();
                 RuleHistoryEntry {
+                    missed: false,
+                    retryable: lower.contains("wait") || lower.contains("removed") || lower.contains("held"),
                     occurrence: format!("run-{i}"),
                     day,
                     failed: lower.contains("fail")

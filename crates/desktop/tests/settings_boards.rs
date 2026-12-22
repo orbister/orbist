@@ -317,7 +317,7 @@ fn new_automation_opens_unsaved_draft_and_confirms_discard(cx: &mut TestAppConte
     );
     assert_eq!(create_calls.get(), 0);
     click(cx, "Auto (let Orbist decide), on");
-    assert_seen(cx, &["Fall back to Auto if unavailable, off"]);
+    assert_seen(cx, &["Use project placement if unavailable, off"]);
     let save = common::center_of(cx, "Save draft");
     cx.simulate_click(save, gpui::Modifiers::default());
     cx.simulate_click(save, gpui::Modifiers::default());
@@ -396,7 +396,7 @@ fn changing_rule_placement_clears_approval_and_simulates_without_side_effects(
     );
     assert_seen(cx, &["Auto (let Orbist decide), on"]);
     click(cx, "Auto (let Orbist decide), on");
-    assert_seen(cx, &["Fall back to Auto if unavailable, off"]);
+    assert_seen(cx, &["Use project placement if unavailable, off"]);
     let approved = shell.read_with(cx, |shell, _| shell.sources().rules()[1].approved.clone());
     assert!(approved.is_none(), "changing placement must clear approval");
     let count = shell.read_with(cx, |shell, _| shell.sources().rules().len());

@@ -1154,6 +1154,20 @@ fn automation_pause_and_exact_approval_survive_reopening_the_home() {
     home.settle();
     assert_eq!(home.history(0).len(), 1);
     assert_eq!(home.notes(0), "Scheduled by approved automation");
+    home.seed(|engine| {
+        use orbist_store::{Change, Record, Scope};
+        let rule = desktop::rules(engine).unwrap().remove(0);
+        let task = desktop::rule_runs(engine, rule.id).unwrap().remove(0).task.unwrap();
+        let mut run = desktop::runs(engine).unwrap().into_iter().find(|run| run.task == task.0).unwrap();
+        run.state = desktop::RunState::Failed;
+        engine.commit_with(None, &[Change::Put(Record {
+            scope: Scope::Engine, key: format!("desktop/run/{}", task.0),
+            value: serde_json::to_value(run).unwrap(), updated_at: 0,
+        })]).unwrap();
+    });
+    home.settle();
+    let entry = home.rule_history_entries(0).remove(0);
+    assert!(entry.failed && !entry.retryable);
     home.edit_rule(0, "new wording");
     home.settle();
     assert_eq!(home.rules()[0].state(), "Draft");
