@@ -132,6 +132,7 @@ fn as_drawn(tab: SettingsTab) -> Option<Intent> {
     })
 }
 
+#[allow(clippy::too_many_lines)]
 fn desktop_state(name: &str) -> Option<State> {
     const KEY: &str = "8EFWkwRUSVi7RgBFS1yFCW4IYc7WecS4kVEHjiuVShA";
     orbist_trace::skip!("Static pairing fixtures have no live credentials");

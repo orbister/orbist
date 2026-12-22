@@ -1030,6 +1030,7 @@ fn managed_pairing_client(state: &std::path::Path) {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn pairing_requests_stay_with_the_owner() {
     if let Some(state) = std::env::var_os("ORBIST_PAIRING_CLIENT") {
         managed_pairing_client(std::path::Path::new(&state));

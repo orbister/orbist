@@ -890,7 +890,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             if let Some(pair) = sources.devices().pairing
                 && let Err(err) = sources.cancel_pairing(&pair.offer_id)
             {
-                state.settings_error = Some(pairing_reason_text(&err).to_owned());
+                state.settings_error = Some(pairing_reason_text(&err).clone());
             }
             state.selected_discovered = None;
             state.manual_pairing = None;
@@ -900,7 +900,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             if let Some(pair) = sources.devices().pairing
                 && let Err(err) = sources.revoke_pairing(&pair.device_name)
             {
-                state.settings_error = Some(pairing_reason_text(&err).to_owned());
+                state.settings_error = Some(pairing_reason_text(&err).clone());
             }
             state.selected_discovered = None;
             state.manual_pairing = None;

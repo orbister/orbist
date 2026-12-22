@@ -1223,6 +1223,7 @@ fn check_pairing_traces(trace: &Path, code: &str) -> anyhow::Result<()> {
 
 #[cfg(unix)]
 #[test]
+#[allow(clippy::too_many_lines)]
 fn desktop_code_is_ephemeral_and_only_the_selected_worker_enrolls() -> anyhow::Result<()> {
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use orbist_protocol::{LocalRequest, fleet::PairingStatus};
@@ -1388,8 +1389,10 @@ fn desktop_code_is_ephemeral_and_only_the_selected_worker_enrolls() -> anyhow::R
                     "revoked worker must not reconnect before restart: {line}"
                 );
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(
+                std::sync::mpsc::RecvTimeoutError::Timeout
+                | std::sync::mpsc::RecvTimeoutError::Disconnected,
+            ) => break,
         }
     }
     assert_eq!(
@@ -1421,8 +1424,10 @@ fn desktop_code_is_ephemeral_and_only_the_selected_worker_enrolls() -> anyhow::R
                     "revoked worker must not reconnect after restart: {line}"
                 );
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(
+                std::sync::mpsc::RecvTimeoutError::Timeout
+                | std::sync::mpsc::RecvTimeoutError::Disconnected,
+            ) => break,
         }
     }
     drop(worker_proc);
