@@ -1281,19 +1281,13 @@ fn worker_pending_hold(
     )
 }
 
-pub(super) fn place(
+fn current_rule_pin(
     home: &mut Coordinator,
     run: &Run,
-    local_ready: bool,
+    task: &work::Task,
     now: u64,
-) -> Result<bool, ReplicaError> {
-    orbist_trace::event!("run.placed", "task": run.task, "local_ready": local_ready);
-    if live(home).any(|(attempt, _)| attempt.task_id.0 == run.task) {
-        return Ok(true);
-    }
-    let Some(task) = super::task_of(home, &run.task)? else {
-        return Ok(false);
-    };
+) -> Result<Result<Option<RulePlacement>, String>, ReplicaError> {
+    orbist_trace::skip!("Settle an automation's fallback; place records the decision");
     let mut rule_pin = journal::get::<super::RulePlacement>(
         home,
         &format!("desktop/rule-placement/{}", run.task),
@@ -1318,7 +1312,7 @@ pub(super) fn place(
             target_state,
         });
         match &decision {
-            super::RulePlacementDecision::Hold { reason } => return hold(home, run, reason),
+            super::RulePlacementDecision::Hold { reason } => return Ok(Err(reason.clone())),
             super::RulePlacementDecision::FollowProjectPin { note }
             | super::RulePlacementDecision::RunAuto { note } => {
                 let key = super::runner::run_key(id, &occurrence);
@@ -1342,6 +1336,113 @@ pub(super) fn place(
             super::RulePlacementDecision::RunPinned { .. } => {}
         }
     }
+    Ok(Ok(rule_pin))
+}
+
+struct PlacementAsk<'a> {
+    project: ProjectId,
+    repository: &'a str,
+    mode: &'a str,
+    actions: &'a [&'a str],
+    pin: Option<&'a NodeKey>,
+    rule_pin: Option<&'a RulePlacement>,
+    holders: &'a BTreeMap<String, String>,
+    now: u64,
+}
+
+type ChosenWorker<'a> = (&'a NodeKey, &'a Profile);
+
+fn choose_worker<'a>(
+    home: &'a Coordinator,
+    workers: &'a [fleet::Worker],
+    ask: &PlacementAsk<'_>,
+) -> Result<Result<ChosenWorker<'a>, String>, ReplicaError> {
+    orbist_trace::skip!("Rank eligible workers read-only; place records the decision");
+    let &PlacementAsk {
+        project,
+        repository,
+        mode,
+        actions,
+        pin,
+        rule_pin,
+        holders,
+        now,
+    } = ask;
+    let pinned_rule = rule_pin.filter(|pin| matches!(pin, RulePlacement::Pinned { .. }));
+    let mut choices = BTreeMap::new();
+    let mut best_blocker: Option<(Blocker, &str)> = None;
+    let mut pending_hold: Option<String> = None;
+    for worker in workers {
+        if pin.is_some_and(|id| *id != worker.id) {
+            continue;
+        }
+        if let Some(reason) = worker_policy_blocker(home, worker, actions, pin.is_some()) {
+            record_blocker(&mut best_blocker, Blocker::Policy, reason);
+            continue;
+        }
+        if let Some(reason) = &worker.reason {
+            if pin.is_some() {
+                return Ok(Err(reason.clone()));
+            }
+            record_blocker(&mut best_blocker, blocker_rank(reason), reason.as_str());
+            continue;
+        }
+        let candidate = if let Some(rule) = pinned_rule {
+            let Ok(profile) = rule_profile(home, worker, project, repository, rule, now)? else {
+                return Ok(Err("Waiting for the pinned agent or account.".to_owned()));
+            };
+            Some(profile)
+        } else {
+            worker_candidate(
+                home,
+                worker,
+                project,
+                repository,
+                mode,
+                rule_pin.map(|_| now),
+            )?
+        };
+        if let Some(profile) = candidate {
+            if let Some(reason) = worker_pending_hold(home, worker, profile)? {
+                pending_hold = Some(reason);
+                continue;
+            }
+            if leased_elsewhere(holders, profile, worker) {
+                if pin.is_some() {
+                    return Ok(Err(LEASE_HELD_ELSEWHERE.to_owned()));
+                }
+                record_blocker(&mut best_blocker, Blocker::Policy, LEASE_HELD_ELSEWHERE);
+                continue;
+            }
+            choices.insert(worker.id.0.as_str(), profile);
+        } else {
+            let (rank, reason) = missing_candidate_reason(home, worker, project, repository, mode);
+            record_blocker(&mut best_blocker, rank, reason);
+        }
+    }
+    Ok(match rank_worker(workers, &choices) {
+        Some(node) => Ok((node, choices[node.0.as_str()])),
+        None => Err(pending_hold.unwrap_or_else(|| no_worker_message(best_blocker, pin.is_some()))),
+    })
+}
+
+pub(super) fn place(
+    home: &mut Coordinator,
+    run: &Run,
+    local_ready: bool,
+    now: u64,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::event!("run.placed", "task": run.task, "local_ready": local_ready);
+    if live(home).any(|(attempt, _)| attempt.task_id.0 == run.task) {
+        return Ok(true);
+    }
+    let Some(task) = super::task_of(home, &run.task)? else {
+        return Ok(false);
+    };
+    let rule_pin = match current_rule_pin(home, run, &task, now)? {
+        Ok(rule_pin) => rule_pin,
+        Err(reason) => return hold(home, run, &reason),
+    };
     let pinned_rule = rule_pin
         .as_ref()
         .filter(|pin| matches!(pin, RulePlacement::Pinned { .. }));
@@ -1389,66 +1490,21 @@ pub(super) fn place(
     let workers = candidates(home, now, &run.task)?;
     let holders = lease_holders(home)?;
     let policy = execution::limits::policy(&Journal(home), &task.id.0)?;
-    let mut choices = BTreeMap::new();
-    let mut best_blocker: Option<(Blocker, &str)> = None;
-    let mut pending_hold: Option<String> = None;
-    for worker in &workers {
-        if pin.is_some_and(|id| *id != worker.id) {
-            continue;
-        }
-        if let Some(reason) = worker_policy_blocker(home, worker, &actions, pin.is_some()) {
-            record_blocker(&mut best_blocker, Blocker::Policy, reason);
-            continue;
-        }
-        if let Some(reason) = &worker.reason {
-            if pin.is_some() {
-                return hold(home, run, reason);
-            }
-            record_blocker(&mut best_blocker, blocker_rank(reason), reason.as_str());
-            continue;
-        }
-        let candidate = if let Some(rule) = pinned_rule {
-            let Ok(profile) = rule_profile(home, worker, project, &repository, rule, now)? else {
-                return hold(home, run, "Waiting for the pinned agent or account.");
-            };
-            Some(profile)
-        } else {
-            worker_candidate(
-                home,
-                worker,
-                project,
-                &repository,
-                &mode,
-                rule_pin.as_ref().map(|_| now),
-            )?
-        };
-        if let Some(profile) = candidate {
-            if let Some(reason) = worker_pending_hold(home, worker, profile)? {
-                pending_hold = Some(reason);
-                continue;
-            }
-            if leased_elsewhere(&holders, profile, worker) {
-                if pin.is_some() {
-                    return hold(home, run, LEASE_HELD_ELSEWHERE);
-                }
-                record_blocker(&mut best_blocker, Blocker::Policy, LEASE_HELD_ELSEWHERE);
-                continue;
-            }
-            choices.insert(worker.id.0.as_str(), profile);
-        } else {
-            let (rank, reason) =
-                missing_candidate_reason(home, worker, project, &repository, &mode);
-            record_blocker(&mut best_blocker, rank, reason);
-        }
-    }
-    let Some(node) = rank_worker(&workers, &choices) else {
-        if let Some(reason) = pending_hold.as_deref() {
-            return hold(home, run, reason);
-        }
-        return hold(home, run, &no_worker_message(best_blocker, pin.is_some()));
+    let ask = PlacementAsk {
+        project,
+        repository: &repository,
+        mode: &mode,
+        actions: &actions,
+        pin,
+        rule_pin: rule_pin.as_ref(),
+        holders: &holders,
+        now,
+    };
+    let (node, profile) = match choose_worker(home, &workers, &ask)? {
+        Ok(chosen) => chosen,
+        Err(reason) => return hold(home, run, &reason),
     };
     let attempt = next_attempt(home, &task.id).ok_or(ReplicaError::Contested)?;
-    let profile = choices[node.0.as_str()];
     let order = task_order(home, &policy, &task, node, profile, attempt)?;
     if !admit_order(home, &task, &order)? {
         return hold(

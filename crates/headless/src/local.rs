@@ -347,6 +347,7 @@ fn restrict_read(operation: LocalOperation, peer: &LocalPeer, reply: &mut LocalR
         }
         LocalReply::Health(health) => {
             *health = orbist_protocol::cloud::HealthView {
+                drained: health.drained,
                 device: health.device,
                 last_contact: health.last_contact,
                 stale: health.stale,
@@ -812,6 +813,7 @@ fn inspection_rebuilds_replies_from_allowed_fields() {
             next: Some(1),
         }),
         LocalReply::Health(HealthView {
+            drained: false,
             device,
             last_contact: Some(1),
             stale: false,

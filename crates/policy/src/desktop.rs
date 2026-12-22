@@ -14,6 +14,7 @@ pub enum ConflictOwner {
 
 #[must_use]
 pub const fn upgrade_scale(scaled_rem: bool, scale: u16) -> u16 {
+    orbist_trace::skip!("Pure saved-scale conversion; the settings load records the result");
     if scaled_rem || scale == 100 {
         scale
     } else {
@@ -30,11 +31,13 @@ pub const fn upgrade_scale(scaled_rem: bool, scale: u16) -> u16 {
 
 #[must_use]
 pub fn show_names(width: f32, rem: f32, collapsed: bool) -> bool {
+    orbist_trace::skip!("Pure width threshold for project names");
     !collapsed && width >= rem * 57.0
 }
 
 #[must_use]
 pub fn reserved_key(stroke: &str) -> Option<ReservedKey> {
+    orbist_trace::skip!("Pure lookup of built-in shortcuts");
     match stroke {
         "alt-m" => Some(ReservedKey::Talk),
         "alt-b" => Some(ReservedKey::Abandon),
@@ -48,6 +51,7 @@ pub fn reserved_key(stroke: &str) -> Option<ReservedKey> {
 
 #[must_use]
 pub fn is_reserved_stroke(stroke: &str) -> bool {
+    orbist_trace::skip!("Pure lookup of built-in shortcuts");
     reserved_key(stroke).is_some()
 }
 
@@ -57,6 +61,7 @@ pub fn key_conflict(
     stroke: &str,
     matches_other: bool,
 ) -> Option<ConflictOwner> {
+    orbist_trace::skip!("Pure conflict check; saving a shortcut records the change");
     if let Some(reserved) = reserved_key(stroke) {
         return Some(ConflictOwner::Reserved(reserved));
     }

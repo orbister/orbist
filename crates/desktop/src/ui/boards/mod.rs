@@ -390,6 +390,7 @@ pub fn item(
     intent: Intent,
     cx: &mut Context<Shell>,
 ) -> Stateful<Div> {
+    orbist_trace::skip!("Construct a menu row without its label");
     let text = text.into();
     act(label, intent, cx)
         .justify_start()
