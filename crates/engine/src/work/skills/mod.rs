@@ -15,8 +15,9 @@ pub(crate) use storage::{
     MIGRATED_RUNBOOKS_KEY, built_in_skill_enabled, disabled_skill_slugs, enabled_journal_skills,
 };
 pub use storage::{
-    copy_built_in_skill, delete_skill, ensure_personal_skills_dir, list_skills, migrate_runbooks,
-    personal_skills_dir, save_skill, save_skill_checked, toggle_skill,
+    cleanup_orphan_enabled_flags, copy_built_in_skill, delete_skill, ensure_personal_skills_dir,
+    list_skills, migrate_runbooks, personal_skills_dir, save_skill, save_skill_checked,
+    toggle_skill,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +112,40 @@ pub fn render_skill_md(name: &str, description: &str, body: &str) -> String {
         yaml_quote(description.trim()),
         body.trim_end()
     )
+}
+
+#[must_use]
+pub(crate) fn replace_skill_name(raw: &str, new_name: &str) -> String {
+    orbist_trace::skip!(
+        "Replaces only the frontmatter name: line while preserving the rest of SKILL.md"
+    );
+    let quoted = yaml_quote(new_name.trim());
+    let newline = if raw.contains("\r\n") { "\r\n" } else { "\n" };
+    let normalized = raw.replace("\r\n", "\n");
+    if let Some(rest) = normalized.strip_prefix("---\n")
+        && let Some((front, tail)) = rest.split_once("\n---\n")
+    {
+        let mut found = false;
+        let mut lines: Vec<String> = front
+            .lines()
+            .map(|line| {
+                if !found && line.strip_prefix("name:").is_some() {
+                    found = true;
+                    format!("name: {quoted}")
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect();
+        if !found {
+            lines.insert(0, format!("name: {quoted}"));
+        }
+        return format!(
+            "---{newline}{}{newline}---{newline}{tail}",
+            lines.join(newline)
+        );
+    }
+    format!("---{newline}name: {quoted}{newline}---{newline}{newline}{raw}")
 }
 
 #[must_use]

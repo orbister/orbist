@@ -21,6 +21,8 @@ pub enum MemoryError {
     AlreadyExists(String),
     #[error("{0} changed on disk; reload before saving")]
     ChangedOnDisk(String),
+    #[error("saved SKILL.md for {0}, but saving its enabled state failed: {1}")]
+    EnabledStateSaveFailed(String, String),
     #[error("{0}")]
     Invalid(String),
     #[error(transparent)]

@@ -921,6 +921,7 @@ fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> L
         }
         LocalRequest::SaveSkill {
             project,
+            slug,
             name,
             description,
             body,
@@ -932,6 +933,7 @@ fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> L
                     home,
                     data,
                     (project != 0).then_some(project),
+                    slug.as_deref(),
                     &name,
                     &description,
                     &body,

@@ -314,6 +314,8 @@ pub enum LocalRequest {
     },
     SaveSkill {
         project: u64,
+        #[serde(default)]
+        slug: Option<String>,
         name: String,
         description: String,
         body: String,

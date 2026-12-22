@@ -1979,12 +1979,13 @@ impl RunbookSource for FixtureSettings {
         enabled: bool,
     ) -> Result<crate::sources::SkillItem, String> {
         orbist_trace::skip!("Delegates fixture skill save to checked save");
-        self.save_skill_checked(project, name, description, body, enabled, None)
+        self.save_skill_checked(project, None, name, description, body, enabled, None)
     }
 
     fn save_skill_checked(
         &self,
         project: u64,
+        target_slug: Option<&str>,
         name: &str,
         description: &str,
         body: &str,
@@ -2007,10 +2008,16 @@ impl RunbookSource for FixtureSettings {
         } else {
             description.trim().to_owned()
         };
+        let lookup_slug = if expected_disk_hash.is_some() {
+            target_slug.unwrap_or(&validation.slug).to_owned()
+        } else {
+            validation.slug.clone()
+        };
         let mut books = self.runbooks.borrow_mut();
-        if let Some(existing) = books.iter_mut().find(|b| {
-            b.yours && orbist_engine::work::runbook_to_skill_slug(&b.name) == validation.slug
-        }) {
+        if let Some(existing) = books
+            .iter_mut()
+            .find(|b| b.yours && orbist_engine::work::runbook_to_skill_slug(&b.name) == lookup_slug)
+        {
             if project == 0 {
                 match expected_disk_hash {
                     None => return Err(format!("{trimmed} already exists")),
@@ -2025,6 +2032,8 @@ impl RunbookSource for FixtureSettings {
             existing.name.clone_from(&trimmed);
             existing.hint.clone_from(&hint);
             existing.on = enabled;
+        } else if expected_disk_hash.is_some() && project == 0 {
+            return Err(format!("changed_on_disk:{trimmed}"));
         } else {
             books.push(Runbook {
                 name: trimmed.clone(),
@@ -2037,7 +2046,7 @@ impl RunbookSource for FixtureSettings {
         }
         let disk_hash = (project == 0).then(|| orbist_engine::work::skill_content_hash(&hint));
         Ok(crate::sources::SkillItem {
-            slug: validation.slug,
+            slug: lookup_slug,
             name: trimmed,
             description: hint,
             body: body.to_owned(),

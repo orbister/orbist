@@ -3530,12 +3530,13 @@ impl RunbookSource for Home {
         enabled: bool,
     ) -> Result<crate::sources::SkillItem, String> {
         orbist_trace::skip!("Delegates to save_skill_checked without expected disk hash");
-        self.save_skill_checked(project, name, description, body, enabled, None)
+        self.save_skill_checked(project, None, name, description, body, enabled, None)
     }
 
     fn save_skill_checked(
         &self,
         project: u64,
+        target_slug: Option<&str>,
         name: &str,
         description: &str,
         body: &str,
@@ -3545,6 +3546,7 @@ impl RunbookSource for Home {
         orbist_trace::skip!("Skill save is recorded by the coordinator");
         match self.link.request(LocalRequest::SaveSkill {
             project,
+            slug: target_slug.map(str::to_owned),
             name: name.to_owned(),
             description: description.to_owned(),
             body: body.to_owned(),

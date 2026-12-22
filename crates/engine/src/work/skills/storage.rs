@@ -13,8 +13,8 @@ use super::slug::{
     copy_skill_name, is_safe_existing_skill_name, is_valid_skill_slug, runbook_to_skill_slug,
 };
 use super::{
-    MigrationReport, SkillOrigin, SkillRecord, parse_skill_md, render_skill_md, skill_content_hash,
-    validate_skill,
+    MigrationReport, SkillOrigin, SkillRecord, parse_skill_md, render_skill_md, replace_skill_name,
+    skill_content_hash, validate_skill,
 };
 use crate::journal;
 
@@ -167,20 +167,6 @@ fn create_personal_skill_exclusive(
         Err(err) if err.kind() == ErrorKind::AlreadyExists => {
             return Err(MemoryError::AlreadyExists(name.to_owned()));
         }
-        Err(err) if matches!(err.kind(), ErrorKind::Unsupported | ErrorKind::InvalidInput) => {
-            let file = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&target)
-                .map_err(|e| {
-                    if e.kind() == ErrorKind::AlreadyExists {
-                        MemoryError::AlreadyExists(name.to_owned())
-                    } else {
-                        io_err(&e)
-                    }
-                })?;
-            write_and_sync(file, &target, content)?;
-        }
         Err(err) => return Err(io_err(&err)),
     }
     sync_dir(&dir)?;
@@ -206,14 +192,15 @@ fn update_personal_skill_checked_with(
     data: &Path,
     slug: &str,
     name: &str,
-    content: &str,
+    description: &str,
+    body: &str,
     expected_hash: &str,
     before_rename: impl FnOnce() -> Result<(), MemoryError>,
 ) -> Result<String, MemoryError> {
     orbist_trace::skip!(
-        "Checks hash, writes temp, re-checks before rename, backs up replaced text, and swaps"
+        "Checks hash, preserves non-name lines on rename, re-checks, backs up, and swaps"
     );
-    if !is_valid_skill_slug(slug) {
+    if !is_safe_existing_skill_name(slug) {
         return Err(MemoryError::Invalid(format!("Invalid skill name: {name}")));
     }
     let dir = personal_skills_dir(data).join(slug);
@@ -222,8 +209,14 @@ fn update_personal_skill_checked_with(
         dir.join(TEMP_SKILL_FILE),
         dir.join(BACKUP_SKILL_FILE),
     );
-    check_disk_hash(&target, expected_hash, name)?;
-    write_file_and_sync(&tmp, content)?;
+    let opened = check_disk_hash(&target, expected_hash, name)?;
+    let (_, old_desc, old_body) = parse_skill_md(&opened, name);
+    let content = if description == old_desc && body.trim_end() == old_body.trim_end() {
+        replace_skill_name(&opened, name)
+    } else {
+        render_skill_md(name, description, body)
+    };
+    write_file_and_sync(&tmp, &content)?;
     let swapped = before_rename()
         .and_then(|()| check_disk_hash(&target, expected_hash, name))
         .and_then(|current| write_file_and_sync(&backup, &current))
@@ -233,7 +226,7 @@ fn update_personal_skill_checked_with(
         return Err(err);
     }
     sync_dir(&dir)?;
-    Ok(skill_content_hash(content))
+    Ok(skill_content_hash(&content))
 }
 
 fn write_migrated_skill(
@@ -269,7 +262,7 @@ fn remove_personal_skill_file(data: &Path, slug: &str) -> Result<(), MemoryError
         return Ok(());
     }
     let mut removed_any = false;
-    for filename in ["SKILL.md", TEMP_SKILL_FILE] {
+    for filename in ["SKILL.md", BACKUP_SKILL_FILE, TEMP_SKILL_FILE] {
         match fs::remove_file(dir.join(filename)) {
             Ok(()) => removed_any = true,
             Err(err) if err.kind() == ErrorKind::NotFound => {}
@@ -389,7 +382,6 @@ fn migrate_runbooks_with(
     let mut report = MigrationReport::default();
     let reserved = built_in_slugs();
     let mut used_personal = migrated_personal_slugs(home)?;
-    let (mut newly_migrated, mut failed_personal) = (BTreeSet::new(), BTreeSet::new());
     let (mut changes, mut used_project_keys) = (Vec::new(), BTreeSet::new());
     let mut runbooks = journal::entries::<Runbook>(home, RUNBOOK_PREFIX)?;
     runbooks.sort_by(|left, right| left.0.cmp(&right.0));
@@ -421,7 +413,6 @@ fn migrate_runbooks_with(
             ) {
                 Ok(slug) => {
                     hook(MigrationStep::AfterWriteBeforeCommit)?;
-                    newly_migrated.insert(slug.clone());
                     changes.push(journal::put(marker, &slug)?);
                     changes.push(journal::put(
                         skill_enabled_key(ProjectId(0), &slug),
@@ -430,7 +421,6 @@ fn migrate_runbooks_with(
                     report.migrated += 1;
                 }
                 Err(err) => {
-                    failed_personal.insert(base);
                     report.errors.insert(book.name, err.to_string());
                 }
             }
@@ -465,14 +455,6 @@ fn migrate_runbooks_with(
             report.migrated += 1;
         }
     }
-    cleanup_orphan_enabled_flags(
-        home,
-        data,
-        &reserved,
-        &newly_migrated,
-        &failed_personal,
-        &mut changes,
-    )?;
     if !changes.is_empty() {
         hook(MigrationStep::BeforeCommit)?;
         home.commit_with(None, &changes)?;
@@ -483,32 +465,42 @@ fn migrate_runbooks_with(
     Ok(report)
 }
 
-fn cleanup_orphan_enabled_flags(
-    home: &Coordinator,
+pub fn cleanup_orphan_enabled_flags(
+    home: &mut Coordinator,
     data: &Path,
-    reserved: &BTreeSet<String>,
-    newly_migrated: &BTreeSet<String>,
-    failed_personal: &BTreeSet<String>,
-    changes: &mut Vec<orbist_store::Change>,
-) -> Result<(), ReplicaError> {
-    orbist_trace::skip!("Queues deletion of leftover personal enabled flags with no SKILL.md");
+) -> Result<usize, ReplicaError> {
+    let dir = personal_skills_dir(data);
+    let Ok(read_dir) = fs::read_dir(&dir) else {
+        orbist_trace::skip!("Skills folder is missing or unreadable; keeping all enabled flags");
+        return Ok(0);
+    };
+    let mut present = BTreeSet::new();
+    for entry in read_dir {
+        let Ok(entry) = entry else {
+            orbist_trace::skip!("Skills folder entry could not be read; aborting cleanup");
+            return Ok(0);
+        };
+        if let Ok(name) = entry.file_name().into_string() {
+            present.insert(name);
+        }
+    }
+    let reserved = built_in_slugs();
     let enabled_prefix = format!("{SKILL_ENABLED_PREFIX}0/");
+    let mut changes = Vec::new();
     for (key, _) in journal::entries::<bool>(home, &enabled_prefix)? {
         let Some(slug) = key.strip_prefix(&enabled_prefix) else {
             continue;
         };
-        if reserved.contains(slug)
-            || newly_migrated.contains(slug)
-            || failed_personal.contains(slug)
-        {
-            continue;
-        }
-        let path = personal_skills_dir(data).join(slug).join("SKILL.md");
-        if matches!(fs::symlink_metadata(path), Err(err) if err.kind() == ErrorKind::NotFound) {
+        if !reserved.contains(slug) && !present.contains(slug) {
             changes.push(journal::delete(key));
         }
     }
-    Ok(())
+    let count = changes.len();
+    if !changes.is_empty() {
+        home.commit_with(None, &changes)?;
+        orbist_trace::event!("skills.orphan_flags_cleaned", "count": count);
+    }
+    Ok(count)
 }
 
 fn migrated_personal_slugs(home: &Coordinator) -> Result<BTreeSet<String>, ReplicaError> {
@@ -711,8 +703,104 @@ pub fn save_skill(
     body: &str,
     enabled: bool,
 ) -> Result<SkillRecord, MemoryError> {
-    orbist_trace::skip!("Delegates to save_skill_checked without expected disk hash");
-    save_skill_checked(home, data, project, name, description, body, enabled, None)
+    orbist_trace::skip!("Delegates to save_skill_checked without expected disk hash or slug");
+    save_skill_checked(
+        home,
+        data,
+        project,
+        None,
+        name,
+        description,
+        body,
+        enabled,
+        None,
+    )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SaveStep {
+    AfterFlagBeforeFile,
+    AfterFileBeforeFlag,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn save_personal_skill_with(
+    home: &mut Coordinator,
+    data: &Path,
+    slug: &str,
+    name: &str,
+    description: &str,
+    body: &str,
+    enabled: bool,
+    expected_disk_hash: Option<&str>,
+    mut hook: impl FnMut(SaveStep) -> Result<(), MemoryError>,
+) -> Result<SkillRecord, MemoryError> {
+    let ek = skill_enabled_key(ProjectId(0), slug);
+    let hash = if let Some(expected) = expected_disk_hash {
+        let hash = update_personal_skill_checked_with(
+            data,
+            slug,
+            name,
+            description,
+            body,
+            expected,
+            || Ok(()),
+        )?;
+        hook(SaveStep::AfterFileBeforeFlag)
+            .and_then(|()| {
+                home.commit_with(None, &[journal::put(ek, &enabled)?])
+                    .map_err(MemoryError::from)
+            })
+            .map_err(|err| MemoryError::EnabledStateSaveFailed(name.to_owned(), err.to_string()))?;
+        hash
+    } else {
+        let target = personal_skills_dir(data).join(slug).join("SKILL.md");
+        match fs::symlink_metadata(&target) {
+            Ok(_) => return Err(MemoryError::AlreadyExists(name.to_owned())),
+            Err(err) if err.kind() == ErrorKind::NotFound => {}
+            Err(err) => return Err(io_err(&err)),
+        }
+        let content = render_skill_md(name, description, body);
+        if enabled {
+            let hash = create_personal_skill_exclusive(data, slug, name, &content)?;
+            hook(SaveStep::AfterFileBeforeFlag)
+                .and_then(|()| {
+                    home.commit_with(None, &[journal::put(ek, &true)?])
+                        .map_err(MemoryError::from)
+                })
+                .map_err(|err| {
+                    MemoryError::EnabledStateSaveFailed(name.to_owned(), err.to_string())
+                })?;
+            hash
+        } else {
+            let previous = journal::get::<bool>(home, &ek)?;
+            home.commit_with(None, &[journal::put(ek.clone(), &false)?])?;
+            if let Err(err) = hook(SaveStep::AfterFlagBeforeFile)
+                .and_then(|()| create_personal_skill_exclusive(data, slug, name, &content))
+            {
+                let rollback = match previous {
+                    Some(prev) => journal::put(ek, &prev)?,
+                    None => journal::delete(ek),
+                };
+                let _ = home.commit_with(None, &[rollback]);
+                return Err(err);
+            }
+            skill_content_hash(&content)
+        }
+    };
+    orbist_trace::event!("skill.saved", "project": 0u64, "slug": slug, "enabled": enabled);
+    Ok(SkillRecord {
+        disk_hash: Some(hash),
+        ..make_record(
+            slug.to_owned(),
+            name.to_owned(),
+            description.to_owned(),
+            body.trim_end().to_owned(),
+            enabled,
+            None,
+            SkillOrigin::Personal,
+        )
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -720,12 +808,14 @@ pub fn save_skill_checked(
     home: &mut Coordinator,
     data: &Path,
     project: Option<u64>,
+    target_slug: Option<&str>,
     name: &str,
     description: &str,
     body: &str,
     enabled: bool,
     expected_disk_hash: Option<&str>,
 ) -> Result<SkillRecord, MemoryError> {
+    orbist_trace::skip!("Validates skill fields and routes personal or project save");
     let validation = validate_skill(name, description, body);
     if !validation.ok {
         let msg = validation
@@ -738,44 +828,26 @@ pub fn save_skill_checked(
     }
     let pid = project.unwrap_or(0);
     let (trimmed_name, trimmed_desc) = (name.trim().to_owned(), description.trim().to_owned());
+    let slug = if expected_disk_hash.is_some() {
+        target_slug.unwrap_or(&validation.slug).to_owned()
+    } else {
+        validation.slug
+    };
     if pid == 0 {
-        let content = render_skill_md(&trimmed_name, &trimmed_desc, body);
-        let hash = match expected_disk_hash {
-            Some(expected) => update_personal_skill_checked_with(
-                data,
-                &validation.slug,
-                &trimmed_name,
-                &content,
-                expected,
-                || Ok(()),
-            )?,
-            None => {
-                create_personal_skill_exclusive(data, &validation.slug, &trimmed_name, &content)?
-            }
-        };
-        home.commit_with(
-            None,
-            &[journal::put(
-                skill_enabled_key(ProjectId(0), &validation.slug),
-                &enabled,
-            )?],
-        )?;
-        orbist_trace::event!("skill.saved", "project": 0u64, "slug": validation.slug, "enabled": enabled);
-        return Ok(SkillRecord {
-            disk_hash: Some(hash),
-            ..make_record(
-                validation.slug,
-                trimmed_name,
-                trimmed_desc,
-                body.trim_end().to_owned(),
-                enabled,
-                None,
-                SkillOrigin::Personal,
-            )
-        });
+        return save_personal_skill_with(
+            home,
+            data,
+            &slug,
+            &trimmed_name,
+            &trimmed_desc,
+            body,
+            enabled,
+            expected_disk_hash,
+            |_| Ok(()),
+        );
     }
     let record = make_record(
-        validation.slug,
+        slug,
         trimmed_name,
         trimmed_desc,
         body.to_owned(),
@@ -1131,6 +1203,11 @@ mod tests {
                 .iter()
                 .any(|s| s.slug == "gone-check")
         );
+        fs::remove_dir(personal_skills_dir(&data).join("gone-check")).expect("remove empty dir");
+        assert_eq!(
+            cleanup_orphan_enabled_flags(&mut home, &data).expect("clean"),
+            1
+        );
         assert!(
             journal::get::<bool>(&home, &skill_enabled_key(ProjectId(0), "gone-check"))
                 .expect("get")
@@ -1158,7 +1235,27 @@ mod tests {
                 .iter()
                 .any(|s| s.slug == "ghost-skill")
         );
-        migrate_runbooks(&mut home, &data).expect("cleanup");
+        assert_eq!(
+            cleanup_orphan_enabled_flags(&mut home, &data).expect("missing dir"),
+            0
+        );
+        assert_eq!(
+            journal::get::<bool>(&home, &skill_enabled_key(ProjectId(0), "ghost-skill"))
+                .expect("get"),
+            Some(false)
+        );
+        let skills_dir = personal_skills_dir(&data);
+        fs::create_dir_all(&skills_dir).expect("mkdir");
+        migrate_runbooks(&mut home, &data).expect("migrate never cleans flags");
+        assert_eq!(
+            journal::get::<bool>(&home, &skill_enabled_key(ProjectId(0), "ghost-skill"))
+                .expect("get"),
+            Some(false)
+        );
+        assert_eq!(
+            cleanup_orphan_enabled_flags(&mut home, &data).expect("cleanup"),
+            1
+        );
         assert!(
             journal::get::<bool>(&home, &skill_enabled_key(ProjectId(0), "ghost-skill"))
                 .expect("get")
@@ -1236,6 +1333,7 @@ mod tests {
             &mut home,
             &data,
             None,
+            Some(&saved.slug),
             "Disk edit",
             "v2",
             "1. pwd",
@@ -1250,6 +1348,7 @@ mod tests {
             &mut home,
             &data,
             None,
+            Some(&saved.slug),
             "Disk edit",
             "v3",
             "1. stat Cargo.toml",
@@ -1264,6 +1363,7 @@ mod tests {
             &saved.slug,
             "Disk edit",
             "stale",
+            "1. ls",
             &h3,
             || {
                 fs::write(&path, "late external write").expect("late write");
@@ -1286,6 +1386,7 @@ mod tests {
             save_skill(&mut home, &data, None, "Notes skill", "d", "1. ls", true).expect("save");
         let old_hash = saved.disk_hash.clone().expect("hash");
         let dir = personal_skills_dir(&data).join(&saved.slug);
+        fs::write(dir.join(BACKUP_SKILL_FILE), "previous backup").expect("backup");
         fs::write(dir.join("user-notes.txt"), "keep me").expect("sibling");
         assert!(matches!(
             delete_skill(&mut home, &data, 0, &saved.slug, None),
@@ -1306,6 +1407,7 @@ mod tests {
         )
         .expect("delete");
         assert!(!dir.join("SKILL.md").exists());
+        assert!(!dir.join(BACKUP_SKILL_FILE).exists());
         assert_eq!(
             fs::read_to_string(dir.join("user-notes.txt")).expect("kept"),
             "keep me"
@@ -1404,6 +1506,170 @@ mod tests {
         assert_eq!(
             applicable(&home, ProjectId(3)).expect("applicable"),
             ["Project flow: 1. pwd"]
+        );
+    }
+
+    #[test]
+    fn renaming_personal_skill_keeps_folder_and_enabled_state() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let data = temp.path().join("data");
+        let mut home = test_home(temp.path());
+        let dir = personal_skills_dir(&data).join("original-name");
+        fs::create_dir_all(&dir).expect("mkdir");
+        let initial =
+            "---\nname: \"Original name\"\ndescription: \"d\"\nextra: keep-me\n---\n\n1. ls\n";
+        fs::write(dir.join("SKILL.md"), initial).expect("write");
+        home.commit_with(
+            None,
+            &[
+                journal::put(skill_enabled_key(ProjectId(0), "original-name"), &false)
+                    .expect("put"),
+            ],
+        )
+        .expect("commit");
+        let old_hash = skill_content_hash(initial);
+
+        let wrong_hash = save_skill_checked(
+            &mut home,
+            &data,
+            None,
+            Some("original-name"),
+            "Renamed skill",
+            "d",
+            "1. ls",
+            false,
+            Some("deadbeef"),
+        );
+        assert!(matches!(wrong_hash, Err(MemoryError::ChangedOnDisk(_))));
+
+        let renamed = save_skill_checked(
+            &mut home,
+            &data,
+            None,
+            Some("original-name"),
+            "Renamed skill",
+            "d",
+            "1. ls",
+            false,
+            Some(&old_hash),
+        )
+        .expect("rename must keep folder and succeed");
+        assert_eq!(renamed.slug, "original-name");
+        assert_eq!(renamed.name, "Renamed skill");
+        assert!(!renamed.enabled);
+        let updated = fs::read_to_string(dir.join("SKILL.md")).expect("read");
+        assert!(updated.contains("name: \"Renamed skill\""));
+        assert!(updated.contains("extra: keep-me"));
+        assert!(!personal_skills_dir(&data).join("renamed-skill").exists());
+        assert_eq!(
+            journal::get::<bool>(&home, &skill_enabled_key(ProjectId(0), "original-name"))
+                .expect("get"),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn missing_skills_folder_never_deletes_disabled_flags() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let data = temp.path().join("data");
+        let mut home = test_home(temp.path());
+        home.commit_with(
+            None,
+            &[
+                journal::put(skill_enabled_key(ProjectId(0), "offline-skill"), &false)
+                    .expect("put"),
+            ],
+        )
+        .expect("commit");
+        migrate_runbooks(&mut home, &data).expect("migrate while skills dir missing");
+        assert_eq!(
+            cleanup_orphan_enabled_flags(&mut home, &data).expect("cleanup while missing"),
+            0
+        );
+        assert_eq!(
+            journal::get::<bool>(&home, &skill_enabled_key(ProjectId(0), "offline-skill"))
+                .expect("get"),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn new_disabled_skill_writes_flag_before_creating_file_and_reports_partial_save() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let data = temp.path().join("data");
+        let mut home = test_home(temp.path());
+        let ek = skill_enabled_key(ProjectId(0), "quiet-skill");
+        let target = personal_skills_dir(&data)
+            .join("quiet-skill")
+            .join("SKILL.md");
+
+        let mut saw_flag_before_file = false;
+        let rolled_back = save_personal_skill_with(
+            &mut home,
+            &data,
+            "quiet-skill",
+            "Quiet skill",
+            "d",
+            "1. ls",
+            false,
+            None,
+            |step| {
+                if step == SaveStep::AfterFlagBeforeFile {
+                    assert!(!target.exists(), "SKILL.md must not exist before flag");
+                    saw_flag_before_file = true;
+                    return Err(MemoryError::Invalid("injected failure".to_owned()));
+                }
+                Ok(())
+            },
+        );
+        assert!(saw_flag_before_file);
+        assert!(rolled_back.is_err());
+        assert!(journal::get::<bool>(&home, &ek).expect("get").is_none());
+
+        let saved = save_personal_skill_with(
+            &mut home,
+            &data,
+            "quiet-skill",
+            "Quiet skill",
+            "d",
+            "1. ls",
+            false,
+            None,
+            |step| {
+                if step == SaveStep::AfterFlagBeforeFile {
+                    assert!(!target.exists());
+                }
+                Ok(())
+            },
+        )
+        .expect("create disabled skill");
+        assert!(!saved.enabled);
+        assert_eq!(journal::get::<bool>(&home, &ek).expect("get"), Some(false));
+
+        let partial = save_personal_skill_with(
+            &mut home,
+            &data,
+            "loud-skill",
+            "Loud skill",
+            "d",
+            "1. ls",
+            true,
+            None,
+            |step| {
+                if step == SaveStep::AfterFileBeforeFlag {
+                    return Err(MemoryError::Invalid("journal offline".to_owned()));
+                }
+                Ok(())
+            },
+        );
+        assert!(
+            matches!(partial, Err(MemoryError::EnabledStateSaveFailed(ref name, _)) if name == "Loud skill")
+        );
+        assert!(
+            personal_skills_dir(&data)
+                .join("loud-skill")
+                .join("SKILL.md")
+                .exists()
         );
     }
 }

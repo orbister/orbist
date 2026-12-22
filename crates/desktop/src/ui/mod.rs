@@ -2316,6 +2316,7 @@ impl Shell {
             is_new: false,
             project: skill.project,
             original_slug: Some(skill.slug.clone()),
+            loaded_name: name,
             enabled: skill.on,
             confirm_delete: false,
             disk_hash,
@@ -2403,6 +2404,7 @@ impl Shell {
                     is_new: true,
                     project: 0,
                     original_slug: None,
+                    loaded_name: String::new(),
                     enabled: true,
                     confirm_delete: false,
                     disk_hash: None,
@@ -2416,8 +2418,19 @@ impl Shell {
             }
             Intent::ReloadSkill(slug) => {
                 orbist_trace::event!("desktop.skill_reloaded", "slug": slug);
+                let typed_name = self.pages.skill.editing.as_ref().and_then(|e| {
+                    let current = self.forms.skill_name.read(cx).value().to_string();
+                    (e.original_slug.as_deref() == Some(slug.as_str()) && current != e.loaded_name)
+                        .then_some(current)
+                });
                 self.pages.skill.notice = None;
-                self.open_skill_editor(slug, window, cx)
+                let handled = self.open_skill_editor(slug, window, cx);
+                if let Some(name) = typed_name {
+                    self.forms
+                        .skill_name
+                        .update(cx, |input, cx| input.set_value(&name, window, cx));
+                }
+                handled
             }
             Intent::CancelSkillEdit => {
                 self.pages.skill.editing = None;
@@ -2520,6 +2533,7 @@ impl Shell {
                 }
                 match self.sources().save_skill_checked(
                     project,
+                    original_slug.as_deref(),
                     &name,
                     &description,
                     &body,
@@ -2533,6 +2547,7 @@ impl Shell {
                             is_new: false,
                             project: saved.project,
                             original_slug: Some(saved.slug.clone()),
+                            loaded_name: saved.name.clone(),
                             enabled: saved.on,
                             confirm_delete: false,
                             disk_hash: saved.disk_hash,

@@ -229,6 +229,9 @@ impl Service {
         ) {
             orbist_trace::event!("skills.migration_failed");
         }
+        if orbist_engine::work::cleanup_orphan_enabled_flags(home, &data).is_err() {
+            orbist_trace::event!("skills.orphan_flag_cleanup_failed");
+        }
         crate::copies::sweep_saved(home, &data);
         let term = home.authority_generation();
         let (reports, received) = mpsc::unbounded_channel();

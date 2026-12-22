@@ -554,6 +554,7 @@ fn offline_skill_changes_and_legacy_copies_survive_restart() {
     let edited = upgraded
         .save_skill_checked(
             0,
+            Some(&saved.slug),
             "Smoke check",
             "Verify",
             "Read more notes",

@@ -445,6 +445,7 @@ pub struct SkillEditor {
     pub is_new: bool,
     pub project: u64,
     pub original_slug: Option<String>,
+    pub loaded_name: String,
     pub enabled: bool,
     pub confirm_delete: bool,
     pub disk_hash: Option<String>,

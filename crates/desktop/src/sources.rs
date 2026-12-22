@@ -1143,6 +1143,7 @@ pub trait RunbookSource {
     fn save_skill_checked(
         &self,
         project: u64,
+        _target_slug: Option<&str>,
         name: &str,
         description: &str,
         body: &str,
