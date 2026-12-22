@@ -844,7 +844,7 @@ fn relay_registry_persists_across_restart_and_rejects_future_schema() -> Test {
 #[test]
 fn cursor_tracker_matches_an_ordered_map_under_random_operations() -> Test {
     let ids = [Id::new(1)?, Id::new(2)?, Id::new(3)?];
-    let mut model = std::collections::BTreeMap::new();
+    let mut model: std::collections::BTreeMap<(Id, Id), Cursor> = std::collections::BTreeMap::new();
     let mut tracker = CursorTracker::default();
     let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
     for _ in 0..4000 {
