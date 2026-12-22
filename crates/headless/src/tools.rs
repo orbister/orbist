@@ -1071,7 +1071,13 @@ mod tests {
             ["draft"]
         );
         plan(&mut home, &owner, "itself", "open", &[&owner, &own])?;
-        plan(&mut home, &mate, "global", "open", &[&mate, &foreign, &other])?;
+        plan(
+            &mut home,
+            &mate,
+            "global",
+            "open",
+            &[&mate, &foreign, &other],
+        )?;
         let (one, two) = two_projects(&mut home, folder.path())?;
         let first = ask(&mut home, PRINCIPAL, true, one, "first");
         let peer = ask(&mut home, PRINCIPAL, true, one, "peer");
