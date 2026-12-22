@@ -2021,8 +2021,6 @@ _version: 1
 "Integration account changed — check and reconnect": "A conta da integração mudou — verifique e reconecte"
 "Invalid JSON arguments": "Argumentos JSON inválidos"
 
-"{title} · device verification": "{title} · verificação do dispositivo"
-"Ask your first mate…": "Peça ao seu imediato…"
 "Expiry unknown": "Validade desconhecida"
 "A copy may still be stored. Unlock the keyring or start Secret Service, then select Check again to manage or end access.": "Uma cópia ainda pode estar armazenada. Desbloqueie o chaveiro ou inicie o Secret Service e selecione “Verificar de novo” para gerenciar ou encerrar o acesso."
 "Accent": "Destaque"

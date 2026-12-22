@@ -2074,8 +2074,6 @@ _version: 1
 "Integration account changed — check and reconnect": "Integrationskonto geändert — prüfen und erneut verbinden"
 "Invalid JSON arguments": "Ungültige JSON-Argumente"
 
-"{title} · device verification": "{title} · Geräteprüfung"
-"Ask your first mate…": "Frag deinen ersten Offizier…"
 "Expiry unknown": "Ablaufdatum unbekannt"
 "A copy may still be stored. Unlock the keyring or start Secret Service, then select Check again to manage or end access.": "Eine Kopie ist möglicherweise noch gespeichert. Entsperre den Schlüsselbund oder starte Secret Service und wähle dann „Erneut prüfen“, um den Zugriff zu verwalten oder zu beenden."
 "Accent": "Akzent"

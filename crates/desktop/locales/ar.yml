@@ -2072,8 +2072,6 @@ _version: 1
 "Integration account changed — check and reconnect": "تغيّر حساب التكامل — تحقق وأعد التوصيل"
 "Invalid JSON arguments": "وسائط JSON غير صالحة"
 
-"{title} · device verification": "{title} · التحقق من الجهاز"
-"Ask your first mate…": "اطلب من مساعدك الأول…"
 "Expiry unknown": "تاريخ انتهاء الصلاحية غير معروف"
 "A copy may still be stored. Unlock the keyring or start Secret Service, then select Check again to manage or end access.": "قد تبقى نسخة مخزنة. افتح حلقة المفاتيح أو شغّل Secret Service، ثم اختر «الفحص مجددًا» لإدارة الوصول أو إنهاء الوصول."
 "Accent": "اللون المميز"

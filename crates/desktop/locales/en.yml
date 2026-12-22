@@ -2075,8 +2075,6 @@ _version: 1
 "Integration account changed — check and reconnect": "Integration account changed — check and reconnect"
 "Invalid JSON arguments": "Invalid JSON arguments"
 
-"{title} · device verification": "{title} · device verification"
-"Ask your first mate…": "Ask your first mate…"
 "Expiry unknown": "Expiry unknown"
 "A copy may still be stored. Unlock the keyring or start Secret Service, then select Check again to manage or end access.": "A copy may still be stored. Unlock the keyring or start Secret Service, then select Check again to manage or end access."
 "Accent": "Accent"

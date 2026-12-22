@@ -2021,8 +2021,6 @@ _version: 1
 "Integration account changed — check and reconnect": "Tài khoản tích hợp đã thay đổi — hãy kiểm tra và kết nối lại"
 "Invalid JSON arguments": "Tham số JSON không hợp lệ"
 
-"{title} · device verification": "{title} · xác minh trên thiết bị"
-"Ask your first mate…": "Nhờ thuyền phó…"
 "Expiry unknown": "Chưa rõ hạn dùng"
 "A copy may still be stored. Unlock the keyring or start Secret Service, then select Check again to manage or end access.": "Một bản sao có thể vẫn còn được lưu. Hãy mở khóa kho khóa hoặc khởi động Secret Service, rồi chọn “Kiểm tra lại” để quản lý hoặc kết thúc quyền truy cập."
 "Accent": "Nhấn mạnh"
