@@ -1,3 +1,4 @@
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -98,6 +99,13 @@ class Scope(unittest.TestCase):
     def select(self, *paths):
         return ci_tests.selection(self.metadata, paths)
 
+    def test_interface_and_capture_changes_render_even_without_journeys(self):
+        for path in ("crates/desktop/src/ui/mod.rs", "crates/desktop/locales/de.yml",
+                     "design/gpui-redesign/visual-states.toml", "design/gpui-redesign/verdicts/main-rest.md"):
+            self.assertTrue(self.select(path)["run_captures"], path)
+        for paths in ((), ("docs/product.md",), ("crates/engine/src/lib.rs",)):
+            self.assertFalse(self.select(*paths)["run_captures"], paths)
+
     def test_only_journeys_skip_docs_and_native_sources(self):
         expected = dict(self.select(), run_journeys=False)
         for path in ("docs/product.md", "docs/infinitary-coverage.md", "docs/adr/example.md",
@@ -128,10 +136,13 @@ class Scope(unittest.TestCase):
         selected = self.select("crates/headless/src/lib.rs", "crates/sim/tests/a.rs")
         self.assertEqual(selected["suites"], ["core", "app"])
         self.assertEqual([job["suite"] for job in selected["platform"]], ["app", "app"])
-        self.assertFalse(any(self.select("docs/development.md").values()))
+        self.assertEqual([key for key, value in self.select("docs/development.md").items() if value], ["full"])
 
     def test_shared_unknown_or_unavailable_inputs_run_everything(self):
-        full = self.select()
+        def tests(*paths):
+            return {key: value for key, value in self.select(*paths).items() if key != "run_captures"}
+
+        full = tests()
         self.assertEqual(len(full["platform"]), 6)
         self.assertTrue(all(full.values()))
         for path in ("Cargo.lock", "Cargo.toml", "rust-toolchain", "rust-toolchain.toml", ".cargo/config",
@@ -140,7 +151,43 @@ class Scope(unittest.TestCase):
                      "crates/removed/src/lib.rs", "crates/desktop/assets/pic", "crates/sim/tests/fixtures/data",
                      "crates/sim/Cargo.toml"):
             with self.subTest(path=path):
-                self.assertEqual(self.select("crates/sim/src/lib.rs", path), full)
+                self.assertEqual(tests("crates/sim/src/lib.rs", path), full)
+
+    def test_a_draft_runs_only_the_fast_jobs_and_check_rejects_it(self):
+        ready = self.select("crates/desktop/src/lib.rs")
+        draft = ci_tests.draft_selection(ready)
+        self.assertEqual({key for key in draft if draft[key] != ready[key]},
+                         {"platform", "full", "run_platform", "run_windows", "run_model", "run_release", "run_journeys"}
+                         & {key for key in ready if ready[key]})
+        self.assertEqual((draft["run_linux"], draft["run_captures"], draft["suites"]), (True, True, ready["suites"]))
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
+        script = dedent(workflow.split("Verify required job results\n        run: |\n")[1].split("\n\n")[0])
+        for key, value in draft.items():
+            script = script.replace("${{ needs.scope.outputs." + key + " }}", str(value).lower())
+        for job in ("scope", "lint", "linux"):
+            script = script.replace("${{ needs." + job + ".result }}", "success")
+        script = re.sub(r"\$\{\{ needs\.[a-z-]+\.result }}", "skipped", script)
+        for state in ("true", "false", ""):
+            check = script.replace("${{ github.event.pull_request.draft }}", state)
+            self.assertNotIn("${{", check)
+            self.assertNotEqual(subprocess.run(["bash", "-ec", check], stdout=subprocess.DEVNULL).returncode, 0, state)
+
+    def test_pull_request_workflows_cancel_old_runs_and_restart_when_ready(self):
+        full = "!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-ci')"
+        for path in (Path(__file__).resolve().parents[1] / ".github/workflows").glob("*.yml"):
+            workflow = path.read_text()
+            if "\n  pull_request:" not in workflow:
+                continue
+            with self.subTest(path=path.name):
+                block = workflow.split("\nconcurrency:\n", 1)[1].split("\n\n", 1)[0]
+                self.assertRegex(block, r"github\.ref\b|pull_request\.number")
+                self.assertRegex(block, r"cancel-in-progress: (true|\$\{\{ github\.event_name == 'pull_request' }})")
+                if path.name in {"android-device.yml", "pr-body.yml"}:
+                    continue
+                types = workflow.split("\n  pull_request:", 1)[1].split("types: [", 1)[1].split("]", 1)[0].split(", ")
+                self.assertEqual(set(types), {"opened", "reopened", "synchronize", "ready_for_review",
+                                              "converted_to_draft", "labeled"})
+                self.assertIn(full, " ".join(workflow.split()))
 
     def test_check_requires_the_selected_jobs_and_rejects_missing_flags(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
@@ -156,6 +203,10 @@ class Scope(unittest.TestCase):
                              "release-build": "run_release", "release-boundary": "run_release"}.items():
                 result = "success" if not key or flags[key] else "skipped"
                 check = check.replace("${{ needs." + job + ".result }}", result)
+            draft = check.replace("${{ github.event.pull_request.draft }}", "true")
+            self.assertNotEqual(subprocess.run(["bash", "-ec", draft], stdout=subprocess.DEVNULL).returncode, 0)
+            check = check.replace("${{ github.event.pull_request.draft }}", "false")
+            self.assertNotIn("${{", check)
             subprocess.run(["bash", "-ec", check], check=True)
             for invalid in (check.replace("success", "skipped", 1),
                             check.replace('verify_result "true" "success"', 'verify_result "true" "skipped"'),

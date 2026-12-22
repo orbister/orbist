@@ -3,6 +3,7 @@ name: CI and source distribution
 on:
   pull_request:
     branches: [main, datamonsterr/build-everything]
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, labeled]
   push:
     branches: [main]
   # Promotions can target an older commit than the caller.
@@ -41,6 +42,8 @@ jobs:
       run_model: ${{ steps.scope.outputs.run_model }}
       run_journeys: ${{ steps.scope.outputs.run_journeys }}
       run_release: ${{ steps.scope.outputs.run_release }}
+      full: ${{ steps.scope.outputs.full }}
+      run_captures: ${{ steps.scope.outputs.run_captures }}
     steps:
       - &prerequisites
         name: Check local runner tools
@@ -65,6 +68,10 @@ jobs:
 
       - name: Validate inventory and select affected suites
         id: scope
+        env:
+          FULL_CI: >-
+            ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft ||
+            contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: python3 scripts/ci_tests.py --scope >> "$GITHUB_OUTPUT"
 
   lint:
@@ -369,6 +376,67 @@ jobs:
       release_sha: ${{ inputs.release_sha }}
       prebuilt: ${{ needs.release-build.result == 'success' }}
 
+  # Renders evidence for people. Lint decides whether verdicts are missing or outdated, so `check`
+  # does not wait for this job.
+  captures:
+    needs: scope
+    if: needs.scope.outputs.run_captures == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Switch from the merge to the branch commit
+        # A verdict records the desktop tree of a branch commit, so render the branch itself.
+        run: git checkout --quiet "$HEAD_SHA"
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
+      - uses: ./.github/actions/ci-rust-cache
+        with:
+          family: desktop-walk
+          save-if: 'false'
+
+      - uses: ./.github/actions/desktop-libs
+        with:
+          display: true
+
+      - name: Render states without a current verdict
+        env:
+          CHROMIUM: google-chrome
+        run: |
+          cargo build --locked --package xtask
+          cp target/debug/xtask "$RUNNER_TEMP/xtask"
+          xvfb-run -a "$RUNNER_TEMP/xtask" --root . snapshot --pending
+          mkdir -p target/visual
+          git rev-parse HEAD:crates/desktop > target/visual/desktop-tree
+
+      - name: List states that look different from main
+        run: |
+          xvfb-run -a "$RUNNER_TEMP/xtask" --root . snapshot --all "$RUNNER_TEMP/branch"
+          git checkout --quiet "$(git merge-base HEAD origin/main)"
+          xvfb-run -a "$RUNNER_TEMP/xtask" --root . snapshot --all "$RUNNER_TEMP/main"
+          git checkout --quiet "$HEAD_SHA"
+          "$RUNNER_TEMP/xtask" --root . compare-captures "$RUNNER_TEMP/main" "$RUNNER_TEMP/branch" |
+            tee -a "$GITHUB_STEP_SUMMARY"
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: visual-${{ github.event.pull_request.head.sha }}
+          path: |
+            target/visual/*.png
+            target/visual/changed/*.png
+            target/visual/desktop-tree
+          if-no-files-found: ignore
+          retention-days: 14
+
   check:
     needs: [scope, lint, linux, release-build, release-boundary, platform, windows-desktop, model-sweep, journeys]
     if: always()
@@ -377,6 +445,11 @@ jobs:
     steps:
       - name: Verify required job results
         run: |
+          if [ "${{ github.event.pull_request.draft }}" = true ]; then
+            echo '::error::Draft pull request. Mark it ready to run every required job.'
+            exit 1
+          fi
+          test "${{ needs.scope.outputs.full }}" = true
           test "${{ needs.scope.result }}" = success
           test "${{ needs.lint.result }}" = success
           verify_result() {
