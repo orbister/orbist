@@ -132,9 +132,23 @@ fn settings_tab(name: &str) -> Option<SettingsTab> {
         "settings-panels" => SettingsTab::Panels,
         "settings-projects" => SettingsTab::Projects,
         "settings-project-page" => SettingsTab::ProjectPage(2),
-        "settings-intelligence" => SettingsTab::Intelligence,
+        "settings-custom-api"
+        | "settings-custom-api-error"
+        | "settings-intelligence"
+        | "settings-intelligence-long"
+        | "settings-intelligence-150"
+        | "settings-intelligence-disconnect"
+        | "settings-intelligence-identity-changed"
+        | "settings-intelligence-models" => SettingsTab::Intelligence,
         "settings-models" | "settings-models-system1" => SettingsTab::Models,
-        "settings-usage" | "settings-usage-savings" => SettingsTab::Usage,
+        "settings-usage"
+        | "settings-usage-savings"
+        | "settings-usage-drill"
+        | "settings-usage-long"
+        | "settings-usage-150"
+        | "settings-usage-token-split"
+        | "settings-usage-date-unknown"
+        | "settings-usage-duplicate-accounts" => SettingsTab::Usage,
         "settings-runbooks" => SettingsTab::Runbooks,
         "settings-automation" => SettingsTab::Automation,
         "settings-automation-rule" => SettingsTab::AutomationRule(0),
@@ -656,8 +670,164 @@ fn settings_state(name: &str) -> Option<State> {
             }
             _ => {}
         }
+        if name == "settings-custom-api" {
+            state.workspace = FixtureWorkspace::sample();
+            state.prepare = Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Intelligence, window, cx);
+                shell.run_setting(&Intent::CustomEndpoint(None), window, cx);
+            });
+            state.tab = None;
+        }
+        if name == "settings-custom-api-error" {
+            state.workspace = FixtureWorkspace::sample();
+            state.prepare = Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Intelligence, window, cx);
+                shell.run_setting(&Intent::CustomEndpoint(None), window, cx);
+                shell.run_setting(&Intent::ConnectEndpoint, window, cx);
+            });
+            state.tab = None;
+        }
+        if name == "settings-intelligence-disconnect" {
+            let ws = FixtureWorkspace::sample();
+            ws.set_account_running_tasks("Claude · Personal", vec!["ORB-10".to_owned()]);
+            state.workspace = ws;
+            state.prepare = Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Intelligence, window, cx);
+                shell.run_setting(
+                    &Intent::Menu("advanced-Claude · Personal".to_owned()),
+                    window,
+                    cx,
+                );
+                shell.run_setting(
+                    &Intent::PromptDisconnect("Claude · Personal".to_owned()),
+                    window,
+                    cx,
+                );
+            });
+            state.tab = None;
+        }
+        if name == "settings-intelligence-identity-changed" {
+            let ws = FixtureWorkspace::sample();
+            ws.set_account_identity_changed("Antigravity · Personal", true);
+            state.workspace = ws;
+            state.prepare = Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Intelligence, window, cx);
+            });
+            state.tab = None;
+        }
+        if name == "settings-intelligence-models" {
+            let ws = FixtureWorkspace::sample();
+            ws.set_account_models_general("Claude · Personal", true);
+            state.workspace = ws;
+            state.prepare = Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Intelligence, window, cx);
+                shell.run_setting(
+                    &Intent::InspectModels("Claude · Personal".to_owned()),
+                    window,
+                    cx,
+                );
+            });
+            state.tab = None;
+        }
+        if name == "settings-usage-token-split" {
+            let ws = FixtureWorkspace::sample();
+            ws.push_extra_spend(crate::usage_projection::UsageSpendRow {
+                key: "FM3K-131".to_owned(),
+                title: "Unknown billing spend".to_owned(),
+                provider: "Claude".to_owned(),
+                account_id: "unknown-acct".to_owned(),
+                account_label: "Unknown account".to_owned(),
+                model: "Unknown model".to_owned(),
+                computer: "this computer".to_owned(),
+                work_id: Some("orbist".to_owned()),
+                work_name: Some("orbist".to_owned()),
+                tokens: 150_000,
+                money_micros: None,
+                cost_kind: crate::sources::CostKind::Unknown,
+                billing: crate::usage_projection::BillingKind::Unknown,
+                at_ms: Some(20_000_u64.saturating_mul(crate::usage_projection::DAY_MS)),
+                token_parts: [75_000, 15_000, 50_000, 10_000],
+                tone: crate::sources::Tone::Fine,
+            });
+            state.workspace = ws;
+        }
+        if name == "settings-usage-date-unknown" {
+            let ws = FixtureWorkspace::sample();
+            ws.push_extra_spend(crate::usage_projection::UsageSpendRow {
+                key: "FM3K-132".to_owned(),
+                title: "Undated spend".to_owned(),
+                provider: "Codex".to_owned(),
+                account_id: "Codex · Work".to_owned(),
+                account_label: "Work".to_owned(),
+                model: "gpt-5.5-codex".to_owned(),
+                computer: "this computer".to_owned(),
+                work_id: Some("orbist".to_owned()),
+                work_name: Some("orbist".to_owned()),
+                tokens: 240_000,
+                money_micros: Some(800_000),
+                cost_kind: crate::sources::CostKind::Estimated,
+                billing: crate::usage_projection::BillingKind::Subscription,
+                at_ms: None,
+                token_parts: [120_000, 24_000, 80_000, 16_000],
+                tone: crate::sources::Tone::Fine,
+            });
+            state.workspace = ws;
+        }
+        if name == "settings-usage-duplicate-accounts" {
+            let ws = FixtureWorkspace::sample();
+            ws.add_duplicate_label_account();
+            state.workspace = ws;
+            state.prepare = Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Usage, window, cx);
+                shell.run_setting(&Intent::Menu("dropdown-Account".to_owned()), window, cx);
+            });
+            state.tab = None;
+        }
+        if name == "settings-usage-savings" {
+            state.workspace = FixtureWorkspace::sample();
+            state.prepare = Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Usage, window, cx);
+                shell.run_setting(&Intent::SavingsSource(2), window, cx);
+            });
+            state.tab = None;
+        }
+        if name == "settings-usage-drill" {
+            state.workspace = FixtureWorkspace::sample();
+            state.prepare = Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Usage, window, cx);
+                shell.run_setting(&Intent::UsageAccount(4), window, cx);
+                shell.run_setting(&Intent::UsageTask(Some(0)), window, cx);
+            });
+            state.tab = None;
+        }
         if name.ends_with("-long") {
             state.workspace = FixtureWorkspace::crowded();
+            if matches!(tab, SettingsTab::Intelligence | SettingsTab::Usage) {
+                state.prepare = Some(if tab == SettingsTab::Intelligence {
+                    |shell, window, cx| {
+                        crate::locale::choose("Deutsch");
+                        shell.show_settings(SettingsTab::Intelligence, window, cx);
+                    }
+                } else {
+                    |shell, window, cx| {
+                        crate::locale::choose("Deutsch");
+                        shell.show_settings(SettingsTab::Usage, window, cx);
+                    }
+                });
+            }
+        }
+        if name.ends_with("-150") {
+            state.prepare = Some(if tab == SettingsTab::Intelligence {
+                |shell, window, cx| {
+                    shell.run_setting(&Intent::Size(150), window, cx);
+                    shell.show_settings(SettingsTab::Intelligence, window, cx);
+                }
+            } else {
+                |shell, window, cx| {
+                    shell.run_setting(&Intent::Size(150), window, cx);
+                    shell.show_settings(SettingsTab::Usage, window, cx);
+                }
+            });
         }
         if name == "settings-devices-de" {
             let mut appearance = state.workspace.settings_data.appearance();

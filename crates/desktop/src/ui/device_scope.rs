@@ -675,8 +675,12 @@ pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
     }
     if (choices.len() < 2 || shell.pages.tab == SettingsTab::Routing)
         && shell.scope.node.is_none()
-        && (shell.pages.tab == SettingsTab::Intelligence
-            || (shell.scope.error.is_none() && shell.scope.config.is_none()))
+        && (matches!(
+            shell.pages.tab,
+            SettingsTab::Intelligence | SettingsTab::Usage
+        ) || (shell.scope.error.is_none()
+            && (shell.scope.config.is_none()
+                || matches!(shell.pages.tab, SettingsTab::Models | SettingsTab::Limits))))
     {
         return None;
     }

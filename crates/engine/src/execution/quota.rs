@@ -74,6 +74,92 @@ impl CommandReader {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuotaWindow {
+    pub id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub window_id: u64,
+    pub remaining: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
+    #[serde(default)]
+    pub percentage: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_ms: Option<u64>,
+    #[serde(default)]
+    pub observed_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_remaining: Option<u64>,
+}
+
+impl QuotaWindow {
+    #[must_use]
+    pub fn as_reading(&self) -> Reading {
+        orbist_trace::skip!("Pure projection from QuotaWindow to legacy Reading");
+        Reading {
+            window: self.window_id,
+            remaining: self.remaining,
+            limit: self.limit,
+            resets_at: self.resets_at,
+            window_ms: self.window_ms,
+            percentage: self.percentage,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtraBalance {
+    pub unit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub balance_minor: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spent_minor: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_minor: Option<i64>,
+    #[serde(default)]
+    pub exponent: u8,
+    #[serde(default)]
+    pub unlimited: bool,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disabled_reason: Option<String>,
+    #[serde(default)]
+    pub observed_at: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowStanding {
+    pub id: String,
+    pub label: String,
+    pub pool: Option<String>,
+    pub model: Option<String>,
+    pub allowance: Allowance,
+    pub percent_remaining: Option<u64>,
+    pub percent_used: Option<u64>,
+    pub expected: Option<u8>,
+    pub pace_per_hour: Option<u64>,
+    pub resets_at: Option<u64>,
+    pub window_ms: Option<u64>,
+    pub read_at: Option<u64>,
+    pub unit: Option<String>,
+    pub failed: bool,
+    pub exhausted: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Standing {
     pub allowance: Allowance,
@@ -113,6 +199,10 @@ struct Ledger {
     costs: Vec<u64>,
     #[serde(default)]
     meter: Option<Meter>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    windows: BTreeMap<String, QuotaWindow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    balances: Vec<ExtraBalance>,
     #[serde(default)]
     price: Option<u64>,
     #[serde(default)]
@@ -337,6 +427,360 @@ pub fn take_reading(
     apply_reading(journal, account, outcome, now)
 }
 
+#[must_use]
+pub fn window_applies_to_model(window: &QuotaWindow, model: Option<&str>) -> bool {
+    orbist_trace::skip!("Pure model applicability check for independent quota windows");
+    let Some(scope) = window
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|scope| !scope.is_empty())
+    else {
+        return true;
+    };
+    let Some(target) = model.map(str::trim).filter(|target| !target.is_empty()) else {
+        return false;
+    };
+    let scope_lower = scope.to_ascii_lowercase();
+    let target_lower = target.to_ascii_lowercase();
+    target_lower == scope_lower || target_lower.contains(&scope_lower)
+}
+
+#[must_use]
+pub fn window_remaining_percent(window: &QuotaWindow) -> Option<u64> {
+    orbist_trace::skip!("Pure remaining percentage derivation for a quota window");
+    let limit = window.limit.filter(|limit| *limit > 0)?;
+    Some((window.remaining.saturating_mul(100) / limit).min(100))
+}
+
+#[must_use]
+pub fn tightest_applicable_window<'a>(
+    windows: &'a [QuotaWindow],
+    model: Option<&str>,
+) -> Option<&'a QuotaWindow> {
+    orbist_trace::skip!("Pure selector returning the tightest applicable quota window");
+    let mut best: Option<&QuotaWindow> = None;
+    for candidate in windows
+        .iter()
+        .filter(|window| window_applies_to_model(window, model))
+    {
+        best = Some(match best {
+            None => candidate,
+            Some(current) => match (
+                window_remaining_percent(candidate),
+                window_remaining_percent(current),
+            ) {
+                (Some(c_pct), Some(cur_pct)) if c_pct != cur_pct => {
+                    if c_pct < cur_pct {
+                        candidate
+                    } else {
+                        current
+                    }
+                }
+                (Some(_), None) => candidate,
+                (None, Some(_)) => current,
+                _ if candidate.remaining < current.remaining => candidate,
+                _ if candidate.remaining == current.remaining
+                    && candidate.window_ms.unwrap_or(u64::MAX)
+                        > current.window_ms.unwrap_or(u64::MAX) =>
+                {
+                    candidate
+                }
+                _ => current,
+            },
+        });
+    }
+    best
+}
+
+#[must_use]
+pub fn merge_window(existing: Option<&QuotaWindow>, incoming: QuotaWindow) -> Option<QuotaWindow> {
+    orbist_trace::skip!("Pure monotonic merge for a single identified quota window");
+    let Some(prev) = existing else {
+        return Some(QuotaWindow {
+            first_at: incoming.first_at.or(Some(incoming.observed_at)),
+            first_remaining: incoming.first_remaining.or(Some(incoming.remaining)),
+            ..incoming
+        });
+    };
+    if incoming.observed_at < prev.observed_at {
+        return None;
+    }
+    if incoming.window_id < prev.window_id {
+        return None;
+    }
+    let same_window = incoming.window_id == prev.window_id
+        || match (prev.resets_at, incoming.resets_at) {
+            (Some(a), Some(b)) => a == b || a.abs_diff(b) < 60_000,
+            _ => false,
+        };
+    if same_window {
+        let remaining = prev.remaining.min(incoming.remaining);
+        Some(QuotaWindow {
+            remaining,
+            first_at: prev.first_at.or(Some(prev.observed_at)),
+            first_remaining: prev.first_remaining.or(Some(prev.remaining)),
+            ..incoming
+        })
+    } else {
+        Some(QuotaWindow {
+            first_at: incoming.first_at.or(Some(incoming.observed_at)),
+            first_remaining: incoming.first_remaining.or(Some(incoming.remaining)),
+            ..incoming
+        })
+    }
+}
+
+fn expected_elapsed_pct(resets_at: Option<u64>, window_ms: Option<u64>, now: u64) -> Option<u8> {
+    orbist_trace::skip!("Pure linear elapsed share calculation for a quota window");
+    let reset = resets_at?;
+    let duration = window_ms.filter(|&ms| ms > 0)?;
+    let start = reset.saturating_sub(duration);
+    let elapsed = now.saturating_sub(start).min(duration);
+    let pct = u128::from(elapsed).saturating_mul(100) / u128::from(duration);
+    u8::try_from(pct.min(100)).ok()
+}
+
+#[must_use]
+pub fn window_standing(
+    window: &QuotaWindow,
+    fresh: bool,
+    failed: bool,
+    now: u64,
+) -> WindowStanding {
+    orbist_trace::skip!("Pure standing projection for one independent quota window");
+    let expired = window.resets_at.is_some_and(|reset| now >= reset);
+    let current = now.saturating_sub(window.observed_at) <= quota_ttl_ms();
+    let allowance = if expired {
+        Allowance::Unknown
+    } else if fresh && current {
+        Allowance::Fresh(window.remaining)
+    } else {
+        Allowance::Stale(window.remaining)
+    };
+    let percent_remaining = if expired {
+        None
+    } else {
+        window_remaining_percent(window)
+    };
+    let percent_used = percent_remaining.map(|left| 100_u64.saturating_sub(left));
+    let expected = if expired {
+        None
+    } else {
+        expected_elapsed_pct(window.resets_at, window.window_ms, now)
+    };
+    let pace_per_hour = if expired {
+        None
+    } else {
+        window
+            .first_at
+            .zip(window.first_remaining)
+            .and_then(|(first_at, first_remaining)| {
+                let elapsed = window.observed_at.checked_sub(first_at)?;
+                let used = first_remaining.saturating_sub(window.remaining);
+                used.saturating_mul(HOUR).checked_div(elapsed)
+            })
+    };
+    let exhausted = !expired && window.remaining == 0;
+    WindowStanding {
+        id: window.id.clone(),
+        label: window.label.clone(),
+        pool: window.pool.clone(),
+        model: window.model.clone(),
+        allowance,
+        percent_remaining,
+        percent_used,
+        expected,
+        pace_per_hour,
+        resets_at: window.resets_at,
+        window_ms: window.window_ms,
+        read_at: Some(window.observed_at),
+        unit: window.unit.clone(),
+        failed,
+        exhausted,
+    }
+}
+
+pub fn apply_snapshot(
+    journal: &mut impl Durable,
+    account: &str,
+    outcome: Result<(&[QuotaWindow], &[ExtraBalance]), &str>,
+    now: u64,
+) -> Result<(), ReplicaError> {
+    let mut ledger = ledger(journal, account)?;
+    let masked = orbist_protocol::account::mask_account(account);
+    if let Ok((incoming_windows, incoming_balances)) = outcome {
+        if incoming_windows.is_empty() && incoming_balances.is_empty() {
+            if (!ledger.windows.is_empty() || ledger.sample.is_some()) && ledger.fresh {
+                ledger.fresh = false;
+                ledger.failed = true;
+                store(journal, account, &ledger)?;
+            }
+            orbist_trace::event!("quota.unavailable", "account": masked);
+            return Ok(());
+        }
+        let mut updated_any = false;
+        for window in incoming_windows {
+            let mut stamped = window.clone();
+            if stamped.observed_at == 0 {
+                stamped.observed_at = now;
+            }
+            let prev = ledger.windows.get(&stamped.id);
+            if let Some(merged) = merge_window(prev, stamped) {
+                ledger.windows.insert(merged.id.clone(), merged);
+                updated_any = true;
+            }
+        }
+        if !incoming_balances.is_empty() {
+            ledger.balances = incoming_balances
+                .iter()
+                .cloned()
+                .map(|mut balance| {
+                    if balance.observed_at == 0 {
+                        balance.observed_at = now;
+                    }
+                    balance
+                })
+                .collect();
+            updated_any = true;
+        }
+        if !updated_any {
+            return Ok(());
+        }
+        let active_windows: Vec<QuotaWindow> = ledger
+            .windows
+            .values()
+            .filter(|w| w.resets_at.is_none_or(|reset| now < reset))
+            .cloned()
+            .collect();
+        let mirror = tightest_applicable_window(&active_windows, None)
+            .or_else(|| {
+                active_windows
+                    .iter()
+                    .min_by_key(|w| (window_remaining_percent(w).unwrap_or(u64::MAX), w.remaining))
+            })
+            .or_else(|| ledger.windows.values().next());
+        if let Some(chosen) = mirror {
+            ledger.sample = Some(Sample {
+                window: chosen.window_id,
+                remaining: chosen.remaining,
+            });
+            ledger.meter = Some(Meter {
+                limit: chosen.limit,
+                resets_at: chosen.resets_at,
+                read_at: chosen.observed_at,
+                first_at: chosen.first_at.unwrap_or(chosen.observed_at),
+                first_remaining: chosen.first_remaining.unwrap_or(chosen.remaining),
+                window_ms: chosen.window_ms,
+                percentage: chosen.percentage,
+            });
+        }
+        ledger.fresh = true;
+        ledger.failed = false;
+        store(journal, account, &ledger)?;
+        orbist_trace::event!(
+            "quota.snapshot_applied",
+            "account": masked,
+            "windows": ledger.windows.len(),
+            "balances": ledger.balances.len(),
+        );
+        Ok(())
+    } else {
+        ledger.fresh = false;
+        ledger.failed = true;
+        store(journal, account, &ledger)?;
+        orbist_trace::event!("quota.refresh_failed", "account": masked);
+        Ok(())
+    }
+}
+
+pub fn windows(
+    journal: &impl Durable,
+    account: &str,
+    now: u64,
+) -> Result<Vec<WindowStanding>, ReplicaError> {
+    orbist_trace::skip!("Read-only projection of independent quota windows");
+    let ledger = ledger(journal, account)?;
+    if !ledger.windows.is_empty() {
+        return Ok(ledger
+            .windows
+            .values()
+            .map(|window| window_standing(window, ledger.fresh, ledger.failed, now))
+            .collect());
+    }
+    let Some(sample) = ledger.sample else {
+        return Ok(Vec::new());
+    };
+    let meter = ledger.meter;
+    let legacy = QuotaWindow {
+        id: "provider".to_owned(),
+        label: "Provider".to_owned(),
+        pool: None,
+        model: None,
+        window_id: sample.window,
+        remaining: sample.remaining,
+        limit: meter.and_then(|m| m.limit),
+        percentage: meter.is_some_and(|m| m.percentage),
+        unit: meter.and_then(|m| m.percentage.then(|| "%".to_owned())),
+        resets_at: meter.and_then(|m| m.resets_at),
+        window_ms: meter.and_then(|m| m.window_ms),
+        observed_at: meter.map_or(now, |m| m.read_at),
+        first_at: meter.map(|m| m.first_at),
+        first_remaining: meter.map(|m| m.first_remaining),
+    };
+    Ok(vec![window_standing(
+        &legacy,
+        ledger.fresh,
+        ledger.failed,
+        now,
+    )])
+}
+
+pub fn balances(journal: &impl Durable, account: &str) -> Result<Vec<ExtraBalance>, ReplicaError> {
+    orbist_trace::skip!("Read-only projection of account extra usage and credit balances");
+    Ok(ledger(journal, account)?.balances)
+}
+
+pub fn effective_standing_for_model(
+    journal: &impl Durable,
+    account: &str,
+    model: Option<&str>,
+    now: u64,
+) -> Result<Standing, ReplicaError> {
+    orbist_trace::skip!("Read-only model-aware quota standing projection");
+    let ledger = ledger(journal, account)?;
+    if ledger.windows.is_empty() {
+        return standing(journal, account, now);
+    }
+    let active: Vec<QuotaWindow> = ledger
+        .windows
+        .values()
+        .filter(|w| w.resets_at.is_none_or(|reset| now < reset))
+        .cloned()
+        .collect();
+    let Some(chosen) = tightest_applicable_window(&active, model) else {
+        return Ok(Standing {
+            allowance: Allowance::Unknown,
+            percent: None,
+            expected: None,
+            pace_per_hour: None,
+            resets_at: None,
+            read_at: ledger.windows.values().map(|w| w.observed_at).max(),
+            failed: ledger.failed,
+        });
+    };
+    let ws = window_standing(chosen, ledger.fresh, ledger.failed, now);
+    Ok(Standing {
+        allowance: ws.allowance,
+        percent: ws.percent_remaining,
+        expected: ws.expected,
+        pace_per_hour: ws.pace_per_hour,
+        resets_at: ws.resets_at,
+        read_at: ws.read_at,
+        failed: ws.failed,
+    })
+}
+
 fn current_allowance(ledger: &Ledger, now: u64, ttl: u64) -> (Option<Sample>, Allowance) {
     orbist_trace::skip!("Read-only sample expiry and freshness projection");
     let meter = ledger.meter;
@@ -360,14 +804,8 @@ pub fn standing(journal: &impl Durable, account: &str, now: u64) -> Result<Stand
     let resets_at = meter.and_then(|meter| meter.resets_at);
     let (sample, allowance) = current_allowance(&ledger, now, meter.map_or(0, |_| quota_ttl_ms()));
     let measured = sample.zip(meter);
-    let expected = measured.and_then(|(_, meter)| {
-        let reset = meter.resets_at?;
-        let duration = meter.window_ms.filter(|&ms| ms > 0)?;
-        let start = reset.saturating_sub(duration);
-        let elapsed = now.saturating_sub(start).min(duration);
-        let pct = u128::from(elapsed).saturating_mul(100) / u128::from(duration);
-        u8::try_from(pct.min(100)).ok()
-    });
+    let expected =
+        measured.and_then(|(_, meter)| expected_elapsed_pct(meter.resets_at, meter.window_ms, now));
     Ok(Standing {
         allowance,
         percent: measured.and_then(|(sample, meter)| {
@@ -1075,12 +1513,301 @@ mod tests {
         assert_eq!(unpriced.estimated_money(), None);
         Ok(())
     }
+
+    fn make_window(
+        id: &str,
+        label: &str,
+        model: Option<&str>,
+        remaining: u64,
+        resets_at: u64,
+        window_ms: u64,
+        observed_at: u64,
+    ) -> QuotaWindow {
+        QuotaWindow {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            pool: Some("claude".to_owned()),
+            model: model.map(str::to_owned),
+            window_id: resets_at / 60_000,
+            remaining,
+            limit: Some(100),
+            percentage: true,
+            unit: Some("%".to_owned()),
+            resets_at: Some(resets_at),
+            window_ms: Some(window_ms),
+            observed_at,
+            first_at: None,
+            first_remaining: None,
+        }
+    }
+
+    #[test]
+    fn independent_windows_do_not_mask_exhausted_weekly_or_block_unrelated_models()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let mut journal = Store::open(&dir.path().join("orbist.redb"))?;
+        let now = 1_000_000_000_000_u64;
+        let session = make_window(
+            "session",
+            "5-hour session",
+            None,
+            80,
+            now + 3 * HOUR,
+            5 * HOUR,
+            now,
+        );
+        let weekly = make_window(
+            "weekly",
+            "Weekly",
+            None,
+            0,
+            now + 48 * HOUR,
+            7 * 24 * HOUR,
+            now,
+        );
+        let fable = make_window(
+            "weekly:fable",
+            "Fable weekly",
+            Some("fable"),
+            0,
+            now + 72 * HOUR,
+            7 * 24 * HOUR,
+            now,
+        );
+        apply_snapshot(
+            &mut journal,
+            "cl-1",
+            Ok((&[session, weekly, fable], &[])),
+            now,
+        )?;
+        let saved = windows(&journal, "cl-1", now)?;
+        assert_eq!(saved.len(), 3);
+        let overall = standing(&journal, "cl-1", now)?;
+        assert_eq!(overall.allowance, Allowance::Fresh(0));
+
+        let reset_weekly = make_window(
+            "weekly",
+            "Weekly",
+            None,
+            60,
+            now + 200 * HOUR,
+            7 * 24 * HOUR,
+            now + 1000,
+        );
+        let healthy_session = make_window(
+            "session",
+            "5-hour session",
+            None,
+            85,
+            now + 3 * HOUR,
+            5 * HOUR,
+            now + 1000,
+        );
+        let exhausted_fable = make_window(
+            "weekly:fable",
+            "Fable weekly",
+            Some("fable"),
+            0,
+            now + 72 * HOUR,
+            7 * 24 * HOUR,
+            now + 1000,
+        );
+        apply_snapshot(
+            &mut journal,
+            "cl-1",
+            Ok((&[healthy_session, reset_weekly, exhausted_fable], &[])),
+            now + 1000,
+        )?;
+        assert_eq!(
+            effective_standing_for_model(&journal, "cl-1", Some("claude-sonnet-5.5"), now + 1000)?
+                .allowance,
+            Allowance::Fresh(60)
+        );
+        assert_eq!(
+            effective_standing_for_model(&journal, "cl-1", Some("claude-fable-5.1"), now + 1000)?
+                .allowance,
+            Allowance::Fresh(0)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn window_merge_stays_monotonic_and_error_marks_stale() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = tempfile::tempdir()?;
+        let mut journal = Store::open(&dir.path().join("orbist.redb"))?;
+        let now = 1_000_000_000_000_u64;
+        let reset_weekly = make_window(
+            "weekly",
+            "Weekly",
+            None,
+            60,
+            now + 200 * HOUR,
+            7 * 24 * HOUR,
+            now + 1000,
+        );
+        apply_snapshot(&mut journal, "cl-1", Ok((&[reset_weekly], &[])), now + 1000)?;
+        let bogus_replenish = make_window(
+            "weekly",
+            "Weekly",
+            None,
+            95,
+            now + 200 * HOUR,
+            7 * 24 * HOUR,
+            now + 2000,
+        );
+        apply_snapshot(
+            &mut journal,
+            "cl-1",
+            Ok((&[bogus_replenish], &[])),
+            now + 2000,
+        )?;
+        assert_eq!(
+            effective_standing_for_model(&journal, "cl-1", Some("claude-sonnet-5.5"), now + 2000)?
+                .allowance,
+            Allowance::Fresh(60)
+        );
+        let older = make_window(
+            "weekly",
+            "Weekly",
+            None,
+            10,
+            now + 200 * HOUR,
+            7 * 24 * HOUR,
+            now,
+        );
+        assert!(
+            merge_window(
+                Some(&make_window(
+                    "weekly",
+                    "Weekly",
+                    None,
+                    60,
+                    now + 200 * HOUR,
+                    7 * 24 * HOUR,
+                    now + 2000
+                )),
+                older
+            )
+            .is_none()
+        );
+        apply_snapshot(&mut journal, "cl-1", Err("offline"), now + 3000)?;
+        let after_err = windows(&journal, "cl-1", now + 3000)?;
+        assert_eq!(after_err.len(), 1);
+        assert!(
+            after_err
+                .iter()
+                .all(|w| w.failed && matches!(w.allowance, Allowance::Stale(_)))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_single_reading_projects_as_one_window() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let mut journal = Store::open(&dir.path().join("orbist.redb"))?;
+        let now = 1_000_000_000_000_u64;
+        apply_reading(
+            &mut journal,
+            "legacy-1",
+            Ok(Some(Reading {
+                window: 100,
+                remaining: 42,
+                limit: Some(100),
+                resets_at: Some(now + 2 * HOUR),
+                window_ms: Some(5 * HOUR),
+                percentage: true,
+            })),
+            now,
+        )?;
+        let projected = windows(&journal, "legacy-1", now)?;
+        assert_eq!(projected.len(), 1);
+        assert_eq!(projected[0].id, "provider");
+        assert_eq!(projected[0].percent_remaining, Some(42));
+        assert_eq!(projected[0].percent_used, Some(58));
+        Ok(())
+    }
 }
 
 #[cfg(kani)]
 mod proofs {
     #![allow(non_snake_case)]
     use super::*;
+
+    #[kani::proof]
+    fn tightest_applicable_window__exhausted_weekly_cannot_be_masked_by_healthy_session() {
+        orbist_trace::skip!("Bounded Kani proof harness");
+        let session_left: u64 = kani::any();
+        kani::assume(session_left <= 100);
+        let session = QuotaWindow {
+            id: String::new(),
+            label: String::new(),
+            pool: None,
+            model: None,
+            window_id: 10,
+            remaining: session_left,
+            limit: Some(100),
+            percentage: true,
+            unit: None,
+            resets_at: Some(1000),
+            window_ms: Some(300),
+            observed_at: 100,
+            first_at: None,
+            first_remaining: None,
+        };
+        let weekly = QuotaWindow {
+            window_id: 20,
+            remaining: 0,
+            window_ms: Some(10080),
+            ..session.clone()
+        };
+        let arr = [session, weekly];
+        kani::cover!(session_left > 0);
+        let chosen = tightest_applicable_window(&arr, None);
+        assert!(chosen.is_some());
+        if let Some(w) = chosen {
+            assert_eq!(w.remaining, 0);
+        }
+    }
+
+    #[kani::proof]
+    fn merge_window__merge_window_rejects_older_observation_and_monotonic_same_window() {
+        orbist_trace::skip!("Bounded Kani proof harness");
+        let prev_obs: u64 = kani::any();
+        let next_obs: u64 = kani::any();
+        let prev_rem: u64 = kani::any();
+        let next_rem: u64 = kani::any();
+        kani::assume(prev_rem <= 100 && next_rem <= 100);
+        let prev = QuotaWindow {
+            id: String::new(),
+            label: String::new(),
+            pool: None,
+            model: None,
+            window_id: 50,
+            remaining: prev_rem,
+            limit: Some(100),
+            percentage: true,
+            unit: None,
+            resets_at: Some(500_000),
+            window_ms: Some(300_000),
+            observed_at: prev_obs,
+            first_at: None,
+            first_remaining: None,
+        };
+        let incoming = QuotaWindow {
+            observed_at: next_obs,
+            remaining: next_rem,
+            ..prev.clone()
+        };
+        kani::cover!(next_obs >= prev_obs && next_rem > prev_rem);
+        let merged = merge_window(Some(&prev), incoming);
+        if next_obs < prev_obs {
+            assert!(merged.is_none());
+        } else if let Some(m) = merged {
+            assert!(m.remaining <= prev_rem);
+            assert!(m.remaining <= next_rem);
+        }
+    }
 
     fn reading() -> Reading {
         Reading {

@@ -255,6 +255,14 @@ pub enum Intent {
     AddressDevice(String, gpui::Entity<gpui_component::input::InputState>),
     EndConnection(String),
     ProviderMode(String, bool),
+    ClaudePolling(bool, u64),
+    RefreshAccount(String),
+    ReconnectAccount(String),
+    InspectModels(String),
+    CheckCliVersions,
+    UpdateCli(String, String),
+    CancelCliUpdate(String, String),
+    RecheckCli(String, String),
     RoutingMode(usize),
     RunLimits(Box<orbist_engine::execution::limits::Limits>),
     Menu(String),
@@ -289,6 +297,9 @@ pub enum Intent {
     SaveAccount,
     CancelAccount,
     Account(String, AccountChange),
+    PromptDisconnect(String),
+    ConfirmDisconnect(String),
+    CancelDisconnect,
     Login {
         mode: String,
         account: Option<String>,
@@ -297,6 +308,10 @@ pub enum Intent {
     ShowCost(bool),
     SavingsSource(usize),
     UsageWork(usize),
+    UsageAccount(usize),
+    UsageModelFilter(usize),
+    UsageComputer(usize),
+    UsageTask(Option<usize>),
     SortByCost(bool),
     UsageModel(usize),
     MoreTasks,
@@ -474,6 +489,7 @@ pub struct PageState {
     pub settings_error: Option<String>,
     pub history_confirmation: Option<bool>,
     pub account_edit: Option<(String, orbist_protocol::local::AccountSetting)>,
+    pub confirm_disconnect: Option<String>,
     pub custom_endpoint: bool,
     pub pi_provider: Option<&'static str>,
     pub vault_notice: Option<String>,
@@ -494,6 +510,7 @@ pub struct PageState {
     pub mcp_result: Option<String>,
     pub shown_command: Option<String>,
     pub shown_actions: Option<String>,
+    pub shown_models: Option<String>,
     pub observe: Observe,
     pub menu: Option<String>,
     pub confirming_retry: bool,
@@ -601,6 +618,10 @@ pub struct UsageView {
     pub dollars: bool,
     pub savings_source: usize,
     pub work: usize,
+    pub account: usize,
+    pub model_filter: usize,
+    pub computer: usize,
+    pub selected_task: Option<usize>,
     pub costliest: bool,
     pub model: usize,
     pub all: bool,
@@ -610,6 +631,8 @@ impl PageState {
     pub(crate) fn open(&mut self, tab: SettingsTab, sources: &dyn SettingsSources) {
         self.history_confirmation = None;
         self.account_edit = None;
+        self.confirm_disconnect = None;
+        self.shown_models = None;
         self.custom_endpoint = false;
         self.vault_notice = None;
         self.budget_editing = false;
@@ -647,6 +670,7 @@ impl Default for PageState {
             settings_error: None,
             history_confirmation: None,
             account_edit: None,
+            confirm_disconnect: None,
             custom_endpoint: false,
             pi_provider: None,
             vault_notice: None,
@@ -666,6 +690,7 @@ impl Default for PageState {
             mcp_result: None,
             shown_command: None,
             shown_actions: None,
+            shown_models: None,
             observe: Observe::default(),
             menu: None,
             confirming_retry: false,
@@ -792,11 +817,34 @@ fn command(intent: &Intent, sources: &dyn SettingsSources) {
 }
 
 fn view(intent: &Intent, state: &mut PageState) {
+    orbist_trace::skip!(
+        "Updates local settings view filters and disclosures without mutating saved data"
+    );
     match intent {
         Intent::Period(days) => state.period = *days,
         Intent::ShowCost(cost) => state.usage.dollars = *cost,
         Intent::SavingsSource(source) => state.usage.savings_source = *source,
-        Intent::UsageWork(work) => state.usage.work = *work,
+        Intent::UsageWork(work) => {
+            state.usage.work = *work;
+            state.usage.model = 0;
+            state.usage.selected_task = None;
+        }
+        Intent::UsageAccount(account) => {
+            state.usage.account = *account;
+            state.usage.model = 0;
+            state.usage.selected_task = None;
+        }
+        Intent::UsageModelFilter(model) => {
+            state.usage.model_filter = *model;
+            state.usage.model = 0;
+            state.usage.selected_task = None;
+        }
+        Intent::UsageComputer(computer) => {
+            state.usage.computer = *computer;
+            state.usage.model = 0;
+            state.usage.selected_task = None;
+        }
+        Intent::UsageTask(task) => state.usage.selected_task = *task,
         Intent::SortByCost(cost) => state.usage.costliest = *cost,
         Intent::UsageModel(model) => state.usage.model = *model,
         Intent::MoreTasks => state.usage.all = !state.usage.all,
@@ -1199,6 +1247,10 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::ShowCost(..)
         | Intent::SavingsSource(..)
         | Intent::UsageWork(..)
+        | Intent::UsageAccount(..)
+        | Intent::UsageModelFilter(..)
+        | Intent::UsageComputer(..)
+        | Intent::UsageTask(..)
         | Intent::SortByCost(..)
         | Intent::UsageModel(..)
         | Intent::MoreTasks
@@ -1222,6 +1274,31 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             sources.set_provider_mode(provider, *one_active);
         }
         Intent::Refresh => sources.refresh_accounts(),
+        Intent::RefreshAccount(id) => {
+            state.settings_error = sources.refresh_account(id).err();
+        }
+        Intent::ReconnectAccount(id) => {
+            state.settings_error = sources.reconnect_account(id, true).err();
+        }
+        Intent::InspectModels(id) => {
+            state.shown_models =
+                (state.shown_models.as_deref() != Some(id.as_str())).then(|| id.clone());
+        }
+        Intent::ClaudePolling(enabled, interval) => {
+            state.settings_error = sources.set_claude_polling(*enabled, *interval).err();
+        }
+        Intent::CheckCliVersions => {
+            state.settings_error = sources.check_cli_versions().err();
+        }
+        Intent::UpdateCli(host, harness) => {
+            state.settings_error = sources.update_cli(host, harness).err();
+        }
+        Intent::CancelCliUpdate(host, harness) => {
+            state.settings_error = sources.cancel_cli_update(host, harness).err();
+        }
+        Intent::RecheckCli(host, harness) => {
+            state.settings_error = sources.recheck_cli(host, harness).err();
+        }
         Intent::CustomEndpoint(provider) => {
             state.custom_endpoint = !state.custom_endpoint || state.pi_provider != *provider;
             state.pi_provider = *provider;
@@ -1256,7 +1333,23 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             state.account_edit = None;
             state.settings_error = None;
         }
-        Intent::Account(id, change) => sources.change_account(id, *change),
+        Intent::Account(id, change) => {
+            if *change == AccountChange::Disconnect {
+                state.confirm_disconnect = Some(id.clone());
+            } else {
+                sources.change_account(id, *change);
+            }
+        }
+        Intent::PromptDisconnect(id) => {
+            state.confirm_disconnect = Some(id.clone());
+        }
+        Intent::ConfirmDisconnect(id) => {
+            state.confirm_disconnect = None;
+            sources.change_account(id, AccountChange::Disconnect);
+        }
+        Intent::CancelDisconnect => {
+            state.confirm_disconnect = None;
+        }
         Intent::RunLimits(limits) => state.settings_error = sources.set_limits(limits).err(),
         Intent::EndAccess(name, usage) => {
             state.settings_error = sources.end_access(name, usage).err();

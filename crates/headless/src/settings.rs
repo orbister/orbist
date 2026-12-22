@@ -1756,6 +1756,7 @@ fn apply_service_settings(home: &mut Coordinator, data: &Path, request: LocalReq
                 AccountAction::Pause => desktop::AccountChange::Pause,
                 AccountAction::Disconnect => desktop::AccountChange::Disconnect,
                 AccountAction::FirstMate => desktop::AccountChange::FirstMate,
+                AccountAction::AcceptIdentity => desktop::AccountChange::AcceptIdentity,
             };
             desktop::change_account(home, &identity, change).map_err(text)
         }
@@ -2126,6 +2127,30 @@ fn validate_model(journal: &Journal<'_>, account: &execution::SignIn, value: &st
     Ok(())
 }
 
+fn parse_cap_or_priority(
+    setting: orbist_protocol::local::AccountSetting,
+    value: &str,
+) -> Result<(&'static str, String), String> {
+    use orbist_protocol::local::AccountSetting as Field;
+    orbist_trace::skip!("Pure validation for account concurrency cap and priority");
+    match setting {
+        Field::Cap if value == "off" => Ok(("cap", value.into())),
+        Field::Cap => {
+            let n = value
+                .parse::<u32>()
+                .ok()
+                .filter(|n| *n > 0)
+                .ok_or("Enter a positive whole number")?;
+            Ok(("cap", n.to_string()))
+        }
+        Field::Priority => value
+            .parse::<u32>()
+            .map(|n| ("priority", n.to_string()))
+            .map_err(|_| "Enter a whole number 0 or greater".into()),
+        _ => Err("Unsupported account setting".into()),
+    }
+}
+
 fn configure_account(
     home: &mut Coordinator,
     id: &str,
@@ -2212,13 +2237,7 @@ fn configure_account(
                 ("cooldown", value.into())
             }
         }
-        Field::Cap if value == "off" => ("cap", value.into()),
-        Field::Cap => (
-            "cap",
-            u32::try_from(positive()?)
-                .map_err(|_| "Cap too large")?
-                .to_string(),
-        ),
+        Field::Cap | Field::Priority => parse_cap_or_priority(setting, value)?,
     };
     execution::set_account_metric(&mut journal, id, key, &stored).map_err(text)
 }

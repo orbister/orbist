@@ -91,9 +91,17 @@ struct Held {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Account {
     pub sign_in: SignIn,
     pub label: String,
+    pub origin: execution::AccountOrigin,
+    pub auth_method: Option<String>,
+    pub native_identity_changed: bool,
+    pub priority: u32,
+    pub cap: Option<u32>,
+    pub models: Vec<String>,
+    pub models_are_general: bool,
     pub cli_version: Option<String>,
     pub holder: Option<String>,
     pub machines: Vec<String>,
@@ -108,6 +116,7 @@ pub enum AccountChange {
     Pause,
     Disconnect,
     FirstMate,
+    AcceptIdentity,
 }
 
 fn device_barred(home: &Coordinator, key: &str, name: &str) -> Result<bool, ReplicaError> {
@@ -224,6 +233,27 @@ pub(super) fn account_names(home: &Coordinator) -> Result<Vec<String>, ReplicaEr
         .collect())
 }
 
+fn account_models_view(
+    home: &Coordinator,
+    sign_in: &SignIn,
+) -> Result<(Vec<String>, bool), ReplicaError> {
+    orbist_trace::skip!("Reads account-scoped or general model list for an account");
+    match journal::get::<Vec<String>>(home, &format!("account-models/{}", sign_in.identity))? {
+        Some(list) if !list.is_empty() => Ok((list, false)),
+        _ => Ok((
+            journal::get::<Vec<execution::Model>>(
+                home,
+                &format!("models/{}", sign_in.harness as u8),
+            )?
+            .unwrap_or_default()
+            .into_iter()
+            .map(|model| model.name)
+            .collect(),
+            true,
+        )),
+    }
+}
+
 pub fn accounts(home: &Coordinator) -> Result<Vec<Account>, ReplicaError> {
     orbist_trace::skip!("Read-only projection of connected accounts and fleet placement");
     let computers = fleet_computers(home)?;
@@ -256,15 +286,52 @@ pub fn accounts(home: &Coordinator) -> Result<Vec<Account>, ReplicaError> {
                     local_name,
                 )
             });
-            let label = journal::get::<execution::PoolAccount>(
+            let pool_metrics = journal::get::<execution::PoolAccount>(
                 home,
                 &format!("pool-account/{}", sign_in.identity),
             )?
-            .and_then(|mut pool| pool.metrics.remove("label"))
-            .unwrap_or_else(|| mask_account_label(sign_in.method, &sign_in.identity));
+            .map_or_default(|pool| pool.metrics);
+            let label = pool_metrics
+                .get("label")
+                .cloned()
+                .unwrap_or_else(|| mask_account_label(sign_in.method, &sign_in.identity));
+            let origin = execution::account_origin(&sign_in.identity);
+            let priority = pool_metrics
+                .get("priority")
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(0);
+            let cap = pool_metrics.get("cap").and_then(|v| v.parse::<u32>().ok());
+            let (auth_method, native_identity_changed) = if sign_in.harness == Harness::Antigravity
+            {
+                let id_state = journal::get::<execution::AntigravityIdentityState>(
+                    home,
+                    &format!("identity-state/{}", sign_in.identity),
+                )?
+                .unwrap_or_default();
+                let method = execution::antigravity_auth_method(
+                    origin,
+                    (!id_state.auth_method.is_empty()).then_some(id_state.auth_method.as_str()),
+                )
+                .to_owned();
+                let changed = id_state.changed
+                    || pool_metrics
+                        .get("identity_changed")
+                        .is_some_and(|v| v == "true");
+                (Some(method), changed)
+            } else {
+                (None, false)
+            };
+            let (models, models_are_general) = account_models_view(home, &sign_in)?;
             Ok(Account {
                 sign_in,
                 label,
+                origin,
+                auth_method,
+                native_identity_changed,
+                priority,
+                cap,
+                models,
+                models_are_general,
                 cli_version,
                 holder,
                 machines,
@@ -308,6 +375,7 @@ pub fn change_account(
     identity: &str,
     change: AccountChange,
 ) -> Result<(), ReplicaError> {
+    orbist_trace::event!("account.change_requested");
     let key = format!("{ACCOUNTS}{identity}");
     let mut held: Held = journal::get(home, &key)?.unwrap_or_default();
     match change {
@@ -343,6 +411,10 @@ pub fn change_account(
                 .collect::<Result<_, _>>()?;
             commit(home, &others)?;
             held.first_mate = true;
+        }
+        AccountChange::AcceptIdentity => {
+            let _ = execution::accept_antigravity_identity(&mut Journal(home), identity)?;
+            return Ok(());
         }
     }
     commit(home, &[journal::put(key, &held)?])

@@ -2,6 +2,7 @@ mod appearance;
 pub(super) use appearance::ThemeBuilder;
 mod automation;
 pub use automation::localize_history_note;
+mod cli_versions;
 pub(super) mod cloud;
 mod devices;
 mod fleet;

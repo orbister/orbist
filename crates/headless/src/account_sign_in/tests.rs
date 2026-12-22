@@ -1143,3 +1143,63 @@ fn a_refused_extension_revokes_a_matching_valid_link_in_either_order() {
         assert_eq!((url, declined), (None, true), "{output}");
     }
 }
+
+#[test]
+fn successive_adds_create_distinct_accounts_and_reconnect_keeps_folder_on_cancel() {
+    use std::sync::Arc;
+
+    let mut bench = Bench::new(None);
+    let programs = Programs::confined(bench.folder.path().join("bin"), bench.folder.path());
+    let mut sign_ins = super::SignIns::default();
+    let wake: super::Wake = Arc::new(|| {});
+    let first = sign_ins
+        .start(
+            &mut bench.home,
+            &bench.data,
+            &programs,
+            "codex",
+            (true, "owner"),
+            Arc::clone(&wake),
+        )
+        .unwrap();
+    let second = sign_ins
+        .start(
+            &mut bench.home,
+            &bench.data,
+            &programs,
+            "codex",
+            (true, "owner"),
+            Arc::clone(&wake),
+        )
+        .unwrap();
+    assert_ne!(first, second);
+    let views = sign_ins.views();
+    assert_eq!(views.len(), 2);
+    assert_ne!(views[0].account, views[1].account);
+    assert!(views.iter().all(|v| !v.existing));
+
+    let existing_root = bench.data.join("logins").join("codex-existing");
+    fs::create_dir_all(&existing_root).unwrap();
+    let sentinel = existing_root.join("marker.txt");
+    fs::write(&sentinel, "keep").unwrap();
+    let reconnecting = sign_ins
+        .reconnect(
+            &mut bench.home,
+            &bench.data,
+            &programs,
+            "codex",
+            "codex-existing",
+            (true, "owner"),
+            wake,
+        )
+        .unwrap();
+    let reco_view = sign_ins
+        .views()
+        .into_iter()
+        .find(|v| v.session == reconnecting)
+        .unwrap();
+    assert!(reco_view.existing);
+    assert_eq!(reco_view.account, "codex-existing");
+    sign_ins.cancel(&reconnecting).unwrap();
+    assert!(sentinel.is_file());
+}

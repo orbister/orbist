@@ -156,6 +156,14 @@ macro_rules! operation_only {
             | Request::AdmitSharedRun { .. }
             | Request::ChangeAccount { .. }
             | Request::RefreshQuota
+            | Request::RefreshAccount { .. }
+            | Request::ReconnectAccount { .. }
+            | Request::SetClaudeUsagePolling { .. }
+            | Request::CliVersions
+            | Request::CheckCliVersions
+            | Request::UpdateCli { .. }
+            | Request::CancelCliUpdate { .. }
+            | Request::RecheckCli { .. }
             | Request::StartAccountSignIn { .. }
             | Request::Browser { .. }
             | Request::AccountSignInCode { .. }

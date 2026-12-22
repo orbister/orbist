@@ -43,3 +43,4 @@ pub mod themes;
 pub mod tray;
 pub mod ui;
 mod updates;
+pub mod usage_projection;

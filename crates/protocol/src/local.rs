@@ -552,6 +552,32 @@ pub enum LocalRequest {
         change: AccountAction,
     },
     RefreshQuota,
+    RefreshAccount {
+        identity: String,
+    },
+    ReconnectAccount {
+        identity: String,
+        #[serde(default)]
+        device: bool,
+    },
+    SetClaudeUsagePolling {
+        enabled: bool,
+        interval_seconds: u64,
+    },
+    CliVersions,
+    CheckCliVersions,
+    UpdateCli {
+        host: String,
+        harness: String,
+    },
+    CancelCliUpdate {
+        host: String,
+        harness: String,
+    },
+    RecheckCli {
+        host: String,
+        harness: String,
+    },
     StartAccountSignIn {
         provider: String,
         #[serde(default)]
@@ -886,7 +912,8 @@ impl LocalOperation {
             | Self::HeavyStatus
             | Self::ServiceReport
             | Self::ListKnowledge
-            | Self::RecallLessons => LocalAccess::Read,
+            | Self::RecallLessons
+            | Self::CliVersions => LocalAccess::Read,
             Self::Tools
             | Self::Tool
             | Self::Steer
@@ -1014,6 +1041,13 @@ impl LocalOperation {
             | Self::AdmitSharedRun
             | Self::ChangeAccount
             | Self::RefreshQuota
+            | Self::RefreshAccount
+            | Self::ReconnectAccount
+            | Self::SetClaudeUsagePolling
+            | Self::CheckCliVersions
+            | Self::UpdateCli
+            | Self::CancelCliUpdate
+            | Self::RecheckCli
             | Self::StartAccountSignIn
             | Self::AccountSignInCode
             | Self::CancelAccountSignIn
@@ -1112,7 +1146,7 @@ fn every_local_operation_has_an_explicit_access_class() {
             LocalAccess::OwnerOnly => counts[3] += 1,
         }
     }
-    assert_eq!(counts, [10, 9, 1, 198]);
+    assert_eq!(counts, [11, 9, 1, 205]);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1135,6 +1169,7 @@ pub enum AccountSetting {
     Share,
     Reserve,
     Cap,
+    Priority,
     Cooldown,
 }
 
@@ -1145,6 +1180,7 @@ pub enum AccountAction {
     Pause,
     Disconnect,
     FirstMate,
+    AcceptIdentity,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
