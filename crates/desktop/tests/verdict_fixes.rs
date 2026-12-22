@@ -78,6 +78,15 @@ fn record_tabs_answer_to_number_keys(cx: &mut TestAppContext) {
             "Back to the card, Esc",
         ],
     );
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell
+                .record_key(orbist_desktop::keys::Command::Dismiss, "alt-d", window, cx)
+                .expect("free key");
+        });
+    });
+    let cap = orbist_desktop::keys::keycap_for("alt-d");
+    assert_seen(cx, &[&format!("Back to the card, {cap}")]);
 }
 
 #[gpui::test]

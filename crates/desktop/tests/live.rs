@@ -3476,7 +3476,7 @@ fn remapped_and_removed_open_and_dismiss_persist_across_restart(cx: &mut TestApp
                 shell.show_stage(Stage::Browser, window, cx);
             });
         });
-        assert_seen(cx, &[&format!("Back to the card, {dismiss_cap}")]);
+        assert_seen(cx, &[&format!("Close, {dismiss_cap}")]);
         first.settle();
         drop(shell);
         cx.update(|window, _| window.remove_window());
@@ -3631,6 +3631,7 @@ fn cleaned_saved_keymap_persists_and_shows_notice_once(cx: &mut TestAppContext) 
     let folder = tempfile::tempdir().expect("temporary home");
     let search_default = Command::Search.default_keystroke().to_owned();
     {
+        fs::create_dir_all(folder.path().join("home")).expect("create the home folder");
         let store = Store::open(&folder.path().join("home").join("desktop.redb"))
             .expect("open desktop store");
         let saved = serde_json::json!({

@@ -300,7 +300,7 @@ fn project_row(
         .child(div().w(px(20.0)).children(delivery))
         .child(
             label(readiness_label.clone())
-                .flex_none()
+                .min_w_0()
                 .child(mono(readiness_label, 11.5).text_color(readiness_color)),
         )
         .child(counts)

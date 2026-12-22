@@ -363,7 +363,7 @@ fn check_artifacts(state: &Path, repo: &Path, task: &str) {
     }
 }
 
-fn check_spec(state: &Path, client: &mut Client, repo: &Path, task: &str) {
+fn check_spec_publish(state: &Path, client: &mut Client, repo: &Path) {
     assert_eq!(
         client.call(&LocalRequest::SetSpecLocation {
             project: 1,
@@ -389,7 +389,9 @@ fn check_spec(state: &Path, client: &mut Client, repo: &Path, task: &str) {
         fs::read_to_string(repo.join("docs").join("spec.md")).unwrap(),
         spec
     );
+}
 
+fn check_spec(state: &Path, client: &mut Client, task: &str) {
     cli_ok(
         state,
         &[
@@ -501,6 +503,7 @@ fn git_artifacts_and_spec_actions_work_through_cli() {
         LocalReply::Done
     );
     check_git_cli(&state, &repo);
+    check_spec_publish(&state, &mut client, &repo);
 
     let task = submit(
         &mut client,
@@ -511,7 +514,7 @@ fn git_artifacts_and_spec_actions_work_through_cli() {
     landed(&mut client, &[task.as_str()]);
 
     check_artifacts(&state, &repo, &task);
-    check_spec(&state, &mut client, &repo, &task);
+    check_spec(&state, &mut client, &task);
 }
 
 const MANAGED: &[(&str, &[&str])] = &[
