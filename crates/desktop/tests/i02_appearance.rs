@@ -135,7 +135,9 @@ fn custom_theme_survives_restart(cx: &mut TestAppContext) {
                 std::rc::Rc::clone(&served),
             )),
         );
+        common::press(cx, "enter");
         show_settings(&shell, cx, SettingsTab::Appearance);
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
         cx.update(|window, cx| {
             shell.update(cx, |shell, cx| {
                 shell.set_themes_dir(themes_dir.clone(), window, cx);
@@ -171,6 +173,7 @@ fn custom_theme_survives_restart(cx: &mut TestAppContext) {
         )),
     );
     show_settings(&shell, cx, SettingsTab::Appearance);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             shell.set_themes_dir(themes_dir, window, cx);
@@ -183,6 +186,25 @@ fn custom_theme_survives_restart(cx: &mut TestAppContext) {
     assert_seen(cx, &["Theme: My Theme"]);
     theme::set_light(false);
 }
+
+#[track_caller]
+fn assert_text_seen(cx: &mut gpui::VisualTestContext, lines: &[&str]) {
+    let items = common::laid_out(cx);
+    for line in lines {
+        let key = format!("text:{line}");
+        assert!(
+            items.iter().any(|(label, _)| label == &key),
+            "missing rendered text {line:?}"
+        );
+    }
+}
+
+const START_OVER_HINTS: [&str; 4] = [
+    "Erases saved task attempts. Keeps settings, other service data, history and project folders.",
+    "Erases engine state, attempts, requests, approvals, effects and checkpoints. Keeps desktop settings, devices, credentials, history and project folders.",
+    "Erases local data, settings, traces, checkout leases, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.",
+    "Erases local data, settings, traces, checkout leases, Orbist credentials, autostart, app, launcher and icons, then quits. Keeps projects, checkouts and provider logins.",
+];
 
 #[gpui::test]
 fn general_shows_confirmation_preference_and_groups_local_settings(cx: &mut TestAppContext) {
@@ -198,12 +220,9 @@ fn general_shows_confirmation_preference_and_groups_local_settings(cx: &mut Test
             "Dictation",
             "Updates",
             "Start over",
-            "Erases saved task attempts. Keeps settings, other service data, history and project folders.",
-            "Erases engine state, attempts, requests, approvals, effects and checkpoints. Keeps desktop settings, devices, credentials, history and project folders.",
-            "Erases local data, settings, traces, checkout leases, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.",
-            "Erases local data, settings, traces, checkout leases, Orbist credentials, autostart, app, launcher and icons, then quits. Keeps projects, checkouts and provider logins.",
         ],
     );
+    assert_text_seen(cx, &START_OVER_HINTS);
     let confirmations = cx
         .debug_bounds("Confirmations")
         .or_else(|| cx.debug_bounds("section-Confirmations"))
@@ -232,15 +251,7 @@ fn start_over_rows_match_their_erased_scopes(cx: &mut TestAppContext) {
         orbist_desktop::pages::RESET_SCOPES.join(", ")
     );
     let (_shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::General);
-    assert_seen(
-        cx,
-        &[
-            "Erases saved task attempts. Keeps settings, other service data, history and project folders.",
-            "Erases engine state, attempts, requests, approvals, effects and checkpoints. Keeps desktop settings, devices, credentials, history and project folders.",
-            "Erases local data, settings, traces, checkout leases, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.",
-            "Erases local data, settings, traces, checkout leases, Orbist credentials, autostart, app, launcher and icons, then quits. Keeps projects, checkouts and provider logins.",
-        ],
-    );
+    assert_text_seen(cx, &START_OVER_HINTS);
     click(cx, "Delete all local data: Delete");
     let expected_scope = format!("Scope: {}", orbist_desktop::pages::RESET_SCOPES.join(", "));
     assert_seen(
@@ -309,61 +320,27 @@ fn confirm_before_retry_controls_restart_prompt(cx: &mut TestAppContext) {
     let (shell, cx) = common::open_with(cx, workspace.clone());
     show_settings(&shell, cx, SettingsTab::General);
 
-    // Default ON: retrying while work pauses shows the confirmation prompt first.
-    cx.update(|_, cx| shell.update(cx, |shell, cx| shell.retry_service(cx)));
+    cx.update(|_, cx| shell.update(cx, orbist_desktop::ui::Shell::retry_service));
     cx.run_until_parked();
     assert_eq!(workspace.retries.get(), 0);
     assert_seen(cx, &["Pause and retry", "Keep running"]);
     click(cx, "Keep running");
 
-    // Toggle OFF: retrying runs immediately without showing the prompt.
     click(cx, "Ask before restarting while work runs, on");
     assert!(!shell.read_with(cx, |shell, _| {
         shell.sources().general().confirm_before_retry
     }));
-    cx.update(|_, cx| shell.update(cx, |shell, cx| shell.retry_service(cx)));
+    cx.update(|_, cx| shell.update(cx, orbist_desktop::ui::Shell::retry_service));
     cx.run_until_parked();
     assert_eq!(workspace.retries.get(), 1);
     assert!(!common::seen(cx, "Pause and retry"));
 }
 
-#[gpui::test]
-fn appearance_and_general_fit_long_locale_and_150_scale(cx: &mut TestAppContext) {
-    let workspace = FixtureWorkspace::crowded();
-    let mut appearance = workspace.sources().appearance();
-    "Deutsch".clone_into(&mut appearance.language);
-    workspace.sources().set_appearance(appearance);
-
-    let (shell, cx) = open_settings(cx, workspace, SettingsTab::Appearance);
-    click(cx, "Größe: 150%");
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert_seen(
-        cx,
-        &[
-            "Darstellung: Dunkel",
-            "Darstellung: Hell",
-            "Standardgröße der Karten: Üblich",
-        ],
-    );
-    let column = cx.debug_bounds("settings-column").expect("settings column");
-    let undo = cx
-        .debug_bounds("undo-appearance")
-        .expect("undo-appearance button should show after changing size");
-    assert!(
-        undo.left() >= column.left() && undo.right() <= column.right(),
-        "undo button overflows settings column: undo={undo:?} column={column:?}"
-    );
-    let single_line_button = gpui::px(12.5 * 1.5 * 1.8 + 10.0);
-    assert!(
-        undo.size.height <= single_line_button,
-        "undo button wrapped onto multiple lines at 150% German: {undo:?} (max {single_line_button:?})"
-    );
-
-    show_settings(&shell, cx, SettingsTab::General);
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    let general_column = cx.debug_bounds("settings-column").expect("general column");
-    assert!(general_column.size.width > gpui::px(0.0));
-
+#[allow(clippy::expect_used)]
+fn assert_dictation_rows_fit(
+    cx: &mut gpui::VisualTestContext,
+    general_column: gpui::Bounds<gpui::Pixels>,
+) {
     let single_line_dictation = gpui::px(14.0 * 1.5 * 1.8);
     let mut input_row_height = gpui::px(0.0);
     for index in 0..3 {
@@ -410,6 +387,45 @@ fn appearance_and_general_fit_long_locale_and_150_scale(cx: &mut TestAppContext)
             && verify_row.right() <= general_column.right(),
         "dictation-verify-row should follow shared row style and fit column: {verify_row:?} input_row_height={input_row_height:?} column={general_column:?}"
     );
+}
+
+#[gpui::test]
+fn appearance_and_general_fit_long_locale_and_150_scale(cx: &mut TestAppContext) {
+    let workspace = FixtureWorkspace::crowded();
+    let mut appearance = workspace.sources().appearance();
+    "Deutsch".clone_into(&mut appearance.language);
+    workspace.sources().set_appearance(appearance);
+
+    let (shell, cx) = open_settings(cx, workspace, SettingsTab::Appearance);
+    click(cx, "Größe: 150%");
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_seen(
+        cx,
+        &[
+            "Darstellung: Dunkel",
+            "Darstellung: Hell",
+            "Standardgröße der Karten: Üblich",
+        ],
+    );
+    let column = cx.debug_bounds("settings-column").expect("settings column");
+    let undo = cx
+        .debug_bounds("undo-appearance")
+        .expect("undo-appearance button should show after changing size");
+    assert!(
+        undo.left() >= column.left() && undo.right() <= column.right(),
+        "undo button overflows settings column: undo={undo:?} column={column:?}"
+    );
+    let single_line_button = gpui::px(12.5 * 1.5 * 1.8 + 10.0);
+    assert!(
+        undo.size.height <= single_line_button,
+        "undo button wrapped onto multiple lines at 150% German: {undo:?} (max {single_line_button:?})"
+    );
+
+    show_settings(&shell, cx, SettingsTab::General);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let general_column = cx.debug_bounds("settings-column").expect("general column");
+    assert!(general_column.size.width > gpui::px(0.0));
+    assert_dictation_rows_fit(cx, general_column);
 
     let duration_label = cx
         .debug_bounds("working-files-duration-label")
