@@ -251,34 +251,6 @@ fn edit_project(home: &mut Coordinator, id: u64, edit: ProjectEdit) -> Outcome {
     desktop::save_project(home, saved.id, settings).map_err(text)
 }
 
-fn rule_placement_from_opts(
-    device: Option<String>,
-    harness: Option<String>,
-    account: Option<String>,
-    model: Option<String>,
-) -> Result<desktop::RulePlacement, String> {
-    orbist_trace::skip!("Pure conversion from protocol placement fields to RulePlacement");
-    if model.is_some() {
-        return Err("Model pins are not supported".into());
-    }
-    if device.as_ref().is_some_and(|id| id.trim().is_empty())
-        || (device.is_none() && (harness.is_some() || account.is_some()))
-    {
-        return Err("Choose a computer".into());
-    }
-    Ok(match device {
-        Some(device) => desktop::RulePlacement::Pinned {
-            device,
-            harness: harness
-                .filter(|h| !h.trim().is_empty())
-                .ok_or("Choose an agent")?,
-            account: account.filter(|a| !a.trim().is_empty()),
-            model: None,
-        },
-        None => desktop::RulePlacement::Auto,
-    })
-}
-
 #[allow(clippy::too_many_lines)]
 fn edit_rule(home: &mut Coordinator, id: u64, edit: RuleEdit) -> Result<Option<u64>, String> {
     orbist_trace::event!("rule.edit", "rule": id);
@@ -334,11 +306,11 @@ fn edit_rule(home: &mut Coordinator, id: u64, edit: RuleEdit) -> Result<Option<u
             if trimmed_name.is_empty() {
                 return Err("Name is required".into());
             }
-            let placement = rule_placement_from_opts(
+            let placement = desktop::RulePlacement::from_fields(
                 device.clone(),
                 harness.clone(),
                 account.clone(),
-                model.clone(),
+                model.as_deref(),
             )?;
             return desktop::save_rule(
                 home,
@@ -436,7 +408,8 @@ fn edit_rule(home: &mut Coordinator, id: u64, edit: RuleEdit) -> Result<Option<u
             fallback_to_auto,
         } => {
             rule.fallback_to_auto = fallback_to_auto;
-            rule.placement = rule_placement_from_opts(device, harness, account, model)?;
+            rule.placement =
+                desktop::RulePlacement::from_fields(device, harness, account, model.as_deref())?;
         }
     }
     desktop::save_rule_at(home, &rule, Some(crate::view::millis()))
@@ -1378,7 +1351,12 @@ fn answer_rule_or_setting(
                     .map_or_else(|| "UTC".into(), |r| r.zone.clone())
             }),
             approved: base.and_then(|r| r.approved),
-            placement: match rule_placement_from_opts(device, harness, account, model) {
+            placement: match desktop::RulePlacement::from_fields(
+                device,
+                harness,
+                account,
+                model.as_deref(),
+            ) {
                 Ok(pin) => pin,
                 Err(reason) => return LocalReply::Refused { reason },
             },

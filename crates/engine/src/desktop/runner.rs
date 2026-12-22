@@ -395,6 +395,36 @@ pub enum RulePlacementDecision {
     },
 }
 
+impl RulePlacement {
+    pub fn from_fields(
+        device: Option<String>,
+        harness: Option<String>,
+        account: Option<String>,
+        model: Option<&str>,
+    ) -> Result<Self, String> {
+        orbist_trace::skip!("Pure conversion from protocol placement fields to RulePlacement");
+        if model.is_some() {
+            return Err("Model pins are not supported".into());
+        }
+        if device.as_ref().is_some_and(|id| id.trim().is_empty())
+            || (device.is_none() && (harness.is_some() || account.is_some()))
+        {
+            return Err("Choose a computer".into());
+        }
+        Ok(match device {
+            Some(device) => Self::Pinned {
+                device,
+                harness: harness
+                    .filter(|h| !h.trim().is_empty())
+                    .ok_or("Choose an agent")?,
+                account: account.filter(|a| !a.trim().is_empty()),
+                model: None,
+            },
+            None => Self::Auto,
+        })
+    }
+}
+
 impl RulePlacementDecision {
     #[must_use]
     pub fn structured_reason(&self) -> RuleReason {
@@ -981,6 +1011,26 @@ pub(super) fn supported_on(home: &Coordinator, required: &[&str], node: Option<&
 mod proof {
     #[cfg(kani)]
     #[kani::proof]
+    #[kani::unwind(8)]
+    fn wire_pins_require_a_harness_and_no_model() {
+        orbist_trace::skip!("Bounded proof for wire placement validation");
+        let pinned: bool = kani::any();
+        let harness: bool = kani::any();
+        let model: bool = kani::any();
+        let placement = super::RulePlacement::from_fields(
+            pinned.then(|| "d".into()),
+            harness.then(|| "h".into()),
+            None,
+            model.then_some("m"),
+        );
+        assert_eq!(placement.is_ok(), !model && pinned == harness);
+        if pinned {
+            assert!(!matches!(placement, Ok(super::RulePlacement::Auto)));
+        }
+    }
+
+    #[cfg(kani)]
+    #[kani::proof]
     fn only_latest_approved_hold_can_wait() {
         orbist_trace::skip!("Bounded proof of pending occurrence eligibility");
         let lost: bool = kani::any();
@@ -1066,6 +1116,28 @@ mod proof {
 #[cfg(test)]
 mod calendar_preview_tests {
     use super::*;
+
+    #[test]
+    fn trace_codes_distinguish_holds_from_fallback_without_device_names() {
+        orbist_trace::skip!("Verify fixed diagnostic codes only");
+        let cause = PinnedTargetState::Offline;
+        let device = "private".to_owned();
+        assert_eq!(
+            RuleReason::Waiting {
+                device: device.clone(),
+                cause
+            }
+            .trace_codes(),
+            ("hold", "offline")
+        );
+        assert_eq!(
+            RuleReason::FellBackToProject { device, cause }.trace_codes(),
+            ("fallback_project", "offline")
+        );
+        assert!(
+            RulePlacement::from_fields(Some("d".into()), Some(" ".into()), None, None).is_err()
+        );
+    }
 
     #[test]
     fn next_runs_follow_local_time_across_daylight_saving() {
