@@ -336,24 +336,44 @@ fn risk_words(risk: &str) -> &'static str {
     }
 }
 
+const MAX_PHONE_ID_BYTES: usize = 512;
+const MAX_PHONE_KEY_BYTES: usize = 256;
+const MAX_PHONE_COMPUTER_BYTES: usize = 256;
+const MAX_PHONE_TITLE_BYTES: usize = 512;
+const MAX_PHONE_CARD_TITLE_BYTES: usize = 1024;
+const MAX_PHONE_LEAD_BYTES: usize = 4 * 1024;
 const MAX_PHONE_COMMAND_BYTES: usize = 32 * 1024;
 const MAX_PHONE_FOLDER_BYTES: usize = 1024;
+const SHORTENED_MARKER: &str = " … (shortened)";
 
-fn cap_utf8_bytes(text: &str, max_bytes: usize) -> (&str, Option<usize>) {
-    orbist_trace::skip!("Pure UTF-8-safe byte cap with explicit hidden-byte count");
-    if text.len() <= max_bytes {
-        return (text, None);
+/// The single sanitization pipeline for every string sent to a phone on a card:
+/// 1. Scrub secrets.
+/// 2. Escape hidden/misleading characters and `u{`-preceding backslash runs once.
+/// 3. Cap without cutting inside UTF-8 or an escape, counting original (scrubbed) hidden bytes.
+/// When `inline_marker` is true, capped values end with a visible shortened suffix.
+fn wire_text(
+    raw: &str,
+    max_bytes: usize,
+    allow_newlines: bool,
+    inline_marker: bool,
+) -> (String, Option<usize>) {
+    orbist_trace::skip!("Single scrub-escape-cap pipeline for phone card wire strings");
+    let scrubbed = orbist_engine::desktop::scrubbed(raw);
+    let (shown, hidden) =
+        orbist_engine::desktop::escape_and_cap(&scrubbed, max_bytes, allow_newlines);
+    if hidden.is_none() || !inline_marker {
+        return (shown, hidden);
     }
-    let mut end = max_bytes;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    (&text[..end], Some(text.len() - end))
+    let prefix_limit = max_bytes.saturating_sub(SHORTENED_MARKER.len());
+    let (mut prefix, prefix_hidden) =
+        orbist_engine::desktop::escape_and_cap(&scrubbed, prefix_limit, allow_newlines);
+    prefix.push_str(SHORTENED_MARKER);
+    (prefix, prefix_hidden.or(hidden))
 }
 
 fn desktop_only_error(computer: &str) -> String {
     orbist_trace::skip!("Pure static refusal message naming where to approve");
-    let clean = orbist_engine::desktop::escape_hidden_controls(computer.trim());
+    let (clean, _) = wire_text(computer.trim(), MAX_PHONE_COMPUTER_BYTES, false, true);
     if clean.is_empty() {
         "desktop-only:Commands can only be approved on the computer. Open Orbist on the computer to answer.".to_owned()
     } else {
@@ -363,28 +383,19 @@ fn desktop_only_error(computer: &str) -> String {
     }
 }
 
-fn card_body_html(row: &CardView, computer: &str) -> String {
-    orbist_trace::skip!("Pure HTML body formatter for phone cards");
-    let mut parts = vec![format!(
-        "<p>{}</p>",
-        escape_html(&orbist_engine::desktop::escape_hidden_controls(&row.lead))
-    )];
+fn card_body_html(
+    row: &CardView,
+    lead: &str,
+    computer: &str,
+    command: Option<(&str, Option<usize>)>,
+    risk: Option<&str>,
+    folder: Option<(&str, Option<usize>)>,
+) -> String {
+    orbist_trace::skip!("Pure HTML body formatter for already-sanitized phone card fields");
+    let mut parts = vec![format!("<p>{}</p>", escape_html(lead))];
     if row.kind == CardKind::Approval {
-        let escaped_cmd = row
-            .command
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .map(orbist_engine::desktop::escape_hidden_controls);
-        let (cmd, cmd_hidden) = escaped_cmd
-            .as_deref()
-            .map_or(("Command not provided", None), |text| {
-                cap_utf8_bytes(text, MAX_PHONE_COMMAND_BYTES)
-            });
-        let risk = row
-            .risk
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .map_or("Risk unknown", risk_words);
+        let (cmd, cmd_hidden) = command.unwrap_or(("Command not provided", None));
+        let risk_label = risk.map_or("Risk unknown", risk_words);
         parts.push(format!(
             "<p><pre><code>{}</code></pre></p>",
             escape_html(cmd)
@@ -394,17 +405,13 @@ fn card_body_html(row: &CardView, computer: &str) -> String {
                 "<p>… {hidden} bytes not shown. The computer has the full text.</p>"
             ));
         }
-        let mut details = vec![risk.to_owned()];
-        if !computer.trim().is_empty() {
-            details.push(orbist_engine::desktop::escape_hidden_controls(
-                computer.trim(),
-            ));
+        let mut details = vec![risk_label.to_owned()];
+        if !computer.is_empty() {
+            details.push(computer.to_owned());
         }
-        if let Some(raw_folder) = row.folder.as_deref().filter(|s| !s.is_empty()) {
-            let escaped_folder = orbist_engine::desktop::escape_hidden_controls(raw_folder);
-            let (folder, hidden) = cap_utf8_bytes(&escaped_folder, MAX_PHONE_FOLDER_BYTES);
-            details.push(folder.to_owned());
-            if let Some(hidden) = hidden {
+        if let Some((folder_shown, folder_hidden)) = folder {
+            details.push(folder_shown.to_owned());
+            if let Some(hidden) = folder_hidden {
                 details.push(format!(
                     "… {hidden} bytes not shown. The computer has the full text."
                 ));
@@ -416,10 +423,45 @@ fn card_body_html(row: &CardView, computer: &str) -> String {
     parts.join("")
 }
 
+fn insert_approval_fields(
+    obj: &mut serde_json::Map<String, Value>,
+    computer: &str,
+    command: Option<(String, Option<usize>)>,
+    risk: Option<String>,
+    folder: Option<(String, Option<usize>)>,
+) {
+    orbist_trace::skip!("Inserts already-sanitized read-only approval fields on the phone card");
+    obj.insert("replies".into(), json!(false));
+    obj.insert("approvalOnlyOnComputer".into(), json!(true));
+    if !computer.is_empty() {
+        obj.insert("computer".into(), json!(computer));
+    }
+    if let Some((shown, hidden)) = command {
+        obj.insert("command".into(), json!(shown));
+        if let Some(hidden) = hidden {
+            obj.insert("commandTruncatedBytes".into(), json!(hidden));
+        }
+    }
+    if let Some(risk) = risk {
+        obj.insert("risk".into(), json!(risk));
+    }
+    if let Some((shown, hidden)) = folder {
+        obj.insert("folder".into(), json!(shown));
+        if let Some(hidden) = hidden {
+            obj.insert("folderTruncatedBytes".into(), json!(hidden));
+        }
+    }
+}
+
 fn card_json(row: &CardView, task: Option<&PhoneTask>, created_at: u64, computer: &str) -> Value {
-    orbist_trace::skip!("Read-only escaped phone card projection");
-    let computer = orbist_engine::desktop::escape_hidden_controls(computer.trim());
-    let task_title = task
+    orbist_trace::skip!("Read-only scrubbed, escaped and capped phone card projection");
+    let computer_raw = computer.trim();
+    let computer_wire = if computer_raw.is_empty() {
+        String::new()
+    } else {
+        wire_text(computer_raw, MAX_PHONE_COMPUTER_BYTES, false, true).0
+    };
+    let task_title_raw = task
         .map(|t| strip_phone_photos(&t.title).trim())
         .filter(|s| !s.is_empty());
     let (outcome_code, outcome_label) = match task.map(|t| t.status) {
@@ -427,23 +469,69 @@ fn card_json(row: &CardView, task: Option<&PhoneTask>, created_at: u64, computer
         Some(CrewStatus::Failed) => (Some("failed"), Some("Failed")),
         _ => (None, None),
     };
+    let title_raw = card_title(row, task_title_raw, outcome_label, computer_raw);
+    let lead_wire = wire_text(&row.lead, MAX_PHONE_LEAD_BYTES, false, true).0;
+    let command_wire = row
+        .command
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(|raw| wire_text(raw, MAX_PHONE_COMMAND_BYTES, true, false));
+    let risk_wire = row
+        .risk
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(|raw| wire_text(raw, MAX_PHONE_KEY_BYTES, false, true).0);
+    let folder_wire = row
+        .folder
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(|raw| wire_text(raw, MAX_PHONE_FOLDER_BYTES, false, false));
+
     let mut obj = serde_json::Map::new();
-    obj.insert("id".into(), json!(card_id(row)));
-    obj.insert("taskId".into(), json!(row.task));
+    obj.insert(
+        "id".into(),
+        json!(wire_text(&card_id(row), MAX_PHONE_ID_BYTES, false, true).0),
+    );
+    obj.insert(
+        "taskId".into(),
+        json!(wire_text(&row.task, MAX_PHONE_ID_BYTES, false, true).0),
+    );
     if let Some(task) = task {
-        obj.insert("taskKey".into(), json!(task_key(&task.project, &task.task)));
-        obj.insert("projectId".into(), json!(task.project));
+        let project_scrubbed = orbist_engine::desktop::scrubbed(&task.project);
+        let task_scrubbed = orbist_engine::desktop::scrubbed(&task.task);
+        let key = task_key(&project_scrubbed, &task_scrubbed);
+        obj.insert(
+            "taskKey".into(),
+            json!(wire_text(&key, MAX_PHONE_KEY_BYTES, false, true).0),
+        );
+        obj.insert(
+            "projectId".into(),
+            json!(wire_text(&task.project, MAX_PHONE_KEY_BYTES, false, true).0),
+        );
     }
-    if let Some(name) = task_title {
-        obj.insert("taskTitle".into(), json!(name));
+    if let Some(name) = task_title_raw {
+        obj.insert(
+            "taskTitle".into(),
+            json!(wire_text(name, MAX_PHONE_TITLE_BYTES, false, true).0),
+        );
     }
     obj.insert("cardKind".into(), json!(card_kind_name(row.kind)));
     obj.insert("author".into(), json!("firstmate"));
     obj.insert(
         "title".into(),
-        json!(card_title(row, task_title, outcome_label, &computer)),
+        json!(wire_text(&title_raw, MAX_PHONE_CARD_TITLE_BYTES, false, true).0),
     );
-    obj.insert("body".into(), json!(card_body_html(row, &computer)));
+    obj.insert(
+        "body".into(),
+        json!(card_body_html(
+            row,
+            &lead_wire,
+            &computer_wire,
+            command_wire.as_ref().map(|(s, h)| (s.as_str(), *h)),
+            risk_wire.as_deref(),
+            folder_wire.as_ref().map(|(s, h)| (s.as_str(), *h)),
+        )),
+    );
     obj.insert("createdAt".into(), json!(created_at));
     obj.insert("actions".into(), json!([]));
     if row.kind == CardKind::Outcome
@@ -452,30 +540,13 @@ fn card_json(row: &CardView, task: Option<&PhoneTask>, created_at: u64, computer
         obj.insert("outcome".into(), json!(code));
     }
     if row.kind == CardKind::Approval {
-        obj.insert("replies".into(), json!(false));
-        obj.insert("approvalOnlyOnComputer".into(), json!(true));
-        if !computer.is_empty() {
-            obj.insert("computer".into(), json!(computer));
-        }
-        if let Some(raw_cmd) = row.command.as_deref().filter(|s| !s.is_empty()) {
-            let escaped = orbist_engine::desktop::escape_hidden_controls(raw_cmd);
-            let (shown, hidden) = cap_utf8_bytes(&escaped, MAX_PHONE_COMMAND_BYTES);
-            obj.insert("command".into(), json!(shown));
-            if let Some(hidden) = hidden {
-                obj.insert("commandTruncatedBytes".into(), json!(hidden));
-            }
-        }
-        if let Some(risk) = row.risk.as_deref().filter(|s| !s.is_empty()) {
-            obj.insert("risk".into(), json!(risk));
-        }
-        if let Some(raw_folder) = row.folder.as_deref().filter(|s| !s.is_empty()) {
-            let escaped = orbist_engine::desktop::escape_hidden_controls(raw_folder);
-            let (shown, hidden) = cap_utf8_bytes(&escaped, MAX_PHONE_FOLDER_BYTES);
-            obj.insert("folder".into(), json!(shown));
-            if let Some(hidden) = hidden {
-                obj.insert("folderTruncatedBytes".into(), json!(hidden));
-            }
-        }
+        insert_approval_fields(
+            &mut obj,
+            &computer_wire,
+            command_wire,
+            risk_wire,
+            folder_wire,
+        );
     }
     Value::Object(obj)
 }
@@ -1403,6 +1474,153 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains("Check\\u{202E}file")
+        );
+    }
+
+    #[test]
+    fn every_wire_card_string_is_scrubbed_escaped_once_and_capped_visibly() {
+        let secret = "s3cr3tpass";
+        let payload = |tag: &str| {
+            format!(
+                "{tag}\u{202E}\u{2800}\u{E0041}\t\n lit=\\u{{202E}} https://u:{secret}@h/p {}",
+                "z".repeat(40_000)
+            )
+        };
+        let cases = [
+            (CardKind::Approval, CrewStatus::Asking),
+            (CardKind::Question, CrewStatus::Asking),
+            (CardKind::Outcome, CrewStatus::Landed),
+        ];
+        for (kind, status) in cases {
+            let task = PhoneTask {
+                task: payload("task"),
+                project: payload("project"),
+                started: 1_735_000_000_000,
+                title: payload("title"),
+                status,
+                note: payload("note"),
+            };
+            let card = CardView {
+                id: payload("id"),
+                task: task.task.clone(),
+                kind,
+                lead: payload("lead"),
+                update: payload("update"),
+                risk: (kind == CardKind::Approval).then(|| payload("risk")),
+                command: (kind == CardKind::Approval).then(|| payload("cmd")),
+                created_at: Some(1_735_000_123_456),
+                folder: (kind == CardKind::Approval).then(|| payload("folder")),
+            };
+            let wire = card_json(&card, Some(&task), 1_735_000_123_456, &payload("computer"));
+            let obj = wire.as_object().unwrap();
+            for (field, value) in obj {
+                let Some(text) = value.as_str() else {
+                    continue;
+                };
+                if matches!(field.as_str(), "cardKind" | "author" | "outcome") {
+                    assert!(
+                        text.is_ascii(),
+                        "{field} must be a fixed ASCII enum literal"
+                    );
+                    continue;
+                }
+                assert!(
+                    !text.contains(secret),
+                    "{kind:?}.{field} leaked secret: {text:?}"
+                );
+                let allow_nl =
+                    field == "command" || (field == "body" && kind == CardKind::Approval);
+                assert!(
+                    text.chars()
+                        .all(|ch| !orbist_engine::desktop::is_disguised_control_in(ch, allow_nl)),
+                    "{kind:?}.{field} retained hidden/misleading char"
+                );
+                // Escaped once: real U+202E -> \u{202E} (1 backslash), NOT doubled by a second pass.
+                assert!(
+                    text.contains("\\u{202E}") || field == "body",
+                    "{kind:?}.{field} missing escaped U+202E"
+                );
+                assert!(
+                    !text.contains("\\\\\\\\u{202E}"),
+                    "{kind:?}.{field} was escaped more than once"
+                );
+                if field == "command" {
+                    assert!(text.contains('\n'), "command must keep real newlines");
+                    assert!(text.len() <= MAX_PHONE_COMMAND_BYTES);
+                    assert!(obj["commandTruncatedBytes"].as_u64().unwrap() > 0);
+                } else if field == "folder" {
+                    assert!(!text.contains('\n'), "folder must escape newlines");
+                    assert!(text.len() <= MAX_PHONE_FOLDER_BYTES);
+                    assert!(obj["folderTruncatedBytes"].as_u64().unwrap() > 0);
+                } else if field == "body" {
+                    let lead_part = text.split("<pre><code>").next().unwrap();
+                    assert!(!lead_part.contains('\n'), "body lead must escape newlines");
+                    assert!(
+                        text.contains("shortened") || text.contains("bytes not shown"),
+                        "{kind:?}.body missing visible truncation notice"
+                    );
+                } else {
+                    assert!(
+                        text.contains("shortened"),
+                        "{kind:?}.{field} missing visible shortened marker: {text:?}"
+                    );
+                }
+            }
+        }
+        let err = desktop_only_error(&payload("comp"));
+        assert!(!err.contains(secret));
+        assert!(!err.contains('\n'));
+        assert!(err.contains("shortened"));
+    }
+
+    #[test]
+    fn approval_command_cap_counts_original_bytes_across_3_and_4_byte_chars() {
+        let cmd_3b = format!("{}{}", "a".repeat(MAX_PHONE_COMMAND_BYTES - 2), "中");
+        let cmd_4b = format!("{}{}", "a".repeat(MAX_PHONE_COMMAND_BYTES - 2), "🦀");
+        for (raw, expected_hidden) in [(cmd_3b, 3_u64), (cmd_4b, 4_u64)] {
+            let approval = CardView {
+                id: "t1/approval/cap".to_owned(),
+                task: "t1".to_owned(),
+                kind: CardKind::Approval,
+                lead: "Cap boundary".to_owned(),
+                update: "u1".to_owned(),
+                risk: Some("writes".to_owned()),
+                command: Some(raw),
+                created_at: Some(1_735_000_000_000),
+                folder: None,
+            };
+            let wire = card_json(&approval, None, 1_735_000_000_000, "Studio");
+            assert_eq!(
+                wire["command"].as_str().unwrap().len(),
+                MAX_PHONE_COMMAND_BYTES - 2
+            );
+            assert_eq!(
+                wire["commandTruncatedBytes"].as_u64(),
+                Some(expected_hidden)
+            );
+        }
+
+        // Hidden char expansion must still report original (unescaped) hidden bytes.
+        let expanded = format!("{}\u{202E}tail", "a".repeat(MAX_PHONE_COMMAND_BYTES - 4));
+        let approval = CardView {
+            id: "t1/approval/esc".to_owned(),
+            task: "t1".to_owned(),
+            kind: CardKind::Approval,
+            lead: "Esc boundary".to_owned(),
+            update: "u2".to_owned(),
+            risk: Some("writes".to_owned()),
+            command: Some(expanded),
+            created_at: Some(1_735_000_000_000),
+            folder: None,
+        };
+        let wire = card_json(&approval, None, 1_735_000_000_000, "Studio");
+        assert_eq!(
+            wire["command"].as_str().unwrap().len(),
+            MAX_PHONE_COMMAND_BYTES - 4
+        );
+        assert_eq!(
+            wire["commandTruncatedBytes"].as_u64(),
+            Some("\u{202E}tail".len() as u64)
         );
     }
 

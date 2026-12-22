@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="approval_card_title_with_task">اعتمد على %1$s: %2$s</string>
-    <string name="approval_card_title_no_task">اعتمد على %1$s</string>
+    <string name="approval_card_title_with_task">اعتمد على ⁨%1$s⁩: ⁨%2$s⁩</string>
+    <string name="approval_card_title_no_task">اعتمد على ⁨%1$s⁩</string>
     <string name="approval_card_desktop_only">يمكن اعتماد الأوامر على الكمبيوتر فقط.</string>
     <string name="approval_card_command_missing">لم يُقدَّم الأمر</string>
     <string name="approval_card_risk_read_only">قراءة فقط</string>

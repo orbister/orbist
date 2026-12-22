@@ -60,11 +60,27 @@ public enum PhoneCardDetails {
         return trimmed.isEmpty ? "computer" : trimmed
     }
 
+    /// Checked conversion from a JSON numeric Double to a strictly positive Int.
+    /// Returns nil for missing, zero, negative, non-finite, or overflowing values (such as 1e30).
+    public static func positiveInt(_ raw: Double?) -> Int? {
+        guard let raw, raw.isFinite, raw > 0 else { return nil }
+        let whole = raw.rounded(.towardZero)
+        guard whole > 0 else { return nil }
+        return Int(exactly: whole)
+    }
+
     /// Returns a valid epoch-millisecond timestamp for formatting, or nil for missing,
     /// zero, negative, or non-finite values.
     public static func validTimestampMs(_ raw: Double?) -> Double? {
         guard let raw, raw.isFinite, raw > 0 else { return nil }
         return raw
+    }
+
+    /// Effective timestamp for ordering cards: future timestamps are treated as `nowMs`
+    /// so a future-dated card cannot stay pinned above newer real cards forever.
+    public static func orderTimestampMs(_ atMs: Double?, nowMs: Double) -> Double {
+        guard let valid = validTimestampMs(atMs) else { return 0 }
+        return nowMs.isFinite ? min(valid, nowMs) : valid
     }
 
     /// Returns true when `atMs` lies strictly in the future relative to `nowMs`.
@@ -83,11 +99,16 @@ public enum PhoneCardDetails {
         days: (Int) -> String = { "\($0)d ago" }
     ) -> String? {
         guard let atMs = validTimestampMs(atMs), nowMs.isFinite, atMs <= nowMs else { return nil }
-        let diffSeconds = Int((nowMs - atMs) / 1000)
+        let diffSeconds = (nowMs - atMs) / 1000
         if diffSeconds < 60 { return justNow }
-        if diffSeconds < 3600 { return minutes(diffSeconds / 60) }
-        if diffSeconds < 86_400 { return hours(diffSeconds / 3600) }
-        return days(diffSeconds / 86_400)
+        if diffSeconds < 3600, let count = Int(exactly: (diffSeconds / 60).rounded(.towardZero)) {
+            return minutes(count)
+        }
+        if diffSeconds < 86_400, let count = Int(exactly: (diffSeconds / 3600).rounded(.towardZero)) {
+            return hours(count)
+        }
+        guard let count = Int(exactly: (diffSeconds / 86_400).rounded(.towardZero)) else { return nil }
+        return days(count)
     }
 
     /// Builds the VoiceOver label in strict order: task title, kind, and age.

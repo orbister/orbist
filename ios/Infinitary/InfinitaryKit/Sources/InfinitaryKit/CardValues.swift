@@ -164,12 +164,12 @@ public struct PhoneCard: Decodable, Identifiable, Sendable {
     public var approvalComputer: String? { value["computer"].text.flatMap { $0.isEmpty ? nil : $0 } }
     public var approvalCommand: String? { value["command"].text.flatMap { $0.isEmpty ? nil : $0 } }
     public var approvalCommandTruncatedBytes: Int? {
-        value["commandTruncatedBytes"].numeric.flatMap { $0.isFinite && $0 > 0 ? Int($0) : nil }
+        PhoneCardDetails.positiveInt(value["commandTruncatedBytes"].numeric)
     }
     public var approvalRisk: String? { value["risk"].text.flatMap { $0.isEmpty ? nil : $0 } }
     public var approvalFolder: String? { value["folder"].text.flatMap { $0.isEmpty ? nil : $0 } }
     public var approvalFolderTruncatedBytes: Int? {
-        value["folderTruncatedBytes"].numeric.flatMap { $0.isFinite && $0 > 0 ? Int($0) : nil }
+        PhoneCardDetails.positiveInt(value["folderTruncatedBytes"].numeric)
     }
     public var awaiting: String? { value["awaiting"].text }
     public var sentBackAt: Double? { value["sentBackAt"].numeric }
@@ -196,7 +196,7 @@ public struct PhoneCard: Decodable, Identifiable, Sendable {
             at: Date(timeIntervalSince1970: at / 1000), text: text,
             kind: line["kind"].text.flatMap(PhoneAskedKind.init(rawValue:)) ?? .asked,
             choice: line["choice"].text, card: line["card"].text, cardId: line["cardId"].text, key: line["key"].text,
-            through: line["through"].numeric.map { Int($0) })
+            through: line["through"].numeric.flatMap { $0.isFinite ? Int(exactly: $0.rounded(.towardZero)) : nil })
     }
     /// INF-1670: the Mac's stuck alert is the host's, and names the first mate as the one who answers it; the Mac's
     /// own card for a crewmate's ask names that crewmate (`cardAnswerer` on the Mac).

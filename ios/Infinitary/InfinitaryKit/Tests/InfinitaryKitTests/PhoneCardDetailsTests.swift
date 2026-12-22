@@ -139,4 +139,47 @@ struct PhoneCardDetailsTests {
         #expect(untrimmed.approvalCommandTruncatedBytes == nil)
         #expect(untrimmed.approvalFolderTruncatedBytes == nil)
     }
+
+    @Test func overflowingNumbersUseCheckedConversionWithoutCrashing() throws {
+        let overflow = try cardOf("""
+        {
+          "id": "t9/approval/overflow",
+          "taskId": "t9",
+          "cardKind": "approval",
+          "author": "firstmate",
+          "title": "Approval",
+          "body": "<p>x</p>",
+          "createdAt": 1e30,
+          "actions": [],
+          "commandTruncatedBytes": 1e30,
+          "folderTruncatedBytes": 1e308,
+          "asked": {"at": 1735000000000, "text": "q", "through": 1e30}
+        }
+        """)
+        #expect(overflow.approvalCommandTruncatedBytes == nil)
+        #expect(overflow.approvalFolderTruncatedBytes == nil)
+        #expect(overflow.asked?.through == nil)
+        #expect(PhoneCardDetails.positiveInt(1e30) == nil)
+        #expect(PhoneCardDetails.positiveInt(Double(Int.max)) == nil)
+        #expect(PhoneCardDetails.positiveInt(.nan) == nil)
+        #expect(PhoneCardDetails.positiveInt(.infinity) == nil)
+        #expect(PhoneCardDetails.positiveInt(0.5) == nil)
+        #expect(PhoneCardDetails.positiveInt(42.0) == 42)
+        #expect(PhoneCardDetails.relativeAge(atMs: 1, nowMs: 1e30) == nil)
+    }
+
+    @Test func futureDatedCardsAreTreatedAsNowForOrdering() throws {
+        let now: Double = 1_735_000_000_000
+        let future = try cardOf(#"{"id":"future","taskId":"t1","cardKind":"question","author":"firstmate","title":"Future","body":"<p>x</p>","createdAt":\#(Int64(now + 86_400_000)),"actions":[]}"#)
+        let current = try cardOf(#"{"id":"now","taskId":"t1","cardKind":"question","author":"firstmate","title":"Now","body":"<p>x</p>","createdAt":\#(Int64(now)),"actions":[]}"#)
+        let older = try cardOf(#"{"id":"older","taskId":"t1","cardKind":"question","author":"firstmate","title":"Older","body":"<p>x</p>","createdAt":\#(Int64(now - 60_000)),"actions":[]}"#)
+        let ordered = PhoneConversation.waiting([future, older, current], nowMs: now)
+        #expect(ordered.map(\.id) == ["now", "future", "older"])
+
+        let taskJSON = """
+        {"id":"t1","key":"global-t1","projectId":"global","parentId":null,"kind":"work","title":"Task","status":"open","createdAt":\(Int64(now)),"blockedBy":[]}
+        """
+        let task = try JSONDecoder().decode(PhoneTask.self, from: Data(taskJSON.utf8))
+        #expect(PhoneBoard.opening(task, in: [future, current, older], canChange: false, nowMs: now) == .card("now"))
+    }
 }

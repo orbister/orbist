@@ -76,11 +76,13 @@ internal object ApprovalCardStrings {
     fun ageText(context: Context, atMs: Long?, nowMs: Long = System.currentTimeMillis()): String? {
         if (atMs == null || atMs <= 0L) return null
         if (PhoneCardDetails.isFuture(atMs, nowMs)) {
-            val date = Instant.ofEpochMilli(atMs).atZone(ZoneId.systemDefault()).toLocalDate()
-            val formattedDate = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
-                .withLocale(PhoneFormats.locale)
-                .format(date)
-            return "$formattedDate ${PhoneFormats.time(atMs.toDouble())}"
+            return runCatching {
+                val date = Instant.ofEpochMilli(atMs).atZone(ZoneId.systemDefault()).toLocalDate()
+                val formattedDate = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+                    .withLocale(PhoneFormats.locale)
+                    .format(date)
+                "$formattedDate ${PhoneFormats.time(atMs.toDouble())}"
+            }.getOrNull()
         }
         return PhoneCardDetails.relativeAge(
             atMs = atMs,

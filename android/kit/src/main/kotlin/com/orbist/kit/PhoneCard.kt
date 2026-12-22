@@ -41,9 +41,9 @@ class PhoneCard private constructor(val value: JsonObject) {
     val cardKind: String? get() = value["cardKind"].text?.takeIf { it.isNotBlank() }
     val outcome: String? get() = value["outcome"].text?.takeIf { it.isNotBlank() }
     val reviewTaskId: String? get() = value["reviewTaskId"].text
-    /** Creation time in epoch milliseconds, or null when missing, zero, negative, or non-finite. */
+    /** Creation time in epoch milliseconds, or null when missing, zero, negative, non-finite, or overflowing. */
     val createdAtMs: Long?
-        get() = value["createdAt"].numeric?.takeIf { it.isFinite() && it > 0.0 }?.toLong()
+        get() = PhoneCardDetails.positiveLong(value["createdAt"].numeric)
     val isApprovalOnlyOnComputer: Boolean
         get() = value["approvalOnlyOnComputer"].flag
             || cardKind == "approval"
@@ -51,11 +51,11 @@ class PhoneCard private constructor(val value: JsonObject) {
     val approvalComputer: String? get() = value["computer"].text?.takeIf { it.isNotBlank() }
     val approvalCommand: String? get() = value["command"].text?.takeIf { it.isNotEmpty() }
     val approvalCommandTruncatedBytes: Long?
-        get() = value["commandTruncatedBytes"].numeric?.takeIf { it.isFinite() && it > 0.0 }?.toLong()
+        get() = PhoneCardDetails.positiveLong(value["commandTruncatedBytes"].numeric)
     val approvalRisk: String? get() = value["risk"].text?.takeIf { it.isNotBlank() }
     val approvalFolder: String? get() = value["folder"].text?.takeIf { it.isNotBlank() }
     val approvalFolderTruncatedBytes: Long?
-        get() = value["folderTruncatedBytes"].numeric?.takeIf { it.isFinite() && it > 0.0 }?.toLong()
+        get() = PhoneCardDetails.positiveLong(value["folderTruncatedBytes"].numeric)
     val takesReplies: Boolean
         get() = value["replies"] != JsonPrimitive(false) && !isApprovalOnlyOnComputer
     val awaiting: String? get() = value["awaiting"].text

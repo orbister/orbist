@@ -283,10 +283,22 @@ public enum PhoneConversation {
     /// Cards waiting on the captain, newest first: every live card the computer shows, those put aside included; a card
     /// its author ended, or one still waiting on its author's first close-out, waits on nothing of theirs (`onStage`).
     /// The project focus leaves out the cards it holds off Home (`PhoneProjectFocus.holdsBack`).
-    public static func waiting(_ cards: [PhoneCard], focus: String? = nil, board: PhoneBoard? = nil) -> [PhoneCard] {
+    public static func waiting(
+        _ cards: [PhoneCard],
+        focus: String? = nil,
+        board: PhoneBoard? = nil,
+        nowMs: Double = Date().timeIntervalSince1970 * 1000
+    ) -> [PhoneCard] {
         cards.filter { ($0.awaiting == nil || $0.sentBackAt != nil) && $0.value["ended"] == .null
             && !PhoneProjectFocus.holdsBack($0, focus: focus, board: board) }
-            .sorted { ($0.createdAtMs ?? 0) > ($1.createdAtMs ?? 0) }
+            .sorted { lhs, rhs in
+                let lt = PhoneCardDetails.orderTimestampMs(lhs.createdAtMs, nowMs: nowMs)
+                let rt = PhoneCardDetails.orderTimestampMs(rhs.createdAtMs, nowMs: nowMs)
+                if lt != rt { return lt > rt }
+                let lf = lhs.createdAtMs.map { PhoneCardDetails.isFuture($0, nowMs: nowMs) } ?? false
+                let rf = rhs.createdAtMs.map { PhoneCardDetails.isFuture($0, nowMs: nowMs) } ?? false
+                return !lf && rf
+            }
     }
 
     /// Waiting cards with unanswered action-requiring cards (`decision` / `attention`) prioritized before `note` cards,

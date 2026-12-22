@@ -703,38 +703,137 @@ pub fn scrubbed(text: &str) -> String {
 }
 
 #[must_use]
-pub fn is_disguised_control(ch: char) -> bool {
+pub fn is_disguised_control_in(ch: char, allow_newlines: bool) -> bool {
     orbist_trace::skip!("Pure character classification for safe display escaping");
-    if ch == '\n' || ch == '\t' {
+    if ch == ' ' || (allow_newlines && ch == '\n') {
         return false;
     }
     ch.is_control()
+        || ch.is_whitespace()
         || matches!(
             ch,
             '\u{00AD}'
                 | '\u{034F}'
                 | '\u{061C}'
-                | '\u{180E}'
+                | '\u{115F}'..='\u{1160}'
+                | '\u{17B4}'..='\u{17B5}'
+                | '\u{180B}'..='\u{180F}'
                 | '\u{200B}'..='\u{200F}'
-                | '\u{2028}'..='\u{202E}'
-                | '\u{2060}'..='\u{2069}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}'
+                | '\u{2800}'
+                | '\u{3164}'
+                | '\u{FE00}'..='\u{FE0F}'
                 | '\u{FEFF}'
+                | '\u{FFA0}'
+                | '\u{FFF0}'..='\u{FFF8}'
+                | '\u{1BCA0}'..='\u{1BCA3}'
+                | '\u{1D173}'..='\u{1D17A}'
+                | '\u{E0000}'..='\u{E0FFF}'
         )
+}
+
+#[must_use]
+pub fn is_disguised_control(ch: char) -> bool {
+    orbist_trace::skip!("Pure character classification for safe one-line display escaping");
+    is_disguised_control_in(ch, false)
+}
+
+#[must_use]
+pub fn escape_and_cap(
+    text: &str,
+    max_bytes: usize,
+    allow_newlines: bool,
+) -> (String, Option<usize>) {
+    orbist_trace::skip!("Pure unambiguous escaping and atomic byte capping of untrusted text");
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(text.len().min(max_bytes));
+    let mut i = 0;
+    let bytes = text.as_bytes();
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            let mut bs_end = i;
+            while bs_end < bytes.len() && bytes[bs_end] == b'\\' {
+                bs_end += 1;
+            }
+            let count = bs_end - i;
+            let rest = &text[bs_end..];
+            if rest.starts_with("u{") {
+                let doubled = count.saturating_mul(2);
+                if doubled > max_bytes.saturating_sub(out.len()).saturating_sub(2) {
+                    return (out, Some(text.len() - i));
+                }
+                for _ in 0..doubled {
+                    out.push('\\');
+                }
+                out.push_str("u{");
+                i = bs_end + 2;
+                continue;
+            }
+            if let Some(next_ch) = rest.chars().next()
+                && is_disguised_control_in(next_ch, allow_newlines)
+            {
+                let mut esc = String::with_capacity(10);
+                let _written = write!(esc, "\\u{{{:04X}}}", next_ch as u32);
+                let doubled = count.saturating_mul(2);
+                let need = doubled.saturating_add(esc.len());
+                if need > max_bytes.saturating_sub(out.len()) {
+                    return (out, Some(text.len() - i));
+                }
+                for _ in 0..doubled {
+                    out.push('\\');
+                }
+                out.push_str(&esc);
+                i = bs_end + next_ch.len_utf8();
+                continue;
+            }
+            for pos in i..bs_end {
+                if out.len() >= max_bytes {
+                    return (out, Some(text.len() - pos));
+                }
+                out.push('\\');
+            }
+            i = bs_end;
+            continue;
+        }
+        let Some(ch) = text[i..].chars().next() else {
+            break;
+        };
+        if is_disguised_control_in(ch, allow_newlines) {
+            let mut esc = String::with_capacity(10);
+            let _written = write!(esc, "\\u{{{:04X}}}", ch as u32);
+            if esc.len() > max_bytes.saturating_sub(out.len()) {
+                return (out, Some(text.len() - i));
+            }
+            out.push_str(&esc);
+        } else {
+            let len = ch.len_utf8();
+            if len > max_bytes.saturating_sub(out.len()) {
+                return (out, Some(text.len() - i));
+            }
+            out.push(ch);
+        }
+        i += ch.len_utf8();
+    }
+    (out, None)
+}
+
+#[must_use]
+pub fn escape_one_line(text: &str) -> String {
+    orbist_trace::skip!("Pure unambiguous one-line escaping of untrusted text");
+    escape_and_cap(text, usize::MAX, false).0
+}
+
+#[must_use]
+pub fn escape_multiline(text: &str) -> String {
+    orbist_trace::skip!("Pure unambiguous multiline escaping of untrusted text");
+    escape_and_cap(text, usize::MAX, true).0
 }
 
 #[must_use]
 pub fn escape_hidden_controls(text: &str) -> String {
     orbist_trace::skip!("Pure escaping of control, zero-width and bidi characters");
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        if is_disguised_control(ch) {
-            use std::fmt::Write as _;
-            let _written = write!(out, "\\u{{{:04X}}}", ch as u32);
-        } else {
-            out.push(ch);
-        }
-    }
-    out
+    escape_one_line(text)
 }
 
 #[cfg(kani)]
@@ -759,24 +858,180 @@ mod escape_kani {
 
 #[cfg(test)]
 mod escape_tests {
-    use super::{escape_hidden_controls, is_disguised_control};
+    use super::{
+        escape_and_cap, escape_hidden_controls, escape_multiline, escape_one_line,
+        is_disguised_control, is_disguised_control_in,
+    };
 
     #[test]
     fn escapes_bidi_ansi_nul_zero_width_and_lookalike_line_breaks() {
         let input = "echo hi\n\t\0\x1b[31m\u{202E}txt\u{200B}\u{200C}\u{200D}\u{2066}\u{2069}\u{00AD}\u{FEFF}\u{2028}\u{2029}\u{0085}\u{000B}\u{000C}\r";
-        let got = escape_hidden_controls(input);
+        let got = escape_multiline(input);
         assert_eq!(
             got,
-            "echo hi\n\t\\u{0000}\\u{001B}[31m\\u{202E}txt\\u{200B}\\u{200C}\\u{200D}\\u{2066}\\u{2069}\\u{00AD}\\u{FEFF}\\u{2028}\\u{2029}\\u{0085}\\u{000B}\\u{000C}\\u{000D}"
+            "echo hi\n\\u{0009}\\u{0000}\\u{001B}[31m\\u{202E}txt\\u{200B}\\u{200C}\\u{200D}\\u{2066}\\u{2069}\\u{00AD}\\u{FEFF}\\u{2028}\\u{2029}\\u{0085}\\u{000B}\\u{000C}\\u{000D}"
         );
-        assert!(got.chars().all(|ch| !is_disguised_control(ch)));
+        assert!(got.chars().all(|ch| !is_disguised_control_in(ch, true)));
+
+        let one_line = escape_one_line("line1\nline2");
+        assert_eq!(one_line, "line1\\u{000A}line2");
+        assert!(!one_line.contains('\n'));
+    }
+
+    #[test]
+    fn escapes_all_unicode_whitespace_except_plain_space_default_ignorables_fillers_and_tags() {
+        let must_escape = [
+            '\t',
+            '\r',
+            '\x0B',
+            '\x0C',
+            '\u{0085}',
+            '\u{00A0}',
+            '\u{1680}',
+            '\u{2000}',
+            '\u{200A}',
+            '\u{2028}',
+            '\u{2029}',
+            '\u{202F}',
+            '\u{205F}',
+            '\u{3000}',
+            '\u{00AD}',
+            '\u{034F}',
+            '\u{061C}',
+            '\u{115F}',
+            '\u{1160}',
+            '\u{17B4}',
+            '\u{17B5}',
+            '\u{180B}',
+            '\u{180E}',
+            '\u{180F}',
+            '\u{200B}',
+            '\u{200F}',
+            '\u{202A}',
+            '\u{202E}',
+            '\u{2060}',
+            '\u{2065}',
+            '\u{2066}',
+            '\u{2069}',
+            '\u{206A}',
+            '\u{206F}',
+            '\u{2800}',
+            '\u{3164}',
+            '\u{FE00}',
+            '\u{FE0F}',
+            '\u{FEFF}',
+            '\u{FFA0}',
+            '\u{FFF0}',
+            '\u{FFF8}',
+            '\u{1BCA0}',
+            '\u{1BCA3}',
+            '\u{1D173}',
+            '\u{1D17A}',
+            '\u{E0000}',
+            '\u{E0001}',
+            '\u{E0020}',
+            '\u{E0041}',
+            '\u{E007F}',
+            '\u{E0100}',
+            '\u{E01EF}',
+            '\u{E0FFF}',
+        ];
+        for ch in must_escape {
+            let mut buf = [0_u8; 4];
+            let s = ch.encode_utf8(&mut buf);
+            let out = escape_one_line(s);
+            assert!(
+                out.starts_with("\\u{") && out.ends_with('}'),
+                "U+{:04X} was not escaped in one-line mode: {out:?}",
+                ch as u32
+            );
+            let out_multi = escape_multiline(s);
+            assert!(
+                out_multi.starts_with("\\u{") && out_multi.ends_with('}'),
+                "U+{:04X} was not escaped in multiline mode: {out_multi:?}",
+                ch as u32
+            );
+        }
+        assert_eq!(escape_one_line(" "), " ");
+        assert_eq!(escape_multiline(" \n"), " \n");
+        assert_eq!(escape_one_line(" \n"), " \\u{000A}");
+        assert_eq!(
+            escape_one_line("C:\\Users\\alice\\repo"),
+            "C:\\Users\\alice\\repo"
+        );
+        assert_eq!(
+            escape_hidden_controls("C:\\Users\\alice\\repo"),
+            "C:\\Users\\alice\\repo"
+        );
+    }
+
+    #[test]
+    fn escaping_is_injective_over_backslashes_u_braces_and_hidden_chars() {
+        let alphabet = ['\\', 'u', '{', '}', '\u{202E}', '\n'];
+        for allow_newlines in [false, true] {
+            let esc = |s: &str| {
+                if allow_newlines {
+                    escape_multiline(s)
+                } else {
+                    escape_one_line(s)
+                }
+            };
+            let mut seen = std::collections::HashMap::<String, String>::new();
+            let mut stack = vec![String::new()];
+            while let Some(cur) = stack.pop() {
+                let encoded = esc(&cur);
+                if let Some(prev) = seen.insert(encoded.clone(), cur.clone()) {
+                    assert_eq!(
+                        prev, cur,
+                        "collision (allow_newlines={allow_newlines}): {prev:?} and {cur:?} both encode to {encoded:?}"
+                    );
+                }
+                if cur.chars().count() < 4 {
+                    for ch in alphabet {
+                        let mut next = cur.clone();
+                        next.push(ch);
+                        stack.push(next);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn escape_and_cap_never_cuts_inside_escape_or_multibyte_char_and_counts_original_bytes() {
+        // 3-byte char '中' across the limit: "aa中" = 5 bytes, limit = 4 -> keep "aa", hide 3.
+        let (shown, hidden) = escape_and_cap("aa中", 4, false);
+        assert_eq!(shown, "aa");
+        assert_eq!(hidden, Some(3));
+
+        // 4-byte char '🦀' across the limit: "aa🦀" = 6 bytes, limit = 5 -> keep "aa", hide 4.
+        let (shown, hidden) = escape_and_cap("aa🦀", 5, false);
+        assert_eq!(shown, "aa");
+        assert_eq!(hidden, Some(4));
+
+        // Hidden char whose escape is 8 bytes: "aa\u{202E}bb" = 7 original bytes.
+        // At limit 6, must not cut inside "\u{202E}"; keeps "aa", hides 5 original bytes ("\u{202E}bb").
+        let (shown, hidden) = escape_and_cap("aa\u{202E}bb", 6, false);
+        assert_eq!(shown, "aa");
+        assert_eq!(hidden, Some(5));
+
+        // At limit 10, whole "aa\u{202E}" (10 escaped bytes) fits, hiding 2 original bytes ("bb").
+        let (shown, hidden) = escape_and_cap("aa\u{202E}bb", 10, false);
+        assert_eq!(shown, "aa\\u{202E}");
+        assert_eq!(hidden, Some(2));
+
+        // Escaped literal backslash before u{ stays whole across the limit.
+        let (shown, hidden) = escape_and_cap("a\\u{202E}", 3, false);
+        assert_eq!(shown, "a");
+        assert_eq!(hidden, Some(8));
     }
 
     #[test]
     fn exhaustive_unicode_scalar_property_leaves_no_disguised_control() {
         let mut buf = [0_u8; 4];
         for ch in '\0'..=char::MAX {
-            let escaped = escape_hidden_controls(ch.encode_utf8(&mut buf));
+            let s = ch.encode_utf8(&mut buf);
+            let escaped = escape_one_line(s);
             assert!(
                 escaped.chars().all(|out| !is_disguised_control(out)),
                 "U+{:04X} survived escaping as {escaped:?}",
@@ -786,6 +1041,13 @@ mod escape_tests {
                 assert!(
                     escaped.starts_with("\\u{") && escaped.ends_with('}'),
                     "U+{:04X} was stripped instead of visibly escaped: {escaped:?}",
+                    ch as u32
+                );
+            }
+            if ch.is_whitespace() && ch != ' ' {
+                assert!(
+                    escaped.starts_with("\\u{") && escaped.ends_with('}'),
+                    "White_Space U+{:04X} was not escaped in one-line mode: {escaped:?}",
                     ch as u32
                 );
             }

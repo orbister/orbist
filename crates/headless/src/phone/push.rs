@@ -113,6 +113,11 @@ fn cut(text: &str, limit: usize) -> String {
     format!("{whole}…")
 }
 
+fn clean(text: &str) -> String {
+    orbist_trace::skip!("Redacts and escapes push notification text once before truncation");
+    orbist_engine::desktop::escape_one_line(&orbist_engine::desktop::scrubbed(text))
+}
+
 fn title(card: &CardView, view: &PhoneView) -> String {
     orbist_trace::skip!("Read-only notification title without card contents");
     let ask = match card.kind {
@@ -134,7 +139,7 @@ fn title(card: &CardView, view: &PhoneView) -> String {
         .and_then(|task| view.projects.iter().find(|held| held.id == task.project));
     let title = project.map_or_else(
         || ask.to_owned(),
-        |project| format!("{ask} · {}", project.name),
+        |project| format!("{ask} · {}", clean(&project.name)),
     );
     cut(&title, TITLE)
 }
@@ -246,7 +251,7 @@ impl Notifier {
                     kind: PushKind::Card,
                     card: card_id(card),
                     title: title(card, view),
-                    text: cut(&card.lead, TEXT),
+                    text: cut(&clean(&card.lead), TEXT),
                     push: push.clone(),
                 };
                 if let Some(post) = Self::outgoing(phone, registration, RelayPath::Push, &payload) {

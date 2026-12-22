@@ -46,11 +46,29 @@ object PhoneCardDetails {
             ?: fallback.trim().ifEmpty { "computer" }
 
     /**
-     * Returns a valid epoch-millisecond timestamp for formatting, or null for missing,
-     * zero, negative, or non-finite values.
+     * Checked conversion from a JSON numeric Double to a strictly positive Long.
+     * Rejects missing, zero, negative, non-finite, and overflowing values (such as 1e30).
      */
-    fun validTimestampMs(raw: Double?): Long? =
-        raw?.takeIf { it.isFinite() && it > 0.0 }?.toLong()
+    fun positiveLong(raw: Double?): Long? {
+        if (raw == null || !raw.isFinite() || raw <= 0.0 || raw >= Long.MAX_VALUE.toDouble()) return null
+        val value = raw.toLong()
+        return value.takeIf { it > 0L }
+    }
+
+    /**
+     * Returns a valid epoch-millisecond timestamp for formatting, or null for missing,
+     * zero, negative, non-finite, or overflowing values.
+     */
+    fun validTimestampMs(raw: Double?): Long? = positiveLong(raw)
+
+    /**
+     * Effective timestamp for ordering cards: future timestamps are treated as [nowMs]
+     * so a future-dated card cannot stay pinned above newer real cards forever.
+     */
+    fun orderTimestampMs(atMs: Long?, nowMs: Long): Long {
+        if (atMs == null || atMs <= 0L) return 0L
+        return minOf(atMs, nowMs)
+    }
 
     /**
      * Returns true when [atMs] lies strictly in the future relative to [nowMs].

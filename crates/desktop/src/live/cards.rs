@@ -48,11 +48,20 @@ fn localized_lead(row: &CardView) -> Option<String> {
 pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
     orbist_trace::skip!("Pure card presentation; decisions are traced on submission");
     let card = |chip| {
-        Card::new(&row.id, chip, title, byline)
-            .lead(localized_lead(row).as_deref().unwrap_or(&row.lead))
+        let title = orbist_engine::desktop::escape_one_line(title);
+        let byline = orbist_engine::desktop::escape_one_line(byline);
+        let lead = orbist_engine::desktop::escape_multiline(
+            localized_lead(row).as_deref().unwrap_or(&row.lead),
+        );
+        let command = row
+            .command
+            .as_deref()
+            .map(orbist_engine::desktop::escape_multiline);
+        Card::new(&row.id, chip, &title, &byline)
+            .lead(&lead)
             .task(&row.task)
             .risk(row.risk.as_deref())
-            .command(row.command.as_deref())
+            .command(command.as_deref())
     };
     match row.kind {
         CardKind::Question => card(Chip::Decision)

@@ -161,4 +161,59 @@ class PhoneCardDetailsTest {
         assertNull(untrimmed.approvalCommandTruncatedBytes)
         assertNull(untrimmed.approvalFolderTruncatedBytes)
     }
+
+    @Test
+    fun overflowingNumbersUseCheckedConversionWithoutCrashingOrSaturating() {
+        val overflow = cardOf(
+            """
+            {
+              "id": "t9/approval/overflow",
+              "taskId": "t9",
+              "cardKind": "approval",
+              "author": "firstmate",
+              "title": "Approval",
+              "body": "<p>x</p>",
+              "createdAt": 1e30,
+              "actions": [],
+              "commandTruncatedBytes": 1e30,
+              "folderTruncatedBytes": 1e308
+            }
+            """.trimIndent(),
+        )
+        assertNull(overflow.createdAtMs)
+        assertNull(overflow.approvalCommandTruncatedBytes)
+        assertNull(overflow.approvalFolderTruncatedBytes)
+        assertNull(PhoneCardDetails.positiveLong(1e30))
+        assertNull(PhoneCardDetails.positiveLong(Long.MAX_VALUE.toDouble()))
+        assertNull(PhoneCardDetails.positiveLong(Double.NaN))
+        assertNull(PhoneCardDetails.positiveLong(Double.POSITIVE_INFINITY))
+        assertNull(PhoneCardDetails.positiveLong(0.5))
+        assertEquals(42L, PhoneCardDetails.positiveLong(42.0))
+    }
+
+    @Test
+    fun futureDatedCardsAreTreatedAsNowForOrdering() {
+        val now = 1_735_000_000_000L
+        val future = cardOf(
+            """{"id":"future","taskId":"t1","cardKind":"question","author":"firstmate","title":"Future","body":"<p>x</p>","createdAt":${now + 86_400_000L},"actions":[]}""",
+        )
+        val current = cardOf(
+            """{"id":"now","taskId":"t1","cardKind":"question","author":"firstmate","title":"Now","body":"<p>x</p>","createdAt":$now,"actions":[]}""",
+        )
+        val older = cardOf(
+            """{"id":"older","taskId":"t1","cardKind":"question","author":"firstmate","title":"Older","body":"<p>x</p>","createdAt":${now - 60_000L},"actions":[]}""",
+        )
+        val ordered = PhoneConversation.waiting(listOf(future, older, current), nowMs = now)
+        assertEquals(listOf("now", "future", "older"), ordered.map { it.id })
+
+        val task = PhoneTask.read(
+            Json.parseToJsonElement(
+                """{"id":"t1","key":"global-t1","projectId":"global","parentId":null,"kind":"work","title":"Task","status":"open","createdAt":$now,"blockedBy":[]}""",
+            ),
+        )
+        assertEquals(
+            PhoneRowOpening.card("now"),
+            PhoneBoard.opening(task, listOf(future, current, older), canChange = false, nowMs = now),
+        )
+    }
 }
