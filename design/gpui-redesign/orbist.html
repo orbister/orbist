@@ -1857,7 +1857,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ...state.projects.map(item => [item.name + " first mate", "switch", item.id, item.id === "global" ? "pin" : "folder"]),
       ["Add project", "add", "", "plus"], ["Crew board", "board", "", "board"], ["Conversation", "history", "", "history"], ["Devices", "devices", "", "devices"], ["Settings", "settings", "", "settings"],
       ["First run · Another computer · One already running", "connect-desktop", "", "devices"],
-      ["Simulate service loss", "service-lost", "", "devices"], ["Simulate tailnet failure", "service-fallback", "", "devices"], ["Simulate unsent write", "service-unsent", "", "devices"]
+      ["Simulate service loss", "service-lost", "", "devices"], ["Simulate tailnet failure", "service-fallback", "", "devices"], ["Simulate unsent write", "service-unsent", "", "devices"],
+      ["Simulate saved data recovery (newer)", "store-recovery-newer", "", "devices"],
+      ["Simulate saved data recovery (upgrade unfinished)", "store-recovery-migration", "", "devices"],
+      ["Simulate saved data recovery (damaged)", "store-recovery-damaged", "", "devices"]
     ];
     const query = $("search-input").value.trim().toLowerCase();
     $("search-results").innerHTML = list.filter(([name]) => name.toLowerCase().includes(query)).map(([name, action, id, mark]) =>
@@ -1890,6 +1893,63 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   function retryService() {
     const working = Object.values(team).some(item => item.state === "working");
     showService(working && !serviceConfirming ? "fallback" : "restarting", working && !serviceConfirming);
+  }
+  function openStoreRecovery(kind, withBackup = true, confirmName = "") {
+    const copy = {
+      newer: {
+        title: "Update Orbist to open this data",
+        note: "This data uses format 2. This Orbist supports up to 1.",
+        detail: "store schema 2 is newer than the supported schema 1. Open with a compatible Orbist version",
+        main: "Check for updates",
+      },
+      migration: {
+        title: "Orbist did not finish updating saved data",
+        note: "",
+        detail: "migration from schema 1 to 2 failed and can be retried: interrupted before finishing",
+        main: "Try again",
+      },
+      damaged: {
+        title: "Orbist can't read its saved data",
+        note: "",
+        detail: "the store is damaged: invalid database header. Check a known-good backup",
+        main: withBackup ? "Restore a backup…" : "Open data folder",
+      },
+    }[kind];
+    const backups = [
+      { name: "orbist-v1-1766000000000.redb", info: "42 records · 128 KB" },
+      { name: "orbist-v1-1765913600000.redb", info: "39 records · 124 KB" },
+    ];
+    const status = '<p id="sr-status" class="quiet small" role="status" hidden></p>';
+    const chooser = kind === "damaged" && withBackup && !confirmName
+      ? `<div id="sr-chooser" class="stack" hidden><p class="quiet small">Verified backups. Choose a backup to review before restoring. Nothing changes until you confirm.</p>${backups.map(b => `<button class="list-row" type="button" data-sr-pick="${b.name}"><span class="grow">${escape(b.name)}</span><span class="quiet small">${escape(b.info)}</span></button>`).join("")}</div>`
+      : "";
+    const confirmBox = confirmName
+      ? `<div class="stack" id="sr-confirm"><p><strong>Restore this backup?</strong></p><p class="quiet small">Changes saved after this backup will be moved out of the way. Your current file will be kept in the backups folder before anything is replaced.</p><p class="small mono">${escape(confirmName)}</p><div class="row"><button class="button lava" type="button" id="sr-confirm-yes">Confirm restore</button><button class="button" type="button" id="sr-confirm-no">Cancel</button></div></div>`
+      : "";
+    const second = copy.main !== "Open data folder" ? '<button class="button" type="button" id="sr-open">Open data folder</button>' : "";
+    const exportBtn = kind !== "newer" && withBackup ? '<button class="button" type="button" id="sr-export">Export readable data</button>' : "";
+    modal(copy.title, `<div class="stack">
+      <p role="alert">Your files are unchanged. No tasks will start until this is fixed.</p>
+      ${copy.note ? `<p class="quiet small">${escape(copy.note)}</p>` : ""}
+      <div class="row">${'<button class="button" type="button" id="sr-main">' + escape(copy.main) + "</button>"}${second}${exportBtn}</div>
+      ${chooser}${confirmBox}${status}
+      <details><summary>Details</summary><div class="stack"><p class="small mono">${escape(copy.detail)}</p><p class="small mono">~/.local/state/orbist/coordinator/orbist.redb</p><button class="button" type="button" id="sr-copy">Copy</button></div></details>
+    </div>`, { label: "Saved data recovery" });
+    const say = text => { $("sr-status").hidden = false; $("sr-status").textContent = text; announce(text); };
+    $("sr-main").onclick = () => {
+      if (kind === "newer") say("No newer Orbist version is available yet.");
+      else if (kind === "migration") say("Retrying startup…");
+      else if (withBackup && $("sr-chooser")) $("sr-chooser").hidden = false;
+      else say("Opened ~/.local/state/orbist/coordinator");
+    };
+    if ($("sr-open")) $("sr-open").onclick = () => say("Opened ~/.local/state/orbist/coordinator");
+    if ($("sr-export")) $("sr-export").onclick = () => say("Saved readable records to orbist-export.json.");
+    $("sr-copy").onclick = () => { navigator.clipboard?.writeText(copy.detail); say("Copied details."); };
+    for (const btn of overlay.querySelectorAll("[data-sr-pick]")) {
+      btn.onclick = () => openStoreRecovery(kind, withBackup, btn.dataset.srPick);
+    }
+    if ($("sr-confirm-yes")) $("sr-confirm-yes").onclick = () => say("Restored backup. Previous file kept in backups/. Retrying startup…");
+    if ($("sr-confirm-no")) $("sr-confirm-no").onclick = () => openStoreRecovery(kind, withBackup, "");
   }
 
   const choices = ["Pair later", "Pair during first run"];
@@ -2725,6 +2785,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     "allow-desktop": () => decideDesktop(true),
     "refuse-desktop": () => decideDesktop(false),
     "service-lost": () => { $("overlay").close(); showService("lost"); },
+    "store-recovery-newer": () => openStoreRecovery("newer"),
+    "store-recovery-migration": () => openStoreRecovery("migration"),
+    "store-recovery-damaged": () => openStoreRecovery("damaged"),
     "service-fallback": () => { $("overlay").close(); showService("fallback"); },
     "service-retry": retryService,
     "service-keep": () => showService("fallback"),

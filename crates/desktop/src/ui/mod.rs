@@ -230,6 +230,8 @@ pub struct Shell {
     joining: Joining,
     query: Entity<InputState>,
     root_focus: FocusHandle,
+    recovery_title_focus: FocusHandle,
+    recovery_ui: RecoveryUiState,
     toolbar: top_bar::Toolbar,
     selected_result: usize,
     results_scroll: ScrollHandle,
@@ -281,6 +283,18 @@ fn restored(
     let draft = session.draft().to_owned();
     composer.update(cx, |composer, cx| composer.set_value(draft, window, cx));
     (session, resumed)
+}
+
+#[derive(Default)]
+pub(super) struct RecoveryUiState {
+    pub details_open: bool,
+    pub chooser_open: bool,
+    pub selected_backup: Option<String>,
+    pub status: Option<String>,
+    pub update_checking: bool,
+    pub show_releases: bool,
+    pub copied: bool,
+    pub focused_for: Option<String>,
 }
 
 pub(crate) struct Joining {
@@ -359,6 +373,8 @@ impl Shell {
             joining: Joining::new(window, cx),
             query,
             root_focus: cx.focus_handle(),
+            recovery_title_focus: cx.focus_handle(),
+            recovery_ui: RecoveryUiState::default(),
             toolbar: top_bar::Toolbar::new(cx),
             selected_result: 0,
             results_scroll: ScrollHandle::new(),
@@ -1967,7 +1983,7 @@ impl Shell {
         orbist_trace::skip!("Dispatches data recovery and destructive confirmation intents");
         match intent {
             Intent::ToggleRecoveryGuide => {
-                self.pages.recovery_guide = !self.pages.recovery_guide;
+                self.recovery_ui.details_open = !self.recovery_ui.details_open;
                 cx.notify();
                 true
             }
@@ -2977,6 +2993,124 @@ impl Shell {
         }
         self.composer.focus_handle(cx).focus(window, cx);
     }
+
+    pub(super) fn check_recovery_updates(&mut self, cx: &mut Context<Self>) {
+        if self.recovery_ui.update_checking {
+            return;
+        }
+        let prefs = self.updates.prefs.clone();
+        self.recovery_ui.update_checking = true;
+        self.recovery_ui.show_releases = false;
+        self.recovery_ui.status = Some(tr!("Checking for updates…").to_owned());
+        orbist_trace::event!("desktop.recovery_check_updates");
+        cx.notify();
+        let task = cx.background_spawn(async move { crate::updates::check(&prefs) });
+        cx.spawn(async move |shell, cx| {
+            let result = task.await;
+            let _updated = shell.update(cx, |shell, cx| {
+                shell.recovery_ui.update_checking = false;
+                match result {
+                    Ok(Some((crate::updates::Banner::Available(upgrade, _), _))) => {
+                        let version = upgrade.version.trim_start_matches('v').to_owned();
+                        shell.recovery_ui.show_releases = true;
+                        shell.recovery_ui.status = Some(tr!(
+                            "Update available: v{version}. Download and install it, then reopen Orbist.",
+                            version = version
+                        ));
+                    }
+                    Ok(_) => {
+                        shell.recovery_ui.show_releases = true;
+                        shell.recovery_ui.status =
+                            Some(tr!("No newer Orbist version is available yet.").to_owned());
+                    }
+                    Err(_) => {
+                        shell.recovery_ui.show_releases = true;
+                        shell.recovery_ui.status = Some(
+                            tr!("Could not check for updates. Open releases or check your connection.")
+                                .to_owned(),
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn open_recovery_folder(&mut self, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.recovery_open_folder");
+        if let Err(error) = self.workspace.open_recovery_folder() {
+            self.recovery_ui.status =
+                Some(tr!("Could not open the data folder: {error}", error = error));
+        }
+        cx.notify();
+    }
+
+    pub(super) fn export_recovery_readable(&mut self, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.recovery_export_clicked");
+        match self.workspace.export_recovery_readable() {
+            Ok((path, exported, skipped)) => {
+                self.recovery_ui.status = Some(tr!(
+                    "Saved readable records to {path} ({exported} saved, {skipped} skipped).",
+                    path = path,
+                    exported = exported,
+                    skipped = skipped
+                ));
+            }
+            Err(error) => {
+                self.recovery_ui.status =
+                    Some(tr!("Could not export readable data: {error}", error = error));
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn restore_recovery_backup(&mut self, backup_path: String, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.recovery_restore_confirmed");
+        match self.workspace.restore_recovery_backup(&backup_path) {
+            Ok(preserved) => {
+                self.recovery_ui.chooser_open = false;
+                self.recovery_ui.selected_backup = None;
+                self.recovery_ui.status = Some(if preserved.is_empty() {
+                    tr!("Restored backup. Retrying startup…").to_owned()
+                } else {
+                    tr!(
+                        "Restored backup. Previous file kept at {path}. Retrying startup…",
+                        path = preserved
+                    )
+                });
+            }
+            Err(error) => {
+                self.recovery_ui.status =
+                    Some(tr!("Could not restore backup: {error}", error = error));
+            }
+        }
+        cx.notify();
+    }
+
+    fn render_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        orbist_trace::skip!("Selects the active top-level screen for rendering");
+        if let Some(recovery) = self.workspace.store_recovery() {
+            let key = format!("{:?}:{}", recovery.kind, recovery.preserved);
+            if self.recovery_ui.focused_for.as_deref() != Some(key.as_str()) {
+                self.recovery_ui.focused_for = Some(key);
+                let handle = self.recovery_title_focus.clone();
+                window.defer(cx, move |window, cx| {
+                    handle.focus(window, cx);
+                });
+            }
+            views::store_recovery(self, &recovery, cx)
+        } else {
+            self.recovery_ui.focused_for = None;
+            if self.session.in_first_run() {
+                first_run::view(self, cx)
+            } else if self.session.overlay() == Some(&Overlay::Settings) {
+                settings_page::view(self, window, cx)
+            } else {
+                chrome::main_view(self, window, cx)
+            }
+        }
+    }
 }
 
 impl Render for Shell {
@@ -2987,15 +3121,7 @@ impl Render for Shell {
         if cx.reduce_motion() {
             self.changes.clear();
         }
-        let body = if let Some(recovery) = self.workspace.store_recovery() {
-            views::store_recovery(self, &recovery, cx)
-        } else if self.session.in_first_run() {
-            first_run::view(self, cx)
-        } else if self.session.overlay() == Some(&Overlay::Settings) {
-            settings_page::view(self, window, cx)
-        } else {
-            chrome::main_view(self, window, cx)
-        };
+        let body = self.render_body(window, cx);
         let overlay = match self.session.overlay() {
             Some(Overlay::Search) => Some(search_panel::view(self, cx)),
             Some(Overlay::Cards) if matches!(self.session.stage(), Stage::Viewer(_)) => None,

@@ -167,6 +167,17 @@ pub fn open_url(url: &str) -> io::Result<()> {
     result
 }
 
+pub fn open_folder(path: &Path) -> io::Result<()> {
+    if !path.is_dir() {
+        let error = io::Error::new(io::ErrorKind::NotFound, "folder does not exist");
+        orbist_trace::event!("folder.open", "opened": false);
+        return Err(error);
+    }
+    let result = open_commands(open::commands(path), orbist_trace::enabled());
+    orbist_trace::event!("folder.open", "opened": result.is_ok());
+    result
+}
+
 pub fn open_browser(url: &str) {
     orbist_trace::skip!("open_url records the browser.open outcome");
     drop(open_url(url));

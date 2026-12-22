@@ -242,6 +242,64 @@ fn settings_state(name: &str) -> Option<State> {
     None
 }
 
+fn recovery_fixture(
+    kind: crate::model::StoreRecoveryKind,
+    with_backups: bool,
+) -> FixtureWorkspace {
+    orbist_trace::skip!("Builds a static store recovery fixture for offscreen snapshots");
+    let (detail, schema_found, readable_records) = match kind {
+        crate::model::StoreRecoveryKind::Newer => (
+            "store schema 2 is newer than the supported schema 1. Open with a compatible Orbist version",
+            Some(2),
+            0,
+        ),
+        crate::model::StoreRecoveryKind::Migration => (
+            "migration from schema 1 to 2 failed and can be retried: interrupted before finishing",
+            Some(1),
+            42,
+        ),
+        crate::model::StoreRecoveryKind::Damaged => (
+            "the store is damaged: invalid database header. Check a known-good backup",
+            None,
+            if with_backups { 18 } else { 0 },
+        ),
+    };
+    let backups = if with_backups {
+        vec![
+            crate::model::RecoveryBackup {
+                path: "/home/user/.local/state/orbist/coordinator/backups/orbist-v1-1766000000000.redb".to_owned(),
+                name: "orbist-v1-1766000000000.redb".to_owned(),
+                schema: 1,
+                record_count: 42,
+                modified_unix_secs: 1_766_000_000,
+                byte_len: 131_072,
+            },
+            crate::model::RecoveryBackup {
+                path: "/home/user/.local/state/orbist/coordinator/backups/orbist-v1-1765913600000.redb".to_owned(),
+                name: "orbist-v1-1765913600000.redb".to_owned(),
+                schema: 1,
+                record_count: 39,
+                modified_unix_secs: 1_765_913_600,
+                byte_len: 126_976,
+            },
+        ]
+    } else {
+        Vec::new()
+    };
+    FixtureWorkspace::sample().with_store_recovery(crate::model::StoreRecovery {
+        kind,
+        detail: detail.to_owned(),
+        preserved: "/home/user/.local/state/orbist/coordinator/orbist.redb".to_owned(),
+        data_dir: "/home/user/.local/state/orbist/coordinator".to_owned(),
+        schema_found,
+        schema_supported: 1,
+        backups,
+        readable_records,
+        folder_writable: true,
+        disk_full: false,
+    })
+}
+
 fn state(name: &str) -> anyhow::Result<State> {
     orbist_trace::skip!("Selects a static snapshot fixture without network access");
     if let Some(state) = card_state(name)
@@ -335,6 +393,28 @@ fn state(name: &str) -> anyhow::Result<State> {
             state.workspace.settings_data.set_appearance(appearance);
             state
         }
+        "store-recovery-newer" => State {
+            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Newer, false),
+            ..main_state()
+        },
+        "store-recovery-migration" => State {
+            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Migration, true),
+            ..main_state()
+        },
+        "store-recovery-damaged" => State {
+            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Damaged, true),
+            ..main_state()
+        },
+        "store-recovery-damaged-de" => State {
+            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Damaged, true),
+            prepare: Some(|shell, window, cx| shell.run_setting(&Intent::Size(150), window, cx)),
+            ..main_state()
+        },
+        "store-recovery-damaged-ar" => State {
+            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Damaged, false),
+            prepare: Some(|shell, window, cx| shell.run_setting(&Intent::Size(150), window, cx)),
+            ..main_state()
+        },
         _ => bail!("unknown fixture state {name}"),
     })
 }
@@ -356,11 +436,19 @@ pub fn capture(name: &str, output: &Path, width: f32, height: f32) -> anyhow::Re
     })?;
     if matches!(
         name,
-        "settings-schedule-preview-long" | "settings-keyboard-de" | "settings-panels-de"
+        "settings-schedule-preview-long"
+            | "settings-keyboard-de"
+            | "settings-panels-de"
+            | "store-recovery-damaged-de"
     ) {
         let sources = state.workspace.sources();
         let mut appearance = sources.appearance();
         "Deutsch".clone_into(&mut appearance.language);
+        sources.set_appearance(appearance);
+    } else if name == "store-recovery-damaged-ar" {
+        let sources = state.workspace.sources();
+        let mut appearance = sources.appearance();
+        "العربية".clone_into(&mut appearance.language);
         sources.set_appearance(appearance);
     }
     let window = cx.open_window(size(px(width), px(height)), |window, cx| {

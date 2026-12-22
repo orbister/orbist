@@ -705,19 +705,25 @@ fn order_cards(
     });
 }
 
-fn classify_store_recovery(reason: &str) -> Option<StoreRecoveryKind> {
+fn looks_like_store_error(reason: &str) -> bool {
     orbist_trace::skip!("Pure classification of store startup failure text");
-    if reason.contains("is newer than the supported schema") {
-        Some(StoreRecoveryKind::Newer)
-    } else if reason.contains("migration from schema") {
-        Some(StoreRecoveryKind::Migration)
-    } else if reason.contains("the store is damaged")
+    reason.contains("is newer than the supported schema")
+        || reason.contains("migration from schema")
+        || reason.contains("the store is damaged")
         || reason.contains("store database error")
         || reason.contains("manual recovery")
-    {
-        Some(StoreRecoveryKind::Damaged)
-    } else {
-        None
+        || reason.contains("store I/O error")
+        || reason.contains(".migrating")
+}
+
+fn recovery_kind_of(cause: orbist_store::recovery::RecoveryCause) -> StoreRecoveryKind {
+    orbist_trace::skip!("Maps store recovery cause to desktop model kind");
+    match cause {
+        orbist_store::recovery::RecoveryCause::NewerSchema { .. } => StoreRecoveryKind::Newer,
+        orbist_store::recovery::RecoveryCause::UnfinishedUpgrade { .. } => {
+            StoreRecoveryKind::Migration
+        }
+        orbist_store::recovery::RecoveryCause::Damaged => StoreRecoveryKind::Damaged,
     }
 }
 
@@ -755,6 +761,7 @@ pub struct LiveWorkspace {
     shown: Option<LocalView>,
     version: u64,
     service: Option<ServiceNotice>,
+    recovery_cache: std::cell::RefCell<Option<((u64, String), Option<StoreRecovery>)>>,
 }
 
 impl LiveWorkspace {
@@ -853,6 +860,7 @@ impl LiveWorkspace {
             shown,
             version,
             service,
+            recovery_cache: std::cell::RefCell::new(None),
         };
         workspace.read();
         workspace
@@ -1648,14 +1656,109 @@ impl Workspace for LiveWorkspace {
     }
 
     fn store_recovery(&self) -> Option<StoreRecovery> {
-        orbist_trace::skip!("Pure classification of local service startup store errors");
-        let reason = self.home.link.mirror().refused.clone()?;
-        let kind = classify_store_recovery(&reason)?;
-        Some(StoreRecovery {
-            kind,
-            detail: reason,
-            preserved: self.home.folder.join("orbist.redb").display().to_string(),
-        })
+        orbist_trace::skip!("Cached read-only inspection of local store recovery errors");
+        let mirror = self.home.link.mirror();
+        let reason = mirror.refused.clone()?;
+        let cache_key = (mirror.version, reason.clone());
+        drop(mirror);
+        if let Some((cached_key, cached)) = self.recovery_cache.borrow().as_ref()
+            && cached_key == &cache_key
+        {
+            return cached.clone();
+        }
+        let store_path = self.home.folder.join("orbist.redb");
+        let text_match = looks_like_store_error(&reason);
+        let result = if text_match || store_path.exists() {
+            let report = orbist_store::recovery::inspect(
+                &store_path,
+                orbist_store::CURRENT_SCHEMA,
+                Some(&reason),
+            );
+            let disk_match = matches!(
+                report.plan.cause,
+                orbist_store::recovery::RecoveryCause::NewerSchema { .. }
+            ) || report.staging_blocked
+                || (report.schema_found.is_none() && report.readable_records == 0);
+            if text_match || disk_match {
+                Some(StoreRecovery {
+                    kind: recovery_kind_of(report.plan.cause),
+                    detail: report.detail,
+                    preserved: store_path.display().to_string(),
+                    data_dir: self.home.folder.display().to_string(),
+                    schema_found: report.schema_found,
+                    schema_supported: report.schema_supported,
+                    backups: report
+                        .backups
+                        .into_iter()
+                        .map(|backup| crate::model::RecoveryBackup {
+                            path: backup.path.display().to_string(),
+                            name: backup.name,
+                            schema: backup.schema,
+                            record_count: backup.record_count,
+                            modified_unix_secs: backup.modified_unix_secs,
+                            byte_len: backup.byte_len,
+                        })
+                        .collect(),
+                    readable_records: report.readable_records,
+                    folder_writable: report.folder_writable,
+                    disk_full: report.disk_full,
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        *self.recovery_cache.borrow_mut() = Some((cache_key, result.clone()));
+        result
+    }
+
+    fn open_recovery_folder(&self) -> Result<(), String> {
+        orbist_trace::skip!("Opens the local store folder via the engine platform opener");
+        orbist_engine::execution::open_folder(&self.home.folder).map_err(|error| error.to_string())
+    }
+
+    fn restore_recovery_backup(&self, backup_path: &str) -> Result<String, String> {
+        let store_path = self.home.folder.join("orbist.redb");
+        let backup = Path::new(backup_path);
+        let receipt = orbist_store::recovery::restore_backup(
+            &store_path,
+            backup,
+            orbist_store::CURRENT_SCHEMA,
+            orbist_store::recovery::RestoreConfirmation::Confirmed {
+                store: &store_path,
+                backup,
+            },
+        )
+        .map_err(|error| error.to_string())?;
+        orbist_trace::event!(
+            "desktop.recovery_restored",
+            "records": receipt.restored_records,
+            "preserved": receipt.preserved_original.is_some()
+        );
+        *self.recovery_cache.borrow_mut() = None;
+        self.home.link.retry();
+        Ok(receipt
+            .preserved_original
+            .map_or_else(String::new, |path| path.display().to_string()))
+    }
+
+    fn export_recovery_readable(&self) -> Result<(String, usize, usize), String> {
+        let store_path = self.home.folder.join("orbist.redb");
+        let dest = orbist_store::recovery::default_export_path(&store_path)
+            .map_err(|error| error.to_string())?;
+        let receipt = orbist_store::recovery::export_readable(&store_path, &dest)
+            .map_err(|error| error.to_string())?;
+        orbist_trace::event!(
+            "desktop.recovery_exported",
+            "exported": receipt.exported,
+            "skipped": receipt.skipped
+        );
+        Ok((
+            receipt.path.display().to_string(),
+            receipt.exported,
+            receipt.skipped,
+        ))
     }
 
     fn preview_retain(&self, scope: &str, older_than: u64) -> Result<usize, String> {
@@ -1682,6 +1785,7 @@ impl Workspace for LiveWorkspace {
 
     fn retry_service(&self) {
         orbist_trace::event!("desktop.service_retry");
+        *self.recovery_cache.borrow_mut() = None;
         self.home.link.retry();
     }
 

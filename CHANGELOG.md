@@ -19,6 +19,10 @@
 
 ### Desktop
 
+#### Fixes
+
+- **Saved data recovery** — Show a cause-specific title and working action for newer data (`Check for updates`), unfinished upgrades (`Try again`), and damaged data (`Restore a backup…` when a verified copy exists, otherwise `Open data folder`). Confirm restores before replacing data, preserve the original in `backups/`, offer read-only export when records remain readable, and keep technical details under a collapsible **Details** section with Copy.
+
 - Keyboard settings name shortcut conflicts and let you reassign a key or test it safely. Panels previews changes on this computer and adapts to narrow windows.
 - Settings search, automation tabs, draft status, conditions and weekday labels follow the selected language.
 

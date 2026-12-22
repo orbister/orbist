@@ -160,6 +160,12 @@ On the home computer, **Settings → Devices** shows the fingerprint and request
 
 The preview simulates both computers independently. Use `demo-home` as the sample link. Reload to reset the Worker request.
 
+### Saved data recovery
+
+When saved data cannot be opened, show a centered recovery card using today's surface styling with no layout redesign and no device picker. Give each cause its own title and one primary action that works: **Update Orbist to open this data** (`Check for updates` + `Open data folder`) for newer data, **Orbist did not finish updating saved data** (`Try again` + `Open data folder`) for an unfinished upgrade, and **Orbist can't read its saved data** (`Restore a backup…` + `Open data folder`, or only `Open data folder` when no verified copy exists or the folder is read-only) for damaged data. Put the single line `Your files are unchanged. No tasks will start until this is fixed.` under every title. When records remain readable and the folder is writable, offer `Export readable data` read-only. Choosing `Restore a backup…` lists verified copies with time and record count, requires confirmation showing what may be lost, and preserves the original file in `backups/` before replacing it. Keep the technical reason and path inside a collapsed **Details** disclosure with Copy. Focus starts on the title and the reason uses the alert role.
+
+States: `store-recovery-newer`, `store-recovery-migration`, `store-recovery-damaged`, `store-recovery-damaged-de`, `store-recovery-damaged-ar`.
+
 ### Personal cloud
 
 Keep this inside Settings → Devices. No web dashboard. The Personal cloud row shows the current primary and last confirmed sync. Open it for one choice of Local (default), Orbist Managed, Cloudflare or Docker. Local keeps work on the computer and makes no cloud recovery promise. For a remote primary show its destination and what will sync before enabling encrypted sync. Collect only missing configuration. Keep advanced overrides collapsed, showing what inherits the primary and how to reset an exception.

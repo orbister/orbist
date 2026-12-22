@@ -105,7 +105,7 @@ pub use native::{
     claude_hooks_config, codex_ask, codex_hooks_config, converse, native_launch, opencode_bridge,
     summarize_ask, system1_context, write_opencode_bridge,
 };
-pub use opener::{open_browser, open_url};
+pub use opener::{open_browser, open_folder, open_url};
 pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
 pub use pi::{pi_launch, pi_reference, prepare_pi_home};
 pub use placement::{Machine, Need, Placed, Unplaced, place};

@@ -1,11 +1,12 @@
 use std::{
     fs::{self, File},
+    io,
     path::Path,
 };
 
 use redb::{Database, ReadOnlyDatabase, ReadableDatabase, ReadableTable, TableDefinition};
 
-use crate::{Change, Migration, Record, Scope, StoreError, records};
+use crate::{Change, Migration, Record, Scope, StoreError, records, recovery};
 
 const META: TableDefinition<&str, u64> = TableDefinition::new("meta");
 const SCHEMA_KEY: &str = "schema";
@@ -43,21 +44,40 @@ pub(crate) fn prepare(
     migrations: &[Migration],
 ) -> Result<(), StoreError> {
     if !path.try_exists()? {
+        crate::remove_if_present(staging)?;
         create(staging, supported(migrations))?;
         return publish(staging, path);
     }
-    let found = version(path, staging)?;
+    let probe = crate::sibling(path, "probe");
+    let found = version(path, &probe)?;
     let supported = supported(migrations);
     if found > supported {
         return Err(StoreError::Newer { found, supported });
     }
     if found < supported {
+        crate::remove_if_present(staging)?;
         fs::copy(path, staging)?;
         if let Err(error) = migrate(staging, found, migrations) {
-            fs::remove_file(staging)?;
+            drop(fs::remove_file(staging));
             return Err(error);
         }
+        if let Err(error) = recovery::create_backup(path, supported) {
+            drop(fs::remove_file(staging));
+            return Err(match error {
+                recovery::RestoreError::Io { source, .. } => StoreError::Io(source),
+                recovery::RestoreError::Store(err) => err,
+                other => StoreError::Damaged(other.to_string()),
+            });
+        }
         publish(staging, path)?;
+    } else if fs::symlink_metadata(staging).is_ok() {
+        crate::remove_if_present(staging).map_err(|error| match error {
+            StoreError::Io(io_err) => StoreError::Io(io::Error::new(
+                io_err.kind(),
+                format!("{}: {io_err}", staging.display()),
+            )),
+            other => other,
+        })?;
     }
     Ok(())
 }

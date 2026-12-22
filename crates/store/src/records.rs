@@ -153,3 +153,35 @@ pub(crate) fn read_prefix(
     }
     Ok(records)
 }
+
+pub(crate) fn read_lossy(
+    transaction: &ReadTransaction,
+    scope: Scope,
+) -> Result<(Vec<Record>, usize), StoreError> {
+    orbist_trace::skip!("Best-effort read-only scan of one scope for readable recovery export");
+    let table = match transaction.open_table(RECORDS) {
+        Ok(table) => table,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok((Vec::new(), 0)),
+        Err(error) => return Err(StoreError::database(error)),
+    };
+    let mut records = Vec::new();
+    let mut skipped = 0usize;
+    let range = table
+        .range((scope.name(), "")..)
+        .map_err(StoreError::database)?;
+    for entry in range {
+        let Ok((key, value)) = entry else {
+            skipped = skipped.saturating_add(1);
+            break;
+        };
+        let (entry_scope, _) = key.value();
+        if entry_scope != scope.name() {
+            break;
+        }
+        match serde_json::from_slice::<Record>(value.value()) {
+            Ok(record) => records.push(record),
+            Err(_) => skipped = skipped.saturating_add(1),
+        }
+    }
+    Ok((records, skipped))
+}

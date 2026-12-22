@@ -452,10 +452,24 @@ def participation(page):
     expect(page.locator("#overlay")).to_contain_text("Pinned · Build host · Held")
 
 
+def store_recovery(page):
+    page.keyboard.press("Control+k")
+    page.fill("#search-input", "damaged")
+    page.click('[data-action="store-recovery-damaged"]')
+    expect(page.locator("#overlay")).to_contain_text("Orbist can't read its saved data")
+    expect(page.locator("#sr-main")).to_have_text("Restore a backup…")
+    page.click("#sr-main")
+    expect(page.locator("#sr-chooser")).to_be_visible()
+    page.locator("[data-sr-pick]").first.click()
+    expect(page.locator("#sr-confirm")).to_be_visible()
+    page.click("#sr-confirm-yes")
+    expect(page.locator("#sr-status")).to_contain_text("Restored backup")
+
+
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=which("chromium"))
-        for journey in (settings_navigation, narrow_navigation_real_fonts, settings_search, keyboard_search, appearance_preview, automation_preview, secret_confirmation, unavailable_remote_pages, composer_placement, device_scope, updates, keyboard, legacy, managed_limits, configuration, preferences, move, stop, devices, approval, participation):
+        for journey in (settings_navigation, narrow_navigation_real_fonts, settings_search, keyboard_search, appearance_preview, automation_preview, secret_confirmation, unavailable_remote_pages, composer_placement, device_scope, updates, keyboard, legacy, managed_limits, configuration, preferences, move, stop, devices, approval, participation, store_recovery):
             errors = []
             page = start(browser, errors)
             try:
