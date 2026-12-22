@@ -141,12 +141,6 @@ pub(super) fn handle(
     request: Request,
 ) -> Result<Value, String> {
     orbist_trace::skip!("Navigation and summary commits record the action");
-    if desktop::task_of(home, agent)
-        .map_err(text)?
-        .is_none_or(|task| task.target != NavigationTarget::Global)
-    {
-        return Err("Only Global can manage projects".into());
-    }
     let Request {
         action,
         name,
