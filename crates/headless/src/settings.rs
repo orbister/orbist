@@ -761,14 +761,6 @@ fn skills_folder_program(platform: work::Platform) -> &'static str {
     }
 }
 
-#[cfg(all(test, windows))]
-fn skills_folder_command(platform: work::Platform, absolute_dir: &Path) -> std::process::Command {
-    orbist_trace::skip!("Builds the file manager command for an absolute skills folder");
-    let mut command = std::process::Command::new(skills_folder_program(platform));
-    command.arg(absolute_dir);
-    command
-}
-
 fn spawn_and_reap(
     command: &mut std::process::Command,
 ) -> std::io::Result<std::thread::JoinHandle<()>> {
@@ -2310,21 +2302,17 @@ mod tests {
     fn real_skills_folder_opener_reaps_child_on_windows() -> Result<(), Box<dyn std::error::Error>>
     {
         let temp = tempfile::tempdir()?;
-        let out = temp.path().join("arg.txt");
         let data = temp.path().join("-skills with spaces");
         let expected_dir = std::path::absolute(data.join("skills"))?;
-        std::fs::create_dir_all(&expected_dir)?;
-        let mut command = std::process::Command::new("cmd");
-        command
-            .arg("/C")
-            .arg("echo %~1>%ORBIST_STUB_OUT%")
-            .arg(&expected_dir)
-            .env("ORBIST_STUB_OUT", &out);
-        let handle = spawn_and_reap(&mut command)?;
-        handle.join().map_err(|_| "reaper thread panicked")?;
-        assert!(out.is_file());
-        let command = skills_folder_command(work::Platform::Windows, &expected_dir);
-        assert_eq!(command.get_program(), std::ffi::OsStr::new("explorer"));
+        let (reply, reaper) =
+            open_skills_folder_with_program(&data, work::Platform::Windows, false, |_| "attrib")?;
+        assert_eq!(reply["opened"], json!(true));
+        assert_eq!(reply["path"], json!(expected_dir.to_string_lossy()));
+        reaper
+            .ok_or("no reaper for a started opener")?
+            .join()
+            .map_err(|_| "reaper thread panicked")?;
+        assert_eq!(skills_folder_program(work::Platform::Windows), "explorer");
         Ok(())
     }
 
