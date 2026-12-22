@@ -13,7 +13,13 @@ type Messages = BTreeMap<String, String>;
 
 fn messages(source: &str) -> Result<Messages, String> {
     let mut found = Messages::new();
-    for line in source.lines().filter(|line| line.starts_with('"')) {
+    let lines = source
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with("_version:"));
+    for line in lines {
+        if !line.starts_with('"') {
+            return Err(format!("unreadable locale line {line:?}"));
+        }
         let entry: Messages = serde_json::from_str(&format!("{{{line}}}"))
             .map_err(|error| format!("unreadable locale line {line:?}: {error}"))?;
         for (key, value) in entry {
@@ -153,19 +159,88 @@ fn tagged(source: &str) -> BTreeSet<(&str, &str)> {
         .collect()
 }
 
+fn changelog_problems(source: &str) -> Vec<String> {
+    let mut path: Vec<&str> = Vec::new();
+    let (mut headings, mut entries) = (BTreeSet::new(), BTreeSet::new());
+    let mut problems = Vec::new();
+    for line in source.lines() {
+        let level = line.bytes().take_while(|byte| *byte == b'#').count();
+        if level > 0 {
+            path.truncate(level - 1);
+            path.push(line);
+            if !headings.insert(path.clone()) {
+                problems.push(format!("{line:?} appears twice in one section"));
+            }
+        } else if line.starts_with("- ")
+            && !entries.insert((path.iter().take(3).copied().collect::<Vec<_>>(), line))
+        {
+            problems.push(format!("{line:?} appears twice"));
+        }
+    }
+    problems
+}
+
+fn unmatched(
+    source: &str,
+    english: &Messages,
+    translated: &BTreeMap<String, Messages>,
+) -> Vec<String> {
+    tagged(source)
+        .into_iter()
+        .filter(|(code, key)| {
+            !english.contains_key(*key)
+                || translated
+                    .get(*code)
+                    .is_some_and(|messages| messages.get(*key).is_some_and(|value| value != key))
+        })
+        .map(|(code, key)| format!("{code}: {key}"))
+        .collect()
+}
+
+fn grown(
+    root: &Path,
+    main: &str,
+    baseline: &BTreeSet<(&str, &str)>,
+) -> Result<Vec<String>, String> {
+    let base = super::verdicts::git(root, &["merge-base", "HEAD", main])?;
+    let path = format!("{base}:{DESKTOP}/{BASELINE}");
+    if super::verdicts::git(root, &["cat-file", "-e", &path]).is_err() {
+        return Ok(Vec::new());
+    }
+    let before = super::verdicts::git(root, &["show", &path])?;
+    let before = tagged(&before);
+    Ok(baseline
+        .difference(&before)
+        .map(|(code, key)| format!("{code}: {key}"))
+        .collect())
+}
+
 pub(super) fn check(root: &Path) -> Result<bool, String> {
     let desktop = root.join(DESKTOP);
     let read = |path: &str| super::read_text(&desktop.join(path));
     let english = messages(&read("locales/en.yml")?).map_err(|error| format!("en: {error}"))?;
-    let (reviewed, baseline) = (read(REVIEWED)?, read(BASELINE)?);
-    let (reviewed, baseline) = (tagged(&reviewed), tagged(&baseline));
+    let (reviewed_file, baseline_file) = (read(REVIEWED)?, read(BASELINE)?);
+    let (reviewed, baseline) = (tagged(&reviewed_file), tagged(&baseline_file));
     let known = |code, key| {
         reviewed.contains(&("*", key))
             || reviewed.contains(&(code, key))
             || baseline.contains(&(code, key))
     };
     let mut passed = true;
+    let main = super::verdicts::main_ref(root)?;
+    let grown = main.map(|main| grown(root, main, &baseline)).transpose()?;
+    for entry in grown.unwrap_or_default() {
+        eprintln!(
+            "{DESKTOP}/{BASELINE}: {entry:?} is new. Translate it: this list may only shrink"
+        );
+        passed = false;
+    }
+    for problem in changelog_problems(&super::read_text(&root.join("CHANGELOG.md"))?) {
+        eprintln!("CHANGELOG.md: {problem}");
+        passed = false;
+    }
     let mut remaining = 0;
+    let mut languages = BTreeMap::new();
     let mut codes: Vec<_> = fs::read_dir(desktop.join("locales"))
         .map_err(|error| format!("{DESKTOP}/locales: {error}"))?
         .filter_map(|entry| Some(entry.ok()?.path().file_stem()?.to_str()?.to_owned()))
@@ -183,6 +258,7 @@ pub(super) fn check(root: &Path) -> Result<bool, String> {
                 passed = false;
             }
         }
+        languages.insert(code.clone(), translated);
     }
     let list = read(LITERALS)?;
     let list = allowed(&list);
@@ -201,6 +277,16 @@ pub(super) fn check(root: &Path) -> Result<bool, String> {
         }
     }
     println!("{remaining} known translation gaps remain in {DESKTOP}/{BASELINE}");
+    for (path, source) in [(REVIEWED, &reviewed_file), (BASELINE, &baseline_file)] {
+        let unused = unmatched(source, &english, &languages);
+        if !unused.is_empty() {
+            println!(
+                "{DESKTOP}/{path}: remove {} unused entries: {}",
+                unused.len(),
+                unused.join("; ")
+            );
+        }
+    }
     if !passed {
         eprintln!(
             "Translate the text in every locale. Add only names and words that are the same in that language to {DESKTOP}/{REVIEWED}."
@@ -250,6 +336,70 @@ mod tests {
                 (2, "Auto (Orbist decides)".to_owned()),
                 (3, "Pinned".to_owned())
             ])
+        );
+    }
+
+    #[test]
+    fn a_line_that_is_not_a_translation_is_reported() {
+        assert!(messages("_version: 1\n\n\"Close\": \"Fermer\"\n").is_ok());
+        for source in [
+            "Close: Fermer\n",
+            "\"Close\": \"Fermer\n",
+            " \"Close\": \"Fermer\"\n",
+        ] {
+            assert!(messages(source).is_err(), "{source}");
+        }
+    }
+
+    #[test]
+    fn entries_repeated_by_a_merge_are_reported() {
+        let clean = "# Changelog\n\n## Unreleased\n\n### Desktop\n\n#### Fixes\n\n- One\n\n### Mobile\n\n#### Fixes\n\n- One\n";
+        assert_eq!(changelog_problems(clean), Vec::<String>::new());
+        let merged = clean.replacen("- One\n", "- One\n- Two\n- One\n\n#### Fixes\n\n- Two\n", 1);
+        assert_eq!(
+            changelog_problems(&merged),
+            [
+                "\"- One\" appears twice",
+                "\"#### Fixes\" appears twice in one section",
+                "\"- Two\" appears twice"
+            ]
+        );
+    }
+
+    #[test]
+    fn unused_allow_list_entries_are_listed() {
+        let english = map("\"Draft\": \"Draft\"\n\"Close\": \"Close\"\n");
+        let german = map("\"Close\": \"Schließen\"\n");
+        assert_eq!(
+            unmatched(
+                "de: Draft\nde: Close\n*: Gone\n",
+                &english,
+                &BTreeMap::from([("de".to_owned(), german)])
+            ),
+            ["*: Gone", "de: Close"]
+        );
+    }
+
+    #[test]
+    fn known_gaps_cannot_grow_past_the_branch_point() {
+        let folder = tempfile::tempdir().expect("temporary checkout");
+        let git = |args: &[&str]| {
+            let identity = ["-c", "user.name=Test", "-c", "user.email=test@example.org"];
+            super::super::verdicts::git(folder.path(), &[&identity[..], args].concat())
+                .expect("git")
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "start"]);
+        let gaps = BTreeSet::from([("de", "Draft"), ("fr", "Draft")]);
+        assert_eq!(grown(folder.path(), "main", &gaps), Ok(Vec::new()));
+        let list = folder.path().join(DESKTOP).join(BASELINE);
+        fs::create_dir_all(list.parent().expect("folder")).expect("folder");
+        fs::write(&list, "de: Draft\nde: Close\n").expect("list");
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "baseline"]);
+        assert_eq!(
+            grown(folder.path(), "main", &gaps),
+            Ok(vec!["fr: Draft".to_owned()])
         );
     }
 

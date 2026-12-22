@@ -1348,5 +1348,12 @@ pub(crate) fn fleet_time() -> u64 {
     orbist_trace::skip!(
         "fleet_time is a pure decision or conversion and the caller records the outcome"
     );
+    #[cfg(feature = "snapshot")]
+    if let Some(fixed) = std::env::var("ORBIST_SNAPSHOT_TIME_MS")
+        .ok()
+        .and_then(|time| time.parse().ok())
+    {
+        return fixed;
+    }
     jiff::Timestamp::now().as_millisecond().unsigned_abs()
 }
