@@ -1278,7 +1278,7 @@ fn desktop_code_is_ephemeral_and_only_the_selected_worker_enrolls() -> anyhow::R
         .pairing
         .unwrap();
     assert_eq!(paired.status, PairingStatus::Paired);
-    assert!(paired.join_command.is_empty());
+    assert_eq!(paired.join_command, "");
     drop(home);
     let traces = fs::read_dir(&trace)?.collect::<Result<Vec<_>, _>>()?;
     assert!(!traces.is_empty());

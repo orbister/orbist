@@ -133,8 +133,8 @@ fn as_drawn(tab: SettingsTab) -> Option<Intent> {
 }
 
 fn desktop_state(name: &str) -> Option<State> {
-    orbist_trace::skip!("Static pairing fixtures have no live credentials");
     const KEY: &str = "8EFWkwRUSVi7RgBFS1yFCW4IYc7WecS4kVEHjiuVShA";
+    orbist_trace::skip!("Static pairing fixtures have no live credentials");
     if name == "connect-desktop" {
         let mut workspace = FixtureWorkspace::first_run();
         workspace.desktop_key = Some(KEY.to_owned());
