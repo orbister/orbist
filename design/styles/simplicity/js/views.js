@@ -57,11 +57,13 @@ function waitChip(k) {
   const words = x.state === "need" ? `${t("Needs you")}: ${S.lang === "en" ? t(x.card.ask).toLowerCase() : t(x.card.ask)}` : t(STATE[x.state][0]);
   return `<span role="listitem"><button type="button" class="wait surface" data-act="card:${k}">${disc(x.agent, x.state, 2.25)}<span class="grow"><span class="cut strong" style="display:block">${T(x.title)}</span><span class="small state ${STATE[x.state][1]}" style="display:block;white-space:normal">${esc(words)}</span></span></button></span>`;
 }
-function centre() {
+function crewWords() {
   const w = by("starting", "working").length, q = by("queued").length;
   const words = [w && t("{n} working", { n: w }), q && t("{n} queued", { n: q })].filter(Boolean).join(" · ") || t(by("need").length ? "Waiting for you" : "Nothing is running");
-  return `<div class="centre"><span class="core">${mark()}</span><span class="muted">${esc(words)}</span></div>`;
+  return words;
 }
+const centreWords = () => `<span class="muted">${esc(crewWords())}</span>`;
+const centre = () => `<div class="centre"><span class="core">${mark()}</span>${centreWords()}</div>`;
 const node = (k, left) => { const x = S.tasks[k]; return `<button type="button" class="node${left ? " left" : ""}" data-act="menu:crew:${k}" data-crew="${k}" aria-haspopup="dialog" aria-label="${T(x.title)}, ${esc(AGENTS[x.agent].name)}, ${T(STATE[x.state][0])}">${disc(x.agent, x.state)}<span class="tag"><span class="strong">${T(x.title)}</span><span class="cut small muted">${x.state === "working" ? esc(stepText(k)) : T(STATE[x.state][0])}</span></span></button>`; };
 // Agents stand on the left and right of the ring, so every name has room outside it.
 function orbitHtml() {
@@ -70,6 +72,7 @@ function orbitHtml() {
   const shown = on.slice(0, 8);
   const ry = Math.min((h - 4.5) / 2, 14);
   const rx = Math.min(w / 2 - 14, ry * 1.9, 27);
+  if (S.w !== "phone" && h < 11) return `<div class="spot" style="left:${w / 2}rem;top:${h / 2 + .5}rem;white-space:nowrap">${centreWords()}</div>`;
   if (S.w === "phone" || (shown.length && ry < 6) || rx < 9) {
     return `<div class="crewlist">${centre()}${on.length ? `<div class="surface list">${on.map(k => { const x = S.tasks[k]; return `<button type="button" class="item inset" data-act="open:${k}" data-crew="${k}">${disc(x.agent, x.state, 2.25)}<span class="grow"><span class="cut strong" style="display:block">${T(x.title)}</span><span class="small muted">${esc(AGENTS[x.agent].name)} · ${T(place(x.place).name)}</span></span><span class="small">${state(x.state, x.state === "working" && S.w !== "phone" ? stepText(k) : null)}</span></button>`; }).join("")}</div>` : ""}</div>`;
   }
@@ -283,7 +286,7 @@ function menuView() {
 
 /* Components page, part of the demo */
 function componentsView() {
-  const tok = [["frame", "Top bar, settings navigation", "--shell-frame", "--worktree-sidebar-accent"], ["canvas", "Background of every view, field fill", "--card", "--muted"], ["surface", "Cards, chat box, menus, rows", "--secondary", "--card"], ["raised", "Quiet button, current row", "--worktree-sidebar-accent", "same"], ["fill", "Hover, chosen segment", "--accent", "--border"], ["fg", "Text", "--foreground", "same"], ["muted", "Second line, idle icon", "--muted-foreground", "same"], ["line-strong", "Edge of a surface, line between rows", "--worktree-sidebar-section-divider", "same"], ["edge", "Edge of a control, 3:1", "--split-divider", "same"], ["ring", "Focus", "--chat-focus-ring, mix 60% for 3:1 on fill", "same"], ["primary", "The one main action", "--primary", "same"], ["need", "Needs you", "--agent-question-text", "same"], ["fail", "Failed, erase", "--destructive", "mixed 88% with --foreground"], ["ok", "Done", "--status-success", "same"], ["added", "Lines added", "--chat-diff-added", "same"], ["removed", "Lines removed", "--chat-diff-removed", "same"]];
+  const tok = [["frame", "Top bar, settings navigation", "--shell-frame", "--worktree-sidebar-accent"], ["canvas", "Background of every view, field fill", "--card", "--muted"], ["surface", "Cards, chat box, menus, rows", "--secondary", "--card"], ["raised", "Quiet button, current row", "--worktree-sidebar-accent", "same"], ["fill", "Hover, chosen segment", "--accent", "--worktree-sidebar-section-divider"], ["tab", "Current tab on the frame", "--accent", "--card"], ["fg", "Text", "--foreground", "same"], ["muted", "Second line, idle icon", "--muted-foreground", "same"], ["line-strong", "Edge of a surface, line between rows", "--worktree-sidebar-section-divider", "same"], ["edge", "Edge of a control, 3:1", "--split-divider", "same"], ["ring", "Focus", "--chat-focus-ring, mix 60% for 3:1 on fill", "same"], ["primary", "The one main action", "--primary", "same"], ["need", "Needs you", "--agent-question-text", "same"], ["fail", "Failed, erase", "--destructive", "mixed 88% with --foreground"], ["ok", "Done", "--status-success", "same"], ["added", "Lines added", "--chat-diff-added", "same"], ["removed", "Lines removed", "--chat-diff-removed", "same"]];
   const hex = (th, n) => getToken(th, n);
   const b = (l, cls, extra = "") => `<button type="button" class="btn ${cls}" ${extra} tabindex="-1">${l}</button>`;
   const sheet = th => `<div class="sheet" data-theme="${th}"><h2 class="title">${th === "dark" ? "Dark" : "Light"}</h2>

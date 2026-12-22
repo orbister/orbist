@@ -30,6 +30,7 @@ bdi, [dir="ltr"] { unicode-bidi: isolate; }
 /* Focus: one 2px ring, two pixels off the control. */
 :focus { outline: none; }
 :focus-visible, .is-focus { outline: 2px solid var(--ring); outline-offset: 2px; }
+.card:focus-visible, .menu:focus-visible { outline: none; }
 .inset:focus-visible, .inset.is-focus { outline-offset: -2px; }
 
 /* Button */
@@ -47,7 +48,7 @@ bdi, [dir="ltr"] { unicode-bidi: isolate; }
 
 /* Fields */
 .field { display: block; min-height: 2rem; padding: .3125rem .625rem; border: 1px solid var(--edge); border-radius: var(--r-control); background: var(--canvas); width: 100%; min-width: 0; }
-.field::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
+.field::placeholder, textarea::placeholder, .steer input::placeholder { color: var(--muted); opacity: 1; }
 .field:hover, .field.is-hover { border-color: var(--muted); }
 .field:disabled, .field.is-off { opacity: .6; }
 .field[aria-invalid="true"] { border-color: var(--fail); }

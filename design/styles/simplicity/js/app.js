@@ -86,10 +86,10 @@ function draw(focus) {
   const px = parseFloat(document.documentElement.style.fontSize);
   S.setw = S.w === "phone" ? S.em - 2 : S.em < 76 ? S.em - 16.75 : S.em - 19;
   app.innerHTML = inner() + overlays();
+  app.querySelectorAll("textarea").forEach(grow);
   const orbit = $("#orbit");
   if (orbit) { S.ow = orbit.clientWidth / px; S.oh = orbit.clientHeight / px; orbit.innerHTML = orbitHtml(); }
   app.querySelectorAll("[data-keep]").forEach(e => e.scrollTop = e.dataset.keep in scrolls ? scrolls[e.dataset.keep] : "bottom" in e.dataset ? e.scrollHeight : 0);
-  app.querySelectorAll("textarea").forEach(grow);
   placeMenu();
   const target = focus && $(focus, app) || keep && $(keep, app);
   if (target) { target.focus({ preventScroll: true }); if (sel && !focus && target.setSelectionRange && target.type !== "password") try { target.setSelectionRange(...sel); } catch {} }
@@ -113,7 +113,7 @@ function panel(side) {
   if (!all.length) return "";
   const B = {
     Activity: () => ACTIVITY.slice(0, 6).map(([tm, who, txt]) => `<div class="item">${agent(who, 1)}<span class="grow small">${T(txt)}</span><span class="small muted num">${tm}</span></div>`),
-    Tasks: () => crew().map(k => `<button type="button" class="item inset" data-act="open:${k}">${agent(S.tasks[k].agent, 1)}<span class="grow small cut">${T(S.tasks[k].title)}</span><span class="small">${state(S.tasks[k].state)}</span></button>`),
+    Tasks: () => crew().map(k => `<button type="button" class="item inset" data-act="open:${k}">${agent(S.tasks[k].agent, 1)}<span class="grow small">${T(S.tasks[k].title)}</span><span class="small">${state(S.tasks[k].state)}</span></button>`),
     Knowledge: () => KNOWLEDGE.slice(0, 4).map((n, i) => `<button type="button" class="item inset small" data-act="knowgo:${i}">${T(n.title)}</button>`),
     Automation: () => RULES.map(r => `<div class="item small"><span class="grow">${T(r[0])}</span><span class="muted">${T(r[3])}</span></div>`)
   };
