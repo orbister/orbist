@@ -128,6 +128,8 @@ import XCTest
     }
 
     func testApprovalCardWithoutTimeOmitsAgeOnRealNode() async throws {
+        XCTAssertEqual(PhoneConversationTime.pending(0), String(localized: "pending_time_unknown", table: "Workspace", bundle: .main))
+        XCTAssertEqual(PhoneConversationTime.pending(1_735_000_000_000), PhoneConversationTime.when(1_735_000_000_000))
         XCTAssertNil(PhoneConversationTime.when(nil))
         XCTAssertNil(PhoneConversationTime.when(0))
         XCTAssertNotNil(PhoneConversationTime.when(1_735_000_000_000))

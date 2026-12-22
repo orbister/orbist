@@ -820,7 +820,7 @@ pub fn escape_and_cap(
 
 const SHORTENED_MARKER: &str = " … (shortened)";
 
-/// Scrub secrets, escape hidden characters and cap phone text, marking omissions inline or returning their byte count.
+#[doc = "Scrub secrets, escape hidden characters and cap phone text with an inline notice or omitted byte count."]
 #[must_use]
 pub fn wire_text(
     raw: &str,

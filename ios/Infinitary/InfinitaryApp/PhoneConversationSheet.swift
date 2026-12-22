@@ -436,11 +436,9 @@ struct PhoneConversationSheet: View {
                     .foregroundStyle(borderColor)
                     .lineLimit(2)
                 Spacer(minLength: PhoneTheme.space2)
-                if let when = PhoneConversationTime.when(Double(ask.createdAtMs)) {
-                    Text(when)
-                        .font(PhoneFont.mono)
-                        .foregroundStyle(PhoneTheme.muted)
-                }
+                Text(PhoneConversationTime.pending(Double(ask.createdAtMs)))
+                    .font(PhoneFont.mono)
+                    .foregroundStyle(PhoneTheme.muted)
             }
             Text(ask.text)
                 .font(PhoneFont.callout)
@@ -596,6 +594,10 @@ struct PhoneConversationSheet: View {
 
 /// Day and time words for the Conversation, in the phone's own formats.
 enum PhoneConversationTime {
+    static func pending(_ at: Double) -> String {
+        when(at) ?? String(localized: "pending_time_unknown", table: "Workspace")
+    }
+
     static func day(_ at: Double) -> String {
         let date = Date(timeIntervalSince1970: at / 1000)
         if Calendar.current.isDateInToday(date) { return PhoneMessages.shellConversationToday() }
