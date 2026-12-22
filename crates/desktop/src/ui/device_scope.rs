@@ -181,15 +181,6 @@ impl Shell {
         self.scope.generation += 1;
         let generation = self.scope.generation;
         let Some(reply) = self.sources().device_request(request) else {
-            if self.pages.tab == SettingsTab::Routing
-                && !write
-                && self.scope.node.is_none()
-                && !self.scope.write_failed
-            {
-                self.scope.config = None;
-                self.scope.error = None;
-                return;
-            }
             if write || !self.scope.write_failed {
                 self.scope.error = Some("unsupported".into());
             }
