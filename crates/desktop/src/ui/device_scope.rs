@@ -53,6 +53,16 @@ pub(super) struct Scope {
     write_failed: bool,
 }
 
+pub(super) fn local_group_heading(shell: &Shell) -> String {
+    orbist_trace::skip!("Labels computer-scoped Settings rows per ADR 0019");
+    let choices = shell.choices();
+    if choices.len() <= 1 {
+        tr!("On this computer").to_owned()
+    } else {
+        tr!("On {computer}", computer = choices[0].name)
+    }
+}
+
 pub(super) fn title(shell: &Shell) -> &'static str {
     orbist_trace::skip!("Static page scope classification");
     match shell.pages.tab {

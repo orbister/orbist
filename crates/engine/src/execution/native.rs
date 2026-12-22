@@ -2034,10 +2034,10 @@ impl Driver {
 impl Drop for Driver {
     fn drop(&mut self) {
         orbist_trace::skip!("Drop-time child cleanup; the owner records why the driver ended");
-        if self.0.kill().is_err() {
-            drop(self.0.inner_mut().kill());
-            drop(self.0.wait());
+        if self.0.start_kill().is_err() {
+            drop(self.0.inner_mut().start_kill());
         }
+        drop(self.0.inner_mut().wait());
     }
 }
 
@@ -2585,6 +2585,39 @@ mod limits_tests {
                 &serde_json::json!({"usage":{"input_tokens":10,"cache_read_input_tokens":9}})
             ),
             Some(19)
+        );
+    }
+}
+
+#[cfg(test)]
+mod driver_tests {
+    use super::*;
+
+    #[test]
+    fn dropping_a_finished_driver_never_waits_for_a_consumed_job_message() {
+        let mut command = Command::new(env::current_exe().unwrap());
+        command
+            .args(["--list", "--format", "terse"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut driver = Driver::spawn(command).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while driver.success().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "the probe child never exited");
+            thread::sleep(Duration::from_millis(5));
+        }
+        for _ in 0..16 {
+            driver.success().unwrap();
+        }
+        let (dropped, done) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            drop(driver);
+            dropped.send(()).ok();
+        });
+        assert!(
+            done.recv_timeout(Duration::from_secs(30)).is_ok(),
+            "dropping a finished driver hung"
         );
     }
 }
