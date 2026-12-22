@@ -400,55 +400,59 @@ fn live_stop_all_stops_two_tasks_holds_work_across_restart_until_resume(cx: &mut
     let folder = tempfile::tempdir().expect("tempdir");
     let pids_dir = folder.path().join("pids");
     write_hanging_agent(folder.path(), &pids_dir);
-    let served = open_served(folder.path());
-    let home = Rc::clone(&served);
-    let (shell, cx) = open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&home))));
+    {
+        let served = open_served(folder.path());
+        let home = Rc::clone(&served);
+        let (shell, cx) = open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&home))));
 
-    let ws = LiveWorkspace::new(Rc::clone(&home));
-    assert!(ws.ask("global", "First live task"));
-    assert!(ws.ask("global", "Second live task"));
-    wait_live(&shell, &home, cx, |w| {
-        w.first_mates()
-            .iter()
-            .flat_map(|m| &m.crew)
-            .filter(|c| c.state == CrewState::Working)
-            .count()
-            >= 2
-    });
-    let provider_pids = read_pids(&pids_dir, "pid", 2);
-    let child_pids = read_pids(&pids_dir, "child", 2);
+        let ws = LiveWorkspace::new(Rc::clone(&home));
+        assert!(ws.ask("global", "First live task"));
+        assert!(ws.ask("global", "Second live task"));
+        wait_live(&shell, &home, cx, |w| {
+            w.first_mates()
+                .iter()
+                .flat_map(|m| &m.crew)
+                .filter(|c| c.state == CrewState::Working)
+                .count()
+                >= 2
+        });
+        let provider_pids = read_pids(&pids_dir, "pid", 2);
+        let child_pids = read_pids(&pids_dir, "child", 2);
 
-    press(cx, &primary_key("k"));
-    click(cx, "Stop all crewmates");
-    assert_seen(
-        cx,
-        &[
-            "Stop all",
-            "Work so far is kept.",
-            "New work waits until you resume.",
-        ],
-    );
-    click(cx, "Stop all");
+        press(cx, &primary_key("k"));
+        click(cx, "Stop all crewmates");
+        assert_seen(
+            cx,
+            &[
+                "Stop all",
+                "Work so far is kept.",
+                "New work waits until you resume.",
+            ],
+        );
+        click(cx, "Stop all");
 
-    wait_gone(&provider_pids, Duration::from_secs(10));
-    wait_gone(&child_pids, Duration::from_secs(10));
-    wait_live(&shell, &home, cx, Workspace::stop_held);
-    assert_seen(cx, &["All work held after Stop all", "Resume work"]);
+        wait_gone(&provider_pids, Duration::from_secs(10));
+        wait_gone(&child_pids, Duration::from_secs(10));
+        wait_live(&shell, &home, cx, Workspace::stop_held);
+        assert_seen(cx, &["All work held after Stop all", "Resume work"]);
 
-    let ws_held = LiveWorkspace::new(Rc::clone(&home));
-    assert!(ws_held.ask("global", "Queued while held"));
-    wait_live(&shell, &home, cx, |w| {
-        w.first_mates()
-            .iter()
-            .flat_map(|m| &m.crew)
-            .any(|c| c.state == CrewState::Queued)
-    });
+        let ws_held = LiveWorkspace::new(Rc::clone(&home));
+        assert!(ws_held.ask("global", "Queued while held"));
+        wait_live(&shell, &home, cx, |w| {
+            w.first_mates()
+                .iter()
+                .flat_map(|m| &m.crew)
+                .any(|c| c.state == CrewState::Queued)
+        });
 
-    drop(home);
-    drop(served);
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+    cx.run_until_parked();
     let served2 = open_served(folder.path());
     let home2 = Rc::clone(&served2);
-    refresh_live(&shell, &home2, cx);
+    let (shell, cx) = open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&home2))));
     assert_seen(cx, &["All work held after Stop all", "Resume work"]);
 
     let queued = LiveWorkspace::new(Rc::clone(&home2))
