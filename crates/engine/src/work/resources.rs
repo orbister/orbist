@@ -26,15 +26,32 @@ pub fn skill_bank(
         name: "orbist-config".into(),
         source: Source::BuiltIn,
     }];
+    let mut disabled =
+        super::skills::disabled_skill_slugs(home, orbist_domain::projects::ProjectId(0))?;
+    for &(name, _, _, default_enabled, _) in &super::memory::BUILT_IN {
+        if super::skills::built_in_skill_enabled(home, name, default_enabled)? {
+            offered.push(Skill {
+                name: super::skills::runbook_to_skill_slug(name),
+                source: Source::BuiltIn,
+            });
+        }
+    }
     let machine = home.identity().device_name.clone();
     let scope = match target {
         NavigationTarget::Global => Scope::Computer { machine },
         NavigationTarget::Project(id) => {
+            disabled.extend(super::skills::disabled_skill_slugs(home, id)?);
             if let Some(project) = crate::desktop::all_projects(home)?
                 .into_iter()
                 .find(|p| p.id == id)
             {
                 discover(&mut offered, &project.folder, &Source::Project);
+            }
+            for skill in super::skills::enabled_journal_skills(home, id)? {
+                offered.push(Skill {
+                    name: skill.slug,
+                    source: Source::Project,
+                });
             }
             Scope::Project {
                 machine,
@@ -42,6 +59,12 @@ pub fn skill_bank(
             }
         }
     };
+    discover_dir(
+        &mut offered,
+        &super::skills::personal_skills_dir(data),
+        &Source::Personal,
+        true,
+    );
     if let Some(folder) = std::env::home_dir() {
         discover(&mut offered, &folder, &Source::Personal);
     }
@@ -58,32 +81,36 @@ pub fn skill_bank(
                 }),
         );
     }
-    Ok(resolve_skills(&offered, &BTreeSet::new()))
+    Ok(resolve_skills(&offered, &disabled))
+}
+
+fn discover_dir(offered: &mut Vec<Skill>, dir: &Path, source: &Source, allow_legacy: bool) {
+    orbist_trace::skip!("Directory names are private skill metadata");
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let name_ok = if allow_legacy {
+            super::skills::is_safe_existing_skill_name(&name)
+        } else {
+            super::skills::is_valid_skill_slug(&name)
+        };
+        if name_ok && entry.path().join("SKILL.md").is_file() {
+            offered.push(Skill {
+                name,
+                source: source.clone(),
+            });
+        }
+    }
 }
 
 fn discover(offered: &mut Vec<Skill>, folder: &Path, source: &Source) {
     orbist_trace::skip!("Directory names are private skill metadata");
     for root in [".agents/skills", ".claude/skills", ".codex/skills"] {
-        let Ok(entries) = fs::read_dir(folder.join(root)) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
-            };
-            if name != "orbist-config"
-                && name.len() <= 100
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-                && entry.path().join("SKILL.md").is_file()
-            {
-                offered.push(Skill {
-                    name,
-                    source: source.clone(),
-                });
-            }
-        }
+        discover_dir(offered, &folder.join(root), source, false);
     }
 }
 
@@ -109,6 +136,7 @@ pub struct Skill {
 
 #[must_use]
 pub fn resolve_skills(offered: &[Skill], disabled_in_project: &BTreeSet<String>) -> Vec<Skill> {
+    orbist_trace::skip!("Pure skill precedence resolution");
     let listed: BTreeSet<&str> = offered
         .iter()
         .filter(|skill| skill.source == Source::Personal)
@@ -121,7 +149,9 @@ pub fn resolve_skills(offered: &[Skill], disabled_in_project: &BTreeSet<String>)
     for skill in offered {
         let hidden = match skill.source {
             Source::Project => disabled_in_project.contains(&skill.name),
-            Source::Personal => !listed.contains(skill.name.as_str()),
+            Source::Personal => {
+                !listed.contains(skill.name.as_str()) || disabled_in_project.contains(&skill.name)
+            }
             Source::Plugin(_) | Source::BuiltIn => false,
         };
         if !hidden {

@@ -209,6 +209,38 @@ fn record_state(name: &str) -> State {
     state
 }
 
+fn preview_skill(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>, german: bool) {
+    orbist_trace::skip!("Prepares a static workflow preview for offscreen rendering");
+    shell.show_settings(SettingsTab::Runbooks, window, cx);
+    shell.run_setting(&Intent::NewSkill, window, cx);
+    shell.forms.skill_name.update(cx, |input, cx| {
+        input.set_value(
+            if german {
+                "Freigabe prüfen"
+            } else {
+                "Release verification"
+            },
+            window,
+            cx,
+        );
+    });
+    shell.forms.skill_body.update(cx, |input, cx| {
+        input.set_value(
+            if german {
+                "1. {{input}} lesen\n2. git push origin main"
+            } else {
+                "1. Read {{input}}\n2. git push origin main"
+            },
+            window,
+            cx,
+        );
+    });
+    shell.forms.skill_sample.update(cx, |input, cx| {
+        input.set_value("PR #42", window, cx);
+    });
+    shell.run_setting(&Intent::PreviewSkill, window, cx);
+}
+
 fn appearance_or_general_state(name: &str) -> Option<State> {
     orbist_trace::skip!("Builds theme, builder, locale and scale snapshot states");
     let (tab, prepare): (SettingsTab, Prepare) = match name {
@@ -295,6 +327,42 @@ fn settings_state(name: &str) -> Option<State> {
             prepare: Some(|shell, window, cx| {
                 shell.show_settings(SettingsTab::Devices, window, cx);
                 shell.run_setting(&Intent::InvitePhone, window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    if matches!(
+        name,
+        "settings-skills-preview" | "settings-skills-long" | "settings-skills-copy"
+    ) {
+        let mut state = open(Overlay::Settings);
+        state.prepare = Some(match name {
+            "settings-skills-long" => {
+                state.workspace = FixtureWorkspace::crowded();
+                let mut appearance = state.workspace.settings_data.appearance();
+                "Deutsch".clone_into(&mut appearance.language);
+                state.workspace.settings_data.set_appearance(appearance);
+                |shell, window, cx| preview_skill(shell, window, cx, true)
+            }
+            "settings-skills-copy" => |shell, window, cx| {
+                shell.show_settings(SettingsTab::Runbooks, window, cx);
+                shell.run_setting(
+                    &Intent::CopyRunbook("Delivery judgment".to_owned()),
+                    window,
+                    cx,
+                );
+            },
+            _ => |shell, window, cx| preview_skill(shell, window, cx, false),
+        });
+        return Some(state);
+    }
+    if name == "settings-projects-150" {
+        return Some(State {
+            workspace: FixtureWorkspace::every_state(),
+            prepare: Some(|shell, window, cx| {
+                shell.set_scale(crate::flows::Scale::Percent(150), window, cx);
+                shell.show_settings(SettingsTab::ProjectPage(0), window, cx);
+                shell.run_setting(&Intent::ValidateProject(0), window, cx);
             }),
             ..open(Overlay::Settings)
         });
