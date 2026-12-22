@@ -101,6 +101,7 @@ jobs:
           scripts/check-test
           python3 -B scripts/pr_cycle_test.py
           python3 -B scripts/pr_body_test.py
+          python3 -B scripts/finished_captures_test.py
           python3 -B scripts/ci_tests_test.py
 
       - uses: ./.github/actions/ci-tool
@@ -422,6 +423,18 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Look for finished captures of the same interface
+        id: finished
+        run: |
+          result=$(python3 scripts/finished_captures.py "$HEAD_SHA")
+          echo "$result" >> "$GITHUB_OUTPUT"
+          commit=${result#commit=}
+          if [[ -n $commit ]]; then
+            echo "This interface is already rendered. Download the artifact \`visual-$commit\`." >> "$GITHUB_STEP_SUMMARY"
+          fi
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
       - name: Switch from the merge to the branch commit
         # A verdict records the desktop tree of a branch commit, so render the branch itself.
         run: git checkout --quiet "$HEAD_SHA"
@@ -429,15 +442,18 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
 
       - uses: ./.github/actions/ci-rust-cache
+        if: steps.finished.outputs.commit == ''
         with:
           family: desktop-walk
           save-if: 'false'
 
       - uses: ./.github/actions/desktop-libs
+        if: steps.finished.outputs.commit == ''
         with:
           display: true
 
       - name: Render states without a current verdict
+        if: steps.finished.outputs.commit == ''
         env:
           CHROMIUM: google-chrome
         run: |
@@ -448,6 +464,7 @@ jobs:
           git rev-parse HEAD:crates/desktop > target/visual/desktop-tree
 
       - name: List states that look different from main
+        if: steps.finished.outputs.commit == ''
         run: |
           xvfb-run -a "$RUNNER_TEMP/xtask" --root . snapshot --all "$RUNNER_TEMP/branch"
           git checkout --quiet "$(git merge-base HEAD origin/main)"
@@ -459,9 +476,10 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.finished.outputs.commit == '' }}
         with:
-          name: visual-${{ github.event.pull_request.head.sha }}
+          # Later verdict commits reuse a finished artifact, so an incomplete one needs another name.
+          name: visual-${{ github.event.pull_request.head.sha }}${{ job.status != 'success' && '-partial' || '' }}
           path: |
             target/visual/*.png
             target/visual/changed/*.png
