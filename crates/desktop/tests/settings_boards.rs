@@ -413,6 +413,48 @@ fn changing_rule_placement_clears_approval_and_simulates_without_side_effects(
     );
 }
 
+#[test]
+fn fixture_automation_respects_quota_offline_and_project_pins() {
+    use orbist_desktop::sources::AutomationSource;
+    use orbist_engine::desktop::{PinnedTargetState, RulePlacement, RuleReason};
+    let settings = FixtureWorkspace::every_state().settings_data;
+    let pin = RulePlacement::Pinned {
+        device: "studio-mac".into(),
+        harness: "codex".into(),
+        account: None,
+        model: None,
+    };
+    assert!(settings.rule_pin_fits(Some(2), &pin));
+    assert!(!settings.rule_pin_fits(Some(3), &pin));
+    settings.set_rule_placement(1, &pin, true).expect("pin");
+    settings.choose_rule(
+        1,
+        &orbist_desktop::sources::RuleChoice::Project(3, "orbist".into()),
+    );
+    let updated = settings.rules().remove(1);
+    assert_eq!(updated.placement, RulePlacement::Auto);
+    assert!(!updated.fallback_to_auto);
+    for (reason, cause) in [
+        ("offline", PinnedTargetState::Offline),
+        ("quota", PinnedTargetState::OutOfQuota),
+    ] {
+        settings.fleet.borrow_mut().workers[0].reason = Some(reason.to_owned());
+        for fallback in [false, true] {
+            let sim =
+                settings.simulate_rule(None, "issue", "Check", "", "UTC", Some(1), &pin, fallback);
+            let device = "studio-mac".to_owned();
+            assert_eq!(
+                sim.reason,
+                Some(if fallback {
+                    RuleReason::FellBackToProject { device, cause }
+                } else {
+                    RuleReason::Waiting { device, cause }
+                })
+            );
+        }
+    }
+}
+
 #[gpui::test]
 fn german_held_pinned_rule_translates_engine_reasons(cx: &mut TestAppContext) {
     let (shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Automation);

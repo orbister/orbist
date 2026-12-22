@@ -445,6 +445,8 @@ pub enum DraftExit {
 
 #[derive(Clone, Debug, Default)]
 pub struct RuleDraftState {
+    pub request_id: String,
+    pub project_id: Option<u64>,
     pub phase: DraftPhase,
     pub dirty: bool,
     pub pending_exit: Option<DraftExit>,

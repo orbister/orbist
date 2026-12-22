@@ -2291,7 +2291,7 @@ impl Shell {
                     .projects()
                     .into_iter()
                     .next()
-                    .map_or_default(|p| p.project.name);
+                    .map_or_default(|p| (Some(p.id), p.project.name));
                 for (field, val) in [
                     (&self.forms.rule_name, ""),
                     (&self.forms.what, ""),
@@ -2311,7 +2311,16 @@ impl Shell {
                     dirty: false,
                     pending_exit: None,
                     error: None,
-                    project,
+                    request_id: format!(
+                        "rule-{}-{}",
+                        std::process::id(),
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_nanos()
+                    ),
+                    project_id: project.0,
+                    project: project.1,
                     frequency: "every day".to_owned(),
                     zone: "UTC".to_owned(),
                     placement: orbist_engine::desktop::RulePlacement::Auto,
@@ -2363,16 +2372,44 @@ impl Shell {
                 true
             }
             Intent::SetRule(idx, choice) if *idx == usize::MAX => {
+                let reset = matches!(choice, crate::sources::RuleChoice::Project(id, _) if self.pages.rule.draft.as_ref().is_some_and(|draft| draft.project_id != Some(*id) && !self.sources().rule_pin_fits(Some(*id), &draft.placement)));
                 if let Some(draft) = &mut self.pages.rule.draft {
                     draft.dirty = true;
                     match choice {
                         crate::sources::RuleChoice::Frequency(f) => draft.frequency.clone_from(f),
                         crate::sources::RuleChoice::Zone(z) => draft.zone.clone_from(z),
-                        crate::sources::RuleChoice::Project(p) => draft.project.clone_from(p),
+                        crate::sources::RuleChoice::Project(id, p) => {
+                            draft.project_id = Some(*id);
+                            draft.project.clone_from(p);
+                            self.pages.rule.simulation = None;
+                            if reset {
+                                draft.placement = orbist_engine::desktop::RulePlacement::Auto;
+                                draft.fallback_to_auto = false;
+                                draft.error = Some(format!(
+                                    "{} · {}",
+                                    tr!("No eligible agent for this project"),
+                                    tr!("Auto (let Orbist decide)")
+                                ));
+                            }
+                        }
                     }
                     self.pages.menu = None;
                 }
                 true
+            }
+            Intent::SetRule(index, crate::sources::RuleChoice::Project(id, _)) => {
+                self.pages.rule.simulation = None;
+                if self.sources().rules().get(*index).is_some_and(|r| {
+                    r.project_id != Some(*id)
+                        && !self.sources().rule_pin_fits(Some(*id), &r.placement)
+                }) {
+                    self.pages.rule.notice = Some(format!(
+                        "{} · {}",
+                        tr!("No eligible agent for this project"),
+                        tr!("Auto (let Orbist decide)")
+                    ));
+                }
+                false
             }
             Intent::SaveRuleDraft => {
                 let Some(mut state) = self.pages.rule.draft.clone() else {
@@ -2408,10 +2445,10 @@ impl Shell {
                     only_if,
                     minutes,
                 };
-                let project = (!state.project.is_empty()).then_some(state.project.as_str());
                 match self.sources().create_rule_draft(
+                    &state.request_id,
                     &name,
-                    project,
+                    state.project_id,
                     &draft,
                     &state.zone,
                     &state.placement,
@@ -2434,20 +2471,18 @@ impl Shell {
             }
             Intent::SetRuleAuto(index, auto) => {
                 let project = if *index == usize::MAX {
-                    self.pages.rule.draft.as_ref().map(|d| d.project.clone())
+                    self.pages.rule.draft.as_ref().and_then(|d| d.project_id)
                 } else {
                     self.sources()
                         .rules()
                         .into_iter()
                         .nth(*index)
-                        .map(|r| r.project)
+                        .and_then(|r| r.project_id)
                 };
                 let placement = if *auto {
                     orbist_engine::desktop::RulePlacement::Auto
                 } else {
-                    let devices = self
-                        .sources()
-                        .available_rule_devices(&project.unwrap_or_default());
+                    let devices = self.sources().available_rule_devices(project);
                     let Some((device, harness, account)) =
                         devices.into_iter().find_map(|(id, _, agents)| {
                             agents
@@ -2508,7 +2543,7 @@ impl Shell {
                         } else {
                             crate::sources::format_schedule(&draft.frequency, &time)
                         };
-                        let project = (!draft.project.is_empty()).then_some(draft.project.as_str());
+                        let project = draft.project_id;
                         let sim = self.sources().simulate_rule(
                             None,
                             &when,
@@ -2534,7 +2569,7 @@ impl Shell {
                         &what,
                         &only_if,
                         &rule.zone,
-                        (!rule.project.is_empty()).then_some(rule.project.as_str()),
+                        rule.project_id,
                         &rule.placement,
                         rule.fallback_to_auto,
                     );

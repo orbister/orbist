@@ -60,7 +60,7 @@ pub use runner::{
     PinnedTargetState, RuleEvent, RulePlacementDecision, RulePlacementInput, RuleReason, RuleRun,
     RuleSimulation, RuleWarning, RunnerError, decide_rule_placement, declaration_matches,
     default_branch, next_run, next_runs, note_run, pause_runner_rule, retry_rule_run, rule_paused,
-    rule_runs, run_rules, simulate_rule,
+    rule_runs, rule_simulation, run_rules, simulate_rule,
 };
 
 pub fn install_revision(

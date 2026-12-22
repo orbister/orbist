@@ -256,19 +256,27 @@ fn rule_placement_from_opts(
     harness: Option<String>,
     account: Option<String>,
     model: Option<String>,
-) -> desktop::RulePlacement {
+) -> Result<desktop::RulePlacement, String> {
     orbist_trace::skip!("Pure conversion from protocol placement fields to RulePlacement");
-    match device.filter(|d| !d.trim().is_empty()) {
+    if model.is_some() {
+        return Err("Model pins are not supported".into());
+    }
+    if device.as_ref().is_some_and(|id| id.trim().is_empty())
+        || (device.is_none() && (harness.is_some() || account.is_some()))
+    {
+        return Err("Choose a computer".into());
+    }
+    Ok(match device {
         Some(device) => desktop::RulePlacement::Pinned {
             device,
             harness: harness
                 .filter(|h| !h.trim().is_empty())
-                .unwrap_or_else(|| "codex".into()),
+                .ok_or("Choose an agent")?,
             account: account.filter(|a| !a.trim().is_empty()),
-            model: model.filter(|m| !m.trim().is_empty()),
+            model: None,
         },
         None => desktop::RulePlacement::Auto,
-    }
+    })
 }
 
 #[allow(clippy::too_many_lines)]
@@ -331,7 +339,7 @@ fn edit_rule(home: &mut Coordinator, id: u64, edit: RuleEdit) -> Result<Option<u
                 harness.clone(),
                 account.clone(),
                 model.clone(),
-            );
+            )?;
             return desktop::save_rule(
                 home,
                 &desktop::Rule {
@@ -397,7 +405,29 @@ fn edit_rule(home: &mut Coordinator, id: u64, edit: RuleEdit) -> Result<Option<u
             }
         }
         RuleEdit::Zone(zone) => rule.zone = zone,
-        RuleEdit::Project(project) => rule.project = project,
+        RuleEdit::Project(project) => {
+            if rule.project != project
+                && let desktop::RulePlacement::Pinned {
+                    device,
+                    harness,
+                    account,
+                    ..
+                } = &rule.placement
+            {
+                let agents = project
+                    .map(|id| desktop::fleet::rule_agents(home, id))
+                    .transpose()
+                    .map_err(text)?
+                    .unwrap_or_default();
+                if !agents.iter().any(|(id, _, driver, login)| {
+                    id == device && driver == harness && account.as_ref().is_none_or(|a| a == login)
+                }) {
+                    rule.placement = desktop::RulePlacement::Auto;
+                    rule.fallback_to_auto = false;
+                }
+            }
+            rule.project = project;
+        }
         RuleEdit::Placement {
             device,
             harness,
@@ -406,7 +436,7 @@ fn edit_rule(home: &mut Coordinator, id: u64, edit: RuleEdit) -> Result<Option<u
             fallback_to_auto,
         } => {
             rule.fallback_to_auto = fallback_to_auto;
-            rule.placement = rule_placement_from_opts(device, harness, account, model);
+            rule.placement = rule_placement_from_opts(device, harness, account, model)?;
         }
     }
     desktop::save_rule_at(home, &rule, Some(crate::view::millis()))
@@ -1348,7 +1378,10 @@ fn answer_rule_or_setting(
                     .map_or_else(|| "UTC".into(), |r| r.zone.clone())
             }),
             approved: base.and_then(|r| r.approved),
-            placement: rule_placement_from_opts(device, harness, account, model),
+            placement: match rule_placement_from_opts(device, harness, account, model) {
+                Ok(pin) => pin,
+                Err(reason) => return LocalReply::Refused { reason },
+            },
             fallback_to_auto,
         };
         let sim = desktop::simulate_rule(home, &draft, crate::view::millis());

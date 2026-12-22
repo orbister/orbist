@@ -3630,22 +3630,18 @@ impl AutomationSource for Home {
             "create automation",
         );
     }
+    #[allow(clippy::too_many_arguments)]
     fn create_rule_draft(
         &self,
+        request_id: &str,
         name: &str,
-        project: Option<&str>,
+        project: Option<u64>,
         draft: &RuleDraft,
         zone: &str,
         placement: &orbist_engine::desktop::RulePlacement,
         fallback_to_auto: bool,
     ) -> Result<usize, String> {
         orbist_trace::skip!("Service records new automation draft and returns its id");
-        let project_id = project.and_then(|wanted| {
-            self.listed_projects()
-                .into_iter()
-                .find(|p| p.settings.name == wanted)
-                .map(|p| p.id.0)
-        });
         let (device, harness, account, model) = match placement {
             orbist_engine::desktop::RulePlacement::Auto => (None, None, None, None),
             orbist_engine::desktop::RulePlacement::Pinned {
@@ -3662,22 +3658,25 @@ impl AutomationSource for Home {
         };
         let reply = self
             .link
-            .request(LocalRequest::EditRule {
-                rule: 0,
-                edit: RuleEdit::CreateDraft {
-                    name: name.to_owned(),
-                    project: project_id,
-                    when: draft.when.clone(),
-                    what: draft.what.clone(),
-                    only_if: draft.only_if.clone(),
-                    minutes: draft.minutes,
-                    zone: zone.to_owned(),
-                    device,
-                    harness,
-                    account,
-                    model,
-                    fallback_to_auto,
-                },
+            .request(LocalRequest::Keyed {
+                key: request_id.to_owned(),
+                request: Box::new(LocalRequest::EditRule {
+                    rule: 0,
+                    edit: RuleEdit::CreateDraft {
+                        name: name.to_owned(),
+                        project,
+                        when: draft.when.clone(),
+                        what: draft.what.clone(),
+                        only_if: draft.only_if.clone(),
+                        minutes: draft.minutes,
+                        zone: zone.to_owned(),
+                        device,
+                        harness,
+                        account,
+                        model,
+                        fallback_to_auto,
+                    },
+                }),
             })
             .map_err(older_home_rule_error)?;
         match reply {
@@ -3742,7 +3741,7 @@ impl AutomationSource for Home {
         what: &str,
         only_if: &str,
         zone: &str,
-        project: Option<&str>,
+        project: Option<u64>,
         placement: &orbist_engine::desktop::RulePlacement,
         fallback_to_auto: bool,
     ) -> orbist_engine::desktop::RuleSimulation {
@@ -3750,12 +3749,6 @@ impl AutomationSource for Home {
         let rule_id = rule
             .and_then(|idx| self.kept_rules().into_iter().nth(idx))
             .map_or(0, |r| r.id);
-        let project_id = project.and_then(|wanted| {
-            self.listed_projects()
-                .into_iter()
-                .find(|p| p.settings.name == wanted)
-                .map(|p| p.id.0)
-        });
         let (device, harness, account, model) = match placement {
             orbist_engine::desktop::RulePlacement::Auto => (None, None, None, None),
             orbist_engine::desktop::RulePlacement::Pinned {
@@ -3776,7 +3769,7 @@ impl AutomationSource for Home {
             what: Some(what.to_owned()),
             only_if: Some(only_if.to_owned()),
             zone: Some(zone.to_owned()),
-            project: project_id,
+            project,
             device,
             harness,
             account,
@@ -3812,10 +3805,18 @@ impl AutomationSource for Home {
         let Some(id) = self.kept_rules().into_iter().nth(rule).map(|r| r.id) else {
             return Err("No such rule".to_owned());
         };
-        self.link.request(LocalRequest::EditRule {
-            rule: id,
-            edit: RuleEdit::RetryRun(occurrence.to_owned()),
-        })?;
+        self.link
+            .request(LocalRequest::EditRule {
+                rule: id,
+                edit: RuleEdit::RetryRun(occurrence.to_owned()),
+            })
+            .map_err(|message| match message.as_str() {
+                "Automation paused" => tr!("Paused").to_owned(),
+                "Requires exact-text approval before running" => {
+                    tr!("Requires exact-text approval before running").to_owned()
+                }
+                _ => message,
+            })?;
         self.settle();
         Ok(())
     }
@@ -3854,29 +3855,6 @@ impl AutomationSource for Home {
                     failed,
                     reason,
                 }
-            })
-            .collect()
-    }
-    fn available_rule_devices(&self, project: &str) -> Vec<crate::sources::RuleDevice> {
-        orbist_trace::skip!("Lists advertised worker agents for the rule project");
-        let Some(project) = self
-            .listed_projects()
-            .into_iter()
-            .find(|p| p.settings.name == project)
-        else {
-            return Vec::new();
-        };
-        self.fleet()
-            .workers
-            .into_iter()
-            .filter_map(|w| {
-                let agents: Vec<_> = w
-                    .rule_agents
-                    .into_iter()
-                    .filter(|(id, _, _)| *id == project.id.0)
-                    .map(|(_, driver, account)| (driver, Some(account)))
-                    .collect();
-                (!agents.is_empty()).then_some((w.id.0, w.name, agents))
             })
             .collect()
     }
@@ -3938,6 +3916,7 @@ impl AutomationSource for Home {
                 let next_run =
                     desktop::next_run(&rule, now_millis()).unwrap_or_else(|| rule.when.clone());
                 Rule {
+                    project_id: rule.project,
                     project: rule
                         .project
                         .and_then(|id| projects.iter().find(|known| known.id.0 == id))
@@ -4012,12 +3991,7 @@ impl AutomationSource for Home {
         let edit = match choice {
             RuleChoice::Frequency(frequency) => RuleEdit::Frequency(frequency.clone()),
             RuleChoice::Zone(zone) => RuleEdit::Zone(zone.clone()),
-            RuleChoice::Project(name) => RuleEdit::Project(
-                self.listed_projects()
-                    .iter()
-                    .find(|known| known.settings.name == *name)
-                    .map(|known| known.id.0),
-            ),
+            RuleChoice::Project(id, _) => RuleEdit::Project(Some(*id)),
         };
         self.edit_kept(rule, edit);
     }

@@ -297,10 +297,28 @@ fn pin_agent(
     )
 }
 
+fn rule_projects(shell: &Shell, index: usize) -> Vec<(String, Intent)> {
+    orbist_trace::skip!("Project labels are presentation only");
+    shell
+        .sources()
+        .projects()
+        .into_iter()
+        .map(|p| {
+            (
+                p.project.name.clone(),
+                Intent::SetRule(
+                    index,
+                    crate::sources::RuleChoice::Project(p.id, p.project.name),
+                ),
+            )
+        })
+        .collect()
+}
+
 fn placement_controls(
     shell: &Shell,
     rule_index: usize,
-    project: &str,
+    project: Option<u64>,
     placement: &RulePlacement,
     fallback_to_auto: bool,
     state: &PageState,
@@ -610,24 +628,7 @@ fn draft_editor(
         tr!("New automation"),
         tr!("Nothing is saved until you click Save draft."),
     );
-    let projects: Vec<String> = shell
-        .sources()
-        .projects()
-        .into_iter()
-        .map(|settings| settings.project.name)
-        .collect();
-    let project_options: Vec<(String, Intent)> = projects
-        .iter()
-        .map(|name| {
-            (
-                name.clone(),
-                Intent::SetRule(
-                    usize::MAX,
-                    crate::sources::RuleChoice::Project(name.clone()),
-                ),
-            )
-        })
-        .collect();
+    let project_options = rule_projects(shell, usize::MAX);
     let freq_options: Vec<(String, Intent)> = FREQUENCIES
         .iter()
         .map(|name| {
@@ -704,7 +705,7 @@ fn draft_editor(
         .child(placement_controls(
             shell,
             usize::MAX,
-            &draft.project,
+            draft.project_id,
             &draft.placement,
             draft.fallback_to_auto,
             state,
@@ -1097,17 +1098,10 @@ fn form(
         state,
         cx,
     );
-    let projects: Vec<String> = shell
-        .sources()
-        .projects()
-        .into_iter()
-        .map(|settings| settings.project.name)
-        .collect();
-    let names: Vec<&str> = projects.iter().map(String::as_str).collect();
     let project = dropdown(
         tr!("Project"),
         &rule.project,
-        choose(&names, crate::sources::RuleChoice::Project),
+        rule_projects(shell, index),
         state,
         cx,
     );
@@ -1134,7 +1128,11 @@ fn form(
                 .items_center()
                 .gap(px(6.0))
                 .flex_none()
-                .child(heading(tr!("Default branch")))
+                .child(
+                    div()
+                        .debug_selector(|| "automation-default-branch".to_owned())
+                        .child(heading(tr!("Default branch"))),
+                )
                 .child(pill(&shell.sources().branch(index))),
         )
         .child(div().flex_1())
@@ -1172,7 +1170,7 @@ fn form(
         .child(placement_controls(
             shell,
             index,
-            &rule.project,
+            rule.project_id,
             &rule.placement,
             rule.fallback_to_auto,
             state,

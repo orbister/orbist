@@ -349,6 +349,7 @@ struct Entry {
 fn rule(entry: &Entry, approved: bool) -> Rule {
     orbist_trace::skip!("Builds an in-memory fixture automation rule");
     let mut rule = Rule {
+        project_id: (entry.project == "orbist").then_some(2),
         name: entry.name.to_owned(),
         project: entry.project.to_owned(),
         when: entry.when.to_owned(),
@@ -469,7 +470,12 @@ fn fleet_view() -> fleet::View {
             name: "studio-mac".into(),
             mode: fleet::Participation::Automatic,
             projects: vec![2],
-            rule_agents: Vec::new(),
+            rule_agents: vec![
+                (1, "claude".into(), "work".into()),
+                (1, "codex".into(), "work".into()),
+                (2, "claude".into(), "work".into()),
+                (2, "codex".into(), "work".into()),
+            ],
             last_contact_ms: crate::sources::fleet_time(),
             observed_ms: crate::sources::fleet_time(),
             free_slots: 2,
@@ -1836,10 +1842,12 @@ impl AutomationSource for FixtureSettings {
             rules.push(draft);
         }
     }
+    #[allow(clippy::too_many_arguments)]
     fn create_rule_draft(
         &self,
+        _request_id: &str,
         name: &str,
-        project: Option<&str>,
+        project: Option<u64>,
         draft: &RuleDraft,
         zone: &str,
         placement: &orbist_engine::desktop::RulePlacement,
@@ -1857,7 +1865,13 @@ impl AutomationSource for FixtureSettings {
         let mut rules = self.rules.borrow_mut();
         rules.push(Rule {
             name: trimmed.to_owned(),
-            project: project.unwrap_or("orbist").to_owned(),
+            project_id: project,
+            project: self
+                .projects
+                .borrow()
+                .iter()
+                .find(|p| Some(p.id) == project)
+                .map_or_default(|p| p.project.name.clone()),
             when: draft.when.clone(),
             what: draft.what.clone(),
             only_if: draft.only_if.clone(),
@@ -1889,24 +1903,6 @@ impl AutomationSource for FixtureSettings {
             rule.approved = None;
         }
         Ok(())
-    }
-    fn available_rule_devices(&self, _project: &str) -> Vec<crate::sources::RuleDevice> {
-        orbist_trace::skip!("In-memory paired computers and configured agents");
-        let default_agents = vec![("claude".to_owned(), None), ("codex".to_owned(), None)];
-        let fleet = self.fleet.borrow();
-        let mut out: Vec<_> = fleet
-            .workers
-            .iter()
-            .map(|w| (w.id.0.clone(), w.name.clone(), default_agents.clone()))
-            .collect();
-        if out.is_empty() {
-            out.push((
-                "studio-mac".to_owned(),
-                "studio-mac".to_owned(),
-                default_agents,
-            ));
-        }
-        out
     }
     fn pause_rule(&self, index: usize, paused: bool) {
         orbist_trace::skip!("In-memory pause sample");
@@ -1950,6 +1946,7 @@ impl AutomationSource for FixtureSettings {
         }
     }
     fn choose_rule(&self, index: usize, choice: &RuleChoice) {
+        orbist_trace::skip!("Fixture form edits are in memory only");
         if let Some(rule) = self.rules.borrow_mut().get_mut(index) {
             match choice {
                 RuleChoice::Frequency(frequency) => {
@@ -1957,7 +1954,15 @@ impl AutomationSource for FixtureSettings {
                     rule.when = format!("{frequency} at {time}");
                 }
                 RuleChoice::Zone(zone) => zone.clone_into(&mut rule.zone),
-                RuleChoice::Project(project) => project.clone_into(&mut rule.project),
+                RuleChoice::Project(id, project) => {
+                    rule.project_id = Some(*id);
+                    project.clone_into(&mut rule.project);
+                    rule.approved = None;
+                    if !self.rule_pin_fits(Some(*id), &rule.placement) {
+                        rule.placement = orbist_engine::desktop::RulePlacement::Auto;
+                        rule.fallback_to_auto = false;
+                    }
+                }
             }
         }
     }

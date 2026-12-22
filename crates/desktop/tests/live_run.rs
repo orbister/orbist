@@ -1201,6 +1201,7 @@ fn automation_create_returns_the_saved_editor_and_refusals_leave_the_list_unchan
     };
     let create = |name| {
         home.create_rule_draft(
+            "test-draft",
             name,
             None,
             &fields,
@@ -1212,6 +1213,7 @@ fn automation_create_returns_the_saved_editor_and_refusals_leave_the_list_unchan
     assert!(create(" ").is_err());
     assert_eq!(home.rules().len(), 0);
     let index = create("Weekly").expect("create one unsaved draft");
+    assert_eq!(create("Weekly").unwrap(), index);
     let rules = home.rules();
     assert_eq!(rules.len(), 1);
     assert_eq!(rules[index].name, "Weekly");

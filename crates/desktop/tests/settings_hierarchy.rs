@@ -570,10 +570,8 @@ fn automation_default_branch_stays_inline_and_contained(cx: &mut TestAppContext)
             &format!("Automation rule default branch at {scale_label}"),
         ));
         let items = laid_out(cx);
-        let branch_label = items
-            .iter()
-            .find(|(label, _)| label == "text:Default branch")
-            .map(|(_, bounds)| *bounds)
+        let branch_label = cx
+            .debug_bounds("automation-default-branch")
             .expect("Default branch label");
         let branch_value = items
             .iter()

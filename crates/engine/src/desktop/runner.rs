@@ -45,6 +45,10 @@ pub struct RuleRun {
 
 #[derive(Debug, thiserror::Error)]
 pub enum RunnerError {
+    #[error("Automation paused")]
+    Paused,
+    #[error("Requires exact-text approval before running")]
+    Approval,
     #[error(transparent)]
     Journal(#[from] ReplicaError),
     #[error(transparent)]
@@ -246,6 +250,41 @@ pub enum RuleReason {
 }
 
 impl RuleReason {
+    fn trace_codes(&self) -> (&'static str, &'static str) {
+        orbist_trace::skip!("Stable non-sensitive placement and cause codes");
+        match self {
+            Self::Auto => ("auto", "ready"),
+            Self::FollowsProjectPin => ("project", "ready"),
+            Self::Pinned { .. } => ("pinned", "ready"),
+            Self::PinnedRemoved => ("hold", "removed"),
+            Self::ProjectMissing => ("hold", "project_missing"),
+            Self::DeclarationChanged => ("hold", "declaration_changed"),
+            Self::UnsupportedActions => ("hold", "unsupported_actions"),
+            Self::CannotVerifyPlacement => ("hold", "unverified"),
+            Self::Waiting { cause, .. }
+            | Self::FellBackToProject { cause, .. }
+            | Self::FellBackToAuto { cause, .. } => {
+                let placement = match self {
+                    Self::FellBackToAuto { .. } => "fallback_auto",
+                    Self::FellBackToProject { .. } => "fallback_project",
+                    _ => "hold",
+                };
+                (
+                    placement,
+                    match cause {
+                        PinnedTargetState::Paused => "paused",
+                        PinnedTargetState::Workload => "workload",
+                        PinnedTargetState::Offline => "offline",
+                        PinnedTargetState::Unavailable => "unavailable",
+                        PinnedTargetState::OutOfQuota => "out_of_quota",
+                        PinnedTargetState::Removed => "removed",
+                        PinnedTargetState::Ready | PinnedTargetState::ExplicitOnly => "ready",
+                    },
+                )
+            }
+        }
+    }
+
     #[must_use]
     pub fn parse_legacy(text: &str) -> Option<Self> {
         orbist_trace::skip!("Pure parser for legacy English rule notes from older peers");
@@ -506,7 +545,7 @@ fn admission(
         if !super::all_projects(home)?.iter().any(|p| p.id.0 == id) {
             return blocked("Project missing. Choose another project.", true);
         }
-        if rule.approved.is_some() && !declaration_matches(home, rule) {
+        if rule.approved.as_ref() == Some(&rule.declared()) && !declaration_matches(home, rule) {
             return blocked("Rule file changed. Restore the approved text.", true);
         }
     }
@@ -571,13 +610,6 @@ fn admission(
 #[must_use]
 pub fn simulate_rule(home: &Coordinator, rule: &Rule, now: u64) -> RuleSimulation {
     orbist_trace::skip!("Read-only dry-run simulation of an automation rule; zero side effects");
-    let is_scheduled = rule.when.starts_with("every ");
-    let upcoming = if is_scheduled {
-        next_runs(rule, now, 3)
-    } else {
-        Vec::new()
-    };
-    let valid_schedule = !is_scheduled || !upcoming.is_empty();
     let (decision, supported) = admission(home, rule, now).unwrap_or_else(|_| {
         (
             RulePlacementDecision::Hold {
@@ -586,6 +618,24 @@ pub fn simulate_rule(home: &Coordinator, rule: &Rule, now: u64) -> RuleSimulatio
             false,
         )
     });
+    rule_simulation(rule, now, decision, supported)
+}
+
+#[must_use]
+pub fn rule_simulation(
+    rule: &Rule,
+    now: u64,
+    decision: RulePlacementDecision,
+    supported: bool,
+) -> RuleSimulation {
+    orbist_trace::skip!("Shared projection of simulation results for live and sample rules");
+    let is_scheduled = rule.when.starts_with("every ");
+    let upcoming = if is_scheduled {
+        next_runs(rule, now, 3)
+    } else {
+        Vec::new()
+    };
+    let valid_schedule = !is_scheduled || !upcoming.is_empty();
     let mut warnings = Vec::new();
     let mut warning_codes = Vec::new();
     if !valid_schedule {
@@ -650,8 +700,19 @@ pub fn retry_rule_run(
     let Some(run) = journal::get::<RuleRun>(home, &run_key(rule_id, occurrence))? else {
         return Ok(());
     };
-    if run.task.is_none()
-        && !run.missed
+    if run.task.is_some() {
+        return Ok(());
+    }
+    if work::all_paused(home)? || rule_paused(home, rule_id)? {
+        return Err(RunnerError::Paused);
+    }
+    if !rules(home)?
+        .iter()
+        .any(|rule| rule.id == rule_id && declaration_matches(home, rule))
+    {
+        return Err(RunnerError::Approval);
+    }
+    if !run.missed
         && rule_runs(home, rule_id)?
             .into_iter()
             .rev()
@@ -709,6 +770,7 @@ fn run_pending(
                 let required = rule.requirements();
                 let (decision, supported) = admission(home, &rule, now)?;
                 let structured_reason = decision.structured_reason();
+                let (placement, reason_code) = structured_reason.trace_codes();
                 let (effective_placement, note) = match decision {
                     RulePlacementDecision::Hold { reason } => {
                         let run = RuleRun {
@@ -729,7 +791,7 @@ fn run_pending(
 
                         if journal::get::<RuleRun>(home, &key)?.as_ref() != Some(&run) {
                             changes.push(journal::put(key, &run)?);
-                            orbist_trace::event!("rule.held", "rule": rule.id, "occurrence": run.occurrence);
+                            orbist_trace::event!("rule.held", "placement": placement, "reason_code": reason_code, "rule": rule.id, "occurrence": run.occurrence);
                             ran.push(run);
                         }
                         continue;
@@ -786,6 +848,7 @@ fn run_pending(
                 changes.push(journal::put(run_key(rule.id, &run.occurrence), &run)?);
                 orbist_trace::event!(
                     "rule.triggered",
+                    "placement": placement, "reason_code": reason_code,
                     "rule": rule.id,
                     "occurrence": run.occurrence,
                     "task": run.task.as_ref().map(|t| t.0.as_str()),
