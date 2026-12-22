@@ -2104,8 +2104,6 @@ _version: 1
 "Choose a backup to review before restoring. Nothing changes until you confirm.": "Wähle eine Sicherung zur Prüfung aus. Vor deiner Bestätigung wird nichts geändert."
 "{name} · {count} records · {size} KB": "{name} · {count} Einträge · {size} KB"
 "Restore this backup?": "Diese Sicherung wiederherstellen?"
-"Changes saved after this backup will be moved out of the way. Your current file will be kept in the backups folder before anything is replaced.": "Änderungen nach dieser Sicherung werden beiseitegelegt. Deine aktuelle Datei bleibt im Sicherungsordner erhalten, bevor etwas ersetzt wird."
-"Selected backup: {name} ({count} records)": "Ausgewählte Sicherung: {name} ({count} Einträge)"
 "Confirm restore": "Wiederherstellung bestätigen"
 "Update available: v{version}. Download and install it, then reopen Orbist.": "Update verfügbar: v{version}. Lade es herunter, installiere es und öffne Orbist erneut."
 "No newer Orbist version is available yet.": "Es ist noch keine neuere Orbist-Version verfügbar."
@@ -2146,3 +2144,4 @@ _version: 1
 "Backup · {age} · {count} readable records": "Sicherung · {age} · {count} lesbare Einträge"
 "{minutes} min ago": "Vor {minutes} Min."
 "Work, answers and settings saved since this backup will be missing. Pair devices again. Your current file will be kept in {folder}.": "Arbeit, Antworten und Einstellungen seit dieser Sicherung fehlen danach. Kopple Geräte erneut. Die aktuelle Datei bleibt in {folder}."
+"Reconnect the drive to use existing data, or create an empty folder.": "Verbinde das Laufwerk erneut, um vorhandene Daten zu verwenden, oder erstelle einen leeren Ordner."

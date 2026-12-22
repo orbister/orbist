@@ -2105,8 +2105,6 @@ _version: 1
 "Choose a backup to review before restoring. Nothing changes until you confirm.": "Choose a backup to review before restoring. Nothing changes until you confirm."
 "{name} · {count} records · {size} KB": "{name} · {count} records · {size} KB"
 "Restore this backup?": "Restore this backup?"
-"Changes saved after this backup will be moved out of the way. Your current file will be kept in the backups folder before anything is replaced.": "Changes saved after this backup will be moved out of the way. Your current file will be kept in the backups folder before anything is replaced."
-"Selected backup: {name} ({count} records)": "Selected backup: {name} ({count} records)"
 "Confirm restore": "Confirm restore"
 "Update available: v{version}. Download and install it, then reopen Orbist.": "Update available: v{version}. Download and install it, then reopen Orbist."
 "No newer Orbist version is available yet.": "No newer Orbist version is available yet."
@@ -2147,3 +2145,4 @@ _version: 1
 "Backup · {age} · {count} readable records": "Backup · {age} · {count} readable records"
 "{minutes} min ago": "{minutes} min ago"
 "Work, answers and settings saved since this backup will be missing. Pair devices again. Your current file will be kept in {folder}.": "Work, answers and settings saved since this backup will be missing. Pair devices again. Your current file will be kept in {folder}."
+"Reconnect the drive to use existing data, or create an empty folder.": "Reconnect the drive to use existing data, or create an empty folder."

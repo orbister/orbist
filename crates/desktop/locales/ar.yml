@@ -2102,8 +2102,6 @@ _version: 1
 "Choose a backup to review before restoring. Nothing changes until you confirm.": "اختر نسخة احتياطية لمراجعتها قبل الاستعادة. لن يتغير شيء حتى تؤكد."
 "{name} · {count} records · {size} KB": "{name} · {count} سجل · {size} كيلوبايت"
 "Restore this backup?": "هل تريد استعادة هذه النسخة الاحتياطية؟"
-"Changes saved after this backup will be moved out of the way. Your current file will be kept in the backups folder before anything is replaced.": "ستُنقل التغييرات المحفوظة بعد هذه النسخة جانبًا. سيُحفظ ملفك الحالي في مجلد النسخ الاحتياطية قبل استبدال أي شيء."
-"Selected backup: {name} ({count} records)": "النسخة المختارة: {name} ({count} سجل)"
 "Confirm restore": "تأكيد الاستعادة"
 "Update available: v{version}. Download and install it, then reopen Orbist.": "يتوفر تحديث: v{version}. نزّله وثبّته ثم أعد فتح Orbist."
 "No newer Orbist version is available yet.": "لا يوجد إصدار أحدث من Orbist بعد."
@@ -2144,3 +2142,4 @@ _version: 1
 "Backup · {age} · {count} readable records": "النسخة الاحتياطية · {age} · {count} من السجلات المقروءة"
 "{minutes} min ago": "منذ {minutes} دقيقة"
 "Work, answers and settings saved since this backup will be missing. Pair devices again. Your current file will be kept in {folder}.": "لن تتوفر الأعمال والإجابات والإعدادات المحفوظة بعد هذه النسخة. أعد إقران الأجهزة. سيُحفظ ملفك الحالي في {folder}."
+"Reconnect the drive to use existing data, or create an empty folder.": "أعد توصيل محرك الأقراص لاستخدام البيانات الحالية أو أنشئ مجلدًا فارغًا."

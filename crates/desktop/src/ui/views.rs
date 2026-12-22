@@ -1270,7 +1270,10 @@ pub(super) fn blocked_copy(
             tr!("Orbist is already running with this data"),
             tr!("Switch to the running window or close it and try again."),
         ),
-        OpenFailure::MissingFolder => (tr!("The data folder is missing"), unchanged),
+        OpenFailure::MissingFolder => (
+            tr!("The data folder is missing"),
+            tr!("Reconnect the drive to use existing data, or create an empty folder."),
+        ),
         OpenFailure::Permission => (
             tr!("Orbist needs permission to open your data"),
             tr!("Allow Orbist to read and write the data folder and its files, then try again."),

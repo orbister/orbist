@@ -2032,8 +2032,6 @@ _version: 1
 "Choose a backup to review before restoring. Nothing changes until you confirm.": "請選擇要檢視的備份後再還原。確認前不會變更任何內容。"
 "{name} · {count} records · {size} KB": "{name} · {count} 筆紀錄 · {size} KB"
 "Restore this backup?": "還原此備份？"
-"Changes saved after this backup will be moved out of the way. Your current file will be kept in the backups folder before anything is replaced.": "此備份之後的變更會另行保存。替換前會先將目前檔案留在備份資料夾中。"
-"Selected backup: {name} ({count} records)": "已選備份：{name}（{count} 筆紀錄）"
 "Confirm restore": "確認還原"
 "Update available: v{version}. Download and install it, then reopen Orbist.": "有可用更新：v{version}。請下載並安裝，再重新開啟 Orbist。"
 "No newer Orbist version is available yet.": "目前尚無較新的 Orbist 版本。"
@@ -2074,3 +2072,4 @@ _version: 1
 "Backup · {age} · {count} readable records": "備份 · {age} · {count} 筆可讀記錄"
 "{minutes} min ago": "{minutes} 分鐘前"
 "Work, answers and settings saved since this backup will be missing. Pair devices again. Your current file will be kept in {folder}.": "無法還原備份後儲存的工作、回答和設定。請重新配對裝置。目前的檔案將保留在 {folder}。"
+"Reconnect the drive to use existing data, or create an empty folder.": "請重新連接磁碟機以使用現有資料，或建立一個空白資料夾。"

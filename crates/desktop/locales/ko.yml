@@ -2051,8 +2051,6 @@ _version: 1
 "Choose a backup to review before restoring. Nothing changes until you confirm.": "복원하기 전에 검토할 백업을 선택하세요. 확인하기 전에는 아무것도 바뀌지 않습니다."
 "{name} · {count} records · {size} KB": "{name} · {count}개 항목 · {size} KB"
 "Restore this backup?": "이 백업을 복원할까요?"
-"Changes saved after this backup will be moved out of the way. Your current file will be kept in the backups folder before anything is replaced.": "이 백업 이후의 변경 사항은 따로 보관됩니다. 교체하기 전에 현재 파일이 backups 폴더에 저장됩니다."
-"Selected backup: {name} ({count} records)": "선택한 백업: {name} ({count}개 항목)"
 "Confirm restore": "복원 확인"
 "Update available: v{version}. Download and install it, then reopen Orbist.": "업데이트 가능: v{version}. 다운로드 및 설치 후 Orbist를 다시 여세요."
 "No newer Orbist version is available yet.": "아직 더 새로운 Orbist 버전이 없습니다."
@@ -2093,3 +2091,4 @@ _version: 1
 "Backup · {age} · {count} readable records": "백업 · {age} · 읽을 수 있는 레코드 {count}개"
 "{minutes} min ago": "{minutes}분 전"
 "Work, answers and settings saved since this backup will be missing. Pair devices again. Your current file will be kept in {folder}.": "백업 후 저장한 작업, 답변 및 설정은 복원되지 않습니다. 기기를 다시 페어링하세요. 현재 파일은 {folder}에 보관됩니다."
+"Reconnect the drive to use existing data, or create an empty folder.": "기존 데이터를 사용하려면 드라이브를 다시 연결하거나 빈 폴더를 만드세요."

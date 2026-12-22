@@ -2051,8 +2051,6 @@ _version: 1
 "Choose a backup to review before restoring. Nothing changes until you confirm.": "復元前に確認するバックアップを選択してください。確定するまで何も変更されません。"
 "{name} · {count} records · {size} KB": "{name} · {count} 件 · {size} KB"
 "Restore this backup?": "このバックアップを復元しますか？"
-"Changes saved after this backup will be moved out of the way. Your current file will be kept in the backups folder before anything is replaced.": "このバックアップ以降の変更は退避されます。置き換える前に現在のファイルは backups フォルダーに保存されます。"
-"Selected backup: {name} ({count} records)": "選択したバックアップ: {name} ({count} 件)"
 "Confirm restore": "復元を確定"
 "Update available: v{version}. Download and install it, then reopen Orbist.": "更新があります: v{version}。ダウンロードしてインストールし、Orbist を開き直してください。"
 "No newer Orbist version is available yet.": "新しい Orbist のバージョンはまだありません。"
@@ -2093,3 +2091,4 @@ _version: 1
 "Backup · {age} · {count} readable records": "バックアップ · {age} · 読み取り可能なレコード {count} 件"
 "{minutes} min ago": "{minutes} 分前"
 "Work, answers and settings saved since this backup will be missing. Pair devices again. Your current file will be kept in {folder}.": "バックアップ後の作業、回答、設定は復元されません。デバイスを再ペアリングしてください。現在のファイルは {folder} に保存されます。"
+"Reconnect the drive to use existing data, or create an empty folder.": "既存のデータを使うにはドライブを再接続してください。空のフォルダを作成することもできます。"
