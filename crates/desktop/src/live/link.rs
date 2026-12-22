@@ -665,6 +665,7 @@ struct Worker {
     trace: Option<trace::Subscription>,
     kind: ServiceKind,
     checked_startup: bool,
+    held: bool,
     attempted: bool,
     proved_owned: bool,
     watching: Arc<AtomicUsize>,
@@ -741,6 +742,7 @@ impl Worker {
             trace: None,
             kind: ServiceKind::External,
             checked_startup: false,
+            held: false,
             attempted: false,
             proved_owned: false,
             watching: Arc::default(),
@@ -1079,6 +1081,7 @@ impl Worker {
             stop(&socket);
         }
         self.retry = PeerRetryOwner::new();
+        self.held = false;
         let mut mirror = held(&self.mirror);
         mirror.cards.disconnected();
         if mirror.state != State::Moved {
@@ -1220,6 +1223,9 @@ impl Worker {
     }
 
     fn step(&mut self) -> Duration {
+        if self.socket.is_none() && self.held {
+            return LONGEST_WAIT;
+        }
         if self.socket.is_none() {
             match (self.start)() {
                 Ok(found) => {
@@ -1263,6 +1269,12 @@ impl Worker {
                                 })
                                 .map(orbist_store::recovery::OpenFailure::from_io)
                         });
+                    self.held = mirror
+                        .store_failure
+                        .is_some_and(orbist_store::recovery::OpenFailure::inspects_data);
+                    if let Some(cause) = mirror.store_failure.filter(|_| self.held) {
+                        orbist_trace::event!("desktop.service_held", "cause": cause as u8);
+                    }
                     mirror.refused = Some(message);
                     mirror.version += 1;
                     drop(mirror);
@@ -1734,6 +1746,39 @@ mod tests {
         assert_eq!(worker.retry.failures(), 12);
         worker.jitter = || 0.0;
         assert_eq!(worker.step(), capped(12, 0.0));
+        Ok(())
+    }
+
+    #[test]
+    fn a_data_failure_holds_service_starts_until_retry() -> anyhow::Result<()> {
+        use orbist_store::recovery::OpenFailure;
+        for (failure, held_back) in [
+            (OpenFailure::Newer, true),
+            (OpenFailure::Migration, true),
+            (OpenFailure::Damaged, true),
+            (OpenFailure::Retry, true),
+            (OpenFailure::Locked, false),
+            (OpenFailure::Full, false),
+            (OpenFailure::Permission, false),
+            (OpenFailure::MissingFolder, false),
+        ] {
+            let directory = tempfile::tempdir()?;
+            let starts = Arc::new(AtomicU64::new(0));
+            let counted = Arc::clone(&starts);
+            let start: Start = Box::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Err(anyhow::Error::new(failure))
+            });
+            let mut worker = worker(start, directory.path())?;
+            worker.step();
+            worker.step();
+            assert_eq!(held(&worker.mirror).store_failure, Some(failure));
+            let expected = if held_back { 1 } else { 2 };
+            assert_eq!(starts.load(Ordering::SeqCst), expected, "{failure:?}");
+            worker.restart();
+            worker.step();
+            assert_eq!(starts.load(Ordering::SeqCst), expected + 1, "{failure:?}");
+        }
         Ok(())
     }
 

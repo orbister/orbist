@@ -58,6 +58,15 @@ impl OpenFailure {
     }
 
     #[must_use]
+    pub fn inspects_data(self) -> bool {
+        orbist_trace::skip!("Pure split between causes outside the data and causes inside it");
+        !matches!(
+            self,
+            Self::Locked | Self::MissingFolder | Self::Permission | Self::Full
+        )
+    }
+
+    #[must_use]
     pub fn from_io(error: &io::Error) -> Self {
         orbist_trace::skip!("Classifies filesystem errors by kind, never by localized text");
         match error.kind() {
@@ -861,19 +870,13 @@ pub fn default_export_path(store_path: &Path) -> io::Result<PathBuf> {
 #[must_use]
 pub fn inspect(store_path: &Path, supported: u64, failure: OpenFailure) -> RecoveryReport {
     let dir = data_dir(store_path);
-    if failure == OpenFailure::Locked {
+    if !failure.inspects_data() {
         return unavailable(failure, supported);
     }
     let _lease = match acquire(&sibling(store_path, "lock")) {
         Ok(lease) => lease,
         Err(error) => return unavailable(OpenFailure::from(&error), supported),
     };
-    if matches!(
-        failure,
-        OpenFailure::Permission | OpenFailure::Full | OpenFailure::MissingFolder
-    ) {
-        return unavailable(failure, supported);
-    }
     if let Err(error) = probe_folder(dir) {
         return unavailable(OpenFailure::from_io(&error), supported);
     }
@@ -1006,6 +1009,9 @@ mod kani_proofs {
         let plan = decide_recovery(facts);
         kani::cover!(matches!(plan.cause, RecoveryCause::NewerSchema { .. }));
         kani::cover!(matches!(plan.main_action, RecoveryAction::OpenDataFolder));
+        if !facts.failure.inspects_data() {
+            assert_eq!(plan.cause, RecoveryCause::Blocked(facts.failure));
+        }
         match plan.cause {
             RecoveryCause::Blocked(reason) => {
                 assert!(!plan.can_restore && !plan.can_export_readable);
@@ -1546,10 +1552,14 @@ mod tests {
     fn permission_denied_is_not_damage() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("orbist.redb");
-        drop(seed_store(&path));
+        let _service = seed_store(&path);
         let error = StoreError::Io(io::ErrorKind::PermissionDenied.into());
         let report = inspect(&path, 1, OpenFailure::from(&error));
         assert_eq!(report.kind, OpenFailure::Permission);
+        for failure in [OpenFailure::MissingFolder, OpenFailure::Full] {
+            assert!(!failure.inspects_data());
+            assert_eq!(inspect(&path, 1, failure).kind, failure);
+        }
     }
 
     #[test]
