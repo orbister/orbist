@@ -86,16 +86,52 @@ jobs:
     timeout-minutes: 60
     env: &xcode
       GO_VERSION: '1.27.4'
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - &select-xcode
+        name: Select Xcode 27+
+        shell: bash
+        run: |
+          candidates=()
+          if [[ -d /Applications/Xcode_27.1.app/Contents/Developer ]]; then
+            candidates+=("/Applications/Xcode_27.1.app/Contents/Developer")
+          fi
+          while IFS= read -r app; do
+            dir="$app/Contents/Developer"
+            if [[ -d "$dir" && "$dir" != /Applications/Xcode_27.1.app/Contents/Developer ]]; then
+              candidates+=("$dir")
+            fi
+          done < <(find /Applications -maxdepth 1 -name 'Xcode_27*.app' | sort -r)
+          active="$(xcode-select -p 2>/dev/null || true)"
+          if [[ -n "$active" && -d "$active" ]]; then
+            candidates+=("$active")
+          fi
+          if [[ -d /Applications/Xcode.app/Contents/Developer ]]; then
+            candidates+=("/Applications/Xcode.app/Contents/Developer")
+          fi
+          selected=""
+          for dir in "${candidates[@]}"; do
+            ver="$(DEVELOPER_DIR="$dir" xcodebuild -version 2>/dev/null | head -n1 || true)"
+            if [[ "$ver" =~ ^Xcode\ ([0-9]+) ]] && (( BASH_REMATCH[1] >= 27 )); then
+              selected="$dir"
+              break
+            fi
+          done
+          if [[ -z "$selected" ]]; then
+            echo "::error::No Xcode 27+ installation found on $RUNNER_OS runner."
+            ls -d /Applications/Xcode*.app 2>/dev/null || echo "(no /Applications/Xcode*.app bundles found)"
+            exit 1
+          fi
+          echo "DEVELOPER_DIR=$selected" >> "$GITHUB_ENV"
+          echo "Selected DEVELOPER_DIR=$selected"
+          DEVELOPER_DIR="$selected" xcodebuild -version
       - &toolchain
         id: toolchain
         run: |
-          test -d "$DEVELOPER_DIR"
+          test -d "${DEVELOPER_DIR:?DEVELOPER_DIR was not selected}"
           {
             xcodebuild -version
             xcrun --sdk macosx --show-sdk-build-version
@@ -203,6 +239,7 @@ jobs:
     env: *xcode
     steps:
       - *checkout
+      - *select-xcode
       - name: Start simulator while restoring Xcode caches
         id: simulator
         run: |
@@ -249,7 +286,12 @@ jobs:
     env: *xcode
     steps: &device
       - *checkout
+      - *select-xcode
       - *toolchain
+      - name: Note skipped signed device and TestFlight steps
+        run: |
+          echo "::notice::Signed device build and TestFlight upload are skipped because Apple signing secrets are not configured (tracked in #368). Building unsigned device app only."
+          echo "Signed device build and TestFlight upload: skipped (Apple signing secrets not configured; see #368)." >> "$GITHUB_STEP_SUMMARY"
       # The script pins the upstream tree (including go.mod, go.sum and clang wrapper) by commit.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: tailscale

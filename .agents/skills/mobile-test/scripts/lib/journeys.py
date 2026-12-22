@@ -291,7 +291,6 @@ def _j_layout_rotation_keyboard(ctx: JourneyContext) -> str:
     ctx.observe("portrait-dark-mode", required_tags=("message-input", "phone-tabs"), settle_s=0.5)
     d.set_dark_mode(False)
     ctx.observe("portrait-light-mode", required_tags=("message-input", "phone-tabs"), settle_s=0.5)
-    d.set_dark_mode(True)
     return "Portrait/landscape keyboard reachability and light/dark appearance captured."
 
 

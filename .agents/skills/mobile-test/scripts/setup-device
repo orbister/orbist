@@ -22,7 +22,7 @@ Redmi Note 14 (Xiaomi HyperOS / MIUI) USB & Wireless Setup:
 3. Plug USB data cable into laptop -> select 'File Transfer (MTP)' -> tap 'Always allow from this computer'.
 4. Optional wireless/Tailscale handoff (once plugged in via USB):
    .agents/skills/mobile-test/scripts/setup-device android --enable-tcpip
-   Then unplug USB and run over Tailscale (100.91.255.106:5555) or LAN Wi-Fi!
+   Then unplug USB and run over Tailscale (with ORBIST_PHONE_ADDR set) or LAN Wi-Fi!
 Note on Bluetooth:
    Android ADB does not run natively over Bluetooth. Use USB (fastest; supports `adb reverse` with zero
    firewall setup) or Wi-Fi / Tailscale TCP-IP. If Wi-Fi is unavailable, enable Bluetooth tethering (PAN)
@@ -96,7 +96,11 @@ def setup_android(args: argparse.Namespace) -> None:
             endpoint = drv.enable_tcpip(args.port)
             print(f"Enabled ADB TCP-IP on port {args.port}.")
             print(f"  LAN connect:       adb connect {endpoint}")
-            print(f"  Tailscale connect: adb connect {config.phone_addr().split(':')[0]}:{args.port}")
+            configured = config.phone_addr()
+            if configured:
+                print(f"  Tailscale connect: adb connect {configured.split(':')[0]}:{args.port}")
+            else:
+                print(f"  Tailscale connect: set ORBIST_PHONE_ADDR=<phone-ip>:{args.port} and run adb connect \"$ORBIST_PHONE_ADDR\"")
 
 
 def setup_ios(args: argparse.Namespace) -> None:
@@ -116,7 +120,7 @@ def main(argv: list[str] | None = None) -> None:
 
     p_and = sub.add_parser("android", help="Verify & configure Redmi Note 14 over USB or Tailscale/Wi-Fi")
     p_and.add_argument("--serial", help="Specific adb serial")
-    p_and.add_argument("--connect", help="Connect to TCP-IP endpoint (e.g. 100.91.255.106:5555)")
+    p_and.add_argument("--connect", help="Connect to TCP-IP endpoint (e.g. $ORBIST_PHONE_ADDR)")
     p_and.add_argument("--pair", help="Android 11+ Wireless Debugging pairing ip:port")
     p_and.add_argument("--pair-code", help="6-digit pairing code from Wireless Debugging")
     p_and.add_argument("--enable-tcpip", action="store_true", help="Switch USB-connected phone to adb tcpip 5555")

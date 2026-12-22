@@ -59,6 +59,7 @@ def main(argv: list[str] | None = None) -> None:
         platform=args.platform,
         serial=args.serial,
         use_agent_device=not args.no_agent_device,
+        restore_on_close=False,
     )
     try:
         if args.cmd == "info":
