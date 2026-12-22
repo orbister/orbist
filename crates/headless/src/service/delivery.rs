@@ -230,7 +230,7 @@ impl Job {
                 Ok(())
             },
         );
-        if denied {
+        if denied || (process.is_err() && self.stop.load(Ordering::SeqCst)) {
             return Some(ResultOfStep::Held(WAITING));
         }
         let mut process = process.ok()?;

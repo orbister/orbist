@@ -1279,7 +1279,24 @@ fn pool_switch_action_after_restart_launches_the_offered_login_once() {
         .decide(&card, &action.label, false)
         .expect("switch request");
     home.settle();
-    assert_eq!(crew(&settled(&home)).note, "done from [team]");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        home.settle();
+        let current = LiveWorkspace::new(Rc::clone(&home));
+        current.pump();
+        let member = crew(&current);
+        if member.state == CrewState::Landed {
+            assert_eq!(member.note, "done from [team]");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline && member.state != CrewState::Failed,
+            "offered team login did not finish after restart: {member:?}, runs {:?}, cards {:?}",
+            desktop::runs(&home.coordinator()),
+            current.deck("global")
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert_eq!(
         fs::read_to_string(folder.path().join("home/copies/t1/notes.txt")).expect("notes"),
         "worked\n"

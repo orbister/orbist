@@ -153,7 +153,7 @@ pub fn budget(journal: &impl Durable, task: &str) -> Result<Option<Budget>, Repl
             } else {
                 use sha2::{Digest, Sha256};
                 let bytes = serde_json::to_vec(&(&current, known, &missing))?;
-                Some(format!("{:x}", Sha256::digest(bytes)))
+                Some(orbist_fleet::checkpoint::hex(&Sha256::digest(bytes)))
             };
             let spent = missing.is_empty().then_some(known);
             let candidate = Budget {

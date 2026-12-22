@@ -262,11 +262,24 @@ fn settings_budget_interrupts_review_before_the_provider_starts() {
     home.settle();
     std::io::Write::write_all(&mut permit, b"continue\n").expect("continue");
     await_state(&home, |w| {
+        assert!(
+            !dir.path().join("bin/claude.reviews").exists(),
+            "review provider started while capped"
+        );
         w.deck("project/1")
             .iter()
             .any(|c| c.id.starts_with("budget/"))
     });
-    assert!(!dir.path().join("bin/claude.reviews").exists());
+    home.seed(|engine| {
+        let review = execution::forge::live::releases(engine)
+            .expect("releases")
+            .remove(0);
+        assert!(
+            review.approved && !review.pending,
+            "approval lost on budget hold"
+        );
+        assert!(review.hold.starts_with("Budget "), "{}", review.hold);
+    });
     fs::remove_file(dir.path().join("bin/gh.gate")).expect("remove gate");
     home.set_budget("").expect("clear budget");
     await_state(&home, |w| {
