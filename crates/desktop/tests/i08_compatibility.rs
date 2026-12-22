@@ -343,27 +343,43 @@ fn check_update_feed_in_child() -> bool {
     if std::env::var_os("ORBIST_RECOVERY_FEED_CHILD").is_some() {
         return false;
     }
-    let server = tiny_http::Server::http("127.0.0.1:0").expect("local update feed");
-    let url = format!("http://{}/update-manifest.json", server.server_addr());
+    let server = std::net::TcpListener::bind("127.0.0.1:0").expect("local update feed");
+    let url = format!(
+        "http://{}/update-manifest.json",
+        server.local_addr().expect("feed address")
+    );
     let responder = std::thread::spawn(move || {
-        let request = server
-            .recv_timeout(std::time::Duration::from_secs(60))
-            .expect("feed request")
-            .expect("the recovery action must contact the feed");
-        assert_eq!(request.url(), "/update-manifest.json");
+        use std::io::{BufRead as _, BufReader, Write as _};
+        let (mut socket, _) = server.accept().expect("update request");
+        socket
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .expect("read timeout");
+        let mut request = BufReader::new(&socket).lines();
+        let first = request.next().expect("request").expect("request line");
+        assert!(first.starts_with("GET /update-manifest.json "), "{first}");
+        for line in request {
+            if line.expect("request header").is_empty() {
+                break;
+            }
+        }
         let manifest = serde_json::json!({
             "schemaVersion": 1, "version": "v99.8.7", "channel": "stable",
             "minSupportedVersion": "v0.0.0",
             "releaseNotesUrl": "https://orbister.github.io/orbist/docs/whats-new/",
             "artifacts": [], "changes": []
         });
-        request
-            .respond(tiny_http::Response::from_string(manifest.to_string()))
-            .expect("feed reply");
+        let body = manifest.to_string();
+        write!(
+            socket,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .expect("feed reply");
     });
     let child = std::process::Command::new(std::env::current_exe().expect("test executable"))
         .args(["--exact", "live_newer_store_shows_recovery_and_holds_work"])
         .env("ORBIST_RECOVERY_FEED_CHILD", "1")
+        .env("ORBIST_UPDATE_KEY", "")
         .env("ORBIST_MANIFEST_URL", url)
         .output()
         .expect("recovery client");
