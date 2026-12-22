@@ -440,7 +440,6 @@ pub trait DeviceSource {
         orbist_trace::skip!("Default action for sources without live fleet controls");
     }
     fn device_action(&self, name: &str, action: DeviceAction);
-    /// Removes a paired phone and reports whether the service did it.
     fn remove_phone(&self, name: &str) -> Result<(), String> {
         orbist_trace::skip!("Default removal for sources whose device actions cannot fail");
         self.device_action(name, DeviceAction::RemovePhone);

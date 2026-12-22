@@ -113,7 +113,6 @@ fn poll_with(
     }
 }
 
-/// One worker sync that may bring a control order instead of work.
 async fn sync_worker(
     coord: &mut Coordinator,
     home_net: &MemoryTransport,
@@ -1491,13 +1490,19 @@ async fn placement_holds_only_launches_that_read_a_pending_setting() -> TestResu
     desktop::queue_run(&mut coord, &elsewhere.0)?;
     prepare(&mut coord)?;
     let cube_node = cube.local_identity().node_key.clone();
-    assert_eq!(placed(&coord, &codex_task), std::slice::from_ref(&cube_node));
+    assert_eq!(
+        placed(&coord, &codex_task),
+        std::slice::from_ref(&cube_node)
+    );
 
     let waiting = submit_task(&mut coord, codex_project, "waiting", "Review this")?;
     desktop::queue_run(&mut coord, &waiting.0)?;
     sync_worker(&mut coord, &home, &mut box_device, &boxed, &box_poll, 5000).await?;
     let order = box_device.take_control().ok_or("machine order")?;
-    assert!(matches!(order.action, orbist_protocol::DeviceControl::Machine { .. }));
+    assert!(matches!(
+        order.action,
+        orbist_protocol::DeviceControl::Machine { .. }
+    ));
     box_device.report_control(order.id, None);
     sync_worker(&mut coord, &home, &mut box_device, &boxed, &box_poll, 5000).await?;
     assert_eq!(
@@ -1535,8 +1540,6 @@ async fn a_devices_confirmed_account_chooses_its_launch() -> TestResult {
     .await
 }
 
-/// Edits one machine setting per case on a worker, confirms it with a real receipt and
-/// checks the launch the worker is sent.
 async fn confirmed_setting_chooses_launch(cases: &[(&str, &str, &str, &str)]) -> TestResult {
     use desktop::fleet::config::edit_machine_setting;
     let dir = tempfile::tempdir()?;
@@ -1633,14 +1636,29 @@ async fn editors_conflict_only_with_each_other_and_only_on_their_key() -> TestRe
 
     edit_machine_setting(&mut coord, &node.0, "Environment", "workspace-write", 5000)?;
     let again = edit_machine_setting(&mut coord, &node.0, "Environment", "read-only", 5000)?;
-    assert_eq!(again.conflicts, Vec::<String>::new(), "the same editor's last edit wins");
-    let other = edit_machine_setting_by(&mut coord, &node.0, "Environment", "workspace-write", 5000, "phone")?;
+    assert_eq!(
+        again.conflicts,
+        Vec::<String>::new(),
+        "the same editor's last edit wins"
+    );
+    let other = edit_machine_setting_by(
+        &mut coord,
+        &node.0,
+        "Environment",
+        "workspace-write",
+        5000,
+        "phone",
+    )?;
     let only_environment = |conflicts: &[String]| {
-        conflicts.len() == 1 && conflicts[0].starts_with("Environment: read-only vs workspace-write")
+        conflicts.len() == 1
+            && conflicts[0].starts_with("Environment: read-only vs workspace-write")
     };
     assert!(only_environment(&other.conflicts), "{:?}", other.conflicts);
     let harness = edit_machine_setting_by(&mut coord, &node.0, "Harness", "codex", 5000, "phone")?;
-    assert!(only_environment(&harness.conflicts), "a conflict blocks only its key");
+    assert!(
+        only_environment(&harness.conflicts),
+        "a conflict blocks only its key"
+    );
 
     sync_worker(&mut coord, &home, &mut device, &boxed, &poll, 5000).await?;
     let order = device.take_control().ok_or("machine order")?;
@@ -1648,6 +1666,9 @@ async fn editors_conflict_only_with_each_other_and_only_on_their_key() -> TestRe
         return Err("expected a machine order".into());
     };
     assert_eq!(values.get("Harness").map(String::as_str), Some("codex"));
-    assert!(!values.contains_key("Environment"), "the conflicted key is not sent");
+    assert!(
+        !values.contains_key("Environment"),
+        "the conflicted key is not sent"
+    );
     Ok(())
 }

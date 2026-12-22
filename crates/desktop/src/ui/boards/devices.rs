@@ -1396,7 +1396,6 @@ fn in_effect(board: &DeviceBoard) -> AnyElement {
     .into_any_element()
 }
 
-/// How a machine setting stands: a run already going keeps its old value.
 fn setting_state(item: &orbist_protocol::fleet::EffectiveSettingView) -> String {
     orbist_trace::skip!("Pure label for a machine setting's state");
     let state = if item.saved_only {
@@ -1407,7 +1406,10 @@ fn setting_state(item: &orbist_protocol::fleet::EffectiveSettingView) -> String 
         tr!("Applied · from the next run")
     };
     match item.honoured_by.as_deref() {
-        Some("codex") => format!("{state} · {}", tr!("Codex only: other harnesses have no sandbox mode")),
+        Some("codex") => format!(
+            "{state} · {}",
+            tr!("Codex only: other harnesses have no sandbox mode")
+        ),
         _ => state.to_owned(),
     }
 }

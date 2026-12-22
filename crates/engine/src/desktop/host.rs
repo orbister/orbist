@@ -170,12 +170,9 @@ impl Setup<'_> {
             };
             crate::setup::inherited::prepare(self.data, &target, &target.profile)?;
         }
-        let environment = super::fleet::config::applied_override(
-            home,
-            &home.identity().node_key,
-            "Environment",
-        )
-        .map_err(|e| e.to_string())?;
+        let environment =
+            super::fleet::config::applied_override(home, &home.identity().node_key, "Environment")
+                .map_err(|e| e.to_string())?;
         launch
             .restrict_mcp(harness, disabled)
             .map(|launch| launch.machine_environment(harness, environment.as_deref()))
@@ -1443,9 +1440,6 @@ pub(super) fn role_mode(
     role_mode_on(home, task, project, None)
 }
 
-/// The login mode for a launch on `device`. A conversation pin or project role
-/// binding wins; the device's confirmed Account or Harness setting comes next,
-/// ahead of the global first-mate default.
 pub(super) fn role_mode_on(
     home: &mut Coordinator,
     task: &work::Task,
@@ -1476,7 +1470,6 @@ pub(super) fn role_mode_on(
     Ok(mode)
 }
 
-/// The pin a device's confirmed Account or Harness setting asks for.
 fn device_pin(home: &Coordinator, node: &NodeKey) -> Result<Option<String>, ReplicaError> {
     use super::fleet::config::applied_override;
     orbist_trace::skip!("Read-only lookup of a device's confirmed login choice");

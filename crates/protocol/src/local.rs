@@ -395,7 +395,6 @@ pub enum LocalRequest {
         key: String,
         keep_ours: bool,
     },
-    /// Retired: the service refuses it and existing logins keep their home.
     SetStandaloneHomes {
         node: String,
         enabled: bool,

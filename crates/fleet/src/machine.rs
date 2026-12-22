@@ -105,9 +105,7 @@ pub fn record_worker_revision(
         status == Some(Liveness::Revoked),
     );
     let ReceiptDecision::Apply(rev) = decision else {
-        orbist_trace::skip!(
-            "Absent, stale, out-of-range, offline or revoked receipt ignored"
-        );
+        orbist_trace::skip!("Absent, stale, out-of-range, offline or revoked receipt ignored");
         return Ok(());
     };
     orbist_trace::event!(
@@ -204,8 +202,6 @@ pub(crate) fn settle(
     record_worker_revision(home, node, Some(&revision.to_string()), Some(home.now().0))
 }
 
-/// Machine settings a launch of `driver` reads. The launch and the
-/// placement hold both use this list, so work waits only for what it uses.
 #[must_use]
 pub fn launch_reads(driver: &str) -> &'static [&'static str] {
     orbist_trace::skip!("Pure list of machine settings read by a launch");
@@ -216,14 +212,12 @@ pub fn launch_reads(driver: &str) -> &'static [&'static str] {
     }
 }
 
-/// Stored for compatibility but read by no launch yet.
 #[must_use]
 pub fn saved_only(key: &str) -> bool {
     orbist_trace::skip!("Pure classification of machine settings without a launch effect");
     matches!(key, "Credential" | "Skill" | "Version")
 }
 
-/// Worker drivers and local providers name Antigravity differently.
 #[must_use]
 pub fn same_harness(setting: &str, driver: &str) -> bool {
     orbist_trace::skip!("Pure harness name comparison");
@@ -241,13 +235,10 @@ pub fn same_harness(setting: &str, driver: &str) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
     InStep,
-    /// The device holds a higher revision than this coordinator knows.
     Ahead(u64),
-    /// The device lost revisions it had confirmed.
     Lost(u64),
 }
 
-/// Compare the revision a device reports holding with the coordinator's record.
 #[must_use]
 pub fn in_step(desired_rev: u64, applied_rev: u64, reported: u64) -> Step {
     orbist_trace::skip!("Pure comparison of a device's installed revision");
@@ -260,9 +251,6 @@ pub fn in_step(desired_rev: u64, applied_rev: u64, reported: u64) -> Step {
     }
 }
 
-/// Bring the record back in step with the revision a device reports at connect.
-/// This never confirms a revision: it only raises the desired revision above the
-/// device's or withdraws confirmations the device no longer holds.
 pub(crate) fn reconcile(
     home: &mut Coordinator,
     node: &NodeKey,
@@ -299,7 +287,6 @@ pub(crate) fn reconcile(
     save(home, node, &record)
 }
 
-/// Clear a failed install so the same revision is sent again.
 pub fn retry(home: &mut Coordinator, node: &NodeKey) -> Result<bool, ReplicaError> {
     orbist_trace::event!("fleet.machine_retry", "node": node.0.as_str());
     let Some(mut record) = load(home, node)? else {
@@ -369,6 +356,7 @@ mod proofs {
 
     #[kani::proof]
     fn a_receipt_applies_only_the_exact_pending_revision() {
+        orbist_trace::skip!("Kani proof harness");
         let desired: u64 = kani::any();
         let applied: u64 = kani::any();
         let reported: Option<u64> = kani::any();
@@ -386,6 +374,7 @@ mod proofs {
 
     #[kani::proof]
     fn an_entry_is_confirmed_only_by_its_machine_revision() {
+        orbist_trace::skip!("Kani proof harness");
         let entry_desired: u64 = kani::any();
         let entry_applied: u64 = kani::any();
         let machine_desired: u64 = kani::any();
@@ -399,6 +388,7 @@ mod proofs {
 
     #[kani::proof]
     fn reconcile_never_confirms() {
+        orbist_trace::skip!("Kani proof harness");
         let desired: u64 = kani::any();
         let applied: u64 = kani::any();
         let reported: u64 = kani::any();

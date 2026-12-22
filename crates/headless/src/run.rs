@@ -1539,8 +1539,6 @@ struct WorkerHealth {
     probe: Option<tokio::task::JoinHandle<Option<orbist_engine::health::host::Reading>>>,
 }
 
-/// The machine-settings revision this worker holds. The coordinator only uses it
-/// to bring its record back in step; a confirmation needs the control receipt.
 fn installed_machine_revision(data: &Path) -> u64 {
     orbist_trace::skip!("Read-only lookup of the installed machine settings revision");
     orbist_engine::desktop::applied_device_settings(data)

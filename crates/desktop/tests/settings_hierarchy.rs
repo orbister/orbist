@@ -558,15 +558,20 @@ fn removal_from_each_device_menu_and_detail_requires_review(cx: &mut TestAppCont
 fn blocked_retirement_disables_confirm_and_says_what_is_kept(cx: &mut TestAppContext) {
     use orbist_protocol::fleet::{Action, Proposal};
     let workspace = FixtureWorkspace::sample();
-    workspace.settings_data.fleet.borrow_mut().proposals.push(Proposal {
-        id: "studio-mac".into(),
-        title: "studio-mac".into(),
-        detail: "1 run is still going.".into(),
-        blocked: true,
-        action: Action::Retire {
-            worker: orbist_protocol::NodeKey("studio-mac".into()),
-        },
-    });
+    workspace
+        .settings_data
+        .fleet
+        .borrow_mut()
+        .proposals
+        .push(Proposal {
+            id: "studio-mac".into(),
+            title: "studio-mac".into(),
+            detail: "1 run is still going.".into(),
+            blocked: true,
+            action: Action::Retire {
+                worker: orbist_protocol::NodeKey("studio-mac".into()),
+            },
+        });
     let (_shell, cx) = open_settings(cx, workspace, SettingsTab::Devices);
     click(cx, "studio-mac: More");
     click(cx, "studio-mac: Remove");

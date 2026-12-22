@@ -421,12 +421,11 @@ impl NativeLaunch {
         Ok(())
     }
 
-    /// Apply a device's Environment setting when this harness reads it
-    /// (`orbist_fleet::machine::launch_reads`, the same list the placement hold uses).
     #[must_use]
     pub fn machine_environment(mut self, harness: Harness, mode: Option<&str>) -> Self {
         orbist_trace::skip!("Pure launch argument rewrite for a confirmed sandbox mode");
-        let Some(mode) = mode.filter(|mode| matches!(*mode, "workspace-write" | "read-only")) else {
+        let Some(mode) = mode.filter(|mode| matches!(*mode, "workspace-write" | "read-only"))
+        else {
             return self;
         };
         if !orbist_fleet::machine::launch_reads(harness_name(harness)).contains(&"Environment") {
@@ -452,7 +451,8 @@ impl NativeLaunch {
             .ask_before_tools(harness, ask)
             .restrict_mcp(harness, disabled)?;
         let settings = crate::desktop::installed_machine_settings(data)?;
-        launch = launch.machine_environment(harness, settings.get("Environment").map(String::as_str));
+        launch =
+            launch.machine_environment(harness, settings.get("Environment").map(String::as_str));
         Ok((launch, ask))
     }
 
@@ -2443,7 +2443,6 @@ pub fn write_opencode_bridge(directory: &Path, orbist: &str) -> io::Result<PathB
     Ok(target)
 }
 
-/// The provider name a launch reports for `harness`.
 #[must_use]
 pub(crate) fn harness_name(harness: Harness) -> &'static str {
     orbist_trace::skip!("Pure harness name");
@@ -2484,7 +2483,10 @@ mod cutoff_tests {
             };
             let before = launch.arguments.clone();
             for mode in ["workspace-write", "read-only"] {
-                let after = launch.clone().machine_environment(harness, Some(mode)).arguments;
+                let after = launch
+                    .clone()
+                    .machine_environment(harness, Some(mode))
+                    .arguments;
                 let sandbox = format!("sandbox_mode=\"{mode}\"");
                 if harness == Harness::Codex {
                     assert!(after.contains(&sandbox), "{harness:?} {mode}");
@@ -2494,7 +2496,10 @@ mod cutoff_tests {
                 }
             }
             assert_eq!(
-                launch.clone().machine_environment(harness, Some("danger-full-access")).arguments,
+                launch
+                    .clone()
+                    .machine_environment(harness, Some("danger-full-access"))
+                    .arguments,
                 before
             );
             assert_eq!(launch.machine_environment(harness, None).arguments, before);
@@ -2583,4 +2588,3 @@ mod limits_tests {
         );
     }
 }
-

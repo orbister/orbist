@@ -514,7 +514,6 @@ fn worker_candidate<'a>(
         }))
 }
 
-/// Confirmed Harness and Account settings of one device.
 #[derive(Default)]
 struct DeviceChoice {
     harness: Option<String>,
@@ -542,11 +541,12 @@ fn candidate<'a>(
                 && p.repository == repo
                 && pin.is_none_or(|account| p.account == account)
                 && (pin.is_some()
-                    || (device
-                        .harness
+                    || (device.harness.as_deref().is_none_or(|harness| {
+                        orbist_fleet::machine::same_harness(harness, &p.driver)
+                    }) && device
+                        .account
                         .as_deref()
-                        .is_none_or(|harness| orbist_fleet::machine::same_harness(harness, &p.driver))
-                        && device.account.as_deref().is_none_or(|account| p.account == account)))
+                        .is_none_or(|account| p.account == account)))
         })
         .min_by_key(|p| mode == "Auto" && preferred.is_some_and(|account| p.account != account))
 }
@@ -714,8 +714,10 @@ fn worker_pending_hold(
     profile: &Profile,
 ) -> Result<Option<String>, ReplicaError> {
     orbist_trace::skip!("Checks the settings this launch reads against unconfirmed ones");
-    Ok(config::pending_launch_setting(home, &worker.id, &profile.driver)?
-        .map(|key| format!("Waiting for {} to confirm its {key} setting.", worker.name)))
+    Ok(
+        config::pending_launch_setting(home, &worker.id, &profile.driver)?
+            .map(|key| format!("Waiting for {} to confirm its {key} setting.", worker.name)),
+    )
 }
 
 pub(super) fn place(

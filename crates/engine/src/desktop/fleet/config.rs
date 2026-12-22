@@ -13,12 +13,16 @@ use crate::journal;
 
 use orbist_fleet::machine::{launch_reads, saved_only};
 
-/// Every edit arrives over the owner's local socket today.
 pub const LOCAL_EDITOR: &str = "local";
 
-/// Machine settings the service accepts. Credential, Skill and Version are
-/// stored for compatibility only.
-const MACHINE_KEYS: [&str; 6] = ["Harness", "Account", "Environment", "Credential", "Skill", "Version"];
+const MACHINE_KEYS: [&str; 6] = [
+    "Harness",
+    "Account",
+    "Environment",
+    "Credential",
+    "Skill",
+    "Version",
+];
 
 pub const SETTING_KEYS: [&str; 9] = [
     "Harness",
@@ -172,8 +176,7 @@ pub fn edit_machine_setting(
 fn resolve_node(home: &Coordinator, target: &str) -> NodeKey {
     orbist_trace::skip!("Pure lookup of a member by name or key");
     super::resolve_member(home, target).unwrap_or_else(|| {
-        if target == "This computer" || target == home.identity().device_name || target.is_empty()
-        {
+        if target == "This computer" || target == home.identity().device_name || target.is_empty() {
             home.identity().node_key.clone()
         } else {
             NodeKey(target.to_owned())
@@ -181,7 +184,6 @@ fn resolve_node(home: &Coordinator, target: &str) -> NodeKey {
     })
 }
 
-/// Values a launch on `node` can honour for `key`, or `None` when any value is accepted.
 fn offered_values(home: &Coordinator, node: &NodeKey, key: &str) -> Option<Vec<String>> {
     orbist_trace::skip!("Read-only list of harnesses and accounts set up on a device");
     let local = node == &home.identity().node_key;
@@ -190,7 +192,13 @@ fn offered_values(home: &Coordinator, node: &NodeKey, key: &str) -> Option<Vec<S
             crate::journal::list::<crate::execution::Login>(home, "login/")
                 .unwrap_or_default()
                 .into_iter()
-                .map(|login| if driver { login.provider } else { login.account })
+                .map(|login| {
+                    if driver {
+                        login.provider
+                    } else {
+                        login.account
+                    }
+                })
                 .collect()
         } else {
             home.worker_profiles()
@@ -198,7 +206,13 @@ fn offered_values(home: &Coordinator, node: &NodeKey, key: &str) -> Option<Vec<S
                 .map_or_else(Vec::new, |(_, profiles, _, _)| {
                     profiles
                         .iter()
-                        .map(|p| if driver { p.driver.clone() } else { p.account.clone() })
+                        .map(|p| {
+                            if driver {
+                                p.driver.clone()
+                            } else {
+                                p.account.clone()
+                            }
+                        })
                         .collect()
                 })
         }
@@ -246,7 +260,10 @@ pub fn edit_machine_setting_by(
             .iter()
             .any(|known| orbist_fleet::machine::same_harness(known, &value))
     {
-        return Err(format!("{value} is not set up on {}", machine_label(home, &node)));
+        return Err(format!(
+            "{value} is not set up on {}",
+            machine_label(home, &node)
+        ));
     }
     if node != home.identity().node_key
         && !orbist_protocol::control::valid_machine_values(&BTreeMap::from([(
@@ -363,8 +380,6 @@ fn apply_setting_edit(
     );
 }
 
-/// A pending value conflicts only with a different editor's change; the same
-/// editor's later change replaces it.
 fn competing_edit(prev: &SettingRecord, value: &str, editor: &str) -> bool {
     orbist_trace::skip!("Pure conflict check between two editors");
     prev.desired_rev > prev.applied_rev
@@ -664,16 +679,16 @@ pub fn machine_configuration(
     })
 }
 
-/// A remote device too old to take machine settings.
 fn needs_update(home: &Coordinator, node: &NodeKey) -> bool {
+    orbist_trace::skip!("Read-only capability check for one device");
     *node != home.identity().node_key
         && !home
             .capabilities(node)
             .contains(orbist_protocol::control::MACHINE_SETTINGS)
 }
 
-/// The reason the device gave for failing the revision it was last sent.
 fn install_failure(record: &MachineConfigRecord) -> Option<String> {
+    orbist_trace::skip!("Read-only projection of the last failed install");
     record
         .failed_revision
         .filter(|failed| *failed == record.desired_rev)
@@ -705,7 +720,6 @@ pub fn machine_configurations(
     Ok(views)
 }
 
-/// The applied value of a machine setting on `node`. Launches read only applied values.
 pub fn applied_override(
     home: &Coordinator,
     node: &NodeKey,
@@ -718,7 +732,6 @@ pub fn applied_override(
         .and_then(|entry| entry.applied_value))
 }
 
-/// The first setting a launch of `driver` on `node` reads that is still pending there.
 pub fn pending_launch_setting(
     home: &Coordinator,
     node: &NodeKey,
