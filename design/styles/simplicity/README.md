@@ -1,6 +1,6 @@
 # Simplicity
 
-A style for Orbist built from Orca's greys and components. Open [index.html](index.html) by double-click. The yellow **Demo** button at the bottom right changes the scene, theme, text size, language, motion and window. It is not part of the app.
+A style for Orbist built from Orca's greys and components. Open [index.html](index.html) by double-click, or serve the folder from any address: paths are relative, and it needs no inline script or style and nothing from outside the folder. The yellow **Demo** button at the bottom right changes the scene, theme, text size, language, motion and window. It is not part of the app.
 
 ## The idea
 
@@ -90,7 +90,7 @@ With more than eight agents on the ring, the rest are behind "more". When the wi
 | Main | size of a crewmate shows the size of its task | one size | "Size" in the task |
 | Main | placement strip with 3 choices and up to 4 lines | one picker in the chat box | each place carries its explanation in the picker |
 | Card | view switch, find, point at, maximize, put aside, four sizes, each with keys | title, body, answer, "2 of 5" | the ⋯ menu, same shortcuts. The size is in Appearance |
-| Merge card | risk radar, bars, dots, drawn before/after | four numbers, reasons, one sentence about risk, files with real line counts | files open in place |
+| Merge card | risk radar, bars, dots, drawn before/after | files, lines, checks, target, the facts Orbist recorded, and what the agent wrote under its name. No verdict on risk. Files with real line counts | files open in place |
 | Task | 7 tabs with number keys, 9 boxed facts | Info, Files, Activity | Timeline and Crewmate are in Activity, the message field is always there, a waiting card is the main button, the browser is in ⋯ |
 | Board | 3 rows of filters | one search, one agent picker | project comes from the tab, tags are found by search |
 | Knowledge | graph first | list first | graph behind one button |

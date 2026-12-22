@@ -9,17 +9,24 @@ function t(text, vars) {
 }
 const T = (text, vars) => esc(t(text, vars));
 
+// Sizes and places that are computed go in data-css and are set from here, so that a page
+// policy that forbids inline styles does not drop them.
+function put(node, html) {
+  node.innerHTML = html;
+  node.querySelectorAll("[data-css]").forEach(e => { e.style.cssText = e.dataset.css; });
+}
+
 const FLIP = new Set(["arrow-left", "arrow-right", "chevron-left", "chevron-right"]);
 const ic = (name, cls = "") => `<svg class="ic ${cls}${FLIP.has(name) ? " flip" : ""}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
 const spinner = (cls = "") => ic("loader-circle", "spin " + cls);
 
 function agent(id, size = 1.25) {
-  if (id === "orbist") return `<span class="ag" style="--sz:${size}rem">${mark()}</span>`;
-  if (id === "you") return `<span class="ag" style="--sz:${size}rem;display:grid;place-items:center">${ic("user")}</span>`;
+  if (id === "orbist") return `<span class="ag" data-css="--sz:${size}rem">${mark()}</span>`;
+  if (id === "you") return `<span class="ag" data-css="--sz:${size}rem;display:grid;place-items:center">${ic("user")}</span>`;
   const a = AGENTS[id];
-  if (a.png) return `<span class="ag" style="--sz:${size}rem"><img src="icons/agents/${a.png}.png" alt=""></span>`;
+  if (a.png) return `<span class="ag" data-css="--sz:${size}rem"><img src="icons/agents/${a.png}.png" alt=""></span>`;
   const g = AGENT_GLYPHS[a.glyph];
-  return `<span class="ag" style="--sz:${size}rem"><svg viewBox="${g.vb}"${g.fill ? ` fill="${g.fill}"` : ""}${g.rule ? ` fill-rule="${g.rule}"` : ""} aria-hidden="true">${g.body}</svg></span>`;
+  return `<span class="ag" data-css="--sz:${size}rem"><svg viewBox="${g.vb}"${g.fill ? ` fill="${g.fill}"` : ""}${g.rule ? ` fill-rule="${g.rule}"` : ""} aria-hidden="true">${g.body}</svg></span>`;
 }
 // crates/desktop/assets/brand/tray-template.svg, in the text colour
 const mark = () => `<svg viewBox="0 0 120 120" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" transform="rotate(-20 60 60)"><path d="M6 60A54 15 0 0 1 114 60" stroke-width="8"/><path d="M6 60A54 15 0 0 0 114 60" stroke-width="10"/></g><circle cx="60" cy="60" r="19" fill="currentColor"/></svg>`;
@@ -70,7 +77,7 @@ function disc(id, st, d = 3) {
   const kind = st ? STATE[st][1] : "";
   const marks = { need: "!", failed: "x", done: "check", stopped: "pause" };
   const m = marks[kind];
-  return `<span class="disc ${kind}" style="--d:${d}rem">${kind === "working" ? `<svg class="rim" viewBox="0 0 58 58" aria-hidden="true"><path d="M29 2a27 27 0 0 1 27 27" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>` : ""}${agent(id, d * .54)}${m ? `<span class="mark${d < 2.5 ? " sm" : ""}">${m === "!" ? `<svg class="ic" viewBox="0 0 24 24"><path d="M12 5v9M12 19v.01"/></svg>` : ic(m)}</span>` : ""}</span>`;
+  return `<span class="disc ${kind}" data-css="--d:${d}rem">${kind === "working" ? `<svg class="rim" viewBox="0 0 58 58" aria-hidden="true"><path d="M29 2a27 27 0 0 1 27 27" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>` : ""}${agent(id, d * .54)}${m ? `<span class="mark${d < 2.5 ? " sm" : ""}">${m === "!" ? `<svg class="ic" viewBox="0 0 24 24"><path d="M12 5v9M12 19v.01"/></svg>` : ic(m)}</span>` : ""}</span>`;
 }
 const stepText = k => { const x = S.tasks[k]; return x.at < x.steps.length ? t("Step {a} of {b}", { a: x.at + 1, b: x.steps.length }) : t("All {b} steps done", { b: x.steps.length }); };
 const place = id => PLACES.find(p => p.id === id);
@@ -78,7 +85,7 @@ const place = id => PLACES.find(p => p.id === id);
 function choice(key, i, title, text, on) {
   return `<button type="button" class="choice" role="radio" aria-checked="${on}" data-act="answer:${esc(key)}|${i}"><span class="n">${ic("check")}</span><span class="grow"><span class="strong">${T(title)}</span>${text ? `<br><span class="small muted">${T(text)}</span>` : ""}</span></button>`;
 }
-const meter = (pct, label, hot) => `<span class="meter${hot ? " hot" : ""}" role="img" aria-label="${esc(label)}"><i style="width:${pct}%"></i></span>`;
+const meter = (pct, label, hot) => `<span class="meter${hot ? " hot" : ""}" role="img" aria-label="${esc(label)}"><i data-css="width:${pct}%"></i></span>`;
 
 function toast(n, i, fixed) {
   return `<div class="toast" role="status">${`<span class="state ${n.tone || ""}">${ic(n.icon)}</span>`}<div class="grow"><p class="strong">${T(n.title)}</p><p class="small muted">${T(n.text)}</p></div>${n.label ? btn(n.label, n.act) : ""}${ibtn("x", "Dismiss", fixed ? "noop" : "dismiss:" + i, { cls: "tiny" })}</div>`;
@@ -92,7 +99,7 @@ function chat(o = {}) {
   const phone = o.phone ?? S.w === "phone";
   return `<form class="chat ${o.cls || ""}" data-form="send" aria-label="${T("Message")}">
     ${files.length ? `<div class="files">${files.map((f, i) => `<span class="chip">${ic(f.endsWith(".png") ? "image" : "file", "s")}<span class="cut" dir="ltr">${esc(f)}</span><button type="button" data-act="unfile:${i}" aria-label="${T("Remove")} ${esc(f)}">${ic("x", "s")}</button></span>`).join("")}</div>` : ""}
-    ${S.rec && !o.id ? `<div class="row" style="padding:.375rem .5rem .5rem;min-height:2.25rem"><span class="state need">${ic("mic")}</span><span class="grow">${S.rec === "cloud" ? T("Recording. Audio goes to api.example.com.") : T("Recording on this computer.")}</span>${btn("Discard", "rec:drop", { kind: "quiet" })}${btn("Use text", "rec:use")}</div>`
+    ${S.rec && !o.id ? `<div class="row" data-css="padding:.375rem .5rem .5rem;min-height:2.25rem"><span class="state need">${ic("mic")}</span><span class="grow">${S.rec === "cloud" ? T("Recording. Audio goes to api.example.com.") : T("Recording on this computer.")}</span>${btn("Discard", "rec:drop", { kind: "quiet" })}${btn("Use text", "rec:use")}</div>`
       : `<textarea id="${id}" rows="${o.rows || 1}" data-draft placeholder="${T("Ask your first mate…")}" aria-label="${T("Ask your first mate…")}">${esc(text)}</textarea>`}
     <div class="bar">
       ${ibtn("plus", "Attach a file", "attach")}

@@ -85,10 +85,10 @@ function draw(focus) {
   // Sizes that depend on the window are known before drawing.
   const px = parseFloat(document.documentElement.style.fontSize);
   S.setw = S.w === "phone" ? S.em - 2 : S.em < 76 ? S.em - 16.75 : S.em - 19;
-  app.innerHTML = inner() + overlays();
+  put(app, inner() + overlays());
   app.querySelectorAll("textarea").forEach(grow);
   const orbit = $("#orbit");
-  if (orbit) { S.ow = orbit.clientWidth / px; S.oh = orbit.clientHeight / px; orbit.innerHTML = orbitHtml(); }
+  if (orbit) { S.ow = orbit.clientWidth / px; S.oh = orbit.clientHeight / px; put(orbit, orbitHtml()); }
   app.querySelectorAll("[data-keep]").forEach(e => e.scrollTop = e.dataset.keep in scrolls ? scrolls[e.dataset.keep] : "bottom" in e.dataset ? e.scrollHeight : 0);
   placeMenu();
   const target = focus && $(focus, app) || keep && $(keep, app);
@@ -235,7 +235,7 @@ app.addEventListener("click", e => {
 app.addEventListener("input", e => {
   const el = e.target;
   if (el.id === "finder") { S.q = el.value; S.hit = 0; return draw(); }
-  if (el.id === "chat") { S.draft = el.value; grow(el); const b = $(".chat .send", app); if (b) b.disabled = !S.draft.trim() && !S.files.length; const h = $("#orbit"); if (h) { const px = parseFloat(document.documentElement.style.fontSize); if (Math.abs(h.clientHeight / px - S.oh) > .2) { S.oh = h.clientHeight / px; h.innerHTML = orbitHtml(); } } return; }
+  if (el.id === "chat") { S.draft = el.value; grow(el); const b = $(".chat .send", app); if (b) b.disabled = !S.draft.trim() && !S.files.length; const h = $("#orbit"); if (h) { const px = parseFloat(document.documentElement.style.fontSize); if (Math.abs(h.clientHeight / px - S.oh) > .2) { S.oh = h.clientHeight / px; put(h, orbitHtml()); } } return; }
   if (el.dataset.bind) { S.set[el.dataset.bind] = el.value; if (el.tagName === "TEXTAREA") grow(el); if (/^(q:|own:|first:)/.test(el.dataset.bind)) draw(); }
 });
 app.addEventListener("submit", e => {

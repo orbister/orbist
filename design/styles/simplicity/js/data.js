@@ -64,9 +64,9 @@ const TASKS = {
     files: [["scripts/embed-frameworks.sh", 88, 2], ["src/bundle-search.ts", 24, 6], ["tests/bundle-search.test.ts", 16, 0], ["docs/build.md", 4, 4], ["package.json", 2, 2], ["project.yml", 2, 2]],
     checks: [12, 12],
     card: {
-      kind: "merge", ask: "Merge a change", risk: "Low",
-      riskWhy: "One build script changes. It can be undone with one revert, and saved data is not touched.",
-      why: ["The app and its widget open on older systems again", "Signing is untouched", "A new test covers both bundles"],
+      kind: "merge", ask: "Merge a change",
+      // Recorded by Orbist. What the agent says is the note above.
+      facts: ["The checks ran on the last commit", "No conflicts with main"],
       you: [["Sign the helper on your Mac", "npm run codesign:local"]],
       crew: ["Update the build notes"]
     }
@@ -124,6 +124,9 @@ const TASKS = {
     note: "Reading the reference folder.", steps: ["Read", "Summarize"], at: 0, tokens: "9k", files: []
   }
 };
+
+// These notes are the agent's own words. Notes that Orbist sets later are not.
+for (const x of Object.values(TASKS)) x.wrote = x.note;
 
 const EARLIER = [
   ["ORB-21", "Keep drafts per project", "claude", "Yesterday"],
