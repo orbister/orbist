@@ -241,7 +241,7 @@ pub struct Shell {
     approval_cmd_focus: FocusHandle,
     approval_cmd_scroll: ScrollHandle,
     approval_cmd_index: usize,
-    command_end_seen: HashSet<String>,
+    approval_preview: Option<(crate::card_guard::CardFingerprint, usize, bool)>,
     expanded_replies: HashSet<String>,
     waiting_cards: std::collections::VecDeque<String>,
     waiting_announcement: Option<(u64, String)>,
@@ -384,7 +384,7 @@ impl Shell {
             approval_cmd_focus: cx.focus_handle(),
             approval_cmd_scroll: ScrollHandle::new(),
             approval_cmd_index: 0,
-            command_end_seen: HashSet::new(),
+            approval_preview: None,
             expanded_replies: HashSet::new(),
             waiting_cards: std::collections::VecDeque::new(),
             waiting_announcement: None,
@@ -644,23 +644,12 @@ impl Shell {
         });
     }
 
-    #[must_use]
-    pub fn is_command_expanded(&self, id: &str) -> bool {
-        orbist_trace::skip!("Reads whether an approval command preview is expanded");
-        self.expanded_commands.contains(id)
-    }
-
-    #[must_use]
-    pub fn is_command_end_seen(&self, id: &str) -> bool {
-        orbist_trace::skip!("Reads whether the end of an approval command has been shown");
-        self.command_end_seen.contains(id)
-    }
-
-    pub(crate) fn expand_approval_command(&mut self, id: &str, cx: &mut Context<Self>) {
-        orbist_trace::event!("desktop.approval_command_expanded", "card": id);
-        self.expanded_commands.insert(id.to_owned());
-        self.command_end_seen.insert(id.to_owned());
-        cx.notify();
+    pub(crate) fn expand_approval_command(&mut self, fp: &crate::card_guard::CardFingerprint, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.approval_command_expanded", "card": &fp.id);
+        if let Some((shown, _, expanded)) = &mut self.approval_preview && shown == fp {
+            *expanded = true;
+            cx.notify();
+        }
     }
 
     #[must_use]
@@ -3223,7 +3212,7 @@ impl Shell {
         let Some(card) = self.active_card().filter(approval::is_approval) else {
             return;
         };
-        let (lines, _) = approval::command_lines(&card);
+        let lines = approval::command_lines(&card);
         let max_index = lines.len().saturating_sub(1);
         let next = match stroke {
             "up" => self.approval_cmd_index.saturating_sub(1),
@@ -3237,10 +3226,11 @@ impl Shell {
             _ => return,
         };
         self.approval_cmd_index = next;
-        if next >= max_index {
-            self.command_end_seen.insert(card.id.clone());
+        if stroke == "end" {
+            self.approval_cmd_scroll.scroll_to_bottom();
+        } else {
+            self.approval_cmd_scroll.scroll_to_item(next);
         }
-        self.approval_cmd_scroll.scroll_to_item(next);
         cx.notify();
     }
 
@@ -3775,6 +3765,11 @@ impl Render for Shell {
         } else {
             active_fp
         };
+        if self.approval_preview.as_ref().is_some_and(|(fp, _, _)| Some(fp) != active_fp.as_ref()) {
+            self.approval_preview = None;
+            self.approval_cmd_scroll = ScrollHandle::new();
+            self.approval_cmd_index = 0;
+        }
         self.card_guard.observe_shown(active_fp, self.card_now_ms());
         let body = if let Some(recovery) = self.workspace.store_recovery() {
             views::store_recovery(self, &recovery, cx)

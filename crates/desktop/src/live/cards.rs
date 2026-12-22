@@ -264,6 +264,10 @@ mod tests {
             update: lead.to_owned(),
             risk: None,
             command: None,
+            computer: None,
+            folder: None,
+            rememberable: false,
+            digest: None,
         }
     }
 

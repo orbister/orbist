@@ -949,6 +949,22 @@ impl LiveWorkspace {
         })
     }
 
+    fn validate_decision(&self, card: &Card, decision: &crate::card::DecisionAnswer) -> Result<(), String> {
+        orbist_trace::skip!("Reject unsupported cards and non-action delivery replies");
+        if self
+            .projected_cards
+            .iter()
+            .any(|(_, row)| row.id == card.id && row.kind == CardKind::Unknown)
+        {
+            return Err("Unsupported card kind".into());
+        }
+        if card.chip == Chip::Merge && !matches!(decision, crate::card::DecisionAnswer::Action(_))
+        {
+            return Err("Free-text replies cannot merge or deploy.".into());
+        }
+        Ok(())
+    }
+
     fn approval_request(
         card: &Card,
         decision: &crate::card::DecisionAnswer,
@@ -1542,17 +1558,7 @@ impl Workspace for LiveWorkspace {
             self.home.show_upgrade(None);
             return Ok(());
         }
-        if self
-            .projected_cards
-            .iter()
-            .any(|(_, row)| row.id == card.id && row.kind == CardKind::Unknown)
-        {
-            return Err("Unsupported card kind".into());
-        }
-        if matches!(decision, crate::card::DecisionAnswer::FreeReply(_)) && card.chip == Chip::Merge
-        {
-            return Err("Free-text replies cannot merge or deploy.".into());
-        }
+        self.validate_decision(card, decision)?;
         let id = card.id.clone();
         let (answer_text, replies) = decision_answer_text(decision);
         let question = self.updates.get(&card.id).filter(|_| replies);
@@ -1902,6 +1908,10 @@ mod tests {
             update: update.to_owned(),
             risk: None,
             command: None,
+            computer: None,
+            folder: None,
+            rememberable: false,
+            digest: None,
         }
     }
 

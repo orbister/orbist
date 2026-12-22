@@ -349,13 +349,13 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
         "{}",
         drift_card.lead
     );
-    let stale = "previous update";
+    let previous_update = "previous update";
     assert!(matches!(
         client.call(&LocalRequest::Decide {
             card: drift_card.id.clone(),
-            update: stale.into(),
+            update: previous_update.into(),
             answer: "Acknowledge".into(),
-            digest: Some(orbist_protocol::local::card_digest(stale, "", "", &[])),
+            digest: Some(orbist_protocol::local::card_digest(previous_update, "", "", &[])),
         }),
         LocalReply::Refused { .. }
     ));

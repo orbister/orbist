@@ -223,12 +223,9 @@ fn fence_proxy_launch() {
     };
     assert!(!run("approved"));
     let view = api.view_after(&LocalRequest::View);
-    let approval = view.approvals[0].id.clone();
-    let digest = view
-        .cards
-        .iter()
-        .find(|c| c.id == approval)
-        .and_then(|c| c.digest.clone());
+    let reviewed = support::reviewed_approval(&view);
+    let LocalRequest::Approve { ref approval, ref digest, .. } = reviewed else { unreachable!() };
+
     write_server("changed");
     for request in [
         LocalRequest::Approve {
@@ -249,17 +246,11 @@ fn fence_proxy_launch() {
     assert!(
         view.cards
             .iter()
-            .any(|c| c.id == approval && c.lead.contains("revision changed"))
+            .any(|c| c.id == *approval && c.lead.contains("revision changed"))
     );
     write_server("v1");
     assert_eq!(
-        api.call(&LocalRequest::Approve {
-            lifetime: orbist_protocol::local::ApprovalLifetime::Once,
-            approval,
-            allow: true,
-            digest,
-            message: None,
-        }),
+        api.call(&reviewed),
         LocalReply::Done
     );
     assert!(!run("swapped"));

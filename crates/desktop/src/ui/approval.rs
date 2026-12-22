@@ -7,7 +7,7 @@ use gpui_component::input::Input;
 use super::Shell;
 use super::cards::hotkey_cap;
 use super::common::{button, control, icon, keycap, mono, size_of};
-use crate::card::{Card, mask};
+use crate::card::Card;
 use crate::card_guard::{
     self, ActionRoute, CardActionKind, CommandRisk, CommandState, CommandVisibility, LocationState,
     PushTitleKind, Rememberable,
@@ -16,7 +16,7 @@ use crate::keys::{Command, labelled};
 use crate::theme;
 
 pub const VISIBLE_LINES: usize = 6;
-pub const CHARS_PER_LINE: usize = 56;
+
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RiskDisplay {
@@ -140,14 +140,12 @@ pub fn meta_line(card: &Card) -> String {
 }
 
 #[must_use]
-pub fn command_lines(card: &Card) -> (Vec<String>, usize) {
-    orbist_trace::skip!("Pure wrapped command line calculation for approval display");
+pub fn command_lines(card: &Card) -> Vec<String> {
+    orbist_trace::skip!("Preserve the exact service text, including empty lines");
     let Some(raw) = card.command.as_deref().filter(|cmd| !cmd.trim().is_empty()) else {
-        return (vec![tr!("Command not provided").to_owned()], 0);
+        return vec![tr!("Command not provided").to_owned()];
     };
-    let lines: Vec<String> = raw.lines().map(mask).collect();
-    let hidden = card_guard::hidden_visual_lines(&lines, VISIBLE_LINES, CHARS_PER_LINE);
-    (lines, hidden)
+    raw.split('\n').map(str::to_owned).collect()
 }
 
 #[must_use]
@@ -185,8 +183,9 @@ pub fn location_state(card: &Card) -> LocationState {
 #[must_use]
 pub fn command_visibility(shell: &Shell, card: &Card) -> CommandVisibility {
     orbist_trace::skip!("Pure check whether every wrapped line of the command has been shown");
-    let (_, hidden) = command_lines(card);
-    if hidden == 0 || shell.is_command_end_seen(&card.id) {
+    if shell.approval_preview.as_ref().is_some_and(|(shown, hidden, expanded)| {
+        *shown == card_guard::card_fingerprint(card) && (*hidden == 0 || *expanded)
+    }) {
         CommandVisibility::AllVisible
     } else {
         CommandVisibility::Truncated
@@ -244,6 +243,30 @@ fn command_copy_button(
     .into_any_element()
 }
 
+fn measured_preview(
+    shell: &Shell,
+    fp: card_guard::CardFingerprint,
+    expanded: bool,
+    cx: &mut Context<Shell>,
+) -> gpui::Div {
+    orbist_trace::skip!("Measure wrapped rows from the rendered command viewport");
+    let handle = shell.approval_cmd_scroll.clone();
+    let entity = cx.weak_entity();
+    div().on_children_prepainted(move |_, window, cx| {
+        let remaining = handle.max_offset().y + handle.offset().y;
+        let row = size_of(18.0).to_pixels(window.rem_size());
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let hidden = (f32::from(remaining) / f32::from(row)).ceil() as usize;
+        let measured = (fp.clone(), hidden, expanded);
+        let _updated = entity.update(cx, |shell, cx| {
+            if shell.approval_preview.as_ref() != Some(&measured) {
+                shell.approval_preview = Some(measured);
+                cx.notify();
+            }
+        });
+    })
+}
+
 fn command_box(
     shell: &Shell,
     card: &Card,
@@ -251,8 +274,11 @@ fn command_box(
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     orbist_trace::skip!("Renders the always-open keyboard-scrollable approval command box");
-    let (lines, hidden) = command_lines(card);
-    let expanded = shell.is_command_expanded(&card.id);
+    let lines = command_lines(card);
+    let fp = card_guard::card_fingerprint(card);
+    let (hidden, expanded) = shell.approval_preview.as_ref()
+        .filter(|(shown, _, _)| shown == &fp)
+        .map_or((0, false), |(_, hidden, expanded)| (*hidden, *expanded));
     let has_command = command_state(card) == CommandState::Present;
     let copy_text = card_guard::command_for_clipboard(card.command.as_deref().unwrap_or_default());
     let line_elements = lines.into_iter().enumerate().map(|(index, text)| {
@@ -263,6 +289,8 @@ fn command_box(
         )
         .w_full()
         .min_w_0()
+        .flex_none()
+        .min_h(size_of(18.0))
         .font_family(theme::mono())
         .text_size(size_of(12.5))
         .line_height(size_of(18.0))
@@ -274,19 +302,17 @@ fn command_box(
         .whitespace_normal()
         .child(text)
     });
-    let command_scroll = div()
+    let command_scroll = measured_preview(shell, fp.clone(), expanded, cx)
         .id(SharedString::from(format!("{box_id}-scroll")))
         .track_focus(&shell.approval_cmd_focus)
         .track_scroll(&shell.approval_cmd_scroll)
         .w_full()
         .min_w_0()
-        .when(!expanded, |el| el.max_h(px(124.0)).overflow_y_scroll())
+        .when(!expanded, |el| el.max_h(size_of(108.0)).overflow_y_scroll())
         .flex()
         .flex_col()
-        .gap(px(1.0))
         .children(line_elements);
     let copy_button = has_command.then(|| command_copy_button(box_id, copy_text, cx));
-    let show_all_id = card.id.clone();
     let more_button = (hidden > 0 && !expanded).then(|| {
         let label = tr!("{count} more lines, show all", count = hidden);
         button(SharedString::from(format!("{box_id}-more")), label.clone())
@@ -297,7 +323,7 @@ fn command_box(
             .text_color(theme::accent())
             .child(label)
             .on_click(cx.listener(move |shell, _, _, cx| {
-                shell.expand_approval_command(&show_all_id, cx);
+                shell.expand_approval_command(&fp, cx);
             }))
     });
     control(box_id.clone(), Role::Group, tr!("Command to run"))

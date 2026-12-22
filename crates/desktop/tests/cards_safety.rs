@@ -627,6 +627,9 @@ fn approval_200_line_command_scrolls_by_keyboard_with_buttons_visible(cx: &mut T
     let items = common::laid_out(cx);
     let allow = common::bounds_of(&items, "Allow once, ⏎");
     let last_line = common::bounds_of(&items, "echo line-200");
+    let preview = common::bounds_of(&items, "Command to run");
+    assert!(last_line.top() >= preview.top() && last_line.bottom() <= preview.bottom());
+    assert!(last_line.bottom() <= allow.top());
     let dialog = common::bounds_of(&items, "Cards, stack view");
     assert!(
         f32::from(allow.bottom()) <= f32::from(dialog.bottom()) + 1.0
@@ -928,13 +931,11 @@ fn wrapped_long_line_requires_show_all_before_allow(cx: &mut TestAppContext) {
         shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
         None
     );
-    let hidden = orbist_desktop::card_guard::hidden_visual_lines(
-        &[long],
-        orbist_desktop::ui::approval::VISIBLE_LINES,
-        orbist_desktop::ui::approval::CHARS_PER_LINE,
-    );
-    assert!(hidden > 0);
-    common::click(cx, &format!("{hidden} more lines, show all"));
+    let more = common::laid_out(cx).into_iter().find(|(text,_)| text.ends_with(" more lines, show all")).expect("wrapped rows must be counted").0;
+    press(cx, "home");
+    press(cx, "enter");
+    assert_eq!(shell.read_with(cx, |shell, _| shell.deck().answer("t1")), None);
+    common::click(cx, &more);
     common::click(cx, "Allow once, ⏎");
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
@@ -1059,7 +1060,7 @@ fn sequential_deferred_notices_each_announce_freshly(cx: &mut TestAppContext) {
     }
     let second_seq = shell.read_with(cx, |shell, _| shell.waiting_announcement_seq());
     assert!(
-        second_seq > first_seq,
+        second_seq == first_seq + 1,
         "expected a fresh announcement sequence for the second notice ({first_seq} -> {second_seq})"
     );
 }
@@ -1166,6 +1167,9 @@ fn ctrl_j_opens_newly_arrived_waiting_card_not_deck_current(cx: &mut TestAppCont
     first.settle();
     let workdir = folder.path().join("work");
     std::fs::create_dir_all(&workdir).expect("work directory");
+    type_into(cx, "Check a second task");
+    press(cx, "enter");
+    first.settle();
     seed_run(&first, "t1", &workdir);
     seed_run(&first, "t2", &workdir);
     let _posted = watch(&shell, cx);
@@ -1245,7 +1249,7 @@ fn desktop_consent_uses_same_gate_and_blocks_held_key(cx: &mut TestAppContext) {
         "held Alt+A must be blocked by the single gate"
     );
     for _ in 0..2 {
-        shell.update(cx, |shell, _| shell.advance_card_clock_for_test(501));
+        cx.update(|_, cx| shell.update(cx, |shell, _| shell.advance_card_clock_for_test(501)));
         press(cx, "alt-a");
     }
     assert!(shell.read_with(cx, |shell, _| shell.sources().devices().requests.is_empty()));

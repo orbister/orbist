@@ -435,27 +435,6 @@ pub fn push_title_kind(command: &str) -> PushTitleKind {
 }
 
 #[must_use]
-pub fn visual_line_count(lines: &[String], chars_per_line: usize) -> usize {
-    orbist_trace::skip!(
-        "Pure conservative wrapped visual line count for command visibility gating"
-    );
-    let width = chars_per_line.max(1);
-    lines
-        .iter()
-        .map(|line| {
-            let chars = line.chars().count();
-            if chars == 0 { 1 } else { chars.div_ceil(width) }
-        })
-        .sum()
-}
-
-#[must_use]
-pub fn hidden_visual_lines(lines: &[String], visible_lines: usize, chars_per_line: usize) -> usize {
-    orbist_trace::skip!("Pure count of wrapped command lines beyond the initial preview viewport");
-    visual_line_count(lines, chars_per_line).saturating_sub(visible_lines)
-}
-
-#[must_use]
 pub fn command_for_clipboard(command: &str) -> String {
     orbist_trace::skip!("Masks secrets before placing an approval command on the clipboard");
     mask(command)
@@ -546,15 +525,6 @@ mod tests {
                 "cmd={cmd:?} wire={wire:?}"
             );
         }
-    }
-
-    #[test]
-    fn wrapped_lines_count_visual_rows_not_just_newlines() {
-        let single_long = vec!["a".repeat(130)];
-        assert_eq!(visual_line_count(&single_long, 56), 3);
-        assert_eq!(hidden_visual_lines(&single_long, 2, 56), 1);
-        let short = vec!["echo ok".to_owned()];
-        assert_eq!(hidden_visual_lines(&short, 6, 56), 0);
     }
 
     #[test]

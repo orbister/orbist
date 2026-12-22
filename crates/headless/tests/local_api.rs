@@ -103,13 +103,7 @@ fn a_service_runs_an_ask_and_keeps_its_approval_across_a_restart() {
     ] {
         assert!(matches!(client.call(&request), LocalReply::Refused { .. }));
     }
-    let approve = LocalRequest::Approve {
-        lifetime: orbist_protocol::local::ApprovalLifetime::Once,
-        approval: asked.id.clone(),
-        allow: true,
-        digest,
-        message: None,
-    };
+    let approve = support::reviewed_approval(&view);
     assert_eq!(client.call(&approve), LocalReply::Done);
     let finished = client.until(|view| {
         view.runs

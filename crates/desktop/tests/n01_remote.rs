@@ -135,7 +135,10 @@ fn first_run_connects_this_computer_to_a_home_on_another(cx: &mut TestAppContext
                     &format!("Refuse {key}"),
                 ],
             );
-            press(cx, stroke);
+            for _ in 0..2 {
+                cx.update(|_, cx| shell.update(cx, |shell, _| shell.advance_card_clock_for_test(501)));
+                press(cx, stroke);
+            }
             host.settle();
             assert_eq!(host.devices().requests, Vec::<DesktopRequest>::new());
             link
