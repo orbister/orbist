@@ -229,6 +229,36 @@ pub(crate) enum Command {
         #[command(subcommand)]
         action: RetireAction,
     },
+    #[command(about = "Teach or recall durable lessons for a project")]
+    Lesson {
+        #[command(subcommand)]
+        action: crate::feature_cli::LessonAction,
+    },
+    #[command(
+        name = "command",
+        about = "Manage bounded shell command grants and outputs for a task"
+    )]
+    TaskCommands {
+        #[command(subcommand)]
+        action: crate::feature_cli::CommandAction,
+    },
+    #[command(about = "Pin, close, retain, or export scrubbed task history")]
+    History {
+        #[command(subcommand)]
+        action: crate::feature_cli::HistoryAction,
+    },
+    #[command(about = "Share or open a task workspace artifact")]
+    Artifact {
+        #[command(subcommand)]
+        action: crate::feature_cli::ArtifactAction,
+    },
+    #[command(about = "Run Git arguments against a project's selected repository")]
+    Git(crate::feature_cli::GitArgs),
+    #[command(about = "Publish living specs and record evidence, corrections, or failures")]
+    Spec {
+        #[command(subcommand)]
+        action: crate::feature_cli::SpecAction,
+    },
     #[command(about = "Run a standby replica that follows the home coordinator")]
     Standby(FollowerArgs),
     #[command(about = "Run a witness replica that follows the home coordinator")]

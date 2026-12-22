@@ -48,8 +48,7 @@ pub fn run_task_command(
                 .map(|run| run.directory)
         })
         .unwrap_or_else(|| data.to_path_buf());
-    let scrubber =
-        execution::Scrubber::new(std::iter::empty()).map_err(|error| error.to_string())?;
+    let scrubber = execution::Scrubber::with_known()?;
     let next = work::command_record(home, &task_id).map_or(0, |record| record.outputs.len()) + 1;
     let step = format!("cmd-{task}-{next}");
     let peer = home.identity().clone();
@@ -92,8 +91,7 @@ pub fn export_history(home: &Coordinator) -> Result<Export, String> {
     let records = home
         .records(Scope::Engine)
         .map_err(|error| error.to_string())?;
-    let scrubber =
-        execution::Scrubber::new(std::iter::empty()).map_err(|error| error.to_string())?;
+    let scrubber = execution::Scrubber::with_known()?;
     let exported = work::history_export(Export { schema: 1, records }, &scrubber);
     orbist_trace::event!("history.exported", "records": exported.records.len());
     Ok(exported)

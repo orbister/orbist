@@ -12,10 +12,12 @@
 
 - Independent reviews wait for an eligible account and recheck project access before sending a patch.
 - Delegated work uses its own project account binding. Shared accounts count each workspace run once across restarts.
+- History exports and task command outputs now scrub runtime secrets registered in the device vault as well as credential patterns.
 
 #### Features
 
 - **Recover interrupted work** — Review runs that stopped unexpectedly and choose how to continue. Checkpoint restores are protected.
+- **Reach local service features from the CLI** — Added `orbist --headless` subcommands for `lesson`, `command`, `history` (with `--confirm` for retention and scrubbed export), `artifact`, `git` (with `--revision` checks), and `spec`, plus an early `scripts/check_local_requests.py` check in `scripts/check --quick` and `--push`.
 
 ### Desktop
 

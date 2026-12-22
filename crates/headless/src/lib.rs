@@ -5,6 +5,7 @@ mod config;
 mod copies;
 mod credentials;
 mod enroll;
+mod feature_cli;
 mod integrations;
 mod local;
 mod loopback;

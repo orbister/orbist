@@ -81,6 +81,18 @@ impl Scrubber {
         Ok(Self { matcher })
     }
 
+    pub fn with_known() -> Result<Self, String> {
+        orbist_trace::skip!(
+            "Builds a scrubber from registered runtime secrets without logging them"
+        );
+        let secrets = KNOWN
+            .read()
+            .map_err(|_| "secret scrubber state unavailable".to_owned())?
+            .values
+            .clone();
+        Self::new(secrets).map_err(|error| error.to_string())
+    }
+
     #[must_use]
     pub fn text(&self, text: &str) -> Scrubbed {
         Scrubbed(Value::String(self.mask(text)))
@@ -263,6 +275,20 @@ mod tests {
                 MASK,
                 "https://[masked]@local/path"
             ])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn with_known_masks_protected_runtime_secrets() -> Result<(), String> {
+        let sentinel = "orbist-known-secret-value-262";
+        Scrubber::protect(&SecretString::from(sentinel.to_owned()));
+        let scrub = Scrubber::with_known()?;
+        assert_eq!(
+            scrub
+                .value(&json!({ "note": format!("leaked {sentinel}") }))
+                .value(),
+            &json!({ "note": format!("leaked {MASK}") })
         );
         Ok(())
     }
