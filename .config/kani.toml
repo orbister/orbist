@@ -349,7 +349,6 @@ orbist-engine = [
 "crates/desktop/src/ui/boards/panels.rs:verify_panel_layout_summary_counts_conserve_total" = "orbist-desktop (GPUI) does not build under Kani; move the decision to a core crate (#329)"
 
 [kani-cfg]
-"crates/store/src/lib.rs" = "Kani does not build redb's error type, so Kani builds name the database failure as an opaque error; no proved decision inspects it"
 "crates/trace/src/lib.rs" = "event! records nothing under Kani: recording takes a global lock and formats JSON, and no proved decision reads the recording"
 "crates/xtask/src/main.rs" = "Host-only checks (comments, locales, layout tests, capture comparison) use the lexer and image crates, which Kani builds leave out; none is a proved decision"
 

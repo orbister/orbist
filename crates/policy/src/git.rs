@@ -461,9 +461,10 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(8)]
     fn has_short__cluster_membership() {
-        let flag = if kani::any() { 'x' } else { 'f' };
-        assert_eq!(has_short("-ix", flag), flag == 'x');
-        assert!(!has_short("--fx", flag));
+        assert!(has_short("-ix", 'x'));
+        assert!(!has_short("-ix", 'f'));
+        assert!(!has_short("--fx", 'x'));
+        assert!(!has_short("--fx", 'f'));
     }
 
     #[kani::proof]

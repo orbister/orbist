@@ -19,11 +19,6 @@ pub const CURRENT_SCHEMA: u64 = 1;
 
 pub const MIGRATIONS: &[Migration] = &[];
 
-#[cfg(not(kani))]
-type DatabaseFailure = redb::Error;
-#[cfg(kani)]
-type DatabaseFailure = dyn std::error::Error + Send + Sync;
-
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     #[error("the store is in use by another process")]
@@ -43,7 +38,7 @@ pub enum StoreError {
     #[error(
         "store database error: {0}. Check disk space and permissions or recover from a known-good backup"
     )]
-    Database(#[source] Box<DatabaseFailure>),
+    Database(#[source] Box<redb::Error>),
 }
 
 impl StoreError {
