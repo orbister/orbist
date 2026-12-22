@@ -559,6 +559,8 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::ApproveAlways { .. }
         | LocalRequest::StartFreeze { .. }
         | LocalRequest::StopFreeze
+        | LocalRequest::StopAll
+        | LocalRequest::ResumeAll
         | LocalRequest::ExportCorpus { .. } => false,
         _ => role.access() == Access::Work && !local_context_request(request),
     }

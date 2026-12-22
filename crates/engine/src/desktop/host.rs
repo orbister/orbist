@@ -45,6 +45,15 @@ pub enum RunState {
     Failed,
 }
 
+impl RunState {
+    /// One canonical stoppable-state check matching `orbist_domain::stop::TaskStopState`.
+    #[must_use]
+    pub const fn is_stoppable(self) -> bool {
+        orbist_trace::skip!("Pure canonical stoppable-state check");
+        matches!(self, Self::Waiting | Self::WaitingOnUser | Self::Working)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
     pub task: String,
@@ -55,6 +64,8 @@ pub struct Run {
     pub directory: PathBuf,
     pub started: u64,
     pub ended: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stopped: bool,
 }
 
 impl Run {
@@ -68,8 +79,76 @@ impl Run {
             directory: PathBuf::new(),
             started: 0,
             ended: 0,
+            stopped: false,
         }
     }
+}
+
+pub const STOP_TREE_PREFIX: &str = "stop-tree/";
+
+/// Returns true when the coordinator is holding all automatic work after "Stop all".
+#[must_use]
+pub fn emergency_hold(home: &Coordinator) -> bool {
+    orbist_trace::skip!("Read-only emergency hold check");
+    home.emergency_hold()
+}
+
+pub fn set_emergency_hold(home: &mut Coordinator, held: bool) -> Result<(), ReplicaError> {
+    orbist_trace::event!("stop.emergency_hold_set", "held": held);
+    home.set_emergency_hold(held)
+        .map_err(|_| ReplicaError::Unreplicated)
+}
+
+pub fn mark_stop_tree(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
+    orbist_trace::event!("stop.tree_marked", "task": task);
+    commit(
+        home,
+        &[journal::put(format!("{STOP_TREE_PREFIX}{task}"), &true)?],
+    )
+}
+
+pub fn is_stop_tree_marked(home: &Coordinator, task: &str) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only stop-tree marker check");
+    Ok(journal::get::<bool>(home, &format!("{STOP_TREE_PREFIX}{task}"))?.unwrap_or(false))
+}
+
+#[must_use]
+pub fn is_stopped(run: &Run) -> bool {
+    orbist_trace::skip!("Pure confirmed-stopped predicate over a stored Run");
+    run.state == RunState::Failed
+        && (run.stopped
+            || run.detail == "stopped"
+            || run.detail == Coordinator::STOPPED_BEFORE_START
+            || run.detail == "Stopped with its parent task before it started.")
+}
+
+pub fn stop_run_now(home: &mut Coordinator, run: Run, detail: &str) -> Result<(), ReplicaError> {
+    orbist_trace::event!("run.stopped_now", "task": run.task);
+    let task = run.task.clone();
+    let stopped = Run {
+        state: RunState::Failed,
+        detail: scrubbed(detail),
+        ended: now(),
+        stopped: true,
+        ..run
+    };
+    let mut changes = vec![
+        journal::timed_put(format!("{RUNS}{task}"), &stopped)?,
+        journal::delete(format!("retry-limit/{task}")),
+        journal::delete(super::fleet::pending_prompt(&task)),
+    ];
+    if let Some(mut known) = execution::tracked_attempt(&Journal(home), &task)? {
+        known.recovery_state = RecoveryState::Stopped;
+        known.finished = true;
+        changes.push(journal::put(format!("recovery/task/{task}"), &known)?);
+    }
+    commit(home, &changes)?;
+    if let Err(work::CrewError::Journal(error)) =
+        work::advance_plans_for_task(home, &TaskId(task), work::Outcome::Failed)
+    {
+        return Err(error);
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -289,14 +368,23 @@ fn requeue(
     attempt: Option<orbist_store::Change>,
 ) -> Result<(), ReplicaError> {
     let restart_pending = source.is_some();
+    let seq = journal::read::<u64>(journal, &format!("{RUN_ATTEMPTS}{task}"))?
+        .unwrap_or(0)
+        .saturating_add(1);
     let mut changes = queue_changes(task, source)?;
+    changes.push(journal::put(format!("{RUN_ATTEMPTS}{task}"), &seq)?);
+    changes.push(journal::delete(format!("{STOP_TREE_PREFIX}{task}")));
     changes.extend(attempt);
     journal.record(&changes)?;
-    orbist_trace::event!("run.queued", "task": task, "restart": restart_pending);
+    orbist_trace::event!("run.queued", "task": task, "restart": restart_pending, "attempt_seq": seq);
     Ok(())
 }
 
 pub fn dispatch_recovery(journal: &mut impl Durable, task: &str) -> Result<(), ReplicaError> {
+    if journal::read::<bool>(journal, Coordinator::EMERGENCY_HOLD_KEY)?.unwrap_or(false) {
+        orbist_trace::event!("recovery.held_by_emergency_stop", "task": task);
+        return Ok(());
+    }
     let start = execution::service_starts(journal)?.len() - 1;
     if let Some(known) =
         execution::tracked_attempt(journal, task)?.filter(|known| known.interrupted_in(start))
@@ -327,6 +415,10 @@ pub(super) fn queue_changes(
 }
 
 pub fn resume_pools(home: &mut Coordinator, at: u64) -> Result<(), ReplicaError> {
+    if home.emergency_hold() {
+        orbist_trace::event!("pools.held_by_emergency_stop", "at": at);
+        return Ok(());
+    }
     orbist_trace::event!("pools.resume", "at": at);
     for task in execution::held_assignments(&Journal(home))? {
         let Some(run) = run_of(home, &task)? else {
@@ -704,6 +796,10 @@ pub fn scrubbed(text: &str) -> String {
 
 pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Order>, ReplicaError> {
     super::fleet::reconcile(home, home.now().0)?;
+    if home.emergency_hold() {
+        orbist_trace::event!("run.held_by_emergency_stop");
+        return Ok(Vec::new());
+    }
     let mut waiting = Vec::new();
     let mut retries = Vec::new();
     for run in journal::list::<Run>(home, RUNS)? {
@@ -1894,6 +1990,10 @@ fn note_fast_failure(
 
 fn advance_task_plans(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
     orbist_trace::skip!("plan.step_resolved and run.queued record each plan transition");
+    if home.emergency_hold() {
+        orbist_trace::event!("plan.held_by_emergency_stop", "task": task);
+        return Ok(());
+    }
     match work::advance_plans_for_task(home, &TaskId(task.to_owned()), work::Outcome::Succeeded) {
         Ok(released) => {
             for next in released {
@@ -1921,6 +2021,12 @@ fn settle_failed(
         return suspend(home, run, reason.to_string());
     }
     let summary = reason.to_string();
+    if summary == "stopped" {
+        forget_session(home, task)?;
+        work::expire_session(&mut Journal(home), &TaskId(task.to_owned()))?;
+        stop_run_now(home, run, &summary)?;
+        return super::approvals::forget_approvals(home, task);
+    }
     let reproducible = matches!(reason, DriveError::Io(_) | DriveError::Other(_));
     record_failure_context(home, task, &summary, reproducible);
     forget_session(home, task)?;

@@ -12,6 +12,7 @@ use std::{
 use orbist_domain::projects::NavigationTarget;
 use orbist_protocol::{
     Capture, Command, CrewStatus, LocalReply, LocalRequest, RequestId, StopOutcomeKind,
+    StopReasonCode,
 };
 use rustix::process::{Pid, test_kill_process};
 use support::{Client, agent, coordinator};
@@ -126,6 +127,7 @@ fn stopping_a_running_task_kills_its_provider_process_and_keeps_work() {
             task: task.clone(),
             attempt,
             tree: false,
+            confirm_checkpoint: false,
         }),
         LocalReply::Done
     );
@@ -184,6 +186,7 @@ fn stale_attempt_stop_never_affects_a_newer_attempt() {
             task: task.clone(),
             attempt: attempt_1.clone(),
             tree: false,
+            confirm_checkpoint: false,
         }),
         LocalReply::Done
     );
@@ -221,6 +224,7 @@ fn stale_attempt_stop_never_affects_a_newer_attempt() {
         task: task.clone(),
         attempt: attempt_1,
         tree: false,
+        confirm_checkpoint: false,
     });
     assert!(
         matches!(stale_reply, LocalReply::Refused { .. }),
@@ -237,6 +241,7 @@ fn stale_attempt_stop_never_affects_a_newer_attempt() {
             task: task.clone(),
             attempt: attempt_2,
             tree: false,
+            confirm_checkpoint: false,
         }),
         LocalReply::Done
     );
@@ -289,4 +294,167 @@ fn stop_all_stops_running_local_tasks_and_reports_outcomes() {
     assert!(process_gone(provider_pid, Duration::from_secs(10)));
     assert!(process_gone(child_pid, Duration::from_secs(10)));
     assert_eq!(fs::read_to_string(&work_file).unwrap(), "work in progress");
+}
+
+#[test]
+fn stale_stop_never_cancels_a_queued_retry_and_hold_survives_restart() {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path();
+    let state = dir.join("home");
+    let pid_file = dir.join("provider.pid");
+    let child_pid_file = dir.join("child.pid");
+    let work_file = dir.join("kept.txt");
+    let bin = agent(
+        dir,
+        &hanging_agent_script(&pid_file, &child_pid_file, &work_file),
+    );
+    let (service, _) = coordinator(&state, &bin, &[]);
+    let mut client = Client::connect(&state);
+
+    let task = ask(&mut client, "queued-retry-stale", "run and retry");
+    let view = client.until(|view| {
+        view.runs.iter().any(|run| {
+            run.task == task && run.status == CrewStatus::Working && run.attempt.is_some()
+        })
+    });
+    let attempt_1 = view
+        .runs
+        .iter()
+        .find(|run| run.task == task)
+        .unwrap()
+        .attempt
+        .clone()
+        .unwrap();
+    assert_eq!(
+        client.call(&LocalRequest::StopAttempt {
+            task: task.clone(),
+            attempt: attempt_1.clone(),
+            tree: false,
+            confirm_checkpoint: false,
+        }),
+        LocalReply::Done
+    );
+    client.until(|view| {
+        view.runs
+            .iter()
+            .any(|run| run.task == task && run.status == CrewStatus::Failed && run.stopped)
+    });
+
+    // Engage emergency hold via StopAll so the queued retry stays queued (not started yet!).
+    let LocalReply::StopReport(_) = client.call(&LocalRequest::StopAll) else {
+        panic!("expected StopReport");
+    };
+    let view = client.until(|view| view.fleet.stop_hold);
+    assert!(view.fleet.stop_hold);
+
+    // Queue a retry while held: its attempt id MUST differ from attempt_1 immediately!
+    assert_eq!(
+        client.call(&LocalRequest::Retry { task: task.clone() }),
+        LocalReply::Done
+    );
+    let view = client.until(|view| {
+        view.runs.iter().any(|run| {
+            run.task == task
+                && run.status == CrewStatus::Queued
+                && run.attempt.as_deref().is_some_and(|id| id != attempt_1)
+        })
+    });
+    let retry_attempt = view
+        .runs
+        .iter()
+        .find(|run| run.task == task)
+        .unwrap()
+        .attempt
+        .clone()
+        .unwrap();
+    assert_ne!(attempt_1, retry_attempt);
+
+    // Stale stop aimed at attempt_1 MUST NOT cancel the queued retry!
+    let stale_reply = client.call(&LocalRequest::StopAttempt {
+        task: task.clone(),
+        attempt: attempt_1,
+        tree: false,
+        confirm_checkpoint: false,
+    });
+    assert!(matches!(stale_reply, LocalReply::Refused { .. }));
+    let still_queued = client.until(|view| {
+        view.runs
+            .iter()
+            .any(|run| run.task == task && run.status == CrewStatus::Queued)
+    });
+    assert!(still_queued.fleet.stop_hold);
+
+    // Restart the service: emergency hold MUST persist and queued retry MUST stay held.
+    drop(client);
+    drop(service);
+    let (_service2, _) = coordinator(&state, &bin, &[]);
+    let mut client2 = Client::connect(&state);
+    let after_restart = client2.until(|view| {
+        view.fleet.stop_hold
+            && view
+                .runs
+                .iter()
+                .any(|run| run.task == task && run.status == CrewStatus::Queued)
+    });
+    assert!(after_restart.fleet.stop_hold);
+
+    // Stopping the queued task with its REAL attempt id finalizes it as stopped.
+    assert_eq!(
+        client2.call(&LocalRequest::StopAttempt {
+            task: task.clone(),
+            attempt: retry_attempt,
+            tree: false,
+            confirm_checkpoint: false,
+        }),
+        LocalReply::Done
+    );
+    let view = client2.until(|view| {
+        view.runs
+            .iter()
+            .any(|run| run.task == task && run.status == CrewStatus::Failed && run.stopped)
+    });
+    assert!(view.fleet.stop_hold);
+
+    // Resume lifts the hold cleanly.
+    assert_eq!(client2.call(&LocalRequest::ResumeAll), LocalReply::Done);
+    client2.until(|view| !view.fleet.stop_hold);
+}
+
+#[test]
+fn stop_all_reports_typed_reason_code_for_running_task() {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path();
+    let state = dir.join("home");
+    let pid_file = dir.join("provider.pid");
+    let child_pid_file = dir.join("child.pid");
+    let work_file = dir.join("kept.txt");
+    let bin = agent(
+        dir,
+        &hanging_agent_script(&pid_file, &child_pid_file, &work_file),
+    );
+    let (_service, _) = coordinator(&state, &bin, &[]);
+    let mut client = Client::connect(&state);
+
+    let task = ask(&mut client, "reason-code", "long task");
+    let _ = read_pid(&pid_file);
+    client.until(|view| {
+        view.runs
+            .iter()
+            .any(|run| run.task == task && run.status == CrewStatus::Working)
+    });
+    let LocalReply::StopReport(report) = client.call(&LocalRequest::StopAll) else {
+        panic!("expected StopReport");
+    };
+    let entry = report
+        .tasks
+        .iter()
+        .find(|item| item.task == task)
+        .expect("task in StopReport");
+    assert_eq!(entry.reason_code, Some(StopReasonCode::Stopping));
+    assert_eq!(entry.outcome, StopOutcomeKind::StopRequested);
+    client.until(|view| {
+        view.runs
+            .iter()
+            .any(|run| run.task == task && run.status == CrewStatus::Failed && run.stopped)
+    });
 }

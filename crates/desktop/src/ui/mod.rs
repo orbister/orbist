@@ -19,6 +19,7 @@ mod settings_page;
 mod stage;
 mod stages;
 mod stop;
+pub(crate) use stop::reason_text as stop_reason_text;
 pub(crate) mod top_bar;
 mod updates;
 mod views;

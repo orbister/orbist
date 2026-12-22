@@ -107,6 +107,25 @@ impl CrewState {
     }
 
     #[must_use]
+    pub const fn to_stop_state(self) -> orbist_domain::stop::TaskStopState {
+        orbist_trace::skip!("Pure mapping to canonical stop state");
+        match self {
+            Self::Queued => orbist_domain::stop::TaskStopState::Queued,
+            Self::Blocked => orbist_domain::stop::TaskStopState::Blocked,
+            Self::Asking => orbist_domain::stop::TaskStopState::Asking,
+            Self::Working => orbist_domain::stop::TaskStopState::Working,
+            Self::Landed => orbist_domain::stop::TaskStopState::Landed,
+            Self::Failed => orbist_domain::stop::TaskStopState::FailedOther,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_stoppable(self) -> bool {
+        orbist_trace::skip!("Pure canonical stoppable-state check matching domain::stop");
+        self.to_stop_state().is_stoppable()
+    }
+
+    #[must_use]
     pub const fn primary_action(self) -> &'static str {
         orbist_trace::skip!("Pure primary action lookup for crew state");
         match self {
@@ -401,6 +420,16 @@ pub trait Workspace {
         Err(tr!("Stopping is unavailable").to_owned())
     }
 
+    fn resume_all(&self) -> Result<(), String> {
+        orbist_trace::skip!("Fixture workspaces cannot resume held work");
+        Err(tr!("Resume is unavailable").to_owned())
+    }
+
+    fn stop_held(&self) -> bool {
+        orbist_trace::skip!("Fixture workspaces have no emergency stop hold");
+        false
+    }
+
     fn task_attempt(&self, _task: &str) -> Option<&str> {
         orbist_trace::skip!("Fixture workspaces have no attempt tokens");
         None
@@ -409,6 +438,21 @@ pub trait Workspace {
     fn task_stop_requested(&self, _task: &str) -> bool {
         orbist_trace::skip!("Fixture workspaces do not track stop requests");
         false
+    }
+
+    fn task_stopped(&self, _task: &str) -> bool {
+        orbist_trace::skip!("Fixture workspaces do not track confirmed stops");
+        false
+    }
+
+    fn task_has_checkpoint(&self, _task: &str) -> bool {
+        orbist_trace::skip!("Fixture workspaces do not track checkpoints");
+        false
+    }
+
+    fn task_device(&self, _task: &str) -> Option<&str> {
+        orbist_trace::skip!("Fixture workspaces do not track remote device assignments");
+        None
     }
 
     fn task_pending_children(&self, _task: &str) -> usize {

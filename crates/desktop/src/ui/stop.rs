@@ -5,8 +5,11 @@ use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Role,
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
-use orbist_domain::stop::{StopPhase, continue_click_allowed, stop_phase_transition};
-use orbist_protocol::{StopAllReport, StopOutcomeKind};
+use orbist_domain::stop::{
+    StopOutcomeCode, StopPhase, TaskStopState, continue_click_allowed, stop_phase_transition,
+    summarize_outcomes,
+};
+use orbist_protocol::{StopAllReport, StopOutcomeKind, StopReasonCode, StopTaskReport};
 
 use super::common::{button, control, icon, size_of};
 use super::{Open, Shell, search_panel};
@@ -22,12 +25,69 @@ struct TaskStop {
     error: Option<String>,
 }
 
+#[derive(Clone, Debug)]
+struct ConfirmAll {
+    count: usize,
+    projects: Vec<String>,
+    work_kept: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct State {
     tasks: HashMap<String, TaskStop>,
-    confirm_all: Option<(usize, Vec<String>)>,
+    confirm_all: Option<ConfirmAll>,
     report: Option<StopAllReport>,
     tab_nav: bool,
+}
+
+fn task_stop_state(workspace: &dyn Workspace, crew: &Crewmate) -> TaskStopState {
+    orbist_trace::skip!("Map crew state and confirmed-stop flag to canonical stop state");
+    if crew.state == CrewState::Failed && workspace.task_stopped(&crew.key) {
+        TaskStopState::StoppedFinal
+    } else {
+        crew.state.to_stop_state()
+    }
+}
+
+pub(crate) fn reason_text(item: &StopTaskReport) -> String {
+    orbist_trace::skip!("Translate typed stop reason codes through locale strings");
+    match item.reason_code {
+        Some(StopReasonCode::StoppedBeforeStart) => tr!("Stopped before start").to_owned(),
+        Some(StopReasonCode::StopRequested) => match &item.device {
+            Some(device) => tr!("Stop requested on {device}", device = device),
+            None => tr!("Stop requested").to_owned(),
+        },
+        Some(StopReasonCode::Stopping) => tr!("Stopping…").to_owned(),
+        Some(StopReasonCode::DeviceUnreachable) => match &item.device {
+            Some(device) => tr!(
+                "Device {device} is unreachable; stop queued for reconnect",
+                device = device
+            ),
+            None => tr!("Device is unreachable; stop queued for reconnect").to_owned(),
+        },
+        Some(StopReasonCode::DeviceRevoked) => match &item.device {
+            Some(device) => tr!("Device {device} was revoked", device = device),
+            None => tr!("Device was revoked").to_owned(),
+        },
+        Some(StopReasonCode::DeviceUnknown) => match &item.device {
+            Some(device) => tr!("Device {device} is unknown", device = device),
+            None => tr!("Device is unknown").to_owned(),
+        },
+        Some(StopReasonCode::NoProcessHandle) => tr!("No active process handle").to_owned(),
+        Some(StopReasonCode::AlreadyLanded) => tr!("Task already landed").to_owned(),
+        Some(StopReasonCode::AlreadyFailed) => tr!("Task already failed").to_owned(),
+        Some(StopReasonCode::StillRunning) => tr!("Still running").to_owned(),
+        Some(StopReasonCode::ParentStopped) => {
+            tr!("Stopped with its parent task before it started.").to_owned()
+        }
+        Some(StopReasonCode::CheckpointConfirmRequired) => {
+            tr!("Stop again to confirm discarding checkpointed work.").to_owned()
+        }
+        Some(StopReasonCode::Refused | StopReasonCode::Unknown) | None => item
+            .reason
+            .clone()
+            .unwrap_or_else(|| tr!("Could not stop").to_owned()),
+    }
 }
 
 impl State {
@@ -35,6 +95,7 @@ impl State {
         orbist_trace::skip!("Preserve crew summary when Tab steps through the composer");
         std::mem::take(&mut self.tab_nav)
     }
+
     #[must_use]
     pub fn is_confirming_all(&self) -> bool {
         orbist_trace::skip!("Read-only stop-all confirmation state check");
@@ -57,13 +118,13 @@ impl State {
     pub fn sync(&mut self, workspace: &dyn Workspace) {
         orbist_trace::skip!("Advance stop button phases from latest workspace snapshot");
         let now = Instant::now();
-        let mut live_tasks: HashMap<String, (CrewState, Option<String>, bool)> = HashMap::new();
+        let mut live_tasks: HashMap<String, (TaskStopState, Option<String>, bool)> = HashMap::new();
         for mate in workspace.first_mates() {
             for crew in &mate.crew {
                 live_tasks.insert(
                     crew.key.clone(),
                     (
-                        crew.state,
+                        task_stop_state(workspace, crew),
                         workspace.task_attempt(&crew.key).map(str::to_owned),
                         workspace.task_stop_requested(&crew.key),
                     ),
@@ -71,7 +132,6 @@ impl State {
             }
         }
         for (task, (state, attempt, requested)) in &live_tasks {
-            let is_active = matches!(state, CrewState::Working | CrewState::Asking);
             if let Some(entry) = self.tasks.get_mut(task) {
                 let attempt_changed =
                     entry.attempt.is_some() && attempt.is_some() && entry.attempt != *attempt;
@@ -80,7 +140,7 @@ impl State {
                         .unwrap_or(u64::MAX);
                 let next = stop_phase_transition(
                     entry.phase,
-                    is_active,
+                    *state,
                     *requested,
                     elapsed_ms,
                     attempt_changed,
@@ -94,7 +154,7 @@ impl State {
                     entry.phase = next;
                     entry.phase_at = now;
                 }
-            } else if is_active && *requested {
+            } else if state.is_stoppable() && *requested {
                 self.tasks.insert(
                     task.clone(),
                     TaskStop {
@@ -110,17 +170,24 @@ impl State {
     }
 
     pub fn request_confirm_all(&mut self, workspace: &dyn Workspace) -> bool {
-        orbist_trace::skip!("Collect running tasks and projects before showing stop-all confirm");
+        orbist_trace::skip!("Collect stoppable tasks and projects before stop-all confirm");
         let mut count = 0usize;
         let mut projects = BTreeSet::new();
+        let mut work_kept = true;
         for mate in workspace.first_mates() {
-            let active = mate
-                .crew
-                .iter()
-                .filter(|crew| matches!(crew.state, CrewState::Working | CrewState::Asking))
-                .count();
-            if active > 0 {
-                count += active;
+            let mut mate_active = 0usize;
+            for crew in &mate.crew {
+                if crew.state.is_stoppable() {
+                    mate_active += 1;
+                    if workspace.task_has_checkpoint(&crew.key)
+                        || workspace.task_device(&crew.key).is_some()
+                    {
+                        work_kept = false;
+                    }
+                }
+            }
+            if mate_active > 0 {
+                count += mate_active;
                 projects.insert(mate.name.clone());
             }
         }
@@ -128,7 +195,11 @@ impl State {
             return false;
         }
         self.report = None;
-        self.confirm_all = Some((count, projects.into_iter().collect()));
+        self.confirm_all = Some(ConfirmAll {
+            count,
+            projects: projects.into_iter().collect(),
+            work_kept,
+        });
         true
     }
 }
@@ -161,13 +232,25 @@ pub(super) fn confirm_stop_all(shell: &mut Shell, window: &mut Window, cx: &mut 
                         phase,
                         phase_at: now,
                         confirm_children: None,
-                        error: (item.outcome == StopOutcomeKind::Failed)
-                            .then(|| item.reason.clone())
-                            .flatten(),
+                        error: (item.outcome == StopOutcomeKind::Failed).then(|| reason_text(item)),
                     },
                 );
             }
             shell.stop.report = Some(report);
+        }
+        Err(error) => {
+            shell.set_notice(Some(error), cx);
+        }
+    }
+    shell.refresh(window, cx);
+    cx.notify();
+}
+
+fn press_resume_all(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
+    orbist_trace::event!("desktop.resume_all_clicked");
+    match shell.workspace.resume_all() {
+        Ok(()) => {
+            shell.stop.report = None;
         }
         Err(error) => {
             shell.set_notice(Some(error), cx);
@@ -408,12 +491,12 @@ fn subtask_confirm(
         .into_any_element()
 }
 
-fn stopping_pill(id_prefix: &'static str, key: &str) -> AnyElement {
+fn stopping_pill(id_prefix: &'static str, key: &str, title: &str) -> AnyElement {
     orbist_trace::skip!("Pure UI builder for disabled Stopping pill");
     control(
         format!("{id_prefix}-stopping-{key}"),
         Role::Button,
-        tr!("Stop requested · {key}", key = key),
+        tr!("Stop requested · {key}", key = title),
     )
     .flex()
     .items_center()
@@ -437,6 +520,7 @@ fn phase_element(
     phase: StopPhase,
     id_prefix: &'static str,
     key: &str,
+    title: &str,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     orbist_trace::skip!("Pure UI builder for Stop button lifecycle phase");
@@ -445,7 +529,7 @@ fn phase_element(
     match phase {
         StopPhase::Idle => action_button(
             format!("{id_prefix}-stop-{key}"),
-            tr!("Stop {key}", key = key),
+            tr!("Stop {key}", key = title),
             tr!("Stop").to_owned(),
             theme::lava(),
             theme::lava(),
@@ -459,7 +543,7 @@ fn phase_element(
             press_stop(shell, &task_click, false, window, cx);
         }))
         .into_any_element(),
-        StopPhase::Stopping => stopping_pill(id_prefix, key),
+        StopPhase::Stopping => stopping_pill(id_prefix, key, title),
         StopPhase::StillRunning => div()
             .flex()
             .flex_wrap()
@@ -478,7 +562,7 @@ fn phase_element(
             .child(
                 action_button(
                     format!("{id_prefix}-stop-retry-{key}"),
-                    tr!("Retry stop {key}", key = key),
+                    tr!("Retry stop {key}", key = title),
                     tr!("Retry").to_owned(),
                     theme::lava(),
                     theme::lava(),
@@ -511,7 +595,7 @@ fn phase_element(
             .child(
                 action_button(
                     format!("{id_prefix}-continue-{key}"),
-                    tr!("Continue {key}", key = key),
+                    tr!("Continue {key}", key = title),
                     tr!("Continue").to_owned(),
                     theme::accent(),
                     theme::text(),
@@ -536,12 +620,13 @@ pub(super) fn task_button(
     cx: &mut Context<Shell>,
 ) -> Option<AnyElement> {
     orbist_trace::skip!("Pure UI builder for per-task Stop control");
-    let is_active = matches!(crew.state, CrewState::Working | CrewState::Asking);
+    let state = task_stop_state(shell.workspace.as_ref(), crew);
+    let is_stoppable = state.is_stoppable();
     let tracked = shell.stop.tasks.get(&crew.key);
     let workspace_requested = shell.workspace.task_stop_requested(&crew.key);
     let phase = tracked.map_or_else(
         || {
-            if is_active && workspace_requested {
+            if is_stoppable && workspace_requested {
                 StopPhase::Stopping
             } else {
                 StopPhase::Idle
@@ -556,14 +641,14 @@ pub(super) fn task_button(
                 && entry.attempt.as_deref() != live_attempt;
             stop_phase_transition(
                 entry.phase,
-                is_active,
+                state,
                 workspace_requested,
                 elapsed_ms,
                 attempt_changed,
             )
         },
     );
-    if !is_active && phase != StopPhase::StoppedLanded {
+    if !is_stoppable && phase != StopPhase::StoppedLanded {
         return None;
     }
     if let Some(children) = tracked.and_then(|entry| entry.confirm_children) {
@@ -576,7 +661,7 @@ pub(super) fn task_button(
             .flex_col()
             .gap(px(4.0))
             .min_w_0()
-            .child(phase_element(phase, id_prefix, &crew.key, cx))
+            .child(phase_element(phase, id_prefix, &crew.key, &crew.title, cx))
             .when_some(error, |wrap, text| {
                 wrap.child(
                     div()
@@ -591,17 +676,17 @@ pub(super) fn task_button(
 }
 
 fn outcome_summary(report: &StopAllReport) -> String {
-    orbist_trace::skip!("Pure localized summary formatter over stop outcomes");
-    let mut stopped = 0usize;
-    let mut requested = 0usize;
-    let mut failed = 0usize;
-    for item in &report.tasks {
-        match item.outcome {
-            StopOutcomeKind::Stopped => stopped += 1,
-            StopOutcomeKind::StopRequested => requested += 1,
-            StopOutcomeKind::Failed => failed += 1,
-        }
-    }
+    orbist_trace::skip!("Pure localized summary formatter using domain summarize_outcomes");
+    let codes: Vec<StopOutcomeCode> = report
+        .tasks
+        .iter()
+        .map(|item| match item.outcome {
+            StopOutcomeKind::Stopped => StopOutcomeCode::Stopped,
+            StopOutcomeKind::StopRequested => StopOutcomeCode::StopRequested,
+            StopOutcomeKind::Failed => StopOutcomeCode::Failed,
+        })
+        .collect();
+    let (stopped, requested, failed) = summarize_outcomes(&codes);
     let mut parts = Vec::new();
     if stopped > 0 {
         parts.push(tr!("Stopped {count}", count = stopped));
@@ -619,10 +704,10 @@ fn outcome_summary(report: &StopAllReport) -> String {
     }
 }
 
-fn confirm_dialog(count: usize, projects: &[String], cx: &mut Context<Shell>) -> AnyElement {
+fn confirm_dialog(confirm: &ConfirmAll, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Pure UI builder for Stop all confirmation dialog");
-    let project_list = projects.join(", ");
-    let body = if count == 1 {
+    let project_list = confirm.projects.join(", ");
+    let body = if confirm.count == 1 {
         tr!(
             "Stop 1 running task in {projects}?",
             projects = project_list
@@ -630,9 +715,14 @@ fn confirm_dialog(count: usize, projects: &[String], cx: &mut Context<Shell>) ->
     } else {
         tr!(
             "Stop {count} running tasks across {projects}?",
-            count = count,
+            count = confirm.count,
             projects = project_list
         )
+    };
+    let kept_note = if confirm.work_kept {
+        tr!("Work so far is kept.")
+    } else {
+        tr!("Checkpointed work may be discarded and remote tasks stay running until confirmed.")
     };
     let dialog = control("stop-all-dialog", Role::Dialog, tr!("Stop all crewmates"))
         .w(px(440.0))
@@ -665,11 +755,15 @@ fn confirm_dialog(count: usize, projects: &[String], cx: &mut Context<Shell>) ->
             .child(body),
         )
         .child(
-            control("stop-all-kept", Role::Label, tr!("Work so far is kept."))
-                .min_w_0()
-                .text_size(size_of(12.5))
-                .text_color(theme::quiet())
-                .child(tr!("Work so far is kept.")),
+            control(
+                "stop-all-kept",
+                Role::Label,
+                SharedString::from(kept_note.to_owned()),
+            )
+            .min_w_0()
+            .text_size(size_of(12.5))
+            .text_color(theme::quiet())
+            .child(kept_note),
         )
         .child(
             div()
@@ -718,7 +812,62 @@ fn confirm_dialog(count: usize, projects: &[String], cx: &mut Context<Shell>) ->
     search_panel::scrim().child(dialog).into_any_element()
 }
 
-fn report_banner(report: &StopAllReport, cx: &mut Context<Shell>) -> AnyElement {
+fn hold_banner(cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Pure UI builder for persistent emergency stop hold banner");
+    let text = tr!("All work held after Stop all");
+    let card = control("stop-hold-banner", Role::Status, SharedString::from(text))
+        .w(px(520.0))
+        .max_w_full()
+        .mt(px(56.0))
+        .mx(px(16.0))
+        .p(px(12.0))
+        .rounded(px(12.0))
+        .border_1()
+        .border_color(theme::lava())
+        .bg(theme::raised())
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(size_of(13.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme::lava())
+                .child(text),
+        )
+        .child(
+            action_button(
+                "stop-hold-resume".to_owned(),
+                tr!("Resume").to_owned(),
+                tr!("Resume").to_owned(),
+                theme::accent(),
+                theme::text(),
+                None,
+            )
+            .on_action(cx.listener(|shell, _: &Open, window, cx| {
+                press_resume_all(shell, window, cx);
+                cx.stop_propagation();
+            }))
+            .on_click(cx.listener(|shell, _, window, cx| {
+                press_resume_all(shell, window, cx);
+            })),
+        );
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .flex()
+        .justify_center()
+        .child(card)
+        .into_any_element()
+}
+
+fn report_banner(report: &StopAllReport, stop_held: bool, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Pure UI builder for Stop all outcome banner");
     let summary = outcome_summary(report);
     let failures: Vec<_> = report
@@ -738,7 +887,7 @@ fn report_banner(report: &StopAllReport, cx: &mut Context<Shell>) -> AnyElement 
     .p(px(16.0))
     .rounded(px(12.0))
     .border_1()
-    .border_color(if failures.is_empty() {
+    .border_color(if failures.is_empty() && !stop_held {
         theme::hairline_strong()
     } else {
         theme::lava()
@@ -750,6 +899,7 @@ fn report_banner(report: &StopAllReport, cx: &mut Context<Shell>) -> AnyElement 
     .child(
         div()
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap(px(12.0))
@@ -761,6 +911,25 @@ fn report_banner(report: &StopAllReport, cx: &mut Context<Shell>) -> AnyElement 
                     .font_weight(FontWeight::MEDIUM)
                     .child(summary),
             )
+            .when(stop_held, |row| {
+                row.child(
+                    action_button(
+                        "stop-hold-resume".to_owned(),
+                        tr!("Resume").to_owned(),
+                        tr!("Resume").to_owned(),
+                        theme::accent(),
+                        theme::text(),
+                        None,
+                    )
+                    .on_action(cx.listener(|shell, _: &Open, window, cx| {
+                        press_resume_all(shell, window, cx);
+                        cx.stop_propagation();
+                    }))
+                    .on_click(cx.listener(|shell, _, window, cx| {
+                        press_resume_all(shell, window, cx);
+                    })),
+                )
+            })
             .child(
                 action_button(
                     "stop-all-dismiss".to_owned(),
@@ -781,11 +950,17 @@ fn report_banner(report: &StopAllReport, cx: &mut Context<Shell>) -> AnyElement 
                 })),
             ),
     )
+    .when(stop_held, |card| {
+        card.child(
+            div()
+                .min_w_0()
+                .text_size(size_of(12.0))
+                .text_color(theme::lava())
+                .child(tr!("All work held after Stop all")),
+        )
+    })
     .children(failures.into_iter().map(|item| {
-        let reason = item
-            .reason
-            .as_deref()
-            .unwrap_or_else(|| tr!("Could not stop"));
+        let reason = reason_text(item);
         let line = match &item.device {
             Some(device) => format!("{} ({device}): {reason}", item.task),
             None => format!("{}: {reason}", item.task),
@@ -812,13 +987,13 @@ fn report_banner(report: &StopAllReport, cx: &mut Context<Shell>) -> AnyElement 
 }
 
 pub(super) fn overlay(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
-    orbist_trace::skip!("Renders Stop all confirmation or outcome summary when active");
-    if let Some((count, projects)) = &shell.stop.confirm_all {
-        return Some(confirm_dialog(*count, projects, cx));
+    orbist_trace::skip!("Renders Stop all confirmation, outcome summary, or hold banner");
+    if let Some(confirm) = &shell.stop.confirm_all {
+        return Some(confirm_dialog(confirm, cx));
     }
-    shell
-        .stop
-        .report
-        .as_ref()
-        .map(|report| report_banner(report, cx))
+    let stop_held = shell.workspace.stop_held();
+    if let Some(report) = &shell.stop.report {
+        return Some(report_banner(report, stop_held, cx));
+    }
+    stop_held.then(|| hold_banner(cx))
 }

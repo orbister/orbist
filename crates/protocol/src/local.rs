@@ -195,8 +195,11 @@ pub enum LocalRequest {
         attempt: String,
         #[serde(default)]
         tree: bool,
+        #[serde(default)]
+        confirm_checkpoint: bool,
     },
     StopAll,
+    ResumeAll,
     Steer {
         task: String,
         message: String,
@@ -1318,6 +1321,10 @@ pub struct RunView {
     pub attempt: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stop_requested: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stopped: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_checkpoint: bool,
     #[serde(default)]
     pub pending_children: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1332,6 +1339,26 @@ pub enum StopOutcomeKind {
     Failed,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReasonCode {
+    StoppedBeforeStart,
+    StopRequested,
+    Stopping,
+    DeviceUnreachable,
+    DeviceRevoked,
+    DeviceUnknown,
+    Refused,
+    NoProcessHandle,
+    AlreadyLanded,
+    AlreadyFailed,
+    StillRunning,
+    ParentStopped,
+    CheckpointConfirmRequired,
+    #[serde(other)]
+    Unknown,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StopTaskReport {
     pub task: String,
@@ -1340,6 +1367,8 @@ pub struct StopTaskReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
     pub outcome: StopOutcomeKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<StopReasonCode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }

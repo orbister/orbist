@@ -1267,6 +1267,7 @@ impl Workspace for LiveWorkspace {
                 task: task.to_owned(),
                 attempt: attempt.to_owned(),
                 tree,
+                confirm_checkpoint: false,
             },
             None => LocalRequest::Stop {
                 task: task.to_owned(),
@@ -1274,9 +1275,33 @@ impl Workspace for LiveWorkspace {
         };
         let result = match self.home.link.request(request) {
             Ok(orbist_protocol::LocalReply::Done) => Ok(false),
+            Ok(orbist_protocol::LocalReply::StopReport(report)) => {
+                let failures: Vec<_> = report
+                    .tasks
+                    .iter()
+                    .filter(|item| item.outcome == orbist_protocol::StopOutcomeKind::Failed)
+                    .map(|item| {
+                        let reason = crate::ui::stop_reason_text(item);
+                        match &item.device {
+                            Some(device) => format!("{} ({device}): {reason}", item.task),
+                            None => format!("{}: {reason}", item.task),
+                        }
+                    })
+                    .collect();
+                if failures.is_empty() {
+                    Ok(report
+                        .tasks
+                        .iter()
+                        .all(|item| item.outcome == orbist_protocol::StopOutcomeKind::Stopped))
+                } else {
+                    Err(failures.join("; "))
+                }
+            }
             Ok(orbist_protocol::LocalReply::Refused { reason }) => Err(reason),
-            Ok(other) => Err(format!("Unexpected reply: {other:?}")),
-            Err(error) => Err(error),
+            Ok(other) => Err(format_stop_transport_error(&format!(
+                "Unexpected reply: {other:?}"
+            ))),
+            Err(error) => Err(format_stop_transport_error(&error)),
         };
         orbist_trace::event!("desktop.stop_task", "task": task, "tree": tree, "ok": result.is_ok());
         result
@@ -1286,11 +1311,31 @@ impl Workspace for LiveWorkspace {
         let result = match self.home.link.request(LocalRequest::StopAll) {
             Ok(orbist_protocol::LocalReply::StopReport(report)) => Ok(report),
             Ok(orbist_protocol::LocalReply::Refused { reason }) => Err(reason),
-            Ok(other) => Err(format!("Unexpected reply: {other:?}")),
-            Err(error) => Err(error),
+            Ok(other) => Err(format_stop_transport_error(&format!(
+                "Unexpected reply: {other:?}"
+            ))),
+            Err(error) => Err(format_stop_transport_error(&error)),
         };
         orbist_trace::event!("desktop.stop_all", "ok": result.is_ok());
         result
+    }
+
+    fn resume_all(&self) -> Result<(), String> {
+        let result = match self.home.link.request(LocalRequest::ResumeAll) {
+            Ok(orbist_protocol::LocalReply::Done) => Ok(()),
+            Ok(orbist_protocol::LocalReply::Refused { reason }) => Err(reason),
+            Ok(other) => Err(format_stop_transport_error(&format!(
+                "Unexpected reply: {other:?}"
+            ))),
+            Err(error) => Err(format_stop_transport_error(&error)),
+        };
+        orbist_trace::event!("desktop.resume_all", "ok": result.is_ok());
+        result
+    }
+
+    fn stop_held(&self) -> bool {
+        orbist_trace::skip!("Read-only emergency stop hold flag from cached view");
+        self.shown.as_ref().is_some_and(|view| view.fleet.stop_hold)
     }
 
     fn task_attempt(&self, task: &str) -> Option<&str> {
@@ -1301,6 +1346,21 @@ impl Workspace for LiveWorkspace {
     fn task_stop_requested(&self, task: &str) -> bool {
         orbist_trace::skip!("Read-only stop-requested flag lookup from cached view");
         self.run(task).is_some_and(|run| run.stop_requested)
+    }
+
+    fn task_stopped(&self, task: &str) -> bool {
+        orbist_trace::skip!("Read-only confirmed-stopped flag lookup from cached view");
+        self.run(task).is_some_and(|run| run.stopped)
+    }
+
+    fn task_has_checkpoint(&self, task: &str) -> bool {
+        orbist_trace::skip!("Read-only checkpoint-presence lookup from cached view");
+        self.run(task).is_some_and(|run| run.has_checkpoint)
+    }
+
+    fn task_device(&self, task: &str) -> Option<&str> {
+        orbist_trace::skip!("Read-only remote device lookup from cached view");
+        self.run(task)?.device.as_deref()
     }
 
     fn task_pending_children(&self, task: &str) -> usize {
@@ -1927,5 +1987,50 @@ mod tests {
         order_cards(&mut cards, &projected, &mate, None);
         let ids: Vec<&str> = cards.iter().map(|card| card.id.as_str()).collect();
         assert_eq!(ids, ["a3", "t1", "t2", "hidden"]);
+    }
+
+    #[test]
+    fn older_service_transport_errors_map_to_clear_message() {
+        for raw in [
+            "unexpected eof",
+            "failed to fill whole buffer",
+            "broken pipe",
+            "connection reset by peer",
+            "unknown variant `StopAttempt`",
+            "Unexpected reply: Done",
+            "channel closed",
+        ] {
+            let shown = super::format_stop_transport_error(raw);
+            assert!(
+                shown.contains("too old") || shown.contains("service"),
+                "expected clear older-service message for {raw:?}, got {shown:?}"
+            );
+        }
+        assert_eq!(
+            super::format_stop_transport_error("custom permission error"),
+            "custom permission error"
+        );
+    }
+}
+
+/// Translates transport failures from older services that close the connection on unknown
+/// stop/resume requests into an actionable message.
+#[must_use]
+pub fn format_stop_transport_error(error: &str) -> String {
+    orbist_trace::skip!("Pure error classifier for older-service stop compatibility");
+    let lower = error.to_ascii_lowercase();
+    if lower.contains("unexpected eof")
+        || lower.contains("failed to fill whole buffer")
+        || lower.contains("broken pipe")
+        || lower.contains("connection reset")
+        || lower.contains("unknown variant")
+        || lower.contains("unexpected reply")
+        || lower.contains("eof")
+        || lower.contains("closed")
+    {
+        tr!("This Orbist service is too old to support this stop action. Update or restart the service.")
+            .to_owned()
+    } else {
+        error.to_owned()
     }
 }

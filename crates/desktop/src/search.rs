@@ -1,5 +1,5 @@
 use crate::keys::Command;
-use crate::model::{CrewState, Workspace};
+use crate::model::Workspace;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchEntry {
@@ -26,11 +26,10 @@ fn entry(title: &str, detail: &str) -> SearchEntry {
 
 fn commands(workspace: &dyn Workspace, _active: &str) -> Vec<SearchEntry> {
     orbist_trace::skip!("Read-only command list over workspace crew state");
-    let working = workspace.first_mates().iter().any(|mate| {
-        mate.crew
-            .iter()
-            .any(|crew| matches!(crew.state, CrewState::Working | CrewState::Asking))
-    });
+    let working = workspace
+        .first_mates()
+        .iter()
+        .any(|mate| mate.crew.iter().any(|crew| crew.state.is_stoppable()));
     let mut entries: Vec<_> = [Command::Cards, Command::Settings, Command::SwitchFirstMate]
         .into_iter()
         .map(|command| SearchEntry {

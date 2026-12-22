@@ -27,6 +27,38 @@ struct Pairing {
 
 impl Coordinator {
     pub const CALLER_REVOKED: &'static str = "caller revoked";
+    pub const STOPPED_BEFORE_START: &'static str = "stopped before start";
+    pub const EMERGENCY_HOLD_KEY: &'static str = "stop/emergency-hold";
+
+    #[must_use]
+    pub fn emergency_hold(&self) -> bool {
+        orbist_trace::skip!("Read-only emergency stop hold flag");
+        self.lookup(Scope::Engine, Self::EMERGENCY_HOLD_KEY)
+            .ok()
+            .flatten()
+            .and_then(|record| record.value.as_bool())
+            .unwrap_or(false)
+    }
+
+    pub fn set_emergency_hold(&mut self, held: bool) -> Result<(), Refusal> {
+        orbist_trace::event!("coordinator.emergency_hold", "held": held);
+        self.generation()?;
+        let change = if held {
+            Change::Put(orbist_store::Record {
+                scope: Scope::Engine,
+                key: Self::EMERGENCY_HOLD_KEY.to_owned(),
+                updated_at: self.clock.0,
+                value: serde_json::Value::Bool(true),
+            })
+        } else {
+            Change::Delete {
+                scope: Scope::Engine,
+                key: Self::EMERGENCY_HOLD_KEY.to_owned(),
+            }
+        };
+        self.commit_with(None, &[change])
+            .map_err(|_| Refusal::StorageUnavailable)
+    }
 
     #[must_use]
     pub fn caller_key(task: &str) -> String {
@@ -193,6 +225,11 @@ impl Coordinator {
         let mut updated = current.clone();
         if let Some(exec) = updated.execution.as_deref_mut() {
             exec.stop_requested = true;
+        }
+        if !current.offered && current.state == AttemptState::Pending {
+            updated.state = AttemptState::Failed {
+                reason: Self::STOPPED_BEFORE_START.into(),
+            };
         }
         self.put_assignments(vec![(attempt.clone(), updated)], &[])
     }
@@ -411,7 +448,7 @@ impl Coordinator {
         orbist_trace::skip!(
             "Frequent poll step that selects the next order; dispatch_order records the dispatch"
         );
-        if self.awaits_update(node) {
+        if self.awaits_update(node) || self.emergency_hold() {
             return Ok(None);
         }
         let chosen = self.assignments.iter().find_map(|(attempt, assignment)| {

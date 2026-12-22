@@ -984,3 +984,98 @@ async fn a_repaired_phone_cannot_send_its_old_queued_order() -> TestResult {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn stopping_an_unoffered_order_finalizes_it_immediately() -> TestResult {
+    let network = MemoryNetwork::new();
+    let home = network.bind(identity("home", "home"), addr(0));
+    let worker_net = network.bind(identity("worker", "worker"), addr(0));
+    let path = scratch("unoffered-stop")?;
+    let mut coord = Coordinator::restore(
+        home.local_identity().clone(),
+        home.local_address(),
+        Store::open(&path)?,
+    )?;
+    let mut worker = Device::new(DeviceKey::generate()?, Role::Worker);
+    let offer = coord.issue_offer("worker", Role::Worker, Timestamp(2_000))?;
+    worker.accept_offer(offer);
+    let mut link = FleetLink {
+        coord: &mut coord,
+        home: &home,
+        device: &mut worker,
+        worker: &worker_net,
+    };
+    let _ = link.poll(1, None, 1_000).await?;
+
+    let id = attempt("queued-stop", "1");
+    link.coord.dispatch_order(
+        order(
+            &worker_net.local_identity().node_key,
+            id.clone(),
+            profile(&["read"]),
+        ),
+        &[],
+    )?;
+    link.coord.stop_order(&id)?;
+    let assignment = link.coord.assignment(&id).ok_or("missing assignment")?;
+    assert!(
+        assignment.state.is_final(),
+        "unoffered assignment must be finalized in the same transaction: {:?}",
+        assignment.state
+    );
+    assert_eq!(
+        assignment.state,
+        AttemptState::Failed {
+            reason: Coordinator::STOPPED_BEFORE_START.into()
+        }
+    );
+    let batch = link.poll(1, None, 1_100).await?;
+    assert!(batch.order.is_none() && batch.stops.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn emergency_hold_prevents_offering_new_orders_until_resumed() -> TestResult {
+    let network = MemoryNetwork::new();
+    let home = network.bind(identity("home", "home"), addr(0));
+    let worker_net = network.bind(identity("worker", "worker"), addr(0));
+    let path = scratch("emergency-hold")?;
+    let mut coord = Coordinator::restore(
+        home.local_identity().clone(),
+        home.local_address(),
+        Store::open(&path)?,
+    )?;
+    let mut worker = Device::new(DeviceKey::generate()?, Role::Worker);
+    let offer = coord.issue_offer("worker", Role::Worker, Timestamp(2_000))?;
+    worker.accept_offer(offer);
+    let mut link = FleetLink {
+        coord: &mut coord,
+        home: &home,
+        device: &mut worker,
+        worker: &worker_net,
+    };
+    let _ = link.poll(1, None, 1_000).await?;
+
+    let id = attempt("held-order", "1");
+    link.coord.dispatch_order(
+        order(
+            &worker_net.local_identity().node_key,
+            id.clone(),
+            profile(&["read"]),
+        ),
+        &[],
+    )?;
+    link.coord.set_emergency_hold(true)?;
+    assert!(link.coord.emergency_hold());
+    let held_batch = link.poll(1, None, 1_100).await?;
+    assert!(
+        held_batch.order.is_none(),
+        "no order may be offered while held"
+    );
+
+    link.coord.set_emergency_hold(false)?;
+    assert!(!link.coord.emergency_hold());
+    let resumed_batch = link.poll(1, None, 1_200).await?;
+    assert_eq!(resumed_batch.order.as_ref().map(|o| &o.attempt), Some(&id));
+    Ok(())
+}

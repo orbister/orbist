@@ -42,9 +42,10 @@ pub use decisions::{Decision, answer, decisions, record_decision};
 pub(crate) use host::working;
 pub use host::{
     Order, Run, RunState, Setup, admit_workspace, attempt_number, choose_login, dispatch_recovery,
-    drive, drive_checked, login_mode, note_session, observation, prepare_runs, publish_report,
-    queue_run, recover_runs, resume_pools, review_available, runs, scrubbed, settle_run,
-    system_logins, task_of,
+    drive, drive_checked, emergency_hold, is_stop_tree_marked, is_stopped, login_mode,
+    mark_stop_tree, note_session, observation, prepare_runs, publish_report, queue_run,
+    recover_runs, resume_pools, review_available, runs, scrubbed, set_emergency_hold, settle_run,
+    stop_run_now, system_logins, task_of,
 };
 pub use journal::Journal;
 pub use projects::{

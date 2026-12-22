@@ -621,6 +621,8 @@ fn v0_1_0_decoder_reads_all_crew_variants() -> Result<(), Box<dyn std::error::Er
             directory: None,
             attempt: None,
             stop_requested: false,
+            stopped: false,
+            has_checkpoint: false,
             pending_children: 0,
             device: None,
         })?;

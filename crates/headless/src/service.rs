@@ -1339,8 +1339,10 @@ impl Service {
                 task,
                 attempt,
                 tree,
-            } => stop::stop_attempt(self, home, &task, Some(&attempt), tree, false),
+                confirm_checkpoint,
+            } => stop::stop_attempt(self, home, &task, Some(&attempt), tree, !confirm_checkpoint),
             LocalRequest::StopAll => stop::stop_all(self, home),
+            LocalRequest::ResumeAll => stop::resume_all(home),
             LocalRequest::Steer { task, message } => steer(home, &task, &message),
             request => self.answer_device(home, request),
         }

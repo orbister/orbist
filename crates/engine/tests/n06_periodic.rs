@@ -33,6 +33,7 @@ impl World {
             directory,
             started: START,
             ended: 0,
+            stopped: false,
         };
         Self { home, run }
     }

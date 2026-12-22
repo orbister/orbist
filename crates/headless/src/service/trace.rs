@@ -292,10 +292,16 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
                 task,
                 attempt,
                 tree,
+                confirm_checkpoint,
             } => {
-                request!("task": task, "attempt": attempt, "tree": tree);
+                request!(
+                    "task": task,
+                    "attempt": attempt,
+                    "tree": tree,
+                    "confirm_checkpoint": confirm_checkpoint
+                );
             }
-            Request::StopAll => {
+            Request::StopAll | Request::ResumeAll => {
                 request!();
             }
             Request::Decide { card, answer, .. } => {

@@ -381,6 +381,11 @@ fn run_view(home: &mut Coordinator, run: &Run, recovery: Option<RecoveryView>) -
         run.state == RunState::Working
             && execution::stop_requested(&journal, &run.task).unwrap_or(false)
     });
+    let stopped = desktop::is_stopped(run);
+    let has_checkpoint = desktop::checkpoint_result(home, run)
+        .ok()
+        .flatten()
+        .is_some();
     let attempt = fleet_attempt.or(local_attempt);
     RunView {
         steer_target,
@@ -400,6 +405,8 @@ fn run_view(home: &mut Coordinator, run: &Run, recovery: Option<RecoveryView>) -
             .then(|| run.directory.to_string_lossy().into_owned()),
         attempt,
         stop_requested,
+        stopped,
+        has_checkpoint,
         pending_children,
         device,
     }
@@ -848,6 +855,7 @@ fn reminders_are_deduplicated_and_bound_to_evidence() {
         directory: dir.path().to_path_buf(),
         started: 1,
         ended: 2,
+        stopped: false,
     };
     let mut note = String::new();
     for _ in 0..2 {

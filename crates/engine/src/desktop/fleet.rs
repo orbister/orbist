@@ -335,6 +335,8 @@ pub fn delegate(
         parent: parent.to_owned(),
         grants: approved,
     };
+    let parent_stopping = host::is_stop_tree_marked(home, parent)?
+        || live(home).any(|(id, exec)| id.task_id.0 == parent && exec.stop_requested);
     let mut changes = vec![
         work::definition(home, &TaskId(task.to_owned()), criterion, true)?,
         journal::put(format!("{ORIGIN}{task}"), &origin)?,
@@ -342,6 +344,32 @@ pub fn delegate(
     if let Some(caller) = journal::get::<serde_json::Value>(home, &Coordinator::caller_key(parent))?
     {
         changes.push(journal::put(Coordinator::caller_key(task), &caller)?);
+    }
+    if parent_stopping {
+        let mut stopped = Run::waiting(task);
+        stopped.state = RunState::Failed;
+        stopped.detail = "Stopped with its parent task before it started.".to_owned();
+        stopped.ended = host::now();
+        stopped.stopped = true;
+        changes.push(journal::timed_put(
+            format!("{}{task}", host::RUNS),
+            &stopped,
+        )?);
+        changes.push(journal::put(
+            format!("{}{task}", host::STOP_TREE_PREFIX),
+            &true,
+        )?);
+        if let Some(mut known) = execution::tracked_attempt(&Journal(home), task)? {
+            known.recovery_state = orbist_domain::recovery::RecoveryState::Stopped;
+            known.finished = true;
+            changes.push(journal::put(format!("recovery/task/{task}"), &known)?);
+        }
+        orbist_trace::event!("task.delegated_stopped_with_parent", "parent": parent, "task": task);
+    } else if home.emergency_hold() {
+        let mut held = Run::waiting(task);
+        held.detail = "Held after Stop all. Resume to continue.".to_owned();
+        changes.push(journal::timed_put(format!("{}{task}", host::RUNS), &held)?);
+        orbist_trace::event!("task.delegated_held_by_emergency_stop", "parent": parent, "task": task);
     }
     home.commit_with(None, &changes)
         .map_err(|_| ReplicaError::Unreplicated)
@@ -695,6 +723,9 @@ pub(super) fn place(
     now: u64,
 ) -> Result<bool, ReplicaError> {
     orbist_trace::event!("run.placed", "task": run.task, "local_ready": local_ready);
+    if home.emergency_hold() {
+        return hold(home, run, "Held after Stop all. Resume to continue.");
+    }
     if live(home).any(|(attempt, _)| attempt.task_id.0 == run.task) {
         return Ok(true);
     }
@@ -840,6 +871,7 @@ fn presentation(home: &Coordinator, execution: &Execution, at_ms: u64) -> Run {
     orbist_trace::skip!("Pure projection of an execution into a run row");
     let last = execution.events.last();
     let stamp = execution.events.iter().find_map(|e| e.started.as_ref());
+    let stopped = matches!(last.map(|e| e.report.status), Some(Status::Cancelled));
     let state = match last.map(|e| e.report.status) {
         Some(Status::Completed) => RunState::Done,
         Some(
@@ -873,6 +905,7 @@ fn presentation(home: &Coordinator, execution: &Execution, at_ms: u64) -> Run {
         } else {
             0
         },
+        stopped,
     }
 }
 
@@ -942,12 +975,7 @@ pub fn pending_children_count(home: &Coordinator, root: &str) -> Result<usize, R
             continue;
         }
         let fleet_live = live(home).any(|(id, _)| id.task_id.0 == task);
-        let run_active = host::run_of(home, &task)?.is_some_and(|run| {
-            matches!(
-                run.state,
-                RunState::Waiting | RunState::WaitingOnUser | RunState::Working
-            )
-        });
+        let run_active = host::run_of(home, &task)?.is_some_and(|run| run.state.is_stoppable());
         if fleet_live || run_active {
             count += 1;
         }
@@ -976,7 +1004,7 @@ pub fn stop_local_children(
         if let Some(run) = host::run_of(home, &task)?
             && matches!(run.state, RunState::Waiting | RunState::WaitingOnUser)
         {
-            host::refuse(home, run, "Stopped with its parent task before it started.")?;
+            host::stop_run_now(home, run, "Stopped with its parent task before it started.")?;
             stopped.push(task);
         }
     }
@@ -1021,7 +1049,7 @@ fn stop_pending_descendants(
         if let Some(run) = host::run_of(home, &task)?
             && matches!(run.state, RunState::Waiting | RunState::WaitingOnUser)
         {
-            host::refuse(home, run, "Stopped with its parent task before it started.")?;
+            host::stop_run_now(home, run, "Stopped with its parent task before it started.")?;
         }
     }
     Ok(())
@@ -1337,6 +1365,7 @@ pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
     let mut result = fleet::View {
         last_confirmed_ms,
         waiting_for_copy,
+        stop_hold: home.emergency_hold(),
         learning: work::preference_learning(home)?,
         workers: workers(home, now)?,
         attempts: attempts(home)?,
@@ -1522,6 +1551,21 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
             Err(_) => return Err(ReplicaError::Unreplicated),
             Ok(()) => {}
         }
+        let stopped_before_start = matches!(
+            home.assignment(&id).map(|a| &a.state),
+            Some(AttemptState::Failed { reason }) if reason == Coordinator::STOPPED_BEFORE_START
+        );
+        if stopped_before_start && execution.events.is_empty() {
+            run.state = RunState::Failed;
+            run.detail = Coordinator::STOPPED_BEFORE_START.to_owned();
+            run.ended = now_ms / 1000;
+            run.stopped = true;
+            let updates = [journal::put(format!("{}{task}", host::RUNS), &run)?];
+            home.notify_parent(&id, &updates)
+                .map_err(|_| ReplicaError::Unreplicated)?;
+            changed = true;
+            continue;
+        }
         let Some(event) = execution.events.last() else {
             continue;
         };
@@ -1557,11 +1601,15 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
             .map_err(|_| ReplicaError::Unreplicated)?;
         changed = true;
     }
-    for run in super::runs(home)? {
-        if run.state == RunState::Done && !journal::keys(home, &wake_prefix(&run.task))?.is_empty()
-        {
-            super::queue_run(home, &run.task)?;
-            changed = true;
+    if !home.emergency_hold() {
+        for run in super::runs(home)? {
+            if run.state == RunState::Done
+                && !host::is_stop_tree_marked(home, &run.task)?
+                && !journal::keys(home, &wake_prefix(&run.task))?.is_empty()
+            {
+                super::queue_run(home, &run.task)?;
+                changed = true;
+            }
         }
     }
     if changed {

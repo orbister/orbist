@@ -1215,6 +1215,7 @@ fn seed_run(engine: &mut orbist_fleet::Coordinator, state: desktop::RunState, en
         account: String::new(),
         detail: String::new(),
         directory: std::path::PathBuf::new(),
+        stopped: false,
     };
     engine
         .commit_with(
@@ -1823,6 +1824,7 @@ fn live_devices_and_models_name_each_independent_hold(cx: &mut TestAppContext) {
                 directory: Path::new("").into(),
                 started: 1,
                 ended: 2,
+                stopped: false,
             };
             engine
                 .commit_with(
@@ -2454,6 +2456,7 @@ fn completion_card_opens_automatically_and_notification_focuses_it(cx: &mut Test
             directory: Path::new("").into(),
             started: 1,
             ended: 2,
+            stopped: false,
         };
         engine
             .commit_with(
@@ -2542,6 +2545,7 @@ fn waiting_task_detail_shows_inline_decision_and_resolves_approval(cx: &mut Test
                 directory: Path::new("/work").into(),
                 started: 1,
                 ended: 0,
+                stopped: false,
             };
             engine
                 .commit_with(
@@ -2625,6 +2629,7 @@ fn waiting_state_shows_canvas_badge_composer_count_and_cards_count(cx: &mut Test
             directory: Path::new("/work").into(),
             started: 1,
             ended: 0,
+            stopped: false,
         };
         engine
             .commit_with(
