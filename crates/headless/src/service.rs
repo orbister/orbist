@@ -223,6 +223,15 @@ impl Service {
             .protect_output()
             .map_err(|_| ReplicaError::Unconfirmed)?;
         desktop::load_policy(home, &data)?;
+        if !matches!(
+            orbist_engine::work::migrate_runbooks(home, &data),
+            Ok(report) if report.errors.is_empty()
+        ) {
+            orbist_trace::event!("skills.migration_failed");
+        }
+        if orbist_engine::work::cleanup_orphan_enabled_flags(home, &data).is_err() {
+            orbist_trace::event!("skills.orphan_flag_cleanup_failed");
+        }
         crate::copies::sweep_saved(home, &data);
         let term = home.authority_generation();
         let (reports, received) = mpsc::unbounded_channel();

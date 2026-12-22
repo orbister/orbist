@@ -1,5 +1,5 @@
 use gpui::{AppContext, ClipboardItem, Context, Entity, Focusable, Subscription, Window};
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState, TextareaState};
 
 use super::Shell;
 use crate::pages::{Intent, SettingsTab};
@@ -39,6 +39,10 @@ pub struct Forms {
     pub spec_path: Entity<InputState>,
     pub shared_instructions: Entity<InputState>,
     pub private_instructions: Entity<InputState>,
+    pub skill_name: Entity<InputState>,
+    pub skill_description: Entity<InputState>,
+    pub skill_body: Entity<TextareaState>,
+    pub skill_sample: Entity<InputState>,
     pub theme_name: Entity<InputState>,
     pub theme_bg: Entity<InputState>,
     pub theme_surface: Entity<InputState>,
@@ -90,6 +94,9 @@ impl Forms {
             spec_path: input("docs/product.md", false),
             shared_instructions: input(tr!("Shared AGENTS.md rules"), false),
             private_instructions: input(tr!("Private rules on this computer"), false),
+            skill_name: input(tr!("Skill name"), false),
+            skill_description: input(tr!("Short description"), false),
+            skill_sample: input(tr!("Sample input for dry run"), false),
             theme_name: input(tr!("Theme name"), false),
             theme_bg: input("#1a1b26", false),
             theme_surface: input("#24283b", false),
@@ -99,10 +106,15 @@ impl Forms {
             theme_accent: input("#7aa2f7", false),
             theme_danger: input("#f7768e", false),
             theme_hairline: input("#7aa2f733", false),
+            skill_body: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .rows(4)
+                    .placeholder(tr!("Steps or instructions (use {{input}} for sample data)"))
+            }),
         }
     }
 
-    fn inputs(&self) -> [&Entity<InputState>; 32] {
+    fn inputs(&self) -> [&Entity<InputState>; 35] {
         orbist_trace::skip!("Lists every settings form input for focus and IME checks");
         [
             &self.mcp_name,
@@ -137,6 +149,9 @@ impl Forms {
             &self.spec_path,
             &self.shared_instructions,
             &self.private_instructions,
+            &self.skill_name,
+            &self.skill_description,
+            &self.skill_sample,
         ]
     }
 
@@ -145,6 +160,7 @@ impl Forms {
         self.inputs()
             .into_iter()
             .any(|field| field.read(cx).is_composing())
+            || self.skill_body.read(cx).is_composing()
     }
 
     pub fn any_focused(&self, window: &Window, cx: &gpui::App) -> bool {
@@ -152,6 +168,7 @@ impl Forms {
         self.inputs()
             .into_iter()
             .any(|field| field.focus_handle(cx).is_focused(window))
+            || self.skill_body.focus_handle(cx).is_focused(window)
     }
 
     pub(super) fn translate_placeholders(&self, window: &mut Window, cx: &mut Context<Shell>) {
