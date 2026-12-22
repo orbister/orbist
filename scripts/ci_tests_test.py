@@ -19,15 +19,20 @@ class Runners(unittest.TestCase):
             workflow = path.read_text()
             if path.name != "release.yml":
                 self.assertNotIn("blacksmith-", workflow, path)
-            macos_arm_workflows = {"ci.yml", "clean-machine-install.yml"}
-            allowed = r"DAT_1\b|DAT_HOME\b|MACOS_ARM\b" if path.name in macos_arm_workflows else r"DAT_1\b|DAT_HOME\b"
+            allowed = r"DAT_1\b|DAT_HOME\b"
+            if extra := {"ci.yml": "MACOS_ARM", "targeted-test.yml": "TARGETED", "clean-machine-install.yml": "MACOS_ARM"}.get(path.name):
+                allowed += rf"|{extra}\b"
             self.assertNotRegex(workflow, rf"vars\.ORBIST_RUNNER_(?!{allowed})", path)
-            if path.name in macos_arm_workflows and path.name != "ci.yml":
+            if path.name == "clean-machine-install.yml":
                 for line in workflow.splitlines():
                     if "runs-on:" in line and "vars.ORBIST_RUNNER_MACOS_ARM" in line:
                         self.assertIn("(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)", line, path)
             if path.name in {"mobile-ios.yml", "mobile-release.yml"}:
                 self.assertIn("runs-on: xcode-27", workflow, path)
+        targeted = (workflows / "targeted-test.yml").read_text()
+        triggers = targeted.split("\non:\n")[1].split("\npermissions:")[0]
+        self.assertEqual(re.findall(r"^  (\w+):", triggers, re.M), ["workflow_dispatch"])
+        self.assertIn("if: vars.ORBIST_RUNNER_TARGETED == 'dat-home' && github.repository == 'orbister/orbist'", targeted)
         self.assertNotIn("ORBIST_RUNNER_", (workflows.parents[1] / "scripts/release-setup").read_text())
         routes = [line for line in ci.splitlines() if "runs-on:" in line and "vars." in line]
         self.assertEqual(len(routes), 3)

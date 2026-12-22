@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 90
 Majors: 0
-Desktop tree: `7f2eb7b83925c7db617b356bc8d1b1fde33fc0ea`
+Desktop tree: `c6e3a6bfb8d2f177f786052fe52ff5eecc52f4fd`
 
 Previous mismatches 1-7 re-checked against Crd-MachineSetup and design.md "Machines and agent settings".
 
@@ -17,3 +17,5 @@ Previous mismatches 1-7 re-checked against Crd-MachineSetup and design.md "Machi
 8. Target row, Template and Role values: no dropdown chevrons on "Studio defaults" and "Worker", and the target subtitle lacks the expiry ("expires in 3 min") the board shows; the sample says "Found over LAN". Minor.
 9. Frame sits under a "Settings" chrome bar plus the breadcrumb, so the page is slightly lower and left-flush against the board's inset margin. Chrome, not a defect. Minor.
 10. Typography, colour tokens, hairlines, no emoji: hold.
+
+Since the last review only the navigation entry changed from Runbooks to Skills. Compared the changed area with main at full size.
