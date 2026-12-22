@@ -190,6 +190,12 @@ pub struct EffectiveSettingView {
     pub pending: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflict: Option<SettingConflictView>,
+    /// Stored for compatibility; no launch reads it yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub saved_only: bool,
+    /// The only harness that honours this value on the device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub honoured_by: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,8 +212,12 @@ pub struct MachineConfigurationView {
     pub settings: Vec<EffectiveSettingView>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conflicts: Vec<String>,
-    #[serde(default)]
-    pub standalone_homes: bool,
+    /// The device predates machine settings and must be updated first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub update_needed: bool,
+    /// The device refused the pending revision; Retry sends it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
 }
 
 #[allow(clippy::struct_excessive_bools)]

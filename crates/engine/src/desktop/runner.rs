@@ -197,10 +197,6 @@ pub fn run_rules(
                             format!("desktop/rule-actions/{}", task.0),
                             &required,
                         )?);
-                        let needs = super::fleet::config::task_needs_from_actions(&required);
-                        if !needs.is_empty() {
-                            super::fleet::config::set_task_needs(home, &task.0, &needs)?;
-                        }
                     }
                     changes.extend(super::host::queue_changes(&task.0, None)?);
                 }

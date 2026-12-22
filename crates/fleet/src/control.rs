@@ -161,7 +161,7 @@ impl Coordinator {
         }
         let machine = orbist_protocol::control::MACHINE_BIT;
         if id & machine != 0 {
-            return crate::machine::settle(self, node, id & !machine, failure.is_some());
+            return crate::machine::settle(self, node, id & !machine, failure.as_deref());
         }
         let Some(known) = self.control(node)?.filter(|known| known.order.id == id) else {
             return Ok(());

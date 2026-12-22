@@ -120,6 +120,7 @@ macro_rules! operation_only {
             | Request::EditMachineSetting { .. }
             | Request::ResolveSettingConflict { .. }
             | Request::SetStandaloneHomes { .. }
+            | Request::RetryMachineSettings { .. }
             | Request::PreviewImportHome { .. }
             | Request::ImportHome { .. }
             | Request::CorrectInventory { .. }

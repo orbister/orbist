@@ -113,6 +113,27 @@ fn poll_with(
     }
 }
 
+/// One worker sync that may bring a control order instead of work.
+async fn sync_worker(
+    coord: &mut Coordinator,
+    home_net: &MemoryTransport,
+    device: &mut Device,
+    worker_net: &MemoryTransport,
+    poll: &Poll,
+    now_ms: u64,
+) -> Result<(), Box<dyn Error>> {
+    sync_work(
+        coord,
+        home_net,
+        device,
+        worker_net,
+        Some(poll),
+        Timestamp(now_ms),
+    )
+    .await?;
+    Ok(())
+}
+
 async fn poll_worker(
     coord: &mut Coordinator,
     home_net: &MemoryTransport,
@@ -1404,82 +1425,229 @@ fn a_new_process_is_identified_by_its_full_command_line() {
 }
 
 #[tokio::test]
-async fn placement_holds_only_declared_dependencies_until_one_exact_receipt() -> TestResult {
-    use desktop::fleet::config::*;
+async fn placement_holds_only_launches_that_read_a_pending_setting() -> TestResult {
+    use desktop::fleet::config::{edit_machine_setting, machine_configuration};
     let dir = tempfile::tempdir()?;
     let network = MemoryNetwork::new();
     let home = network.bind(identity("desk"), address(1));
-    let worker = network.bind(identity("box"), address(2));
-    let node = worker.local_identity().node_key.clone();
-    let mut device = Device::new(DeviceKey::generate()?, Role::Worker);
+    let boxed = network.bind(identity("box"), address(2));
+    let cube = network.bind(identity("cube"), address(3));
+    let node = boxed.local_identity().node_key.clone();
+    let mut coord = Coordinator::restore(
+        home.local_identity().clone(),
+        home.local_address(),
+        Store::open(&dir.path().join("db"))?,
+    )?;
+    let (claude_project, claude_repo) = register_git_project(&mut coord, &dir.path().join("a"))?;
+    let (codex_project, codex_repo) = register_git_project(&mut coord, &dir.path().join("b"))?;
+    let codex = |project: ProjectId, repo: &str| Profile {
+        driver: "codex".into(),
+        account: "acct-2".into(),
+        ..profile_for(project.0, repo)
+    };
+    let mut box_device = Device::new(DeviceKey::generate()?, Role::Worker);
+    box_device.accept_offer(coord.issue_offer("box", Role::Worker, LATER)?);
+    let box_poll = poll_with(
+        vec![
+            profile_for(claude_project.0, &claude_repo),
+            codex(codex_project, &codex_repo),
+        ],
+        3,
+        5000,
+        None,
+    );
+    sync_worker(&mut coord, &home, &mut box_device, &boxed, &box_poll, 5000).await?;
+    let edited = edit_machine_setting(&mut coord, &node.0, "Environment", "read-only", 5000)?;
+    assert_eq!(edited.pending_settings, ["Environment"]);
+    let claude_task = submit_task(&mut coord, claude_project, "claude", "Review this")?;
+    let codex_task = submit_task(&mut coord, codex_project, "codex", "Review this")?;
+    for task in [&claude_task, &codex_task] {
+        desktop::queue_run(&mut coord, &task.0)?;
+    }
+    let programs = Programs::none();
+    let prepare =
+        |coord: &mut Coordinator| desktop::prepare_runs(coord, setup_empty(dir.path(), &programs));
+    let placed = |coord: &Coordinator, task: &TaskId| {
+        coord
+            .assignments()
+            .filter(|(id, _)| &id.task_id == task)
+            .map(|(_, assignment)| assignment.node.clone())
+            .collect::<Vec<_>>()
+    };
+    prepare(&mut coord)?;
+    assert_eq!(placed(&coord, &claude_task), std::slice::from_ref(&node));
+    assert_eq!(placed(&coord, &codex_task), []);
+    assert!(
+        run_detail(&coord, &codex_task)?
+            .1
+            .contains("Waiting for box to confirm its Environment setting")
+    );
+
+    let mut cube_device = Device::new(DeviceKey::generate()?, Role::Worker);
+    cube_device.accept_offer(coord.issue_offer("cube", Role::Worker, LATER)?);
+    let cube_poll = poll_with(vec![codex(codex_project, &codex_repo)], 3, 5000, None);
+    sync_worker(&mut coord, &home, &mut cube_device, &cube, &cube_poll, 5000).await?;
+    let elsewhere = submit_task(&mut coord, codex_project, "elsewhere", "Review this")?;
+    desktop::queue_run(&mut coord, &elsewhere.0)?;
+    prepare(&mut coord)?;
+    let cube_node = cube.local_identity().node_key.clone();
+    assert_eq!(placed(&coord, &codex_task), std::slice::from_ref(&cube_node));
+
+    let waiting = submit_task(&mut coord, codex_project, "waiting", "Review this")?;
+    desktop::queue_run(&mut coord, &waiting.0)?;
+    sync_worker(&mut coord, &home, &mut box_device, &boxed, &box_poll, 5000).await?;
+    let order = box_device.take_control().ok_or("machine order")?;
+    assert!(matches!(order.action, orbist_protocol::DeviceControl::Machine { .. }));
+    box_device.report_control(order.id, None);
+    sync_worker(&mut coord, &home, &mut box_device, &boxed, &box_poll, 5000).await?;
+    assert_eq!(
+        machine_configuration(&coord, &node.0)?.pending_settings,
+        Vec::<String>::new()
+    );
+    for _ in 0..3 {
+        prepare(&mut coord)?;
+        assert_eq!(
+            placed(&coord, &elsewhere).len() + placed(&coord, &waiting).len(),
+            2,
+            "each held launch is released exactly once"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_devices_confirmed_harness_chooses_its_launch() -> TestResult {
+    confirmed_setting_chooses_launch(&[
+        ("Harness", "codex", "codex", "acct-2"),
+        ("Harness", "antigravity", "agy", "acct-3"),
+        ("Harness", "claude", "claude", "acct-1"),
+    ])
+    .await
+}
+
+#[tokio::test]
+async fn a_devices_confirmed_account_chooses_its_launch() -> TestResult {
+    confirmed_setting_chooses_launch(&[
+        ("Account", "acct-2", "codex", "acct-2"),
+        ("Account", "acct-3", "agy", "acct-3"),
+        ("Account", "acct-1", "claude", "acct-1"),
+    ])
+    .await
+}
+
+/// Edits one machine setting per case on a worker, confirms it with a real receipt and
+/// checks the launch the worker is sent.
+async fn confirmed_setting_chooses_launch(cases: &[(&str, &str, &str, &str)]) -> TestResult {
+    use desktop::fleet::config::edit_machine_setting;
+    let dir = tempfile::tempdir()?;
+    let network = MemoryNetwork::new();
+    let home = network.bind(identity("desk"), address(1));
+    let boxed = network.bind(identity("box"), address(2));
+    let node = boxed.local_identity().node_key.clone();
     let mut coord = Coordinator::restore(
         home.local_identity().clone(),
         home.local_address(),
         Store::open(&dir.path().join("db"))?,
     )?;
     let (project, repo) = register_git_project(&mut coord, &dir.path().join("repo"))?;
-    device.accept_offer(coord.issue_offer("box", Role::Worker, LATER)?);
-    let poll = poll_with(vec![profile_for(project.0, &repo)], 3, 5000, None);
-    let _ = poll_worker(&mut coord, &home, &mut device, &worker, &poll, 5000).await?;
-    edit_machine_setting(&mut coord, &node.0, "Harness", "codex", 5000)?;
-    edit_machine_setting(&mut coord, &node.0, "Environment", "workspace-write", 5000)?;
-    let plain = submit_task(&mut coord, project, "ordinary", "Review this")?;
-    let dependent = submit_task(&mut coord, project, "needs", "Review this")?;
-    set_task_needs(&mut coord, &dependent.0, &["Harness".into()])?;
-    let get_task = |coord: &Coordinator, task: &TaskId| desktop::task_of(coord, &task.0);
-    let ordinary = get_task(&coord, &plain)?.ok_or("missing task")?;
-    assert_eq!(pending_revision_for_task(&coord, &node, &ordinary)?, None);
-    let waiting = get_task(&coord, &dependent)?.ok_or("missing task")?;
-    assert_eq!(
-        pending_revision_for_task(&coord, &node, &waiting)?.as_deref(),
-        Some("Harness")
-    );
-    for task in [&plain, &dependent] {
-        desktop::queue_run(&mut coord, &task.0)?;
-    }
-    let programs = Programs::none();
-    let prepare =
-        |coord: &mut Coordinator| desktop::prepare_runs(coord, setup_empty(dir.path(), &programs));
-    let count = |coord: &Coordinator, task: &TaskId| {
-        coord
-            .assignments()
-            .filter(|(id, _)| &id.task_id == task)
-            .count()
+    let on = |driver: &str, account: &str| Profile {
+        driver: driver.into(),
+        account: account.into(),
+        ..profile_for(project.0, &repo)
     };
-    for (sender, receipt) in [
-        (&node, None),
-        (&node, Some("2")),
-        (&NodeKey("other".into()), Some("3")),
-        (&node, Some("4")),
-    ] {
-        record_worker_revision(&mut coord, sender, receipt, Some(5100))?;
-        assert_eq!(
-            machine_configuration(&coord, &node.0)?.applied_revision,
-            "rev 1"
-        );
-        prepare(&mut coord)?;
-        assert_eq!(count(&coord, &plain), 1);
-        assert_eq!(count(&coord, &dependent), 0);
-        assert!(
-            run_detail(&coord, &dependent)?
-                .1
-                .contains("pending revision (Harness)")
-        );
-    }
-    work::grant(&mut coord, &ordinary.target.conversation().0, "env.read")?;
-    assert_eq!(
-        pending_revision_for_task(&coord, &node, &ordinary)?.as_deref(),
-        Some("Environment")
+    let mut device = Device::new(DeviceKey::generate()?, Role::Worker);
+    device.accept_offer(coord.issue_offer("box", Role::Worker, LATER)?);
+    let poll = poll_with(
+        vec![
+            on("claude", "acct-1"),
+            on("codex", "acct-2"),
+            on("agy", "acct-3"),
+        ],
+        8,
+        5000,
+        None,
     );
-    for receipt in ["3", "3", "1", "2"] {
-        record_worker_revision(&mut coord, &node, Some(receipt), Some(5200))?;
-        prepare(&mut coord)?;
-        assert_eq!(count(&coord, &dependent), 1);
-        assert_eq!(pending_revision_for_task(&coord, &node, &waiting)?, None);
+    sync_worker(&mut coord, &home, &mut device, &boxed, &poll, 5000).await?;
+    let programs = Programs::none();
+    for (index, &(key, value, driver, account)) in cases.iter().enumerate() {
+        let edited = edit_machine_setting(&mut coord, &node.0, key, value, 5000)?;
+        assert_eq!(edited.pending_settings, [key]);
+        sync_worker(&mut coord, &home, &mut device, &boxed, &poll, 5000).await?;
+        let order = device.take_control().ok_or("machine order")?;
+        device.report_control(order.id, None);
+        sync_worker(&mut coord, &home, &mut device, &boxed, &poll, 5000).await?;
+        if key == "Account" {
+            edit_machine_setting(&mut coord, &node.0, "Harness", driver, 5000)?;
+            sync_worker(&mut coord, &home, &mut device, &boxed, &poll, 5000).await?;
+            let order = device.take_control().ok_or("machine order")?;
+            device.report_control(order.id, None);
+            sync_worker(&mut coord, &home, &mut device, &boxed, &poll, 5000).await?;
+        }
+        let task = submit_task(&mut coord, project, &format!("run-{index}"), "Review this")?;
+        desktop::queue_run(&mut coord, &task.0)?;
+        desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &programs))?;
+        sync_worker(&mut coord, &home, &mut device, &boxed, &poll, 5000).await?;
+        let launched = coord
+            .assignments()
+            .find(|(id, _)| id.task_id == task)
+            .and_then(|(_, assignment)| assignment.execution.as_ref())
+            .map(|execution| execution.order.profile.clone())
+            .ok_or_else(|| {
+                format!(
+                    "{key}={value}: the worker is sent the launch, not {:?}",
+                    run_detail(&coord, &task).map(|(_, detail)| detail)
+                )
+            })?;
         assert_eq!(
-            machine_configuration(&coord, &node.0)?.applied_revision,
-            "rev 3"
+            (launched.driver.as_str(), launched.account.as_str()),
+            (driver, account),
+            "{key}={value} must choose the launch"
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn editors_conflict_only_with_each_other_and_only_on_their_key() -> TestResult {
+    use desktop::fleet::config::{edit_machine_setting, edit_machine_setting_by};
+    let dir = tempfile::tempdir()?;
+    let network = MemoryNetwork::new();
+    let home = network.bind(identity("desk"), address(1));
+    let boxed = network.bind(identity("box"), address(2));
+    let node = boxed.local_identity().node_key.clone();
+    let mut coord = Coordinator::restore(
+        home.local_identity().clone(),
+        home.local_address(),
+        Store::open(&dir.path().join("db"))?,
+    )?;
+    let (project, repo) = register_git_project(&mut coord, &dir.path().join("repo"))?;
+    let codex = Profile {
+        driver: "codex".into(),
+        account: "acct-2".into(),
+        ..profile_for(project.0, &repo)
+    };
+    let mut device = Device::new(DeviceKey::generate()?, Role::Worker);
+    device.accept_offer(coord.issue_offer("box", Role::Worker, LATER)?);
+    let poll = poll_with(vec![profile_for(project.0, &repo), codex], 3, 5000, None);
+    sync_worker(&mut coord, &home, &mut device, &boxed, &poll, 5000).await?;
+
+    edit_machine_setting(&mut coord, &node.0, "Environment", "workspace-write", 5000)?;
+    let again = edit_machine_setting(&mut coord, &node.0, "Environment", "read-only", 5000)?;
+    assert_eq!(again.conflicts, Vec::<String>::new(), "the same editor's last edit wins");
+    let other = edit_machine_setting_by(&mut coord, &node.0, "Environment", "workspace-write", 5000, "phone")?;
+    let only_environment = |conflicts: &[String]| {
+        conflicts.len() == 1 && conflicts[0].starts_with("Environment: read-only vs workspace-write")
+    };
+    assert!(only_environment(&other.conflicts), "{:?}", other.conflicts);
+    let harness = edit_machine_setting_by(&mut coord, &node.0, "Harness", "codex", 5000, "phone")?;
+    assert!(only_environment(&harness.conflicts), "a conflict blocks only its key");
+
+    sync_worker(&mut coord, &home, &mut device, &boxed, &poll, 5000).await?;
+    let order = device.take_control().ok_or("machine order")?;
+    let orbist_protocol::DeviceControl::Machine { values } = order.action else {
+        return Err("expected a machine order".into());
+    };
+    assert_eq!(values.get("Harness").map(String::as_str), Some("codex"));
+    assert!(!values.contains_key("Environment"), "the conflicted key is not sent");
     Ok(())
 }

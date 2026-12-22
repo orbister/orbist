@@ -267,8 +267,6 @@ fn a_managed_login_runs_in_its_own_home_and_pinning_the_system_login_does_not() 
     let login = folder.path().join("home/logins/team");
     fs::create_dir_all(&login).expect("existing login");
     fs::write(login.join("credentials"), "saved").expect("existing credentials");
-    home.seed(|engine| desktop::fleet::config::set_standalone_homes(engine, "This computer", true))
-        .expect("enable standalone provisioning");
     home.seed(|engine| {
         use orbist_engine::execution::{Reading, apply_reading};
         let now = u64::try_from(
@@ -303,7 +301,6 @@ fn a_managed_login_runs_in_its_own_home_and_pinning_the_system_login_does_not() 
         fs::read_to_string(login.join("credentials")).expect("existing login"),
         "saved"
     );
-    assert!(login.join("standalone/claude").is_dir());
 
     workspace
         .choose_login("global", "Pinned:system-claude")

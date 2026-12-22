@@ -186,7 +186,47 @@ fn worker_installs_machine_revision_before_confirming_after_reconnect() {
         );
         thread::sleep(Duration::from_millis(50));
     }
+    for (value, revision) in [("read-only", 3), ("workspace-write", 4)] {
+        let LocalReply::MachineConfiguration(edited) =
+            client.call(&LocalRequest::EditMachineSetting {
+                node: "box".into(),
+                key: "Environment".into(),
+                value: value.into(),
+            })
+        else {
+            panic!("expected queued edit")
+        };
+        assert_eq!(edited.desired_revision, format!("rev {revision}"));
+        assert_eq!(edited.conflicts, Vec::<String>::new());
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let LocalReply::MachineConfiguration(current) =
+                client.call(&LocalRequest::MachineConfiguration { node: "box".into() })
+            else {
+                panic!("expected machine configuration")
+            };
+            if current.pending_settings.is_empty() {
+                assert_eq!(current.applied_revision, format!("rev {revision}"));
+                break;
+            }
+            assert!(Instant::now() < deadline, "worker never confirmed revision {revision}");
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
     drop(second);
+    assert!(matches!(
+        client.call(&LocalRequest::RevokePairing { target: "box".into() }),
+        LocalReply::Done
+    ));
+    let refused = client.call(&LocalRequest::EditMachineSetting {
+        node: "box".into(),
+        key: "Environment".into(),
+        value: "read-only".into(),
+    });
+    assert!(
+        matches!(&refused, LocalReply::Refused { reason } if reason.contains("removed")),
+        "a revoked device takes no edits: {refused:?}"
+    );
     let (launch, _) =
         orbist_engine::execution::NativeLaunch::system(orbist_engine::execution::Harness::Codex)
             .unwrap()
@@ -210,7 +250,7 @@ fn worker_installs_machine_revision_before_confirming_after_reconnect() {
         .iter()
         .find(|s| s.name == "machine.overrides")
         .unwrap();
-    assert_eq!(snapshot.revision, 2);
+    assert_eq!(snapshot.revision, 4);
     assert_eq!(snapshot.value, r#"{"Environment":"workspace-write"}"#);
     assert_eq!(
         std::fs::read_to_string(data.join("settings/machine.overrides")).unwrap(),

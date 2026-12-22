@@ -146,36 +146,6 @@ pub fn inspect(
     action: &str,
 ) -> Result<Option<serde_json::Value>, String> {
     orbist_trace::skip!("Only configured homes generate a deployment event");
-    deploy(
-        data,
-        target,
-        harness,
-        action,
-        &data.join("logins").join(&target.account),
-    )
-}
-
-pub(crate) fn prepare_standalone(
-    data: &Path,
-    target: &home::Target,
-    root: &Path,
-) -> Result<(), String> {
-    orbist_trace::skip!("Standalone preparation never moves existing login files");
-    if target.account.contains('/') || deployment::validate(&target.account).is_err() {
-        return Err("invalid account".into());
-    }
-    deployment::directory(root, true).map_err(|e| e.to_string())?;
-    deploy(data, target, &target.profile, "auto", root).map(drop)
-}
-
-fn deploy(
-    data: &Path,
-    target: &home::Target,
-    harness: &str,
-    action: &str,
-    root_path: &Path,
-) -> Result<Option<serde_json::Value>, String> {
-    orbist_trace::skip!("Only configured homes generate a deployment event");
     let Some((_, mut inputs)) = approved(data, None)? else {
         return Ok(None);
     };
@@ -192,7 +162,7 @@ fn deploy(
     deployment::reconcile(
         action,
         &data.join("deployments"),
-        root_path,
+        &data.join("logins").join(&target.account),
         &plan.revision,
         &files,
     )

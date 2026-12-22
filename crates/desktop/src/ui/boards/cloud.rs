@@ -1622,9 +1622,13 @@ fn removal(shell: &Shell, device: &Device, cx: &mut Context<Shell>) -> AnyElemen
     let name = &device.name;
     let key = device.node.as_ref().map_or(name, |node| &node.0);
     let effect = if device.phone {
-        tr!("It must be paired again to reconnect.")
+        tr!("It must be paired again to reconnect.").to_owned()
     } else {
-        tr!("Revokes this computer and stops placing work on it.")
+        format!(
+            "{} {}",
+            tr!("Revokes this computer and stops placing work on it."),
+            tr!("Its files, sign-ins and past runs are kept; nothing on it is wiped.")
+        )
     };
     if shell.pages.confirming_remove_device.as_ref() != Some(key) {
         return row(tr!("Remove"))
@@ -1642,10 +1646,10 @@ fn removal(shell: &Shell, device: &Device, cx: &mut Context<Shell>) -> AnyElemen
     }
     let fleet = shell.sources().fleet();
     let preview = fleet.proposals.iter().find(|p| matches!(&p.action, orbist_protocol::fleet::Action::Retire {worker} if worker.0 == *key));
-    let detail = preview.map_or_else(|| effect.to_owned(), |p| format!("{effect} {}", p.detail));
+    let detail = preview.map_or_else(|| effect.clone(), |p| format!("{effect} {}", p.detail));
     let mut line = row(tr!("Review removal")).child(titled(
         format!("{} · {name}", tr!("Review removal")),
-        detail,
+        detail.clone(),
     ));
     if device.phone || preview.is_some_and(|p| !p.blocked) {
         let confirm = if device.phone {
@@ -1661,6 +1665,19 @@ fn removal(shell: &Shell, device: &Device, cx: &mut Context<Shell>) -> AnyElemen
                 cx,
             )
             .text_color(theme::lava()),
+        );
+    } else if preview.is_some_and(|p| p.blocked) {
+        let label = format!("{name}: {}, {}", tr!("Confirm retirement"), tr!("Disabled"));
+        line = line.child(
+            control(label.clone(), Role::Button, label)
+                .px(px(10.0))
+                .py(px(4.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(theme::hairline())
+                .text_size(size_of(12.5))
+                .text_color(theme::quiet())
+                .child(tr!("Confirm retirement")),
         );
     }
     line.child(outline(

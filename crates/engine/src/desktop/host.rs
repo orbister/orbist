@@ -9,6 +9,7 @@ use std::{
 
 use orbist_domain::{projects::NavigationTarget, recovery::RecoveryState, tasks::TaskId};
 use orbist_fleet::{Coordinator, Durable, ReplicaError};
+use orbist_protocol::NodeKey;
 use orbist_protocol::control::{SettingKey, SettingValue};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -88,8 +89,7 @@ impl Setup<'_> {
         if run.account == format!("system-{}", run.provider) {
             NativeLaunch::system(harness)
         } else {
-            let root = self.logins().join(&run.account);
-            native_launch(harness, &root)
+            native_launch(harness, &self.logins().join(&run.account))
         }
     }
 
@@ -146,8 +146,6 @@ impl Setup<'_> {
                 .map_err(|_| "Cannot prepare the Pi login")?;
             return Ok(execution::pi_launch(&provider, &root, Some(key)));
         }
-        let standalone = super::fleet::config::standalone_homes(home, &home.identity().node_key)
-            .unwrap_or(false);
         let launch = installed
             .then(|| self.native(run, harness))
             .flatten()
@@ -171,17 +169,16 @@ impl Setup<'_> {
                 },
             };
             crate::setup::inherited::prepare(self.data, &target, &target.profile)?;
-            if standalone {
-                let root = super::fleet::config::harness_home_root(
-                    &self.logins(),
-                    &run.account,
-                    &target.profile,
-                    true,
-                );
-                crate::setup::inherited::prepare_standalone(self.data, &target, &root)?;
-            }
         }
-        launch.restrict_mcp(harness, disabled)
+        let environment = super::fleet::config::applied_override(
+            home,
+            &home.identity().node_key,
+            "Environment",
+        )
+        .map_err(|e| e.to_string())?;
+        launch
+            .restrict_mcp(harness, disabled)
+            .map(|launch| launch.machine_environment(harness, environment.as_deref()))
     }
 
     fn installed(&self) -> Vec<Harness> {
@@ -1427,7 +1424,8 @@ fn task_login(home: &mut Coordinator, task: &work::Task) -> Result<String, Repli
         NavigationTarget::Project(id) => id.0.to_string(),
     };
     execution::set_task_project(&mut Journal(home), &task.id.0, &project)?;
-    let mut mode = role_mode(home, task, &project)?;
+    let local = home.identity().node_key.clone();
+    let mut mode = role_mode_on(home, task, &project, Some(&local))?;
     if mode == "Auto"
         && let Some(reference) = preferred_pi(home)?
     {
@@ -1441,6 +1439,19 @@ pub(super) fn role_mode(
     task: &work::Task,
     project: &str,
 ) -> Result<String, ReplicaError> {
+    orbist_trace::skip!("role_mode_on resolves the pin");
+    role_mode_on(home, task, project, None)
+}
+
+/// The login mode for a launch on `device`. A conversation pin or project role
+/// binding wins; the device's confirmed Account or Harness setting comes next,
+/// ahead of the global first-mate default.
+pub(super) fn role_mode_on(
+    home: &mut Coordinator,
+    task: &work::Task,
+    project: &str,
+    device: Option<&NodeKey>,
+) -> Result<String, ReplicaError> {
     orbist_trace::skip!("Read-only role and pin resolution without account labels");
     let mut mode = login_mode(home, &task.target.conversation().0)?;
     if mode == "Auto" {
@@ -1450,6 +1461,10 @@ pub(super) fn role_mode(
             execution::role_binding(&Journal(home), &format!("{project}/{role}"))?
         {
             mode = format!("Pinned:{}", binding.account);
+        } else if let Some(node) = device
+            && let Some(pin) = device_pin(home, node)?
+        {
+            mode = pin;
         } else if !crew
             && let Some(default) = accounts(home)?
                 .into_iter()
@@ -1459,6 +1474,25 @@ pub(super) fn role_mode(
         }
     }
     Ok(mode)
+}
+
+/// The pin a device's confirmed Account or Harness setting asks for.
+fn device_pin(home: &Coordinator, node: &NodeKey) -> Result<Option<String>, ReplicaError> {
+    use super::fleet::config::applied_override;
+    orbist_trace::skip!("Read-only lookup of a device's confirmed login choice");
+    if let Some(account) = applied_override(home, node, "Account")? {
+        return Ok(Some(format!("Pinned:{account}")));
+    }
+    let Some(harness) = applied_override(home, node, "Harness")? else {
+        return Ok(None);
+    };
+    if *node != home.identity().node_key {
+        return Ok(None);
+    }
+    Ok(journal::list::<execution::Login>(home, "login/")?
+        .into_iter()
+        .find(|login| orbist_fleet::machine::same_harness(&harness, &login.provider))
+        .map(|login| format!("Pinned:{}:failover", login.account)))
 }
 
 fn shared_with(list: &str, workspace: &str) -> bool {

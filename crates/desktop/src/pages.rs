@@ -222,7 +222,7 @@ pub enum Intent {
     PromptRemoveDevice(String),
     ConfirmRemoveDevice(String),
     CancelRemoveDevice,
-    SetStandaloneHomes(String, bool),
+    RetryMachineSettings(String),
     ResolveSettingConflict {
         node: String,
         key: String,
@@ -769,7 +769,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
                 && d.node.as_ref().map_or(&d.name, |n| &n.0) == key
             {
                 if d.phone {
-                    sources.device_action(&d.name, DeviceAction::RemovePhone);
+                    state.settings_error = sources.remove_phone(&d.name).err();
                 } else if let Some(proposal) = sources.fleet().proposals.iter().find(|p| !p.blocked && matches!(&p.action, orbist_protocol::fleet::Action::Retire {worker} if worker.0 == *key)) {
                     state.settings_error = sources.fleet_action(&proposal.action).err();
                 } else {
@@ -812,8 +812,8 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             }
             pairing(sources, Enrollment::revoke);
         }
-        Intent::SetStandaloneHomes(node, enabled) => {
-            state.settings_error = sources.set_standalone_homes(node, *enabled).err();
+        Intent::RetryMachineSettings(node) => {
+            state.settings_error = sources.retry_machine_settings(node).err();
         }
         Intent::ResolveSettingConflict {
             node,

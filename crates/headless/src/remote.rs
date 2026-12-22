@@ -405,6 +405,7 @@ fn local_fleet_request(request: &LocalRequest) -> bool {
             | LocalRequest::EditMachineSetting { .. }
             | LocalRequest::ResolveSettingConflict { .. }
             | LocalRequest::SetStandaloneHomes { .. }
+            | LocalRequest::RetryMachineSettings { .. }
             | LocalRequest::PreviewImportHome { .. }
             | LocalRequest::ImportHome { .. }
             | LocalRequest::MachinePolicy { .. }
@@ -4090,6 +4091,9 @@ fn remote_roles_cannot_authorize_edit_settings_or_import_home() {
         LocalRequest::SetStandaloneHomes {
             node: "local".into(),
             enabled: true,
+        },
+        LocalRequest::RetryMachineSettings {
+            node: "studio".into(),
         },
         LocalRequest::PreviewImportHome {
             source: "/tmp/home".into(),

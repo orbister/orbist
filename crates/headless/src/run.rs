@@ -1539,6 +1539,16 @@ struct WorkerHealth {
     probe: Option<tokio::task::JoinHandle<Option<orbist_engine::health::host::Reading>>>,
 }
 
+/// The machine-settings revision this worker holds. The coordinator only uses it
+/// to bring its record back in step; a confirmation needs the control receipt.
+fn installed_machine_revision(data: &Path) -> u64 {
+    orbist_trace::skip!("Read-only lookup of the installed machine settings revision");
+    orbist_engine::desktop::applied_device_settings(data)
+        .ok()
+        .and_then(|rows| rows.into_iter().find(|row| row.name == "machine.overrides"))
+        .map_or(0, |row| row.revision)
+}
+
 impl WorkerHealth {
     fn new() -> Self {
         orbist_trace::skip!("Initializes non-blocking worker host pressure probe state");
@@ -1561,7 +1571,7 @@ impl WorkerHealth {
         }
     }
 
-    async fn poll(&mut self, device: &mut Device, worker: Option<&Worker>) {
+    async fn poll(&mut self, device: &mut Device, worker: Option<&Worker>, data: &Path) {
         orbist_trace::skip!(
             "Polls host pressure asynchronously without blocking worker heartbeats or failover"
         );
@@ -1590,7 +1600,9 @@ impl WorkerHealth {
                     cores: self.cores,
                     agents: 0,
                     builds: 0,
-                    applied_revision: None,
+                    applied_revision: worker
+                        .is_some()
+                        .then(|| installed_machine_revision(data).to_string()),
                     last_verified_ms: None,
                 });
             }
@@ -1651,7 +1663,7 @@ async fn work<T: Transport>(
     let mut login = None;
     let mut health = WorkerHealth::new();
     loop {
-        health.poll(&mut device, worker.as_ref()).await;
+        health.poll(&mut device, worker.as_ref(), directory).await;
         let synced = match worker.as_mut() {
             Some(worker) => {
                 let poll = worker.poll(&mut device, now().0)?;

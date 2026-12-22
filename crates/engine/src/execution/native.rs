@@ -421,6 +421,27 @@ impl NativeLaunch {
         Ok(())
     }
 
+    /// Apply a device's Environment setting when this harness reads it
+    /// (`orbist_fleet::machine::launch_reads`, the same list the placement hold uses).
+    #[must_use]
+    pub fn machine_environment(mut self, harness: Harness, mode: Option<&str>) -> Self {
+        orbist_trace::skip!("Pure launch argument rewrite for a confirmed sandbox mode");
+        let Some(mode) = mode.filter(|mode| matches!(*mode, "workspace-write" | "read-only")) else {
+            return self;
+        };
+        if !orbist_fleet::machine::launch_reads(harness_name(harness)).contains(&"Environment") {
+            return self;
+        }
+        strip_pair(
+            &mut self.arguments,
+            "-c",
+            "sandbox_mode=\"danger-full-access\"",
+        );
+        self.arguments
+            .extend(["-c".into(), format!("sandbox_mode=\"{mode}\"")]);
+        self
+    }
+
     pub fn worker_settings(self, data: &Path, harness: Harness) -> Result<(Self, bool), String> {
         use crate::desktop::installed_setting;
         use orbist_protocol::control::{SettingKey, SettingValue};
@@ -431,20 +452,7 @@ impl NativeLaunch {
             .ask_before_tools(harness, ask)
             .restrict_mcp(harness, disabled)?;
         let settings = crate::desktop::installed_machine_settings(data)?;
-        if harness == Harness::Codex
-            && let Some(mode) = settings
-                .get("Environment")
-                .filter(|mode| matches!(mode.as_str(), "workspace-write" | "read-only"))
-        {
-            strip_pair(
-                &mut launch.arguments,
-                "-c",
-                "sandbox_mode=\"danger-full-access\"",
-            );
-            launch
-                .arguments
-                .extend(["-c".into(), format!("sandbox_mode=\"{mode}\"")]);
-        }
+        launch = launch.machine_environment(harness, settings.get("Environment").map(String::as_str));
         Ok((launch, ask))
     }
 
@@ -2435,6 +2443,20 @@ pub fn write_opencode_bridge(directory: &Path, orbist: &str) -> io::Result<PathB
     Ok(target)
 }
 
+/// The provider name a launch reports for `harness`.
+#[must_use]
+pub(crate) fn harness_name(harness: Harness) -> &'static str {
+    orbist_trace::skip!("Pure harness name");
+    match harness {
+        Harness::Claude => "claude",
+        Harness::Codex => "codex",
+        Harness::Antigravity => "antigravity",
+        Harness::Cursor => "cursor",
+        Harness::Grok => "grok",
+        Harness::Pi => "pi",
+    }
+}
+
 #[cfg(test)]
 mod cutoff_tests {
     use std::collections::VecDeque;
@@ -2450,6 +2472,32 @@ mod cutoff_tests {
 
         fn receive(&mut self) -> io::Result<Option<Value>> {
             Ok(self.0.pop_front())
+        }
+    }
+
+    #[test]
+    fn only_codex_launches_take_the_devices_sandbox_mode() {
+        let root = std::path::Path::new("/data/logins/acct");
+        for harness in Harness::ALL {
+            let Some(launch) = native_launch(harness, root) else {
+                continue;
+            };
+            let before = launch.arguments.clone();
+            for mode in ["workspace-write", "read-only"] {
+                let after = launch.clone().machine_environment(harness, Some(mode)).arguments;
+                let sandbox = format!("sandbox_mode=\"{mode}\"");
+                if harness == Harness::Codex {
+                    assert!(after.contains(&sandbox), "{harness:?} {mode}");
+                    assert!(!after.iter().any(|arg| arg.contains("danger-full-access")));
+                } else {
+                    assert_eq!(after, before, "{harness:?} has no sandbox mode");
+                }
+            }
+            assert_eq!(
+                launch.clone().machine_environment(harness, Some("danger-full-access")).arguments,
+                before
+            );
+            assert_eq!(launch.machine_environment(harness, None).arguments, before);
         }
     }
 
@@ -2535,3 +2583,4 @@ mod limits_tests {
         );
     }
 }
+

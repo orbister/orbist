@@ -1061,8 +1061,11 @@ fn fleet_reply(home: &mut Coordinator, data: &Path, request: &LocalRequest) -> O
             desktop::fleet::config::resolve_setting_conflict(home, node, key, *keep_ours, now_ms)
                 .map(|cfg| LocalReply::MachineConfiguration(Box::new(cfg))),
         )),
-        LocalRequest::SetStandaloneHomes { node, enabled } => Some(data_reply(
-            desktop::fleet::config::set_standalone_homes(home, node, *enabled)
+        LocalRequest::SetStandaloneHomes { .. } => Some(data_reply(Err(
+            "Standalone harness homes were removed; logins keep their existing home".to_owned(),
+        ))),
+        LocalRequest::RetryMachineSettings { node } => Some(data_reply(
+            desktop::fleet::config::retry_machine_settings(home, node)
                 .map(|cfg| LocalReply::MachineConfiguration(Box::new(cfg))),
         )),
         _ => import_reply(data, request, now_ms),

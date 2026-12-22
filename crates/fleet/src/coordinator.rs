@@ -1124,6 +1124,16 @@ impl Coordinator {
             member.running = heartbeat.running;
         }
         if let Some(health) = heartbeat.health {
+            if session
+                .capabilities
+                .contains(orbist_protocol::control::MACHINE_SETTINGS)
+                && let Some(held) = health
+                    .applied_revision
+                    .as_deref()
+                    .and_then(|rev| rev.parse::<u64>().ok())
+            {
+                crate::machine::reconcile(self, node, held).map_err(unavailable)?;
+            }
             self.pending_health.push((node.clone(), health));
         }
         Ok(())

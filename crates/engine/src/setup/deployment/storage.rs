@@ -69,7 +69,7 @@ pub(super) fn metadata(path: &Path) -> io::Result<Option<fs::Metadata>> {
     }
 }
 
-pub(in crate::setup) fn directory(path: &Path, create: bool) -> io::Result<PathBuf> {
+pub(super) fn directory(path: &Path, create: bool) -> io::Result<PathBuf> {
     orbist_trace::skip!("Account directory names may contain private identifiers");
     let mut folder = PathBuf::new();
     for part in std::path::absolute(path)?.components() {

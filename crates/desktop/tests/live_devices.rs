@@ -1355,35 +1355,37 @@ fn assert_receipt_gating(served: &Served) {
 }
 
 fn assert_offline_conflict_and_revoke_retention(served: &Served) {
-    let pending_cfg = served
-        .edit_machine_setting("offline-worker", "Harness", "codex")
+    assert!(
+        served
+            .edit_machine_setting("offline-worker", "Harness", "codex")
+            .is_err_and(|reason| reason.contains("not set up")),
+        "a harness the device has no account for is not offered"
+    );
+    assert!(
+        served
+            .edit_machine_setting("offline-worker", "Colour", "blue")
+            .is_err()
+    );
+    assert!(
+        served
+            .edit_machine_setting("nowhere", "Environment", "read-only")
+            .is_err_and(|reason| reason == "Unknown device")
+    );
+    served
+        .edit_machine_setting("offline-worker", "Environment", "workspace-write")
         .expect("offline edit queues pending revision");
-    assert!(pending_cfg.pending_settings.contains(&"Harness".to_owned()));
-    let conflict_cfg = served
-        .edit_machine_setting("offline-worker", "Harness", "claude")
-        .expect("competing edit records conflict");
-    let harness_row = conflict_cfg
+    let replaced = served
+        .edit_machine_setting("offline-worker", "Environment", "read-only")
+        .expect("the same editor replaces the pending value");
+    let row = replaced
         .settings
         .iter()
-        .find(|s| s.key == "Harness")
-        .expect("harness setting");
-    assert!(harness_row.conflict.is_some());
-    let resolved = served
-        .resolve_setting_conflict("offline-worker", "Harness", true)
-        .expect("resolve conflict");
-    assert!(
-        resolved
-            .settings
-            .iter()
-            .find(|s| s.key == "Harness")
-            .is_some_and(|s| s.conflict.is_none() && s.value.contains("codex"))
-    );
-    let toggled = served
-        .set_standalone_homes("This computer", true)
-        .expect("toggle standalone homes opt-in");
-    assert!(toggled.standalone_homes);
+        .find(|s| s.key == "Environment")
+        .expect("environment row");
+    assert!(row.conflict.is_none() && row.pending && row.value.ends_with("read-only"));
+    assert_eq!(replaced.conflicts, Vec::<String>::new());
     let pending_revoke = served
-        .edit_machine_setting("offline-worker", "Environment", "custom-env")
+        .edit_machine_setting("offline-worker", "Environment", "workspace-write")
         .expect("queue edit on offline worker");
     assert!(
         pending_revoke
@@ -1394,6 +1396,11 @@ fn assert_offline_conflict_and_revoke_retention(served: &Served) {
         .revoke_pairing("offline-worker")
         .expect("revoke offline worker");
     served.settle();
+    assert!(
+        served
+            .edit_machine_setting("offline-worker", "Environment", "read-only")
+            .is_err_and(|reason| reason == "This device was removed")
+    );
     let retained = served.seed(|home| {
         let all = orbist_engine::desktop::fleet::config::machine_configurations(home).unwrap();
         all.into_iter().find(|cfg| cfg.machine == "offline-worker")

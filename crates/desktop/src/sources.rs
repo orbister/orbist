@@ -402,13 +402,12 @@ pub trait DeviceSource {
         orbist_trace::skip!("Fixtures do not mutate backend machine config");
         Err("Live conflict resolution unavailable in fixture mode".to_owned())
     }
-    fn set_standalone_homes(
+    fn retry_machine_settings(
         &self,
         _node: &str,
-        _enabled: bool,
     ) -> Result<orbist_protocol::fleet::MachineConfigurationView, String> {
-        orbist_trace::skip!("Fixtures do not persist standalone home toggle");
-        Err("Live standalone home management unavailable in fixture mode".to_owned())
+        orbist_trace::skip!("Fixtures do not mutate backend machine config");
+        Err("Live machine configuration unavailable in fixture mode".to_owned())
     }
     fn preview_import_home(
         &self,
@@ -441,6 +440,12 @@ pub trait DeviceSource {
         orbist_trace::skip!("Default action for sources without live fleet controls");
     }
     fn device_action(&self, name: &str, action: DeviceAction);
+    /// Removes a paired phone and reports whether the service did it.
+    fn remove_phone(&self, name: &str) -> Result<(), String> {
+        orbist_trace::skip!("Default removal for sources whose device actions cannot fail");
+        self.device_action(name, DeviceAction::RemovePhone);
+        Ok(())
+    }
     fn end_connection(&self, address: &str);
     fn decide_desktop(&self, request: &orbist_protocol::DesktopRequest, allow: bool);
     fn invite_phone(&self);

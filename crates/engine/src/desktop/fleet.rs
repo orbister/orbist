@@ -502,15 +502,29 @@ fn worker_candidate<'a>(
 ) -> Result<Option<&'a Profile>, ReplicaError> {
     orbist_trace::skip!("Read the worker's acknowledged account preference");
     let settings = home.device_settings(&worker.id)?;
+    let device = DeviceChoice {
+        harness: config::applied_override(home, &worker.id, "Harness")?,
+        account: config::applied_override(home, &worker.id, "Account")?,
+    };
     Ok(home
         .worker_profiles()
         .find(|(node, _, _, _)| *node == &worker.id)
-        .and_then(|(_, profiles, _, _)| candidate(profiles, &settings, project, repo, mode)))
+        .and_then(|(_, profiles, _, _)| {
+            candidate(profiles, &settings, &device, project, repo, mode)
+        }))
+}
+
+/// Confirmed Harness and Account settings of one device.
+#[derive(Default)]
+struct DeviceChoice {
+    harness: Option<String>,
+    account: Option<String>,
 }
 
 fn candidate<'a>(
     profiles: &'a [Profile],
     settings: &DeviceSettings,
+    device: &DeviceChoice,
     project: ProjectId,
     repo: &str,
     mode: &str,
@@ -527,6 +541,12 @@ fn candidate<'a>(
             p.project == project.0
                 && p.repository == repo
                 && pin.is_none_or(|account| p.account == account)
+                && (pin.is_some()
+                    || (device
+                        .harness
+                        .as_deref()
+                        .is_none_or(|harness| orbist_fleet::machine::same_harness(harness, &p.driver))
+                        && device.account.as_deref().is_none_or(|account| p.account == account)))
         })
         .min_by_key(|p| mode == "Auto" && preferred.is_some_and(|account| p.account != account))
 }
@@ -690,13 +710,12 @@ fn leased_elsewhere(
 
 fn worker_pending_hold(
     home: &Coordinator,
-    worker_id: &NodeKey,
-    worker_name: &str,
-    task: &work::Task,
+    worker: &fleet::Worker,
+    profile: &Profile,
 ) -> Result<Option<String>, ReplicaError> {
-    orbist_trace::skip!("Checks the selected worker against this task's declared settings");
-    Ok(config::pending_revision_for_task(home, worker_id, task)?
-        .map(|key| format!("Waiting for pending revision ({key}) on {worker_name}.")))
+    orbist_trace::skip!("Checks the settings this launch reads against unconfirmed ones");
+    Ok(config::pending_launch_setting(home, &worker.id, &profile.driver)?
+        .map(|key| format!("Waiting for {} to confirm its {key} setting.", worker.name)))
 }
 
 pub(super) fn place(
@@ -765,7 +784,7 @@ pub(super) fn place(
             continue;
         }
         if let Some(profile) = worker_candidate(home, worker, project, &repository, &mode)? {
-            if let Some(reason) = worker_pending_hold(home, &worker.id, &worker.name, &task)? {
+            if let Some(reason) = worker_pending_hold(home, worker, profile)? {
                 pending_hold = Some(reason);
                 continue;
             }
@@ -1705,7 +1724,14 @@ fn installed_reference_prefers_only_approved_auto_profiles()
         preferred,
     ];
     let choose = |settings: &DeviceSettings, mode| {
-        candidate(&profiles, settings, ProjectId(7), "repo", mode)
+        candidate(
+            &profiles,
+            settings,
+            &DeviceChoice::default(),
+            ProjectId(7),
+            "repo",
+            mode,
+        )
     };
     let pending = home.edit_device(&node, SettingKey::Reference, SettingValue::SystemCodex, 0)?;
     assert_eq!(choose(&pending, "Auto"), Some(&profiles[0]));
@@ -1726,6 +1752,24 @@ fn installed_reference_prefers_only_approved_auto_profiles()
     home.settle_local_settings(reset.desired, None)?;
     assert_eq!(
         choose(&home.device_settings(&node)?, "Auto"),
+        Some(&profiles[0])
+    );
+    let settings = home.device_settings(&node)?;
+    let on_device = |harness: Option<&str>, account: Option<&str>, mode| {
+        let device = DeviceChoice {
+            harness: harness.map(str::to_owned),
+            account: account.map(str::to_owned),
+        };
+        candidate(&profiles, &settings, &device, ProjectId(7), "repo", mode)
+    };
+    assert_eq!(on_device(Some("codex"), None, "Auto"), Some(&profiles[3]));
+    assert_eq!(
+        on_device(None, Some("system-codex"), "Auto"),
+        Some(&profiles[3])
+    );
+    assert_eq!(on_device(Some("agy"), None, "Auto"), None);
+    assert_eq!(
+        on_device(Some("codex"), None, "Pinned:system-claude"),
         Some(&profiles[0])
     );
     Ok(())

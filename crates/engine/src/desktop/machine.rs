@@ -496,6 +496,8 @@ pub fn device_layers(
                     applied_revision: format!("rev {}", config.applied),
                     pending: config.pending(),
                     conflict: None,
+                    saved_only: false,
+                    honoured_by: None,
                 },
             )
         })

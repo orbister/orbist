@@ -1901,15 +1901,10 @@ impl DeviceSource for Home {
         }
     }
 
-    fn set_standalone_homes(
-        &self,
-        node: &str,
-        enabled: bool,
-    ) -> Result<MachineConfigurationView, String> {
-        orbist_trace::event!("desktop.standalone_homes_toggled", "enabled": enabled);
-        match self.link.request(LocalRequest::SetStandaloneHomes {
+    fn retry_machine_settings(&self, node: &str) -> Result<MachineConfigurationView, String> {
+        orbist_trace::event!("desktop.machine_settings_retried");
+        match self.link.request(LocalRequest::RetryMachineSettings {
             node: node.to_owned(),
-            enabled,
         })? {
             LocalReply::MachineConfiguration(cfg) => {
                 let cfg = *cfg;
@@ -1954,6 +1949,25 @@ impl DeviceSource for Home {
             LocalReply::Output(value) => Ok(value),
             LocalReply::Refused { reason } => Err(reason),
             _ => Err("Unexpected import response".to_owned()),
+        }
+    }
+
+    fn remove_phone(&self, name: &str) -> Result<(), String> {
+        orbist_trace::event!("desktop.phone_removal_requested");
+        let Some((_, phone)) = self
+            .paired_phones()
+            .into_iter()
+            .find(|(label, _)| label == name)
+        else {
+            return Ok(());
+        };
+        match self
+            .link
+            .request(LocalRequest::RemovePhone { device: phone.pin })?
+        {
+            LocalReply::Done => Ok(()),
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Err("Unexpected phone removal response".to_owned()),
         }
     }
 

@@ -555,6 +555,31 @@ fn removal_from_each_device_menu_and_detail_requires_review(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn blocked_retirement_disables_confirm_and_says_what_is_kept(cx: &mut TestAppContext) {
+    use orbist_protocol::fleet::{Action, Proposal};
+    let workspace = FixtureWorkspace::sample();
+    workspace.settings_data.fleet.borrow_mut().proposals.push(Proposal {
+        id: "studio-mac".into(),
+        title: "studio-mac".into(),
+        detail: "1 run is still going.".into(),
+        blocked: true,
+        action: Action::Retire {
+            worker: orbist_protocol::NodeKey("studio-mac".into()),
+        },
+    });
+    let (_shell, cx) = open_settings(cx, workspace, SettingsTab::Devices);
+    click(cx, "studio-mac: More");
+    click(cx, "studio-mac: Remove");
+    assert_seen(cx, &["studio-mac: Confirm retirement, Disabled"]);
+    assert!(!seen(cx, "studio-mac: Confirm retirement"));
+    let reason = "text:Revokes this computer and stops placing work on it. Its files, sign-ins and past runs are kept; nothing on it is wiped. 1 run is still going.";
+    assert!(
+        laid_out(cx).iter().any(|(label, _)| label == reason),
+        "the review says what is kept and why Confirm is disabled"
+    );
+}
+
+#[gpui::test]
 fn health_actions_follow_confirmed_drain_and_connectivity(cx: &mut TestAppContext) {
     let (_shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::DeviceHealth(1));
     assert!(!seen(cx, "Resume"));

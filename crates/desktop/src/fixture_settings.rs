@@ -756,7 +756,9 @@ fn preview_retirement_proposal(view: &mut fleet::View, worker: &orbist_protocol:
         .iter()
         .find(|w| w.id == *worker)
         .map_or_else(|| worker.0.clone(), |w| w.name.clone());
-    view.proposals.retain(|p| p.id != worker.0);
+    if view.proposals.iter().any(|p| p.id == worker.0) {
+        return;
+    }
     view.proposals.push(fleet::Proposal {
         id: worker.0.clone(),
         title: name,

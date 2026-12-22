@@ -1396,6 +1396,22 @@ fn in_effect(board: &DeviceBoard) -> AnyElement {
     .into_any_element()
 }
 
+/// How a machine setting stands: a run already going keeps its old value.
+fn setting_state(item: &orbist_protocol::fleet::EffectiveSettingView) -> String {
+    orbist_trace::skip!("Pure label for a machine setting's state");
+    let state = if item.saved_only {
+        tr!("Saved, not used yet")
+    } else if item.pending {
+        tr!("Pending")
+    } else {
+        tr!("Applied · from the next run")
+    };
+    match item.honoured_by.as_deref() {
+        Some("codex") => format!("{state} · {}", tr!("Codex only: other harnesses have no sandbox mode")),
+        _ => state.to_owned(),
+    }
+}
+
 fn heavy(
     gate: &HeavyGate,
     input: &gpui::Entity<gpui_component::input::InputState>,
@@ -1575,24 +1591,29 @@ pub fn view(
         }
         body.push(section(tr!("Settings in effect"), in_effect(&board)));
         for config in &board.configurations {
-            let mut rows = vec![
-                row(format!("standalone-homes-{}", config.node.0))
-                    .child(titled(
-                        tr!("Manage standalone harness homes"),
-                        tr!("Opt in to manage isolated logins and standalone harness homes"),
-                    ))
-                    .child(outline(
-                        format!("standalone-homes-toggle-{}", config.node.0),
-                        if config.standalone_homes {
-                            tr!("Enabled")
-                        } else {
-                            tr!("Off")
-                        },
-                        Intent::SetStandaloneHomes(config.node.0.clone(), !config.standalone_homes),
-                        cx,
-                    ))
-                    .into_any_element(),
-            ];
+            let mut rows = Vec::new();
+            if config.update_needed {
+                let note = tr!("Update this device to change settings");
+                rows.push(
+                    row(format!("{}: {note}", config.machine))
+                        .child(titled(note, ""))
+                        .into_any_element(),
+                );
+            }
+            if let Some(reason) = &config.failed {
+                let title = tr!("Install failed");
+                rows.push(
+                    row(format!("{}: {title} · {reason}", config.machine))
+                        .child(titled(title, reason.clone()))
+                        .child(outline(
+                            format!("{}: {}", config.machine, tr!("Retry")),
+                            tr!("Retry"),
+                            Intent::RetryMachineSettings(config.node.0.clone()),
+                            cx,
+                        ))
+                        .into_any_element(),
+                );
+            }
             for item in &config.settings {
                 let mut detail = format!(
                     "{} · {} · {} / {}",
@@ -1602,10 +1623,8 @@ pub fn view(
                     detail.push_str(" · ");
                     detail.push_str(limit);
                 }
-                if item.pending {
-                    detail.push_str(" · ");
-                    detail.push_str(tr!("Pending"));
-                }
+                detail.push_str(" · ");
+                detail.push_str(&setting_state(item));
                 let mut line = row(format!("{}: {}: {}", config.node.0, item.key, item.value))
                     .child(titled(format!("{} · {}", item.key, item.value), detail));
                 if item.conflict.is_some() {
