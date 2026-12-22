@@ -468,7 +468,7 @@ fn migrate_runbooks_with(
 pub fn cleanup_orphan_enabled_flags(
     home: &mut Coordinator,
     data: &Path,
-) -> Result<usize, ReplicaError> {
+) -> Result<usize, MemoryError> {
     let dir = personal_skills_dir(data);
     let Ok(read_dir) = fs::read_dir(&dir) else {
         orbist_trace::skip!("Skills folder is missing or unreadable; keeping all enabled flags");
@@ -782,7 +782,9 @@ fn save_personal_skill_with(
                     Some(prev) => journal::put(ek, &prev)?,
                     None => journal::delete(ek),
                 };
-                let _ = home.commit_with(None, &[rollback]);
+                if home.commit_with(None, &[rollback]).is_err() {
+                    orbist_trace::event!("skill.flag_rollback_failed", "slug": slug);
+                }
                 return Err(err);
             }
             skill_content_hash(&content)
