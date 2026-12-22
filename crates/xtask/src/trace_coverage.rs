@@ -146,7 +146,7 @@ fn test_module(path: &Path) -> Result<bool, String> {
             let file =
                 syn::parse_file(&text).map_err(|error| format!("{}: {error}", source.display()))?;
             if file.items.iter().any(|item| {
-                matches!(item, Item::Mod(m) if m.ident == name && m.content.is_none() && tests(&m.attrs))
+                matches!(item, Item::Mod(m) if m.ident == name && m.content.is_none() && non_runtime(&m.attrs))
             }) {
                 return Ok(true);
             }
@@ -159,25 +159,27 @@ fn test_module(path: &Path) -> Result<bool, String> {
     Ok(false)
 }
 
-fn tests(attrs: &[Attribute]) -> bool {
+fn non_runtime(attrs: &[Attribute]) -> bool {
     attrs.iter().any(|attr| {
         attr.path()
             .segments
             .last()
             .is_some_and(|part| part.ident == "test")
             || attr.path().is_ident("cfg")
-                && attr.parse_args::<Meta>().is_ok_and(|meta| test_cfg(&meta))
+                && attr
+                    .parse_args::<Meta>()
+                    .is_ok_and(|meta| non_runtime_cfg(&meta))
     })
 }
 
-fn test_cfg(meta: &Meta) -> bool {
+fn non_runtime_cfg(meta: &Meta) -> bool {
     let Meta::List(list) = meta else {
-        return meta.path().is_ident("test");
+        return matches!(meta, Meta::Path(path) if path.is_ident("test") || path.is_ident("kani"));
     };
     list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
         .is_ok_and(|nested| {
-            list.path.is_ident("all") && nested.iter().any(test_cfg)
-                || list.path.is_ident("any") && nested.iter().all(test_cfg)
+            list.path.is_ident("all") && nested.iter().any(non_runtime_cfg)
+                || list.path.is_ident("any") && nested.iter().all(non_runtime_cfg)
         })
 }
 
@@ -191,14 +193,14 @@ impl Functions {
     fn read(&mut self, path: &str, text: &str) -> Result<(), String> {
         let mut file = syn::parse_file(text)
             .map_err(|error| format!("{path}: failed to parse Rust file: {error}"))?;
-        if !tests(&file.attrs) {
+        if !non_runtime(&file.attrs) {
             self.visit_file_mut(&mut file);
         }
         Ok(())
     }
 
     fn function(&mut self, name: &syn::Ident, attrs: &[Attribute], block: &mut Block) {
-        if tests(attrs) {
+        if non_runtime(attrs) {
             return;
         }
         self.scope.push(name.to_string());
@@ -249,9 +251,9 @@ impl VisitMut for Functions {
     fn visit_item_mut(&mut self, item: &mut Item) {
         let name = match item {
             Item::Fn(f) => return self.function(&f.sig.ident, &f.attrs, &mut f.block),
-            Item::Mod(m) if !tests(&m.attrs) => m.ident.to_string(),
-            Item::Trait(t) if !tests(&t.attrs) => t.ident.to_string(),
-            Item::Impl(i) if !tests(&i.attrs) => {
+            Item::Mod(m) if !non_runtime(&m.attrs) => m.ident.to_string(),
+            Item::Trait(t) if !non_runtime(&t.attrs) => t.ident.to_string(),
+            Item::Impl(i) if !non_runtime(&i.attrs) => {
                 let ty = i.self_ty.to_token_stream().to_string();
                 i.trait_.as_ref().map_or_else(
                     || ty.clone(),
@@ -293,7 +295,7 @@ impl<'a> Visit<'a> for Decision {
     fn visit_item(&mut self, _: &'a Item) {}
 
     fn visit_attribute(&mut self, attr: &'a Attribute) {
-        self.excluded |= tests(std::slice::from_ref(attr));
+        self.excluded |= non_runtime(std::slice::from_ref(attr));
     }
 
     fn visit_stmt(&mut self, stmt: &'a Stmt) {
@@ -304,13 +306,13 @@ impl<'a> Visit<'a> for Decision {
     }
 
     fn visit_arm(&mut self, arm: &'a syn::Arm) {
-        if !self.excluded && !tests(&arm.attrs) {
+        if !self.excluded && !non_runtime(&arm.attrs) {
             visit::visit_arm(self, arm);
         }
     }
 
     fn visit_expr_if(&mut self, expr: &'a syn::ExprIf) {
-        if tests(&expr.attrs) {
+        if non_runtime(&expr.attrs) {
             return;
         }
         match &*expr.cond {
@@ -321,7 +323,9 @@ impl<'a> Visit<'a> for Decision {
             Expr::Lit(lit) if matches!(lit.lit, syn::Lit::Bool(_)) => {}
             Expr::Macro(m)
                 if m.mac.path.is_ident("cfg")
-                    && m.mac.parse_body::<Meta>().is_ok_and(|meta| test_cfg(&meta)) => {}
+                    && m.mac
+                        .parse_body::<Meta>()
+                        .is_ok_and(|meta| non_runtime_cfg(&meta)) => {}
             _ => return visit::visit_expr_if(self, expr),
         }
         if let Some((_, other)) = &expr.else_branch {
@@ -331,7 +335,7 @@ impl<'a> Visit<'a> for Decision {
 
     fn visit_expr_call(&mut self, call: &'a syn::ExprCall) {
         if !self.excluded
-            && !tests(&call.attrs)
+            && !non_runtime(&call.attrs)
             && let Expr::Path(p) = &*call.func
             && p.qself.is_none()
             && trace_path(&p.path, "record")

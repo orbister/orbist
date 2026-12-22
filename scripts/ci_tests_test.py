@@ -324,8 +324,10 @@ class Scope(unittest.TestCase):
     def setUp(self):
         edges = {
             "desktop": ["headless"], "headless": ["engine"], "engine": ["fleet"],
-            "fleet": ["engine"], "sim": [], "xtask": [],
+            "fleet": ["engine"], "sim": [], "xtask": [], "policy": [], "routing": ["policy"],
         }
+        for name in ci_tests.SUITES["core"]:
+            edges.setdefault(name.removeprefix("orbist-"), [])
         self.metadata = {"workspace_root": "/repo", "packages": [
             {"name": name if name == "xtask" else "orbist-" + name,
              "manifest_path": f"/repo/crates/{name}/Cargo.toml",
@@ -375,6 +377,25 @@ class Scope(unittest.TestCase):
         self.assertEqual([job["suite"] for job in selected["platform"]], ["app", "app"])
         self.assertEqual([key for key, value in self.select("docs/development.md").items() if value], ["full"])
 
+    def test_proofs_follow_linux_core(self):
+        for package in ci_tests.SUITES["core"]:
+            with self.subTest(package=package):
+                selected = self.select(f"crates/{package.removeprefix('orbist-')}/src/lib.rs")
+                self.assertTrue(selected["run_proofs"])
+                self.assertCountEqual(selected["proof_groups"], ci_tests.proof_groups())
+        for path in ("crates/desktop/src/lib.rs", "docs/development.md"):
+            self.assertFalse(self.select(path)["run_proofs"])
+            self.assertEqual(self.select(path)["proof_groups"], [])
+
+    def test_kani_groups_cover_the_linux_core_inventory_exactly_once(self):
+        groups = ci_tests.proof_groups()
+        self.assertCountEqual([p for members in groups.values() for p in members], ci_tests.SUITES["core"])
+        for manifest in ("[one]\np = ['*']", "[one]\np = ['*']\nq = ['*']\n[two]\np = ['*']",
+                         "[one]\np = ['*']\nq = ['*']\napp = ['*']", "[one]\np = ['*']\nq = ['*']\n[two]"):
+            with patch.object(ci_tests, "SUITES", {"core": {"p": "", "q": ""}}), \
+                    patch.object(Path, "read_text", return_value=manifest), self.assertRaises(SystemExit):
+                ci_tests.proof_groups()
+
     def test_shared_unknown_or_unavailable_inputs_run_everything(self):
         def tests(*paths):
             return {key: value for key, value in self.select(*paths).items() if key != "run_captures"}
@@ -394,7 +415,8 @@ class Scope(unittest.TestCase):
         ready = self.select("crates/desktop/src/lib.rs")
         draft = ci_tests.draft_selection(ready)
         self.assertEqual({key for key in draft if draft[key] != ready[key]},
-                         {"platform", "full", "run_platform", "run_windows", "run_model", "run_release", "run_journeys"}
+                         {"platform", "full", "run_platform", "run_windows", "run_model", "run_release", "run_journeys",
+                          "run_proofs", "proof_groups"}
                          & {key for key in ready if ready[key]})
         self.assertEqual((draft["run_linux"], draft["run_captures"], draft["suites"]), (True, True, ready["suites"]))
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
@@ -437,7 +459,8 @@ class Scope(unittest.TestCase):
                 check = check.replace("${{ needs.scope.outputs." + key + " }}", str(value).lower())
             for job, key in {"scope": None, "lint": None, "linux": "run_linux", "platform": "run_platform",
                              "windows-desktop": "run_windows", "model-sweep": "run_model", "journeys": "run_journeys",
-                             "release-build": "run_release", "release-boundary": "run_release"}.items():
+                             "release-build": "run_release", "release-boundary": "run_release",
+                             "proofs": "run_proofs"}.items():
                 result = "success" if not key or flags[key] else "skipped"
                 check = check.replace("${{ needs." + job + ".result }}", result)
             draft = check.replace("${{ github.event.pull_request.draft }}", "true")

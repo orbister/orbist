@@ -156,6 +156,39 @@ fn hide_irrelevant_skills() {
     );
 }
 #[test]
+fn approved_category_only_skill_requires_relevance_and_budget() {
+    let mut b = bank();
+    b.skills[1].keywords.clear();
+    let ids = ["a".to_owned()];
+    let approved = Some(ids.as_slice());
+    assert_eq!(select(&b, "other", approved, 6), Vec::<&Skill>::new());
+    assert_eq!(select(&b, "RUST", approved, 4), Vec::<&Skill>::new());
+    assert_eq!(select(&b, "RUST", approved, 5), vec![&b.skills[1]]);
+}
+#[test]
+fn repeated_skill_terms_do_not_raise_rank() {
+    let mut b = bank();
+    b.skills[0].keywords = vec!["Rust".into(), "RUST".into()];
+    assert_eq!(select(&b, "rust", None, 5), vec![&b.skills[1]]);
+}
+#[test]
+fn skill_answers_must_be_distinct_subsets_in_any_order() {
+    let q = Question::Skills {
+        subject: String::new(),
+        ids: vec!["a".into(), "b".into(), "c".into()],
+    };
+    for (ids, accepted) in [
+        (["c", "a", "b"], true),
+        (["c", "a", "c"], false),
+        (["c", "a", "x"], false),
+    ] {
+        assert_eq!(
+            q.accepts(&Answer::Skills(ids.map(String::from).into())),
+            accepted
+        );
+    }
+}
+#[test]
 fn skip_empty_bank() {
     let mut b = bank();
     assert_eq!(select(&b, "rusty", None, 100), Vec::<&Skill>::new());
@@ -200,6 +233,26 @@ fn preserve_diagnostics() {
     assert!(String::from_utf8_lossy(&c.stdout).contains("error: ü\nfoo.rs:12"));
     assert_eq!(c.stderr, o.stderr);
     assert_eq!(c.exit, Some(1));
+}
+#[test]
+fn zero_target_keeps_diagnostics_and_valid_spans() {
+    let mut output = Output {
+        stdout: b"a\nwarn\nb".to_vec(),
+        stderr: b"e".to_vec(),
+        exit: Some(2),
+    };
+    assert_eq!(compress(&output, 0, None), output);
+    output.stdout = b"a\nx\nb".to_vec();
+    output.stderr.clear();
+    let span = 1..2;
+    assert_eq!(
+        compress(&output, 0, Some(std::slice::from_ref(&span))),
+        output
+    );
+    let invalid = std::ops::Range { start: 2, end: 1 };
+    let result = compress(&output, 0, Some(std::slice::from_ref(&invalid)));
+    output.stdout = b"a\nb".to_vec();
+    assert_eq!(result, output);
 }
 #[test]
 fn constrain_extraction() {

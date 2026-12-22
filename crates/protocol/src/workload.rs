@@ -153,3 +153,35 @@ impl Transfer {
         self
     }
 }
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn transfer_for_peer__busy_names_only_with_capability() {
+        let supports = kani::any();
+        let blocked = Transfer::Blocked {
+            id: "i".into(),
+            reason: "r".into(),
+            busy: vec!["a".into(), "b".into()],
+        };
+        let result = blocked.for_peer(supports);
+        let Transfer::Blocked { id, reason, busy } = &result else {
+            unreachable!()
+        };
+        assert_eq!(id, "i");
+        assert_eq!(reason, "r");
+        if supports {
+            assert_eq!(busy.len(), 2);
+            assert_eq!(busy[0], "a");
+            assert_eq!(busy[1], "b");
+        } else {
+            assert!(busy.is_empty());
+        }
+        std::mem::forget(result);
+    }
+}

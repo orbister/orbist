@@ -840,3 +840,42 @@ fn relay_registry_persists_across_restart_and_rejects_future_schema() -> Test {
     ));
     Ok(())
 }
+
+#[test]
+fn cursor_tracker_matches_an_ordered_map_under_random_operations() -> Test {
+    let ids = [Id::new(1)?, Id::new(2)?, Id::new(3)?];
+    let mut model: std::collections::BTreeMap<(Id, Id), Cursor> = std::collections::BTreeMap::new();
+    let mut tracker = CursorTracker::default();
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    for _ in 0..4000 {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let workspace = ids[usize::try_from(seed % 3)?];
+        let peer = ids[usize::try_from((seed >> 8) % 3)?];
+        let cursor = Cursor {
+            epoch: (seed >> 16) % 3,
+            seq: (seed >> 24) % 4,
+        };
+        let expected = match model.get(&(workspace, peer)) {
+            Some(current) if cursor.epoch < current.epoch => CursorDecision::Stale,
+            Some(current) if cursor.epoch == current.epoch && cursor.seq <= current.seq => {
+                CursorDecision::Duplicate
+            }
+            _ => {
+                model.insert((workspace, peer), cursor);
+                CursorDecision::Deliver
+            }
+        };
+        assert_eq!(tracker.accept(workspace, peer, cursor), expected);
+        for &workspace in &ids {
+            for &peer in &ids {
+                assert_eq!(
+                    tracker.confirmed(workspace, peer),
+                    model.get(&(workspace, peer)).copied()
+                );
+            }
+        }
+    }
+    Ok(())
+}

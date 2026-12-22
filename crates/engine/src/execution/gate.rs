@@ -159,6 +159,7 @@ pub fn approve(
     effect: &str,
     grant: &Grant,
 ) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Grant scopes can contain sensitive operation inputs");
     let scope = scope_of(grant.operation())?;
     let approval = match grant.lifetime() {
         Lifetime::Once => effect.to_owned(),
@@ -169,8 +170,7 @@ pub fn approve(
     let mut turn = next_turn(journal)?;
     for (task, waiting) in journal::entries_in::<(String, String)>(journal, WAITING)? {
         let (held_effect, held_scope) = waiting;
-        let covered = grant.lifetime() == Lifetime::Always || held_effect == effect;
-        if held_scope == scope && covered {
+        if covers(grant.lifetime(), effect, &scope, &held_effect, &held_scope) {
             let task = &task[WAITING.len()..];
             changes.push(journal::delete(journal::held_key(task)));
             changes.push(journal::delete(waiting_key(task)));
@@ -230,31 +230,71 @@ fn cleared(
     request: &Request<'_>,
     executes: bool,
 ) -> Result<Cleared, Refused> {
+    orbist_trace::skip!("Callers trace refusals without exposing operation details");
     let peer = request.peer;
-    if peer != home.identity() && home.confirms(peer).is_err() {
-        return Err(Refused::Unverifiable);
-    }
-    if executes && request.operation.pin != peer.node_key.0 {
-        return Err(Refused::Pin);
-    }
+    check_peer(
+        peer == home.identity() || home.confirms(peer).is_ok(),
+        executes,
+        &request.operation.pin,
+        &peer.node_key.0,
+    )?;
     let ruling = ruling(journal, &request.operation.action)?;
-    if ruling.permission == Permission::Deny {
-        return Err(Refused::Denied);
-    }
-    if let Some(outcome) = journal::read(journal, &consent_key(request.effect))? {
-        return Err(Refused::Consent(outcome));
-    }
-    if ruling.revision != request.operation.policy_revision {
-        return Err(Refused::Stale);
-    }
+    check_policy(ruling, request.operation.policy_revision, || {
+        journal::read(journal, &consent_key(request.effect))
+    })?;
     let scope = scope_of(request.operation).map_err(ReplicaError::from)?;
-    let now = request.now.max(home.now().0);
+    let now = approval_time(request.now, home.now().0);
     let always = standing(journal, &always_key(&scope), &scope, now).is_ok();
     Ok(Cleared {
         needs_approval: ruling.permission == Permission::Ask && !always,
         scope,
         now,
     })
+}
+
+fn check_peer(verified: bool, executes: bool, pin: &str, node: &str) -> Result<(), Refused> {
+    orbist_trace::skip!("Callers trace identity and pin failures");
+    if !verified {
+        return Err(Refused::Unverifiable);
+    }
+    if executes && pin != node {
+        return Err(Refused::Pin);
+    }
+    Ok(())
+}
+
+fn covers(
+    lifetime: Lifetime,
+    effect: &str,
+    scope: &str,
+    held_effect: &str,
+    held_scope: &str,
+) -> bool {
+    orbist_trace::skip!("Match held operations without logging their scopes");
+    held_scope == scope && (lifetime == Lifetime::Always || held_effect == effect)
+}
+
+fn check_policy(
+    ruling: Ruling,
+    revision: u64,
+    consent: impl FnOnce() -> Result<Option<Consent>, ReplicaError>,
+) -> Result<(), Refused> {
+    orbist_trace::skip!("Callers trace policy and consent failures");
+    if ruling.permission == Permission::Deny {
+        return Err(Refused::Denied);
+    }
+    if let Some(outcome) = consent()? {
+        return Err(Refused::Consent(outcome));
+    }
+    if ruling.revision != revision {
+        return Err(Refused::Stale);
+    }
+    Ok(())
+}
+
+fn approval_time(requested: u64, local: u64) -> u64 {
+    orbist_trace::skip!("Use the later clock for standing and one-time approvals");
+    requested.max(local)
 }
 
 pub(super) fn queued_key(id: &str) -> String {
@@ -476,4 +516,82 @@ fn redeem_secret<'a>(
         return Err(CustodyError::Scope.into());
     }
     Ok(custodian.redeem(home, request.peer, handle, task, now)?)
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    #[kani::proof]
+    fn check_policy__deny_consent_and_revision() {
+        let ruling = Ruling {
+            permission: kani::any(),
+            revision: kani::any(),
+        };
+        let revision = kani::any();
+        let outcome = match kani::any::<u8>() {
+            0 => Some(Consent::Denied),
+            1 => Some(Consent::Timeout),
+            2 => Some(Consent::Unavailable),
+            3 => Some(Consent::Withheld),
+            _ => None,
+        };
+        let result = check_policy(ruling, revision, || Ok(outcome));
+        if ruling.permission == Permission::Deny {
+            assert!(matches!(result, Err(Refused::Denied)));
+        } else if let Some(reason) = outcome {
+            assert!(matches!(result, Err(Refused::Consent(c)) if c == reason));
+        } else if revision != ruling.revision {
+            assert!(matches!(result, Err(Refused::Stale)));
+        } else {
+            assert!(result.is_ok());
+        }
+    }
+
+    #[kani::proof]
+    fn approval_time__neither_clock_can_extend_approval() {
+        let requested = kani::any();
+        let local = kani::any();
+        let expiry: u64 = kani::any();
+        let now = approval_time(requested, local);
+        assert_eq!(now < expiry, requested < expiry && local < expiry);
+        assert!(now == local || now == requested);
+        kani::cover!(local == expiry && requested < expiry && now == expiry);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn check_peer__pin_required_for_execution() {
+        let verified = kani::any();
+        let executes = kani::any();
+        let matches_pin = kani::any();
+        let result = check_peer(verified, executes, "a", if matches_pin { "a" } else { "b" });
+        if !verified {
+            assert!(matches!(result, Err(Refused::Unverifiable)));
+        } else if executes && !matches_pin {
+            assert!(matches!(result, Err(Refused::Pin)));
+        } else {
+            assert!(result.is_ok());
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn covers__exact_scope_and_once_binding() {
+        let lifetime = kani::any();
+        let same_effect = kani::any();
+        let same_scope = kani::any();
+        let covered = covers(
+            lifetime,
+            "e",
+            "s",
+            if same_effect { "e" } else { "f" },
+            if same_scope { "s" } else { "t" },
+        );
+        match lifetime {
+            Lifetime::Once => assert_eq!(covered, same_scope && same_effect),
+            Lifetime::Always => assert_eq!(covered, same_scope),
+        }
+    }
 }

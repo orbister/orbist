@@ -61,6 +61,8 @@ pub enum RegistryError {
     NoRepository,
     #[error("the selection changed since this action was prepared")]
     StaleTarget,
+    #[error("repository selection revision exhausted")]
+    RevisionExhausted,
     #[error("the project is already set up")]
     AlreadySetUp,
     #[error("what would be removed changed since it was shown")]
@@ -359,8 +361,11 @@ pub fn remove_repository(
     if index >= registration.repositories.len() {
         return Err(RegistryError::NoRepository);
     }
+    registration.selection = registration
+        .selection
+        .clear()
+        .ok_or(RegistryError::RevisionExhausted)?;
     registration.repositories.remove(index);
-    registration.selection = registration.selection.clear();
     if registration.repositories.is_empty() {
         registration.folder_owner = Some(home.identity().node_key.clone());
     }
@@ -380,6 +385,12 @@ pub fn move_repository(
     let Some(existing) = registration.repositories.get(index).cloned() else {
         return Err(RegistryError::NoRepository);
     };
+    if registration.selection.repository() == Some(repository) {
+        registration.selection = registration
+            .selection
+            .select(repository)
+            .ok_or(RegistryError::RevisionExhausted)?;
+    }
     let next = if destination.exists() {
         let canonical = destination
             .canonicalize()
@@ -405,9 +416,6 @@ pub fn move_repository(
         ));
     };
     registration.repositories[index] = next;
-    if registration.selection.repository() == Some(repository) {
-        registration.selection = registration.selection.select(repository);
-    }
     save(home, &registration)?;
     orbist_trace::event!("project.repository_moved", "project": id.0, "repository": repository.0);
     Ok(())
@@ -498,8 +506,13 @@ pub fn select_repository(
     if !known {
         return Err(RegistryError::NoRepository);
     }
-    registration.selection = registration.selection.select(repository);
-    save(home, &registration)
+    registration.selection = registration
+        .selection
+        .select(repository)
+        .ok_or(RegistryError::RevisionExhausted)?;
+    save(home, &registration)?;
+    orbist_trace::event!("project.repository_selected", "project": id.0, "repository": repository.0);
+    Ok(())
 }
 
 pub fn git_target(home: &Coordinator, id: ProjectId) -> Result<GitTarget, RegistryError> {

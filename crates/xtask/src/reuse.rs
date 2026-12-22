@@ -325,3 +325,19 @@ fn evidence_files(evidence: &Path) -> Result<Vec<PathBuf>, String> {
     files.sort();
     Ok(files)
 }
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(13)]
+    fn carries_credential__canary_and_token_prefix_in_evidence() {
+        assert!(super::carries_credential("canary"));
+        assert!(super::carries_credential("sk-12345678"));
+        assert!(!super::carries_credential("sk-1234567"));
+        assert!(!super::carries_credential("ask-12345678"));
+    }
+}

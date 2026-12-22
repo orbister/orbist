@@ -566,5 +566,6 @@ Port behavior in slices through normal entry points and keep the desktop, home a
 
 Keep the product spec and its acceptance criteria in this repository. Require the case IDs, acceptance links and design references to resolve. Treat these structural checks separately from passing a product journey.
 Use the [repository instructions](../AGENTS.md) and the single `scripts/check` gate.
+Require bounded Kani proofs of [core decision rules](development.md#bounded-verification-by-product-case) in every [Linux core package](../.config/kani.toml), including storage and networking. Keep proof coverage and solver results separate from end-to-end acceptance.
 Run isolated scenario tests where they close a parity or recovery gap.
 Keep release, CI and evidence boundaries covered where they protect shipped behavior.

@@ -143,6 +143,32 @@ pub(crate) fn valid_workspace(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
 }
 
+impl WitnessState {
+    fn cast(&mut self, witness_id: &str, req: &BallotRequest) -> bool {
+        orbist_trace::skip!("WitnessBook records the vote after commit");
+        let topology_matches = self.topology.is_empty() || self.topology == req.topology;
+        let member = matches!(req.topology.as_slice(), [a,b,w] if w == witness_id && a != b && a != w && b != w && !a.is_empty() && !b.is_empty() && (a == &req.candidate || b == &req.candidate));
+        let grant = member
+            && topology_matches
+            && req.generation > 0
+            && req.watermark >= self.watermark
+            && (req.generation > self.promised
+                || (req.generation == self.promised
+                    && self.candidate.as_deref() == Some(req.candidate.as_str())));
+
+        if grant {
+            *self = WitnessState {
+                workspace: req.workspace.clone(),
+                topology: req.topology.clone(),
+                promised: req.generation,
+                candidate: Some(req.candidate.clone()),
+                watermark: req.watermark.max(self.watermark),
+            };
+        }
+        grant
+    }
+}
+
 pub struct WitnessBook(Mutex<Connection>);
 
 impl WitnessBook {
@@ -193,30 +219,14 @@ impl WitnessBook {
         }
         let mut db = self.0.lock().map_err(|_| Reason::Unavailable)?;
         let tx = db.transaction()?;
-        let current = read_state(&tx, &req.workspace)?.unwrap_or_else(|| WitnessState {
+        let mut next = read_state(&tx, &req.workspace)?.unwrap_or_else(|| WitnessState {
             workspace: req.workspace.clone(),
             ..WitnessState::default()
         });
-        let topology_matches = current.topology.is_empty() || current.topology == req.topology;
-        let member = matches!(req.topology.as_slice(), [a,b,w] if w == witness_id && a != b && a != w && b != w && !a.is_empty() && !b.is_empty() && (a == &req.candidate || b == &req.candidate));
-        let grant = member
-            && topology_matches
-            && req.generation > 0
-            && req.watermark >= current.watermark
-            && (req.generation > current.promised
-                || (req.generation == current.promised
-                    && current.candidate.as_deref() == Some(req.candidate.as_str())));
-
-        let next = if grant {
-            let updated = WitnessState {
-                workspace: req.workspace.clone(),
-                topology: req.topology.clone(),
-                promised: req.generation,
-                candidate: Some(req.candidate.clone()),
-                watermark: req.watermark.max(current.watermark),
-            };
+        let grant = next.cast(witness_id, &req);
+        if grant {
             let topology_json =
-                serde_json::to_string(&updated.topology).map_err(|_| Reason::Invalid)?;
+                serde_json::to_string(&next.topology).map_err(|_| Reason::Invalid)?;
             tx.execute(
                 "INSERT INTO witness_state(workspace, topology, promised, candidate, watermark)
                  VALUES(?1, ?2, ?3, ?4, ?5)
@@ -226,17 +236,14 @@ impl WitnessBook {
                      candidate = excluded.candidate,
                      watermark = excluded.watermark",
                 params![
-                    updated.workspace,
+                    next.workspace,
                     topology_json,
-                    i64::try_from(updated.promised).map_err(|_| Reason::Invalid)?,
-                    updated.candidate,
-                    i64::try_from(updated.watermark).map_err(|_| Reason::Invalid)?,
+                    i64::try_from(next.promised).map_err(|_| Reason::Invalid)?,
+                    next.candidate,
+                    i64::try_from(next.watermark).map_err(|_| Reason::Invalid)?,
                 ],
             )?;
-            updated
-        } else {
-            current
-        };
+        }
         tx.commit()?;
         orbist_trace::event!(
             "cloud.witness_vote",
@@ -425,5 +432,80 @@ impl Provider for FakeProvider {
             offered.status = Err(Reason::Offline);
         }
         offered
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    fn ballot(candidate: &str) -> BallotRequest {
+        BallotRequest {
+            workspace: "x".into(),
+            topology: vec!["a".into(), "b".into(), "w".into()],
+            candidate: candidate.into(),
+            generation: kani::any(),
+            watermark: kani::any(),
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn witness_state_cast__one_candidate_per_generation() {
+        let mut state = WitnessState::default();
+        let first = ballot("a");
+        kani::assume(first.generation > 0);
+        assert!(state.cast("w", &first));
+        let mut retry = ballot(if kani::any() { "a" } else { "b" });
+        retry.generation = first.generation;
+        let granted = state.cast("w", &retry);
+        assert_eq!(
+            granted,
+            retry.candidate == "a" && retry.watermark >= first.watermark
+        );
+        assert_eq!(state.candidate.as_deref(), Some("a"));
+        assert_eq!(state.promised, first.generation);
+        assert_eq!(
+            state.watermark,
+            if granted {
+                retry.watermark
+            } else {
+                first.watermark
+            }
+        );
+        kani::cover!(granted && retry.watermark > first.watermark);
+        kani::cover!(!granted && retry.candidate == "b" && retry.watermark > first.watermark);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn witness_state_cast__generation_watermark_and_membership() {
+        let mut state = WitnessState::default();
+        let first = ballot("a");
+        assert_eq!(state.cast("w", &first), first.generation != 0);
+        if first.generation == 0 {
+            assert_eq!(state, WitnessState::default());
+            return;
+        }
+        let outsider: bool = kani::any();
+        let mut next = ballot(if outsider { "c" } else { "b" });
+        let changed: bool = kani::any();
+        if changed {
+            next.topology.swap(0, 1);
+        }
+        let granted = state.cast("w", &next);
+        assert_eq!(
+            granted,
+            !changed
+                && !outsider
+                && next.generation > first.generation
+                && next.watermark >= first.watermark
+        );
+        assert_eq!(state.topology, first.topology);
+        let chosen = if granted { &next } else { &first };
+        assert_eq!(state.promised, chosen.generation);
+        assert_eq!(state.watermark, chosen.watermark);
+        assert_eq!(state.candidate.as_ref(), Some(&chosen.candidate));
+        kani::cover!(granted);
     }
 }

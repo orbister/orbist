@@ -1,6 +1,10 @@
+#[cfg(not(kani))]
 mod captures;
+#[cfg(not(kani))]
 mod layout_tests;
+#[cfg(not(kani))]
 mod locales;
+mod proofs;
 mod release;
 mod reuse;
 mod scenarios;
@@ -13,8 +17,9 @@ use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 
+#[cfg(not(kani))]
 use ra_ap_rustc_lexer::{FrontmatterAllowed, TokenKind, strip_shebang, tokenize};
 
 fn main() -> ExitCode {
@@ -41,6 +46,7 @@ fn run(args: &[OsString]) -> Result<bool, String> {
         .canonicalize()
         .map_err(|error| format!("Cannot resolve the workspace root: {error}"))?;
     match args {
+        #[cfg(not(kani))]
         [command] if command == "no-comments" => no_comments(&root),
         [command, flags @ ..] if command == "scenarios" => {
             let (require_all, no_pending) = scenario_flags(flags)?;
@@ -61,11 +67,14 @@ fn run(args: &[OsString]) -> Result<bool, String> {
         [command, flag, output] if command == "snapshot" && flag == "--all" => {
             snapshot::capture_all(&root, Path::new(output))
         }
+        #[cfg(not(kani))]
         [command, main, branch] if command == "compare-captures" => {
             captures::compare(&root, Path::new(main), Path::new(branch))
         }
         [command, names @ ..] if command == "snapshot" => snapshot::capture(&root, names),
+        #[cfg(not(kani))]
         [command] if command == "layout-tests" => layout_tests::check(&root),
+        #[cfg(not(kani))]
         [command] if command == "locales" => locales::check(&root),
         [command] if command == "verdicts" => verdicts::check(&root),
         [command] if command == "release-boundary" => release::check(&root, None),
@@ -73,11 +82,12 @@ fn run(args: &[OsString]) -> Result<bool, String> {
             release::check(&root, Some(Path::new(binary)))
         }
         [command] if command == "trace-coverage" => trace_coverage::check(&root),
+        [command, args @ ..] if command == "proofs" => proofs::check(&root, args),
         [command] if command == "wire-compat" => Ok(wire_compat::check(&root)),
         [command] if command == "reuse" => reuse::check(&root, &root),
         [command, checkout] if command == "reuse" => reuse::check(&root, Path::new(checkout)),
         _ => Err(
-            "Usage: cargo xtask [--root checkout] no-comments | scenarios [--require-all] [--no-pending] | engine-plan | snapshot [--pending | --all FOLDER | STATE ...] | compare-captures MAIN BRANCH | layout-tests | locales | verdicts | release-boundary [--release-bin PATH] | trace-coverage | wire-compat | reuse [checkout]"
+            "Usage: cargo xtask [--root checkout] no-comments | scenarios [--require-all] [--no-pending] | engine-plan | snapshot [--pending | --all FOLDER | STATE ...] | compare-captures MAIN BRANCH | layout-tests | locales | verdicts | release-boundary [--release-bin PATH] | trace-coverage | wire-compat | proofs [--list [GROUP] | --all-functions] | reuse [checkout]"
                 .to_owned(),
         ),
     }
@@ -101,8 +111,9 @@ fn scenario_flags(flags: &[OsString]) -> Result<(bool, bool), String> {
     Ok((require_all, no_pending))
 }
 
+#[cfg(not(kani))]
 fn no_comments(root: &Path) -> Result<bool, String> {
-    let tracked = Command::new("git")
+    let tracked = std::process::Command::new("git")
         .args(["ls-files", "--deduplicate", "-z", "--", "*.rs"])
         .current_dir(root)
         .output()
@@ -151,6 +162,7 @@ fn read_text(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))
 }
 
+#[cfg(not(kani))]
 fn rust_tokens(source: &str) -> impl Iterator<Item = (TokenKind, &str)> {
     let source = source.trim_start_matches('\u{feff}');
     let source = &source[strip_shebang(source).unwrap_or(0)..];
@@ -162,6 +174,7 @@ fn rust_tokens(source: &str) -> impl Iterator<Item = (TokenKind, &str)> {
     })
 }
 
+#[cfg(not(kani))]
 fn is_comment(kind: TokenKind) -> bool {
     matches!(
         kind,
@@ -169,6 +182,7 @@ fn is_comment(kind: TokenKind) -> bool {
     )
 }
 
+#[cfg(not(kani))]
 fn comment_lines(source: &str) -> impl Iterator<Item = usize> {
     let mut line = 1;
     rust_tokens(source).filter_map(move |(kind, text)| {
@@ -220,5 +234,32 @@ mod tests {
             fn borrow<'a>(s: &'a str) -> &'a str { s }
         "##;
         assert_eq!(comment_lines(source).next(), None);
+    }
+
+    #[test]
+    fn modules_with_host_only_dependencies_are_left_out_of_kani_builds() -> Result<(), String> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let main = read_text(&dir.join("main.rs"))?;
+        let lines: Vec<&str> = main.lines().collect();
+        for (at, line) in lines.iter().enumerate() {
+            let Some(module) = line
+                .strip_prefix("mod ")
+                .and_then(|rest| rest.strip_suffix(';'))
+            else {
+                continue;
+            };
+            let source = read_text(&dir.join(format!("{module}.rs")))?;
+            if ["ra_ap_rustc_lexer", "rust_tokens", "image::"]
+                .iter()
+                .any(|dependency| source.contains(dependency))
+            {
+                assert_eq!(
+                    at.checked_sub(1).map(|before| lines[before]),
+                    Some("#[cfg(not(kani))]"),
+                    "mod {module} uses a dependency that Kani builds leave out"
+                );
+            }
+        }
+        Ok(())
     }
 }

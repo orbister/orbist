@@ -204,13 +204,15 @@ fn gate_fixture() -> TempDir {
     );
     write(root, "packaging/install/install.sh", "exit 0\n");
     write(root, "AGENTS.md", include_str!("../../../AGENTS.md"));
-    write(root, ".agents/skills/multidevice-test/SKILL.md", "");
     fs::create_dir_all(root.join(".claude/skills")).unwrap();
-    std::os::unix::fs::symlink(
-        "../../.agents/skills/multidevice-test",
-        root.join(".claude/skills/multidevice-test"),
-    )
-    .unwrap();
+    for skill in ["multidevice-test", "kani-proofs"] {
+        write(root, &format!(".agents/skills/{skill}/SKILL.md"), "");
+        std::os::unix::fs::symlink(
+            format!("../../.agents/skills/{skill}"),
+            root.join(format!(".claude/skills/{skill}")),
+        )
+        .unwrap();
+    }
     executable(
         root,
         "bin/cargo",
@@ -581,6 +583,10 @@ fn trace_coverage_rejects_fake_markers_and_unexplained_skips() {
         fn nested() { fn inner() { orbist_trace::event!("test.inner"); } }
         fn test_block() { #[cfg(test)] { orbist_trace::event!("test.fake"); } }
         fn test_stmt() { #[cfg(test)] orbist_trace::event!("test.fake"); }
+        #[cfg(any(kani, unix))] fn mixed_runtime() {}
+        #[cfg(not(kani))] fn normal_build() {}
+        fn proof_stmt() { #[cfg(kani)] orbist_trace::event!("test.fake"); }
+        fn proof_cond() { if cfg!(kani) { orbist_trace::event!("test.fake"); } }
         fn test_cond() { if cfg!(test) { orbist_trace::event!("test.fake"); } }
         fn dead() { if false { orbist_trace::event!("test.fake"); } }
         fn dead_else() { if true {} else { orbist_trace::event!("test.fake"); } }
@@ -603,6 +609,10 @@ fn trace_coverage_rejects_fake_markers_and_unexplained_skips() {
         "nested",
         "test_block",
         "test_stmt",
+        "mixed_runtime",
+        "normal_build",
+        "proof_stmt",
+        "proof_cond",
         "test_cond",
         "dead",
         "dead_else",
@@ -637,6 +647,8 @@ fn trace_coverage_accepts_decisions_and_excludes_tests() {
         fn relay() { orbist_trace::record(name, fields); }
         impl Worker { fn view(&self) { orbist_trace::skip!("Read-only poll"); } }
         trait T { fn required(); fn hook() { orbist_trace::skip!("Caller reports hook result"); } }
+        #[cfg(kani)] mod proofs { fn harness() {} }
+        #[cfg(any(test, all(kani, unix)))] fn helper() {}
         #[cfg(test)] mod fixtures;
         #[cfg(all(test, unix))] mod tests { fn helper() {} }
         #[tokio::test] async fn unit() {}
