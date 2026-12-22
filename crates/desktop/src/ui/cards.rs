@@ -628,6 +628,7 @@ fn tool(
 }
 
 fn tools(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Div {
+    orbist_trace::skip!("Window presentation only, shortcut and layout preferences stay local");
     let cap = |command| shell.keymap.keycap(command);
     let size = if shell.deck.maximized() {
         tr!("Smaller")
@@ -639,24 +640,6 @@ fn tools(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Div {
         .flex_wrap()
         .justify_between()
         .gap(px(6.0))
-        .child(tool(
-            "find-in-card",
-            tr!("Find in this card"),
-            tr!("Find"),
-            "search",
-            cap(Command::FindInCard),
-            cx,
-            |shell, _, cx| shell.set_notice(Some(tr!("Find in this card").to_owned()), cx),
-        ))
-        .child(tool(
-            "point-at",
-            tr!("Point at a part"),
-            tr!("Point at"),
-            "pin",
-            cap(Command::PointAt),
-            cx,
-            |shell, _, cx| shell.set_notice(Some(tr!("Point at a part").to_owned()), cx),
-        ))
         .child(tool(
             "maximize",
             size,
@@ -879,6 +862,7 @@ fn claims(card: &Card) -> Option<gpui::Div> {
 }
 
 fn reply(shell: &Shell) -> gpui::Stateful<gpui::Div> {
+    orbist_trace::skip!("Pure render of card reply input with live Open keycap");
     control("free-answer", Role::Group, tr!("Your own answer"))
         .flex_none()
         .h(px(34.0))
@@ -895,7 +879,7 @@ fn reply(shell: &Shell) -> gpui::Stateful<gpui::Div> {
                 .flex_1()
                 .child(Input::new(&shell.reply).appearance(false)),
         )
-        .child(keycap(keycap_for("enter")))
+        .child(keycap(shell.keymap.keycap(Command::Open)))
 }
 
 fn sheet(width: f32) -> gpui::Div {
@@ -911,15 +895,18 @@ fn sheet(width: f32) -> gpui::Div {
         .gap(px(10.0))
 }
 
-fn close(cx: &mut Context<Shell>) -> AnyElement {
-    button("close-card", Command::Dismiss.accessible_label())
+fn close(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Window presentation only, shortcut and layout preferences stay local");
+    button("close-card", shell.keymap.label(Command::Dismiss))
         .p(px(4.0))
-        .child(keycap(Command::Dismiss.keycap()))
+        .child(icon("close", 14.0, theme::muted()))
+        .child(keycap(shell.keymap.keycap(Command::Dismiss)))
         .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)))
         .into_any_element()
 }
 
 fn pager(shell: &Shell, cards: &[Card], cx: &mut Context<Shell>) -> gpui::Div {
+    orbist_trace::skip!("Window presentation only, shortcut and layout preferences stay local");
     let position = shell.deck.position(cards);
     let total = shell.deck.visible(cards).len();
     let unseen = shell.deck.unseen(cards);
@@ -927,7 +914,7 @@ fn pager(shell: &Shell, cards: &[Card], cx: &mut Context<Shell>) -> gpui::Div {
         |id: &'static str, name: &str, glyph: &str, delta: isize, cx: &mut Context<Shell>| {
             button(id, labelled(name, glyph))
                 .p(px(4.0))
-                .child(keycap(glyph.to_owned()))
+                .child(glyph.to_owned())
                 .on_click(
                     cx.listener(move |shell, _, window, cx| shell.turn_card(delta, window, cx)),
                 )
@@ -1171,7 +1158,8 @@ fn conversation(shell: &Shell, cards: &[Card], cx: &mut Context<Shell>) -> gpui:
 }
 
 fn put_every(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> {
-    button("put-every", Command::PutAllAside.accessible_label())
+    orbist_trace::skip!("Render put-all-aside button using the current keymap");
+    button("put-every", shell.keymap.label(Command::PutAllAside))
         .h(px(26.0))
         .px(px(10.0))
         .border_1()
@@ -1183,6 +1171,7 @@ fn put_every(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div
 }
 
 pub fn stack(shell: &Shell, viewport: Size<Pixels>, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Compose card controls without recording their private contents");
     let cards = shell.cards();
     let view = shell.deck.view;
     let current = shell.deck.current(&cards);
@@ -1219,7 +1208,7 @@ pub fn stack(shell: &Shell, viewport: Size<Pixels>, cx: &mut Context<Shell>) -> 
                 .items_center()
                 .gap(px(4.0))
                 .children(trailing)
-                .child(close(cx)),
+                .child(close(shell, cx)),
         );
     let content = match current {
         Some(card) => match view {
@@ -1421,11 +1410,11 @@ pub fn detail(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
                 )
                 .children(steps)
                 .child(mono(facts.join(" · "), 12.0).text_color(theme::quiet()))
-                .child(div().flex().justify_end().child(close(cx)))
+                .child(div().flex().justify_end().child(close(shell, cx)))
         }
         None => sheet(560.0)
             .child(tr!("This task is no longer here."))
-            .child(close(cx)),
+            .child(close(shell, cx)),
     };
     let dialog = control(
         SharedString::from("task-detail"),

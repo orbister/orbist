@@ -519,8 +519,6 @@ const KEY_GROUPS: [(&str, &[Command]); 4] = [
             Command::PutAside,
             Command::PutAllAside,
             Command::Maximize,
-            Command::FindInCard,
-            Command::PointAt,
             Command::Open,
         ],
     ),
@@ -537,6 +535,7 @@ const KEY_GROUPS: [(&str, &[Command]); 4] = [
         "Windows",
         &[
             Command::Settings,
+            Command::Save,
             Command::ZoomIn,
             Command::ZoomOut,
             Command::ResetZoom,
@@ -548,6 +547,7 @@ const KEY_GROUPS: [(&str, &[Command]); 4] = [
 pub(super) fn command_icon(command: Command) -> &'static str {
     orbist_trace::skip!("Static icon lookup for shortcut rows");
     match command {
+        Command::Talk => "mic",
         Command::ZoomIn => "plus",
         Command::ZoomOut => "type",
         Command::ResetZoom => "reset",
@@ -561,13 +561,12 @@ pub(super) fn command_icon(command: Command) -> &'static str {
         Command::PutAside => "inbox",
         Command::PutAllAside => "layers",
         Command::Maximize => "max",
-        Command::FindInCard => "scope",
-        Command::PointAt => "pointer",
         Command::Open => "enter",
         Command::Board => "board",
         Command::PreviousCrew => "crew-prev",
         Command::Settings => "general",
-        Command::Dismiss => "close",
+        Command::Save => "download",
+        Command::Abandon | Command::Dismiss => "close",
     }
 }
 
@@ -721,7 +720,7 @@ fn key_row(shell: &Shell, command: Command, cx: &mut Context<Shell>) -> gpui::Di
             .changed(command)
             .then(|| dot(theme::accent(), 5.0)),
     )
-    .child(keycap(cap));
+    .child(super::common::full_keycap(cap));
     let row = key_control(row, cx, move |shell, _, cx| {
         shell.collision = None;
         shell.key_test_mode = false;
@@ -847,6 +846,21 @@ fn key_collision(shell: &Shell, cx: &Context<Shell>) -> Option<gpui::Div> {
     )
 }
 
+fn key_cleaned_notice(shell: &Shell) -> Option<gpui::Stateful<gpui::Div>> {
+    orbist_trace::skip!("Render one-time cleaned keymap notice");
+    shell.key_cleaned_notice.clone().map(|text| {
+        control("key-cleaned-notice", Role::Alert, text.clone())
+            .px(px(12.0))
+            .py(px(8.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(theme::ember())
+            .text_size(size_of(12.5))
+            .text_color(theme::text())
+            .child(text)
+    })
+}
+
 fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Static platform availability and shortcut rows");
     let availability =
@@ -916,6 +930,7 @@ fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                         .child(availability),
                 ),
         )
+        .children(key_cleaned_notice(shell))
         .children(
             shell
                 .key_test_result
@@ -965,7 +980,7 @@ fn header(shell: &Shell, cx: &mut Context<Shell>) -> TitleBar {
             .children(super::device_scope::picker(shell, cx))
             .child(div().text_size(size_of(13.0)).child(tr!("Settings")))
             .child(
-                button("close-settings", Command::Dismiss.accessible_label())
+                button("close-settings", shell.keymap.label(Command::Dismiss))
                     .focusable()
                     .tab_stop(true)
                     .focus(|style| style.border_2().border_color(theme::accent()))
@@ -974,7 +989,8 @@ fn header(shell: &Shell, cx: &mut Context<Shell>) -> TitleBar {
                         cx.stop_propagation();
                     }))
                     .p(px(4.0))
-                    .child(keycap(Command::Dismiss.keycap()))
+                    .child(icon("close", 14.0, theme::muted()))
+                    .child(keycap(shell.keymap.keycap(Command::Dismiss)))
                     .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
             ),
     )

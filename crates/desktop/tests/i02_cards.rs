@@ -385,7 +385,10 @@ fn keyboard_only_reassign_and_recover(cx: &mut TestAppContext) {
 #[gpui::test]
 fn shortcut_editor_survives_removing_open(cx: &mut TestAppContext) {
     let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Keyboard);
-    common::tab_to(cx, &format!("Open: {}", Command::Open.keycap()));
+    common::tab_to(
+        cx,
+        &format!("Open: {}", Keymap::default().keycap(Command::Open)),
+    );
     press(cx, "enter");
     common::tab_to(cx, "Remove, Open");
     press(cx, "enter");
@@ -483,7 +486,7 @@ fn desktop_zoom(cx: &mut TestAppContext) {
             "{key}"
         );
         let rem = cx.update(|window, _| f32::from(window.rem_size()));
-        assert!((rem - 16.0 * f32::from(percent) / 100.0).abs() < 0.01);
+        assert!((rem - 20.0 * f32::from(percent) / 100.0).abs() < 0.01);
     }
 }
 
@@ -502,7 +505,7 @@ fn accessible_appearance(cx: &mut TestAppContext) {
         let merge = format!("Merge when checks pass, {}", keycap("enter"));
         assert_seen(cx, &[&merge, "Risk: Low", "Figure: rows"]);
         let rem = cx.update(|window, _| f32::from(window.rem_size()));
-        assert!((rem - 16.0 * f32::from(percent) / 100.0).abs() < 0.01);
+        assert!((rem - 20.0 * f32::from(percent) / 100.0).abs() < 0.01);
     }
 }
 
@@ -582,7 +585,7 @@ fn appearance_page_changes_size_and_motion(cx: &mut TestAppContext) {
     for percent in [80_u16, 150] {
         click(cx, &format!("Size: {percent}%"));
         let rem = cx.update(|window, _| f32::from(window.rem_size()));
-        assert!((rem - 16.0 * f32::from(percent) / 100.0).abs() < 0.01);
+        assert!((rem - 20.0 * f32::from(percent) / 100.0).abs() < 0.01);
         assert_seen(cx, &["Window wash: 40%", "Volume: 60%"]);
     }
     click(cx, "Reduce motion, off");
@@ -790,4 +793,322 @@ fn keyboard_boards_list_desktop_commands() {
             );
         }
     }
+}
+
+#[test]
+fn recording_reserves_voice_and_only_offers_implemented_commands() {
+    let mut map = Keymap::default();
+    for (key, owner) in [("alt-m", Command::Talk), ("alt-b", Command::Abandon)] {
+        assert_eq!(map.record(Command::Search, key), Err(owner));
+        assert!(!map.changed(Command::Search));
+    }
+    for command in Command::ALL {
+        assert!(!matches!(
+            command.name(),
+            "Find in this card" | "Point at a part"
+        ));
+    }
+}
+
+#[gpui::test]
+fn held_shortcuts_are_delayed_exact_and_follow_remaps(cx: &mut TestAppContext) {
+    use gpui::Modifiers;
+    use std::time::Duration;
+    let (shell, cx) = open(cx, FixtureWorkspace::sample());
+    let primary = Modifiers {
+        control: !cfg!(target_os = "macos"),
+        platform: cfg!(target_os = "macos"),
+        ..Modifiers::none()
+    };
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            assert!(
+                shell
+                    .record_key(Command::Search, "alt-y", window, cx)
+                    .is_ok()
+            );
+            shell.remove_key(Command::Cards, window, cx);
+            assert!(
+                shell
+                    .record_key(Command::Board, &primary_key("shift-u"), window, cx)
+                    .is_ok()
+            );
+        });
+    });
+    assert!(!seen(cx, "badge:Y"));
+    for (held, key) in [
+        (Modifiers::alt(), "Y"),
+        (primary, ","),
+        (
+            Modifiers {
+                shift: true,
+                ..primary
+            },
+            "U",
+        ),
+    ] {
+        cx.simulate_modifiers_change(held);
+        cx.run_until_parked();
+        let badge = format!("badge:{key}");
+        assert!(!seen(cx, &badge));
+        cx.executor().advance_clock(Duration::from_millis(320));
+        cx.run_until_parked();
+        assert!(seen(cx, &badge), "{badge}");
+        for other in ["Y", ",", "U", "J", "K"] {
+            if key != other {
+                assert!(!seen(cx, &format!("badge:{other}")));
+            }
+        }
+        cx.simulate_modifiers_change(Modifiers::none());
+        assert!(!seen(cx, &badge));
+        assert!(composer_focused(&shell, cx));
+    }
+    assert_eq!(shell.read_with(cx, Shell::composer_text), "");
+}
+
+#[test]
+fn keycap_and_label_format_both_platforms() {
+    use orbist_desktop::keys::{keycap_for_platform, labelled};
+    assert_eq!(keycap_for_platform("alt-b", false), "Alt+B");
+    assert_eq!(keycap_for_platform("alt-m", false), "Alt+M");
+    assert_eq!(keycap_for_platform("alt-b", true), "⌥B");
+    assert_eq!(keycap_for_platform("alt-m", true), "⌥M");
+    assert_eq!(
+        labelled("Abandon recording", &keycap_for_platform("alt-b", false)),
+        "Abandon recording, Alt+B"
+    );
+    assert_eq!(
+        labelled("Abandon recording", &keycap_for_platform("alt-b", true)),
+        "Abandon recording, ⌥B"
+    );
+    assert_eq!(
+        labelled("Talk", &keycap_for_platform("alt-m", false)),
+        "Talk, Alt+M"
+    );
+    assert_eq!(
+        labelled("Talk", &keycap_for_platform("alt-m", true)),
+        "Talk, ⌥M"
+    );
+}
+
+#[test]
+fn reserved_keys_are_rejected_and_cleaned_on_load() {
+    let mut map = Keymap::default();
+    assert_eq!(map.record(Command::Search, "alt-m"), Err(Command::Talk));
+    assert_eq!(map.record(Command::Search, "alt-b"), Err(Command::Abandon));
+    for digit in 1..=9 {
+        let stroke = format!("alt-{digit}");
+        assert_eq!(map.record(Command::Search, &stroke), Err(Command::Cards));
+    }
+    for digit in 1..=4 {
+        assert_eq!(
+            map.record(Command::Search, &format!("ctrl-{digit}")),
+            Err(Command::Cards)
+        );
+        assert_eq!(
+            map.record(Command::Search, &format!("cmd-{digit}")),
+            Err(Command::Cards)
+        );
+    }
+    assert_eq!(map.record(Command::Search, "alt-0"), Ok(()));
+
+    let saved = r#"{
+        "Search": "alt-m",
+        "Board": "alt-b",
+        "Cards": "alt-1",
+        "Settings": "alt-9",
+        "FindTask": "alt-y",
+        "Talk": null,
+        "Abandon": "alt-z"
+    }"#;
+    let loaded: Keymap = serde_json::from_str(saved).expect("valid saved keymap");
+    assert_eq!(
+        loaded.keystroke(Command::Search).as_deref(),
+        Some(Command::Search.default_keystroke())
+    );
+    assert_eq!(
+        loaded.keystroke(Command::Board).as_deref(),
+        Some(Command::Board.default_keystroke())
+    );
+    assert_eq!(
+        loaded.keystroke(Command::Cards).as_deref(),
+        Some(Command::Cards.default_keystroke())
+    );
+    assert_eq!(
+        loaded.keystroke(Command::Settings).as_deref(),
+        Some(Command::Settings.default_keystroke())
+    );
+    assert_eq!(
+        loaded.keystroke(Command::FindTask).as_deref(),
+        Some("alt-y")
+    );
+    assert_eq!(
+        loaded.keystroke(Command::Talk).as_deref(),
+        Some(Command::Talk.default_keystroke())
+    );
+    assert_eq!(
+        loaded.keystroke(Command::Abandon).as_deref(),
+        Some(Command::Abandon.default_keystroke())
+    );
+
+    let fallback_collision = format!(
+        r#"{{"Search":"alt-m","Cards":"{}"}}"#,
+        Command::Search.default_keystroke()
+    );
+    let (cleaned, entries) = Keymap::clean_json(
+        &serde_json::from_str(&fallback_collision).expect("valid collision json"),
+    );
+    assert_eq!(
+        cleaned.keystroke(Command::Cards).as_deref(),
+        Some(Command::Search.default_keystroke())
+    );
+    assert_eq!(cleaned.keystroke(Command::Search), None);
+    assert!(entries.contains(&Command::Search));
+
+    let duplicate = serde_json::json!({
+        "Search": "alt-q",
+        "Board": "alt-q",
+        "FindTask": "ctrl-1",
+    });
+    let (dup_clean, dup_entries) = Keymap::clean_json(&duplicate);
+    assert_eq!(
+        dup_clean.keystroke(Command::Search).as_deref(),
+        Some("alt-q")
+    );
+    assert_eq!(dup_clean.keystroke(Command::Board), None);
+    assert_eq!(
+        dup_clean.keystroke(Command::FindTask).as_deref(),
+        Some(Command::FindTask.default_keystroke())
+    );
+    assert!(dup_entries.contains(&Command::Board));
+    assert!(dup_entries.contains(&Command::FindTask));
+}
+
+#[gpui::test]
+fn remapped_keys_update_browser_knowledge_viewer_and_reply(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx, FixtureWorkspace::sample());
+    let main_cap = orbist_desktop::keys::keycap_for("alt-l");
+    let open_cap = orbist_desktop::keys::keycap_for("alt-o");
+    let save_cap = orbist_desktop::keys::keycap_for("alt-w");
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell
+                .record_key(Command::MainMessage, "alt-l", window, cx)
+                .expect("free key");
+            shell
+                .record_key(Command::Open, "alt-o", window, cx)
+                .expect("free key");
+            shell
+                .record_key(Command::Save, "alt-w", window, cx)
+                .expect("free key");
+            shell.show_stage(Stage::Browser, window, cx);
+        });
+    });
+    cx.simulate_modifiers_change(gpui::Modifiers::alt());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(320));
+    cx.run_until_parked();
+    assert!(
+        seen(cx, "badge:L"),
+        "browser address bar follows MainMessage remap"
+    );
+    cx.simulate_modifiers_change(gpui::Modifiers::none());
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_stage(Stage::Knowledge, window, cx);
+        });
+    });
+    assert_seen(cx, &[&format!("Ask about this, {open_cap}")]);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_stage(Stage::Viewer(0), window, cx);
+        });
+    });
+    assert_seen(cx, &[&format!("Save, {save_cap}")]);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_overlay(Overlay::Cards, window, cx);
+        });
+    });
+    cx.simulate_modifiers_change(gpui::Modifiers::alt());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(320));
+    cx.run_until_parked();
+    assert!(seen(cx, "badge:O"), "card reply follows Open remap");
+    cx.simulate_modifiers_change(gpui::Modifiers::none());
+    let _ = main_cap;
+}
+
+#[gpui::test]
+fn badges_clear_on_early_release_blur_dispatch_and_reject_ctrl_alt(cx: &mut TestAppContext) {
+    use gpui::Modifiers;
+    use std::time::Duration;
+    let (_shell, cx) = open(cx, FixtureWorkspace::every_state());
+    let primary = Modifiers {
+        control: !cfg!(target_os = "macos"),
+        platform: cfg!(target_os = "macos"),
+        ..Modifiers::none()
+    };
+    let any_badge = |cx: &mut VisualTestContext| {
+        common::laid_out(cx)
+            .into_iter()
+            .any(|(label, _)| label.starts_with("badge:"))
+    };
+
+    assert!(!any_badge(cx), "no badge at rest");
+    assert!(!seen(cx, "keycap"), "no keycap of any kind at rest");
+
+    cx.simulate_modifiers_change(primary);
+    cx.executor().advance_clock(Duration::from_millis(150));
+    cx.run_until_parked();
+    assert!(!any_badge(cx), "no badge before delay");
+    cx.simulate_modifiers_change(Modifiers::none());
+    cx.executor().advance_clock(Duration::from_millis(300));
+    cx.run_until_parked();
+    assert!(!any_badge(cx), "early release must cancel badge timer");
+
+    cx.simulate_modifiers_change(primary);
+    cx.executor().advance_clock(Duration::from_millis(320));
+    cx.run_until_parked();
+    assert!(seen(cx, "badge:K"), "primary hold reveals K");
+    cx.deactivate_window();
+    cx.run_until_parked();
+    assert!(!any_badge(cx), "window blur clears badges");
+
+    cx.update(|window, _| window.activate_window());
+    cx.simulate_modifiers_change(primary);
+    cx.executor().advance_clock(Duration::from_millis(320));
+    cx.run_until_parked();
+    assert!(seen(cx, "badge:K"), "reactivated hold reveals K");
+    press(cx, &primary_key("k"));
+    assert!(!any_badge(cx), "dispatch clears badges");
+    press(cx, "escape");
+
+    cx.simulate_modifiers_change(Modifiers {
+        control: true,
+        alt: true,
+        ..Modifiers::none()
+    });
+    cx.executor().advance_clock(Duration::from_millis(320));
+    cx.run_until_parked();
+    for key in ["K", "B", "J", "M", ","] {
+        assert!(
+            !seen(cx, &format!("badge:{key}")),
+            "Ctrl+Alt must not match {key}"
+        );
+    }
+}
+
+#[gpui::test]
+fn shift_release_keeps_settings_input(cx: &mut TestAppContext) {
+    let (_, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Keyboard);
+    click(cx, "Search keys");
+    type_into(cx, "task ");
+    cx.simulate_modifiers_change(gpui::Modifiers::shift());
+    type_into(cx, "B");
+    cx.simulate_modifiers_change(gpui::Modifiers::none());
+    type_into(cx, "oard");
+    assert_seen(cx, &[&format!("Task board: {}", keycap("b"))]);
+    type_into(cx, "QQ");
+    assert!(!seen(cx, &format!("Task board: {}", keycap("b"))));
 }

@@ -3,6 +3,7 @@ mod common;
 use common::{assert_seen, bounds_of, click, laid_out, open, open_settings, press};
 use gpui::{TestAppContext, px};
 use orbist_desktop::fixture::FixtureWorkspace;
+use orbist_desktop::keys::{keycap_for, labelled};
 use orbist_desktop::locale::{LOCALES, choose, fill, shown};
 use orbist_desktop::pages::SettingsTab;
 
@@ -58,7 +59,7 @@ fn assert_choice_row(
 }
 
 fn assert_locale_stage(items: &LaidOut, language: &str) {
-    let talk = bounds_of(items, shown("Talk, Alt+M"));
+    let talk = bounds_of(items, &labelled(shown("Talk"), &keycap_for("alt-m")));
     let waiting = bounds_of(items, shown("Needs you"));
     let strip = bounds_of(items, "composer-placement");
     let advice = bounds_of(items, "placement-advice");

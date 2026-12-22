@@ -1,3 +1,4 @@
+pub mod desktop;
 mod operation;
 
 pub use operation::{Grant, Lifetime, Operation, Outdated, Review, decide};

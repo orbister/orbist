@@ -41,8 +41,8 @@ fn task_row(crew: &Crewmate, id: &'static str, cx: &mut Context<Shell>) -> AnyEl
         tr!("Open task {a0} {a1}", a0 = crew.key, a1 = crew.title),
     )
     .justify_start()
-    .h(px(30.0))
-    .px(px(8.0))
+    .min_h(size_of(26.0))
+    .px(size_of(6.0))
     .child(crew_pod(crew.provider, crew.state, 20.0))
     .child(mono(crew.key.clone(), 11.0).text_color(theme::quiet()))
     .child(
@@ -87,6 +87,7 @@ fn group(
     members: &[Crewmate],
     cx: &mut Context<Shell>,
 ) -> gpui::Div {
+    orbist_trace::skip!("Render localized task group headings");
     let rows: Vec<_> = members
         .iter()
         .filter(|crew| states.contains(&crew.state))
@@ -96,7 +97,12 @@ fn group(
         .flex()
         .flex_col()
         .gap(px(2.0))
-        .child(group_count("panel", name, shown, rows.len()))
+        .child(group_count(
+            "panel",
+            name,
+            crate::locale::shown(shown),
+            rows.len(),
+        ))
         .children(rows)
 }
 
@@ -168,17 +174,6 @@ fn start_tile(
     .on_click(cx.listener(move |shell, _, window, cx| {
         shell.start_with(text, window, cx);
     }))
-}
-
-fn hint(caps: &[&str], text: &str) -> gpui::Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(5.0))
-        .text_size(size_of(11.5))
-        .text_color(theme::quiet())
-        .children(caps.iter().map(|cap| keycap((*cap).to_owned())))
-        .child(text.to_owned())
 }
 
 fn greeting_composer(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
@@ -288,13 +283,6 @@ pub fn greeting(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .child(middle)
         .child(super::provider::placement(shell, cx))
         .child(greeting_composer(shell, cx))
-        .child(
-            div()
-                .flex()
-                .gap(px(14.0))
-                .child(hint(&["1", "3"], tr!("pick a start")))
-                .child(hint(&["Alt", "M"], tr!("Talk"))),
-        )
         .into_any_element()
 }
 
@@ -323,6 +311,7 @@ fn crew_pod_dot(state: CrewState) -> AnyElement {
     mark(Cue::crew(state), state_color(state), 10.0)
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> {
     orbist_trace::skip!("Render the seven-day completion group");
     let mut members = crew(shell);
@@ -334,15 +323,22 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
     let (label, title, glyph) = match panel {
         Panel::Batches => (tr!("Batches panel"), tr!("Batches"), "batch"),
         Panel::Activity => (tr!("Activity panel"), tr!("Activity"), "activity"),
+        Panel::Knowledge => (tr!("Project knowledge"), tr!("Knowledge"), "knowledge"),
         Panel::Tasks => (tr!("Tasks panel"), tr!("Tasks"), "list"),
     };
     let chevron = button("collapse-panel", tr!("Collapse {title}", title = title))
-        .size(px(20.0))
+        .size(size_of(20.0))
         .text_size(size_of(10.0))
         .child("▾")
-        .on_click(cx.listener(move |shell, _, _, cx| shell.toggle_panel(panel, cx)));
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            shell.toggle_panel(panel, cx);
+            if shell.session.panel().is_none() {
+                shell.sync_focus(window, cx);
+            }
+        }));
     let mut header = div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(6.0))
         .child(chevron)
@@ -350,6 +346,7 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
         .child(
             control("panel-title", Role::Heading, label)
                 .flex_1()
+                .min_w_0()
                 .child(heading(title)),
         );
     let mut batches = Vec::new();
@@ -365,7 +362,7 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
         header = header.children(marks(&members)).child(
             button("find-task", tr!("Find a task"))
                 .aria_description(tooltip)
-                .size(px(22.0))
+                .size(size_of(22.0))
                 .child(icon("search", 12.0, theme::quiet()))
                 .on_click(cx.listener(|shell, _, window, cx| {
                     shell.open_overlay(Overlay::Search, window, cx);
@@ -412,11 +409,24 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
                 card = card.child(group(name, shown, states, &members, cx));
             }
         }
+        Panel::Knowledge => {
+            card = card.child(knowledge_link(cx));
+        }
         Panel::Activity => {
             card = activity_panel(shell, card);
         }
     }
     card
+}
+
+fn knowledge_link(cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> {
+    orbist_trace::skip!("Navigation is recorded when the knowledge stage opens");
+    button("open-knowledge", tr!("Knowledge"))
+        .child(tr!("Project knowledge"))
+        .child(icon("arrow-up-right", 13.0, theme::muted()))
+        .on_click(cx.listener(|shell, _, window, cx| {
+            shell.show_stage(Stage::Knowledge, window, cx);
+        }))
 }
 
 fn batches_panel(
@@ -520,6 +530,7 @@ fn activity_panel(shell: &Shell, mut card: gpui::Stateful<gpui::Div>) -> gpui::S
 }
 
 fn event_rail(events: Vec<Event>) -> gpui::Div {
+    orbist_trace::skip!("Render activity event rows");
     let rows = events.into_iter().enumerate().map(|(index, event)| {
         let Event {
             key,
@@ -535,7 +546,7 @@ fn event_rail(events: Vec<Event>) -> gpui::Div {
         .flex()
         .items_center()
         .gap(px(8.0))
-        .h(px(26.0))
+        .min_h(size_of(24.0))
         .text_size(size_of(12.5))
         .child(
             div()

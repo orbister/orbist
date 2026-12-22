@@ -68,29 +68,41 @@ impl Shell {
         orbist_trace::skip!("Render static recording labels even with motion disabled");
         let mut controls = div()
             .flex()
+            .flex_none()
+            .whitespace_nowrap()
             .items_center()
             .gap(px(6.))
             .text_size(size_of(12.));
         if self.talk.processing {
             return controls.child(tr!("Transcribing…")).into_any_element();
         }
+        let abandon_key = crate::keys::keycap_for("alt-b");
+        let talk_key = crate::keys::keycap_for("alt-m");
         if self.talk.recording.is_some() {
             controls = controls.child(tr!("Recording")).child(
-                button("abandon", tr!("Abandon recording, Alt+B"))
-                    .child(tr!("Abandon"))
-                    .on_click(cx.listener(|shell, _, _, cx| shell.abandon(cx))),
+                button(
+                    "abandon",
+                    crate::keys::labelled(tr!("Abandon recording"), &abandon_key),
+                )
+                .child(tr!("Abandon"))
+                .child(keycap(abandon_key))
+                .on_click(cx.listener(|shell, _, _, cx| shell.abandon(cx))),
             );
         }
         let toggle = if self.talk.recording.is_some() {
-            button("talk", tr!("Accept recording, Alt+M")).child(tr!("Accept"))
+            button(
+                "talk",
+                crate::keys::labelled(tr!("Accept recording"), &talk_key),
+            )
+            .child(tr!("Accept"))
         } else {
-            button("talk", tr!("Talk, Alt+M"))
+            button("talk", crate::keys::labelled(tr!("Talk"), &talk_key))
                 .size(px(32.))
                 .rounded_full()
                 .child(icon("mic", 16., theme::muted()))
         };
         controls
-            .child(keycap(tr!("Alt M").to_owned()))
+            .child(keycap(talk_key))
             .child(
                 toggle.on_click(cx.listener(|shell, _, window, cx| shell.toggle_talk(window, cx))),
             )
@@ -197,18 +209,11 @@ impl Shell {
             self.composer
                 .update(cx, |input, cx| input.set_value(draft.clone(), window, cx));
         }
-        match capture {
-            Capture::FailedTranscription { .. } => {
-                self.workspace.capture(
-                    self.session.active(),
-                    Capture::FailedTranscription { partial: draft },
-                );
-            }
-            Capture::Silence => {
-                self.workspace
-                    .capture(self.session.active(), Capture::Silence);
-            }
-            _ => {}
+        if matches!(capture, Capture::FailedTranscription { .. }) {
+            self.workspace.capture(
+                self.session.active(),
+                Capture::FailedTranscription { partial: draft },
+            );
         }
         self.set_notice(Some(notice.to_owned()), cx);
         self.composer.focus_handle(cx).focus(window, cx);

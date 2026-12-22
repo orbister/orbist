@@ -283,7 +283,7 @@ impl Shell {
                         .flex()
                         .justify_between()
                         .child(command.name())
-                        .child(super::common::keycap(self.keymap.keycap(command))),
+                        .child(super::common::full_keycap(self.keymap.keycap(command))),
                 );
             }
         }

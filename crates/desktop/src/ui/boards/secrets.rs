@@ -364,19 +364,13 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         tr!("Show the signed-in sites"),
         cx,
     );
+    let column = || div().flex_1().min_w(size_of(180.0));
     let pair = div()
         .flex()
+        .flex_wrap()
         .gap(px(16.0))
-        .child(
-            div()
-                .flex_1()
-                .child(section(tr!("Protected secrets"), guarded)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .child(section(tr!("Signed-in sites"), signed)),
-        )
+        .child(column().child(section(tr!("Protected secrets"), guarded)))
+        .child(column().child(section(tr!("Signed-in sites"), signed)))
         .into_any_element();
     let move_intent = if shell.sources().intelligence().accounts.is_empty() {
         Intent::NeedsAccount

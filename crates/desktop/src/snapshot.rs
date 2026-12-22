@@ -303,16 +303,37 @@ fn settings_state(name: &str) -> Option<State> {
     None
 }
 
+fn shell_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Select a shell layout for offscreen review");
+    Some(match name {
+        "main-rest" | "shell-named" => main_state(),
+        "shell-held" => prepared(|shell, _, _| shell.revealed = gpui::Modifiers::alt()),
+        "shell-panel-de" => prepared(|shell, _, cx| {
+            crate::locale::choose("Deutsch");
+            shell.toggle_panel(Panel::Tasks, cx);
+        }),
+        "shell-large" => prepared(|shell, window, cx| {
+            shell.set_scale(crate::flows::Scale::Percent(150), window, cx);
+        }),
+        "shell-de-narrow-150" => prepared(|shell, window, cx| {
+            crate::locale::choose("Deutsch");
+            shell.set_scale(crate::flows::Scale::Percent(150), window, cx);
+        }),
+        "shell-compact" => prepared(|shell, _, _| shell.collapsed_sides = [true, true]),
+        _ => return None,
+    })
+}
+
 fn state(name: &str) -> anyhow::Result<State> {
     orbist_trace::skip!("Selects a static snapshot fixture without network access");
     if let Some(state) = card_state(name)
+        .or_else(|| shell_state(name))
         .or_else(|| desktop_state(name))
         .or_else(|| settings_state(name))
     {
         return Ok(state);
     }
     Ok(match name {
-        "main-rest" => main_state(),
         "top-bar" => prepared(|shell, window, cx| {
             shell.open_toolbar(crate::ui::top_bar::Menu::Mates, window, cx);
         }),

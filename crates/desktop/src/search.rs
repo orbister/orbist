@@ -25,6 +25,8 @@ fn entry(title: &str, detail: &str) -> SearchEntry {
 }
 
 fn commands(workspace: &dyn Workspace, active: &str) -> Vec<SearchEntry> {
+    orbist_trace::skip!("Render private shortcut preferences in command results");
+    let map = workspace.keymap();
     let working = workspace.first_mate(active).is_some_and(|mate| {
         mate.crew
             .iter()
@@ -33,7 +35,9 @@ fn commands(workspace: &dyn Workspace, active: &str) -> Vec<SearchEntry> {
     let mut entries: Vec<_> = [Command::Cards, Command::Settings, Command::SwitchFirstMate]
         .into_iter()
         .map(|command| SearchEntry {
-            keycap: Some(command.keycap()),
+            keycap: map
+                .keystroke(command)
+                .map(|key| crate::keys::keycap_for(&key)),
             ..entry(command.name(), "")
         })
         .collect();

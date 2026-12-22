@@ -357,6 +357,7 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
 }
 
 fn legend() -> AnyElement {
+    orbist_trace::skip!("Render a wrapping legend for the quota marks");
     let key = |color: gpui::Hsla, width: f32, height: f32, text: &str| {
         div()
             .flex()
@@ -371,6 +372,7 @@ fn legend() -> AnyElement {
         tr!("Pace legend: pace, on pace or ahead, behind"),
     )
     .flex()
+    .flex_wrap()
     .gap(px(20.0))
     .child(key(theme::accent(), 2.0, 14.0, tr!("pace")))
     .child(key(theme::accent(), 10.0, 5.0, tr!("on pace or ahead")))

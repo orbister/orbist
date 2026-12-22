@@ -27,6 +27,7 @@ pub enum Stage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, strum_macros::AsRefStr)]
 #[strum(serialize_all = "snake_case")]
 pub enum Panel {
+    Knowledge,
     Batches,
     Activity,
     Tasks,
@@ -292,10 +293,13 @@ impl Session {
         }
     }
 
-    pub fn end_switch(&mut self) {
+    pub fn end_switch(&mut self) -> bool {
+        orbist_trace::skip!("Focus restoration only follows a first-mate cycle");
         if self.cycle.take().is_some() {
             self.promote();
+            return true;
         }
+        false
     }
 
     fn show(&mut self, id: &str) {

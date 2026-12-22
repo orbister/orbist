@@ -3,8 +3,9 @@ use std::f32::consts::{PI, TAU};
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, BoxShadow, Context, Hsla, IntoElement, ParentElement,
-    Role, StatefulInteractiveElement, Styled, WeakEntity, canvas, div, point, px, svg,
+    Animation, AnimationExt, AnyElement, BoxShadow, Context, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Role, StatefulInteractiveElement, Styled, WeakEntity, canvas, div, point, px,
+    svg,
 };
 
 use super::common::{button, control, icon, keycap, mono, size_of};
@@ -238,6 +239,7 @@ fn needs_you_badge(key: &str, diameter: f32) -> AnyElement {
     .absolute()
     .top(px(diameter + 4.0))
     .left(px(-14.0))
+    .whitespace_nowrap()
     .px(px(6.0))
     .py(px(1.5))
     .rounded(px(999.0))
@@ -556,7 +558,7 @@ fn composer(
         };
         button("composer-waiting", label.clone())
             .flex_none()
-            .h(px(26.0))
+            .h(size_of(24.0))
             .px(px(9.0))
             .rounded(px(999.0))
             .border_1()
@@ -587,10 +589,13 @@ fn composer(
         .child(mark(provider, false, 14.0, theme::accent()))
     });
     div()
+        .debug_selector(|| "stage-composer".to_owned())
         .flex_none()
-        .w(px(COMPOSER_WIDTH))
-        .h(px(COMPOSER_HEIGHT))
-        .rounded_full()
+        .w_full()
+        .min_h(size_of(42.0))
+        .py(px(5.0))
+        .flex_wrap()
+        .rounded(px(22.0))
         .border_1()
         .border_color(theme::hairline_strong())
         .bg(theme::composer())
@@ -601,13 +606,15 @@ fn composer(
         .pr(px(8.0))
         .children(replying)
         .children(waiting_pill)
-        .child(shell.composer_input(cx))
+        .child(shell.composer_input(cx).min_w(size_of(112.0)))
         .child(shell.talk_control(cx))
         .child(shell.dictation.control(cx))
         .into_any_element()
 }
 
-fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
+#[allow(clippy::too_many_lines)]
+fn summary(shell: &Shell, crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render crew summary card using the current keymap");
     let color = state_color(crew.state);
     let steps = (0..crew.steps_total).map(|step| {
         let fill = if step < crew.steps_done {
@@ -677,7 +684,7 @@ fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
                         ),
                 )
                 .child(
-                    button("close-summary", Command::Dismiss.accessible_label())
+                    button("close-summary", shell.keymap.label(Command::Dismiss))
                         .size(px(24.0))
                         .child(icon("close", 12.0, theme::muted()))
                         .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
@@ -694,18 +701,21 @@ fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
                 .child(fact("crew", crew.size.letter())),
         )
         .child(
-            button("summary-action", labelled(action, &Command::Open.keycap()))
-                .h(px(34.0))
-                .rounded(px(10.0))
-                .border_1()
-                .border_color(color)
-                .text_size(size_of(13.0))
-                .child(action)
-                .child(keycap(Command::Open.keycap()))
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.session.open_selected_detail();
-                    shell.sync_focus(window, cx);
-                })),
+            button(
+                "summary-action",
+                labelled(action, &shell.keymap.keycap(Command::Open)),
+            )
+            .h(px(34.0))
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(color)
+            .text_size(size_of(13.0))
+            .child(action)
+            .child(keycap(shell.keymap.keycap(Command::Open)))
+            .on_click(cx.listener(|shell, _, window, cx| {
+                shell.session.open_selected_detail();
+                shell.sync_focus(window, cx);
+            })),
         )
         .into_any_element()
 }
@@ -819,20 +829,28 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let stage = div()
         .relative()
         .flex_none()
-        .w(px(STAGE_WIDTH))
-        .min_h(px(STAGE_HEIGHT))
+        .w_full()
+        .max_w(size_of(660.0))
+        .h_full()
+        .max_h(px(STAGE_HEIGHT + 48.0))
         .flex()
         .flex_col()
         .items_center()
-        .pt(px(PLACEMENT_TOP))
+        .gap(px(12.0))
         .pb(px(STAGE_PAD_BOTTOM))
-        .gap(px(8.))
-        .child(orbit_view(shell, scene, cx))
+        .justify_end()
+        .child(
+            div()
+                .absolute()
+                .top(px(0.))
+                .h_full()
+                .w(px(STAGE_WIDTH))
+                .child(orbit_view(shell, scene, cx)),
+        )
         .child(
             div()
                 .flex_none()
-                .min_h(px(38.))
-                .w(px(COMPOSER_WIDTH))
+                .w_full()
                 .child(super::provider::placement(shell, cx)),
         )
         .child(composer(shell, asking, waiting, cx));
@@ -846,7 +864,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .justify_center()
         .child(stage)
         .children(pinned_notes_layer(&pinned_notes, cx))
-        .children(chosen.map(|crew| summary(&crew, cx)))
+        .children(chosen.map(|crew| summary(shell, &crew, cx)))
         .into_any_element()
 }
 
