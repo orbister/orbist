@@ -343,6 +343,11 @@ pub trait Workspace {
         crate::keys::Keymap::default()
     }
 
+    fn take_keymap_notice(&self) -> Option<String> {
+        orbist_trace::skip!("Fixture workspaces have no cleaned keymap notice");
+        None
+    }
+
     fn collapsed_sides(&self) -> [bool; 2] {
         orbist_trace::skip!("Fixtures start with both sides open");
         [false; 2]

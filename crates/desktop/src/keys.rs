@@ -21,12 +21,13 @@ pub enum Command {
     ZoomIn,
     ZoomOut,
     ResetZoom,
+    Save,
     Open,
     Dismiss,
 }
 
 impl Command {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::Search,
         Self::Cards,
         Self::Board,
@@ -44,6 +45,7 @@ impl Command {
         Self::ZoomIn,
         Self::ZoomOut,
         Self::ResetZoom,
+        Self::Save,
         Self::Open,
         Self::Dismiss,
     ];
@@ -71,6 +73,7 @@ impl Command {
             Self::ZoomIn => tr!("Zoom in"),
             Self::ZoomOut => tr!("Zoom out"),
             Self::ResetZoom => tr!("Reset zoom"),
+            Self::Save => tr!("Save"),
             Self::Open => tr!("Open"),
             Self::Dismiss => tr!("Close"),
         }
@@ -101,6 +104,7 @@ impl Command {
             Self::ZoomIn => pick("cmd-=", "ctrl-="),
             Self::ZoomOut => pick("cmd--", "ctrl--"),
             Self::ResetZoom => pick("cmd-0", "ctrl-0"),
+            Self::Save => pick("cmd-s", "ctrl-s"),
             Self::Open => "enter",
             Self::Dismiss => "escape",
         }
@@ -159,32 +163,78 @@ pub struct Keymap {
     changes: HashMap<Command, Option<String>>,
 }
 
+impl Keymap {
+    #[must_use]
+    pub fn clean_json(values: &serde_json::Value) -> (Self, Vec<Command>) {
+        orbist_trace::skip!("Clean saved shortcut preferences without logging typed keys");
+        let mut map = Self::default();
+        let mut cleaned = Vec::new();
+        let mut explicit = std::collections::HashSet::new();
+        let mut claimed = std::collections::HashSet::new();
+        let Some(entries) = values.as_object() else {
+            return (map, cleaned);
+        };
+        let mut parsed = HashMap::new();
+        for (name, value) in entries {
+            let Ok(command) =
+                serde_json::from_value::<Command>(serde_json::Value::String(name.clone()))
+            else {
+                continue;
+            };
+            if matches!(command, Command::Talk | Command::Abandon) {
+                cleaned.push(command);
+                continue;
+            }
+            parsed.insert(command, value);
+        }
+        for command in Command::ALL {
+            let Some(value) = parsed.get(&command) else {
+                continue;
+            };
+            match value {
+                serde_json::Value::Null => {
+                    map.remove(command);
+                    explicit.insert(command);
+                }
+                serde_json::Value::String(key) if !key.is_empty() && !is_reserved_stroke(key) => {
+                    if claimed.contains(key.as_str()) {
+                        map.remove(command);
+                        explicit.insert(command);
+                        cleaned.push(command);
+                    } else {
+                        claimed.insert(key.clone());
+                        map.changes.insert(command, Some(key.clone()));
+                        explicit.insert(command);
+                    }
+                }
+                _ => {
+                    cleaned.push(command);
+                }
+            }
+        }
+        for command in Command::ALL {
+            if explicit.contains(&command) {
+                continue;
+            }
+            let default = command.default_keystroke();
+            if claimed.contains(default) {
+                map.remove(command);
+                if !cleaned.contains(&command) {
+                    cleaned.push(command);
+                }
+            } else {
+                claimed.insert(default.to_owned());
+            }
+        }
+        (map, cleaned)
+    }
+}
+
 impl<'de> serde::Deserialize<'de> for Keymap {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         orbist_trace::skip!("Local shortcut preferences may contain typed keys");
         let values = <serde_json::Value as serde::Deserialize>::deserialize(deserializer)?;
-        let mut map = Self::default();
-        if let Some(entries) = values.as_object() {
-            for (name, value) in entries {
-                let Ok(command) = serde_json::from_value(serde_json::Value::String(name.clone()))
-                else {
-                    continue;
-                };
-                if matches!(command, Command::Talk | Command::Abandon) {
-                    continue;
-                }
-                match value {
-                    serde_json::Value::Null => map.remove(command),
-                    serde_json::Value::String(key)
-                        if !key.is_empty() && !is_reserved_stroke(key) =>
-                    {
-                        map.changes.insert(command, Some(key.clone()));
-                    }
-                    _ => {}
-                }
-            }
-        }
-        Ok(map)
+        Ok(Self::clean_json(&values).0)
     }
 }
 
@@ -253,18 +303,26 @@ impl Keymap {
     #[must_use]
     pub fn conflict(&self, command: Command, keystroke: &str) -> Option<Command> {
         orbist_trace::skip!("Check private chords without dispatching any action");
-        if let Some(reserved) = reserved_command(keystroke) {
-            return Some(reserved);
-        }
-        if is_card_pick_key(keystroke) {
-            return Some(Command::Cards);
-        }
-        if matches!(command, Command::Talk | Command::Abandon) {
-            return Some(command);
-        }
-        Command::ALL
+        let other = Command::ALL
             .into_iter()
-            .find(|other| *other != command && self.matches(*other, keystroke))
+            .find(|candidate| *candidate != command && self.matches(*candidate, keystroke));
+        match orbist_policy::desktop::key_conflict(
+            matches!(command, Command::Talk | Command::Abandon),
+            keystroke,
+            other.is_some(),
+        )? {
+            orbist_policy::desktop::ConflictOwner::Reserved(
+                orbist_policy::desktop::ReservedKey::Talk,
+            ) => Some(Command::Talk),
+            orbist_policy::desktop::ConflictOwner::Reserved(
+                orbist_policy::desktop::ReservedKey::Abandon,
+            ) => Some(Command::Abandon),
+            orbist_policy::desktop::ConflictOwner::Reserved(
+                orbist_policy::desktop::ReservedKey::CardPick,
+            ) => Some(Command::Cards),
+            orbist_policy::desktop::ConflictOwner::SelfReserved => Some(command),
+            orbist_policy::desktop::ConflictOwner::OtherCommand => other,
+        }
     }
 
     pub fn record(&mut self, command: Command, keystroke: &str) -> Result<(), Command> {
@@ -294,33 +352,17 @@ impl Keymap {
     }
 }
 
-pub(crate) fn reserved_command(stroke: &str) -> Option<Command> {
-    orbist_trace::skip!("Static voice bindings, no shortcut logging");
-    [Command::Talk, Command::Abandon]
-        .into_iter()
-        .find(|command| command.default_keystroke() == stroke)
-}
-
-pub(crate) fn is_card_pick_key(stroke: &str) -> bool {
-    orbist_trace::skip!("Static reserved card pick chords");
-    matches!(
-        stroke,
-        "alt-1" | "alt-2" | "alt-3" | "alt-4" | "alt-5" | "alt-6" | "alt-7" | "alt-8" | "alt-9"
-    )
-}
-
 pub(crate) fn is_reserved_stroke(stroke: &str) -> bool {
     orbist_trace::skip!("Static reserved voice and card pick chords");
-    reserved_command(stroke).is_some() || is_card_pick_key(stroke)
+    orbist_policy::desktop::is_reserved_stroke(stroke)
 }
 
 pub(crate) fn reserved_action(stroke: &str) -> Option<&'static str> {
     orbist_trace::skip!("Static voice and card bindings, no shortcut logging");
-    match reserved_command(stroke) {
-        Some(Command::Talk) => Some("Talk to your first mate"),
-        Some(Command::Abandon) => Some("Abandon"),
-        _ if is_card_pick_key(stroke) => Some("Card selection"),
-        _ => None,
+    match orbist_policy::desktop::reserved_key(stroke)? {
+        orbist_policy::desktop::ReservedKey::Talk => Some("Talk to your first mate"),
+        orbist_policy::desktop::ReservedKey::Abandon => Some("Abandon"),
+        orbist_policy::desktop::ReservedKey::CardPick => Some("Card selection"),
     }
 }
 
@@ -335,35 +377,6 @@ fn only_voice_shortcuts_are_reserved() {
     if let Ok(text) = std::str::from_utf8(&stroke) {
         assert_eq!(reserved_action(text).is_some(), matches!(key, b'm' | b'b'));
     }
-}
-
-#[cfg(kani)]
-#[kani::proof]
-fn key_conflict_blocks_reserved_and_voice_commands() {
-    orbist_trace::skip!("Bounded conflict decision proof does not process user input");
-    let key: u8 = kani::any();
-    kani::assume(key.is_ascii_digit() || matches!(key, b'm' | b'b' | b'y'));
-    let mut stroke = *b"alt-0";
-    stroke[4] = key;
-    let Ok(text) = std::str::from_utf8(&stroke) else {
-        return;
-    };
-    let map = Keymap::default();
-    let expected_reserved = matches!(key, b'm' | b'b') || matches!(key, b'1'..=b'9');
-    assert_eq!(is_reserved_stroke(text), expected_reserved);
-    if expected_reserved {
-        assert!(map.conflict(Command::Search, text).is_some());
-    } else {
-        assert_eq!(map.conflict(Command::Search, text), None);
-    }
-    assert_eq!(
-        map.conflict(Command::Talk, text),
-        match key {
-            b'b' => Some(Command::Abandon),
-            b'1'..=b'9' => Some(Command::Cards),
-            _ => Some(Command::Talk),
-        }
-    );
 }
 
 pub(crate) fn editor_navigation(stroke: &str) -> bool {

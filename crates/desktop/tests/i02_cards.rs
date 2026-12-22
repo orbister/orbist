@@ -900,6 +900,16 @@ fn reserved_keys_are_rejected_and_cleaned_on_load() {
         let stroke = format!("alt-{digit}");
         assert_eq!(map.record(Command::Search, &stroke), Err(Command::Cards));
     }
+    for digit in 1..=4 {
+        assert_eq!(
+            map.record(Command::Search, &format!("ctrl-{digit}")),
+            Err(Command::Cards)
+        );
+        assert_eq!(
+            map.record(Command::Search, &format!("cmd-{digit}")),
+            Err(Command::Cards)
+        );
+    }
     assert_eq!(map.record(Command::Search, "alt-0"), Ok(()));
 
     let saved = r#"{
@@ -940,6 +950,93 @@ fn reserved_keys_are_rejected_and_cleaned_on_load() {
         loaded.keystroke(Command::Abandon).as_deref(),
         Some(Command::Abandon.default_keystroke())
     );
+
+    let fallback_collision = format!(
+        r#"{{"Search":"alt-m","Cards":"{}"}}"#,
+        Command::Search.default_keystroke()
+    );
+    let (cleaned, entries) = Keymap::clean_json(
+        &serde_json::from_str(&fallback_collision).expect("valid collision json"),
+    );
+    assert_eq!(
+        cleaned.keystroke(Command::Cards).as_deref(),
+        Some(Command::Search.default_keystroke())
+    );
+    assert_eq!(cleaned.keystroke(Command::Search), None);
+    assert!(entries.contains(&Command::Search));
+
+    let duplicate = serde_json::json!({
+        "Search": "alt-q",
+        "Board": "alt-q",
+        "FindTask": "ctrl-1",
+    });
+    let (dup_clean, dup_entries) = Keymap::clean_json(&duplicate);
+    assert_eq!(
+        dup_clean.keystroke(Command::Search).as_deref(),
+        Some("alt-q")
+    );
+    assert_eq!(dup_clean.keystroke(Command::Board), None);
+    assert_eq!(
+        dup_clean.keystroke(Command::FindTask).as_deref(),
+        Some(Command::FindTask.default_keystroke())
+    );
+    assert!(dup_entries.contains(&Command::Board));
+    assert!(dup_entries.contains(&Command::FindTask));
+}
+
+#[gpui::test]
+fn remapped_keys_update_browser_knowledge_viewer_and_reply(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx, FixtureWorkspace::sample());
+    let main_cap = orbist_desktop::keys::keycap_for("alt-l");
+    let open_cap = orbist_desktop::keys::keycap_for("alt-o");
+    let save_cap = orbist_desktop::keys::keycap_for("alt-w");
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell
+                .record_key(Command::MainMessage, "alt-l", window, cx)
+                .expect("free key");
+            shell
+                .record_key(Command::Open, "alt-o", window, cx)
+                .expect("free key");
+            shell
+                .record_key(Command::Save, "alt-w", window, cx)
+                .expect("free key");
+            shell.show_stage(Stage::Browser, window, cx);
+        });
+    });
+    cx.simulate_modifiers_change(gpui::Modifiers::alt());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(320));
+    cx.run_until_parked();
+    assert!(
+        seen(cx, "badge:L"),
+        "browser address bar follows MainMessage remap"
+    );
+    cx.simulate_modifiers_change(gpui::Modifiers::none());
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_stage(Stage::Knowledge, window, cx);
+        });
+    });
+    assert_seen(cx, &[&format!("Ask about this, {open_cap}")]);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_stage(Stage::Viewer(0), window, cx);
+        });
+    });
+    assert_seen(cx, &[&format!("Save, {save_cap}")]);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_overlay(Overlay::Cards, window, cx);
+        });
+    });
+    cx.simulate_modifiers_change(gpui::Modifiers::alt());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(320));
+    cx.run_until_parked();
+    assert!(seen(cx, "badge:O"), "card reply follows Open remap");
+    cx.simulate_modifiers_change(gpui::Modifiers::none());
+    let _ = main_cap;
 }
 
 #[gpui::test]

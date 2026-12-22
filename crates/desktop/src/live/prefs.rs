@@ -10,6 +10,8 @@ pub struct Prefs {
     pub scaled_rem: bool,
     pub collapsed_sides: [bool; 2],
     pub keymap: crate::keys::Keymap,
+    #[serde(skip)]
+    pub keymap_notice: Option<String>,
     pub first_run_done: bool,
     pub updates: crate::updates::Preferences,
     pub recent: Vec<String>,
@@ -42,6 +44,7 @@ impl Default for Prefs {
             scaled_rem: true,
             collapsed_sides: [false; 2],
             keymap: crate::keys::Keymap::default(),
+            keymap_notice: None,
             first_run_done: false,
             updates: crate::updates::Preferences::default(),
             recent: Vec::new(),
@@ -88,12 +91,28 @@ impl Default for Prefs {
 }
 
 impl Prefs {
+    pub fn from_saved_value(value: serde_json::Value) -> Result<(Self, bool), serde_json::Error> {
+        let cleaned = value.get("keymap").map(crate::keys::Keymap::clean_json);
+        let mut prefs: Self = serde_json::from_value(value)?;
+        let mut changed = false;
+        if let Some((keymap, entries)) = cleaned {
+            prefs.keymap = keymap;
+            if !entries.is_empty() {
+                changed = true;
+                orbist_trace::event!("desktop.keymap_cleaned", "count": entries.len());
+                prefs.keymap_notice = Some(
+                    tr!("Some saved shortcuts conflicted or used reserved keys and were cleared.")
+                        .to_owned(),
+                );
+            }
+        }
+        Ok((prefs, changed))
+    }
+
     pub fn upgrade_scale(&mut self) {
         if !self.scaled_rem {
             let from = self.appearance.scale;
-            if from != 100 {
-                self.appearance.scale = from.clamp(80, 150) * 4 / 5;
-            }
+            self.appearance.scale = orbist_policy::desktop::upgrade_scale(self.scaled_rem, from);
             self.scaled_rem = true;
             orbist_trace::event!(
                 "desktop.scale_migrated",
@@ -119,30 +138,6 @@ impl Prefs {
             self.panel_version = 1;
         }
     }
-}
-
-#[cfg(kani)]
-#[kani::proof]
-fn upgrade_scale_is_bounded_and_idempotent() {
-    orbist_trace::skip!("Bounded scale migration proof uses synthetic values");
-    let scale: u16 = kani::any();
-    let scaled_rem: bool = kani::any();
-    let mut prefs = Prefs {
-        scaled_rem,
-        ..Prefs::default()
-    };
-    prefs.appearance.scale = scale;
-    prefs.upgrade_scale();
-    assert!(prefs.scaled_rem);
-    let after_first = prefs.appearance.scale;
-    if scaled_rem || scale == 100 {
-        assert_eq!(after_first, scale);
-    } else {
-        assert!((64..=120).contains(&after_first));
-        assert_eq!(after_first, scale.clamp(80, 150) * 4 / 5);
-    }
-    prefs.upgrade_scale();
-    assert_eq!(prefs.appearance.scale, after_first);
 }
 
 #[cfg(test)]

@@ -339,15 +339,19 @@ fn tabs(current: usize, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 fn formed(name: &str, body: AnyElement) -> AnyElement {
+    orbist_trace::skip!("Pure layout wrapper for automation rule fields");
     div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(12.0))
         .child(div().w(px(120.0)).flex_none().child(heading(name)))
         .child(
             div()
                 .flex_1()
+                .min_w_0()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(10.0))
                 .child(body),
@@ -483,6 +487,7 @@ fn week(rule: &Rule) -> AnyElement {
         let today = index == 0;
         div()
             .flex_1()
+            .min_w(size_of(42.0))
             .flex()
             .flex_col()
             .items_center()
@@ -526,6 +531,7 @@ fn week(rule: &Rule) -> AnyElement {
     });
     control(SharedString::from(spoken.clone()), Role::Image, spoken)
         .flex()
+        .flex_wrap()
         .gap(px(8.0))
         .p(px(12.0))
         .rounded(px(12.0))

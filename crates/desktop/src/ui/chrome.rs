@@ -110,6 +110,7 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Renders workspace badge, mate tabs, and toolbar buttons");
     let tool = |id: &'static str, label: String, glyph: &str| {
         button(id, label.clone())
+            .relative()
             .tooltip(move |window, cx| {
                 gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
             })
@@ -203,6 +204,7 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                         Role::Group,
                         shell.keymap.label(Command::SwitchFirstMate),
                     )
+                    .relative()
                     .flex_none()
                     .child(keycap(shell.keymap.keycap(Command::SwitchFirstMate))),
                 ),
@@ -228,7 +230,12 @@ fn side_toggle(shell: &Shell, right: bool, wide: bool, cx: &mut Context<Shell>) 
     } else {
         "chevron"
     };
-    let mut toggle = control(("toggle-side", index), Role::Button, label)
+    let accessible_label = if interactive {
+        label.to_owned()
+    } else {
+        format!("{label} · {}", tr!("Unavailable"))
+    };
+    let mut toggle = control(("toggle-side", index), Role::Button, accessible_label)
         .flex()
         .items_center()
         .justify_center()
@@ -256,7 +263,7 @@ fn side_toggle(shell: &Shell, right: bool, wide: bool, cx: &mut Context<Shell>) 
 
 fn show_names(width: f32, rem: f32, collapsed: bool) -> bool {
     orbist_trace::skip!("Narrow windows only suppress names during layout");
-    !collapsed && width >= rem * 57.0
+    orbist_policy::desktop::show_names(width, rem, collapsed)
 }
 
 fn left_rail(shell: &Shell, names: bool, wide: bool, cx: &mut Context<Shell>) -> AnyElement {
@@ -714,23 +721,6 @@ pub fn main_view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) ->
         )
         .child(status_bar(shell, cx))
         .into_any_element()
-}
-
-#[cfg(kani)]
-#[kani::proof]
-fn show_names_matches_57_rem_threshold() {
-    orbist_trace::skip!("Bounded narrow-rail threshold proof");
-    let width: f32 = kani::any();
-    let rem: f32 = kani::any();
-    let collapsed: bool = kani::any();
-    kani::assume(width.is_finite() && width >= 0.0 && width <= 10_000.0);
-    kani::assume(rem.is_finite() && rem > 0.0 && rem <= 100.0);
-    let shown = show_names(width, rem, collapsed);
-    if collapsed || width < rem * 57.0 {
-        assert!(!shown);
-    } else {
-        assert!(shown);
-    }
 }
 
 #[cfg(test)]

@@ -14,7 +14,7 @@ use super::views::{crew, group_count};
 use super::{Frame, Shell};
 use crate::card::StepState;
 use crate::cues::Cue;
-use crate::keys::{Command, keycap_for, labelled, primary_keystroke};
+use crate::keys::{Command, labelled};
 use crate::model::{CrewState, Crewmate};
 use crate::pages::{Intent, SettingsTab};
 use crate::session::{Overlay, Stage};
@@ -1439,7 +1439,8 @@ fn more(open: bool, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
-fn browser_chrome(held: bool, menu: bool, cx: &mut Context<Shell>) -> AnyElement {
+fn browser_chrome(shell: &Shell, held: bool, menu: bool, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Pure render of browser chrome toolbar with live shortcut keycap");
     let control_label = if held {
         tr!("Return control")
     } else {
@@ -1479,7 +1480,7 @@ fn browser_chrome(held: bool, menu: bool, cx: &mut Context<Shell>) -> AnyElement
                     .child(tr!("Not secure")),
             )
             .child(div().flex_1())
-            .child(keycap(keycap_for(&primary_keystroke("l")))),
+            .child(keycap(shell.keymap.keycap(Command::MainMessage))),
         )
         .child(
             tool(control_label, "pointer", tint).on_click(cx.listener(|shell, _, _, cx| {
@@ -1511,6 +1512,7 @@ pub fn browser(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     };
     let held = shell.views.browser_control;
     parts.push(browser_chrome(
+        shell,
         held,
         shell.pages.menu.as_deref() == Some(MORE),
         cx,
@@ -1878,6 +1880,7 @@ fn inspector_numbers(
 }
 
 fn inspector(
+    shell: &Shell,
     name: &str,
     purpose: &str,
     members: &[Crewmate],
@@ -1947,7 +1950,7 @@ fn inspector(
         .child(
             button(
                 "ask-about",
-                labelled(tr!("Ask about this"), &keycap_for("enter")),
+                labelled(tr!("Ask about this"), &shell.keymap.keycap(Command::Open)),
             )
             .h(px(32.0))
             .text_size(size_of(12.5))
@@ -1955,7 +1958,7 @@ fn inspector(
             .border_color(theme::accent())
             .bg(theme::accent_wash())
             .child(tr!("Ask about this"))
-            .child(keycap(keycap_for("enter"))),
+            .child(keycap(shell.keymap.keycap(Command::Open))),
         )
         .into_any_element()
 }
@@ -2090,6 +2093,7 @@ pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .flex()
         .child(graph_side(&purpose, &members, &shown_nodes))
         .child(inspector(
+            shell,
             &name,
             &purpose,
             &members,
@@ -2339,15 +2343,16 @@ fn viewer_top(
         .child(zoom_toggle)
         .child(fit)
         .child(actual)
-        .child(
+        .child({
+            let save_cap = shell.keymap.keycap(Command::Save);
             viewer_button(
-                labelled(tr!("Save"), &keycap_for(&primary_keystroke("s"))),
+                labelled(tr!("Save"), &save_cap),
                 tr!("Save"),
                 Some("download"),
-                Some(&keycap_for(&primary_keystroke("s"))),
+                Some(&save_cap),
             )
-            .on_click(cx.listener(|shell, _, _, cx| shell.save_viewed(cx))),
-        )
+            .on_click(cx.listener(|shell, _, _, cx| shell.save_viewed(cx)))
+        })
         .child(close(shell, cx))
         .into_any_element()
 }

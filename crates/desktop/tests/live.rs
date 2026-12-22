@@ -2299,13 +2299,21 @@ fn recorded_ask_survives_restart(cx: &mut TestAppContext) {
                 });
             });
             cx.run_until_parked();
-            assert_seen(cx, &["Abandon recording, Alt+B", "Accept recording, Alt+M"]);
+            let abandon_label = orbist_desktop::keys::labelled(
+                "Abandon recording",
+                &orbist_desktop::keys::keycap_for("alt-b"),
+            );
+            let accept_label = orbist_desktop::keys::labelled(
+                "Accept recording",
+                &orbist_desktop::keys::keycap_for("alt-m"),
+            );
+            assert_seen(cx, &[&abandon_label, &accept_label]);
             click(
                 cx,
                 if abandon {
-                    "Abandon recording, Alt+B"
+                    &abandon_label
                 } else {
-                    "Accept recording, Alt+M"
+                    &accept_label
                 },
             );
             first.settle();
@@ -3323,6 +3331,9 @@ fn remapped_and_removed_open_and_dismiss_persist_across_restart(cx: &mut TestApp
         first.settle();
         first.seed(active_steering_run);
         let (shell, cx) = window(cx, &first);
+        if shell.read_with(cx, |shell, _| shell.session().in_first_run()) {
+            press(cx, "enter");
+        }
         cx.update(|window, cx| {
             shell.update(cx, |shell, cx| {
                 shell
@@ -3435,6 +3446,9 @@ fn one_sided_rail_collapse_survives_restart(cx: &mut TestAppContext) {
     {
         let first = home(folder.path());
         let (shell, cx) = window(cx, &first);
+        if shell.read_with(cx, |shell, _| shell.session().in_first_run()) {
+            press(cx, "enter");
+        }
         cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(900.0)));
         click(cx, "Collapse sidebar");
         assert_seen(cx, &["Expand sidebar", "Collapse crew"]);
@@ -3496,4 +3510,74 @@ fn steering_focus_after_ctrl_tab_cycle(cx: &mut TestAppContext) {
         Stage::Orbit
     );
     assert!(common::composer_focused(&shell, cx));
+}
+
+#[gpui::test]
+fn cleaned_saved_keymap_persists_and_shows_notice_once(cx: &mut TestAppContext) {
+    use orbist_store::{Change, Record, Scope, Store};
+    let folder = tempfile::tempdir().expect("temporary home");
+    let search_default = Command::Search.default_keystroke().to_owned();
+    {
+        let store = Store::open(&folder.path().join("desktop.redb")).expect("open desktop store");
+        let saved = serde_json::json!({
+            "first_run_done": true,
+            "keymap": {
+                "Search": "alt-m",
+                "Cards": search_default,
+            }
+        });
+        store
+            .apply(&[Change::Put(Record {
+                scope: Scope::Engine,
+                key: "desktop".to_owned(),
+                updated_at: 0,
+                value: saved,
+            })])
+            .expect("seed bad keymap");
+    }
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    shell.read_with(cx, |shell, _| {
+        assert_eq!(shell.keymap().keystroke(Command::Search), None);
+        assert_eq!(
+            shell.keymap().keystroke(Command::Cards).as_deref(),
+            Some(search_default.as_str())
+        );
+    });
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_settings(SettingsTab::General, window, cx);
+        });
+    });
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_settings(SettingsTab::Keyboard, window, cx);
+        });
+    });
+    let notice = "Some saved shortcuts conflicted or used reserved keys and were cleared.";
+    assert_seen(cx, &[notice]);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_settings(SettingsTab::General, window, cx);
+            shell.show_settings(SettingsTab::Keyboard, window, cx);
+        });
+    });
+    assert!(!common::seen(cx, notice));
+    drop(shell);
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    drop(first);
+
+    let store = Store::open(&folder.path().join("desktop.redb")).expect("reopen desktop store");
+    let record = store
+        .records(Scope::Engine)
+        .expect("read records")
+        .into_iter()
+        .find(|record| record.key == "desktop")
+        .expect("desktop prefs persisted");
+    assert_eq!(record.value["keymap"]["Search"], serde_json::Value::Null);
+    assert_eq!(
+        record.value["keymap"]["Cards"],
+        serde_json::Value::String(search_default)
+    );
 }

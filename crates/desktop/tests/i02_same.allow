@@ -2,6 +2,7 @@
 ar,de,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: %F %TZ
 *: %R UTC
 fr: 2 styles
+fr: Accent
 fr: Actions
 fr: Agents
 *: Alt
@@ -37,6 +38,7 @@ de: Crew
 *: Ctrl
 *: Ctrl ⏎
 *: Cursor
+fr: Danger
 fr: Destination
 *: Docker
 *: Esc
@@ -98,6 +100,7 @@ de,pt-BR: Status: {name}
 de,pt-BR: Status: {text}
 fr: Style
 fr: Suggestions
+fr: Surface
 de: System
 *: Tab
 de,vi: Tab: {name}
@@ -107,6 +110,7 @@ de: Tags
 *: Tailscale
 ar,de,es,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Tailscale: {state} {shown}
 de,fr: Tests
+de: Text
 *: Tmux
 de,es,pt-BR: Tokens
 de: Tools

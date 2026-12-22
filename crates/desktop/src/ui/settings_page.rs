@@ -535,6 +535,7 @@ const KEY_GROUPS: [(&str, &[Command]); 4] = [
         "Windows",
         &[
             Command::Settings,
+            Command::Save,
             Command::ZoomIn,
             Command::ZoomOut,
             Command::ResetZoom,
@@ -564,6 +565,7 @@ pub(super) fn command_icon(command: Command) -> &'static str {
         Command::Board => "board",
         Command::PreviousCrew => "crew-prev",
         Command::Settings => "general",
+        Command::Save => "download",
         Command::Abandon | Command::Dismiss => "close",
     }
 }
@@ -844,6 +846,21 @@ fn key_collision(shell: &Shell, cx: &Context<Shell>) -> Option<gpui::Div> {
     )
 }
 
+fn key_cleaned_notice(shell: &Shell) -> Option<gpui::Stateful<gpui::Div>> {
+    orbist_trace::skip!("Render one-time cleaned keymap notice");
+    shell.key_cleaned_notice.clone().map(|text| {
+        control("key-cleaned-notice", Role::Alert, text.clone())
+            .px(px(12.0))
+            .py(px(8.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(theme::ember())
+            .text_size(size_of(12.5))
+            .text_color(theme::text())
+            .child(text)
+    })
+}
+
 fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Static platform availability and shortcut rows");
     let availability =
@@ -913,6 +930,7 @@ fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                         .child(availability),
                 ),
         )
+        .children(key_cleaned_notice(shell))
         .children(
             shell
                 .key_test_result

@@ -268,6 +268,7 @@ fn right_rail_remove_controls_fit_when_sidebar_appears(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+#[allow(clippy::too_many_lines)]
 fn german_shell_at_150_percent_and_1000px_keeps_composer_and_settings(cx: &mut TestAppContext) {
     let _locale = LocaleGuard::lock("English");
     let (shell, cx) = common::open(cx, FixtureWorkspace::every_state());
@@ -284,6 +285,11 @@ fn german_shell_at_150_percent_and_1000px_keeps_composer_and_settings(cx: &mut T
             .label(orbist_desktop::keys::Command::Settings)
     });
     let mut failures = Vec::new();
+    let mut rest_title_bar: Option<std::collections::BTreeMap<String, gpui::Bounds<gpui::Pixels>>> =
+        None;
+    let mut panel_title_bar: Option<
+        std::collections::BTreeMap<String, gpui::Bounds<gpui::Pixels>>,
+    > = None;
     for (name, open_panel, held) in [
         ("rest", false, Modifiers::none()),
         ("panel-open", true, Modifiers::none()),
@@ -312,6 +318,46 @@ fn german_shell_at_150_percent_and_1000px_keeps_composer_and_settings(cx: &mut T
         let composer = cx.debug_bounds("stage-composer");
         let input = find("composer-input");
         let dictation = find("In der Cloud aufzeichnen");
+        if let Some(s) = settings {
+            let bar_bottom = s.bottom() + px(8.0);
+            let title_controls: std::collections::BTreeMap<String, gpui::Bounds<gpui::Pixels>> =
+                items
+                    .iter()
+                    .filter(|(label, bounds)| {
+                        bounds.top() < bar_bottom
+                            && bounds.bottom() <= bar_bottom + px(8.0)
+                            && !label.starts_with("badge:")
+                            && label != "keycap"
+                    })
+                    .cloned()
+                    .collect();
+            let baseline = if open_panel {
+                &mut panel_title_bar
+            } else {
+                &mut rest_title_bar
+            };
+            if let Some(expected) = baseline.as_ref() {
+                if &title_controls != expected {
+                    for (label, before) in expected {
+                        match title_controls.get(label) {
+                            Some(after) if after == before => {}
+                            other => failures.push(format!(
+                                "{name}: title bar control {label:?} moved: {before:?} -> {other:?}"
+                            )),
+                        }
+                    }
+                    for (label, after) in &title_controls {
+                        if !expected.contains_key(label) {
+                            failures.push(format!(
+                                "{name}: unexpected title bar control {label:?}: {after:?}"
+                            ));
+                        }
+                    }
+                }
+            } else {
+                *baseline = Some(title_controls);
+            }
+        }
         eprintln!(
             "{name}: settings={settings:?} composer={composer:?} input={input:?} dictation={dictation:?}"
         );
@@ -350,11 +396,12 @@ fn narrow_sidebar_toggle_reflects_shown_state_without_changing_saved_choice(
 
     cx.simulate_resize(size(px(1000.0), px(700.0)));
     assert!(!seen(cx, "rail-name:activity"));
-    assert!(seen(cx, "Expand sidebar"));
+    assert!(seen(cx, "Expand sidebar · Unavailable"));
+    assert!(!seen(cx, "Expand sidebar"));
     assert!(!seen(cx, "Collapse sidebar"));
-    click(cx, "Expand sidebar");
+    click(cx, "Expand sidebar · Unavailable");
     assert!(!seen(cx, "rail-name:activity"));
-    assert!(seen(cx, "Expand sidebar"));
+    assert!(seen(cx, "Expand sidebar · Unavailable"));
 
     cx.simulate_resize(size(px(1440.0), px(900.0)));
     assert!(seen(cx, "rail-name:activity"));
@@ -364,14 +411,15 @@ fn narrow_sidebar_toggle_reflects_shown_state_without_changing_saved_choice(
     assert!(!seen(cx, "rail-name:activity"));
     assert!(seen(cx, "Expand sidebar"));
     cx.simulate_resize(size(px(1000.0), px(700.0)));
-    assert!(seen(cx, "Expand sidebar"));
-    click(cx, "Expand sidebar");
+    assert!(seen(cx, "Expand sidebar · Unavailable"));
+    click(cx, "Expand sidebar · Unavailable");
     cx.simulate_resize(size(px(1440.0), px(900.0)));
     assert!(!seen(cx, "rail-name:activity"));
     assert!(seen(cx, "Expand sidebar"));
 }
 
 #[gpui::test]
+#[allow(clippy::too_many_lines)]
 fn german_open_panels_scale_and_contain_text_at_150_percent(cx: &mut TestAppContext) {
     let _locale = LocaleGuard::lock("English");
     let (shell, cx) = common::open(cx, FixtureWorkspace::every_state());
@@ -407,33 +455,82 @@ fn german_open_panels_scale_and_contain_text_at_150_percent(cx: &mut TestAppCont
     );
 
     let mut failures = Vec::new();
-    for (win_w, win_h) in [(1440.0, 900.0), (1000.0, 700.0)] {
-        cx.simulate_resize(size(px(win_w), px(win_h)));
-        for (panel, title_label, collapse_label) in [
-            (Panel::Tasks, "Aufgabenbereich", "Aufgaben einklappen"),
-            (Panel::Activity, "Aktivitätsbereich", "Aktivität einklappen"),
-            (Panel::Knowledge, "Projektwissen", "Wissen einklappen"),
-        ] {
-            shell.update(cx, |shell, cx| {
-                if shell.session().panel() != Some(panel) {
-                    shell.toggle_panel(panel, cx);
-                }
+    for language in ["Deutsch", "English"] {
+        orbist_desktop::locale::choose(language);
+        for percent in [80, 150] {
+            cx.update(|window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.set_scale(Scale::Percent(percent), window, cx);
+                });
             });
-            cx.run_until_parked();
-            let col = cx.debug_bounds("panel-column").expect("panel column");
-            if col.left() < px(0.0) || col.right() > px(win_w) || col.bottom() > px(win_h) {
-                failures.push(format!("{panel:?}@{win_w}: column outside window {col:?}"));
-            }
-            for label in [title_label, collapse_label] {
-                match cx.debug_bounds(label) {
-                    Some(bounds)
-                        if bounds.left() >= col.left()
-                            && bounds.right() <= col.right()
-                            && bounds.top() >= col.top()
-                            && bounds.bottom() <= col.bottom() => {}
-                    other => failures.push(format!(
-                        "{panel:?}@{win_w}: {label} outside {col:?}: {other:?}"
-                    )),
+            for (win_w, win_h) in [(1440.0, 900.0), (1000.0, 700.0), (960.0, 640.0)] {
+                cx.simulate_resize(size(px(win_w), px(win_h)));
+                for (panel, title_key, name_key) in [
+                    (Panel::Tasks, "Tasks panel", "Tasks"),
+                    (Panel::Activity, "Activity panel", "Activity"),
+                    (Panel::Knowledge, "Project knowledge", "Knowledge"),
+                ] {
+                    shell.update(cx, |shell, cx| {
+                        if shell.session().panel() != Some(panel) {
+                            shell.toggle_panel(panel, cx);
+                        }
+                    });
+                    cx.run_until_parked();
+                    let col = cx.debug_bounds("panel-column").expect("panel column");
+                    let items = common::laid_out(cx);
+                    let title_label = orbist_desktop::locale::shown(title_key);
+                    let collapse_label = orbist_desktop::locale::fill(
+                        orbist_desktop::locale::shown("Collapse {title}"),
+                        &[("title", &orbist_desktop::locale::shown(name_key))],
+                    );
+                    if col.left() < px(0.0) || col.right() > px(win_w) || col.bottom() > px(win_h) {
+                        failures.push(format!(
+                            "{panel:?} {language} {percent}%@{win_w}: column outside window {col:?}"
+                        ));
+                    }
+                    for label in [title_label, collapse_label.as_str()] {
+                        let found = items
+                            .iter()
+                            .find(|(name, _)| name == label)
+                            .map(|(_, bounds)| *bounds);
+                        match found {
+                            Some(bounds)
+                                if bounds.left() >= col.left()
+                                    && bounds.right() <= col.right()
+                                    && bounds.top() >= col.top()
+                                    && bounds.bottom() <= col.bottom() => {}
+                            other => failures.push(format!(
+                                "{panel:?} {language} {percent}%@{win_w}: {label} outside {col:?}: {other:?}"
+                            )),
+                        }
+                    }
+                    let mut checked_rows = 0usize;
+                    for (label, bounds) in &items {
+                        let in_y = bounds.top() >= col.top() - px(1.0)
+                            && bounds.bottom() <= col.bottom() + px(1.0);
+                        let starts_in_col = bounds.left() >= col.left() - px(1.0)
+                            && bounds.left() < col.right() - px(1.0);
+                        if !in_y || !starts_in_col || label == "panel-column" {
+                            continue;
+                        }
+                        if label.starts_with("badge:") || label == "keycap" {
+                            continue;
+                        }
+                        checked_rows += 1;
+                        if bounds.right() > col.right() + px(1.0)
+                            || bounds.left() < col.left() - px(1.0)
+                            || bounds.bottom() > col.bottom() + px(1.0)
+                        {
+                            failures.push(format!(
+                                "{panel:?} {language} {percent}%@{win_w}: {label:?} overflows {col:?}: {bounds:?}"
+                            ));
+                        }
+                    }
+                    if checked_rows < 3 {
+                        failures.push(format!(
+                            "{panel:?} {language} {percent}%@{win_w}: only checked {checked_rows} items in {col:?}"
+                        ));
+                    }
                 }
             }
         }

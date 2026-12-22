@@ -253,6 +253,8 @@ pub struct Shell {
     recording: Option<Command>,
     key_test_mode: bool,
     key_test_result: Option<String>,
+    key_cleaned_notice: Option<String>,
+    key_cleaned_shown: bool,
     appearance_undo: Option<(Intent, crate::sources::Appearance)>,
     pub(super) themes_dir_override: Option<std::path::PathBuf>,
     pub(super) themes_catalog: crate::themes::ThemeCatalog,
@@ -355,6 +357,7 @@ impl Shell {
             .clone()
             .unwrap_or_else(crate::themes::themes_dir);
         let themes_catalog = crate::themes::load_dir(&initial_themes_dir);
+        let key_cleaned_notice = workspace.take_keymap_notice();
         let (session, resumed) = restored(workspace.as_ref(), &composer, window, cx);
         let mut shell = Self {
             talk: voice::Talk::default(),
@@ -398,6 +401,8 @@ impl Shell {
             recording: None,
             key_test_mode: false,
             key_test_result: None,
+            key_cleaned_notice,
+            key_cleaned_shown: false,
             appearance_undo: None,
             themes_dir_override,
             themes_catalog,
@@ -991,6 +996,12 @@ impl Shell {
         }
         self.recording = None;
         self.key_test_mode = false;
+        if self.session.overlay() == Some(&Overlay::Settings)
+            && self.pages.tab == SettingsTab::Keyboard
+            && self.key_cleaned_shown
+        {
+            self.key_cleaned_notice = None;
+        }
         self.pages.cloud.exported_kit = None;
         self.forms
             .recovery_kit
@@ -2264,6 +2275,11 @@ impl Shell {
         self.recording = None;
         self.key_test_mode = false;
         self.key_test_result = None;
+        if tab == SettingsTab::Keyboard {
+            self.key_cleaned_shown = true;
+        } else if self.key_cleaned_shown {
+            self.key_cleaned_notice = None;
+        }
         self.pages.open(tab, self.workspace.sources());
         self.refresh_device(cx);
         self.check_configuration(&Intent::Open(tab), cx);
@@ -2658,11 +2674,16 @@ impl Shell {
         if self.handle_theme_intent(intent, window, cx) {
             return;
         }
-        if matches!(intent, Intent::Open(_)) {
+        if let Intent::Open(tab) = intent {
             self.recording = None;
             self.key_test_mode = false;
             self.key_test_result = None;
             self.collision = None;
+            if *tab == SettingsTab::Keyboard {
+                self.key_cleaned_shown = true;
+            } else if self.key_cleaned_shown {
+                self.key_cleaned_notice = None;
+            }
         }
         if let Intent::MediaForm(kind) = intent {
             if kind.is_none()
@@ -3002,7 +3023,7 @@ impl Shell {
             }
         }
         if matches!(self.session.stage(), Stage::Viewer(_)) {
-            if spelled(keystroke) == primary_keystroke("s") {
+            if self.keymap.matches(Command::Save, &spelled(keystroke)) {
                 self.save_viewed(cx);
                 return;
             }
@@ -3214,6 +3235,11 @@ impl Shell {
                 cx.notify();
             }
             Command::Talk | Command::Abandon => unreachable!(),
+            Command::Save => {
+                if matches!(self.session.stage(), Stage::Viewer(_)) {
+                    self.save_viewed(cx);
+                }
+            }
             Command::Open => window.dispatch_action(Box::new(Open), cx),
             Command::Dismiss => self.dismiss(window, cx),
             Command::ZoomIn | Command::ZoomOut | Command::ResetZoom => {

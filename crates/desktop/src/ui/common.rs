@@ -174,8 +174,16 @@ pub fn keycap(text: impl Into<SharedString>) -> AnyElement {
     let selector = format!("badge:{key}");
     super::probe::note(&selector);
     div()
+        .absolute()
+        .top_0()
+        .right_0()
         .debug_selector(move || selector)
-        .child(full_keycap(key.to_owned()))
+        .child(
+            div()
+                .rounded(px(4.0))
+                .bg(theme::raised())
+                .child(full_keycap(key.to_owned())),
+        )
         .into_any_element()
 }
 

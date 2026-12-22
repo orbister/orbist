@@ -862,6 +862,7 @@ fn claims(card: &Card) -> Option<gpui::Div> {
 }
 
 fn reply(shell: &Shell) -> gpui::Stateful<gpui::Div> {
+    orbist_trace::skip!("Pure render of card reply input with live Open keycap");
     control("free-answer", Role::Group, tr!("Your own answer"))
         .flex_none()
         .h(px(34.0))
@@ -878,7 +879,7 @@ fn reply(shell: &Shell) -> gpui::Stateful<gpui::Div> {
                 .flex_1()
                 .child(Input::new(&shell.reply).appearance(false)),
         )
-        .child(keycap(keycap_for("enter")))
+        .child(keycap(shell.keymap.keycap(Command::Open)))
 }
 
 fn sheet(width: f32) -> gpui::Div {

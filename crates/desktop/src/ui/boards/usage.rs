@@ -241,7 +241,9 @@ fn savings_filter(source: usize, cx: &mut Context<Shell>) -> AnyElement {
     )
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn savings(board: &UsageBoard, source: usize, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Pure render of aggregated savings summary");
     let selected = board.savings.iter().filter(|row| match source {
         1 => row.hooks.is_empty(),
         2 => !row.hooks.is_empty(),
@@ -334,8 +336,10 @@ pub(super) fn savings(board: &UsageBoard, source: usize, cx: &mut Context<Shell>
         .child(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
+                .gap(px(8.0))
                 .child(heading(tr!("Estimated savings")))
                 .child(savings_filter(source, cx)),
         )
