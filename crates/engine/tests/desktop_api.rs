@@ -815,14 +815,19 @@ fn simulate_rule_has_no_side_effects_and_pinned_removed_holds_without_firing() {
     assert_eq!(run_rules(&mut engine, due_time + 1, &[]).unwrap(), []);
     let tomorrow = due_time + 86_400_000;
     assert!(rule_runs(&engine, id).unwrap()[0].missed);
-    assert_eq!(run_rules(&mut engine, tomorrow, &[]).unwrap().len(), 1);
+    let runs = run_rules(&mut engine, tomorrow, &[]).unwrap();
+    let [held] = runs.as_slice() else {
+        panic!("expected one held occurrence, got {runs:?}");
+    };
+    assert!(held.task.is_none());
+    assert_eq!(held.note, sim.held_reason);
     let edited = Rule {
         placement: RulePlacement::Auto,
         ..saved
     };
     save_rule_at(&mut engine, &edited, Some(tomorrow)).unwrap();
     assert!(
-        retry_rule_run(&mut engine, id, &tomorrow.to_string())
+        retry_rule_run(&mut engine, id, &held.occurrence)
             .unwrap_err()
             .to_string()
             .contains("approval")
