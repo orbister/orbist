@@ -2120,24 +2120,28 @@ mod proofs {
         assert!(node.on_vote_reply(&reply).unwrap());
         kani::cover!(node.authority() == Some(u64::MAX));
         assert_eq!(node.authority(), Some(generation));
+        assert!(node.state.leading);
+        assert_eq!(node.state.promised, generation);
         forget(node);
     }
 
     #[kani::proof]
     #[kani::unwind(3)]
-    #[kani::stub(super::Node::admit, witnessed_majority)]
+    #[kani::stub(orbist_domain::recovery::admit_promotion, no_promotion)]
     fn node_on_vote_reply__replayed_grant_after_election() {
         let generation: u64 = kani::any();
-        kani::assume(generation > 1);
         let mut node = candidate(generation);
+        node.state.leading = true;
         let reply = VoteReply {
-            node: "a".into(),
-            generation,
+            node: if kani::any() { "a" } else { "w" }.into(),
+            generation: kani::any(),
             ballot: Ballot::Granted,
         };
-        let elected = node.on_vote_reply(&reply).unwrap();
-        kani::cover!(elected);
+        kani::cover!(reply.generation == generation);
         assert!(!node.on_vote_reply(&reply).unwrap());
+        assert!(node.state.leading);
+        assert_eq!(node.state.promised, generation);
+        assert_eq!(node.volatile.votes.len(), 1);
         forget(node);
     }
 
