@@ -322,14 +322,6 @@ mod proofs {
 
     #[kani::proof]
     #[kani::unwind(2)]
-    fn plan_revision() {
-        let p = single(Waiting);
-        assert_eq!(p.revision(), p.revision);
-        std::mem::forget(p);
-    }
-
-    #[kani::proof]
-    #[kani::unwind(2)]
     fn plan_state() {
         let s = state();
         let p = single(s);
@@ -485,55 +477,6 @@ mod proofs {
         kani::cover!(before == u64::MAX - 1);
         std::mem::forget(p);
     }
-
-    #[kani::proof]
-    #[kani::unwind(2)]
-    fn plan_fail() {
-        let mut p = empty();
-        assert_eq!(p.fail(&id("a")), Err(PlanError::NotReady(id("a"))));
-        assert!(p.nodes.is_empty());
-        std::mem::forget(p);
-    }
-
-    #[kani::proof]
-    #[kani::unwind(2)]
-    fn plan_succeed() {
-        let mut p = empty();
-        assert_eq!(p.succeed(&id("a")), Err(PlanError::NotReady(id("a"))));
-        assert!(p.nodes.is_empty());
-        std::mem::forget(p);
-    }
-
-    #[kani::proof]
-    #[kani::unwind(2)]
-    fn plan_release() {
-        let mut p = empty();
-        assert!(p.release().is_empty());
-        assert!(p.nodes.is_empty());
-        std::mem::forget(p);
-    }
-
-    #[kani::proof]
-    #[kani::unwind(2)]
-    fn plan_block_descendants() {
-        let mut p = empty();
-        let revision = p.revision();
-        p.block_descendants();
-        assert_eq!(p.revision(), revision);
-        assert!(p.nodes.is_empty());
-        std::mem::forget(p);
-    }
-    #[kani::proof]
-    #[kani::unwind(2)]
-    fn invalidate_descendants() {
-        let old = single(Succeeded);
-        let mut new = BTreeMap::new();
-        super::invalidate_descendants(&old.nodes, &mut new, 2);
-        assert!(new.is_empty());
-        std::mem::forget(old);
-        std::mem::forget(new);
-    }
-
     #[kani::proof]
     #[kani::unwind(2)]
     fn node_same_inputs() {

@@ -13,6 +13,7 @@ use syn::{
 
 type Groups = BTreeMap<String, BTreeMap<String, Vec<String>>>;
 type Unrun = BTreeMap<String, String>;
+type Exempt = BTreeMap<String, Unrun>;
 
 struct Production {
     line: usize,
@@ -54,6 +55,18 @@ pub(super) fn check(root: &Path, args: &[OsString]) -> Result<bool, String> {
         .transpose()
         .map_err(|e| format!(".config/kani.toml [unrun]: {e}"))?
         .unwrap_or_default();
+    let switches: Unrun = table
+        .remove("kani-cfg")
+        .map(toml::Value::try_into)
+        .transpose()
+        .map_err(|e| format!(".config/kani.toml [kani-cfg]: {e}"))?
+        .unwrap_or_default();
+    let exempt: Exempt = table
+        .remove("exempt")
+        .map(toml::Value::try_into)
+        .transpose()
+        .map_err(|e| format!(".config/kani.toml [exempt]: {e}"))?
+        .unwrap_or_default();
     let groups: Groups = toml::Value::Table(table)
         .try_into()
         .map_err(|e| format!(".config/kani.toml: {e}"))?;
@@ -70,7 +83,8 @@ pub(super) fn check(root: &Path, args: &[OsString]) -> Result<bool, String> {
             if !packages.insert(package.clone()) {
                 return Err(format!("Duplicate Kani package: {package}"));
             }
-            clean &= check_package(root, &package, &targets, list, all)?;
+            let trivial = exempt.get(&package).cloned().unwrap_or_default();
+            clean &= check_package(root, &package, &targets, &trivial, list, all)?;
         }
     }
     if packages.is_empty() {
@@ -87,6 +101,11 @@ pub(super) fn check(root: &Path, args: &[OsString]) -> Result<bool, String> {
             "{listed} harnesses in packages without a Kani group are listed in [unrun] and are not proved"
         );
         clean &= problems.is_empty();
+        let problems = kani_switches(root, &switches)?;
+        for problem in &problems {
+            eprintln!("{problem}");
+        }
+        clean &= problems.is_empty();
     }
     if !clean {
         eprintln!(
@@ -100,6 +119,7 @@ fn check_package(
     root: &Path,
     package: &str,
     targets: &[String],
+    trivial: &Unrun,
     list: bool,
     all: bool,
 ) -> Result<bool, String> {
@@ -116,7 +136,18 @@ fn check_package(
         return Err(format!("{package}: empty or duplicate Kani targets"));
     }
     let strict = required.remove("*") || all;
+    let mut exempt: BTreeSet<&str> = trivial.keys().map(String::as_str).collect();
     let mut clean = true;
+    if !trivial.is_empty() && !targets.iter().any(|target| target == "*") {
+        eprintln!("{package}: [exempt] applies only to packages that require every function");
+        clean = false;
+    }
+    for (label, reason) in trivial {
+        if reason.trim().is_empty() {
+            eprintln!("{package}: [exempt] {label}: give the reason");
+            clean = false;
+        }
+    }
     let mut functions = 0;
     let mut harnesses = 0;
     let mut covered = 0;
@@ -142,7 +173,7 @@ fn check_package(
                 println!("{}", harness.name);
             }
         }
-        let (ok, count) = report(&shown, &file, &source, strict, &mut required);
+        let (ok, count) = report(&shown, &file, &source, strict, &mut required, &mut exempt);
         clean &= ok;
         covered += count;
     }
@@ -153,6 +184,10 @@ fn check_package(
     }
     for missing in required {
         eprintln!("{package}: unknown Kani target {missing}");
+        clean = false;
+    }
+    for stale in exempt {
+        eprintln!("{package}: [exempt] {stale} names no production function; delete the entry");
         clean = false;
     }
     eprintln!(
@@ -241,6 +276,65 @@ fn ungrouped_harnesses(
     Ok((problems, listed))
 }
 
+fn kani_switches(root: &Path, listed: &Unrun) -> Result<Vec<String>, String> {
+    let mut problems = Vec::new();
+    let mut stale: BTreeSet<&str> = listed.keys().map(String::as_str).collect();
+    for (path, reason) in listed {
+        if reason.trim().is_empty() {
+            problems.push(format!(".config/kani.toml [kani-cfg] {path}: give the reason"));
+        }
+    }
+    let mut paths = Vec::new();
+    sources(&root.join("crates"), &mut paths)?;
+    paths.sort();
+    for path in paths {
+        let shown = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if !shown.contains("/src/") {
+            continue;
+        }
+        let text = super::read_text(&path)?;
+        let lines: Vec<&str> = text.lines().map(str::trim).collect();
+        for (at, line) in lines.iter().enumerate() {
+            if !switches_on_kani(line) {
+                continue;
+            }
+            let attributes = lines[at + 1..].iter().take_while(|next| next.starts_with("#["));
+            let mut item = lines[at + 1..].iter().skip_while(|next| next.starts_with("#["));
+            let proof = attributes.into_iter().any(|next| *next == "#[kani::proof]")
+                || item.next().is_some_and(|next| {
+                    next.trim_start_matches("pub ").trim_start_matches("pub(crate) ") == "mod proofs {"
+                });
+            if proof {
+                continue;
+            }
+            if !stale.remove(shown.as_str()) && !listed.contains_key(&shown) {
+                problems.push(format!(
+                    "{shown}:{}: product code differs under Kani, so proofs would not check what runs. Prove a pure function that both builds call, or list {shown} in [kani-cfg] of .config/kani.toml with the reason",
+                    at + 1
+                ));
+            }
+        }
+    }
+    for path in stale {
+        problems.push(format!(
+            ".config/kani.toml [kani-cfg] {path}: the file no longer switches on Kani; delete the entry"
+        ));
+    }
+    Ok(problems)
+}
+
+fn switches_on_kani(line: &str) -> bool {
+    let attribute = line.starts_with("#[cfg(") || line.starts_with("#[cfg_attr(");
+    let inline = line.contains("cfg!(");
+    (attribute || inline)
+        && line.contains("kani")
+        && line != "#[cfg_attr(kani, derive(kani::Arbitrary))]"
+}
+
 fn proof_name(line: &str) -> Option<&str> {
     let rest = line
         .trim_start_matches("pub(crate) ")
@@ -303,6 +397,7 @@ fn report(
     file: &File,
     strict: bool,
     required: &mut BTreeSet<&str>,
+    exempt: &mut BTreeSet<&str>,
 ) -> (bool, usize) {
     let mut clean = true;
     for (line, message) in &file.errors {
@@ -334,7 +429,18 @@ fn report(
         clean = false;
     }
     for (index, function) in file.functions.iter().enumerate() {
-        let mandated = required.remove(format!("{relative}:{}", function.label).as_str());
+        let label = format!("{relative}:{}", function.label);
+        let mandated = required.remove(label.as_str());
+        if exempt.remove(label.as_str()) {
+            if covered.contains(&index) || mandated {
+                eprintln!(
+                    "{path}:{}: `{}` is in [exempt] but also has a harness or a named obligation; delete the exemption",
+                    function.line, function.label
+                );
+                clean = false;
+            }
+            continue;
+        }
         if covered.contains(&index) || !(strict || mandated) {
             continue;
         }
@@ -865,6 +971,32 @@ mod tests {
         assert_eq!(
             ungrouped_harnesses(root, &grouped, &unrun)?,
             (Vec::new(), 0)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn product_code_that_switches_on_kani_must_be_listed() -> Test {
+        let root = tempfile::tempdir()?;
+        let root = root.path();
+        write(
+            root,
+            "crates/core/src/lib.rs",
+            "#[cfg_attr(kani, derive(kani::Arbitrary))]\nstruct A;\n#[cfg(kani)]\nmod proofs {\n}\n#[cfg(kani)]\n#[kani::proof]\nfn case() {}\n",
+        )?;
+        write(root, "crates/core/src/store.rs", "#[cfg(not(kani))]\ntype Failure = u8;\n")?;
+        write(root, "crates/core/tests/model.rs", "#[cfg(kani)]\nfn helper() {}\n")?;
+        let mut listed = Unrun::new();
+        assert_eq!(
+            kani_switches(root, &listed)?,
+            ["crates/core/src/store.rs:1: product code differs under Kani, so proofs would not check what runs. Prove a pure function that both builds call, or list crates/core/src/store.rs in [kani-cfg] of .config/kani.toml with the reason"]
+        );
+        listed.insert("crates/core/src/store.rs".into(), "redb is not modeled".into());
+        assert!(kani_switches(root, &listed)?.is_empty());
+        listed.insert("crates/core/src/lib.rs".into(), "stale".into());
+        assert_eq!(
+            kani_switches(root, &listed)?,
+            [".config/kani.toml [kani-cfg] crates/core/src/lib.rs: the file no longer switches on Kani; delete the entry"]
         );
         Ok(())
     }

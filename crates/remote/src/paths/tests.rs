@@ -836,3 +836,28 @@ fn order_direct_addresses_matches_the_indexed_sort() {
         assert_eq!(order_direct_addresses(&addresses), reference);
     }
 }
+
+#[test]
+fn order_direct_addresses_handles_fifty_thousand_peer_addresses_quickly() {
+    let addresses: Vec<SocketAddr> = (0..50_000_u32)
+        .map(|at| {
+            let [_, b, c, d] = at.to_be_bytes();
+            let first = [10, 100, 8, 127][usize::from(d % 4)];
+            SocketAddr::from(([first, b, c, d], 1 + u16::from(d % 2)))
+        })
+        .collect();
+    let started = std::time::Instant::now();
+    let ordered = order_direct_addresses(&addresses);
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    let mut unique = addresses.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(ordered.len(), unique.len());
+    assert!(
+        ordered
+            .windows(2)
+            .all(|pair| classify_direct_address(pair[0]) <= classify_direct_address(pair[1]))
+    );
+    let doubled: Vec<SocketAddr> = addresses.iter().chain(&addresses).copied().collect();
+    assert_eq!(order_direct_addresses(&doubled), ordered);
+}

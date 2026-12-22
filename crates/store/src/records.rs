@@ -85,6 +85,8 @@ pub struct Export {
     pub records: Vec<Record>,
 }
 
+const MISPLACED: &str = "record address mismatch";
+
 fn damaged(error: &serde_json::Error) -> StoreError {
     StoreError::Damaged(error.to_string())
 }
@@ -93,7 +95,7 @@ fn decode(scope: Scope, key: &str, bytes: &[u8]) -> Result<Record, StoreError> {
     orbist_trace::skip!("Checks private stored data against its table address");
     let record: Record = serde_json::from_slice(bytes).map_err(|error| damaged(&error))?;
     if !record.matches_address(scope, key) {
-        return Err(StoreError::Damaged("record address mismatch".into()));
+        return Err(StoreError::Damaged(MISPLACED.into()));
     }
     Ok(record)
 }
@@ -181,7 +183,13 @@ pub(crate) fn read_prefix(
         if !scope.includes(prefix, entry_scope, entry_key) {
             break;
         }
-        records.push(decode(scope, entry_key, value.value())?);
+        match decode(scope, entry_key, value.value()) {
+            Ok(record) => records.push(record),
+            Err(StoreError::Damaged(reason)) if reason == MISPLACED => {
+                orbist_trace::event!("store.misplaced_record_skipped", "scope": scope.name());
+            }
+            Err(error) => return Err(error),
+        }
     }
     Ok(records)
 }
@@ -215,18 +223,22 @@ fn mismatched_records_cannot_escape_their_scope_or_redirect_deletion()
             store.lookup(Scope::Engine, "bad"),
             Err(StoreError::Damaged(_))
         ));
-        assert!(matches!(
-            store.export(&[Scope::Engine]),
-            Err(StoreError::Damaged(_))
-        ));
-        assert!(matches!(
+        assert_eq!(store.export(&[Scope::Engine])?.records, [keeper.clone()]);
+        assert!(store.export(&[Scope::Devices])?.records.is_empty());
+        assert_eq!(
             store.retain(
                 Scope::Engine,
-                5,
-                crate::Confirmation::Retain(Scope::Engine, 5)
-            ),
+                20,
+                crate::Confirmation::Retain(Scope::Engine, 20)
+            )?,
+            1
+        );
+        assert_eq!(store.lookup(Scope::Engine, "keep")?, None);
+        assert!(matches!(
+            store.lookup(Scope::Engine, "bad"),
             Err(StoreError::Damaged(_))
         ));
+        store.apply(&[Change::Put(keeper.clone())])?;
         assert_eq!(store.lookup(Scope::Engine, "keep")?.as_ref(), Some(&keeper));
     }
     Ok(())

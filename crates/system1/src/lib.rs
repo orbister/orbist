@@ -247,7 +247,6 @@ pub enum HookResult {
 
 mod compression;
 pub use compression::{compress, prune, relevance};
-#[cfg(not(kani))]
 use std::collections::BTreeSet;
 
 impl Default for Config {
@@ -506,33 +505,30 @@ pub fn select<'a>(
     if bank.validate().is_err() {
         return vec![];
     }
-    #[cfg(not(kani))]
     let prompt = prompt.to_lowercase();
-    #[cfg(not(kani))]
-    let score = {
-        let mut terms = BTreeSet::new();
-        terms.extend(prompt.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-'));
-        move |s: &Skill| {
-            let mut matches = BTreeSet::new();
-            matches.extend(
-                s.keywords
-                    .iter()
-                    .chain([&s.category])
-                    .map(|v| v.to_lowercase())
-                    .filter(|v| terms.contains(v.as_str())),
-            );
-            matches.len()
-        }
-    };
-    #[cfg(kani)]
-    let score = |s: &Skill| {
-        assert!(s.keywords.is_empty());
-        assert!(prompt.len() == 1 && prompt.as_bytes()[0].is_ascii_alphanumeric());
-        assert!(s.category.len() == 1 && s.category.is_ascii());
-        usize::from(prompt.eq_ignore_ascii_case(&s.category))
-    };
-    let mut ranked: Vec<_> = bank
-        .skills
+    let mut terms = BTreeSet::new();
+    terms.extend(prompt.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-'));
+    choose(&bank.skills, approved, max_bytes, |s| {
+        let mut matches = BTreeSet::new();
+        matches.extend(
+            s.keywords
+                .iter()
+                .chain([&s.category])
+                .map(|v| v.to_lowercase())
+                .filter(|v| terms.contains(v.as_str())),
+        );
+        matches.len()
+    })
+}
+
+fn choose<'a>(
+    skills: &'a [Skill],
+    approved: Option<&[String]>,
+    max_bytes: u32,
+    score: impl Fn(&Skill) -> usize,
+) -> Vec<&'a Skill> {
+    orbist_trace::skip!("Ranks approved skills by their scores within the byte budget");
+    let mut ranked: Vec<_> = skills
         .iter()
         .filter(|s| approved.is_none_or(|ids| ids.contains(&s.id)))
         .filter_map(|s| {
@@ -1362,6 +1358,10 @@ mod proofs {
         assert!(description_bank("a\t").validate().is_err());
     }
 
+    fn relevant(skill: &Skill) -> usize {
+        usize::from(skill.category == "t")
+    }
+
     fn selection_bank() -> Bank {
         Bank {
             version: 1,
@@ -1371,10 +1371,10 @@ mod proofs {
 
     #[kani::proof]
     #[kani::unwind(4)]
-    fn select__approved_and_relevant_needs_budget() {
+    fn choose__approved_and_relevant_needs_budget() {
         let bank = selection_bank();
         let budget: u32 = kani::any();
-        let result = super::select(&bank, "T", Some(&["a".into()]), budget);
+        let result = super::choose(&bank.skills, Some(&["a".into()]), budget, relevant);
         assert_eq!(result.len(), usize::from(budget >= 2));
         if let Some(skill) = result.first() {
             assert_eq!(skill.id, "a");
@@ -1398,10 +1398,10 @@ mod proofs {
 
     #[kani::proof]
     #[kani::unwind(4)]
-    fn select__approved_irrelevant() {
+    fn choose__approved_irrelevant() {
         let bank = selection_bank();
         let budget: u32 = kani::any();
-        let result = super::select(&bank, "s", Some(&["a".into()]), budget);
+        let result = super::choose(&bank.skills, Some(&["a".into()]), budget, |_| 0);
         assert!(result.is_empty());
         kani::cover!(result.is_empty() && budget > 2);
         std::mem::forget(result);
@@ -1410,20 +1410,14 @@ mod proofs {
 
     #[kani::proof]
     #[kani::unwind(4)]
-    fn select__unapproved_irrelevant() {
+    fn choose__unapproved_irrelevant() {
         let bank = selection_bank();
         let budget: u32 = kani::any();
-        let result = super::select(&bank, "s", Some(&["x".into()]), budget);
+        let result = super::choose(&bank.skills, Some(&["x".into()]), budget, |_| 0);
         assert!(result.is_empty());
         kani::cover!(result.is_empty() && budget > 2);
         std::mem::forget(result);
         std::mem::forget(bank);
-    }
-
-    #[kani::proof]
-    fn preset__the_terse_instruction_is_opt_in() {
-        let enabled = kani::any();
-        assert_eq!(super::preset(enabled).is_empty(), !enabled);
     }
 
     #[kani::proof]

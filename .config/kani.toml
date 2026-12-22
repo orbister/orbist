@@ -335,3 +335,20 @@ orbist-engine = [
 "crates/desktop/src/ui/boards/panels.rs:verify_visibility_cycle_returns_after_three_steps" = "orbist-desktop (GPUI) does not build under Kani; move the decision to a core crate (#329)"
 "crates/desktop/src/ui/boards/panels.rs:verify_stack_panel_rails_bounds" = "orbist-desktop (GPUI) does not build under Kani; move the decision to a core crate (#329)"
 "crates/desktop/src/ui/boards/panels.rs:verify_panel_layout_summary_counts_conserve_total" = "orbist-desktop (GPUI) does not build under Kani; move the decision to a core crate (#329)"
+
+[kani-cfg]
+"crates/store/src/lib.rs" = "Kani does not build redb's error type, so Kani builds name the database failure as an opaque error; no proved decision inspects it"
+"crates/trace/src/lib.rs" = "event! records nothing under Kani: recording takes a global lock and formats JSON, and no proved decision reads the recording"
+"crates/xtask/src/main.rs" = "Host-only checks (comments, locales, layout tests, capture comparison) use the lexer and image crates, which Kani builds leave out; none is a proved decision"
+
+[exempt.orbist-domain]
+"plan.rs:Plan::revision" = "Field getter"
+"plan.rs:Plan::succeed" = "Composes settle and release, whose decisions are proved (plan_settle, can_release); native tests in i01_delegation run it on real plans"
+"plan.rs:Plan::fail" = "Composes settle and block_descendants, whose decisions are proved (plan_settle, should_block); native tests in i01_delegation run it on real plans"
+"plan.rs:Plan::release" = "Applies the proved can_release to every node; the traversal is covered by native tests on real plans"
+"plan.rs:Plan::block_descendants" = "Applies the proved should_block until no node changes; the traversal is covered by native tests on real plans"
+"plan.rs:invalidate_descendants" = "Its only harness ran on an empty plan; same_inputs is proved and native revision tests cover the traversal"
+"projects.rs:ProjectNavigation::default" = "Delegates to ProjectNavigation::new, which is proved"
+
+[exempt.orbist-system1]
+"lib.rs:preset" = "Returns one of two constant strings"

@@ -524,15 +524,6 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(2)]
-    fn project_navigation_default() {
-        let nav = ProjectNavigation::default();
-        assert_eq!(nav.active(), nav.pinned_tab());
-        assert_eq!(nav.mru(), [Global]);
-        assert!(nav.projects.is_empty());
-    }
-
-    #[kani::proof]
     #[kani::unwind(3)]
     fn project_navigation_project() {
         let nav = registered(false);

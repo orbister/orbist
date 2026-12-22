@@ -242,22 +242,8 @@ fn ranked_by<T, U>(
     compare: impl Fn(&U, &U) -> Ordering,
 ) -> Vec<U> {
     orbist_trace::skip!("Pure filtering and ordering shared by placements and login selection");
-    let mut candidates = pool.into_iter().filter_map(eligible);
-    if candidates.size_hint().1.is_some_and(|count| count <= 2) {
-        let Some(a) = candidates.next() else {
-            return Vec::new();
-        };
-        let Some(b) = candidates.next() else {
-            return vec![a];
-        };
-        return if compare(&a, &b).is_gt() {
-            vec![b, a]
-        } else {
-            vec![a, b]
-        };
-    }
-    let mut ordered: Vec<_> = candidates.collect();
-    ordered.sort_unstable_by(compare);
+    let mut ordered: Vec<_> = pool.into_iter().filter_map(eligible).collect();
+    ordered.sort_by(compare);
     ordered
 }
 
@@ -364,6 +350,32 @@ fn check_eligibility(task: &Task<'_>, worker: &Worker<'_>) -> Result<Slots, Hold
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ranked_by_keeps_ties_in_pool_order_like_a_stable_sort() {
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        for size in 0..40 {
+            let pool: Vec<(u8, usize)> = (0..size)
+                .map(|at| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    (u8::try_from(seed % 3).unwrap_or_default(), at)
+                })
+                .collect();
+            let ranked = super::ranked_by(
+                pool.iter().copied(),
+                |entry| (entry.1 % 5 != 4).then_some(entry),
+                |a, b| a.0.cmp(&b.0),
+            );
+            let mut expected: Vec<_> = pool.iter().copied().filter(|entry| entry.1 % 5 != 4).collect();
+            expected.sort_by_key(|entry| entry.0);
+            assert_eq!(ranked, expected);
+            assert!(ranked.windows(2).all(|pair| pair[0].0 < pair[1].0 || pair[0].1 < pair[1].1));
+        }
+        let tied = super::ranked_by([(1, 'a'), (0, 'b'), (1, 'c'), (0, 'd'), (1, 'e')], Some, |a, b| a.0.cmp(&b.0));
+        assert_eq!(tied, [(0, 'b'), (0, 'd'), (1, 'a'), (1, 'c'), (1, 'e')]);
+    }
 
     const TASK: Task<'_> = Task {
         required_permissions: &["repo:read", "task:run"],
