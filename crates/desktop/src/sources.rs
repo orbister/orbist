@@ -472,6 +472,7 @@ impl PhoneRemovalError {
 
     #[must_use]
     pub const fn message_key(self) -> &'static str {
+        orbist_trace::skip!("Maps a phone removal error to its translation key");
         match self {
             Self::AlreadyGone => "This phone was already removed.",
             Self::StorageUnavailable => "The home could not record removing this phone.",
