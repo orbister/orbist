@@ -10,6 +10,9 @@
 
 #### Fixes
 
+- Orbist blocks managed agents from using owner privileges directly through their processes, children, tools or connections, but does not isolate programs outside its supervision under the same system user. Callers whose session cannot be confirmed are told to use a system terminal, an SSH session or the Orbist app. Local inspection shows only allowed fields. Agent evidence counts only for a designated command that succeeded, and never cancels an owner's confirmed check. Agents create tasks only in their own project, relaunch only their own children and plan only tasks they direct. Only the Global task the owner gave creates tasks in other projects or adds projects.
+- The service recognizes systemd user sessions and offers recovery advice for unverified launches. Crew steering and assignment follow task delegation. Linux preserves provider exit signals, and only run supervisors reap orphaned processes.
+
 - Independent reviews wait for an eligible account and recheck project access before sending a patch.
 - Delegated work uses its own project account binding. Shared accounts count each workspace run once across restarts.
 

@@ -206,6 +206,10 @@ pub struct CommandRecord {
     pub stopped: Option<Stop>,
     pub outputs: Vec<String>,
     #[serde(default)]
+    pub(super) last_success: Option<(u64, usize)>,
+    #[serde(default)]
+    pub(super) last_command: Option<Vec<u8>>,
+    #[serde(default)]
     pub limits: CommandLimits,
     #[serde(default)]
     pub notice: Option<String>,
@@ -240,6 +244,11 @@ fn key(task: &TaskId) -> String {
     format!("commands/{}", task.0)
 }
 
+pub(super) fn command_digest(command: &str) -> Vec<u8> {
+    orbist_trace::skip!("Pure digest so the record names a command without storing its text");
+    Sha256::digest(command.trim().as_bytes()).to_vec()
+}
+
 pub fn command_record(home: &Coordinator, task: &TaskId) -> Result<CommandRecord, ReplicaError> {
     Ok(journal::get(home, &key(task))?.unwrap_or_default())
 }
@@ -247,6 +256,20 @@ pub fn command_record(home: &Coordinator, task: &TaskId) -> Result<CommandRecord
 fn store(home: &mut Coordinator, task: &TaskId, record: &CommandRecord) -> Result<(), ToolError> {
     let change = journal::put(key(task), record)?;
     Ok(home.commit_with(None, &[change])?)
+}
+
+pub(crate) fn clear_command_success(
+    home: &mut Coordinator,
+    task: &TaskId,
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Begin each run with fresh verification while retaining prior outputs");
+    let mut record = command_record(home, task)?;
+    record.last_command = None;
+    if record.last_success.take().is_some() {
+        home.commit_with(None, &[journal::put(key(task), &record)?])
+            .map_err(|_| ReplicaError::Unreplicated)?;
+    }
+    Ok(())
 }
 
 pub fn allow_commands(home: &mut Coordinator, task: &TaskId, limit: u32) -> Result<(), ToolError> {
@@ -375,6 +398,9 @@ pub fn run_command(
             .map(|line| line.chars().take(120).collect::<String>())
             .reduce(|a, b| format!("{a}. {b}"));
         record.outputs.push(ran.output.clone());
+        let generation = super::generation(home, &task)?;
+        record.last_success = ran.succeeded.then_some((generation, record.outputs.len()));
+        record.last_command = ran.succeeded.then(|| command_digest(command));
         store(home, &task, &record)?;
     }
     orbist_trace::event!(
