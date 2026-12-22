@@ -275,21 +275,13 @@ pub fn decide_route_at(
 fn usable_options<'a>(
     journal: &impl Durable,
     options: &'a [RouteOption],
-    now: u64,
     skipped: &mut Vec<String>,
 ) -> Result<Vec<&'a RouteOption>, ReplicaError> {
-    orbist_trace::skip!("Both route selectors reject disabled, exhausted and unassigned options");
+    orbist_trace::skip!("Both route selectors reject disabled and unassigned options");
     let mut usable = Vec::new();
     for option in options {
         match withdrawn(journal, &option.account)? {
             Some(withdrawal) => skipped.push(withdrawal.reason().to_owned()),
-            None if matches!(
-                quota::standing(journal, &option.account, now.saturating_mul(1000))?.allowance,
-                Allowance::Fresh(0)
-            ) =>
-            {
-                skipped.push("Quota exhausted".to_owned());
-            }
             None if option.model.trim().is_empty() => skipped.push("Unassigned".to_owned()),
             None => usable.push(option),
         }
@@ -307,7 +299,7 @@ pub(crate) fn choose_route(
 ) -> Result<Option<Decision>, ReplicaError> {
     orbist_trace::skip!("Shared read-only route selection for dispatch and simulation");
     let mut skipped = Vec::new();
-    let mut usable = usable_options(journal, options, now, &mut skipped)?;
+    let mut usable = usable_options(journal, options, &mut skipped)?;
     let cache = prefer_resume(journal, task, now, &mut usable)?;
     let table = Table {
         rules: vec![Rule {
@@ -406,7 +398,7 @@ pub fn decide_route_with(
     let options = route_options(journal)?;
     let now = quota::wall_clock() / 1000;
     let mut skipped = Vec::new();
-    let mut usable = usable_options(journal, &options, now, &mut skipped)?;
+    let mut usable = usable_options(journal, &options, &mut skipped)?;
     orbist_trace::skip!("Route selection uses the same cache age as the default path");
     let cache = prefer_resume(journal, task, now, &mut usable)?;
     let Some(upstream) = usable.iter().find(|option| !option.local).copied() else {

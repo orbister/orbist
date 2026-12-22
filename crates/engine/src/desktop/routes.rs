@@ -344,12 +344,27 @@ fn route_choices(
             });
         }
     } else {
-        options.retain(|o| {
-            !connected
+        let now_ms = host::now().saturating_mul(1000);
+        let mut kept = Vec::new();
+        for option in options {
+            let is_connected = connected
                 .iter()
-                .any(|account| account.sign_in.identity == o.account)
-                || usable.iter().any(|login| login.identity == o.account)
-        });
+                .any(|account| account.sign_in.identity == option.account);
+            if is_connected && !usable.iter().any(|login| login.identity == option.account) {
+                continue;
+            }
+            if !is_connected
+                && matches!(
+                    execution::standing(&Journal(home), &option.account, now_ms)?.allowance,
+                    Allowance::Fresh(0)
+                )
+            {
+                rejected.push((option.account, "Quota exhausted".to_owned()));
+                continue;
+            }
+            kept.push(option);
+        }
+        options = kept;
     }
     Ok(RouteChoices { options, rejected })
 }

@@ -441,4 +441,57 @@ mod tests {
             Some("TimedOut: wall clock")
         );
     }
+
+    fn has_non_test_call(source: &str, name: &str) -> bool {
+        let body = source.split("#[cfg(test)]").next().unwrap_or(source);
+        let pattern = format!("{name}(");
+        let def_pattern = format!("fn {name}");
+        body.lines().any(|line| {
+            let trimmed = line.trim();
+            if trimmed.starts_with(&def_pattern)
+                || trimmed.starts_with(&format!("pub fn {name}"))
+                || trimmed.starts_with(&format!("pub(crate) fn {name}"))
+                || trimmed.starts_with(&format!("pub(super) fn {name}"))
+            {
+                return false;
+            }
+            let Some(at) = trimmed.find(&pattern) else {
+                return false;
+            };
+            at == 0
+                || !trimmed.as_bytes()[at - 1].is_ascii_alphanumeric()
+                    && trimmed.as_bytes()[at - 1] != b'_'
+        })
+    }
+
+    #[test]
+    fn policy_functions_have_production_callers() {
+        let limits_rs = include_str!("limits.rs");
+        let host_rs = include_str!("../desktop/host.rs");
+        let machine_rs = include_str!("../desktop/machine.rs");
+        let routes_rs = include_str!("../desktop/routes.rs");
+        let cards_rs = include_str!("../desktop/cards.rs");
+        let pools_rs = include_str!("pools.rs");
+        let explain_rs = include_str!("explain.rs");
+        assert!(has_non_test_call(limits_rs, "check_budget"));
+        assert!(
+            has_non_test_call(host_rs, "budget_status")
+                && has_non_test_call(machine_rs, "budget_status")
+        );
+        assert!(
+            has_non_test_call(host_rs, "hold_reason")
+                && has_non_test_call(machine_rs, "hold_reason")
+        );
+        assert!(has_non_test_call(cards_rs, "switch_offer"));
+        assert!(has_non_test_call(pools_rs, "can_switch_held"));
+        assert!(has_non_test_call(host_rs, "switch_held_account"));
+        assert!(
+            has_non_test_call(explain_rs, "choose_route")
+                && has_non_test_call(routes_rs, "choose_route")
+        );
+        assert!(!has_non_test_call(
+            "fn uncalled() {}\n#[cfg(test)]\nmod tests { fn t() { uncalled(); } }",
+            "uncalled"
+        ));
+    }
 }
