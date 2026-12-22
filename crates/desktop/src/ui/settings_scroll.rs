@@ -232,15 +232,16 @@ mod tests {
 
     #[gpui::test]
     fn controls_outside_settings_keep_their_own_focus(cx: &mut gpui::TestAppContext) {
+        let id = ElementId::from("Reset");
         cx.update(|cx| {
             for _frame in 0..3 {
-                let _button = reveal_tab_stop(gpui::div().id("Meter"), "Meter", cx);
+                let _button = reveal_tab_stop(gpui::div().id(id.clone()), id.clone(), cx);
             }
             let registry = cx.default_global::<FocusRegistry>();
             assert!(registry.handles.is_empty());
             assert!(registry.seen.is_empty());
             begin_page(SettingsTab::Devices, cx);
-            let _button = reveal_tab_stop(gpui::div().id("Meter"), "Meter", cx);
+            let _button = reveal_tab_stop(gpui::div().id(id.clone()), id.clone(), cx);
             end_page(cx);
             assert_eq!(cx.default_global::<FocusRegistry>().handles.len(), 1);
         });
