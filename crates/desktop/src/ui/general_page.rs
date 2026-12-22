@@ -1,4 +1,4 @@
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
+use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div, px};
 
 use super::Shell;
 use super::boards;
@@ -15,23 +15,36 @@ fn line(
     controls: Vec<AnyElement>,
 ) -> AnyElement {
     orbist_trace::skip!("Renders one General row without mutating state");
+    let is_duration = label == tr!("How long to keep working files");
     let mut row = div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(12.0))
         .min_h(px(52.0))
         .px(px(16.0))
-        .py(px(8.0))
+        .py(px(10.0))
         .child(icon(name, 16.0, theme::quiet()))
         .child(
             div()
                 .flex_1()
-                .min_w_0()
+                .min_w(if is_duration {
+                    size_of(260.0)
+                } else {
+                    size_of(150.0)
+                })
                 .flex()
                 .flex_col()
                 .gap(px(3.0))
                 .child(
                     div()
+                        .debug_selector(move || {
+                            if is_duration {
+                                "working-files-duration-label".to_owned()
+                            } else {
+                                format!("general-label-{name}")
+                            }
+                        })
                         .text_size(size_of(14.0))
                         .text_color(theme::text())
                         .child(label.to_owned()),
@@ -63,9 +76,12 @@ fn toggle(
     orbist_trace::skip!("Draws a switch or the reason the control is unavailable");
     let (name, label, first) = row;
     let control = match &state.unsupported {
-        Some(reason) => boards::label(format!("{label}: {reason}"))
-            .child(mono(reason.clone(), 12.0).text_color(theme::muted()))
-            .into_any_element(),
+        Some(reason) => {
+            let reason = rust_i18n::t!(reason.as_str()).into_owned();
+            boards::label(format!("{label}: {reason}"))
+                .child(mono(reason, 12.0).text_color(theme::muted()))
+                .into_any_element()
+        }
         None => boards::switch(label, state.on, Intent::General(choice(!state.on)), cx),
     };
     line(name, label, None, first, vec![control])
@@ -122,13 +138,40 @@ fn working_files(view: &GeneralView, cx: &mut Context<Shell>) -> AnyElement {
                 ),
                 false,
                 vec![
-                    boards::label(format!("{how}, {}", days_label(view.keep_days)))
-                        .child(mono(days_label(view.keep_days), 12.0))
+                    div()
+                        .debug_selector(|| "working-files-duration-segmented".to_owned())
+                        .child(boards::segmented(how, options, picked, cx))
                         .into_any_element(),
-                    boards::segmented(how, options, picked, cx),
                 ],
             ),
         ],
+    )
+}
+
+fn confirmations(view: &GeneralView, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!(
+        "Draws user confirmation preferences before destructive or service actions"
+    );
+    let retry = tr!("Ask before restarting while work runs");
+    card(
+        tr!("Confirmations"),
+        vec![line(
+            "shield",
+            retry,
+            Some(
+                tr!("Ask for confirmation before pausing active tasks to restart the service")
+                    .to_owned(),
+            ),
+            true,
+            vec![boards::switch(
+                retry,
+                view.confirm_before_retry,
+                Intent::General(GeneralChoice::ConfirmBeforeRetry(
+                    !view.confirm_before_retry,
+                )),
+                cx,
+            )],
+        )],
     )
 }
 
@@ -196,6 +239,7 @@ pub fn sections(shell: &Shell, view: &GeneralView, cx: &mut Context<Shell>) -> V
             ],
         ),
         working_files(view, cx),
+        confirmations(view, cx),
         policy(shell),
     ]
 }

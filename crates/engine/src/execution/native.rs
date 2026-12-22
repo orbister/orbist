@@ -2191,10 +2191,10 @@ impl Drop for Driver {
         if self.stopped {
             return;
         }
-        if self.child.kill().is_err() {
-            drop(self.child.inner_mut().kill());
-            drop(self.child.wait());
+        if self.child.start_kill().is_err() {
+            drop(self.child.inner_mut().start_kill());
         }
+        drop(self.child.inner_mut().wait());
     }
 }
 
@@ -2799,6 +2799,39 @@ mod limits_tests {
         assert!(
             !proc_is_alive(escaped_pid),
             "escaped child {escaped_pid} must be stopped"
+        );
+    }
+}
+
+#[cfg(test)]
+mod driver_tests {
+    use super::*;
+
+    #[test]
+    fn dropping_a_finished_driver_never_waits_for_a_consumed_job_message() {
+        let mut command = Command::new(env::current_exe().unwrap());
+        command
+            .args(["--list", "--format", "terse"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut driver = Driver::spawn(command).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while driver.success().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "the probe child never exited");
+            thread::sleep(Duration::from_millis(5));
+        }
+        for _ in 0..16 {
+            driver.success().unwrap();
+        }
+        let (dropped, done) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            drop(driver);
+            dropped.send(()).ok();
+        });
+        assert!(
+            done.recv_timeout(Duration::from_secs(30)).is_ok(),
+            "dropping a finished driver hung"
         );
     }
 }

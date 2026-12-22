@@ -115,9 +115,9 @@ fn monitor(
         .stderr(stderr.try_clone()?)
         .stdin(std::process::Stdio::null());
     let mut driver = crate::execution::Driver::spawn(child)?;
-    let root = Pid::from_u32(driver.0.id());
+    let root = Pid::from_u32(driver.child.id());
     if let Some(observer) = observer {
-        (observer.started)(driver.0.id());
+        (observer.started)(driver.child.id());
     }
     let start = Instant::now();
     let mut peak = 0;

@@ -3410,6 +3410,8 @@ mod tests {
             directory: None,
             attempt: None,
             stop_requested: false,
+            stopped: false,
+            has_checkpoint: false,
             pending_children: 0,
             device: None,
         });
