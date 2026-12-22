@@ -350,8 +350,13 @@ async fn respond(host: &impl Backend, pin: &str, mut frame: Value) -> Result<Val
             }
             Ok(match host.invoke(pin.to_owned(), id, channel, args).await {
                 Ok(value) => json!({"t":"result","id":id,"ok":true,"value":value}),
-                Err(_) => {
-                    json!({"t":"result","id":id,"ok":false,"error":{"message":"Request unavailable or refused."}})
+                Err(error) => {
+                    let message = error.to_string();
+                    if let Some(reason) = message.strip_prefix("desktop-only:") {
+                        json!({"t":"result","id":id,"ok":false,"error":{"code":"desktop_only","message":reason}})
+                    } else {
+                        json!({"t":"result","id":id,"ok":false,"error":{"message":"Request unavailable or refused."}})
+                    }
                 }
             })
         }

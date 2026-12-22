@@ -1817,6 +1817,8 @@ mod tests {
             update: update.to_owned(),
             risk: None,
             command: None,
+            created_at: None,
+            folder: None,
         }
     }
 

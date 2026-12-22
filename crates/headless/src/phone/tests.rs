@@ -1594,31 +1594,51 @@ async fn approvals_are_refused_and_asking_task_rejects_working_only_steer() -> a
     home.service.run_with_service(move |coordinator, _| {
         let ask = orbist_engine::execution::Ask {
             tool: "request_approval".to_owned(),
-            detail: "Run rm -rf".to_owned(),
+            detail: "Run rm -rf\u{202E}\\u{202E}".to_owned(),
         };
         orbist_engine::desktop::request_approval(coordinator, &approval_task, &ask).unwrap();
+        let view = crate::view::read(coordinator).unwrap();
+        assert_eq!(
+            view.approvals[0].command.as_deref(),
+            Some(r"Run rm -rf\u{202E}\\u{202E}")
+        );
     });
 
     let cards = invoke(&mut ws, 2, "inf:cards:list", json!([])).await["value"]
         .as_array()
         .cloned()
         .unwrap();
-    let card_id = cards
+    let card = cards
         .iter()
-        .find(|c| c["taskId"] == task_id && c["title"] == "Approval")
-        .expect("approval card")["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+        .find(|c| c["taskId"] == task_id && c["cardKind"] == "approval")
+        .expect("approval card");
+    let card_id = card["id"].as_str().unwrap().to_owned();
+    assert_eq!(card["taskTitle"], "needs approval");
+    assert_eq!(card["taskKey"], format!("global-{task_id}"));
+    assert_eq!(card["projectId"], "global");
+    assert_eq!(card["replies"], false);
+    assert_eq!(card["approvalOnlyOnComputer"], true);
+    assert_eq!(card["command"], r"Run rm -rf\u{202E}\\u{202E}");
+    assert!(card["risk"].as_str().is_some_and(|r| !r.is_empty()));
+    assert!(card["createdAt"].as_u64().is_some_and(|at| at > 0));
+    let title = card["title"].as_str().unwrap();
+    assert!(
+        title.starts_with("Approve on ") && title.ends_with(": needs approval"),
+        "unexpected approval title: {title}"
+    );
 
-    assert_eq!(
-        invoke(&mut ws, 3, "inf:cards:reply", json!([card_id, "approve"])).await["ok"],
-        false
+    let reply = invoke(&mut ws, 3, "inf:cards:reply", json!([card_id, "approve"])).await;
+    assert_eq!(reply["ok"], false);
+    assert_eq!(reply["error"]["code"], "desktop_only");
+    let reply_msg = reply["error"]["message"].as_str().unwrap();
+    assert!(
+        reply_msg.contains("Commands can only be approved on the computer.")
+            && reply_msg.contains("Open Orbist on "),
+        "unexpected desktop-only reply message: {reply_msg}"
     );
-    assert_eq!(
-        invoke(&mut ws, 4, "inf:cards:act", json!([card_id, "approve"])).await["ok"],
-        false
-    );
+    let act = invoke(&mut ws, 4, "inf:cards:act", json!([card_id, "approve"])).await;
+    assert_eq!(act["ok"], false);
+    assert_eq!(act["error"]["code"], "desktop_only");
     assert_eq!(
         invoke(&mut ws, 5, "inf:task:steer", json!([task_id, "proceed"])).await["ok"],
         false

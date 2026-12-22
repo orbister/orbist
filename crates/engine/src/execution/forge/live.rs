@@ -205,6 +205,8 @@ impl Release {
             lead,
             risk: None,
             command: None,
+            created_at: None,
+            folder: None,
         }
     }
 }

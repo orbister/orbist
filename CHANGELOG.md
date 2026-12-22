@@ -50,6 +50,7 @@
 
 #### Fixes
 
+- **Show real task titles, times and read-only approval details on phones** — Waiting cards on Android and iOS now carry the task title, key, project, kind and real creation time instead of generic labels dated 1 January 1970. Missing, zero or invalid times hide the date, and future timestamps are treated as now when ordering cards. The computer checks routing IDs and drops cards with invalid IDs. It masks registered secrets and recognized credentials in display fields, escapes hidden characters, and sends an omitted-byte count for each shortened field. Approval cards include the lead message. Execution approval cards remain desktop-only: phones show no reply input and display the command, risk, computer, folder and where to approve it.
 - **Move projects from every workspace** — Moving your home to another computer now includes projects from every workspace, not only the open one.
 
 ### Cloud

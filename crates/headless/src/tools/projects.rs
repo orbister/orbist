@@ -207,6 +207,8 @@ pub(super) fn handle(
                     update: format!("{id}/{}", view::millis()),
                     risk: None,
                     command: None,
+                    created_at: None,
+                    folder: None,
                 },
             )
             .map_err(text)?;

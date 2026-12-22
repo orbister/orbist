@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="approval_card_title_with_task">%1$sで承認: %2$s</string>
+    <string name="approval_card_title_no_task">%1$sで承認</string>
+    <string name="approval_card_desktop_only">コマンドはコンピューター上でのみ承認できます。</string>
+    <string name="approval_card_command_missing">コマンドは指定されていません</string>
+    <string name="approval_card_risk_read_only">読み取りのみ</string>
+    <string name="approval_card_risk_writes">ファイルを書き込みます</string>
+    <string name="approval_card_risk_network">ネットワークを使用します</string>
+    <string name="approval_card_risk_secrets">シークレットを読み取ります</string>
+    <string name="approval_card_risk_unknown">リスク不明</string>
+    <string name="card_outcome_done">完了</string>
+    <string name="card_outcome_failed">失敗</string>
+    <string name="card_time_just_now">たった今</string>
+    <string name="card_time_minutes_ago">%1$d分前</string>
+    <string name="card_time_hours_ago">%1$d時間前</string>
+    <string name="card_time_days_ago">%1$d日前</string>
+    <string name="approval_card_truncated_bytes">%1$s バイトは表示されていません。全文はコンピューターにあります。</string>
+</resources>

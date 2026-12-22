@@ -273,18 +273,33 @@ object PhoneConversation {
         }
     }
 
-    /** A card's kind as a round names it (`cardPresentation`): a note has no buttons, a host's card asks for attention. */
-    fun presentation(card: PhoneCard): String =
-        if (card.actions.isEmpty()) "note" else if (card.author == "host") "attention" else "decision"
+    /** A card's kind as a round names it (`cardPresentation`), using `cardKind` when the coordinator sends it. */
+    fun presentation(card: PhoneCard): String = when (card.cardKind) {
+        "approval", "attention", "consent" -> "attention"
+        "question", "merge" -> "decision"
+        "outcome", "evidence", "whats_new", "drift", "unknown" -> "note"
+        else -> if (card.isApprovalOnlyOnComputer) "attention"
+        else if (card.actions.isEmpty()) "note"
+        else if (card.author == "host") "attention"
+        else "decision"
+    }
 
     /**
      * Cards waiting on the captain, newest first: every live card the computer shows, those put aside included; a card
      * its author ended, or one still waiting on its author's first close-out, waits on nothing of theirs (`onStage`).
      * The project focus leaves out the cards it holds off Home (`PhoneProjectFocus.holdsBack`).
      */
-    fun waiting(cards: List<PhoneCard>, focus: String? = null, board: PhoneBoard? = null): List<PhoneCard> =
+    fun waiting(
+        cards: List<PhoneCard>,
+        focus: String? = null,
+        board: PhoneBoard? = null,
+        nowMs: Long = System.currentTimeMillis(),
+    ): List<PhoneCard> =
         cards.filter { (it.awaiting == null || it.sentBackAt != null) && it.value["ended"].isNull && !PhoneProjectFocus.holdsBack(it, focus, board) }
-            .sortedByDescending { it.value["createdAt"].numeric ?: 0.0 }
+            .sortedWith(
+                compareByDescending<PhoneCard> { PhoneCardDetails.orderTimestampMs(it.createdAtMs, nowMs) }
+                    .thenBy { card -> card.createdAtMs?.let { PhoneCardDetails.isFuture(it, nowMs) } == true },
+            )
 
     /**
      * Searches loaded rounds across visible words, non-withdrawn replies, cards and answers (case-insensitive, ignoring

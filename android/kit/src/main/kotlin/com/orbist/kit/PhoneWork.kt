@@ -853,7 +853,13 @@ data class PhoneBoard(
          * shows its record instead, since its card names no task and offers no way to it on the phone yet (INF-2928,
          * INF-2941).
          */
-        fun opening(task: PhoneTask, `in`: List<PhoneCard>, back: Set<String> = emptySet(), canChange: Boolean): PhoneRowOpening {
+        fun opening(
+            task: PhoneTask,
+            `in`: List<PhoneCard>,
+            back: Set<String> = emptySet(),
+            canChange: Boolean,
+            nowMs: Long = System.currentTimeMillis(),
+        ): PhoneRowOpening {
             val stack = `in`.filter { card ->
                 (card.taskId == task.id || card.id == task.waitingCardId) &&
                     (card.awaiting == null || card.sentBackAt != null) && (!card.minimized || card.id in back)
@@ -865,10 +871,15 @@ data class PhoneBoard(
             if (waiting == null && task.status == "open" && canChange && (step == "ready" || step == "deferred")) {
                 return PhoneRowOpening.showCard
             }
-            fun created(card: PhoneCard): Double = card.value["createdAt"].numeric ?: 0.0
+            fun created(card: PhoneCard): Long = PhoneCardDetails.orderTimestampMs(card.createdAtMs, nowMs)
+            fun isFuture(card: PhoneCard): Boolean = card.createdAtMs?.let { PhoneCardDetails.isFuture(it, nowMs) } == true
             var newest: PhoneCard? = null
             for (card in stack) {
-                val later = newest?.let { created(card) > created(it) } ?: true
+                val later = newest?.let { prev ->
+                    val ct = created(card)
+                    val pt = created(prev)
+                    ct > pt || (ct == pt && !isFuture(card) && isFuture(prev))
+                } ?: true
                 if (later && card.value["status"].text != "streaming" && card.value["ended"].isNull) newest = card
             }
             val shown = waiting ?: newest ?: return PhoneRowOpening.record

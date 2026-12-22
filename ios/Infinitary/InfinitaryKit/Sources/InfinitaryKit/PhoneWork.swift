@@ -495,7 +495,13 @@ public struct PhoneBoard: Decodable, Sendable {
     /// captain put off, shown again only by a phone that can make changes; the newest card the task owns or waits on that
     /// is on the stack, finished being written and not ended; then the task's record. A first mate question shows its
     /// record instead, since its card names no task and offers no way to it on the phone yet (INF-2928, INF-2941).
-    public static func opening(_ task: PhoneTask, in cards: [PhoneCard], back: Set<String> = [], canChange: Bool) -> PhoneRowOpening {
+    public static func opening(
+        _ task: PhoneTask,
+        in cards: [PhoneCard],
+        back: Set<String> = [],
+        canChange: Bool,
+        nowMs: Double = Date().timeIntervalSince1970 * 1000
+    ) -> PhoneRowOpening {
         let stack = cards.filter { card in
             (card.taskID == task.id || card.id == task.waitingCardId)
                 && (card.awaiting == nil || card.sentBackAt != nil) && (!card.minimized || back.contains(card.id))
@@ -506,9 +512,16 @@ public struct PhoneBoard: Decodable, Sendable {
            let state = task.requiredAction?.state, state == "ready" || state == "deferred" {
             return .showCard
         }
-        func created(_ card: PhoneCard) -> Double { card.value["createdAt"].numeric ?? 0 }
+        func created(_ card: PhoneCard) -> Double { PhoneCardDetails.orderTimestampMs(card.createdAtMs, nowMs: nowMs) }
+        func isFuture(_ card: PhoneCard) -> Bool {
+            card.createdAtMs.map { PhoneCardDetails.isFuture($0, nowMs: nowMs) } ?? false
+        }
         let newest = stack.reduce(nil as PhoneCard?) { newest, card in
-            let later = newest.map { created(card) > created($0) } ?? true
+            let later = newest.map { prev in
+                let ct = created(card)
+                let pt = created(prev)
+                return ct > pt || (ct == pt && !isFuture(card) && isFuture(prev))
+            } ?? true
             return later && card.value["status"].text != "streaming" && card.value["ended"] == .null ? card : newest
         }
         guard let shown = waiting ?? newest else { return .record }

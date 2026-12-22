@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="approval_card_title_with_task">在 %1$s 上批准：%2$s</string>
+    <string name="approval_card_title_no_task">在 %1$s 上批准</string>
+    <string name="approval_card_desktop_only">命令只能在电脑上批准。</string>
+    <string name="approval_card_command_missing">未提供命令</string>
+    <string name="approval_card_risk_read_only">仅读取</string>
+    <string name="approval_card_risk_writes">写入文件</string>
+    <string name="approval_card_risk_network">使用网络</string>
+    <string name="approval_card_risk_secrets">读取密钥</string>
+    <string name="approval_card_risk_unknown">风险未知</string>
+    <string name="card_outcome_done">已完成</string>
+    <string name="card_outcome_failed">已失败</string>
+    <string name="card_time_just_now">刚刚</string>
+    <string name="card_time_minutes_ago">%1$d分钟前</string>
+    <string name="card_time_hours_ago">%1$d小时前</string>
+    <string name="card_time_days_ago">%1$d天前</string>
+    <string name="approval_card_truncated_bytes">有 %1$s 字节未显示。电脑上有完整内容。</string>
+</resources>

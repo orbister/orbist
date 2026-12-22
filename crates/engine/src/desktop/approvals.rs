@@ -103,7 +103,23 @@ pub struct Approval {
     pub risk: String,
     #[serde(default)]
     pub command: String,
+    #[serde(default)]
+    pub created_at: u64,
     operation: Operation,
+}
+
+impl Approval {
+    #[must_use]
+    pub fn folder(&self) -> &str {
+        orbist_trace::skip!("Read-only accessor for the approval working directory");
+        &self.operation.scope
+    }
+
+    #[must_use]
+    pub fn display_folder(&self) -> String {
+        orbist_trace::skip!("Visible-escaped working directory for desktop and phone display");
+        host::escape_one_line(&host::scrubbed(&self.operation.scope))
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -291,6 +307,7 @@ pub fn request_approval(
                 summary,
                 risk,
                 command,
+                created_at: journal::recorded_ms().unwrap_or_default(),
                 operation,
             };
             keep(home, &approval, None)?;
@@ -501,6 +518,7 @@ pub fn approve_proxy(
                 ),
                 risk: "writes".to_owned(),
                 command: host::scrubbed(server),
+                created_at: journal::recorded_ms().unwrap_or_default(),
                 operation,
             };
             keep(home, &approval, None)?;

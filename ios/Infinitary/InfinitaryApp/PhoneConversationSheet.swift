@@ -380,10 +380,17 @@ struct PhoneConversationSheet: View {
                 if !waiting.isEmpty {
                     section(PhoneMessages.shellConversationWaitingOnYou(), id: "waiting") {
                         ForEach(waiting) { card in
-                            PhoneConversationTile(id: card.id, title: card.title,
-                                                  presentation: PhoneConversation.presentation(card), taskKey: nil, open: openCard)
-                            Text(PhoneConversationTime.when(card.value["createdAt"].numeric ?? 0))
-                                .font(PhoneFont.caption).foregroundStyle(PhoneTheme.muted)
+                            PhoneConversationTile(
+                                id: card.id,
+                                title: ApprovalCardStrings.title(card, sessionComputer: session.mac.name),
+                                presentation: PhoneConversation.presentation(card),
+                                taskKey: card.taskKey.map { key in card.truncatedBytes("taskKey").map { "\(key) · \(ApprovalCardStrings.notice($0))" } ?? key },
+                                open: openCard,
+                                accessibilityDescription: ApprovalCardStrings.accessibilityLabel(card)
+                            )
+                            if let when = PhoneConversationTime.when(card.createdAtMs) {
+                                Text(when).font(PhoneFont.caption).foregroundStyle(PhoneTheme.muted)
+                            }
                         }
                     }
                 }
@@ -392,7 +399,11 @@ struct PhoneConversationSheet: View {
                         ForEach(answered, id: \.card.id) { answered in
                             PhoneConversationTile(id: answered.card.id, title: answered.card.title,
                                                   presentation: answered.card.presentation, taskKey: answered.card.taskKey, open: openCard)
-                            Text("\(answered.round.kind == .choice ? PhoneMessages.shellConversationYouChose(label: answered.round.you) : PhoneMessages.shellConversationYouReplied(words: answered.round.cue)) · \(PhoneConversationTime.when(answered.at))")
+                            let act = answered.round.kind == .choice
+                                ? PhoneMessages.shellConversationYouChose(label: answered.round.you)
+                                : PhoneMessages.shellConversationYouReplied(words: answered.round.cue)
+                            let line = PhoneConversationTime.when(answered.at).map { "\(act) · \($0)" } ?? act
+                            Text(line)
                                 .font(PhoneFont.caption).foregroundStyle(PhoneTheme.muted).lineLimit(2)
                         }
                     }
@@ -425,7 +436,7 @@ struct PhoneConversationSheet: View {
                     .foregroundStyle(borderColor)
                     .lineLimit(2)
                 Spacer(minLength: PhoneTheme.space2)
-                Text(PhoneConversationTime.when(Double(ask.createdAtMs)))
+                Text(PhoneConversationTime.pending(Double(ask.createdAtMs)))
                     .font(PhoneFont.mono)
                     .foregroundStyle(PhoneTheme.muted)
             }
@@ -583,6 +594,10 @@ struct PhoneConversationSheet: View {
 
 /// Day and time words for the Conversation, in the phone's own formats.
 enum PhoneConversationTime {
+    static func pending(_ at: Double) -> String {
+        when(at) ?? String(localized: "pending_time_unknown", table: "Workspace")
+    }
+
     static func day(_ at: Double) -> String {
         let date = Date(timeIntervalSince1970: at / 1000)
         if Calendar.current.isDateInToday(date) { return PhoneMessages.shellConversationToday() }
@@ -596,9 +611,10 @@ enum PhoneConversationTime {
         Calendar.current.isDate(Date(timeIntervalSince1970: a / 1000), inSameDayAs: Date(timeIntervalSince1970: b / 1000))
     }
 
-    /// The time alone today; the day and the time before.
-    static func when(_ at: Double) -> String {
-        Calendar.current.isDateInToday(Date(timeIntervalSince1970: at / 1000)) ? time(at) : "\(day(at)) \(time(at))"
+    /// The time alone today; the day and the time before; nil for missing, zero, negative, or non-finite values.
+    static func when(_ at: Double?) -> String? {
+        guard let at, at.isFinite, at > 0 else { return nil }
+        return Calendar.current.isDateInToday(Date(timeIntervalSince1970: at / 1000)) ? time(at) : "\(day(at)) \(time(at))"
     }
 }
 
@@ -716,6 +732,7 @@ struct PhoneConversationTile: View {
     let presentation: String
     let taskKey: String?
     let open: (String) -> Void
+    var accessibilityDescription: String? = nil
 
     var body: some View {
         Button { open(id) } label: {
@@ -728,7 +745,9 @@ struct PhoneConversationTile: View {
             .padding(.horizontal, PhoneTheme.space3).padding(.vertical, PhoneTheme.space2).frame(minHeight: 44)
             .overlay { RoundedRectangle(cornerRadius: PhoneTheme.controlRadius, style: .continuous).strokeBorder(PhoneTheme.line) }
             .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityIdentifier("conversation-tile-\(id)")
+        }.buttonStyle(.plain)
+            .accessibilityLabel(accessibilityDescription ?? title)
+            .accessibilityIdentifier("conversation-tile-\(id)")
     }
 
     private var chip: some View {

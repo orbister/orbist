@@ -72,6 +72,69 @@ impl Scrubber {
         scrub_url_userinfo(&ToolRedaction::default().scrub_text(text))
     }
 
+    pub(crate) fn display_text(text: &str) -> String {
+        orbist_trace::skip!("Do not trace untrusted display text or normalized credentials");
+        let hidden = crate::desktop::is_disguised_control;
+        if !text.chars().any(hidden) {
+            return Self::machine_text(text);
+        }
+        let mut plain = String::with_capacity(text.len());
+        let mut offsets = Vec::new();
+        for (at, ch) in text.char_indices() {
+            if !hidden(ch) {
+                plain.push(ch);
+                offsets.extend(at..at + ch.len_utf8());
+            }
+        }
+        let Ok(known) = KNOWN.read() else {
+            return MASK.into();
+        };
+        let mut spans = Vec::new();
+        if let Some(scrubber) = &known.scrubber {
+            for found in scrubber.matcher.find_overlapping_iter(&plain) {
+                spans.push((offsets[found.start()], offsets[found.end() - 1] + 1, MASK));
+            }
+        } else if !known.values.is_empty() {
+            return MASK.into();
+        }
+        drop(known);
+        for (scheme, _) in plain.match_indices("://") {
+            let start = scheme + 3;
+            let rest = &plain[start..];
+            let end = authority_end(rest);
+            if let Some(at) = rest[..end].rfind('@')
+                && at > 0
+            {
+                spans.push((offsets[start], offsets[start + at - 1] + 1, MASK));
+            }
+        }
+        let mut base = 0;
+        for line in text.split_inclusive(['\r', '\n']) {
+            let body = line.trim_end_matches(['\r', '\n']);
+            if let Some((name, value)) = body.split_once(':')
+                && !value.is_empty()
+            {
+                let normalized: String = body.chars().filter(|&ch| !hidden(ch)).collect();
+                if ToolRedaction::default().scrub_text(&normalized) != normalized {
+                    spans.push((base + name.len() + 1, base + body.len(), " [redacted]"));
+                }
+            }
+            base += line.len();
+        }
+        spans.sort_unstable();
+        let mut result = String::new();
+        let mut copied = 0;
+        for (start, end, mask) in spans {
+            if start >= copied {
+                result.push_str(&text[copied..start]);
+                result.push_str(mask);
+            }
+            copied = copied.max(end);
+        }
+        result.push_str(&text[copied..]);
+        Self::machine_text(&result)
+    }
+
     pub fn new(secrets: impl IntoIterator<Item = SecretString>) -> Result<Self, BuildError> {
         let secrets: Vec<SecretString> = secrets
             .into_iter()
@@ -182,15 +245,20 @@ fn is_secret_flag_name(flag: &str) -> bool {
         })
 }
 
+fn authority_end(url: &str) -> usize {
+    orbist_trace::skip!("Pure URL authority boundary");
+    url.find(['/', '?', '#', ' ', '\t', '\n', '\r', '"', '\''])
+        .unwrap_or(url.len())
+}
+
 fn scrub_url_userinfo(text: &str) -> String {
+    orbist_trace::skip!("URL user information can contain credentials");
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some((prefix, url)) = rest.split_once("://") {
         out.push_str(prefix);
         out.push_str("://");
-        let end = url
-            .find(['/', '?', '#', ' ', '\t', '\n', '\r', '"', '\''])
-            .unwrap_or(url.len());
+        let end = authority_end(url);
         let (authority, tail) = url.split_at(end);
         if let Some((_, host)) = authority.rsplit_once('@') {
             out.push_str(MASK);

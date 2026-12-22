@@ -133,7 +133,7 @@ fn render(view: &StatusView) -> String {
         let ago = member
             .last_contact_ms
             .map(|at| ago(view.now_ms.saturating_sub(at)));
-        let name = &member.name;
+        let name = orbist_engine::desktop::escape_one_line(&member.name);
         match (member.health, member.last_contact_ms, ago) {
             (MemberHealth::Connected, _, Some(ago)) => {
                 lines.push(format!("{name} ({role}): connected, last contact {ago}"));
@@ -144,7 +144,10 @@ fn render(view: &StatusView) -> String {
                     utc(at)
                 ));
                 if let Some(reason) = &member.last_failure {
-                    lines.push(format!("  last failure: {reason}"));
+                    lines.push(format!(
+                        "  last failure: {}",
+                        orbist_engine::desktop::escape_one_line(reason)
+                    ));
                 }
                 lines.push(format!(
                     "  recovery: check that {name} is online, then restart it with orbist --headless worker --state <its state directory>"
@@ -212,7 +215,10 @@ mod tests {
                 last_failure_ms: Some(59_000),
             }],
         };
+        let mut view = view;
+        view.members[0].name = "box\u{202E}\\u{202E}".into();
         let output = render(&view);
+        assert!(output.starts_with(r"box\u{202E}\\u{202E}"), "{output}");
         assert!(output.contains(&detail), "{output}");
         assert!(output.contains("15"), "{output}");
         assert!(output.contains("16"), "{output}");

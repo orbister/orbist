@@ -130,7 +130,7 @@ pub use projects::{
     grant, grants, last_brief, move_task, project_enabled, remember_decision, restrict_project,
     retarget_project, revoke_grants, start_task, task_summary,
 };
-pub use questions::{ReplyError, block, blocked, reply, resumed};
+pub use questions::{ReplyError, block, blocked, blocked_entries, reply, resumed};
 pub(crate) use registry::owns_folder;
 pub use registry::{
     RegistryError, RemovalScope, RepositoryInfo, WorkspaceRecord, active_workspace, add_repository,

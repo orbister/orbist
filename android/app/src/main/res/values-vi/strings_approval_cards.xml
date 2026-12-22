@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="approval_card_title_with_task">Phê duyệt trên %1$s: %2$s</string>
+    <string name="approval_card_title_no_task">Phê duyệt trên %1$s</string>
+    <string name="approval_card_desktop_only">Chỉ có thể phê duyệt lệnh trên máy tính.</string>
+    <string name="approval_card_command_missing">Chưa cung cấp lệnh</string>
+    <string name="approval_card_risk_read_only">Chỉ đọc</string>
+    <string name="approval_card_risk_writes">Ghi tệp</string>
+    <string name="approval_card_risk_network">Dùng mạng</string>
+    <string name="approval_card_risk_secrets">Đọc bí mật</string>
+    <string name="approval_card_risk_unknown">Chưa rõ rủi ro</string>
+    <string name="card_outcome_done">Xong</string>
+    <string name="card_outcome_failed">Thất bại</string>
+    <string name="card_time_just_now">Vừa xong</string>
+    <string name="card_time_minutes_ago">%1$d phút trước</string>
+    <string name="card_time_hours_ago">%1$d giờ trước</string>
+    <string name="card_time_days_ago">%1$d ngày trước</string>
+    <string name="approval_card_truncated_bytes">%1$s byte không được hiển thị. Máy tính có đầy đủ nội dung.</string>
+</resources>

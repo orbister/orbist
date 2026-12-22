@@ -17,7 +17,7 @@ import XCTest
     private let wait: TimeInterval = 15
 
     /// Every test launches its own fresh sample, upright; `textSize` is a UIContentSizeCategory's name.
-    private func launchSample(textSize: String? = nil) {
+    private func launchSample(textSize: String? = nil, approval: Bool = false) {
         continueAfterFailure = false
         app.launchEnvironment["INFINITARY_ISOLATED_PHONE_TEST"] = "1"
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
@@ -27,7 +27,67 @@ import XCTest
         let open = app.buttons["open-sample"]
         XCTAssertTrue(open.waitForExistence(timeout: wait), "The first screen offers the sample")
         open.tap()
-        XCTAssertTrue(app.buttons["card-action-sunflowers"].waitForExistence(timeout: wait), "The sample's photo question")
+        if approval {
+            XCTAssertTrue(element("approval-readonly-body").waitForExistence(timeout: wait))
+        } else {
+            XCTAssertTrue(app.buttons["card-action-sunflowers"].waitForExistence(timeout: wait), "The sample's photo question")
+        }
+    }
+
+    private func launchApproval(createdAt: Double? = nil) throws {
+        var obj: [String: Any] = [
+            "id": "sample-photo",
+            "taskId": "sample-1",
+            "taskKey": "GDN-1",
+            "projectId": "p-sample",
+            "taskTitle": "Choose pairing scope",
+            "cardKind": "approval",
+            "author": "firstmate",
+            "title": "Approve on Studio: Choose pairing scope",
+            "body": "<p>Run command</p>",
+            "actions": [] as [Any],
+            "approvalOnlyOnComputer": true,
+            "computer": "Studio",
+            "lead": "Command revision changed. Always is unavailable",
+            "leadTruncatedBytes": 123,
+            "command": "git push",
+            "risk": "secrets",
+            "folder": "/work/orbist",
+        ]
+        if let createdAt { obj["createdAt"] = createdAt }
+        let data = try JSONSerialization.data(withJSONObject: obj)
+        app.launchEnvironment["INFINITARY_SAMPLE_CARD"] = String(decoding: data, as: UTF8.self)
+        launchSample(approval: true)
+    }
+
+    func testApprovalCardNodeAccessibilityOrderAndNoTextField() throws {
+        // Leave an hour before the age changes while the simulator navigates to Cards.
+        try launchApproval(createdAt: Date().addingTimeInterval(-5 * 3600).timeIntervalSince1970 * 1000)
+        let label = "Choose pairing scope, Attention, 5h ago"
+        XCTAssertEqual(app.staticTexts["card-title"].label, label)
+        XCTAssertTrue(app.staticTexts["Command revision changed. Always is unavailable"].exists)
+        XCTAssertTrue(element("approval-lead-truncated").exists)
+        XCTAssertTrue(app.staticTexts["· \u{2068}Studio\u{2069}"].exists)
+        XCTAssertTrue(app.staticTexts["· \u{2068}/work/orbist\u{2069}"].exists)
+        XCTAssertFalse(element("card-reply").exists)
+        // Home's message box is outside the card.
+        let card = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == 'card-frame' OR identifier == 'card-scroll'")).firstMatch
+        XCTAssertTrue(card.staticTexts["card-title"].exists)
+        XCTAssertFalse(card.textFields.firstMatch.exists)
+        XCTAssertFalse(card.secureTextFields.firstMatch.exists)
+        XCTAssertFalse(card.textViews.firstMatch.exists)
+
+        tap(app.buttons["open-conversation"])
+        tap(app.segmentedControls["conversation-show"].buttons["Cards"].firstMatch)
+        let tile = app.buttons["conversation-tile-sample-photo"]
+        XCTAssertTrue(tile.waitForExistence(timeout: wait))
+        XCTAssertEqual(tile.label, label)
+    }
+
+    func testApprovalCardWithoutTimeOmitsAgeOnRealNode() throws {
+        try launchApproval()
+        XCTAssertEqual(app.staticTexts["card-title"].label, "Choose pairing scope, Attention")
     }
 
     func testConversationOpensBeforeFirstSendAndLeadsToTheWaitingQuestion() {
@@ -188,7 +248,10 @@ import XCTest
 
     private func type(_ words: String, into box: XCUIElement) {
         focus(box)
+        let start = ProcessInfo.processInfo.systemUptime
         box.typeText(words)
+        let elapsed = ProcessInfo.processInfo.systemUptime - start
+        XCTAssertLessThan(elapsed, wait, "Message box took \(elapsed)s to type ‘\(words)’. Check for an unfinished keyboard or card animation.")
         XCTAssertTrue(holds(box, words), "The message box holds \(words)")
     }
 
