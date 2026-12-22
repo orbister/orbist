@@ -20,7 +20,7 @@ pub fn decision_order<'a>(
         .iter()
         .filter(|card| card.pending && card.actionable && authorized_and_visible(card.task_id))
         .collect();
-    pending.sort_by_key(|card| (!card.urgent, card.created_at, card.id));
+    pending.sort_by_key(|card| (u8::from(!card.urgent), card.created_at, card.id));
     pending.into_iter().map(|card| card.id).collect()
 }
 
@@ -143,5 +143,102 @@ mod tests {
         assert_eq!(select(&ids, Some("c"), AfterResolve), Some("b"));
         assert_eq!(select(&ids, Some("gone"), AfterResolve), Some("a"));
         assert_eq!(select(&["a"], Some("a"), AfterResolve), None);
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+
+    use super::*;
+    use Navigation::*;
+
+    const CARD: DecisionCard<'_> = DecisionCard {
+        id: "z",
+        task_id: "t",
+        created_at: 0,
+        urgent: false,
+        pending: true,
+        actionable: true,
+    };
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn decision_order__filter() {
+        for state in 0..4 {
+            let card = DecisionCard {
+                pending: state & 1 != 0,
+                actionable: state & 2 != 0,
+                urgent: true,
+                id: "a",
+                task_id: "u",
+                ..CARD
+            };
+            for visibility in 0..4 {
+                let order = decision_order(&[CARD, card], |task| match task {
+                    "t" => visibility & 1 != 0,
+                    "u" => visibility & 2 != 0,
+                    _ => false,
+                });
+                let expected: &[&str] = match (state, visibility) {
+                    (3, 3) => &["a", "z"],
+                    (3, 2) => &["a"],
+                    (_, 1 | 3) => &["z"],
+                    _ => &[],
+                };
+                assert_eq!(order, expected);
+            }
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn decision_order__priority() {
+        let a = DecisionCard {
+            id: "a",
+            urgent: kani::any(),
+            created_at: kani::any(),
+            ..CARD
+        };
+        let z = DecisionCard {
+            urgent: kani::any(),
+            created_at: kani::any(),
+            ..CARD
+        };
+        let cards = if kani::any() { [a, z] } else { [z, a] };
+        let order = decision_order(&cards, |_| true);
+        let a_first = if a.urgent == z.urgent {
+            a.created_at <= z.created_at
+        } else {
+            a.urgent
+        };
+        assert_eq!(order, if a_first { ["a", "z"] } else { ["z", "a"] });
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn select() {
+        let (current, next, previous, resolved) = match kani::any::<u8>() % 5 {
+            0 => (None, "a", "c", "a"),
+            1 => (Some("gone"), "a", "c", "a"),
+            2 => (Some("a"), "b", "c", "b"),
+            3 => (Some("b"), "c", "a", "c"),
+            _ => (Some("c"), "a", "b", "b"),
+        };
+        let ids = ["a", "b", "c"];
+        assert_eq!(super::select(&ids, current, Next), Some(next));
+        assert_eq!(super::select(&ids, current, Previous), Some(previous));
+        assert_eq!(super::select(&ids, current, AfterResolve), Some(resolved));
+        let direction = match kani::any::<u8>() % 3 {
+            0 => Next,
+            1 => Previous,
+            _ => AfterResolve,
+        };
+        assert_eq!(super::select(&[], current, direction), None);
+        let removed = direction == AfterResolve && current == Some("a");
+        assert_eq!(
+            super::select(&["a"], current, direction),
+            (!removed).then_some("a")
+        );
     }
 }

@@ -180,6 +180,10 @@ fn case_id(line: &str) -> Option<&str> {
     } else {
         first
     };
+    valid_case(id).then_some(id)
+}
+
+fn valid_case(id: &str) -> bool {
     matches!(
         id.as_bytes(),
         [
@@ -188,7 +192,6 @@ fn case_id(line: &str) -> Option<&str> {
             b'0'..=b'9'
         ]
     )
-    .then_some(id)
 }
 
 fn test_cells(source: &str) -> impl Iterator<Item = Row<'_>> {
@@ -666,5 +669,69 @@ mod tests {
         pending.visit_file(&syn::parse_file(source)?);
         assert_eq!(pending.0, ["pending N05-E09"]);
         Ok(())
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(9)]
+    fn row_required__scenario_and_tailnet_rows_cannot_be_optional() {
+        let i = usize::from(kani::any::<u8>() % 4);
+        let row = Row {
+            id: "",
+            line: 1,
+            layer: ["scenario", "tailnet", "unit", ""][i],
+            test: "",
+            pending: kani::any(),
+            planned: kani::any(),
+        };
+        assert_eq!(row.required(), i < 2);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(7)]
+    fn case_id__uses_the_first_cell() {
+        assert_eq!(super::case_id("|R02|"), Some("R02"));
+        assert_eq!(super::case_id("|X02|"), None);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn valid_case__only_published_families_with_two_digits() {
+        let [a, b, c]: [u8; 3] = kani::any();
+        let input = [a, b, c];
+        if let Ok(id) = std::str::from_utf8(&input) {
+            let valid = matches!(a, b'I' | b'N' | b'R' | b'i' | b'n' | b'r')
+                && b.is_ascii_digit()
+                && c.is_ascii_digit();
+            assert_eq!(super::valid_case(id), valid);
+            kani::cover!(id == "R02" && valid);
+            kani::cover!(a == b'X' && !valid);
+        }
+        assert!(!super::valid_case("N1"));
+        assert!(!super::valid_case("I000"));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn table_cells__escaped_pipe_remains_in_the_test_cell() {
+        let cells = super::table_cells(r"|a\|b|x|").unwrap();
+        assert_eq!(cells.len(), 2);
+        assert_eq!(cells[0], r"a\|b");
+        assert_eq!(cells[1], "x");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(9)]
+    fn test_reference__only_named_rust_and_python_targets() {
+        assert_eq!(super::test_reference("a.rs::x"), Some(("a.rs", "x")));
+        assert_eq!(super::test_reference("a.py#y"), Some(("a.py", "y")));
+        assert!(super::test_reference("a.rs::").is_none());
+        assert!(super::test_reference("a.md#x").is_none());
     }
 }

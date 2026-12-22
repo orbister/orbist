@@ -28,6 +28,7 @@ pub use witness::*;
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum NetworkMode {
     #[default]
     Online,
@@ -130,3 +131,78 @@ mod relay;
 pub use envelope::*;
 pub use identity::*;
 pub use relay::*;
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    #[kani::proof]
+    fn network_mode_send__offline_sends_nothing_and_privacy_fences_managed_services() {
+        let mode: NetworkMode = kani::any();
+        let provider = ProviderKind::ALL[usize::from(kani::any::<u8>() % 4)];
+        let reply = if kani::any() {
+            Ok(kani::any::<u8>())
+        } else {
+            Err(Reason::Unavailable)
+        };
+        let mut sent = false;
+        let result = mode.send(provider, || {
+            sent = true;
+            reply
+        });
+        if mode == NetworkMode::Offline {
+            assert_eq!(result, Err(Reason::Offline));
+            assert!(!sent);
+        } else if mode == NetworkMode::Privacy && provider == ProviderKind::OrbistManaged {
+            assert_eq!(result, Err(Reason::Denied));
+            assert!(!sent);
+        } else {
+            assert!(sent);
+            assert_eq!(result, reply);
+        }
+        kani::cover!(mode == NetworkMode::Privacy && sent && provider == ProviderKind::Docker);
+        kani::cover!(mode == NetworkMode::Offline && !sent);
+    }
+
+    #[kani::proof]
+    fn network_mode_allows_network__only_offline_blocks_all_traffic() {
+        let mode: NetworkMode = kani::any();
+        assert_eq!(
+            mode.allows_network(),
+            matches!(mode, NetworkMode::Online | NetworkMode::Privacy)
+        );
+    }
+
+    #[kani::proof]
+    fn network_mode_allows_orbist_service__online_only() {
+        let mode: NetworkMode = kani::any();
+        assert_eq!(mode.allows_orbist_service(), mode == NetworkMode::Online);
+    }
+
+    #[kani::proof]
+    fn id_new__positive_signed_sqlite_range() {
+        let n = kani::any();
+        let result = Id::new(n);
+        assert_eq!(result.is_ok(), n != 0 && n >> 63 == 0);
+        if let Ok(id) = result {
+            assert_eq!(id.get(), n);
+        }
+        kani::cover!(n == 0);
+        kani::cover!(n == i64::MAX as u64);
+        kani::cover!(n == u64::MAX);
+    }
+
+    #[kani::proof]
+    fn id_try_from__uses_the_same_validation_as_native_ids() {
+        let n = kani::any::<u64>();
+        assert_eq!(Id::try_from(n), Id::new(n));
+    }
+
+    #[kani::proof]
+    fn check__no_empty_payload() {
+        let bytes = [kani::any::<u8>()];
+        let len = usize::from(kani::any::<bool>());
+        assert_eq!(super::check(&bytes[..len]).is_ok(), len != 0);
+    }
+}

@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+set -euo pipefail
+runner="$(dirname "$0")/kani"
+[[ $("$runner" --pinned) == 0.68.0 ]]
+
+# Kani 0.68.0 exits 0 even with an impossible cover.
+output=$(cat <<'LOG'
+Thread 0: Checking harness probe...
+Thread 0:
+VERIFICATION RESULT:
+ ** 0 of 1 failed
+
+ ** 1 of 2 cover properties satisfied
+
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.017871324s
+
+Manual Harness Summary:
+Complete - 1 successfully verified harnesses, 0 failures, 1 total.
+LOG
+)
+good=${output/1 of 2/2 of 2}
+summary=${good##*$'\n'}
+version=0.68.0
+expected_packages=$(python3 -B "$(dirname "$runner")"/ci_tests.py --proof-packages)
+expected_packages=${expected_packages//$'\n'/ }
+cargo() {
+    case $* in
+        'kani --version')
+            printf 'Kani Rust Verifier %s (cargo plugin)\nCBMC 6.11.0\n' "$version"
+            return "${version_status:-0}" ;;
+        "--locked xtask proofs --list${group_arg:-}")
+            printf '%s\n' "${inventory:-probe}"
+            return "${static_status:-0}" ;;
+        "kani $expected_packages -j "*' --output-format terse'"${target:-}")
+            printf '%s\n' "${fixture?}"
+            return "${cargo_status:-0}" ;;
+        *) return 99 ;;
+    esac
+}
+export -f cargo
+export version expected_packages
+expect() {
+    local status=0 log
+    log=$(fixture="$2" "$runner" "${@:3}" 2>&1) || status=$?
+    if [[ $status != "$1" ]]; then
+        printf 'Expected %s, got %s\n%s\n' "$1" "$status" "$log" >&2
+        exit 1
+    fi
+}
+expect 0 "$good"
+group_arg=' rules' expected_packages='-p orbist-policy -p orbist-routing' expect 0 "$good" --group rules
+group_arg=' connections-cloud' expected_packages='-p orbist-cloud --features orbist-cloud/legacy-fixtures' expect 0 "$good" --group connections-cloud
+expect 2 "$good" --group
+expect 1 "$good" --group unknown
+inventory=$'probe\nextra' target=' --harness probe' expect 0 "$good" --harness probe
+inventory=$'probe\nextra' expect 1 "$good"
+expect 1 "${good/probe/other}"
+expect 0 "${good/probe/model::proofs::probe}"
+version=0.67.0 expect 2 "$good"
+version_status=3 expect 2 "$good"
+static_status=4 expect 4 "$good"
+cargo_status=7 expect 7 "$good"
+expect 1 "$output"
+expect 1 ""
+expect 1 "$summary"
+expect 1 "${good%"$summary"}"
+expect 1 'Complete - 0 successfully verified harnesses, 0 failures, 0 total.'
+expect 1 "${good/1 total/2 total}"
+expect 1 "${good/0 failures/1 failures}"
+expect 1 "${good/SUCCESSFUL/FAILED}"
+expect 1 "${good/0 of 1 failed/1 of 1 failed}"
+expect 1 "$good"$'\n'"$summary"
+expect 1 "${output/satisfied/satisfied (1 unreachable)}"
+expect 1 "${good/2 of 2/unknown}"
+block=${good%"$summary"}
+pair="$block${block/Thread 0/Thread 1}Complete - 2 successfully verified harnesses, 0 failures, 2 total."
+inventory=$'probe\nextra' expect 1 "$pair"
+inventory=$'extra\nprobe' expect 0 "${pair/probe/extra}"
+
+exhausted=$(fixture="Checking harness model::proofs::large...
+
+VERIFICATION RESULT:
+ ** 0 of 9 failed
+
+VERIFICATION:- FAILED
+Checking harness model::proofs::aborted...
+
+CBMC failed with status 6
+VERIFICATION:- FAILED
+Checking harness model::proofs::crashed...
+
+thread '<unnamed>' (1) panicked at kani-driver/src/cbmc_output_parser.rs:473:25:" cargo_status=1 "$runner" 2>&1) && exit 1
+grep -Fq 'Solver stopped without a result for model::proofs::large (likely the CI memory limit)' <<< "$exhausted"
+grep -Fq 'CBMC stopped (status 6) for model::proofs::aborted (likely the CI memory limit)' <<< "$exhausted"
+grep -Fq 'Kani could not read the solver output for model::proofs::crashed (likely the CI memory limit)' <<< "$exhausted"
+covered=$(fixture="${output/SUCCESSFUL/FAILED}" cargo_status=1 "$runner" 2>&1) && exit 1
+if grep -q 'memory limit' <<< "$covered"; then exit 1; fi

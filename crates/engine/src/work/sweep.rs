@@ -84,11 +84,8 @@ pub fn release_copy(copies: &Path, task: &str) -> Result<(), Kept> {
             "--ignored",
             "--ignore-submodules=none",
         ],
-    )
-    .ok_or(Kept::Unchecked)?;
-    if !status.trim().is_empty() {
-        return Err(Kept::Dirty);
-    }
+    );
+    require_clean(status.as_deref())?;
     let head = git(&copy, &["rev-parse", "HEAD"]).ok_or(Kept::Unchecked)?;
     let reachable = git(
         &copy,
@@ -123,35 +120,73 @@ pub fn release_copy(copies: &Path, task: &str) -> Result<(), Kept> {
     }
 }
 
+fn require_clean(status: Option<&str>) -> Result<(), Kept> {
+    orbist_trace::skip!("Pure check of Git status output");
+    if status.ok_or(Kept::Unchecked)?.trim().is_empty() {
+        Ok(())
+    } else {
+        Err(Kept::Dirty)
+    }
+}
+
+fn run_active(state: RunState) -> bool {
+    orbist_trace::skip!("Pure classification of runs protecting a copy");
+    matches!(
+        state,
+        RunState::Waiting | RunState::WaitingOnUser | RunState::Working
+    )
+}
+
+fn delivery_active(step: Step, pending: bool, held: bool) -> bool {
+    orbist_trace::skip!("Pure classification of deliveries protecting a copy");
+    pending || held || !matches!(step, Step::Complete | Step::Cancelled)
+}
+
 fn hold(home: &Coordinator, task: &TaskId, cutoff: u64) -> Result<Option<Kept>, ReplicaError> {
     orbist_trace::skip!("Read-only journal checks before a copy is considered");
-    let Some(at) = finished_at(home, task)? else {
+    copy_hold(
+        finished_at(home, task)?,
+        cutoff,
+        || is_pinned(home, task),
+        || Ok(!blocked(home, &task.0)?.is_empty()),
+        || {
+            Ok(desktop::runs(home)?
+                .iter()
+                .any(|run| run.task == task.0 && run_active(run.state)))
+        },
+        || {
+            Ok(live::release(home, task)?.is_some_and(|release| {
+                delivery_active(release.step, release.pending, !release.hold.is_empty())
+            }))
+        },
+    )
+}
+
+fn copy_hold(
+    finished: Option<u64>,
+    cutoff: u64,
+    pinned: impl FnOnce() -> Result<bool, ReplicaError>,
+    blocked: impl FnOnce() -> Result<bool, ReplicaError>,
+    running: impl FnOnce() -> Result<bool, ReplicaError>,
+    delivering: impl FnOnce() -> Result<bool, ReplicaError>,
+) -> Result<Option<Kept>, ReplicaError> {
+    orbist_trace::skip!("Stop at the first protection or failed lookup");
+    let Some(at) = finished else {
         return Ok(Some(Kept::NotFinished));
     };
     if at >= cutoff {
         return Ok(Some(Kept::TooRecent));
     }
-    if is_pinned(home, task)? {
+    if pinned()? {
         return Ok(Some(Kept::Pinned));
     }
-    if !blocked(home, &task.0)?.is_empty() {
+    if blocked()? {
         return Ok(Some(Kept::Blocked));
     }
-    if desktop::runs(home)?.iter().any(|run| {
-        run.task == task.0
-            && matches!(
-                run.state,
-                RunState::Waiting | RunState::WaitingOnUser | RunState::Working
-            )
-    }) {
+    if running()? {
         return Ok(Some(Kept::Running));
     }
-    let delivering = live::release(home, task)?.is_some_and(|release| {
-        release.pending
-            || !release.hold.is_empty()
-            || !matches!(release.step, Step::Complete | Step::Cancelled)
-    });
-    Ok(delivering.then_some(Kept::Delivering))
+    Ok(delivering()?.then_some(Kept::Delivering))
 }
 
 pub fn sweep_copies(
@@ -239,6 +274,21 @@ mod tests {
     }
 
     #[test]
+    fn ignored_files_survive_cleanup() -> io::Result<()> {
+        orbist_trace::skip!("Temporary copy safety test");
+        let (_temp, copies, copy) = fixture()?;
+        fs::write(
+            copies.parent().unwrap().join("repo/.git/info/exclude"),
+            "private.txt\n",
+        )?;
+        let private = copy.join("private.txt");
+        fs::write(&private, "keep")?;
+        assert_eq!(release_copy(&copies, "t1"), Err(Kept::Dirty));
+        assert_eq!(fs::read_to_string(private)?, "keep");
+        Ok(())
+    }
+
+    #[test]
     fn attached_task_branch_is_not_proof_of_merge() -> io::Result<()> {
         orbist_trace::skip!("Temporary copy safety test");
         let (_temp, copies, copy) = fixture()?;
@@ -269,5 +319,111 @@ mod tests {
         assert_eq!(release_copy(&copies, "../repo"), Err(Kept::NoCopy));
         assert!(outside.exists());
         Ok(())
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    #[kani::proof]
+    fn copy_hold__only_old_idle_unprotected_copies() {
+        let finished: Option<u64> = kani::any();
+        let cutoff: u64 = kani::any();
+        let [pin, block, run, delivery]: [bool; 4] = kani::any();
+        let reason = copy_hold(
+            finished,
+            cutoff,
+            || Ok(pin),
+            || Ok(block),
+            || Ok(run),
+            || Ok(delivery),
+        )
+        .ok();
+        let expected = match (finished, pin, block, run, delivery) {
+            (None, ..) => Some(Kept::NotFinished),
+            (Some(t), ..) if cutoff.saturating_sub(t) == 0 => Some(Kept::TooRecent),
+            (_, true, ..) => Some(Kept::Pinned),
+            (_, _, true, ..) => Some(Kept::Blocked),
+            (_, _, _, true, _) => Some(Kept::Running),
+            (_, _, _, _, true) => Some(Kept::Delivering),
+            _ => None,
+        };
+        assert_eq!(reason, Some(expected));
+    }
+
+    #[kani::proof]
+    fn copy_hold__any_required_lookup_failure_stops_sweep() {
+        let failed = kani::any::<u8>() % 4;
+        let lookup = |i| {
+            if i == failed {
+                Err(ReplicaError::Unreplicated)
+            } else {
+                Ok(false)
+            }
+        };
+        let result = copy_hold(
+            Some(0),
+            1,
+            || lookup(0),
+            || lookup(1),
+            || lookup(2),
+            || lookup(3),
+        );
+        assert!(matches!(result, Err(ReplicaError::Unreplicated)));
+    }
+
+    #[kani::proof]
+    fn run_active__only_terminal_runs_release() {
+        let state = match kani::any::<u8>() % 5 {
+            0 => RunState::Waiting,
+            1 => RunState::WaitingOnUser,
+            2 => RunState::Working,
+            3 => RunState::Done,
+            _ => RunState::Failed,
+        };
+        assert_eq!(
+            super::run_active(state),
+            !matches!(state, RunState::Done | RunState::Failed)
+        );
+    }
+
+    #[kani::proof]
+    fn delivery_active__only_unheld_terminal_steps_release() {
+        let step = match kani::any::<u8>() % 7 {
+            0 => Step::Open,
+            1 => Step::Check,
+            2 => Step::Review,
+            3 => Step::Merge,
+            4 => Step::Deploy,
+            5 => Step::Complete,
+            _ => Step::Cancelled,
+        };
+        let pending = kani::any();
+        let held = kani::any();
+        let active = delivery_active(step, pending, held);
+        match step {
+            Step::Complete | Step::Cancelled => assert_eq!(!active, !pending && !held),
+            _ => assert!(active),
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn require_clean__unknown_and_dirty_status_keep_copy() {
+        let status = match kani::any::<u8>() % 5 {
+            0 => None,
+            1 => Some(""),
+            2 => Some(" M x"),
+            3 => Some("?? x"),
+            _ => Some("!! x"),
+        };
+        let result = require_clean(status);
+        match status {
+            None => assert_eq!(result, Err(Kept::Unchecked)),
+            Some("") => assert_eq!(result, Ok(())),
+            _ => assert_eq!(result, Err(Kept::Dirty)),
+        }
     }
 }

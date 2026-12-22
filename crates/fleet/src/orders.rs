@@ -111,15 +111,34 @@ pub fn standing(
     operation: &str,
     now: u64,
 ) -> Result<Approval, OrderError> {
+    orbist_trace::skip!("Checks authorization against a durable approval without consuming it");
     let record = load(log, approval)?;
-    if record.revoked {
-        Err(OrderError::Revoked)
-    } else if record.expires_at.is_some_and(|at| at <= now) {
-        Err(OrderError::Expired)
-    } else if record.scope != operation {
-        Err(OrderError::OutOfScope)
-    } else {
-        Ok(record)
+    record.validate(operation, now)?;
+    Ok(record)
+}
+
+impl Approval {
+    fn validate(&self, operation: &str, now: u64) -> Result<(), OrderError> {
+        orbist_trace::skip!("Checks revocation, expiration and exact scope before approval use");
+        if self.revoked {
+            Err(OrderError::Revoked)
+        } else if self.expires_at.is_some_and(|at| at <= now) {
+            Err(OrderError::Expired)
+        } else if self.scope != operation {
+            Err(OrderError::OutOfScope)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn consume(&mut self, operation: &str, now: u64) -> Result<(), OrderError> {
+        orbist_trace::skip!("Stages a single-use approval for the caller's journal transaction");
+        self.validate(operation, now)?;
+        if self.spent {
+            return Err(OrderError::Spent);
+        }
+        self.spent = true;
+        Ok(())
     }
 }
 
@@ -129,11 +148,9 @@ pub fn spending(
     operation: &str,
     now: u64,
 ) -> Result<Change, OrderError> {
-    let mut record = standing(log, approval, operation, now)?;
-    if record.spent {
-        return Err(OrderError::Spent);
-    }
-    record.spent = true;
+    orbist_trace::skip!("Prepares a validated spent receipt without committing a change");
+    let mut record = load(log, approval)?;
+    record.consume(operation, now)?;
     Ok(put(Scope::Approvals, approval, &record, 0)?)
 }
 
@@ -148,4 +165,64 @@ fn load(log: &impl Durable, approval: &str) -> Result<Approval, OrderError> {
 
 fn save(log: &mut impl Durable, approval: &str, record: &Approval) -> Result<(), ReplicaError> {
     log.record(&[put(Scope::Approvals, approval, record, 0)?])
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    fn record() -> Approval {
+        Approval {
+            scope: "a".into(),
+            spent: kani::any(),
+            revoked: kani::any(),
+            expires_at: kani::any(),
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn approval_validate__revoked_then_expired_then_exact_scope() {
+        let approval = record();
+        let now = kani::any();
+        let same = kani::any();
+        let result = approval.validate(if same { "a" } else { "b" }, now);
+        if approval.revoked {
+            assert!(matches!(result, Err(OrderError::Revoked)));
+        } else if approval.expires_at.is_some_and(|end| now >= end) {
+            assert!(matches!(result, Err(OrderError::Expired)));
+        } else if !same {
+            assert!(matches!(result, Err(OrderError::OutOfScope)));
+        } else {
+            assert!(result.is_ok());
+        }
+        kani::cover!(!approval.revoked && approval.expires_at == Some(now));
+        kani::cover!(result.is_ok() && now == u64::MAX);
+        std::mem::forget(result);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn approval_consume__no_double_spending_or_mutation_on_refusal() {
+        let mut approval = record();
+        let was_spent = approval.spent;
+        let now = kani::any();
+        let same = kani::any();
+        let eligible = !was_spent
+            && !approval.revoked
+            && same
+            && approval.expires_at.is_none_or(|end| now < end);
+        let result = approval.consume(if same { "a" } else { "b" }, now);
+        assert_eq!(result.is_ok(), eligible);
+        assert_eq!(approval.spent, was_spent || eligible);
+        if eligible {
+            let second = approval.consume("a", now);
+            assert!(matches!(second, Err(OrderError::Spent)));
+            std::mem::forget(second);
+        }
+        kani::cover!(eligible);
+        kani::cover!(was_spent && same && !approval.revoked && approval.expires_at.is_none());
+        std::mem::forget(result);
+    }
 }

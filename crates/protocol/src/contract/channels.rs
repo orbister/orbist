@@ -530,3 +530,34 @@ pub fn known_push(channel: &str) -> bool {
             | "inf:window:captain-on-phone"
     )
 }
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(23)]
+    fn classify__representative_scopes_and_unknown_channels() {
+        assert_eq!(
+            super::classify("inf:work:action-gate"),
+            Some((Change, Work))
+        );
+        assert_eq!(
+            super::classify("inf:app:reset-prepare"),
+            Some((Change, Home))
+        );
+        assert_eq!(super::classify("inf:accounts:list"), Some((Read, Views)));
+        assert_eq!(super::classify("inf:unknown"), None);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(20)]
+    fn known_push__request_names_do_not_grant_push_access() {
+        assert!(super::known_push("inf:tasks:delta"));
+        assert!(super::known_push("inf:update:asked"));
+        assert!(!super::known_push("inf:accounts:add"));
+        assert!(!super::known_push("inf:unknown"));
+    }
+}

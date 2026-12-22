@@ -193,10 +193,31 @@ fn git(directory: &Path, arguments: &[&str]) -> Result<String, Unsupported> {
     }
 }
 
-fn tolerate_unacknowledged(result: &Result<(), ReplicaError>) -> Result<(), Unsupported> {
-    match result {
-        Ok(()) | Err(ReplicaError::Unreplicated) => Ok(()),
+fn order_refusal(outcome: &Result<(), OrderError>) -> Result<Option<&'static str>, Unsupported> {
+    match outcome {
+        Ok(()) | Err(OrderError::Durability(ReplicaError::Unreplicated)) => Ok(None),
+        Err(OrderError::Revoked) => Ok(Some("revoked")),
+        Err(OrderError::Spent) => Ok(Some("spent")),
+        Err(OrderError::Expired) => Ok(Some("expired")),
+        Err(OrderError::OutOfScope) => Ok(Some("out of scope")),
         Err(_) => Err(FAILED),
+    }
+}
+
+fn fence_evidence(
+    running: bool,
+    connected: bool,
+    request: impl FnOnce() -> Result<Option<Reply>, Unsupported>,
+) -> Result<Option<Fence>, Unsupported> {
+    if !running {
+        return Ok(Some(Fence::VerifiedOff));
+    }
+    if !connected {
+        return Ok(None);
+    }
+    match request()? {
+        Some(Reply::Fenced(Some(receipt))) => Ok(Some(Fence::Receipt(receipt))),
+        _ => Err(FAILED),
     }
 }
 
@@ -208,7 +229,7 @@ impl World {
         task: &str,
     ) -> Result<(), Unsupported> {
         let mut journal = self.journal(device)?;
-        tolerate_unacknowledged(&match item {
+        super::operations::tolerated(&match item {
             "request" => accept_request(&mut journal, item, task),
             "approval" => approve(&mut journal, item, task),
             _ => return Err(Unsupported("record kind")),
@@ -251,15 +272,10 @@ impl World {
         device: &str,
         outcome: &Result<(), OrderError>,
     ) -> Result<(), Unsupported> {
-        let refusal = match outcome {
-            Ok(()) | Err(OrderError::Durability(ReplicaError::Unreplicated)) => return Ok(()),
-            Err(OrderError::Revoked) => "revoked",
-            Err(OrderError::Spent) => "spent",
-            Err(OrderError::Expired) => "expired",
-            Err(OrderError::OutOfScope) => "out of scope",
-            Err(_) => return Err(FAILED),
-        };
-        self.refuse(device, refusal)
+        if let Some(reason) = order_refusal(outcome)? {
+            self.refuse(device, reason)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn refuse(&mut self, device: &str, refusal: &str) -> Result<(), Unsupported> {
@@ -313,19 +329,11 @@ impl World {
     }
 
     pub(super) fn fence_off(&mut self, device: &str, prior: &str) -> Result<(), Unsupported> {
-        self.fence = if !self.running(prior) {
-            Some(Fence::VerifiedOff)
-        } else if !self.connected(device, prior) {
-            None
-        } else {
+        self.fence = fence_evidence(self.running(prior), self.connected(device, prior), || {
             let generation = self.replica(device)?.lock().generation() + 1;
             let prior = self.follower(device, prior)?;
-            let Some(Reply::Fenced(Some(receipt))) = prior.call(Request::Fence { generation })
-            else {
-                return Err(FAILED);
-            };
-            Some(Fence::Receipt(receipt))
-        };
+            Ok(prior.call(Request::Fence { generation }))
+        })?;
         Ok(())
     }
 
@@ -437,5 +445,67 @@ impl World {
                 .to_owned()
             })
             .collect())
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    #[kani::proof]
+    fn fence_evidence__partition_is_not_shutdown() {
+        let running = kani::any();
+        let connected = kani::any();
+        let mut contacted = false;
+        let evidence = fence_evidence(running, connected, || {
+            contacted = true;
+            match kani::any::<u8>() {
+                0 => Err(FAILED),
+                1 => Ok(None),
+                2 => Ok(Some(Reply::Fenced(None))),
+                3 => Ok(Some(Reply::Accepted(kani::any()))),
+                _ => Ok(Some(Reply::Status {
+                    generation: kani::any(),
+                })),
+            }
+        });
+        assert_eq!(contacted, running && connected);
+        if !running {
+            assert!(matches!(evidence, Ok(Some(Fence::VerifiedOff))));
+        } else if connected {
+            assert!(evidence.is_err());
+        } else {
+            assert!(matches!(evidence, Ok(None)));
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(14)]
+    fn order_refusal__approval_and_durability() {
+        let case = kani::any::<u8>();
+        let outcome = match case {
+            0 => Ok(()),
+            1 => Err(OrderError::Durability(ReplicaError::Unreplicated)),
+            2 => Err(OrderError::Revoked),
+            3 => Err(OrderError::Spent),
+            4 => Err(OrderError::Expired),
+            5 => Err(OrderError::OutOfScope),
+            6 => Err(OrderError::Unknown),
+            7 => Err(OrderError::Durability(ReplicaError::Contested)),
+            _ => Err(OrderError::Durability(ReplicaError::NotLeader)),
+        };
+        let result = order_refusal(&outcome);
+        match case {
+            0..=1 => {
+                assert!(matches!(result, Ok(None)));
+            }
+            2..=5 => assert_eq!(
+                result.unwrap(),
+                Some(["revoked", "spent", "expired", "out of scope"][usize::from(case - 2)])
+            ),
+            _ => {
+                assert!(result.is_err());
+            }
+        }
     }
 }

@@ -115,6 +115,7 @@ fn relay_key(raw: &str) -> Option<String> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum CandidateKind {
     Direct,
     PrimaryRelay,
@@ -313,6 +314,7 @@ pub fn evaluate_race_events(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct Cursor {
     pub epoch: u64,
     pub seq: u64,
@@ -548,24 +550,34 @@ pub fn classify_direct_address(addr: SocketAddr) -> AddressClass {
     }
 }
 
+type DirectAddressRank = (AddressClass, usize);
+
+fn direct_address_rank(at: usize, addr: SocketAddr) -> Option<DirectAddressRank> {
+    orbist_trace::skip!(
+        "direct_address_rank is a deterministic step of the path scheduling and its owning caller records the resulting state change"
+    );
+    (addr.port() != 0).then(|| (classify_direct_address(addr), at))
+}
+
 #[must_use]
 pub fn order_direct_addresses(addresses: &[SocketAddr]) -> Vec<SocketAddr> {
     orbist_trace::skip!(
         "order_direct_addresses is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
     );
-    let mut seen = HashSet::new();
-    let mut indexed: Vec<(AddressClass, usize, SocketAddr)> = Vec::new();
-    for (index, &addr) in addresses.iter().enumerate() {
-        if addr.port() != 0 && seen.insert(addr) {
-            indexed.push((classify_direct_address(addr), index, addr));
-        }
-    }
-    indexed.sort_by_key(|(class, index, _)| (*class, *index));
-    indexed.into_iter().map(|(_, _, addr)| addr).collect()
+    let mut entries: Vec<(DirectAddressRank, SocketAddr)> = addresses
+        .iter()
+        .enumerate()
+        .filter_map(|(at, &addr)| Some((direct_address_rank(at, addr)?, addr)))
+        .collect();
+    entries.sort_unstable_by_key(|&(rank, addr)| (addr, rank));
+    entries.dedup_by_key(|(_, addr)| *addr);
+    entries.sort_unstable_by_key(|&(rank, _)| rank);
+    entries.into_iter().map(|(_, addr)| addr).collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum RouteClass {
     DirectLan,
     Tailscale,
@@ -688,5 +700,405 @@ pub fn slots_for_mesh_size(peers: usize) -> usize {
         DIAL_SLOTS
     } else {
         peers.div_ceil(16).clamp(DIAL_SLOTS, MAX_DIAL_SLOTS)
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+
+    use super::*;
+
+    #[kani::proof]
+    fn compute_schedule__direct_is_immediate_and_relays_are_staggered() {
+        let last = kani::any();
+        let direct = kani::any();
+        let count = kani::any();
+        let fallback = kani::any();
+        let plan = super::compute_schedule(last, direct, count, fallback);
+        assert_eq!(plan.direct_start_ms, 0);
+        assert_eq!(
+            plan.primary_relay_start_ms,
+            if direct && !last { 100 } else { 0 }
+        );
+        assert!(plan.secondary_relay_start_ms >= plan.primary_relay_start_ms);
+        assert_eq!(
+            plan.secondary_relay_start_ms - plan.primary_relay_start_ms,
+            if count > 1 { 150 } else { 0 }
+        );
+        if count > 0 && fallback {
+            assert!(plan.fallback_start_ms > plan.secondary_relay_start_ms);
+            assert_eq!(plan.fallback_start_ms - plan.primary_relay_start_ms, 250);
+        } else {
+            assert_eq!(plan.fallback_start_ms, 0);
+        }
+        kani::cover!(direct && count > 1 && fallback && !last);
+    }
+
+    #[kani::proof]
+    fn is_node_refusal_code__bad_handshake_never_counts_as_explicit_refusal() {
+        let code = kani::any();
+        let corrupt = kani::any();
+        let refused = super::is_node_refusal_code(code, corrupt);
+        assert_eq!(refused, !corrupt && (4400..=4401).contains(&code));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn evaluate_race_events__cancellation_and_refusal_fence_late_winners() {
+        let relay = kani::any();
+        let code = kani::any();
+        let close = (4400..=4401).contains(&code);
+        let sequence = [
+            RaceEvent::RelayClose { code },
+            RaceEvent::CancelBeforeConfirm,
+            RaceEvent::DirectWin,
+        ];
+        let (state, preferred, aborted) = super::evaluate_race_events(relay, &sequence);
+        assert!(aborted);
+        assert_eq!(preferred, relay);
+        assert_eq!(
+            state,
+            if close {
+                RaceOutcome::Refused
+            } else {
+                RaceOutcome::Canceled
+            }
+        );
+        kani::cover!(close && relay);
+        kani::cover!(!close && !relay);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn evaluate_race_events__only_confirmed_wins_change_preference() {
+        let relay = kani::any();
+        let winner = if relay {
+            RaceEvent::RelayWin
+        } else {
+            RaceEvent::DirectWin
+        };
+        let result = super::evaluate_race_events(
+            !relay,
+            &[
+                winner,
+                RaceEvent::DirectClose { code: kani::any() },
+                RaceEvent::BadMessage2,
+            ],
+        );
+        assert_eq!(result.1, relay);
+        assert_eq!(
+            result.0,
+            if relay {
+                RaceOutcome::Relay
+            } else {
+                RaceOutcome::Direct
+            }
+        );
+        assert!(!result.2);
+        let forgotten = super::evaluate_race_events(
+            relay,
+            &[RaceEvent::ForgetNode, RaceEvent::DirectConfirmFail],
+        );
+        assert_eq!(forgotten, (RaceOutcome::RetryRelayOnly, false, false));
+    }
+
+    fn candidate(kind: CandidateKind) -> RaceCandidate {
+        RaceCandidate {
+            url: String::new(),
+            kind,
+        }
+    }
+    fn connected() -> Link {
+        let mut link = Link::new([7; 32]);
+        link.active = Some(candidate(CandidateKind::PrimaryRelay));
+        link.relay_won_last = true;
+        link.confirmed = Some(kani::any());
+        link
+    }
+    fn direct(link: &Link) -> Attempt {
+        Attempt {
+            race: link.race.clone(),
+            candidate: candidate(CandidateKind::Direct),
+            after: link.confirmed,
+            start: Duration::from_millis(100),
+            deadline: Duration::from_millis(500),
+        }
+    }
+
+    #[kani::proof]
+    fn link_new__no_route_or_progress_before_first_commit() {
+        let link = Link::new(kani::any());
+        assert!(link.active().is_none() && link.resume_from().is_none());
+        assert!(!link.relay_won_last);
+    }
+
+    #[kani::proof]
+    fn link_active__confirmed_path_remains_during_upgrade() {
+        let link = connected();
+        let _attempt = direct(&link);
+        assert_eq!(link.active().unwrap().kind, CandidateKind::PrimaryRelay);
+    }
+
+    #[kani::proof]
+    fn link_resume_from__only_confirmed_progress() {
+        let link = connected();
+        let cursor = link.resume_from();
+        assert_eq!(cursor, direct(&link).after());
+        assert!(cursor.is_some());
+    }
+
+    #[kani::proof]
+    fn attempt_after__new_progress_does_not_mutate_offered_cursor() {
+        let mut link = connected();
+        let offered = direct(&link);
+        let initial = link.resume_from();
+        link.caught_up(kani::any());
+        assert_eq!(offered.after(), initial);
+    }
+
+    #[kani::proof]
+    fn attempt_window__strictly_positive_race_window() {
+        let link = connected();
+        let attempt = direct(&link);
+        let (start, end) = attempt.window();
+        assert!(start < end);
+        assert_eq!(end - start, Duration::from_millis(400));
+    }
+
+    #[kani::proof]
+    fn attempt_candidate__upgrade_target_does_not_replace_active_relay() {
+        let link = connected();
+        let attempt = direct(&link);
+        assert_eq!(attempt.candidate().kind, CandidateKind::Direct);
+        assert_ne!(attempt.candidate().kind, link.active().unwrap().kind);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(33)]
+    fn link_commit__requires_current_attempt_pin_window_and_cursor() {
+        let mut link = connected();
+        let attempt = direct(&link);
+        let before = link.resume_from();
+        let pinned: bool = kani::any();
+        let current: bool = kani::any();
+        let elapsed: u64 = kani::any();
+        let accepted = if kani::any() { before } else { kani::any() };
+        let mut peer = [7; 32];
+        if !pinned {
+            peer[31] = 8;
+        }
+        if !current {
+            link.cancel();
+        }
+        let success = link.commit(attempt, peer, accepted, Duration::from_millis(elapsed));
+        assert_eq!(
+            success,
+            current && pinned && (100..500).contains(&elapsed) && accepted == before
+        );
+        assert_eq!(link.resume_from(), before);
+        assert_eq!(
+            link.active().unwrap().kind,
+            if success {
+                CandidateKind::Direct
+            } else {
+                CandidateKind::PrimaryRelay
+            }
+        );
+        assert_eq!(link.relay_won_last, !success);
+        kani::cover!(success && elapsed == 100);
+        kani::cover!(!success && !pinned && current && accepted == before && elapsed == 200);
+        kani::cover!(!success && accepted != before && current && pinned && elapsed == 100);
+        kani::cover!(!success && elapsed == 500 && pinned && current && accepted == before);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(33)]
+    fn link_commit__no_second_winner_or_cursor_rollback() {
+        let mut link = connected();
+        let winner = direct(&link);
+        let losing = direct(&link);
+        let offered = winner.after();
+        let progress: Cursor = kani::any();
+        let advanced = link.caught_up(progress);
+        let at = Duration::from_millis(120);
+        assert!(link.commit(winner, [7; 32], offered, at));
+        assert!(!link.commit(losing, [7; 32], offered, at));
+        assert_eq!(
+            link.resume_from(),
+            if advanced { Some(progress) } else { offered }
+        );
+        kani::cover!(advanced);
+    }
+
+    #[kani::proof]
+    fn link_caught_up__only_advance_in_the_live_epoch() {
+        let mut link = connected();
+        let active: bool = kani::any();
+        if !active {
+            link.disconnected();
+        }
+        let prior: Option<Cursor> = kani::any();
+        link.confirmed = prior;
+        let incoming: Cursor = kani::any();
+        let advanced = link.caught_up(incoming);
+        let expected =
+            active && prior.is_none_or(|old| old.epoch == incoming.epoch && old.seq < incoming.seq);
+        assert_eq!(advanced, expected);
+        assert_eq!(
+            link.resume_from(),
+            if advanced { Some(incoming) } else { prior }
+        );
+        kani::cover!(advanced && prior.is_some() && incoming.seq == u64::MAX);
+        kani::cover!(!advanced && active && prior == Some(incoming));
+    }
+
+    #[kani::proof]
+    fn link_cancel__invalidate_pending_attempts_only() {
+        let mut link = connected();
+        let old = direct(&link);
+        link.cancel();
+        assert!(!Arc::ptr_eq(&old.race, &link.race));
+        assert_eq!(old.after(), link.resume_from());
+        assert!(link.active().is_some());
+    }
+
+    #[kani::proof]
+    fn link_disconnected__preserve_cursor_and_invalidate_race() {
+        let mut link = connected();
+        let old = direct(&link);
+        link.disconnected();
+        assert!(!Arc::ptr_eq(&old.race, &link.race));
+        assert_eq!(old.after(), link.resume_from());
+        assert!(link.active().is_none());
+    }
+
+    #[kani::proof]
+    fn link_begin_replay__forget_cursor_and_keep_the_route_visible() {
+        let mut link = connected();
+        let old = direct(&link);
+        link.begin_replay();
+        assert!(!Arc::ptr_eq(&old.race, &link.race));
+        assert!(link.resume_from().is_none() && link.active().is_some());
+    }
+
+    #[kani::proof]
+    fn classify_direct_address__v4_tailnet_and_loopback_ranges() {
+        let ip: [u8; 4] = kani::any();
+        let class = super::classify_direct_address(SocketAddr::from((ip, kani::any())));
+        assert_eq!(
+            class == AddressClass::Tailnet,
+            ip[0] == 100 && ip[1] >> 6 == 1
+        );
+        assert_eq!(class == AddressClass::Loopback, ip[0] == 127);
+        assert_eq!(
+            class == AddressClass::Lan,
+            ip[0] == 10
+                || ip[0] == 172 && (16..=31).contains(&ip[1])
+                || ip[0] == 192 && ip[1] == 168
+        );
+    }
+
+    #[kani::proof]
+    fn route_class_is_relayed__only_relay_endpoints() {
+        let class: RouteClass = kani::any();
+        assert_eq!(
+            class.is_relayed(),
+            !matches!(
+                class,
+                RouteClass::DirectLan | RouteClass::Tailscale | RouteClass::Ssh
+            )
+        );
+    }
+
+    #[kani::proof]
+    fn route_class_is_direct__ssh_and_relay_are_distinct_from_direct() {
+        let class: RouteClass = kani::any();
+        assert_eq!(
+            class.is_direct(),
+            !class.is_relayed() && class != RouteClass::Ssh
+        );
+    }
+
+    #[kani::proof]
+    fn session_health_disconnected__configuration_cannot_imply_liveness() {
+        let configured = kani::any();
+        let health = SessionHealth::disconnected(configured, None);
+        assert_eq!(health.connection, ConnectionState::Disconnected);
+        assert_eq!(health.authentication, AuthState::Unverified);
+        assert!(health.active_route.is_none() && health.stale && health.config_ready == configured);
+        assert!(health.last_contact_ms.is_none() && health.confirmed_cursor.is_none());
+    }
+
+    #[kani::proof]
+    fn session_health_is_stale_at__missing_or_older_than_window() {
+        let mut health = SessionHealth::disconnected(kani::any(), None);
+        health.last_contact_ms = kani::any();
+        let now = kani::any();
+        let window = kani::any();
+        let stale = health.is_stale_at(now, window);
+        assert_eq!(
+            stale,
+            health
+                .last_contact_ms
+                .is_none_or(|then| u128::from(now) > u128::from(then) + u128::from(window))
+        );
+        kani::cover!(!stale && health.last_contact_ms == Some(u64::MAX));
+    }
+
+    #[kani::proof]
+    fn session_health_refresh_staleness__changes_freshness_only() {
+        let mut health = SessionHealth::disconnected(kani::any(), None);
+        health.last_contact_ms = kani::any();
+        health.confirmed_cursor = kani::any();
+        let before = health.clone();
+        let now = kani::any();
+        let window = kani::any();
+        health.refresh_staleness(now, window);
+        assert_eq!(health.stale, before.is_stale_at(now, window));
+        assert_eq!(health.last_contact_ms, before.last_contact_ms);
+        assert_eq!(health.authentication, before.authentication);
+        assert_eq!(health.confirmed_cursor, before.confirmed_cursor);
+    }
+
+    #[kani::proof]
+    fn slots_for_mesh_size__bounded_and_monotone() {
+        let peers: usize = kani::any();
+        let slots = super::slots_for_mesh_size(peers);
+        assert!((4..=32).contains(&slots));
+        assert_eq!(slots == 4, peers <= 64);
+        assert_eq!(slots == 32, peers > 496);
+        assert!(slots <= super::slots_for_mesh_size(peers.saturating_add(1)));
+        if slots < 32 {
+            assert!(slots * 16 >= peers);
+        }
+    }
+
+    #[kani::proof]
+    fn direct_address_rank__only_port_zero_is_discarded() {
+        let ip: [u8; 4] = kani::any();
+        let port = kani::any();
+        let rank = super::direct_address_rank(kani::any(), SocketAddr::from((ip, port)));
+        assert_eq!(rank.is_none(), port == 0);
+        kani::cover!(rank.is_none());
+        kani::cover!(rank.is_some());
+    }
+
+    #[kani::proof]
+    fn direct_address_rank__local_first_then_given_order() {
+        let (first, second): (usize, usize) = kani::any();
+        let addresses: [[u8; 4]; 2] = kani::any();
+        let [one, two] = addresses.map(|ip| SocketAddr::from((ip, 42)));
+        let ranks = (
+            super::direct_address_rank(first, one),
+            super::direct_address_rank(second, two),
+        );
+        let (Some(one_rank), Some(two_rank)) = ranks else {
+            panic!("a usable port has a rank");
+        };
+        let class = super::classify_direct_address(one).cmp(&super::classify_direct_address(two));
+        assert_eq!(one_rank.cmp(&two_rank), class.then(first.cmp(&second)));
+        kani::cover!(class.is_lt() && first > second);
+        kani::cover!(class.is_eq() && first < second);
     }
 }

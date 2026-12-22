@@ -42,6 +42,13 @@ struct GateState {
     order: u64,
 }
 
+impl GateState {
+    fn can_admit(&self) -> bool {
+        orbist_trace::skip!("Checks dial capacity under the gate lock");
+        self.in_flight < self.capacity && self.live < self.capacity.saturating_mul(2)
+    }
+}
+
 struct ReservedSlot {
     freed: Arc<AtomicBool>,
     granted: u64,
@@ -133,10 +140,7 @@ impl DialGate {
         );
         let (id, rx, should_drain) = {
             let mut s = self.lock();
-            if s.in_flight < s.capacity
-                && s.live < s.capacity.saturating_mul(2)
-                && s.waiters.is_empty()
-            {
+            if s.can_admit() && s.waiters.is_empty() {
                 let reserved = Self::reserve_locked(&mut s);
                 drop(s);
                 return Some(self.activate(reserved));
@@ -263,7 +267,7 @@ impl DialGate {
         loop {
             let next = {
                 let mut s = self.lock();
-                if s.in_flight >= s.capacity || s.live >= s.capacity.saturating_mul(2) {
+                if !s.can_admit() {
                     return;
                 }
                 let Some((_, _, tx)) = s.waiters.pop_front() else {
@@ -442,6 +446,35 @@ impl Default for RaceConfig {
     }
 }
 
+impl RaceConfig {
+    fn relay_starts(
+        &self,
+        last: bool,
+        direct: bool,
+        primaries: usize,
+        fallback: bool,
+    ) -> (Duration, Duration, Duration) {
+        orbist_trace::skip!("Computes staggered starts from a single snapshot of route preference");
+        let schedule = compute_schedule(last, direct, primaries, fallback);
+        let primary = if schedule.primary_relay_start_ms > 0 {
+            self.direct_head_start
+        } else {
+            Duration::ZERO
+        };
+        let secondary = if primaries > 1 {
+            primary.saturating_add(self.primary_head_start)
+        } else {
+            primary
+        };
+        let fallback = if primaries > 0 && fallback {
+            primary.saturating_add(self.fallback_head_start)
+        } else {
+            primary
+        };
+        (primary, secondary, fallback)
+    }
+}
+
 enum PlannedCandidate {
     Direct {
         class: RouteClass,
@@ -495,6 +528,21 @@ impl Default for RouteRacer {
             "<RouteRacer as Default>::default only constructs a route racing helper value with no transition to record"
         );
         Self::new(RaceConfig::default(), DialGate::default())
+    }
+}
+
+fn direct_candidate(address: SocketAddr) -> PlannedCandidate {
+    orbist_trace::skip!(
+        "direct_candidate is a deterministic step of the route racing helper and its owning caller records the resulting state change"
+    );
+    let class = match classify_direct_address(address) {
+        AddressClass::Tailnet => RouteClass::Tailscale,
+        AddressClass::Lan | AddressClass::Loopback | AddressClass::Public => RouteClass::DirectLan,
+    };
+    PlannedCandidate::Direct {
+        class,
+        address,
+        start: Duration::ZERO,
     }
 }
 
@@ -625,19 +673,7 @@ impl RouteRacer {
         let mut out = Vec::new();
         let ordered = order_direct_addresses(&target.direct_addresses);
         let has_direct = !ordered.is_empty();
-        for address in ordered {
-            let class = match classify_direct_address(address) {
-                AddressClass::Tailnet => RouteClass::Tailscale,
-                AddressClass::Lan | AddressClass::Loopback | AddressClass::Public => {
-                    RouteClass::DirectLan
-                }
-            };
-            out.push(PlannedCandidate::Direct {
-                class,
-                address,
-                start: Duration::ZERO,
-            });
-        }
+        out.extend(ordered.into_iter().map(direct_candidate));
         if let Some((ssh_target, tunnel)) = &target.ssh {
             out.push(PlannedCandidate::Ssh {
                 target: *ssh_target,
@@ -661,43 +697,15 @@ impl RouteRacer {
             return out;
         }
         let has_direct = !out.is_empty();
-        let primary_relays: Vec<&RelayEndpoint> = target
-            .relays
-            .iter()
-            .filter(|r| r.enabled && r.primary)
-            .collect();
-        let fallback_relays: Vec<&RelayEndpoint> = target
-            .relays
-            .iter()
-            .filter(|r| r.enabled && !r.primary)
-            .collect();
-        let schedule = compute_schedule(
+        let primary_relays = || target.relays.iter().filter(|r| r.enabled && r.primary);
+        let fallback_relays = || target.relays.iter().filter(|r| r.enabled && !r.primary);
+        let (primary_start, secondary_start, fallback_start) = self.config.relay_starts(
             self.relay_won_last(),
             has_direct,
-            primary_relays.len(),
-            !fallback_relays.is_empty(),
+            primary_relays().count(),
+            fallback_relays().next().is_some(),
         );
-        let head = if has_direct && !self.relay_won_last() {
-            self.config.direct_head_start
-        } else {
-            Duration::ZERO
-        };
-        let primary_start = if schedule.primary_relay_start_ms > 0 {
-            head
-        } else {
-            Duration::ZERO
-        };
-        let secondary_start = if primary_relays.len() > 1 {
-            head + self.config.primary_head_start
-        } else {
-            primary_start
-        };
-        let fallback_start = if primary_relays.is_empty() {
-            primary_start
-        } else {
-            head + self.config.fallback_head_start
-        };
-        for (index, relay) in primary_relays.into_iter().enumerate() {
+        for (index, relay) in primary_relays().enumerate() {
             let (class, start) = if index == 0 {
                 (RouteClass::PrimaryRelay, primary_start)
             } else {
@@ -709,7 +717,7 @@ impl RouteRacer {
                 start,
             });
         }
-        for relay in fallback_relays {
+        for relay in fallback_relays() {
             out.push(PlannedCandidate::Relay {
                 class: RouteClass::FallbackRelay,
                 endpoint: relay.clone(),
@@ -841,5 +849,302 @@ async fn open_and_authenticate<R: Route>(
                 },
             })
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn relay_start_offsets_cannot_wrap_into_a_preferred_route() {
+    let config = RaceConfig {
+        direct_head_start: Duration::MAX,
+        ..RaceConfig::default()
+    };
+    let (first, second, last) = config.relay_starts(false, true, 2, true);
+    assert_eq!(first, Duration::MAX);
+    assert_eq!(second, Duration::MAX);
+    assert_eq!(last, Duration::MAX);
+    assert_eq!(config.relay_starts(true, true, 2, true).0, Duration::ZERO);
+}
+
+#[cfg(test)]
+#[test]
+fn plan_connect_orders_enabled_relays_like_the_collected_lists() {
+    fn relays_of(racer: &RouteRacer, target: &RouteTarget) -> Vec<(RouteClass, String, Duration)> {
+        let mut out = Vec::new();
+        if !target.relay_enabled {
+            return out;
+        }
+        let primary: Vec<&RelayEndpoint> = target
+            .relays
+            .iter()
+            .filter(|r| r.enabled && r.primary)
+            .collect();
+        let fallback: Vec<&RelayEndpoint> = target
+            .relays
+            .iter()
+            .filter(|r| r.enabled && !r.primary)
+            .collect();
+        let (first, second, last) = racer.config.relay_starts(
+            racer.relay_won_last(),
+            !target.direct_addresses.is_empty(),
+            primary.len(),
+            !fallback.is_empty(),
+        );
+        for (index, relay) in primary.into_iter().enumerate() {
+            let (class, start) = if index == 0 {
+                (RouteClass::PrimaryRelay, first)
+            } else {
+                (RouteClass::SecondaryRelay, second)
+            };
+            out.push((class, relay.token.clone(), start));
+        }
+        for relay in fallback {
+            out.push((RouteClass::FallbackRelay, relay.token.clone(), last));
+        }
+        out
+    }
+
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    for _ in 0..2000 {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let relays = (0..seed % 6)
+            .map(|at| RelayEndpoint {
+                address: SocketAddr::from(([127, 0, 0, 1], 42)),
+                token: format!("r{at}"),
+                primary: (seed >> (8 + at)) & 1 == 1,
+                enabled: (seed >> (20 + at)) & 1 == 1,
+            })
+            .collect();
+        let direct = if (seed >> 40) & 1 == 1 {
+            vec![SocketAddr::from(([10, 0, 0, 1], 7))]
+        } else {
+            Vec::new()
+        };
+        let target = RouteTarget::new(direct).with_relays(relays, (seed >> 41) & 1 == 1);
+        let racer = RouteRacer::default();
+        racer
+            .relay_won_last
+            .store((seed >> 42) & 1 == 1, Ordering::Release);
+        let planned: Vec<(RouteClass, String, Duration)> = racer
+            .plan_connect(&target)
+            .into_iter()
+            .filter_map(|candidate| match candidate {
+                PlannedCandidate::Relay {
+                    class,
+                    endpoint,
+                    start,
+                } => Some((class, endpoint.token, start)),
+                PlannedCandidate::Direct { .. } | PlannedCandidate::Ssh { .. } => None,
+            })
+            .collect();
+        assert_eq!(planned, relays_of(&racer, &target));
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    #[kani::proof]
+    fn gate_state_can_admit__respect_in_flight_and_live_bounds() {
+        let state = GateState {
+            capacity: usize::from(kani::any::<u8>().clamp(1, 32)),
+            in_flight: kani::any(),
+            live: kani::any(),
+            next_waiter: 0,
+            waiters: VecDeque::new(),
+            max_in_flight: 0,
+            order: 0,
+        };
+        let can = state.can_admit();
+        assert_eq!(
+            can,
+            state.in_flight < state.capacity && state.live / 2 < state.capacity
+        );
+        kani::cover!(!can && state.in_flight == 0 && state.live == state.capacity * 2);
+        kani::cover!(can && state.in_flight + 1 == state.capacity);
+        std::mem::forget(state);
+    }
+
+    #[kani::proof]
+    fn race_config_relay_starts__direct_head_start_and_stagger_cannot_wrap() {
+        let direct = kani::any();
+        let last = kani::any();
+        let count = kani::any();
+        let fallback = kani::any();
+        let config = RaceConfig {
+            direct_head_start: Duration::from_secs(kani::any()),
+            primary_head_start: Duration::from_secs(kani::any()),
+            fallback_head_start: Duration::from_secs(kani::any()),
+            ..RaceConfig::default()
+        };
+        let (a, b, c) = config.relay_starts(last, direct, count, fallback);
+        let head = if direct && !last {
+            config.direct_head_start
+        } else {
+            Duration::ZERO
+        };
+        assert_eq!(a, head);
+        assert_eq!(
+            b,
+            if count > 1 {
+                head.checked_add(config.primary_head_start)
+                    .unwrap_or(Duration::MAX)
+            } else {
+                head
+            }
+        );
+        assert_eq!(
+            c,
+            if count > 0 && fallback {
+                head.checked_add(config.fallback_head_start)
+                    .unwrap_or(Duration::MAX)
+            } else {
+                head
+            }
+        );
+        assert!(a <= b && a <= c);
+        kani::cover!(a > Duration::ZERO && b == Duration::MAX && c == Duration::MAX);
+        kani::cover!(a == Duration::ZERO && direct && last);
+    }
+
+    #[kani::proof]
+    fn race_config_default__published_network_timeouts() {
+        let config = RaceConfig::default();
+        assert_eq!(config.open_timeout, Duration::from_secs(25));
+        assert_eq!(config.upgrade_timeout, Duration::from_secs(10));
+        assert_eq!(
+            config.relay_starts(false, true, 2, true),
+            (
+                Duration::from_millis(100),
+                Duration::from_millis(250),
+                Duration::from_millis(350)
+            )
+        );
+    }
+
+    fn active() -> ActiveRoute {
+        ActiveRoute {
+            class: kani::any(),
+            endpoint: "e".into(),
+            address: SocketAddr::from(([127, 0, 0, 1], kani::any())),
+        }
+    }
+
+    #[kani::proof]
+    fn active_route_is_relayed__only_relay_classes() {
+        let route = active();
+        assert_eq!(
+            route.is_relayed(),
+            matches!(
+                route.class,
+                RouteClass::PrimaryRelay | RouteClass::SecondaryRelay | RouteClass::FallbackRelay
+            )
+        );
+    }
+
+    #[kani::proof]
+    fn active_route_is_direct__ssh_is_not_a_direct_path() {
+        let route = active();
+        assert_eq!(
+            route.is_direct(),
+            matches!(route.class, RouteClass::DirectLan | RouteClass::Tailscale)
+        );
+        assert!(!(route.is_direct() && route.is_relayed()));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn active_route_descriptor__advertise_the_winning_endpoint_and_class() {
+        let route = active();
+        let descriptor = route.descriptor();
+        assert_eq!(descriptor.class, route.class);
+        assert_eq!(descriptor.endpoint, route.endpoint);
+    }
+
+    fn relay(primary: bool, enabled: bool) -> RelayEndpoint {
+        RelayEndpoint {
+            address: SocketAddr::from(([127, 0, 0, 1], 42)),
+            token: String::new(),
+            primary,
+            enabled,
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn route_racer_plan_connect__disabled_relays_never_enter_the_race() {
+        let enabled = kani::any();
+        let allowed = kani::any();
+        let primary = kani::any();
+        let racer = RouteRacer::default();
+        let target = RouteTarget::new(vec![]).with_relays(vec![relay(primary, enabled)], allowed);
+        let plan = racer.plan_connect(&target);
+        assert_eq!(plan.len(), usize::from(enabled && allowed));
+        if let Some(candidate) = plan.first() {
+            assert_eq!(candidate.rank(), DialRank::Relayed);
+            assert_eq!(candidate.start(), Duration::ZERO);
+            assert!(
+                matches!(candidate,PlannedCandidate::Relay{class,..} if *class==if primary {RouteClass::PrimaryRelay}else{RouteClass::FallbackRelay})
+            );
+        }
+        kani::cover!(!allowed && enabled && plan.is_empty());
+        kani::cover!(allowed && enabled && !plan.is_empty());
+        std::mem::forget((racer, target, plan));
+    }
+
+    #[kani::proof]
+    fn direct_candidate__tailnet_only_in_its_range_and_no_head_start() {
+        let ip: [u8; 4] = kani::any();
+        let address = SocketAddr::from((ip, kani::any()));
+        let candidate = super::direct_candidate(address);
+        assert_eq!(candidate.rank(), DialRank::Direct);
+        assert_eq!(candidate.start(), Duration::ZERO);
+        let PlannedCandidate::Direct {
+            class,
+            address: dialed,
+            ..
+        } = &candidate
+        else {
+            panic!("a direct address stays a direct candidate");
+        };
+        let tailnet = *class == RouteClass::Tailscale;
+        assert_eq!(*dialed, address);
+        assert_eq!(tailnet, (ip[0] == 100) & (ip[1] >> 6 == 1));
+        assert!(tailnet || *class == RouteClass::DirectLan);
+        kani::cover!(tailnet);
+        kani::cover!(!tailnet);
+        std::mem::forget(candidate);
+    }
+
+    fn failure(n: u8) -> NetError {
+        match n {
+            4 => NetError::ForeignTailnet {
+                expected: orbist_protocol::TailnetId("a".into()),
+                found: orbist_protocol::TailnetId("b".into()),
+            },
+            3 => NetError::UnknownPeer(SocketAddr::from(([10, 0, 0, 1], 42))),
+            2 => NetError::RelayDisabled,
+            1 => NetError::Closed,
+            _ => NetError::TimedOut,
+        }
+    }
+
+    #[kani::proof]
+    fn error_priority__trust_failures_outrank_transport_failures() {
+        let level = kani::any::<u8>() % 5;
+        assert_eq!(super::error_priority(&failure(level)), level);
+    }
+
+    #[kani::proof]
+    fn prefer_error__do_not_mask_the_strongest_refusal() {
+        let a = kani::any::<u8>() % 5;
+        let b = kani::any::<u8>() % 5;
+        let selected = super::prefer_error(failure(a), failure(b));
+        assert_eq!(super::error_priority(&selected), a.max(b));
+        kani::cover!(a == 4 && b == 0);
     }
 }

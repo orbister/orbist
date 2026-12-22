@@ -15,6 +15,14 @@ pub(crate) struct Unsent {
     text: String,
 }
 
+fn steer_refusal(outcome: Result<(), SteerError>) -> Result<Option<SteerError>, Unsupported> {
+    match outcome {
+        Ok(()) => Ok(None),
+        Err(SteerError::Unavailable(_)) => Err(FAILED),
+        Err(reason) => Ok(Some(reason)),
+    }
+}
+
 impl Sim {
     pub(super) fn sender(&self, device: &str) -> Result<PeerIdentity, Unsupported> {
         if device == self.home {
@@ -37,11 +45,10 @@ impl Sim {
         &mut self,
         outcome: Result<(), SteerError>,
     ) -> Result<(), Unsupported> {
-        match outcome {
-            Ok(()) => Ok(()),
-            Err(SteerError::Unavailable(_)) => Err(FAILED),
-            Err(refusal) => self.world.refuse(&self.home, &refusal.to_string()),
+        if let Some(reason) = steer_refusal(outcome)? {
+            self.world.refuse(&self.home, &reason.to_string())?;
         }
+        Ok(())
     }
 
     pub(super) fn steer(
@@ -182,5 +189,32 @@ impl Sim {
             }
         }
         Ok(queued)
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    #[kani::proof]
+    fn steer_refusal__preserves_rejection() {
+        let case = kani::any::<u8>();
+        let result = match case {
+            0 => Ok(()),
+            1 => Err(SteerError::Revoked),
+            2 => Err(SteerError::WrongPin),
+            3 => Err(SteerError::ForeignTailnet),
+            4 => Err(SteerError::Stale),
+            5 => Err(SteerError::Unsupported),
+            _ => Err(SteerError::Unavailable(
+                orbist_protocol::Refusal::OutOfScope,
+            )),
+        };
+        let refusal = steer_refusal(result);
+        if case > 5 {
+            assert!(refusal.is_err());
+        } else {
+            assert_eq!(refusal.unwrap(), result.err());
+        }
     }
 }

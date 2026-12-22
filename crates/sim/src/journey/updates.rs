@@ -677,3 +677,23 @@ impl Sim {
         )
     }
 }
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    #[kani::proof]
+    fn survive__interruption_is_recoverable() {
+        let case = kani::any::<u8>();
+        let result = match case {
+            0 => Ok(()),
+            1 => Err(UpdateError::Interrupted),
+            2 => Err(UpdateError::Rejected(
+                execution::Rejection::UnsignedMetadata,
+            )),
+            3 => Err(UpdateError::Rejected(execution::Rejection::Schema)),
+            _ => Err(UpdateError::Replica(orbist_fleet::ReplicaError::NotLeader)),
+        };
+        assert_eq!(survive(&result).is_ok(), case <= 1);
+    }
+}

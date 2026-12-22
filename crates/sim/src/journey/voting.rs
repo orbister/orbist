@@ -72,6 +72,13 @@ fn attempt(task: &str) -> AttemptRef {
     }
 }
 
+fn fenced(written: &Result<(), ReplicaError>, minority: impl FnOnce() -> bool) -> bool {
+    matches!(
+        written,
+        Err(ReplicaError::Unreplicated | ReplicaError::NotLeader)
+    ) && minority()
+}
+
 impl Sim {
     pub(super) fn vote(&mut self, device: &str, action: Action<'_>) -> Result<bool, Unsupported> {
         match action {
@@ -212,17 +219,15 @@ impl Sim {
             .world
             .journal(device)?
             .record(&[put(key.to_owned(), value)]);
-        match written {
-            Err(ReplicaError::Unreplicated | ReplicaError::NotLeader) if self.minority(device) => {
-                self.world
-                    .refusals
-                    .entry(device.to_owned())
-                    .or_default()
-                    .push("fenced".to_owned());
-                Ok(true)
-            }
-            _ => Ok(false),
+        let refused = fenced(&written, || self.minority(device));
+        if refused {
+            self.world
+                .refusals
+                .entry(device.to_owned())
+                .or_default()
+                .push("fenced".to_owned());
         }
+        Ok(refused)
     }
 
     fn replicated_edit(
@@ -421,5 +426,30 @@ impl Sim {
             _ => return Err(Unsupported("identity fault")),
         }
         self.world.serve_again(device, identity, None)
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    #[kani::proof]
+    fn fenced__minority_write_evidence() {
+        let case = kani::any::<u8>();
+        let minority = kani::any();
+        let result = match case {
+            0 => Ok(()),
+            1 => Err(ReplicaError::Unreplicated),
+            2 => Err(ReplicaError::NotLeader),
+            3 => Err(ReplicaError::Contested),
+            4 => Err(ReplicaError::Unconfirmed),
+            _ => Err(ReplicaError::AlreadyLeading),
+        };
+        let refused = fenced(&result, || minority);
+        if !minority || case == 0 || case > 2 {
+            assert!(!refused);
+        } else {
+            assert!(refused);
+        }
     }
 }

@@ -96,15 +96,18 @@ check_conflicts() {
 }
 
 check_skill_symlink() {
-    local link=.claude/skills/multidevice-test
-    if [[ ! -L $link ]]; then
-        printf 'Missing skill symlink: %s\n' "$link"
-        return 1
-    fi
-    if [[ ! -f $link/SKILL.md ]]; then
-        printf 'Skill symlink does not resolve to SKILL.md: %s\n' "$link"
-        return 1
-    fi
+    local skill link
+    for skill in multidevice-test kani-proofs; do
+        link=.claude/skills/$skill
+        if [[ ! -L $link ]]; then
+            printf 'Missing skill symlink: %s\n' "$link"
+            return 1
+        fi
+        if [[ ! -f $link/SKILL.md ]]; then
+            printf 'Skill symlink does not resolve to SKILL.md: %s\n' "$link"
+            return 1
+        fi
+    done
 }
 
 format_changes() {
@@ -163,6 +166,7 @@ finish() {
 
 run_check 'Git whitespace' check_whitespace
 run_check 'Git conflicts' check_conflicts
+run_check 'TOML syntax' python3 -B scripts/check-toml
 if (( push )); then
     packages=$(changed_packages) || { printf 'Cannot compare with %s. Fetch it first.\n' "${CHECK_BASE:-origin/main}" >&2; exit 1; }
     run_check 'Rust format' format_changes
@@ -201,6 +205,7 @@ run_check 'Release matrix verifier' python3 -B -m unittest scripts/verify_releas
 run_check 'Rust format' cargo fmt --all --check
 run_check 'Rust comments' cargo --locked xtask no-comments
 run_check 'Debug trace coverage' cargo --locked xtask trace-coverage
+run_check 'Kani proof coverage' cargo --locked xtask proofs
 run_check 'Scenario coverage' cargo --locked xtask scenarios --require-all --no-pending
 run_check 'Wire compatibility' cargo --locked xtask wire-compat
 run_check 'Engine plan' cargo --locked xtask engine-plan

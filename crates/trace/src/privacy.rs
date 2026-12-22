@@ -9,7 +9,7 @@ pub fn register_secret_check(check: fn(&str) -> bool) {
 }
 
 fn sensitive(s: &str) -> bool {
-    KNOWN.get().is_some_and(|check| check(s)) || matches(&SECRET, s)
+    KNOWN.get().is_some_and(|check| check(s)) || matches(Pattern::Secret, s)
 }
 
 const REDACTED: &str = "[redacted]";
@@ -38,7 +38,17 @@ static SECRET: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
     )
 });
 
-fn matches(pattern: &Result<Regex, regex::Error>, s: &str) -> bool {
+#[derive(Clone, Copy)]
+enum Pattern {
+    Key,
+    Secret,
+}
+
+fn matches(pattern: Pattern, s: &str) -> bool {
+    let pattern = match pattern {
+        Pattern::Key => &KEY,
+        Pattern::Secret => &SECRET,
+    };
     pattern.as_ref().map_or(true, |re| re.is_match(s))
 }
 
@@ -58,11 +68,18 @@ pub fn scrub(fields: &mut Value) {
     }
 }
 
+fn charge(budget: &mut usize, bytes: usize) -> bool {
+    let Some(left) = budget.checked_sub(bytes) else {
+        return false;
+    };
+    *budget = left;
+    true
+}
+
 fn visit(value: &mut Value, depth: usize, budget: &mut usize) -> bool {
-    if depth > 12 || *budget < 32 {
+    if depth > 12 || !charge(budget, 32) {
         return false;
     }
-    *budget -= 32;
     match value {
         Value::String(s) => {
             if sensitive(s) {
@@ -72,21 +89,16 @@ fn visit(value: &mut Value, depth: usize, budget: &mut usize) -> bool {
                 s.truncate(s.floor_char_boundary(8150));
                 *s = format!("{s}… [truncated from {original} bytes]");
             }
-            if s.len() > *budget {
-                return false;
-            }
-            *budget -= s.len();
-            true
+            charge(budget, s.len())
         }
         Value::Array(values) => values.iter_mut().all(|v| visit(v, depth + 1, budget)),
         Value::Object(map) => {
             map.retain(|key, _| key.len() <= 256 && text(key) == key);
             map.iter_mut().all(|(key, v)| {
-                if key.len() > *budget {
+                if !charge(budget, key.len()) {
                     return false;
                 }
-                *budget -= key.len();
-                if matches(&KEY, key) {
+                if matches(Pattern::Key, key) {
                     *v = Value::from(REDACTED);
                 }
                 visit(v, depth + 1, budget)
@@ -162,5 +174,81 @@ fn prose_and_cli_redaction() {
     ];
     for s in redact {
         assert_eq!(text(s), REDACTED, "should redact: {s}");
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case, dead_code)]
+
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+    static FLAGGED: AtomicBool = AtomicBool::new(false);
+
+    fn regex_match(_: Pattern, _: &str) -> bool {
+        FLAGGED.load(Relaxed)
+    }
+
+    fn known(_: &str) -> bool {
+        true
+    }
+
+    #[kani::proof]
+    fn charge__failed_charge_preserves_budget_and_success_debits_exact_bytes() {
+        let before = kani::any();
+        let mut remaining = before;
+        let bytes = kani::any();
+        let fits = super::charge(&mut remaining, bytes);
+        assert_eq!(fits, bytes <= before);
+        if fits {
+            assert_eq!(remaining + bytes, before);
+        } else {
+            assert_eq!(remaining, before);
+        }
+        kani::cover!(remaining == 0 && before == usize::MAX);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    #[kani::stub(super::matches, regex_match)]
+    fn sensitive__known_secrets_and_pattern_matches_are_both_sensitive() {
+        let pattern = kani::any();
+        let registered = kani::any();
+        FLAGGED.store(pattern, Relaxed);
+        if registered {
+            register_secret_check(known);
+        }
+        assert_eq!(super::sensitive("x"), pattern || registered);
+        kani::cover!(!pattern && registered);
+        kani::cover!(pattern && !registered);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(16)]
+    #[kani::stub(super::matches, regex_match)]
+    fn text__redact_before_disclosing_and_truncate_long_fields() {
+        let pattern = kani::any();
+        FLAGGED.store(pattern, Relaxed);
+        let short = super::text("x");
+        assert_eq!(short, if pattern { "[redacted]" } else { "x" });
+        let content = "x".repeat(8193);
+        assert_eq!(super::text(&content), "[truncated]");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    #[kani::stub(super::matches, regex_match)]
+    fn visit__depth_or_budget_cannot_wrap() {
+        let mut value = Value::Null;
+        let depth = kani::any();
+        let initial = kani::any();
+        let mut budget = initial;
+        let accepted = super::visit(&mut value, depth, &mut budget);
+        assert_eq!(accepted, depth <= 12 && initial >= 32);
+        assert_eq!(budget, if accepted { initial - 32 } else { initial });
+        kani::cover!(depth == 12 && initial == 32);
+        kani::cover!(depth == 13 && initial == usize::MAX);
+        std::mem::forget(value);
     }
 }

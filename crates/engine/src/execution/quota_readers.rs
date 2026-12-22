@@ -486,10 +486,12 @@ fn percent_to_u64(value: &Value) -> Option<u64> {
 
 fn window_id(resets_at: Option<u64>, explicit: Option<u64>) -> u64 {
     orbist_trace::skip!("Pure monotonic window key derivation");
-    if let Some(window) = explicit {
-        return window;
-    }
-    resets_at.map_or(1, |ms| (ms / 60_000).max(1))
+    window_key(resets_at.map(|ms| ms / 60_000), explicit)
+}
+
+fn window_key(reset_minute: Option<u64>, explicit: Option<u64>) -> u64 {
+    orbist_trace::skip!("Selects a quota window from already normalized provider fields");
+    explicit.unwrap_or_else(|| reset_minute.unwrap_or_default().max(1))
 }
 
 fn parse_quota_window(window: &Value, default_window_ms: Option<u64>) -> Option<Reading> {
@@ -654,4 +656,49 @@ fn parse_models_list(value: &Value) -> Vec<Model> {
         });
     }
     models
+}
+
+#[test]
+fn reset_windows_cover_exact_minute_boundaries() {
+    for reset in [0, 59_999, 60_000, 119_999, 120_000, 120_001, u64::MAX] {
+        let key = window_id(Some(reset), None);
+        if reset < 120_000 {
+            assert_eq!(key, 1);
+        } else {
+            let start = key * 60_000;
+            assert!(start <= reset && reset - start < 60_000);
+        }
+        assert_eq!(window_id(Some(reset), Some(0)), 0);
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    #[kani::proof]
+    fn window_id__reset_minutes() {
+        let explicit = kani::any();
+        assert_eq!(window_id(kani::any(), Some(explicit)), explicit);
+        assert_eq!(window_id(None, None), 1);
+        assert_eq!(window_id(Some(0), None), 1);
+        assert_eq!(window_id(Some(119_999), None), 1);
+        assert_eq!(window_id(Some(120_000), None), 2);
+        assert_eq!(window_id(Some(u64::MAX), None), 307_445_734_561_825);
+    }
+
+    #[kani::proof]
+    fn window_key__explicit_or_first_nonzero_minute() {
+        let minute = kani::any();
+        let explicit = kani::any();
+        let key = window_key(minute, explicit);
+        match (explicit, minute) {
+            (Some(id), _) => assert_eq!(key, id),
+            (None, Some(n)) if n > 0 => assert_eq!(key, n),
+            (None, _) => assert_eq!(key, 1),
+        }
+        kani::cover!(explicit.is_none() && key == 2);
+        kani::cover!(explicit.is_none() && key == 307_445_734_561_825);
+    }
 }

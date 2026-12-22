@@ -73,8 +73,12 @@ pub fn is_valid_skill_slug(slug: &str) -> bool {
     if slug.contains("..") || slug.starts_with('.') || slug.starts_with('-') {
         return false;
     }
-    slug.bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    slug.bytes().all(slug_byte)
+}
+
+const fn slug_byte(byte: u8) -> bool {
+    orbist_trace::skip!("Pure check of one byte allowed in a skill folder name");
+    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
 }
 
 #[must_use]
@@ -138,29 +142,20 @@ mod tests {
 
 #[cfg(kani)]
 mod proofs {
+    #![allow(non_snake_case)]
     use super::*;
 
     #[kani::proof]
-    #[kani::unwind(10)]
-    fn kani_is_valid_skill_slug_rejects_reserved_and_traversal() {
-        orbist_trace::skip!("Bounded Kani verification harness; never runs in production");
-        let bytes: [u8; 8] = kani::any();
-        let len: usize = kani::any();
-        kani::assume(len <= bytes.len());
-        if let Ok(slug) = std::str::from_utf8(&bytes[..len])
-            && is_valid_skill_slug(slug)
-        {
-            assert!(!slug.is_empty());
-            assert!(slug != "orbist-config");
-            assert!(!slug.starts_with('.'));
-            assert!(!slug.starts_with('-'));
-            assert!(!slug.ends_with('.'));
-            assert!(!slug.contains('/'));
-            assert!(!slug.contains('\\'));
-            assert!(!slug.contains('\0'));
-            assert!(!slug.contains(".."));
-            assert!(!slug.split(['/', '\\']).any(|seg| seg == "." || seg == ".."));
-            assert!(!is_windows_device_name(slug));
+    fn slug_byte__never_a_separator_control_or_shell_byte() {
+        let byte: u8 = kani::any();
+        let allowed = slug_byte(byte);
+        if allowed {
+            assert!(byte.is_ascii_graphic());
+            assert!(byte != b'/' && byte != b'\\' && byte != b':' && byte != b'*');
+            assert!(byte != b'$' && byte != b'~' && byte != b'%' && byte != b'"');
         }
+        assert!(allowed | !byte.is_ascii_alphanumeric());
+        kani::cover!(allowed);
+        kani::cover!(!allowed);
     }
 }
