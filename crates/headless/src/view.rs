@@ -67,6 +67,7 @@ pub(crate) fn read(home: &mut Coordinator) -> Result<LocalView, ReplicaError> {
     read_with(home, None, None)
 }
 
+#[allow(clippy::too_many_lines)]
 pub(crate) fn read_with(
     home: &mut Coordinator,
     mut recovery: Option<&mut Recovery>,
@@ -81,6 +82,7 @@ pub(crate) fn read_with(
         finished: work::finished_tasks(home)?,
     };
     let mut view = LocalView {
+        local_api_version: orbist_protocol::LOCAL_API_VERSION,
         fleet: desktop::fleet::view(home, millis())?,
         cloud: cloud.and_then(|c| c.read(home).ok()).map(Box::new),
         selected: work::selected(home, PRINCIPAL)?.unwrap_or(NavigationTarget::Global),
@@ -328,6 +330,18 @@ pub(crate) fn steer_target(home: &Coordinator, run: &Run) -> Option<String> {
     Some(format!("{}:{}:{generation}", run.task, run.started))
 }
 
+pub(crate) fn attempt_id(home: &Coordinator, run: &Run) -> Option<String> {
+    orbist_trace::skip!("Read-only attempt identity derivation for stale-stop protection");
+    if let Some((attempt, _, _, _)) = desktop::fleet::live_attempts(home)
+        .into_iter()
+        .find(|(id, _, _, _)| id.task_id.0 == run.task)
+    {
+        return Some(attempt.attempt_id.0);
+    }
+    let seq = desktop::attempt_number(home, &run.task).ok()?;
+    Some(format!("{}:{seq}", run.task))
+}
+
 fn run_view(home: &mut Coordinator, run: &Run, recovery: Option<RecoveryView>) -> RunView {
     orbist_trace::skip!("Project inbox receipt and run status on each refresh");
     let steer_target = steer_target(home, run);
@@ -340,11 +354,41 @@ fn run_view(home: &mut Coordinator, run: &Run, recovery: Option<RecoveryView>) -
         .flatten()
         .is_some()
     });
+    let fleet = desktop::fleet::live_attempts(home)
+        .into_iter()
+        .find(|(id, _, _, _)| id.task_id.0 == run.task);
+    let pending_children = desktop::fleet::pending_children_count(home, &run.task).unwrap_or(0);
+    let (fleet_attempt, fleet_stop_requested, device) = match fleet {
+        Some((id, worker, _, requested)) => (
+            Some(id.attempt_id.0),
+            Some(requested),
+            Some(
+                home.member_name(&worker)
+                    .map_or_else(|| worker.0.clone(), str::to_owned),
+            ),
+        ),
+        None => (None, None, None),
+    };
+    let local_attempt = if fleet_attempt.is_none() {
+        attempt_id(home, run)
+    } else {
+        None
+    };
     let journal = Journal(home);
     let toolset = execution::toolset(&journal, &run.task).ok();
     let held = execution::held_agents(&journal)
         .unwrap_or_default()
         .contains(&run.task);
+    let stop_requested = fleet_stop_requested.unwrap_or_else(|| {
+        run.state == RunState::Working
+            && execution::stop_requested(&journal, &run.task).unwrap_or(false)
+    });
+    let stopped = desktop::is_stopped(run);
+    let has_checkpoint = desktop::checkpoint_result(home, run)
+        .ok()
+        .flatten()
+        .is_some();
+    let attempt = fleet_attempt.or(local_attempt);
     RunView {
         steer_target,
         steer_delivered,
@@ -361,6 +405,12 @@ fn run_view(home: &mut Coordinator, run: &Run, recovery: Option<RecoveryView>) -
         recovery,
         directory: (!run.directory.as_os_str().is_empty())
             .then(|| run.directory.to_string_lossy().into_owned()),
+        attempt,
+        stop_requested,
+        stopped,
+        has_checkpoint,
+        pending_children,
+        device,
     }
 }
 
@@ -807,6 +857,7 @@ fn reminders_are_deduplicated_and_bound_to_evidence() {
         directory: dir.path().to_path_buf(),
         started: 1,
         ended: 2,
+        stopped: false,
     };
     let mut note = String::new();
     for _ in 0..2 {

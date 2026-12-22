@@ -185,6 +185,7 @@ mod recorded {
 
     fn recorded_view() -> LocalView {
         LocalView {
+            local_api_version: orbist_protocol::LOCAL_API_VERSION,
             fleet: orbist_protocol::fleet::View::default(),
             cloud: None,
             selected: NavigationTarget::Global,

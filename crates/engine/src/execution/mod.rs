@@ -138,7 +138,7 @@ pub use quota_readers::{
 };
 pub use recovery::{
     Interrupted, attempts, finish_attempt, interrupted, interrupted_point, record_start,
-    request_stop, resumed, save_point, service_starts, start_attempt,
+    request_stop, resumed, save_point, service_starts, start_attempt, stop_requested,
 };
 pub(crate) use recovery::{
     finish_change, recovery_change, reset_attempt, tracked as tracked_attempt,

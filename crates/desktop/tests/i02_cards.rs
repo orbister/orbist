@@ -248,7 +248,8 @@ fn search_project_scope(cx: &mut TestAppContext) {
         shell.update(cx, |shell, cx| shell.activate("global", window, cx));
     });
     press(cx, &primary_key("k"));
-    assert_seen(cx, &["Stop all crewmates, Nothing is running"]);
+    assert_seen(cx, &["Stop all crewmates"]);
+    assert!(!seen(cx, "Nothing is running"));
     assert_seen(cx, &["Restore tab history"]);
 }
 

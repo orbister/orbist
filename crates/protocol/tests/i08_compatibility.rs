@@ -619,6 +619,12 @@ fn v0_1_0_decoder_reads_all_crew_variants() -> Result<(), Box<dyn std::error::Er
             tools_held: false,
             recovery: None,
             directory: None,
+            attempt: None,
+            stop_requested: false,
+            stopped: false,
+            has_checkpoint: false,
+            pending_children: 0,
+            device: None,
         })?;
         let old_run: V010RunView = serde_json::from_value(run_value.clone())?;
         assert_eq!(old_run.task, "t");

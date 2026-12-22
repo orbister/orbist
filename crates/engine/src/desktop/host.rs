@@ -45,6 +45,38 @@ pub enum RunState {
     Failed,
 }
 
+impl RunState {
+    #[must_use]
+    pub const fn to_stop_state(self) -> orbist_domain::stop::TaskStopState {
+        orbist_trace::skip!("Pure mapping from engine RunState to domain TaskStopState");
+        match self {
+            Self::Waiting => orbist_domain::stop::TaskStopState::Queued,
+            Self::WaitingOnUser => orbist_domain::stop::TaskStopState::Asking,
+            Self::Working => orbist_domain::stop::TaskStopState::Working,
+            Self::Done => orbist_domain::stop::TaskStopState::Landed,
+            Self::Failed => orbist_domain::stop::TaskStopState::FailedOther,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_stoppable(self) -> bool {
+        orbist_trace::skip!("Pure canonical stoppable-state check");
+        self.to_stop_state().is_stoppable()
+    }
+}
+
+impl Run {
+    #[must_use]
+    pub fn to_stop_state(&self) -> orbist_domain::stop::TaskStopState {
+        orbist_trace::skip!("Pure mapping from engine Run to domain TaskStopState");
+        if is_stopped(self) {
+            orbist_domain::stop::TaskStopState::StoppedFinal
+        } else {
+            self.state.to_stop_state()
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
     pub task: String,
@@ -55,10 +87,13 @@ pub struct Run {
     pub directory: PathBuf,
     pub started: u64,
     pub ended: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stopped: bool,
 }
 
 impl Run {
     pub(super) fn waiting(task: &str) -> Self {
+        orbist_trace::skip!("Pure Run constructor for a newly queued task");
         Self {
             task: task.to_owned(),
             state: RunState::Waiting,
@@ -68,8 +103,106 @@ impl Run {
             directory: PathBuf::new(),
             started: 0,
             ended: 0,
+            stopped: false,
         }
     }
+}
+
+pub const STOP_TREE_PREFIX: &str = "stop-tree/";
+pub const EMERGENCY_HOLD_DETAIL: &str = "Held after Stop all. Resume to continue.";
+
+#[must_use]
+pub fn emergency_hold(home: &Coordinator) -> bool {
+    orbist_trace::skip!("Read-only emergency hold check");
+    home.emergency_hold()
+}
+
+pub fn set_emergency_hold(home: &mut Coordinator, held: bool) -> Result<(), ReplicaError> {
+    orbist_trace::event!("stop.emergency_hold_set", "held": held);
+    home.set_emergency_hold(held)
+        .map_err(|_| ReplicaError::Unreplicated)?;
+    if !held {
+        let mut clears = Vec::new();
+        for mut run in journal::list::<Run>(home, RUNS)? {
+            if run.state == RunState::Waiting && run.detail == EMERGENCY_HOLD_DETAIL {
+                run.detail.clear();
+                clears.push(journal::put(format!("{RUNS}{}", run.task), &run)?);
+            }
+        }
+        if !clears.is_empty() {
+            commit(home, &clears)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn mark_stop_tree(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
+    orbist_trace::event!("stop.tree_marked", "task": task);
+    commit(
+        home,
+        &[journal::put(format!("{STOP_TREE_PREFIX}{task}"), &true)?],
+    )
+}
+
+pub fn is_stop_tree_marked(home: &Coordinator, task: &str) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only stop-tree marker check");
+    Ok(journal::get::<bool>(home, &format!("{STOP_TREE_PREFIX}{task}"))?.unwrap_or(false))
+}
+
+pub fn is_stop_requested(home: &mut Coordinator, task: &str) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only check whether any stop path marked this task");
+    if is_stop_tree_marked(home, task)? {
+        return Ok(true);
+    }
+    if super::fleet::live_attempts(home)
+        .iter()
+        .any(|(id, _, _, requested)| id.task_id.0 == task && *requested)
+    {
+        return Ok(true);
+    }
+    execution::stop_requested(&Journal(home), task)
+}
+
+#[must_use]
+pub fn is_stopped(run: &Run) -> bool {
+    orbist_trace::skip!("Pure confirmed-stopped predicate over a stored Run");
+    run.state == RunState::Failed
+        && (run.stopped
+            || run.detail == "stopped"
+            || run.detail == Coordinator::STOPPED_BEFORE_START
+            || run.detail == "Stopped with its parent task before it started.")
+}
+
+pub fn stop_run_now(home: &mut Coordinator, run: Run, detail: &str) -> Result<(), ReplicaError> {
+    orbist_trace::event!("run.stopped_now", "task": run.task);
+    let task = run.task.clone();
+    let stopped = Run {
+        state: RunState::Failed,
+        detail: scrubbed(detail),
+        ended: now(),
+        stopped: true,
+        ..run
+    };
+    let mut changes = vec![
+        journal::timed_put(format!("{RUNS}{task}"), &stopped)?,
+        journal::delete(format!("retry-limit/{task}")),
+        journal::delete(super::fleet::pending_prompt(&task)),
+    ];
+    changes.extend(super::approvals::forget_approval_keys(home, &task)?);
+    changes.extend(work::clear_blocked_keys(home, &task)?);
+    if let Some(mut known) = execution::tracked_attempt(&Journal(home), &task)? {
+        known.recovery_state = RecoveryState::Stopped;
+        known.finished = true;
+        changes.push(journal::put(format!("recovery/task/{task}"), &known)?);
+    }
+    commit(home, &changes)?;
+    trace_failed(&stopped, true);
+    if let Err(work::CrewError::Journal(error)) =
+        work::advance_plans_for_task(home, &TaskId(task), work::Outcome::Failed)
+    {
+        return Err(error);
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -289,14 +422,24 @@ fn requeue(
     attempt: Option<orbist_store::Change>,
 ) -> Result<(), ReplicaError> {
     let restart_pending = source.is_some();
-    let mut changes = queue_changes(task, source)?;
+    let held = journal::read::<bool>(journal, Coordinator::EMERGENCY_HOLD_KEY)?.unwrap_or(false);
+    let seq = journal::read::<u64>(journal, &format!("{RUN_ATTEMPTS}{task}"))?
+        .unwrap_or(0)
+        .saturating_add(1);
+    let mut changes = queue_changes_with_hold(task, source, held)?;
+    changes.push(journal::put(format!("{RUN_ATTEMPTS}{task}"), &seq)?);
+    changes.push(journal::delete(format!("{STOP_TREE_PREFIX}{task}")));
     changes.extend(attempt);
     journal.record(&changes)?;
-    orbist_trace::event!("run.queued", "task": task, "restart": restart_pending);
+    orbist_trace::event!("run.queued", "task": task, "restart": restart_pending, "attempt_seq": seq, "held": held);
     Ok(())
 }
 
 pub fn dispatch_recovery(journal: &mut impl Durable, task: &str) -> Result<(), ReplicaError> {
+    if journal::read::<bool>(journal, Coordinator::EMERGENCY_HOLD_KEY)?.unwrap_or(false) {
+        orbist_trace::event!("recovery.held_by_emergency_stop", "task": task);
+        return Ok(());
+    }
     let start = execution::service_starts(journal)?.len() - 1;
     if let Some(known) =
         execution::tracked_attempt(journal, task)?.filter(|known| known.interrupted_in(start))
@@ -314,19 +457,36 @@ pub(super) fn queue_changes(
     source: Option<checkpoints::Restart>,
 ) -> Result<Vec<orbist_store::Change>, ReplicaError> {
     orbist_trace::skip!("Pure change assembly; queue_run records the queued run");
+    queue_changes_with_hold(task, source, false)
+}
+
+fn queue_changes_with_hold(
+    task: &str,
+    source: Option<checkpoints::Restart>,
+    held: bool,
+) -> Result<Vec<orbist_store::Change>, ReplicaError> {
+    orbist_trace::skip!("Pure change assembly; queue_run records the queued run");
     let key = checkpoints::restart_key(task);
     let restart = match source {
         Some(source) => journal::put(key, &source)?,
         None => journal::delete(key),
     };
+    let mut waiting = Run::waiting(task);
+    if held {
+        EMERGENCY_HOLD_DETAIL.clone_into(&mut waiting.detail);
+    }
     Ok(vec![
-        journal::put(format!("{RUNS}{task}"), &Run::waiting(task))?,
+        journal::put(format!("{RUNS}{task}"), &waiting)?,
         restart,
         journal::delete(format!("retry-limit/{task}")),
     ])
 }
 
 pub fn resume_pools(home: &mut Coordinator, at: u64) -> Result<(), ReplicaError> {
+    if home.emergency_hold() {
+        orbist_trace::event!("pools.held_by_emergency_stop", "at": at);
+        return Ok(());
+    }
     orbist_trace::event!("pools.resume", "at": at);
     for task in execution::held_assignments(&Journal(home))? {
         let Some(run) = run_of(home, &task)? else {
@@ -663,6 +823,7 @@ pub fn task_of(home: &Coordinator, id: &str) -> Result<Option<work::Task>, Repli
 }
 
 pub(super) fn refuse(home: &mut Coordinator, run: Run, reason: &str) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("trace_failed records the persisted failure");
     let detail = scrubbed(reason);
     let ended = now();
     let failed = Run {
@@ -683,17 +844,21 @@ pub(super) fn refuse(home: &mut Coordinator, run: Run, reason: &str) -> Result<(
     {
         return Err(error);
     }
+    trace_failed(&failed, reason == "stopped");
+    Ok(())
+}
+
+fn trace_failed(failed: &Run, stopped: bool) {
     orbist_trace::event!(
         "run.failed",
         "task": failed.task,
         "account": failed.account,
         "provider": failed.provider,
         "stage": if failed.started == 0 { "prepare" } else { "drive" },
-        "stopped": reason == "stopped",
+        "stopped": stopped,
         "reason": (failed.started == 0).then_some(&failed.detail),
-        "duration_s": (failed.started > 0).then(|| ended.saturating_sub(failed.started)),
+        "duration_s": (failed.started > 0).then(|| failed.ended.saturating_sub(failed.started)),
     );
-    Ok(())
 }
 
 #[must_use]
@@ -702,8 +867,13 @@ pub fn scrubbed(text: &str) -> String {
     Scrubber::machine_text(text)
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Order>, ReplicaError> {
     super::fleet::reconcile(home, home.now().0)?;
+    if home.emergency_hold() {
+        orbist_trace::event!("run.held_by_emergency_stop");
+        return Ok(Vec::new());
+    }
     let mut waiting = Vec::new();
     let mut retries = Vec::new();
     for run in journal::list::<Run>(home, RUNS)? {
@@ -764,7 +934,10 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
             super::fleet::hold(home, &run, &reason)?;
             continue;
         }
-        if run.detail.starts_with("Parent unavailable") || run.detail.starts_with("Allowance ") {
+        if run.detail.starts_with("Parent unavailable")
+            || run.detail.starts_with("Allowance ")
+            || run.detail == EMERGENCY_HOLD_DETAIL
+        {
             run.detail.clear();
         }
         if work::is_task_blocked(home, &TaskId(run.task.clone()))? {
@@ -984,12 +1157,32 @@ fn compose_prompt(prompt: String, resumed: bool, messages: &[(String, String)]) 
     }
 }
 
+const RUN_ATTEMPTS: &str = "run-attempt/";
+
+pub fn attempt_number(home: &Coordinator, task: &str) -> Result<u64, ReplicaError> {
+    orbist_trace::skip!("Read-only monotonic attempt counter lookup");
+    Ok(journal::get(home, &format!("{RUN_ATTEMPTS}{task}"))?.unwrap_or(0))
+}
+
 fn save_started(
     home: &mut Coordinator,
     working: &Run,
     messages: Vec<(String, String)>,
 ) -> Result<(), ReplicaError> {
     orbist_trace::skip!("Thin save wrapper; begin and save callers record the transition");
+    let current = attempt_number(home, &working.task)?;
+    let from_queued =
+        run_of(home, &working.task)?.is_some_and(|run| run.state == RunState::Waiting);
+    if current == 0 || !from_queued {
+        let next = current.saturating_add(1);
+        commit(
+            home,
+            &[journal::put(
+                format!("{RUN_ATTEMPTS}{}", working.task),
+                &next,
+            )?],
+        )?;
+    }
     if messages.is_empty() {
         save(home, working)
     } else {
@@ -1900,6 +2093,10 @@ fn note_fast_failure(
 
 fn advance_task_plans(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
     orbist_trace::skip!("plan.step_resolved and run.queued record each plan transition");
+    if home.emergency_hold() {
+        orbist_trace::event!("plan.held_by_emergency_stop", "task": task);
+        return Ok(());
+    }
     match work::advance_plans_for_task(home, &TaskId(task.to_owned()), work::Outcome::Succeeded) {
         Ok(released) => {
             for next in released {
@@ -1927,6 +2124,12 @@ fn settle_failed(
         return suspend(home, run, reason.to_string());
     }
     let summary = reason.to_string();
+    if summary == "stopped" {
+        forget_session(home, task)?;
+        work::expire_session(&mut Journal(home), &TaskId(task.to_owned()))?;
+        stop_run_now(home, run, &summary)?;
+        return super::approvals::forget_approvals(home, task);
+    }
     let reproducible = matches!(reason, DriveError::Io(_) | DriveError::Other(_));
     record_failure_context(home, task, &summary, reproducible);
     forget_session(home, task)?;
@@ -2204,4 +2407,216 @@ fn verified_reference_selects_the_pi_login_for_auto_tasks() -> Result<(), Box<dy
         format!("Pinned:{}", execution::pi_reference("Kimi Code"))
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod stop_invariants_tests {
+    use super::*;
+    use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
+
+    fn test_home(dir: &Path) -> Coordinator {
+        let store = orbist_store::Store::open(&dir.join("home.redb")).unwrap();
+        let identity = PeerIdentity {
+            node_key: NodeKey("desk".into()),
+            tailnet_id: TailnetId("local".into()),
+            device_name: "desk".into(),
+        };
+        Coordinator::restore(identity, ([127, 0, 0, 1], 0).into(), store).unwrap()
+    }
+
+    #[test]
+    fn run_state_stoppable_matches_domain_for_every_state() {
+        for state in [
+            RunState::Waiting,
+            RunState::WaitingOnUser,
+            RunState::Working,
+            RunState::Done,
+            RunState::Failed,
+        ] {
+            assert_eq!(
+                state.is_stoppable(),
+                state.to_stop_state().is_stoppable(),
+                "RunState::{state:?} must derive stoppability from TaskStopState"
+            );
+        }
+        assert_eq!(
+            Run {
+                task: "t1".into(),
+                state: RunState::Failed,
+                detail: "stopped".into(),
+                account: String::new(),
+                provider: String::new(),
+                directory: PathBuf::new(),
+                started: 0,
+                ended: 1,
+                stopped: true,
+            }
+            .to_stop_state(),
+            orbist_domain::stop::TaskStopState::StoppedFinal
+        );
+    }
+
+    #[test]
+    fn queued_to_running_keeps_one_attempt_number() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut home = test_home(dir.path());
+        queue_run(&mut home, "t-same").unwrap();
+        let queued_seq = attempt_number(&home, "t-same").unwrap();
+        assert_eq!(queued_seq, 1);
+
+        let mut working = Run::waiting("t-same");
+        working.state = RunState::Working;
+        working.started = 10;
+        save_started(&mut home, &working, Vec::new()).unwrap();
+        let running_seq = attempt_number(&home, "t-same").unwrap();
+        assert_eq!(
+            running_seq, queued_seq,
+            "transitioning from queued to running must keep one attempt number"
+        );
+
+        let mut failed = working.clone();
+        failed.state = RunState::Failed;
+        save(&mut home, &failed).unwrap();
+        queue_run(&mut home, "t-same").unwrap();
+        let retry_seq = attempt_number(&home, "t-same").unwrap();
+        assert_eq!(retry_seq, queued_seq + 1);
+    }
+
+    #[test]
+    fn stop_run_now_clears_approvals_and_open_questions() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut home = test_home(dir.path());
+        let task = "t-ask";
+        let run = Run {
+            task: task.to_owned(),
+            state: RunState::WaitingOnUser,
+            detail: String::new(),
+            account: String::new(),
+            provider: String::new(),
+            directory: PathBuf::new(),
+            started: 1,
+            ended: 0,
+            stopped: false,
+        };
+        save(&mut home, &run).unwrap();
+        let approval_json = serde_json::json!({
+            "approval": {
+                "id": "t-ask/a1",
+                "task": "t-ask",
+                "summary": "run shell",
+                "risk": "high",
+                "command": "echo hi",
+                "operation": {
+                    "actor": "desk",
+                    "project": "global",
+                    "task": "t-ask",
+                    "attempt": "1",
+                    "step": "1",
+                    "pin": "desk",
+                    "selection": "",
+                    "action": "shell",
+                    "command_revision": 1,
+                    "inputs": {},
+                    "data_version": "1",
+                    "scope": "global",
+                    "destination": "local",
+                    "policy_revision": 0,
+                    "config_revision": 0,
+                    "secrets": {}
+                }
+            },
+            "allowed": null
+        });
+        home.commit_with(
+            None,
+            &[orbist_store::Change::Put(orbist_store::Record {
+                scope: orbist_store::Scope::Engine,
+                key: "desktop/approval/t-ask/a1".to_owned(),
+                updated_at: 0,
+                value: approval_json,
+            })],
+        )
+        .unwrap();
+        work::block(&mut home, task, "Which branch?").unwrap();
+        assert_eq!(work::blocked(&home, task).unwrap().len(), 1);
+        assert_eq!(super::super::pending_approvals(&home).unwrap().len(), 1);
+
+        stop_run_now(&mut home, run, "stopped").unwrap();
+
+        assert!(
+            super::super::pending_approvals(&home).unwrap().is_empty(),
+            "stop_run_now must remove pending approvals"
+        );
+        assert!(
+            work::blocked(&home, task).unwrap().is_empty(),
+            "stop_run_now must remove open questions"
+        );
+        assert!(matches!(
+            super::super::answer(&mut home, task, "Which branch?", "main"),
+            Err(work::ReplyError::WrongTask)
+        ));
+    }
+
+    #[test]
+    fn queue_run_during_emergency_hold_records_wait_reason_and_resume_clears_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut home = test_home(dir.path());
+        set_emergency_hold(&mut home, true).unwrap();
+        queue_run(&mut home, "t-held").unwrap();
+        let held = run_of(&home, "t-held").unwrap().unwrap();
+        assert_eq!(held.state, RunState::Waiting);
+        assert_eq!(held.detail, EMERGENCY_HOLD_DETAIL);
+
+        set_emergency_hold(&mut home, false).unwrap();
+        let resumed = run_of(&home, "t-held").unwrap().unwrap();
+        assert_eq!(resumed.state, RunState::Waiting);
+        assert!(
+            resumed.detail.is_empty(),
+            "lifting emergency hold must clear the hold wait detail"
+        );
+    }
+
+    #[test]
+    fn emergency_hold_gates_rules_recovery_and_pools() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut home = test_home(dir.path());
+        let rule = serde_json::json!({
+            "id": 1,
+            "name": "nightly",
+            "project": null,
+            "when": "every 1m",
+            "what": "check status",
+            "only_if": "",
+            "minutes": 1,
+            "zone": "UTC",
+            "approved": "check status"
+        });
+        home.commit_with(
+            None,
+            &[orbist_store::Change::Put(orbist_store::Record {
+                scope: orbist_store::Scope::Engine,
+                key: "desktop/rule/1".to_owned(),
+                updated_at: 0,
+                value: rule,
+            })],
+        )
+        .unwrap();
+
+        set_emergency_hold(&mut home, true).unwrap();
+        let fired = super::super::runner::run_rules(&mut home, 120_000, &[]).unwrap();
+        assert!(fired.is_empty(), "automation tick must not fire under hold");
+        dispatch_recovery(&mut Journal(&mut home), "t-rec").unwrap();
+        assert!(run_of(&home, "t-rec").unwrap().is_none());
+        resume_pools(&mut home, 120).unwrap();
+        let programs = Programs::confined("/nonexistent", dir.path());
+        let orders = prepare_runs(
+            &mut home,
+            Setup {
+                data: dir.path(),
+                programs: &programs,
+            },
+        )
+        .unwrap();
+        assert!(orders.is_empty(), "prepare_runs must stay empty under hold");
+    }
 }

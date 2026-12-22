@@ -1261,6 +1261,164 @@ impl Workspace for LiveWorkspace {
         result
     }
 
+    fn stop_task(&self, task: &str, attempt: Option<&str>, tree: bool) -> Result<bool, String> {
+        orbist_trace::skip!("Delegates to stop_task_checked, which records desktop.stop_task");
+        match self.stop_task_checked(task, attempt, tree, false)? {
+            crate::model::StopTaskOutcome::Stopped => Ok(true),
+            crate::model::StopTaskOutcome::StopRequested => Ok(false),
+            crate::model::StopTaskOutcome::CheckpointConfirmRequired => {
+                Err(tr!("Stop again to confirm discarding checkpointed work.").to_owned())
+            }
+        }
+    }
+
+    fn stop_task_checked(
+        &self,
+        task: &str,
+        attempt: Option<&str>,
+        tree: bool,
+        confirm_checkpoint: bool,
+    ) -> Result<crate::model::StopTaskOutcome, String> {
+        let too_old = self
+            .shown
+            .as_ref()
+            .is_some_and(|view| !stop_protocol_supported(view.local_api_version));
+        let request = stop_request_for_version(task, attempt, tree, confirm_checkpoint, too_old)?;
+        let result =
+            match self.home.link.request(request) {
+                Ok(orbist_protocol::LocalReply::Done) => {
+                    Ok(crate::model::StopTaskOutcome::StopRequested)
+                }
+                Ok(orbist_protocol::LocalReply::StopReport(report)) => {
+                    if report.tasks.iter().any(|item| {
+                        item.reason_code
+                            == Some(orbist_protocol::StopReasonCode::CheckpointConfirmRequired)
+                    }) {
+                        Ok(crate::model::StopTaskOutcome::CheckpointConfirmRequired)
+                    } else {
+                        let failures: Vec<_> = report
+                            .tasks
+                            .iter()
+                            .filter(|item| item.outcome == orbist_protocol::StopOutcomeKind::Failed)
+                            .map(|item| {
+                                let reason = crate::ui::stop_reason_text(item);
+                                match &item.device {
+                                    Some(device) => format!("{} ({device}): {reason}", item.task),
+                                    None => format!("{}: {reason}", item.task),
+                                }
+                            })
+                            .collect();
+                        if failures.is_empty() {
+                            if report.tasks.iter().all(|item| {
+                                item.outcome == orbist_protocol::StopOutcomeKind::Stopped
+                            }) {
+                                Ok(crate::model::StopTaskOutcome::Stopped)
+                            } else {
+                                Ok(crate::model::StopTaskOutcome::StopRequested)
+                            }
+                        } else {
+                            Err(failures.join("; "))
+                        }
+                    }
+                }
+                Ok(orbist_protocol::LocalReply::Refused { reason }) => Err(reason),
+                Ok(other) => Err(format!("Unexpected reply: {other:?}")),
+                Err(error) => Err(error),
+            };
+        orbist_trace::event!(
+            "desktop.stop_task",
+            "task": task,
+            "tree": tree,
+            "confirm_checkpoint": confirm_checkpoint,
+            "ok": result.is_ok()
+        );
+        result
+    }
+
+    fn is_remote(&self) -> bool {
+        orbist_trace::skip!("Read-only paired-desktop connection check");
+        self.home.link.mirror().remote
+    }
+
+    fn stop_all(&self) -> Result<orbist_protocol::StopAllReport, String> {
+        if self
+            .shown
+            .as_ref()
+            .is_some_and(|view| !stop_protocol_supported(view.local_api_version))
+        {
+            return Err(stop_too_old_message());
+        }
+        let result = match self.home.link.request(LocalRequest::StopAll) {
+            Ok(orbist_protocol::LocalReply::StopReport(report)) => Ok(report),
+            Ok(orbist_protocol::LocalReply::Refused { reason }) => Err(reason),
+            Ok(other) => Err(format!("Unexpected reply: {other:?}")),
+            Err(error) => Err(error),
+        };
+        orbist_trace::event!("desktop.stop_all", "ok": result.is_ok());
+        result
+    }
+
+    fn resume_all(&self) -> Result<(), String> {
+        if self
+            .shown
+            .as_ref()
+            .is_some_and(|view| !stop_protocol_supported(view.local_api_version))
+        {
+            return Err(stop_too_old_message());
+        }
+        let result = match self.home.link.request(LocalRequest::ResumeAll) {
+            Ok(orbist_protocol::LocalReply::Done) => Ok(()),
+            Ok(orbist_protocol::LocalReply::Refused { reason }) => Err(reason),
+            Ok(other) => Err(format!("Unexpected reply: {other:?}")),
+            Err(error) => Err(error),
+        };
+        orbist_trace::event!("desktop.resume_all", "ok": result.is_ok());
+        result
+    }
+
+    fn stop_held(&self) -> bool {
+        orbist_trace::skip!("Read-only emergency stop hold flag from cached view");
+        self.shown.as_ref().is_some_and(|view| view.fleet.stop_hold)
+    }
+
+    fn task_attempt(&self, task: &str) -> Option<&str> {
+        orbist_trace::skip!("Read-only attempt token lookup from cached view");
+        self.run(task)?.attempt.as_deref()
+    }
+
+    fn task_stop_requested(&self, task: &str) -> bool {
+        orbist_trace::skip!("Read-only stop-requested flag lookup from cached view");
+        self.run(task).is_some_and(|run| run.stop_requested)
+    }
+
+    fn task_stopped(&self, task: &str) -> bool {
+        orbist_trace::skip!("Read-only confirmed-stopped flag lookup from cached view");
+        self.run(task).is_some_and(|run| run.stopped)
+    }
+
+    fn task_has_checkpoint(&self, task: &str) -> bool {
+        orbist_trace::skip!("Read-only checkpoint-presence lookup from cached view");
+        self.run(task).is_some_and(|run| run.has_checkpoint)
+    }
+
+    fn task_device(&self, task: &str) -> Option<&str> {
+        orbist_trace::skip!("Read-only remote device lookup from cached view");
+        self.run(task)?.device.as_deref()
+    }
+
+    fn task_pending_children(&self, task: &str) -> usize {
+        orbist_trace::skip!("Read-only pending subtask count lookup from cached view");
+        self.run(task).map_or(0, |run| run.pending_children)
+    }
+
+    fn continue_task(&self, task: &str) -> Result<(), String> {
+        let result = self.home.send(&LocalRequest::Retry {
+            task: task.to_owned(),
+        });
+        orbist_trace::event!("desktop.continue_task", "task": task, "ok": result.is_ok());
+        result
+    }
+
     fn save_draft(&self, mate: &str, text: &str) {
         orbist_trace::skip!("Draft text is private; storage failures go to the console");
         let Some(target) = target(mate).filter(|_| self.shown.is_some()) else {
@@ -1749,6 +1907,49 @@ impl Workspace for LiveWorkspace {
     }
 }
 
+#[must_use]
+pub fn stop_protocol_supported(version: u32) -> bool {
+    orbist_trace::skip!("Pure protocol version check for stop compatibility");
+    version >= orbist_protocol::LOCAL_API_VERSION
+}
+
+fn stop_too_old_message() -> String {
+    orbist_trace::skip!("Pure translated message for older local API services");
+    tr!(
+        "This Orbist service is too old to support this stop action. Update or restart the service."
+    )
+    .to_owned()
+}
+
+pub fn stop_request_for_version(
+    task: &str,
+    attempt: Option<&str>,
+    tree: bool,
+    confirm_checkpoint: bool,
+    service_too_old: bool,
+) -> Result<LocalRequest, String> {
+    orbist_trace::skip!("Pure protocol-version request selector for stop actions");
+    if service_too_old {
+        if tree {
+            return Err(stop_too_old_message());
+        }
+        return Ok(LocalRequest::Stop {
+            task: task.to_owned(),
+        });
+    }
+    Ok(match attempt {
+        Some(attempt) => LocalRequest::StopAttempt {
+            task: task.to_owned(),
+            attempt: attempt.to_owned(),
+            tree,
+            confirm_checkpoint,
+        },
+        None => LocalRequest::Stop {
+            task: task.to_owned(),
+        },
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use orbist_domain::projects::NavigationTarget;
@@ -1872,5 +2073,30 @@ mod tests {
         order_cards(&mut cards, &projected, &mate, None);
         let ids: Vec<&str> = cards.iter().map(|card| card.id.as_str()).collect();
         assert_eq!(ids, ["a3", "t1", "t2", "hidden"]);
+    }
+
+    #[test]
+    fn stop_compatibility_uses_protocol_version_not_error_text() {
+        assert!(!super::stop_protocol_supported(0));
+        assert!(super::stop_protocol_supported(
+            orbist_protocol::LOCAL_API_VERSION
+        ));
+        assert_eq!(
+            super::stop_request_for_version("ORB-1", Some("ORB-1:2"), false, false, true),
+            Ok(orbist_protocol::LocalRequest::Stop {
+                task: "ORB-1".to_owned()
+            })
+        );
+        let tree_old = super::stop_request_for_version("ORB-1", Some("ORB-1:2"), true, false, true);
+        assert!(tree_old.is_err());
+        assert_eq!(
+            super::stop_request_for_version("ORB-1", Some("ORB-1:2"), true, true, false),
+            Ok(orbist_protocol::LocalRequest::StopAttempt {
+                task: "ORB-1".to_owned(),
+                attempt: "ORB-1:2".to_owned(),
+                tree: true,
+                confirm_checkpoint: true,
+            })
+        );
     }
 }

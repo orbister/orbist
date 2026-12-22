@@ -119,6 +119,13 @@ pub fn request_stop(journal: &mut impl Durable, task: &str) -> Result<(), Replic
     keep(journal, &known)
 }
 
+pub fn stop_requested(journal: &impl Durable, task: &str) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only stop-requested flag lookup");
+    Ok(tracked(journal, task)?.is_some_and(|attempt| {
+        !attempt.finished && attempt.recovery_state == RecoveryState::Stopped
+    }))
+}
+
 pub fn save_point(journal: &mut impl Durable, task: &str, point: &str) -> Result<(), ReplicaError> {
     let mut known = match tracked(journal, task)? {
         Some(known) if !known.finished => known,

@@ -2,6 +2,7 @@ pub mod decisions;
 pub mod plan;
 pub mod projects;
 pub mod recovery;
+pub mod stop;
 pub mod tasks;
 
 #[derive(Debug, PartialEq, Eq)]

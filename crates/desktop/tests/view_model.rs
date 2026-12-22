@@ -153,7 +153,7 @@ fn search_groups_commands_cards_settings_and_tasks() {
 
 #[test]
 fn a_refused_command_stays_visible_with_its_reason() {
-    let workspace = FixtureWorkspace::sample();
+    let workspace = FixtureWorkspace::greeting();
     let refused = search(&workspace, "global", "stop")
         .into_iter()
         .flat_map(|group| group.entries)

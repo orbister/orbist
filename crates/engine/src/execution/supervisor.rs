@@ -64,13 +64,18 @@ fn wrap_with(command: &Command, prefix: &[String]) -> io::Result<Command> {
     Ok(supervisor)
 }
 
+pub(super) fn enabled() -> bool {
+    orbist_trace::skip!("Only wrapped providers have a supervisor control pipe");
+    PREFIX.get().is_some()
+}
+
 pub(super) fn stop(driver: &mut super::Driver) {
     orbist_trace::skip!("Closing the supervisor pipe requests cleanup before group teardown");
-    if PREFIX.get().is_none() {
+    if !enabled() {
         return;
     }
-    drop(driver.0.stderr().take());
-    if let Ok(pid) = i32::try_from(driver.0.id())
+    drop(driver.child.stderr().take());
+    if let Ok(pid) = i32::try_from(driver.child.id())
         && let Some(pid) = Pid::from_raw(pid)
         && let Ok(fd) = pidfd_open(pid, PidfdFlags::empty())
     {

@@ -22,10 +22,11 @@ pub use identity::{DeviceKey, IdentityProof, NodeKey, PeerIdentity, TailnetId, T
 pub use local::{
     AccountAction, AccountSignInState, AccountSignInView, ApprovalView, ArtifactView, CardKind,
     CardView, Credential, CrewStatus, CrewView, DecisionView, DesktopRequest,
-    KnowledgeCollectionView, KnowledgeKind, KnowledgeNodeView, LocalReply, LocalRequest, LocalView,
-    LoginView, MachineView, MateView, MediaKind, MemberHealth, MemberHealthView, NoticeView,
-    PinnedNoteView, PlanStepState, PlanStepView, PreferenceView, ProjectEdit, RecoveryView,
-    RuleEdit, RunView, StatusView, SuggestionView, TaskTraceView, TurnView, WorkspaceView,
+    KnowledgeCollectionView, KnowledgeKind, KnowledgeNodeView, LOCAL_API_VERSION, LocalReply,
+    LocalRequest, LocalView, LoginView, MachineView, MateView, MediaKind, MemberHealth,
+    MemberHealthView, NoticeView, PinnedNoteView, PlanStepState, PlanStepView, PreferenceView,
+    ProjectEdit, RecoveryView, RuleEdit, RunView, StatusView, StopAllReport, StopOutcomeKind,
+    StopReasonCode, StopTaskReport, SuggestionView, TaskTraceView, TurnView, WorkspaceView,
 };
 pub use message::{
     AttemptReport, AttemptState, DriverReport, Envelope, HealthReport, Heartbeat, Message,

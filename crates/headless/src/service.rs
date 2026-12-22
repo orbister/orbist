@@ -35,6 +35,7 @@ mod browser;
 pub mod cloud;
 mod delivery;
 mod steering;
+mod stop;
 #[cfg(target_os = "linux")]
 pub(crate) mod suspend;
 pub(crate) mod trace;
@@ -1374,7 +1375,15 @@ impl Service {
             LocalRequest::PinNote { note } => done(desktop::pin_note(home, &note)),
             LocalRequest::UnpinNote { id } => done(desktop::unpin_note(home, &id)),
             LocalRequest::Retry { task } => retry(home, &task),
-            LocalRequest::Stop { task } => self.stop(home, &task),
+            LocalRequest::Stop { task } => stop::stop_attempt(self, home, &task, None, false, true),
+            LocalRequest::StopAttempt {
+                task,
+                attempt,
+                tree,
+                confirm_checkpoint,
+            } => stop::stop_attempt(self, home, &task, Some(&attempt), tree, !confirm_checkpoint),
+            LocalRequest::StopAll => stop::stop_all(self, home),
+            LocalRequest::ResumeAll => stop::resume_all(home),
             LocalRequest::Steer { task, message } => steer(home, &task, &message),
             request => self.answer_device(home, request),
         }
@@ -1561,54 +1570,6 @@ impl Service {
         } else {
             self.stop_confirmation = Some(evidence);
             false
-        }
-    }
-
-    fn stop(&mut self, home: &mut Coordinator, task: &str) -> LocalReply {
-        let runs = match desktop::runs(home) {
-            Ok(runs) => runs,
-            Err(error) => return refused(&error),
-        };
-        let Some(run) = runs.iter().find(|r| r.task == task) else {
-            return refused(&"nothing is running");
-        };
-        orbist_trace::event!("run.stop_requested","task":task,"state":run.state);
-        if matches!(
-            run.state,
-            RunState::Waiting | RunState::WaitingOnUser | RunState::Working
-        ) {
-            let checkpoint = match desktop::checkpoint_result(home, run) {
-                Ok(summary) => summary,
-                Err(error) => return refused(&error),
-            };
-            if let Some(at) = checkpoint
-                && !self.confirm_stop(task, run.started, at)
-            {
-                return refused(&format!(
-                    "Stop {task} again to confirm discarding work from checkpoint {at} in {}",
-                    run.directory.display()
-                ));
-            }
-        }
-        match run.state {
-            RunState::Working => match self.stops.get(task) {
-                Some(stop) => {
-                    if let Err(error) = execution::request_stop(&mut desktop::Journal(home), task) {
-                        return refused(&error);
-                    }
-                    stop.store(true, Ordering::SeqCst);
-                    self.interrupt_approvals(task);
-                    LocalReply::Done
-                }
-                None => refused(&"nothing is running"),
-            },
-            RunState::Waiting | RunState::WaitingOnUser => done(desktop::settle_run(
-                home,
-                self.setup(),
-                task,
-                Err(STOPPED.to_owned().into()),
-            )),
-            _ => refused(&"nothing is running"),
         }
     }
 

@@ -107,6 +107,25 @@ impl CrewState {
     }
 
     #[must_use]
+    pub const fn to_stop_state(self) -> orbist_domain::stop::TaskStopState {
+        orbist_trace::skip!("Pure mapping to canonical stop state");
+        match self {
+            Self::Queued => orbist_domain::stop::TaskStopState::Queued,
+            Self::Blocked => orbist_domain::stop::TaskStopState::Blocked,
+            Self::Asking => orbist_domain::stop::TaskStopState::Asking,
+            Self::Working => orbist_domain::stop::TaskStopState::Working,
+            Self::Landed => orbist_domain::stop::TaskStopState::Landed,
+            Self::Failed => orbist_domain::stop::TaskStopState::FailedOther,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_stoppable(self) -> bool {
+        orbist_trace::skip!("Pure canonical stoppable-state check matching domain::stop");
+        self.to_stop_state().is_stoppable()
+    }
+
+    #[must_use]
     pub const fn primary_action(self) -> &'static str {
         orbist_trace::skip!("Pure primary action lookup for crew state");
         match self {
@@ -116,6 +135,13 @@ impl CrewState {
             Self::Landed => "Review",
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopTaskOutcome {
+    Stopped,
+    StopRequested,
+    CheckpointConfirmRequired,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -389,6 +415,83 @@ pub trait Workspace {
     fn steer(&self, _task: &str, _target: &str, _message: &str) -> Result<(), String> {
         orbist_trace::skip!("Fixture workspaces cannot enqueue steering");
         Err(tr!("Steering unavailable").into())
+    }
+
+    fn stop_task(&self, _task: &str, _attempt: Option<&str>, _tree: bool) -> Result<bool, String> {
+        orbist_trace::skip!("Fixture workspaces cannot stop tasks");
+        Err(tr!("Stopping is unavailable").to_owned())
+    }
+
+    fn stop_task_checked(
+        &self,
+        task: &str,
+        attempt: Option<&str>,
+        tree: bool,
+        _confirm_checkpoint: bool,
+    ) -> Result<StopTaskOutcome, String> {
+        orbist_trace::skip!("Default delegates to stop_task for fixture workspaces");
+        self.stop_task(task, attempt, tree).map(|stopped| {
+            if stopped {
+                StopTaskOutcome::Stopped
+            } else {
+                StopTaskOutcome::StopRequested
+            }
+        })
+    }
+
+    fn is_remote(&self) -> bool {
+        orbist_trace::skip!("Fixture workspaces represent the local home computer");
+        false
+    }
+
+    fn stop_all(&self) -> Result<orbist_protocol::StopAllReport, String> {
+        orbist_trace::skip!("Fixture workspaces cannot stop all tasks");
+        Err(tr!("Stopping is unavailable").to_owned())
+    }
+
+    fn resume_all(&self) -> Result<(), String> {
+        orbist_trace::skip!("Fixture workspaces cannot resume held work");
+        Err(tr!("Resume is unavailable").to_owned())
+    }
+
+    fn stop_held(&self) -> bool {
+        orbist_trace::skip!("Fixture workspaces have no emergency stop hold");
+        false
+    }
+
+    fn task_attempt(&self, _task: &str) -> Option<&str> {
+        orbist_trace::skip!("Fixture workspaces have no attempt tokens");
+        None
+    }
+
+    fn task_stop_requested(&self, _task: &str) -> bool {
+        orbist_trace::skip!("Fixture workspaces do not track stop requests");
+        false
+    }
+
+    fn task_stopped(&self, _task: &str) -> bool {
+        orbist_trace::skip!("Fixture workspaces do not track confirmed stops");
+        false
+    }
+
+    fn task_has_checkpoint(&self, _task: &str) -> bool {
+        orbist_trace::skip!("Fixture workspaces do not track checkpoints");
+        false
+    }
+
+    fn task_device(&self, _task: &str) -> Option<&str> {
+        orbist_trace::skip!("Fixture workspaces do not track remote device assignments");
+        None
+    }
+
+    fn task_pending_children(&self, _task: &str) -> usize {
+        orbist_trace::skip!("Fixture workspaces have no subtasks");
+        0
+    }
+
+    fn continue_task(&self, _task: &str) -> Result<(), String> {
+        orbist_trace::skip!("Fixture workspaces cannot continue tasks");
+        Err(tr!("Continue is unavailable").to_owned())
     }
 
     fn task_tags(&self, _key: &str) -> Vec<String> {

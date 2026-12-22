@@ -31,6 +31,12 @@ pub(super) const fn step_state_of(state: PlanStepState) -> StepState {
 
 pub(super) fn note_of(state: CrewState, run: Option<&RunView>) -> String {
     orbist_trace::skip!("Pure fallback note selection for a live crewmate");
+    if run.is_some_and(|run| run.stopped) {
+        return tr!("Stopped").to_owned();
+    }
+    if run.is_some_and(|run| run.stop_requested) {
+        return tr!("Stop requested").to_owned();
+    }
     match (state, run) {
         (CrewState::Landed | CrewState::Failed, Some(run)) => run.detail.clone(),
         (CrewState::Working, _) => tr!("Working").to_owned(),

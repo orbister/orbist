@@ -316,12 +316,12 @@ impl RpcSession {
             .stderr(Stdio::null());
         let mut driver = Driver::spawn(command).map_err(|error| error.to_string())?;
         let stdin = driver
-            .0
+            .child
             .stdin()
             .take()
             .ok_or_else(|| "missing stdin".to_owned())?;
         let stdout = driver
-            .0
+            .child
             .stdout()
             .take()
             .ok_or_else(|| "missing stdout".to_owned())?;
@@ -399,7 +399,7 @@ fn run_json_command(
         .stderr(Stdio::null());
     let mut driver = Driver::spawn(command).map_err(|error| error.to_string())?;
     let stdout = driver
-        .0
+        .child
         .stdout()
         .take()
         .ok_or_else(|| "missing stdout".to_owned())?;

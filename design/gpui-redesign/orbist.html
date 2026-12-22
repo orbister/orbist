@@ -1787,7 +1787,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const stop = tree => {
       delete run.destination;
       run.tree = tree;
-      run.stop = "Stop requested · Attempt " + run.attempts.length + (tree ? " and subtasks" : "");
+      run.stop = "Stopping… · Attempt " + run.attempts.length + (tree ? " and subtasks" : "");
+      run.stopPhase = "stopping";
       refresh();
     };
     $("stop-task").onclick = () => stop(false);
@@ -1958,6 +1959,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const list = [
       ...state.projects.map(item => [item.name + " first mate", "switch", item.id, item.id === "global" ? "pin" : "folder"]),
       ["Add project", "add", "", "plus"], ["Crew board", "board", "", "board"], ["Conversation", "history", "", "history"], ["Devices", "devices", "", "devices"], ["Settings", "settings", "", "settings"],
+      ["Stop all crewmates", "stop-all-crewmates", "", "devices"],
       ["First run · Another computer · One already running", "connect-desktop", "", "devices"],
       ["Simulate service loss", "service-lost", "", "devices"], ["Simulate tailnet failure", "service-fallback", "", "devices"], ["Simulate unsent write", "service-unsent", "", "devices"]
     ];
@@ -2827,6 +2829,21 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     "allow-desktop": () => decideDesktop(true),
     "refuse-desktop": () => decideDesktop(false),
     "service-lost": () => { $("overlay").close(); showService("lost"); },
+    "stop-all-crewmates": () => {
+      const stoppable = Object.values(team).filter(item => ["queued", "blocked", "waiting", "asking", "working"].includes(item.state));
+      if (!stoppable.length) { announce("Nothing is running"); return; }
+      const names = stoppable.map(item => item.name).join(", ");
+      const hasRisk = stoppable.some(item => item.hasCheckpoint || item.remote);
+      const note = hasRisk ? "Checkpointed work may be discarded and remote tasks stay running until confirmed." : "Work so far is kept.";
+      modal("Stop all crewmates", `<div class="stack"><p>Stop ${stoppable.length} running task${stoppable.length === 1 ? "" : "s"} (${escape(names)})?</p><p class="small quiet">${note}</p><div class="row"><button class="button" type="button" data-action="close-overlay">Cancel</button><button class="button" type="button" data-action="confirm-stop-all">Stop all</button></div></div>`);
+    },
+    "confirm-stop-all": () => {
+      const stoppable = Object.values(team).filter(item => ["queued", "blocked", "waiting", "asking", "working"].includes(item.state));
+      stoppable.forEach(item => { item.state = "failed"; item.note = "Stopped"; });
+      $("overlay").close();
+      announce(`Stopped ${stoppable.length} · All work held after Stop all — Resume work`);
+      refresh();
+    },
     "service-fallback": () => { $("overlay").close(); showService("fallback"); },
     "service-retry": retryService,
     "service-keep": () => showService("fallback"),

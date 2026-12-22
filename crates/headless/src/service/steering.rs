@@ -115,6 +115,7 @@ mod tests {
             account: String::new(),
             detail: String::new(),
             directory: std::path::PathBuf::new(),
+            stopped: false,
         };
         let put = |key: &str, value| {
             Change::Put(Record {

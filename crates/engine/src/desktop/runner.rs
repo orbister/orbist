@@ -167,7 +167,7 @@ pub fn run_rules(
     now: u64,
     events: &[RuleEvent],
 ) -> Result<Vec<RuleRun>, RunnerError> {
-    let held = work::all_paused(home)?;
+    let held = work::all_paused(home)? || home.emergency_hold();
     let mut ran = Vec::new();
     for rule in rules(home)? {
         if rule.approved.is_none() || (events.is_empty() && !rule.when.starts_with("every ")) {

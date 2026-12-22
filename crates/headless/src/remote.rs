@@ -566,6 +566,8 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::ApproveAlways { .. }
         | LocalRequest::StartFreeze { .. }
         | LocalRequest::StopFreeze
+        | LocalRequest::StopAll
+        | LocalRequest::ResumeAll
         | LocalRequest::ExportCorpus { .. } => false,
         _ => role.access() == Access::Work && !local_context_request(request),
     }
@@ -2145,6 +2147,7 @@ mod tests {
 
     pub(super) fn test_view(marker: &str) -> LocalView {
         LocalView {
+            local_api_version: orbist_protocol::LOCAL_API_VERSION,
             fleet: FleetView {
                 authority: Some(0),
                 ..FleetView::default()
@@ -3413,6 +3416,12 @@ mod tests {
             tools_held: false,
             recovery: None,
             directory: None,
+            attempt: None,
+            stop_requested: false,
+            stopped: false,
+            has_checkpoint: false,
+            pending_children: 0,
+            device: None,
         });
         view
     }

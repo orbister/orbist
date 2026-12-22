@@ -15,6 +15,7 @@ use crate::{Command, Role};
 
 pub const RESTART_DEFERRED: &str = "service restart deferred";
 pub const NOT_DESKTOP_STARTED: &str = "service was not started by the desktop";
+pub const LOCAL_API_VERSION: u32 = 1;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BrowserAction {
@@ -200,6 +201,16 @@ pub enum LocalRequest {
     Stop {
         task: String,
     },
+    StopAttempt {
+        task: String,
+        attempt: String,
+        #[serde(default)]
+        tree: bool,
+        #[serde(default)]
+        confirm_checkpoint: bool,
+    },
+    StopAll,
+    ResumeAll,
     Steer {
         task: String,
         message: String,
@@ -827,6 +838,7 @@ impl LocalOperation {
             | Self::Steer
             | Self::SteerRun
             | Self::Stop
+            | Self::StopAttempt
             | Self::Retry
             | Self::RecordEvidence
             | Self::RunCommand
@@ -1018,7 +1030,9 @@ impl LocalOperation {
             | Self::DeleteSkill
             | Self::CopySkill
             | Self::ToggleSkill
-            | Self::OpenSkillsFolder => LocalAccess::OwnerOnly,
+            | Self::OpenSkillsFolder
+            | Self::StopAll
+            | Self::ResumeAll => LocalAccess::OwnerOnly,
         }
     }
 }
@@ -1036,7 +1050,7 @@ fn every_local_operation_has_an_explicit_access_class() {
             LocalAccess::OwnerOnly => counts[3] += 1,
         }
     }
-    assert_eq!(counts, [10, 9, 1, 187]);
+    assert_eq!(counts, [10, 10, 1, 189]);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1132,6 +1146,7 @@ pub enum LocalReply {
     System1Page(Page),
     Done,
     Accepted { task: String },
+    StopReport(StopAllReport),
     View(Box<LocalView>),
     Status(StatusView),
     Tools(Vec<String>),
@@ -1220,8 +1235,15 @@ pub struct PreferenceView {
     pub personal: bool,
 }
 
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    orbist_trace::skip!("Keep absent fields absent when forwarding legacy views");
+    value == &T::default()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalView {
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub local_api_version: u32,
     #[serde(default, skip_serializing_if = "crate::fleet::View::is_empty")]
     pub fleet: crate::fleet::View,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1566,6 +1588,7 @@ pub struct NoticeView {
     pub mate: String,
 }
 
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1587,6 +1610,65 @@ pub struct RunView {
     pub recovery: Option<RecoveryView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub directory: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stop_requested: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stopped: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_checkpoint: bool,
+    #[serde(default)]
+    pub pending_children: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopOutcomeKind {
+    Stopped,
+    StopRequested,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReasonCode {
+    StoppedBeforeStart,
+    StopRequested,
+    Stopping,
+    DeviceUnreachable,
+    DeviceRevoked,
+    DeviceUnknown,
+    Refused,
+    NoProcessHandle,
+    AlreadyLanded,
+    AlreadyFailed,
+    StillRunning,
+    ParentStopped,
+    CheckpointConfirmRequired,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StopTaskReport {
+    pub task: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    pub outcome: StopOutcomeKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<StopReasonCode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StopAllReport {
+    pub tasks: Vec<StopTaskReport>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

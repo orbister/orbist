@@ -196,6 +196,9 @@ fn permits(peer: &LocalPeer, request: &LocalRequest) -> bool {
             match request {
                 LocalRequest::Tool { agent, .. } | LocalRequest::Tools { agent } => agent == run,
                 LocalRequest::Stop { task }
+                | LocalRequest::StopAttempt {
+                    task, tree: false, ..
+                }
                 | LocalRequest::Retry { task }
                 | LocalRequest::Steer { task, .. }
                 | LocalRequest::SteerRun { task, .. }
@@ -230,6 +233,10 @@ fn restricted_run(run: &RunView, own: Option<&str>) -> RunView {
         tools,
         tool_limit,
         tools_held,
+        stop_requested,
+        stopped,
+        has_checkpoint,
+        pending_children,
         ..
     } = run;
     RunView {
@@ -251,6 +258,12 @@ fn restricted_run(run: &RunView, own: Option<&str>) -> RunView {
         tools_held: *tools_held,
         recovery: None,
         directory: None,
+        attempt: None,
+        device: None,
+        stop_requested: *stop_requested,
+        stopped: *stopped,
+        has_checkpoint: *has_checkpoint,
+        pending_children: *pending_children,
     }
 }
 
@@ -258,6 +271,7 @@ fn restrict_view(view: &mut LocalView, peer: &LocalPeer) {
     orbist_trace::skip!("Pure projection of local run progress for inspection");
     let own = own_run(peer);
     *view = progress(
+        view.local_api_version,
         view.runs
             .iter()
             .map(|run| restricted_run(run, own))
@@ -265,9 +279,10 @@ fn restrict_view(view: &mut LocalView, peer: &LocalPeer) {
     );
 }
 
-fn progress(runs: Vec<RunView>) -> LocalView {
+fn progress(local_api_version: u32, runs: Vec<RunView>) -> LocalView {
     orbist_trace::skip!("Pure view holding only run progress");
     LocalView {
+        local_api_version,
         runs,
         selected: orbist_domain::projects::NavigationTarget::Global,
         fleet: orbist_protocol::fleet::View::default(),
@@ -668,6 +683,16 @@ fn only_people_change_policy_and_runs_cannot_claim_other_tasks() {
             agent: "other".into()
         }
     ));
+    let stop = |task: &str, tree| LocalRequest::StopAttempt {
+        task: task.into(),
+        attempt: "1".into(),
+        tree,
+        confirm_checkpoint: false,
+    };
+    assert!(permits(&managed, &stop("own", false)));
+    assert!(!permits(&managed, &stop("other", false)));
+    assert!(!permits(&managed, &stop("own", true)));
+    assert!(!permits(&LocalPeer::Managed(None), &stop("own", false)));
     for operation in [
         LocalRequest::RecordEvidence {
             task: "own".into(),
@@ -682,6 +707,8 @@ fn only_people_change_policy_and_runs_cannot_claim_other_tasks() {
         },
         LocalRequest::Shutdown,
         LocalRequest::RemoveRule { rule: 1 },
+        LocalRequest::StopAll,
+        LocalRequest::ResumeAll,
     ] {
         assert!(!permits(&managed, &operation));
         assert!(!permits(
@@ -742,19 +769,13 @@ fn inspection_omits_private_payloads() {
     );
 }
 
-#[test]
-fn inspection_rebuilds_replies_from_allowed_fields() {
-    use orbist_protocol::{
-        CrewStatus, Role,
-        cloud::{HealthView, HistoryPage, Id, PowerChange},
-        local::{MemberHealth, MemberHealthView, StatusView},
-    };
-    let secret = "private-example";
-    let run = |task: &str| RunView {
+#[cfg(test)]
+fn inspection_run(task: &str, secret: &str) -> RunView {
+    RunView {
         steer_target: Some(secret.into()),
         steer_delivered: true,
         task: task.into(),
-        status: CrewStatus::Working,
+        status: orbist_protocol::CrewStatus::Working,
         detail: secret.into(),
         account: secret.into(),
         provider: secret.into(),
@@ -765,8 +786,25 @@ fn inspection_rebuilds_replies_from_allowed_fields() {
         tools_held: false,
         recovery: None,
         directory: Some(secret.into()),
+        attempt: Some(secret.into()),
+        device: Some(secret.into()),
+        stop_requested: true,
+        stopped: true,
+        has_checkpoint: true,
+        pending_children: 3,
+    }
+}
+
+#[test]
+fn inspection_rebuilds_replies_from_allowed_fields() {
+    use orbist_protocol::{
+        CrewStatus, Role,
+        cloud::{HealthView, HistoryPage, Id, PowerChange},
+        local::{MemberHealth, MemberHealthView, StatusView},
     };
-    let mut view = progress(vec![run("own"), run("sibling")]);
+    let secret = "private-example";
+    let run = |task| inspection_run(task, secret);
+    let mut view = progress(7, vec![run("own"), run("sibling")]);
     view.workspace = secret.into();
     let own = LocalPeer::Managed(Some("own".into()));
     let mut reply = LocalReply::View(Box::new(view.clone()));
@@ -776,6 +814,15 @@ fn inspection_rebuilds_replies_from_allowed_fields() {
     };
     let tasks: Vec<_> = seen.runs.iter().map(|run| run.task.as_str()).collect();
     assert_eq!(tasks, ["own", ""]);
+    assert_eq!(seen.local_api_version, 7);
+    for run in &seen.runs {
+        assert_eq!(run.attempt, None);
+        assert_eq!(run.device, None);
+        assert!(run.stop_requested);
+        assert!(run.stopped);
+        assert!(run.has_checkpoint);
+        assert_eq!(run.pending_children, 3);
+    }
     assert_eq!(
         (
             seen.runs[0].tools,

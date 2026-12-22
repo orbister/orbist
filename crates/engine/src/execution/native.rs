@@ -1974,7 +1974,160 @@ const GLANCE: Duration = Duration::from_millis(200);
 
 const FRAME_LIMIT: u64 = 4 * 1024 * 1024;
 
-pub(crate) struct Driver(pub(crate) Box<dyn ChildWrapper>);
+pub(crate) struct Driver {
+    pub(crate) child: Box<dyn ChildWrapper>,
+    #[cfg(unix)]
+    stopped: bool,
+}
+
+#[cfg(target_os = "linux")]
+fn proc_stat_fields(pid: i32) -> Option<(char, i32, i32)> {
+    orbist_trace::skip!("Read-only /proc stat lookup for process-tree stop");
+    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let rest = text.rsplit_once(')')?.1;
+    let mut parts = rest.split_whitespace();
+    let state = parts.next()?.chars().next()?;
+    let parent = parts.next()?.parse::<i32>().ok()?;
+    let pgrp = parts.next()?.parse::<i32>().ok()?;
+    Some((state, parent, pgrp))
+}
+
+#[cfg(target_os = "linux")]
+fn proc_is_alive(pid: i32) -> bool {
+    orbist_trace::skip!("Read-only liveness check excluding zombie processes");
+    proc_stat_fields(pid).is_some_and(|(state, _, _)| state != 'Z')
+}
+
+#[cfg(target_os = "linux")]
+fn collect_descendants(leader_pid: i32) -> Vec<i32> {
+    orbist_trace::skip!("Read-only /proc walk to find children including escaped groups");
+    let mut by_parent: HashMap<i32, Vec<i32>> = HashMap::new();
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Ok(pid) = name.parse::<i32>() else {
+            continue;
+        };
+        if let Some((state, ppid, _)) = proc_stat_fields(pid)
+            && state != 'Z'
+        {
+            by_parent.entry(ppid).or_default().push(pid);
+        }
+    }
+    let mut seen = Vec::new();
+    let mut stack = vec![leader_pid];
+    while let Some(current) = stack.pop() {
+        if let Some(children) = by_parent.get(&current) {
+            for &child in children {
+                if child != leader_pid && !seen.contains(&child) {
+                    seen.push(child);
+                    stack.push(child);
+                }
+            }
+        }
+    }
+    seen
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn collect_descendants(leader_pid: i32) -> Vec<i32> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+    orbist_trace::skip!("Process-table walk via sysinfo to find escaped descendants off Linux");
+    let Ok(leader) = u32::try_from(leader_pid) else {
+        return Vec::new();
+    };
+    let mut system = System::new();
+    system.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
+    let mut by_parent: HashMap<i32, Vec<i32>> = HashMap::new();
+    for (pid, process) in system.processes() {
+        let Some(parent) = process.parent() else {
+            continue;
+        };
+        if let (Ok(child_i32), Ok(parent_i32)) =
+            (i32::try_from(pid.as_u32()), i32::try_from(parent.as_u32()))
+        {
+            by_parent.entry(parent_i32).or_default().push(child_i32);
+        }
+    }
+    let Ok(root) = i32::try_from(leader) else {
+        return Vec::new();
+    };
+    let mut seen = Vec::new();
+    let mut stack = vec![root];
+    while let Some(current) = stack.pop() {
+        if let Some(children) = by_parent.get(&current) {
+            for &child in children {
+                if child != root && !seen.contains(&child) {
+                    seen.push(child);
+                    stack.push(child);
+                }
+            }
+        }
+    }
+    seen
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn proc_is_alive(pid: i32) -> bool {
+    orbist_trace::skip!("Unix kill(pid, 0) liveness check");
+    rustix::process::Pid::from_raw(pid)
+        .is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
+}
+
+#[cfg(unix)]
+fn signal_pid_and_group(leader_pid: i32, tracked: &[i32], signal: rustix::process::Signal) {
+    orbist_trace::skip!("Signal helper for graceful/forced process-tree stop");
+    if let Some(pgid) = rustix::process::Pid::from_raw(leader_pid) {
+        let _ = rustix::process::kill_process_group(pgid, signal).ok();
+    }
+    for &pid in tracked {
+        if let Some(raw) = rustix::process::Pid::from_raw(pid) {
+            let _ = rustix::process::kill_process(raw, signal).ok();
+        }
+    }
+}
+
+#[cfg(unix)]
+fn surviving_pids(leader_pid: i32, tracked: &[i32]) -> Vec<i32> {
+    orbist_trace::skip!("Collect still-living PIDs after forced stop");
+    let mut alive = Vec::new();
+    if proc_is_alive(leader_pid) {
+        alive.push(leader_pid);
+    }
+    for &pid in tracked {
+        if proc_is_alive(pid) && !alive.contains(&pid) {
+            alive.push(pid);
+        }
+    }
+    alive
+}
+
+const WINDOWS_STOP_WAIT_LIMIT: Duration = Duration::from_millis(500);
+
+fn wait_inner_bounded(child: &mut dyn ChildWrapper, limit: Duration) -> bool {
+    orbist_trace::skip!("Bounded inner-child wait avoids Windows job-object hangs");
+    let deadline = Instant::now() + limit;
+    loop {
+        match child.inner_mut().try_wait() {
+            Ok(Some(_)) => return true,
+            Err(_) => return false,
+            Ok(None) if Instant::now() >= deadline => return false,
+            Ok(None) => thread::sleep(Duration::from_millis(10)),
+        }
+    }
+}
+
+fn start_kill_and_wait_inner(child: &mut dyn ChildWrapper, limit: Duration) -> bool {
+    orbist_trace::skip!("Non-blocking kill followed by bounded inner-child wait");
+    if child.start_kill().is_err() {
+        drop(child.inner_mut().start_kill());
+    }
+    wait_inner_bounded(child, limit)
+}
 
 impl Driver {
     pub(crate) fn spawn(command: Command) -> io::Result<Self> {
@@ -1984,7 +2137,11 @@ impl Driver {
         command.wrap(process_wrap::std::ProcessGroup::leader());
         #[cfg(windows)]
         command.wrap(process_wrap::std::JobObject);
-        command.spawn().map(Self)
+        command.spawn().map(|child| Self {
+            child,
+            #[cfg(unix)]
+            stopped: false,
+        })
     }
 
     pub(crate) fn success(&mut self) -> io::Result<Option<bool>> {
@@ -1993,7 +2150,7 @@ impl Driver {
         {
             use rustix::process::{Pid, WaitId, WaitIdOptions as Options, waitid};
             let flags = Options::NOHANG | Options::EXITED | Options::NOWAIT;
-            let pid = i32::try_from(self.0.id())
+            let pid = i32::try_from(self.child.id())
                 .ok()
                 .and_then(Pid::from_raw)
                 .ok_or(io::ErrorKind::InvalidInput)?;
@@ -2001,20 +2158,125 @@ impl Driver {
         }
         #[cfg(windows)]
         {
-            Ok(self.0.try_wait()?.map(|status| status.success()))
+            Ok(self.child.try_wait()?.map(|status| status.success()))
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         Ok(None)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn stop_supervised(&mut self, leader: i32, grace: Duration) -> Vec<i32> {
+        use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+        orbist_trace::event!("driver.stop_supervised", "pid": leader);
+        let children: Vec<_> = collect_descendants(leader)
+            .into_iter()
+            .filter_map(|pid| {
+                let fd = pidfd_open(Pid::from_raw(pid)?, PidfdFlags::empty()).ok()?;
+                Some((pid, fd))
+            })
+            .collect();
+        let current = collect_descendants(leader);
+        for (pid, fd) in children.into_iter().rev() {
+            if current.contains(&pid)
+                && let Err(error) = pidfd_send_signal(fd, Signal::TERM)
+                && error != rustix::io::Errno::SRCH
+            {
+                orbist_trace::event!("driver.stop_signal_failed", "pid": pid, "errno": error.raw_os_error());
+            }
+        }
+        if !wait_inner_bounded(&mut *self.child, grace) {
+            super::supervisor::stop(self);
+            if !wait_inner_bounded(&mut *self.child, WINDOWS_STOP_WAIT_LIMIT) {
+                let mut survivors = collect_descendants(leader);
+                survivors.push(leader);
+                return survivors;
+            }
+        }
+        Vec::new()
+    }
+
+    pub(crate) fn stop_politely(&mut self, grace: Duration) -> Vec<i32> {
+        #[cfg(unix)]
+        {
+            if self.stopped {
+                return Vec::new();
+            }
+            self.stopped = true;
+            let Ok(leader_pid) = i32::try_from(self.child.id()) else {
+                drop(self.child.kill());
+                drop(self.child.wait());
+                return Vec::new();
+            };
+            #[cfg(target_os = "linux")]
+            if self.child.stderr().is_some() && super::supervisor::enabled() {
+                return self.stop_supervised(leader_pid, grace);
+            }
+            let mut tracked = collect_descendants(leader_pid);
+            orbist_trace::event!(
+                "driver.stop_polite",
+                "pid": leader_pid,
+                "descendants": tracked.len(),
+                "grace_ms": u64::try_from(grace.as_millis()).unwrap_or(u64::MAX),
+            );
+            signal_pid_and_group(leader_pid, &tracked, rustix::process::Signal::TERM);
+            let deadline = Instant::now() + grace;
+            while Instant::now() < deadline {
+                for pid in collect_descendants(leader_pid) {
+                    if !tracked.contains(&pid) {
+                        tracked.push(pid);
+                    }
+                }
+                drop(self.child.try_wait());
+                if surviving_pids(leader_pid, &tracked).is_empty() {
+                    drop(self.child.try_wait());
+                    return Vec::new();
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+            for pid in collect_descendants(leader_pid) {
+                if !tracked.contains(&pid) {
+                    tracked.push(pid);
+                }
+            }
+            orbist_trace::event!("driver.stop_force", "pid": leader_pid, "descendants": tracked.len());
+            signal_pid_and_group(leader_pid, &tracked, rustix::process::Signal::KILL);
+            drop(self.child.kill());
+            let reap_deadline = Instant::now() + Duration::from_millis(500);
+            while Instant::now() < reap_deadline {
+                if self.child.try_wait().ok().flatten().is_some()
+                    && surviving_pids(leader_pid, &tracked).is_empty()
+                {
+                    return Vec::new();
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            let survivors = surviving_pids(leader_pid, &tracked);
+            if !survivors.is_empty() {
+                orbist_trace::event!("driver.stop_survivors", "count": survivors.len());
+            }
+            survivors
+        }
+        #[cfg(not(unix))]
+        {
+            let exited =
+                start_kill_and_wait_inner(&mut *self.child, grace.min(WINDOWS_STOP_WAIT_LIMIT));
+            if exited {
+                Vec::new()
+            } else {
+                vec![i32::try_from(self.child.id()).unwrap_or(0)]
+            }
+        }
     }
 }
 
 impl Drop for Driver {
     fn drop(&mut self) {
         orbist_trace::skip!("Drop-time child cleanup; the owner records why the driver ended");
-        if self.0.start_kill().is_err() {
-            drop(self.0.inner_mut().start_kill());
+        #[cfg(unix)]
+        if self.stopped {
+            return;
         }
-        drop(self.0.inner_mut().wait());
+        let _ = start_kill_and_wait_inner(&mut *self.child, WINDOWS_STOP_WAIT_LIMIT);
     }
 }
 
@@ -2050,7 +2312,9 @@ fn read_frame(reader: &mut impl BufRead) -> io::Result<Vec<u8>> {
 impl Drop for Process {
     fn drop(&mut self) {
         orbist_trace::skip!("The driver remains registered until its supervisor has finished");
-        super::supervisor::stop(&mut self.driver);
+        if !self.driver.stopped {
+            super::supervisor::stop(&mut self.driver);
+        }
     }
 }
 
@@ -2094,8 +2358,9 @@ impl Process {
             .stdout(Stdio::piped());
         check()?;
         let mut driver = Driver::spawn(command)?;
-        let managed = super::peers::ManagedRun::register(driver.0.id(), run);
-        let (Some(mut input), Some(output)) = (driver.0.stdin().take(), driver.0.stdout().take())
+        let managed = super::peers::ManagedRun::register(driver.child.id(), run);
+        let (Some(mut input), Some(output)) =
+            (driver.child.stdin().take(), driver.child.stdout().take())
         else {
             return Err(io::ErrorKind::BrokenPipe.into());
         };
@@ -2145,13 +2410,30 @@ impl Process {
     #[must_use]
     pub fn id(&self) -> u32 {
         orbist_trace::skip!("Read-only process id accessor");
-        self.driver.0.id()
+        self.driver.child.id()
     }
 
     pub fn monitor(&mut self, limits: Limits, client: &dyn Client) {
         orbist_trace::skip!("Configure native driver before first message");
         self.limits = limits;
         self.observer = client.observer();
+    }
+
+    fn stop_error(&mut self) -> io::Error {
+        let grace = Duration::from_millis(orbist_domain::stop::STOP_GRACE_PERIOD_MS);
+        let survivors = self.driver.stop_politely(grace);
+        if survivors.is_empty() {
+            orbist_trace::event!("driver.interrupted", "reason": "stopped");
+            io::Error::other("stopped")
+        } else {
+            let list = survivors
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            orbist_trace::event!("driver.interrupted", "reason": "still_running");
+            io::Error::other(format!("still running: {list}"))
+        }
     }
 
     fn wait<T>(&mut self, channel: impl Fn(&Self) -> &Receiver<io::Result<T>>) -> io::Result<T> {
@@ -2174,8 +2456,7 @@ impl Process {
                 return Err(io::Error::new(io::ErrorKind::TimedOut, reason));
             }
             if self.stop.load(Ordering::SeqCst) {
-                orbist_trace::event!("driver.interrupted", "reason": "stopped");
-                return Err(io::Error::other("stopped"));
+                return Err(self.stop_error());
             }
             match channel(self).recv_timeout(GLANCE) {
                 Ok(result) => return result,
@@ -2192,8 +2473,9 @@ impl Process {
 
 impl Wire for Process {
     fn send(&mut self, message: &Value) -> io::Result<()> {
+        orbist_trace::skip!("Writes raw JSON-RPC frame to provider stdin without tracing payload");
         if self.stop.load(Ordering::SeqCst) {
-            return Err(io::Error::other("stopped"));
+            return Err(self.stop_error());
         }
         let mut frame = serde_json::to_vec(message)?;
         if frame.len() as u64 > FRAME_LIMIT {
@@ -2472,7 +2754,7 @@ mod cutoff_tests {
         let mut pid = String::new();
         BufReader::new(
             driver
-                .0
+                .child
                 .stderr()
                 .take()
                 .ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?,
@@ -2481,7 +2763,7 @@ mod cutoff_tests {
         let child =
             winsafe::HPROCESS::OpenProcess(PROCESS::SYNCHRONIZE, false, pid.trim().parse()?)?;
         assert_eq!(child.WaitForSingleObject(Some(0)), Ok(WAIT::TIMEOUT));
-        let _input = driver.0.stdin().take();
+        let _input = driver.child.stdin().take();
         drop(driver);
         assert_eq!(child.WaitForSingleObject(Some(5000)), Ok(WAIT::OBJECT_0));
         Ok(())
@@ -2580,6 +2862,91 @@ mod limits_tests {
             Some(19)
         );
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn polite_stop_sends_sigterm_before_sigkill() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let marker = dir.path().join("sigterm.txt");
+        let script = format!(
+            "trap 'echo term > \"{}\" ; exit 0' TERM; sleep 60 & echo ready; wait",
+            marker.display()
+        );
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg(script).stdout(Stdio::piped());
+        let mut driver = Driver::spawn(cmd).expect("spawn");
+        let mut stdout = BufReader::new(driver.child.stdout().take().expect("stdout"));
+        let mut line = String::new();
+        stdout.read_line(&mut line).expect("ready line");
+        assert_eq!(line.trim(), "ready");
+
+        let survivors = driver.stop_politely(Duration::from_secs(2));
+        assert!(survivors.is_empty(), "survivors: {survivors:?}");
+        assert_eq!(
+            std::fs::read_to_string(&marker)
+                .expect("term marker")
+                .trim(),
+            "term"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stop_politely_forces_sigkill_after_grace_when_sigterm_is_ignored() {
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c")
+            .arg("trap '' TERM; echo ready; sleep 60")
+            .stdout(Stdio::piped());
+        let mut driver = Driver::spawn(cmd).expect("spawn");
+        let mut stdout = BufReader::new(driver.child.stdout().take().expect("stdout"));
+        let mut line = String::new();
+        stdout.read_line(&mut line).expect("ready line");
+        assert_eq!(line.trim(), "ready");
+
+        let started = Instant::now();
+        let survivors = driver.stop_politely(Duration::from_millis(200));
+        assert!(survivors.is_empty(), "survivors: {survivors:?}");
+        assert!(
+            started.elapsed() >= Duration::from_millis(180),
+            "must wait grace period before SIGKILL, elapsed {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stop_politely_stops_child_that_left_the_process_group() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let escaped_pid_file = dir.path().join("escaped.pid");
+        let script = format!(
+            "setsid sh -c 'echo $$ > \"{}\"; exec sleep 60' </dev/null >/dev/null 2>&1 & while [ ! -s \"{}\" ]; do sleep 0.02; done; echo ready; sleep 60",
+            escaped_pid_file.display(),
+            escaped_pid_file.display(),
+        );
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg(script).stdout(Stdio::piped());
+        let mut driver = Driver::spawn(cmd).expect("spawn");
+        let mut stdout = BufReader::new(driver.child.stdout().take().expect("stdout"));
+        let mut line = String::new();
+        stdout.read_line(&mut line).expect("ready line");
+        assert_eq!(line.trim(), "ready");
+        let escaped_pid: i32 = std::fs::read_to_string(&escaped_pid_file)
+            .expect("escaped pid file")
+            .trim()
+            .parse()
+            .expect("valid pid");
+        assert!(
+            proc_is_alive(escaped_pid),
+            "escaped child should be running"
+        );
+
+        let survivors = driver.stop_politely(Duration::from_millis(250));
+        assert!(survivors.is_empty(), "survivors: {survivors:?}");
+        assert!(
+            !proc_is_alive(escaped_pid),
+            "escaped child {escaped_pid} must be stopped"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -2611,6 +2978,58 @@ mod driver_tests {
         assert!(
             done.recv_timeout(Duration::from_secs(30)).is_ok(),
             "dropping a finished driver hung"
+        );
+    }
+
+    #[test]
+    fn stop_politely_and_drop_complete_within_bound() {
+        let mut command = Command::new(env::current_exe().unwrap());
+        command
+            .args(["--list", "--format", "terse"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut driver = Driver::spawn(command).unwrap();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let _ = driver.stop_politely(Duration::from_millis(200));
+            drop(driver);
+            done_tx.send(()).ok();
+        });
+        assert!(
+            done_rx.recv_timeout(Duration::from_secs(10)).is_ok(),
+            "stop_politely + drop hung"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn collect_descendants_finds_live_child_process() {
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", "sleep 30 & wait"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut driver = Driver::spawn(command).unwrap();
+        let leader = i32::try_from(driver.child.id()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut found = Vec::new();
+        while Instant::now() < deadline {
+            found = collect_descendants(leader);
+            if !found.is_empty() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert!(
+            !found.is_empty(),
+            "expected collect_descendants to discover child sleep process under {leader}"
+        );
+        let survivors = driver.stop_politely(Duration::from_millis(300));
+        assert!(
+            survivors.is_empty(),
+            "expected polite stop to terminate leader and child, survivors: {survivors:?}"
         );
     }
 }

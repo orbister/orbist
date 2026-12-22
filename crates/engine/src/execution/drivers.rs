@@ -185,8 +185,8 @@ fn version_of(program: &Path, programs: &Programs) -> Option<String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut driver = Driver::spawn(command).ok()?;
-    let stdout = probe_pipe(driver.0.stdout().take()?)?;
-    let stderr = probe_pipe(driver.0.stderr().take()?)?;
+    let stdout = probe_pipe(driver.child.stdout().take()?)?;
+    let stderr = probe_pipe(driver.child.stderr().take()?)?;
     let deadline = Instant::now() + PROBE_TIMEOUT;
     loop {
         match driver.success().ok()? {
