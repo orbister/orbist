@@ -888,11 +888,27 @@ impl Worker {
                     )?;
                 }
                 Lifecycle::Running => {
-                    if !stop_requested && self.budget_hold(&attempt)?.is_some() {
-                        continue;
+                    let mut budget = None;
+                    if let Some(entry) = self.runs.get(&attempt)
+                        && entry
+                            .limits
+                            .as_ref()
+                            .is_some_and(|limits| limits.remaining_micros.is_some())
+                        && let Some(profile) = &entry.profile
+                    {
+                        execution::record_usage(
+                            &mut self.pools,
+                            &profile.account,
+                            &serde_json::to_string(&attempt)?,
+                            None,
+                        )
+                        .map_err(io::Error::other)?;
+                        budget = self.budget_hold(&attempt)?;
                     }
                     let failure = if stop_requested {
                         Some("stopped before worker restart")
+                    } else if budget.is_some() {
+                        budget
                     } else {
                         match device.authenticated_generation() {
                             None if self.awaiting_authority(&attempt) => None,
@@ -905,6 +921,8 @@ impl Worker {
                     };
                     let status = if stop_requested {
                         Status::Cancelled
+                    } else if budget.is_some() {
+                        Status::Blocked
                     } else {
                         Status::Failed
                     };
@@ -934,7 +952,7 @@ impl Worker {
                         && let Some(profile) = &entry.profile
                     {
                         entry.tokens = entry.tokens.max(tokens);
-                        entry.billed = billed.or(entry.billed);
+                        entry.billed = entry.billed.max(billed);
                         execution::observe_spend(
                             &mut self.pools,
                             &profile.account,

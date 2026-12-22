@@ -1855,6 +1855,7 @@ mod tests {
 
     fn card_view(id: &str, task: &str, kind: CardKind, lead: &str, update: &str) -> CardView {
         CardView {
+            reason_code: None,
             pool_switch: None,
             id: id.to_owned(),
             task: task.to_owned(),

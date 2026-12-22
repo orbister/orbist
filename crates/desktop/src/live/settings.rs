@@ -2522,8 +2522,38 @@ impl ModelSource for Home {
         let orbist_protocol::LocalReply::Output(value) = reply else {
             return Err(tr!("Route simulation is unavailable.").to_owned());
         };
-        let sim: desktop::RouteSimulation =
+        let mut sim: desktop::RouteSimulation =
             serde_json::from_value(value).map_err(|error| error.to_string())?;
+        for (_, reason) in &mut sim.rejected {
+            *reason = match reason.as_str() {
+                "project_limit" => tr!("Project cost limit reached or usage unknown. Review usage or raise the project cap."),
+                "reserved" => tr!("Waiting for usage from another task sharing this limit."),
+                "quota" => tr!("Quota exhausted"),
+                "project_scope" => tr!("Account not allowed for this project"),
+                "capacity" => tr!("No eligible computer capacity"),
+                "account_limit" => tr!("Account spending budget reached or usage unknown. Review usage or raise the budget in Accounts."),
+                "paused" => tr!("Paused"),
+                "unassigned" => tr!("Unassigned"),
+                "unavailable" => tr!("Unavailable"),
+                _ => continue,
+            }.into();
+        }
+        if sim.assumption == "local_preview" {
+            sim.assumption = tr!("Simulated locally using production routing rules; no work launched and zero tokens spent.").into();
+            sim.tier_reason = if sim.model.is_some() {
+                tr!("Task level {level} · System 1 tiers off", level = sim.level)
+            } else {
+                sim.tier = tr!("Unavailable").into();
+                tr!("No eligible route").into()
+            };
+            sim.allowance = match sim.allowance.as_str() {
+                "unknown" => tr!("Unknown").into(),
+                "stale" => tr!("Stale").into(),
+                "exhausted" => tr!("Quota exhausted").into(),
+                "Unavailable" => tr!("Unavailable").into(),
+                other => other.strip_prefix("known:").unwrap_or(other).into(),
+            };
+        }
         Ok(crate::sources::RouteSimulationView {
             rule: sim.rule,
             level: sim.level,

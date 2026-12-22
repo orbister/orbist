@@ -500,7 +500,22 @@ fn data_request(home: &mut Coordinator, data: &Path, request: &LocalRequest) -> 
         } => Some(data_reply(
             desktop::simulate_route(home, task_kind, level, stage)
                 .map_err(text)
-                .and_then(|sim| {
+                .and_then(|mut sim| {
+                    sim.assumption = "local_preview".into();
+                    for (_, reason) in &mut sim.rejected {
+                        *reason = match reason.as_str() {
+                            text if text.starts_with("Project cost limit") => "project_limit",
+                            text if text.starts_with("Budget reserved") => "reserved",
+                            "Quota exhausted" => "quota",
+                            "Account not allowed for this project" => "project_scope",
+                            "No eligible computer capacity" => "capacity",
+                            "Account spending budget reached" => "account_limit",
+                            "Paused" => "paused",
+                            "Unassigned" => "unassigned",
+                            _ => "unavailable",
+                        }
+                        .into();
+                    }
                     serde_json::to_value(sim)
                         .map(LocalReply::Output)
                         .map_err(text)

@@ -2876,3 +2876,93 @@ fn phone_diagnostic_discards_removed_and_repaired_grants() {
         assert!(!dir.path().join("diagnostics.jsonl").exists());
     }
 }
+
+#[test]
+fn settings_budget_holds_phone_and_approved_rule_before_placement() {
+    use orbist_engine::execution;
+    let dir = tempfile::tempdir().unwrap();
+    let [a, b, w] = voters(dir.path());
+    let (mut home, mut service) = leading(dir.path(), &a, [&b, &w]);
+    paired(&mut home);
+    assert!(matches!(
+        crate::settings::answer(
+            &mut home,
+            dir.path(),
+            LocalRequest::SetRunLimits {
+                task: None,
+                limits: serde_json::json!({"ask_above_micros":100}),
+            }
+        ),
+        LocalReply::Done
+    ));
+    execution::spend_reported_at(
+        &mut desktop::Journal(&mut home),
+        "prior",
+        "t1/prior",
+        1,
+        100,
+        1,
+    )
+    .unwrap();
+    let phone = ask_from_phone(&mut home, &mut service);
+    desktop::save_rule(
+        &mut home,
+        &desktop::Rule {
+            id: 0,
+            name: "reply".into(),
+            project: None,
+            when: "a customer writes".into(),
+            what: "Do reply".into(),
+            only_if: String::new(),
+            minutes: 510,
+            zone: "Europe/Berlin".into(),
+            approved: Some("When a customer writes, Do reply".into()),
+        },
+    )
+    .unwrap();
+    let runs = desktop::run_rules(
+        &mut home,
+        1_767_771_200_000,
+        &[desktop::RuleEvent {
+            name: "a customer writes".into(),
+            id: "mail-1".into(),
+        }],
+    )
+    .unwrap();
+    let rule = &runs[0].task.as_ref().unwrap().0;
+    assert_eq!(phone, "t1");
+    execution::spend_reported_at(
+        &mut desktop::Journal(&mut home),
+        "prior",
+        &format!("{rule}/prior"),
+        1,
+        100,
+        1,
+    )
+    .unwrap();
+    let programs = Programs::none();
+    assert!(
+        desktop::prepare_runs(
+            &mut home,
+            desktop::Setup {
+                data: dir.path(),
+                programs: &programs
+            }
+        )
+        .unwrap()
+        .is_empty()
+    );
+    assert!(home.assignments().next().is_none());
+    let held = desktop::runs(&home).unwrap();
+    for task in [&phone, rule] {
+        let run = held.iter().find(|r| &r.task == task).unwrap();
+        assert!(run.detail.contains("Budget reached"), "{run:?}");
+        let cards = desktop::task_cards(
+            &mut home,
+            &orbist_domain::tasks::TaskId(task.clone()),
+            Some(run),
+        )
+        .unwrap();
+        assert!(cards.iter().any(|c| c.id.starts_with("budget/100/100/")));
+    }
+}

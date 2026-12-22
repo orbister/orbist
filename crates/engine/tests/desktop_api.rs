@@ -1239,3 +1239,46 @@ fn simulation_falls_back_by_provider_and_explains_quota_scope_and_capacity() {
             .any(|(_, why)| why.contains("project"))
     );
 }
+
+#[test]
+fn fresh_simulation_respects_the_selected_projects_total_cap() {
+    use orbist_domain::projects::NavigationTarget;
+    use orbist_engine::{desktop::simulate_route, execution};
+    let dir = scratch("project-preview");
+    let mut home = home(&dir);
+    let id = project(&mut home, &dir, "Ship");
+    let task = ask(&mut home, id, "previous");
+    let mut settings = projects(&home).unwrap().remove(0).settings;
+    settings.cost_limit = 1;
+    settings.cap = Some(100);
+    save_project(&mut home, id, &settings).unwrap();
+    let journal = &mut Journal(&mut home);
+    spend_reported_at(journal, "work", &task.0, 1, 100, 1).unwrap();
+    for (account, local) in [("work", true), ("upstream", false)] {
+        execution::add_route_option(
+            journal,
+            execution::RouteOption {
+                account: account.into(),
+                model: "test-model".into(),
+                local,
+            },
+        )
+        .unwrap();
+    }
+    work::select(&mut home, "local", NavigationTarget::Project(id)).unwrap();
+    let held = simulate_route(&mut home, "Build", "Medium", "Build").unwrap();
+    assert!(held.model.is_none());
+    assert!(
+        held.rejected
+            .iter()
+            .any(|(_, reason)| reason.contains("Project cost limit"))
+    );
+    work::select(&mut home, "local", NavigationTarget::Global).unwrap();
+    assert_eq!(
+        simulate_route(&mut home, "Build", "Medium", "Build")
+            .unwrap()
+            .model
+            .as_deref(),
+        Some("test-model")
+    );
+}

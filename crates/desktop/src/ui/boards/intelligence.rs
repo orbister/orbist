@@ -1823,7 +1823,13 @@ fn simulator_result(sim: &crate::sources::RouteSimulationView) -> Vec<AnyElement
         let text = sim
             .rejected
             .iter()
-            .map(|(who, why)| format!("{who}: {why}"))
+            .map(|(who, why)| {
+                if who.is_empty() {
+                    why.clone()
+                } else {
+                    format!("{who}: {why}")
+                }
+            })
             .collect::<Vec<_>>()
             .join(" · ");
         rows.push(

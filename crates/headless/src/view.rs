@@ -184,6 +184,7 @@ fn push_mcp_cards(home: &mut Coordinator, approvals: &[Approval], cards: &mut Ve
             );
         }
         cards.push(CardView {
+            reason_code: None,
             pool_switch: None,
             id: approval.id.clone(),
             task: approval.task.clone(),
@@ -688,6 +689,7 @@ fn push_question_card(
         });
     }
     view.cards.push(CardView {
+        reason_code: None,
         pool_switch: None,
         id: key.to_owned(),
         task: key.to_owned(),
@@ -708,6 +710,7 @@ fn push_approval_card(view: &mut LocalView, mate: &str, key: &str, approval: &Ap
         mate: mate.to_owned(),
     });
     view.cards.push(CardView {
+        reason_code: None,
         pool_switch: None,
         id: approval.id.clone(),
         task: key.to_owned(),
@@ -735,6 +738,7 @@ fn push_outcome_card(view: &mut LocalView, mate: &str, key: &str, status: CrewSt
         });
     }
     view.cards.push(CardView {
+        reason_code: None,
         pool_switch: None,
         id: key.to_owned(),
         task: key.to_owned(),

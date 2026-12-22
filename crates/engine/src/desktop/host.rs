@@ -407,6 +407,10 @@ pub fn recover_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<(), Repl
         .collect();
     for run in cut {
         if run.state == RunState::Working {
+            if !super::fleet::assigned(home, &run.task) {
+                let charge = local_charge(home, &run)?;
+                execution::record_usage(&mut Journal(home), &run.account, &charge, None)?;
+            }
             release(home, setup, &run.task)?;
         }
         recover_run(home, run, false)?;
@@ -1008,17 +1012,11 @@ fn compose_prompt(prompt: String, resumed: bool, messages: &[(String, String)]) 
     }
 }
 
-fn save_started(
-    home: &mut Coordinator,
-    working: &Run,
-    messages: Vec<(String, String)>,
-) -> Result<(), ReplicaError> {
-    orbist_trace::skip!("Thin save wrapper; begin and save callers record the transition");
-    if messages.is_empty() {
-        save(home, working)
-    } else {
-        super::fleet::begin(home, working, messages)
-    }
+fn local_charge(home: &Coordinator, run: &Run) -> Result<String, ReplicaError> {
+    orbist_trace::skip!("Use the durable launch number even when retries start in the same second");
+    let task = &run.task;
+    let turn: u64 = journal::get(home, &format!("spending/turn/{task}"))?.unwrap_or(0);
+    Ok(format!("{task}/{}/{turn}", run.started))
 }
 
 fn apply_native_env(
@@ -1673,7 +1671,7 @@ fn prepare(
         started,
         ..run
     };
-    save_started(home, &working, messages)?;
+    super::fleet::begin(home, &working, messages)?;
     Ok(Some(Order {
         limits,
         task: task.id.0,
@@ -1965,7 +1963,7 @@ fn settle_failed(
 }
 
 pub(super) const ACCOUNT_HOLD: &str = "Account spending budget reached or usage unknown. Review usage or raise the budget in Accounts.";
-const PROJECT_HOLD: &str =
+pub(super) const PROJECT_HOLD: &str =
     "Project cost limit reached or usage unknown. Review usage or raise the project cap.";
 
 pub fn spending_hold(
@@ -1992,17 +1990,20 @@ pub fn spending_hold(
             ));
         }
     }
-    project_hold(home, task, true)
+    project_hold(home, Some(task), true)
 }
 
-fn project_hold(
+pub(super) fn project_hold(
     home: &Coordinator,
-    task: &str,
+    task: Option<&str>,
     admission: bool,
 ) -> Result<Option<&'static str>, ReplicaError> {
     orbist_trace::skip!("Check the current project cap before placement and during execution");
-    let Some(target @ NavigationTarget::Project(id)) = task_of(home, task)?.map(|task| task.target)
-    else {
+    let target = match task {
+        Some(task) => task_of(home, task)?.map(|task| task.target),
+        None => work::selected(home, "local")?,
+    };
+    let Some(target @ NavigationTarget::Project(id)) = target else {
         return Ok(None);
     };
     let Some(project) = super::all_projects(home)?
@@ -2015,10 +2016,12 @@ fn project_hold(
         return Ok(Some(PROJECT_HOLD));
     }
     if admission {
-        if execution::forge::live::releases(home)?
-            .iter()
-            .any(|r| r.pending && r.project == id && !r.reviewing.is_empty() && r.task.0 != task)
-        {
+        if execution::forge::live::releases(home)?.iter().any(|r| {
+            r.pending
+                && r.project == id
+                && !r.reviewing.is_empty()
+                && Some(r.task.0.as_str()) != task
+        }) {
             return Ok(Some(
                 "Budget reserved by another project task. Waiting for usage.",
             ));
@@ -2027,7 +2030,8 @@ fn project_hold(
             .into_iter()
             .filter(|r| r.state == RunState::Working || super::fleet::assigned(home, &r.task))
         {
-            if other.task != task && task_of(home, &other.task)?.is_some_and(|t| t.target == target)
+            if Some(other.task.as_str()) != task
+                && task_of(home, &other.task)?.is_some_and(|t| t.target == target)
             {
                 return Ok(Some(
                     "Budget reserved by another project task. Waiting for usage.",
@@ -2061,7 +2065,9 @@ pub fn monitor_budget(home: &mut Coordinator, task: &str) -> Result<bool, Replic
     let Some(mut run) = run_of(home, task)?.filter(|r| r.state == RunState::Working) else {
         return Ok(false);
     };
-    let mut reason = budget.hold_reason().or(project_hold(home, task, false)?);
+    let mut reason = budget
+        .hold_reason()
+        .or(project_hold(home, Some(task), false)?);
     if reason.is_none()
         && let Some(limit) = execution::pool_account(&Journal(home), &run.account)?
             .metrics
@@ -2098,7 +2104,7 @@ pub fn observation(
         return Ok(());
     };
     if let Observation::Spend(tokens, billed) = event {
-        let charge = format!("{task}/{}/{}", run.started, super::turns(home, task)?.len());
+        let charge = local_charge(home, &run)?;
         execution::observe_spend(&mut Journal(home), &run.account, &charge, *tokens, *billed)?;
         monitor_budget(home, task)?;
         return Ok(());
@@ -2180,10 +2186,10 @@ pub fn settle_run(
         return Ok(());
     };
     if outcome.is_err() && run.state == RunState::Working {
-        let charge = format!("{task}/{}/{}", run.started, super::turns(home, task)?.len());
+        let charge = local_charge(home, &run)?;
         execution::record_usage(&mut Journal(home), &run.account, &charge, None)?;
     }
-    if outcome.is_err() && budget_detail(&run.detail) {
+    if outcome.is_err() && run.state == RunState::Working && budget_detail(&run.detail) {
         let reason = run.detail.clone();
         return interrupt(home, setup, run, reason, false);
     }
@@ -2206,7 +2212,7 @@ pub fn settle_run(
     };
     super::approvals::forget_approvals(home, task)?;
     note_session(home, task, &turn.session)?;
-    let charge = format!("{task}/{}/{}", run.started, super::turns(home, task)?.len());
+    let charge = local_charge(home, &run)?;
     if turn.tokens > 0 {
         execution::observe_spend(&mut Journal(home), &run.account, &charge, turn.tokens, None)?;
     } else {

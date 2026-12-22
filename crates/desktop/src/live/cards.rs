@@ -19,6 +19,16 @@ pub(super) fn budget_card(id: &str) -> Option<(u64, Option<u64>, &str)> {
 
 fn localized_lead(row: &CardView) -> Option<String> {
     orbist_trace::skip!("Formats known engine card messages without changing the wire data");
+    if let Some(code) = row.reason_code.as_deref() {
+        return match code {
+            "account_limit" => Some(tr!("Account spending budget reached or usage unknown. Review usage or raise the budget in Accounts.").into()),
+            "project_limit" => Some(tr!("Project cost limit reached or usage unknown. Review usage or raise the project cap.").into()),
+            "reserved" => Some(tr!("Waiting for usage from another task sharing this limit.").into()),
+            "project_scope" => Some(tr!("Account not allowed for this project").into()),
+            "pool_hold" => Some(tr!("Account pool on hold.").into()),
+            _ => None,
+        };
+    }
     if row.kind == CardKind::Attention
         && row.id.starts_with("rewind/")
         && let Some(runs) = row
@@ -130,13 +140,13 @@ pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
             if let Some(offer) = &row.pool_switch {
                 rendered.switch_account = Some(offer.account.clone());
                 return rendered
-                    .action(primary(&format!("Switch to {}", offer.label)))
-                    .action(secondary("Acknowledge", Hotkey::Primary("shift-m")));
+                    .action(primary(&tr!("Switch to {account}", account = offer.label)))
+                    .action(secondary(tr!("Acknowledge"), Hotkey::Primary("shift-m")));
             }
-            rendered.action(primary("Acknowledge"))
+            rendered.action(primary(tr!("Acknowledge")))
         }
         CardKind::Attention | CardKind::Drift => {
-            card(Chip::Attention).action(primary("Acknowledge"))
+            card(Chip::Attention).action(primary(tr!("Acknowledge")))
         }
         CardKind::Consent => card(Chip::Secrets).action(primary("Acknowledge")),
         CardKind::Evidence | CardKind::WhatsNew => card(Chip::Note).action(primary("Dismiss")),
@@ -311,6 +321,7 @@ mod tests {
 
     fn card(id: &str, task: &str, kind: CardKind, lead: &str) -> CardView {
         CardView {
+            reason_code: None,
             pool_switch: None,
             id: id.to_owned(),
             task: task.to_owned(),
@@ -522,7 +533,11 @@ mod tests {
         );
         crate::locale::choose("Deutsch");
         let view = super::render(&row, "Task", "Byline");
+        let mut blocked = card("pool/task1", "task1", CardKind::Attention, "fallback");
+        blocked.reason_code = Some("project_scope".into());
+        let rendered = super::render(&blocked, "Task", "Byline");
         crate::locale::choose("English");
+        assert_eq!(rendered.lead, "Konto für dieses Projekt nicht zugelassen");
         assert!(view.lead.contains("Budget für task1 erreicht"));
         assert!(view.lead.contains("$3") && view.lead.contains("von $2"));
     }

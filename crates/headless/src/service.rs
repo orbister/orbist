@@ -1603,6 +1603,19 @@ impl Service {
                 task,
                 Err(STOPPED.to_owned().into()),
             )),
+            RunState::Done => {
+                let id = orbist_domain::tasks::TaskId(task.to_owned());
+                let Ok(Some(release)) = execution::forge::live::release(home, &id) else {
+                    return refused(&"nothing is running");
+                };
+                if !release.hold.starts_with("Budget ") {
+                    return refused(&"nothing is running");
+                }
+                match delivery::answer(home, &id, &release.card().update, "Cancel delivery") {
+                    Ok(()) => LocalReply::Done,
+                    Err(error) => refused(&error),
+                }
+            }
             _ => refused(&"nothing is running"),
         }
     }

@@ -365,6 +365,44 @@ mod recovery {
     }
 
     #[test]
+    fn budget_holds_an_unreported_turn_after_a_crash() {
+        with_run("budget-crash", |setup, mut coord, task| {
+            budget(&mut coord, None, Some(100));
+            drop(coord);
+            let mut coord = reopen(setup);
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            assert_budget_card(&mut coord, task, "Budget usage unknown");
+        });
+    }
+
+    #[test]
+    fn stopping_a_budget_hold_does_not_requeue_when_cleared() {
+        with_run("budget-stop", |setup, mut coord, _| {
+            let task = submit(&mut coord, "held");
+            budget(&mut coord, Some(&task), Some(1));
+            execution::record_usage(
+                &mut Journal(&mut coord),
+                "prior",
+                &format!("{task}/prior"),
+                None,
+            )
+            .unwrap();
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            assert_budget_card(&mut coord, &task, "Budget usage unknown");
+            desktop::settle_run(&mut coord, setup, &task, Err("stopped".to_owned().into()))
+                .unwrap();
+            budget(&mut coord, Some(&task), None);
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            assert!(
+                desktop::runs(&coord)
+                    .unwrap()
+                    .iter()
+                    .any(|run| run.task == task && run.state == RunState::Failed)
+            );
+        });
+    }
+
+    #[test]
     fn budget_reserves_the_family_until_the_active_turn_settles() {
         with_run("budget-reserve", |setup, mut coord, parent| {
             let child = submit(&mut coord, "child");

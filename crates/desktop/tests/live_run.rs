@@ -1206,3 +1206,79 @@ fn settings_budget_holds_a_real_task_and_clearing_it_releases_the_turn(cx: &mut 
     home.settle();
     assert_eq!(crew(&settled(&home)).state, CrewState::Landed);
 }
+
+#[test]
+fn pool_switch_action_after_restart_launches_the_offered_login_once() {
+    use orbist_domain::projects::NavigationTarget;
+    use orbist_engine::{execution, work};
+    use orbist_protocol::{Capture, Command, RequestId};
+    let folder = tempfile::tempdir().expect("folder");
+    agent(folder.path(), ANSWERS);
+    let home = open(folder.path());
+    let root = folder.path().to_owned();
+    home.seed(move |engine| {
+        let programs = Programs::confined(root.join("bin").as_os_str(), &root);
+        let data = root.join("home");
+        let setup = desktop::Setup {
+            data: &data,
+            programs: &programs,
+        };
+        let db = &mut desktop::Journal(engine);
+        connect(
+            db,
+            &mut SignedIn,
+            &Scrubber::new(Vec::new()).expect("scrubber"),
+            Harness::Claude,
+            Method::Subscription,
+        )
+        .expect("login");
+        execution::reset_allowance(db, "team", 100).expect("allowance");
+        execution::set_account_metric(db, "team", "label", "Design team").expect("label");
+        desktop::choose_login(engine, setup, "global", "Pinned:system-claude").expect("pin");
+        let task = work::submit(
+            engine,
+            "local",
+            &Command::Ask {
+                request: RequestId("pinned".into()),
+                target: NavigationTarget::Global,
+                capture: Capture::Typed("write the notes".into()),
+            },
+        )
+        .expect("submit")
+        .expect("receipt")
+        .task;
+        desktop::queue_run(engine, &task.0).expect("queued");
+        let orders = desktop::prepare_runs(engine, setup).expect("prepared");
+        assert_eq!(orders.len(), 1);
+        desktop::settle_run(
+            engine,
+            setup,
+            &task.0,
+            Err(execution::DriveError::CutOff(execution::CutOff {
+                cause: execution::Cause::RateLimit,
+                pool: "claude".into(),
+                resets_at: Some(u64::MAX - 1),
+            })),
+        )
+        .expect("cut off");
+    });
+    drop(home);
+    let home = open(folder.path());
+    let workspace = LiveWorkspace::new(Rc::clone(&home));
+    let card = workspace
+        .deck("global")
+        .into_iter()
+        .find(|c| c.id == "pool/t1")
+        .expect("hold");
+    let action = card.actions.first().expect("switch");
+    assert_eq!(action.label, "Switch to Design team");
+    workspace
+        .decide(&card, &action.label, false)
+        .expect("switch request");
+    home.settle();
+    assert_eq!(crew(&settled(&home)).note, "done from [team]");
+    assert_eq!(
+        fs::read_to_string(folder.path().join("home/copies/t1/notes.txt")).expect("notes"),
+        "worked\n"
+    );
+}

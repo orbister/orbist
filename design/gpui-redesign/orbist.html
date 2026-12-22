@@ -1170,7 +1170,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     };
     let html = (sections || []).map(([heading, rows]) => panel(heading, heading === "Updates" ? updateRows() : heading === "Dictation" ? dictation : rows.map(id === "general" ? generalRow : row).join(""))).join("");
     if (id === "limits") html = panel("On this computer", `
-      <div class="list-row"><span class="grow">Spending budget<br><span class="small quiet">Warn at 80%, hold at 100% · $5 spent in this example</span></span><button id="budget-value"></button></div>
+      <div class="list-row"><span class="grow">Spending per task including children<br><span class="small quiet">Warn at 80%, hold at 100% · $5 spent in this example. A turn can exceed the limit before cost is reported.</span></span><button id="budget-value"></button></div>
       <form id="budget-form" hidden><label>Budget USD <input id="budget-input" type="number" min="0.000001" step="0.000001" required></label>
         <button id="budget-save">Save</button><button type="button" id="budget-clear">Clear</button><button type="button" id="budget-cancel">Cancel</button></form>
       <output id="budget-status"></output>

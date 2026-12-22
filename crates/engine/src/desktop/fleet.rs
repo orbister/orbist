@@ -1457,10 +1457,19 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
                 execution::observe_spend(&mut Journal(home), &account, &charge, tokens, billed)?;
             }
         }
+        let hold = execution::limits::budget_status(&Journal(home), task)?.hold_reason();
         let Some(execution) = home.assignment(&id).and_then(|a| a.execution.as_deref()) else {
             continue;
         };
         let mut run = presentation(home, execution, now_ms);
+        if let Some(event) = execution.events.last()
+            && event.report.status == Status::Blocked
+            && event.report.summary.starts_with("Budget ")
+            && let Some(reason) = hold
+        {
+            run.state = RunState::Waiting;
+            run.detail = reason.into();
+        }
         match home.check_caller(task) {
             Err(Refusal::Revoked) => {
                 run.state = RunState::Failed;
@@ -1583,7 +1592,18 @@ pub(super) fn begin(
     messages: Vec<(String, String)>,
 ) -> Result<(), ReplicaError> {
     orbist_trace::event!("run.begun", "task": run.task, "messages": messages.len());
-    let mut changes = vec![journal::put(format!("{}{}", host::RUNS, run.task), run)?];
+    let counter = format!("spending/turn/{}", run.task);
+    let next = match journal::get::<u64>(home, &counter)? {
+        Some(previous) => previous.checked_add(1).ok_or(ReplicaError::Contested)?,
+        None => 0,
+    };
+    let mut changes = vec![
+        journal::put(format!("{}{}", host::RUNS, run.task), run)?,
+        journal::put(counter, &next)?,
+    ];
+    if messages.is_empty() {
+        return records::commit(home, &changes);
+    }
     let key = pending_prompt(&run.task);
     let mut pending: Vec<String> = journal::get(home, &key)?.unwrap_or_default();
     for (message, body) in messages {

@@ -1996,5 +1996,17 @@ async fn settings_budget_holds_before_worker_dispatch_and_signs_only_the_remaind
     assert_eq!(device.executions(), 0);
     sync_once(&mut fleet, &mut device, &mut worker, 1060).await?;
     assert_eq!(device.executions(), 1);
+    let attempt = worker.runs.keys().next().ok_or("missing attempt")?.clone();
+    worker
+        .updates_tx
+        .send(super::RunUpdate::Spend(attempt.clone(), 3, Some(21)))?;
+    worker.poll(&mut device, 1070)?;
+    assert_eq!(
+        worker.budget_hold(&attempt)?,
+        execution::limits::BudgetStatus::Hold.hold_reason()
+    );
+    if let Some(active) = worker.active.get(&attempt) {
+        assert!(active.stop.load(std::sync::atomic::Ordering::SeqCst));
+    }
     Ok(())
 }

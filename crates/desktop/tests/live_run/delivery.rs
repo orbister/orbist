@@ -243,6 +243,40 @@ fn pending_review_reserves_its_only_account_slot_across_restart() {
 }
 
 #[test]
+fn settings_budget_interrupts_review_before_the_provider_starts() {
+    use orbist_desktop::sources::ModelSource;
+    let dir = tempfile::tempdir().expect("workspace");
+    let (home, mut permit) = claim_review(dir.path());
+    home.seed(|engine| {
+        execution::spend_reported_at(
+            &mut desktop::Journal(engine),
+            "author",
+            "t1/prior",
+            1,
+            1_000_000,
+            1,
+        )
+    })
+    .expect("bill author");
+    home.set_budget("1").expect("set budget");
+    home.settle();
+    std::io::Write::write_all(&mut permit, b"continue\n").expect("continue");
+    await_state(&home, |w| {
+        w.deck("project/1")
+            .iter()
+            .any(|c| c.id.starts_with("budget/"))
+    });
+    assert!(!dir.path().join("bin/claude.reviews").exists());
+    fs::remove_file(dir.path().join("bin/gh.gate")).expect("remove gate");
+    home.set_budget("").expect("clear budget");
+    await_state(&home, |w| {
+        w.deck("project/1")
+            .iter()
+            .any(|c| c.lead.contains("Reviewed by · team"))
+    });
+}
+
+#[test]
 fn detached_pr_review_and_sha_guard_are_live_cards() {
     let dir = tempfile::tempdir().expect("workspace");
     let (home, mut permit) = claim_review(dir.path());

@@ -931,7 +931,7 @@ fn runs(
     if settings.cost_limit == 1 {
         rows.push(detail(
             "coin",
-            tr!("Ledger units"),
+            tr!("Total microdollars"),
             &settings
                 .cap
                 .map_or_else(|| tr!("Set cap to run").into(), |value| value.to_string()),

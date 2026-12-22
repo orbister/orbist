@@ -485,10 +485,12 @@ pub fn simulate_task_route(
         options,
         mut rejected,
     } = route_choices(home, &connected, task, task_kind, level_name)?;
-    let decision = if let Some(task) = task
-        && let Some(reason) = host::spending_hold(home, task)?
-    {
-        rejected.push((task.into(), reason.into()));
+    let hold = match task {
+        Some(task) => host::spending_hold(home, task)?,
+        None => host::project_hold(home, None, true)?,
+    };
+    let decision = if let Some(reason) = hold {
+        rejected.push((task.unwrap_or_default().into(), reason.into()));
         None
     } else {
         execution::choose_route(

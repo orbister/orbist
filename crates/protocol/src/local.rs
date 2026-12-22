@@ -1296,6 +1296,8 @@ pub struct PoolSwitch {
 pub struct CardView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pool_switch: Option<PoolSwitch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<String>,
     pub id: String,
     pub task: String,
     #[serde(flatten, with = "card_kind")]
