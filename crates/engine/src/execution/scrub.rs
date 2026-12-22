@@ -252,6 +252,7 @@ fn authority_end(url: &str) -> usize {
 }
 
 fn scrub_url_userinfo(text: &str) -> String {
+    orbist_trace::skip!("URL user information can contain credentials");
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some((prefix, url)) = rest.split_once("://") {
