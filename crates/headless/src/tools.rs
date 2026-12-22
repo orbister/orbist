@@ -520,14 +520,28 @@ fn assign(home: &mut Coordinator, wanted: &Assign) -> Result<Value, String> {
 }
 
 fn runbook(home: &mut Coordinator, agent: &str, name: &str) -> Result<Value, String> {
+    orbist_trace::skip!("Read-only MCP lookup of enabled runbook or migrated skill");
     let (target, _) = known(home, agent)?;
-    desktop::runbooks(home)
+    let project_id = match target {
+        NavigationTarget::Project(id) => Some(id.0),
+        NavigationTarget::Global => None,
+    };
+    let slug = work::runbook_to_skill_slug(name);
+    work::list_skills(home, std::path::Path::new(""), project_id)
         .map_err(text)?
         .into_iter()
-        .find(|book| {
-            book.enabled && book.name == name && target == NavigationTarget::Project(book.project)
+        .filter(|skill| {
+            (skill.name == name || skill.slug == slug)
+                && (skill.project.is_none() || skill.project == project_id)
         })
-        .map(|book| json!({ "name": book.name, "steps": book.steps }))
+        .min_by_key(|skill| {
+            (
+                skill.project.is_none(),
+                skill.origin == work::SkillOrigin::BuiltIn,
+            )
+        })
+        .filter(|skill| skill.enabled)
+        .map(|skill| json!({ "name": skill.name, "steps": skill.body }))
         .ok_or_else(|| format!("no enabled runbook {name} in your project"))
 }
 
