@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 85
 Majors: 0
-Desktop tree: `7f2eb7b83925c7db617b356bc8d1b1fde33fc0ea`
+Desktop tree: `c6e3a6bfb8d2f177f786052fe52ff5eecc52f4fd`
 
 1. Sentence connector ticks between When, What happens and Only if (board): missing. Minor.
 2. What happens (board: tall multi-line field): one-line field. Minor.
@@ -13,3 +13,5 @@ Desktop tree: `7f2eb7b83925c7db617b356bc8d1b1fde33fc0ea`
 6. Extra Exact text and State card not on the board. Minor.
 7. Delete (board: trash icon left of label): icon sits right. Minor.
 8. Matches: back link, title with ring and project chip, Draft, Setup/History/Notes tabs, Preview, Save draft, Turn on... with Ctrl Enter keycap, lava Delete.
+
+Since the last review only the navigation entry changed from Runbooks to Skills. Compared the changed area with main at full size.

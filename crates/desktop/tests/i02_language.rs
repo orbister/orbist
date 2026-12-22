@@ -1,10 +1,21 @@
 mod common;
 
-use common::{assert_seen, bounds_of, click, laid_out, open, open_settings, press};
+use common::{assert_seen, bounds_of, click, laid_out, open, open_settings, press, seen};
 use gpui::{TestAppContext, px};
 use orbist_desktop::fixture::FixtureWorkspace;
 use orbist_desktop::locale::{LOCALES, choose, fill, shown};
 use orbist_desktop::pages::SettingsTab;
+use std::sync::{Mutex, PoisonError};
+
+static LOCALE_LOCK: Mutex<()> = Mutex::new(());
+
+struct ResetLocale;
+
+impl Drop for ResetLocale {
+    fn drop(&mut self) {
+        choose("English");
+    }
+}
 
 type LaidOut = [(String, gpui::Bounds<gpui::Pixels>)];
 
@@ -110,6 +121,8 @@ fn assert_locale_stage(items: &LaidOut, language: &str) {
 
 #[gpui::test]
 fn changing_the_language_translates_the_screen_and_comes_back(cx: &mut TestAppContext) {
+    let _lock = LOCALE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let _reset = ResetLocale;
     let (shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Appearance);
     assert_seen(cx, &["Back to the workspace", "Language: English"]);
     common::tab_to(cx, "Language: Change");
@@ -173,4 +186,47 @@ fn changing_the_language_translates_the_screen_and_comes_back(cx: &mut TestAppCo
         assert_locale_stage(&items, language);
     }
     choose("English");
+}
+
+#[gpui::test]
+fn typed_error_reasons_render_in_german(cx: &mut TestAppContext) {
+    let _lock = LOCALE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let _reset = ResetLocale;
+    let workspace = FixtureWorkspace::every_state();
+    workspace.settings_data.expire_account("Claude", "Personal");
+    workspace
+        .settings_data
+        .set_open_skills_folder_result(Some(Ok(orbist_desktop::sources::SkillsFolderOutcome {
+            path: "~/.local/state/orbist/skills".to_owned(),
+            opened: false,
+            note: Some(orbist_desktop::sources::SkillsFolderNote::OpenerFailed {
+                program: "xdg-open".to_owned(),
+                error: "missing opener".to_owned(),
+            }),
+        })));
+    let (shell, cx) = open_settings(cx, workspace, SettingsTab::Runbooks);
+    choose("Deutsch");
+    click(cx, "Ordner öffnen");
+    assert_seen(
+        cx,
+        &[
+            "Dateimanager konnte nicht geöffnet werden (xdg-open): missing opener: ~/.local/state/orbist/skills",
+        ],
+    );
+    assert!(!seen(cx, "Could not open file manager"));
+
+    common::show_settings(&shell, cx, SettingsTab::Projects);
+    cx.simulate_resize(gpui::size(px(1440.0), px(2400.0)));
+    assert_seen(cx, &["1 Problem"]);
+    assert!(!seen(cx, "1 issue(s)"));
+    click(cx, "orbist: Öffnen");
+    click(cx, "Projekt prüfen");
+    assert_seen(
+        cx,
+        &[
+            "Anmeldedaten für Claude · Personal abgelaufen. Melde dich unter Konten erneut an.",
+            "Erneut anmelden",
+        ],
+    );
+    assert!(!seen(cx, "Credentials expired"));
 }

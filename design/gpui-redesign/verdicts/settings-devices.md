@@ -1,13 +1,16 @@
 # settings-devices
 
 Verdict: pass
-Score: 92
+Score: 90
 Majors: 0
-Desktop tree: `328894a562c1778cc76756ebb42e3d4119b4a797`
+Desktop tree: `c6e3a6bfb8d2f177f786052fe52ff5eecc52f4fd`
 
-Capture: `target/visual/settings-devices.png` rendered offscreen with `target/debug/orbist --snapshot settings-devices target/visual/settings-devices.png 1440 900`.
+Judged against Set-Devices and design.md Settings > Devices. Issue #276 changed this page on purpose, so items that differ from the older board follow design.md.
 
-1. Title bar displays `<`, `Settings`, and `Esc` with no device picker (matching ADR 0019 / #289). Breadcrumb `Settings / Devices` sits above the `Devices` title and subtitle. Severity: none.
-2. Update banner, stalled move banner, Personal cloud card, and Your first mates rows align cleanly with no overflow, clipping, overlap, or ragged wrapping. Severity: none.
-3. `YOUR DEVICES` leads with the `3 online · 0 offline` summary row above the topology diagram. Severity: none.
-4. Pre-existing `Esc` keycap remains in the title bar outside this PR's scope. Severity: minor.
+1. Breadcrumb `Settings / Devices` above the title, and Personal cloud listed under Devices in the sidebar. Matches design.md. Severity: none.
+2. Each device row is one target with name and role, address and accounts, and status in fixed columns. Rows line up across computers and the phone. The separate Health link is gone. Severity: none.
+3. First mates are listed with their computer and the action that applies. Severity: none.
+4. The map labels sit close to the first row. Severity: minor.
+5. The stalled move and update banners are sample state. Severity: none.
+
+Since the last review only the navigation entry changed from Runbooks to Skills. Compared the changed area with main at full size.
