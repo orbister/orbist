@@ -14,7 +14,7 @@ use super::views::{crew, group_count};
 use super::{Frame, Shell};
 use crate::card::StepState;
 use crate::cues::Cue;
-use crate::keys::{Command, keycap_for, labelled, primary_keystroke};
+use crate::keys::{Command, labelled};
 use crate::model::{CrewState, Crewmate};
 use crate::pages::{Intent, SettingsTab};
 use crate::session::{Overlay, Stage};
@@ -27,10 +27,12 @@ const TABS: [&str; 7] = [
     "Info", "Timeline", "Cards", "Files", "Activity", "Crewmate", "Browser",
 ];
 
-fn close(cx: &mut Context<Shell>) -> AnyElement {
-    button("close-stage", Command::Dismiss.accessible_label())
+fn close(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render stage close button using the current Dismiss binding");
+    button("close-stage", shell.keymap.label(Command::Dismiss))
         .p(px(4.0))
         .child(icon("close", 14.0, theme::muted()))
+        .child(keycap(shell.keymap.keycap(Command::Dismiss)))
         .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)))
         .into_any_element()
 }
@@ -317,6 +319,7 @@ fn view_tabs(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -> An
 }
 
 fn board_header(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render task board header without mutating workspace state");
     let total = members.len();
     div()
         .flex()
@@ -353,7 +356,7 @@ fn board_header(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) ->
                         )
                         .child(keycap("/")),
                 )
-                .child(close(cx)),
+                .child(close(shell, cx)),
         )
         .child(tag_row(shell, members, cx))
         .child(view_tabs(shell, members, cx))
@@ -642,7 +645,7 @@ fn record_head(
         )
         .child(state_pill(crew))
         .child(expand(shell, cx))
-        .child(close(cx))
+        .child(close(shell, cx))
         .into_any_element();
     let key = crew.key.clone();
     let tabs = TABS.into_iter().enumerate().map(|(index, name)| {
@@ -1127,7 +1130,7 @@ pub fn record(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
             div()
                 .child(tr!("This task is no longer here."))
                 .into_any_element(),
-            close(cx),
+            close(shell, cx),
         ]);
     };
     let tab = shell.views.record_tab;
@@ -1185,15 +1188,18 @@ pub fn record(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
                     )),
             )
             .child(
-                button("record-action", labelled(action, &Command::Open.keycap()))
-                    .h(px(30.0))
-                    .text_size(size_of(12.5))
-                    .px(px(12.0))
-                    .border_1()
-                    .border_color(theme::accent())
-                    .bg(theme::accent_wash())
-                    .child(action)
-                    .child(keycap(Command::Open.keycap())),
+                button(
+                    "record-action",
+                    labelled(action, &shell.keymap.keycap(Command::Open)),
+                )
+                .h(px(30.0))
+                .text_size(size_of(12.5))
+                .px(px(12.0))
+                .border_1()
+                .border_color(theme::accent())
+                .bg(theme::accent_wash())
+                .child(action)
+                .child(keycap(shell.keymap.keycap(Command::Open))),
             )
             .into_any_element(),
     );
@@ -1434,7 +1440,8 @@ fn more(open: bool, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
-fn browser_chrome(held: bool, menu: bool, cx: &mut Context<Shell>) -> AnyElement {
+fn browser_chrome(shell: &Shell, held: bool, menu: bool, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Pure render of browser chrome toolbar with live shortcut keycap");
     let control_label = if held {
         tr!("Return control")
     } else {
@@ -1474,7 +1481,7 @@ fn browser_chrome(held: bool, menu: bool, cx: &mut Context<Shell>) -> AnyElement
                     .child(tr!("Not secure")),
             )
             .child(div().flex_1())
-            .child(keycap(keycap_for(&primary_keystroke("l")))),
+            .child(keycap(shell.keymap.keycap(Command::MainMessage))),
         )
         .child(
             tool(control_label, "pointer", tint).on_click(cx.listener(|shell, _, _, cx| {
@@ -1499,10 +1506,14 @@ pub fn browser(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .or_else(|| members.first());
     let mut parts = match worker {
         Some(crew) => record_head(shell, crew, BROWSER_TAB, tr!("Built-in browser"), cx),
-        None => vec![title(tr!("Browser"), tr!("Built-in browser")), close(cx)],
+        None => vec![
+            title(tr!("Browser"), tr!("Built-in browser")),
+            close(shell, cx),
+        ],
     };
     let held = shell.views.browser_control;
     parts.push(browser_chrome(
+        shell,
         held,
         shell.pages.menu.as_deref() == Some(MORE),
         cx,
@@ -1542,7 +1553,10 @@ pub fn browser(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             .child(
                 button(
                     "browser-return",
-                    labelled(tr!("Back to the card"), &Command::Dismiss.keycap()),
+                    labelled(
+                        tr!("Back to the card"),
+                        &shell.keymap.keycap(Command::Dismiss),
+                    ),
                 )
                 .h(px(30.0))
                 .px(px(12.0))
@@ -1552,7 +1566,7 @@ pub fn browser(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .gap(px(6.0))
                 .child(icon("prev", 12.0, theme::muted()))
                 .child(tr!("Back to the card"))
-                .child(keycap(Command::Dismiss.keycap()))
+                .child(keycap(shell.keymap.keycap(Command::Dismiss)))
                 .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
             )
             .child(
@@ -1867,6 +1881,7 @@ fn inspector_numbers(
 }
 
 fn inspector(
+    shell: &Shell,
     name: &str,
     purpose: &str,
     members: &[Crewmate],
@@ -1936,7 +1951,7 @@ fn inspector(
         .child(
             button(
                 "ask-about",
-                labelled(tr!("Ask about this"), &keycap_for("enter")),
+                labelled(tr!("Ask about this"), &shell.keymap.keycap(Command::Open)),
             )
             .h(px(32.0))
             .text_size(size_of(12.5))
@@ -1944,7 +1959,7 @@ fn inspector(
             .border_color(theme::accent())
             .bg(theme::accent_wash())
             .child(tr!("Ask about this"))
-            .child(keycap(keycap_for("enter"))),
+            .child(keycap(shell.keymap.keycap(Command::Open))),
         )
         .into_any_element()
 }
@@ -2071,7 +2086,7 @@ pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .child(icon("folder", 13.0, theme::muted()))
                 .child(icon("chevron-down", 12.0, theme::muted())),
         )
-        .child(close(cx))
+        .child(close(shell, cx))
         .into_any_element();
     let body = div()
         .flex_1()
@@ -2079,6 +2094,7 @@ pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .flex()
         .child(graph_side(&purpose, &members, &shown_nodes))
         .child(inspector(
+            shell,
             &name,
             &purpose,
             &members,
@@ -2249,6 +2265,7 @@ fn viewer_top(
     from: &str,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    orbist_trace::skip!("Render viewer toolbar using the current keymap");
     let zoom = tr!("Zoom {a0}%", a0 = shell.zoom);
     let zoom_by = |delta: i16| {
         cx.listener(move |shell, _, _, cx| {
@@ -2327,16 +2344,17 @@ fn viewer_top(
         .child(zoom_toggle)
         .child(fit)
         .child(actual)
-        .child(
+        .child({
+            let save_cap = shell.keymap.keycap(Command::Save);
             viewer_button(
-                labelled(tr!("Save"), &keycap_for(&primary_keystroke("s"))),
+                labelled(tr!("Save"), &save_cap),
                 tr!("Save"),
                 Some("download"),
-                Some(&keycap_for(&primary_keystroke("s"))),
+                Some(&save_cap),
             )
-            .on_click(cx.listener(|shell, _, _, cx| shell.save_viewed(cx))),
-        )
-        .child(close(cx))
+            .on_click(cx.listener(|shell, _, _, cx| shell.save_viewed(cx)))
+        })
+        .child(close(shell, cx))
         .into_any_element()
 }
 
@@ -2522,7 +2540,7 @@ fn live_browser(shell: &Shell, page: &BrowserFrame, cx: &mut Context<Shell>) -> 
     else {
         return frame(vec![
             title(tr!("Browser unavailable"), tr!("Browser")),
-            close(cx),
+            close(shell, cx),
         ]);
     };
     let mut parts = record_head(shell, &worker, BROWSER_TAB, tr!("Built-in browser"), cx);

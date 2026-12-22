@@ -22,6 +22,8 @@
 
 ### Desktop
 
+- The sidebar shows panel names and opens one panel at a time. Sidebar and crew collapse choices persist independently. Default text and icons are 25% larger. Previous custom sizes carry over.
+- Hold modifiers briefly to reveal matching shortcuts. Remaps update accessible names. Talk and Abandon remain reserved. Releasing Shift keeps text focus, and silence leaves a retry notice. Removed two inactive card commands.
 #### Fixes
 
 - **Saved data recovery** — Show a cause-specific title and working action for newer data (`Check for updates`), unfinished upgrades (`Try again`), and damaged data (`Restore a backup…` when a verified copy exists, otherwise `Open data folder`). Distinguish busy, missing and inaccessible data. Retry after an unclean shutdown. Never reopen newer, half-upgraded or damaged data on its own; wait for the chosen action. Compare file ages and record counts, require pairing again after restore, preserve the original in `backups/`, offer read-only export when records remain readable, and keep technical details under a collapsible **Details** section with Copy.

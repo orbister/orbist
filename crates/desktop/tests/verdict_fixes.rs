@@ -129,7 +129,7 @@ fn viewer_covers_the_window_with_zoom_keys(cx: &mut TestAppContext) {
     assert_seen(cx, &["Zoom 125%"]);
     press(cx, &primary_key("="));
     assert_seen(cx, &["Zoom 150%"]);
-    assert_eq!(cx.update(|window, _| f32::from(window.rem_size())), 16.0);
+    assert_eq!(cx.update(|window, _| f32::from(window.rem_size())), 20.0);
     press(cx, "0");
     assert_seen(cx, &["Zoom 100%"]);
     press(cx, "escape");
@@ -168,10 +168,10 @@ fn card_size_steps(cx: &mut TestAppContext) {
         cx,
         &["Usual size", "Wide size", "Full size", "Maximized size"],
     );
-    let find = format!("Find in this card, {}", keycap("f"));
-    let narrow = common::center_of(cx, &find);
+    let maximize = format!("Maximize, {}", keycap("shift-e"));
+    let narrow = common::center_of(cx, &maximize);
     common::click(cx, "Full size");
-    assert!(common::center_of(cx, &find).x < narrow.x);
+    assert!(common::center_of(cx, &maximize).x < narrow.x);
     common::click(cx, "Maximized size");
     let smaller = format!("Smaller, {}", keycap("shift-e"));
     assert_seen(cx, &[&smaller]);

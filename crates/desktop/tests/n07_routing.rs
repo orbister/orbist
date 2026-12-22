@@ -206,7 +206,13 @@ fn composer_placement_buttons_show_visible_labels_and_sandbox_line(cx: &mut Test
         assert_eq!(strip.intersect(&text), text, "{line}");
         bottom = text.bottom();
     }
-    let talk = bounds_of(&items, if vi { "Nói, Alt+M" } else { "Talk, Alt+M" });
+    let talk = bounds_of(
+        &items,
+        &orbist_desktop::keys::labelled(
+            if vi { "Nói" } else { "Talk" },
+            &orbist_desktop::keys::keycap_for("alt-m"),
+        ),
+    );
     assert!(bottom <= talk.top());
 
     click(cx, labels[0]);

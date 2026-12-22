@@ -103,6 +103,22 @@
   #rail-crew { display: grid; gap: 6px; }
 
   /* First mate stage */
+  html { font-size:20px }
+  .workspace { font-size:.875rem }
+  .workspace .rail .i { width:1rem; height:1rem }
+  .workspace .rail button { min-height:2rem }
+  .workspace .rail.right { display:flex }
+  .rail.left:not(.compact) { width:9.5rem; padding-inline:.4rem }
+  .rail.left button:not(#toggle-sidebar) { width:100%; gap:.5rem; justify-content:start }
+  .rail.left.compact span { display:none }
+  #toggle-sidebar { align-self:flex-end }
+  #shell-panel { width:min(18rem,30vw); flex:none; padding:.6rem; overflow:auto; border-right:1px solid var(--line) }
+  @media(max-width:1139px) {
+    .workspace .rail.left:not(.compact) { width:51px; padding-inline:0 }
+    .workspace .rail.left span { display:none }
+  }
+  button kbd, .workspace kbd, .projectbar kbd { display:none }
+  [data-badge]::after { content:attr(data-badge); padding:1px 4px; font: .6rem monospace; border:1px solid var(--line); border-radius:4px }
   .workspace { display: flex; flex: 1; min-width: 0; }
   .stage { width: 100%; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 28px 22px 24px; }
   .stage-heading { text-align: center; min-width: 0; max-width: 100%; z-index: 1; }
@@ -459,11 +475,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   </aside>
 
   <main class="workspace" id="workspace">
-    <nav class="rail" aria-label="Stage panels">
-      <button class="icon-button current" id="rail-board" type="button" aria-label="Crew overview" title="Crew overview"><svg class="i" aria-hidden="true"><use href="#i-orbit"/></svg></button>
-      <button class="icon-button" id="rail-cards" type="button" aria-label="Cards" title="Cards"><svg class="i" aria-hidden="true"><use href="#i-task"/></svg></button>
-      <button class="icon-button" id="rail-history" type="button" aria-label="Conversation" title="Conversation"><svg class="i" aria-hidden="true"><use href="#i-history"/></svg></button>
+    <nav class="rail left" aria-label="Stage panels">
+      <button class="icon-button" id="toggle-sidebar" type="button"></button>
+      <button class="plain" id="rail-history" type="button" title="Activity" aria-label="Activity"><svg class="i" aria-hidden="true"><use href="#i-history"/></svg><span>Activity</span></button>
+      <button class="plain" id="rail-board" type="button" title="Tasks" aria-label="Tasks"><svg class="i" aria-hidden="true"><use href="#i-board"/></svg><span>Tasks</span></button>
+      <button class="plain" id="rail-knowledge" type="button" title="Knowledge" aria-label="Knowledge"><svg class="i" aria-hidden="true"><use href="#i-task"/></svg><span>Knowledge</span></button>
     </nav>
+    <aside id="shell-panel" hidden></aside>
     <section class="stage" id="stage" role="tabpanel">
       <header class="stage-heading">
         <p class="eyebrow" id="scope"></p>
@@ -543,6 +561,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       </div>
     </section>
     <nav class="rail right" aria-label="Crew shortcuts">
+      <button class="icon-button" id="toggle-crew" type="button"></button>
+      <button class="icon-button" id="rail-cards" type="button" aria-label="Cards" title="Cards"><svg class="i" aria-hidden="true"><use href="#i-task"/></svg></button>
       <svg class="i quiet" aria-hidden="true"><use href="#i-orbit"/></svg>
       <span class="rule" aria-hidden="true"></span>
       <div id="rail-crew"></div>
@@ -1842,9 +1862,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   }
   const shortcuts = [
     ["Talking", [["Search", "⌘K"], ["Main message", "⌘L"], ["Switch first mate", "Ctrl+Tab"]]],
-    ["Cards", [["Open cards", "⌘J"], ["Previous card", "⌘⇧["], ["Next card", "⌘⇧]"], ["Put card aside", "⌘⇧X"], ["Put every card aside", "⌘⌥X"], ["Maximize the card", "⌘⇧E"], ["Find in this card", "⌘F"], ["Point at a part", "⌘⇧A"], ["Open", "Enter"]]],
+    ["Cards", [["Open cards", "⌘J"], ["Previous card", "⌘⇧["], ["Next card", "⌘⇧]"], ["Put card aside", "⌘⇧X"], ["Put every card aside", "⌘⌥X"], ["Maximize the card", "⌘⇧E"], ["Open", "Enter"]]],
     ["Tasks", [["Task board", "⌘B"], ["Find a task", "⌘⇧F"], ["Previous crewmate", "Alt+←"], ["Next crewmate", "Alt+→"]]],
-    ["Windows", [["Settings", "⌘,"], ["Zoom in", "⌘="], ["Zoom out", "⌘−"], ["Reset zoom", "⌘0"], ["Close", "Esc"]]]
+    ["Windows", [["Settings", "⌘,"], ["Save", "⌘S"], ["Zoom in", "⌘="], ["Zoom out", "⌘−"], ["Reset zoom", "⌘0"], ["Close", "Esc"]]]
   ];
   function openSwitcher() {
     modal("Switch first mate", `<div class="stack"><p class="muted small">Use <kbd>${keyPrefix}.</kbd> to return to the previous first mate. Keep the modifier held and press period again to continue through recent tabs.</p><div class="list">${state.recent.map(id => {
@@ -3070,9 +3090,55 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   });
   $("open-search").addEventListener("click", openSearch);
   $("open-board").addEventListener("click", openBoard);
-  $("rail-board").addEventListener("click", openBoard);
+  for (const side of ["sidebar","crew"]) {
+    const toggle = $("toggle-"+side);
+    function drawRail() {
+      const collapsed = !!state[side+"Collapsed"];
+      toggle.title = (collapsed ? "Expand " : "Collapse ") + side;
+      toggle.setAttribute("aria-label", toggle.title);
+      toggle.textContent = collapsed === (side === "crew") ? "‹" : "›";
+      toggle.parentElement.classList.toggle("compact", collapsed);
+      if (side === "crew") $("rail-crew").hidden = collapsed;
+    }
+    toggle.onclick = () => { state[side+"Collapsed"] = !state[side+"Collapsed"]; save(); drawRail(); };
+    drawRail();
+  }
+  const pane = $("shell-panel");
+  const panelButtons = [...document.querySelectorAll(".rail.left [title]:not(#toggle-sidebar)")];
+  for (const button of panelButtons) button.onclick = () => {
+    pane.hidden = button.classList.contains("current");
+    for (const entry of panelButtons) entry.classList.toggle("current", !pane.hidden && button === entry);
+    pane.innerHTML = "<h2>"+button.title+"</h2>" + (button.id === "rail-history" ? historyEntries(project().history)
+      : button.id === "rail-board" ? orderedCrew().map(taskRow).join("") : escape(project().name));
+  };
+  const primary = keyPrefix === "⌘" ? "Meta" : "Control";
+  for (const [id,key] of [["open-search","K"],["open-board","B"],["rail-cards","J"],["open-settings",","],["open-switcher","."]]) {
+    $(id).setAttribute("aria-keyshortcuts",primary+"+"+key);
+    $(id).title += " · "+keyPrefix+key;
+  }
+  let revealTimer;
+  function clearBadges() {
+    clearTimeout(revealTimer);
+    document.querySelectorAll("[data-badge]").forEach(el => delete el.dataset.badge);
+  }
+  function reveal(event) {
+    clearBadges();
+    if (!["Meta","Alt","Control","Shift"].includes(event.key)) return;
+    const held = ["Control","Meta","Alt","Shift"].filter(key => event.getModifierState(key));
+    if (!held.length) return;
+    revealTimer = setTimeout(() => {
+      for (const el of document.querySelectorAll("[aria-keyshortcuts]")) {
+        const parts = el.getAttribute("aria-keyshortcuts").split("+");
+        const key = parts.pop();
+        if (parts.length === held.length && parts.every(mod => held.includes(mod))) el.dataset.badge = key;
+      }
+    },300);
+  }
+  document.addEventListener("keydown",reveal,true);
+  document.addEventListener("keyup",reveal,true);
+  window.addEventListener("blur",clearBadges);
   $("rail-cards").addEventListener("click", openCards);
-  $("rail-history").addEventListener("click", openHistory);
+
   $("stage-history").addEventListener("click", openHistory);
   $("stage-action").addEventListener("click", () => state.active === "global" ? openBrief() : openContext());
   $("open-motion").addEventListener("click", () => {

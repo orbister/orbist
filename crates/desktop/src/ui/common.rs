@@ -109,7 +109,7 @@ pub fn icon(name: &str, size: f32, color: gpui::Hsla) -> AnyElement {
     super::probe::icon(name);
     svg()
         .path(format!("icons/{name}.svg"))
-        .size(px(size))
+        .size(size_of(size))
         .flex_none()
         .text_color(color)
         .into_any_element()
@@ -126,8 +126,71 @@ pub fn glyph(name: &str, size: f32, color: gpui::Hsla) -> AnyElement {
         .into_any_element()
 }
 
+thread_local! {
+    static HELD: std::cell::Cell<gpui::Modifiers> = std::cell::Cell::new(gpui::Modifiers::none());
+}
+
+pub(super) struct HintScope(gpui::Modifiers);
+
+pub(super) fn hint_scope(held: gpui::Modifiers) -> HintScope {
+    orbist_trace::skip!("Window-local presentation only");
+    HintScope(HELD.replace(held))
+}
+
+impl Drop for HintScope {
+    fn drop(&mut self) {
+        orbist_trace::skip!("Restore the enclosing render scope");
+        HELD.set(self.0);
+    }
+}
+
+fn remaining_key(text: &str, held: gpui::Modifiers) -> Option<&str> {
+    orbist_trace::skip!("Pure modifier matching without logging private shortcuts");
+    if !held.modified() || held.function {
+        return None;
+    }
+    let stroke = gpui::Keystroke {
+        modifiers: held,
+        key: String::new(),
+        key_char: None,
+    };
+    if cfg!(target_os = "macos")
+        && held == gpui::Modifiers::control()
+        && text == crate::keys::keycap_for("ctrl-tab")
+    {
+        return Some(tr!("Tab"));
+    }
+    let prefix = crate::keys::keycap_for(&super::spelled(&stroke));
+    let key = text.strip_prefix(&prefix)?;
+    (!key.is_empty() && (key == "+" || !key.contains(['+', '⌘', '⌃', '⌥', '⇧']))).then_some(key)
+}
+
 pub fn keycap(text: impl Into<SharedString>) -> AnyElement {
+    orbist_trace::skip!("Only matching held modifiers reveal a badge");
+    let text = text.into();
+    let Some(key) = remaining_key(&text, HELD.get()) else {
+        return gpui::Empty.into_any_element();
+    };
+    let selector = format!("badge:{key}");
+    super::probe::note(&selector);
     div()
+        .absolute()
+        .top_0()
+        .right_0()
+        .debug_selector(move || selector)
+        .child(
+            div()
+                .rounded(px(4.0))
+                .bg(theme::raised())
+                .child(full_keycap(key.to_owned())),
+        )
+        .into_any_element()
+}
+
+pub fn full_keycap(text: impl Into<SharedString>) -> AnyElement {
+    orbist_trace::skip!("Static shortcut typography");
+    div()
+        .debug_selector(|| "keycap".to_owned())
         .flex_none()
         .px(px(5.0))
         .py(px(1.0))

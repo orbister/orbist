@@ -29,6 +29,7 @@ orbist-headless = { path = "../headless" }
 orbist-fleet = { path = "../fleet" }
 orbist-net = { path = "../net" }
 orbist-protocol = { path = "../protocol" }
+orbist-policy = { path = "../policy" }
 orbist-routing = { path = "../routing" }
 orbist-store = { path = "../store" }
 orbist-system1 = { path = "../system1" }
@@ -51,7 +52,6 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 flate2 = "1"
 minisign = "0.11"
 tar = "0.4"
-orbist-policy = { path = "../policy" }
 base64 = "0.22"
 tiny_http = "0.12"
 orbist-headless = { path = "../headless", features = ["testing"] }

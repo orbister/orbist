@@ -36,7 +36,7 @@ fn pill(text: &str) -> AnyElement {
 }
 
 fn entry(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
-    orbist_trace::skip!("Render localized automation labels from the current rule");
+    orbist_trace::skip!("Render localized automation labels that wrap to fit the column");
     let on = rule.state() == "On";
     let when = if rule.state() == "Draft" && rule.name != "Morning review" {
         tr!("Draft").to_owned()
@@ -58,7 +58,6 @@ fn entry(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
     .size(px(24.0))
     .child(icon("chevron", 12.0, theme::quiet()));
     row(spoken)
-        .flex_nowrap()
         .child(tile(
             rule.icon,
             if on { theme::accent() } else { theme::quiet() },
@@ -66,6 +65,7 @@ fn entry(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
         .child(
             div()
                 .flex_1()
+                .min_w(px(150.0))
                 .text_size(size_of(14.0))
                 .text_color(if on { theme::text() } else { theme::muted() })
                 .child(rule.name.clone()),
@@ -339,15 +339,19 @@ fn tabs(current: usize, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 fn formed(name: &str, body: AnyElement) -> AnyElement {
+    orbist_trace::skip!("Pure layout wrapper for automation rule fields");
     div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(12.0))
         .child(div().w(px(120.0)).flex_none().child(heading(name)))
         .child(
             div()
                 .flex_1()
+                .min_w_0()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(10.0))
                 .child(body),
@@ -483,6 +487,7 @@ fn week(rule: &Rule) -> AnyElement {
         let today = index == 0;
         div()
             .flex_1()
+            .min_w(size_of(42.0))
             .flex()
             .flex_col()
             .items_center()
@@ -526,6 +531,7 @@ fn week(rule: &Rule) -> AnyElement {
     });
     control(SharedString::from(spoken.clone()), Role::Image, spoken)
         .flex()
+        .flex_wrap()
         .gap(px(8.0))
         .p(px(12.0))
         .rounded(px(12.0))
@@ -582,11 +588,9 @@ fn actions(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
             .bg(theme::accent_fill())
             .text_size(size_of(13.0))
             .child(tr!("Turn on…"))
-            .child(keycap(if cfg!(target_os = "macos") {
-                "⌘⏎"
-            } else {
-                tr!("Ctrl ⏎")
-            }))
+            .child(keycap(crate::keys::keycap_for(
+                &crate::keys::primary_keystroke("enter"),
+            )))
     });
     div()
         .flex()

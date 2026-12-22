@@ -207,7 +207,8 @@ pub fn segmented(
             let current = index == picked;
             act(format!("{prefix}: {name}"), intent, cx)
                 .aria_selected(current)
-                .h(px(26.0))
+                .min_h(px(26.0))
+                .max_w_full()
                 .px(px(10.0))
                 .text_size(size_of(12.0))
                 .bg(if current {
