@@ -3795,6 +3795,33 @@ fn usage_filters_two_accounts_models_projects_computers_undated_and_savings() {
     assert_eq!(by_work.recent.len(), 1);
     assert_eq!(by_work.savings.len(), 1);
 
+    // Positive filter combination matches alpha + mac-a + claude-sonnet-4 together.
+    let mac_a_idx = all
+        .filter_computers
+        .iter()
+        .position(|c| c == "mac-a")
+        .unwrap();
+    let sonnet_idx = all
+        .filter_models
+        .iter()
+        .position(|m| m == "claude-sonnet-4")
+        .unwrap();
+    let positive_combo = first.usage_filtered(
+        30,
+        UsageFilter {
+            work: alpha_idx,
+            computer: mac_a_idx,
+            model: sonnet_idx,
+            ..UsageFilter::default()
+        },
+    );
+    assert_eq!(positive_combo.total.tokens, "100");
+    assert_eq!(positive_combo.quotas.len(), 1);
+    assert_eq!(positive_combo.models.len(), 1);
+    assert_eq!(positive_combo.models[0].model, "claude-sonnet-4");
+    assert_eq!(positive_combo.recent.len(), 1);
+    assert_eq!(positive_combo.recent[0].key, "t-a");
+
     // Incompatible combination yields zero totals, empty models, empty tasks, empty savings.
     let combo = first.usage_filtered(
         30,
@@ -3862,7 +3889,7 @@ fn disconnect_live_account_with_running_work_warns_before_confirming(cx: &mut Te
     assert_seen(
         cx,
         &[
-            "1 active task uses this account. Disconnecting removes it from new routing and prevents that run from resuming on this account.",
+            "1 active task uses this account. Disconnecting removes it from new routing; a process already running will finish on its own unless you stop it, and it cannot resume on this account.",
         ],
     );
     click(cx, "Cancel");
@@ -3872,4 +3899,87 @@ fn disconnect_live_account_with_running_work_warns_before_confirming(cx: &mut Te
     click(cx, &format!("{id}: Confirm disconnect"));
     first.settle();
     assert!(first.intelligence().accounts.is_empty());
+    // Verify routing really refuses the withdrawn/disconnected account afterwards.
+    let refusal = first.seed(|engine| {
+        use orbist_engine::execution::{
+            Blocked, FirstChoice, Launch, Machine, Selection, Station, Withdrawal, refresh_models,
+            route, select_model, set_selection,
+        };
+        let peer = engine.identity().clone();
+        let withdrawn: Option<Withdrawal> = engine
+            .lookup(orbist_store::Scope::Engine, "withdrawn/claude-run")
+            .unwrap()
+            .map(|record| serde_json::from_value(record.value).unwrap());
+        assert_eq!(withdrawn, Some(Withdrawal::Removed));
+
+        let mut route_store =
+            orbist_store::Store::open(&folder.path().join("route-check.redb")).unwrap();
+        orbist_fleet::Durable::record(
+            &mut route_store,
+            &[orbist_store::Change::Put(orbist_store::Record {
+                scope: orbist_store::Scope::Engine,
+                key: "withdrawn/claude-run".into(),
+                updated_at: 1,
+                value: serde_json::to_value(Withdrawal::Removed).unwrap(),
+            })],
+        )
+        .unwrap();
+        let model = Model {
+            name: "claude-sonnet-4".into(),
+            reasoning: None,
+            speed: None,
+        };
+        refresh_models(
+            &mut route_store,
+            Harness::Claude,
+            std::slice::from_ref(&model),
+        )
+        .unwrap();
+        select_model(&mut route_store, "claude-run", Harness::Claude, &model).unwrap();
+        set_selection(
+            &mut route_store,
+            "t-active",
+            &Selection {
+                machine: "local".into(),
+                account: "claude-run".into(),
+                model: "claude-sonnet-4".into(),
+            },
+        )
+        .unwrap();
+        let stations = [Station {
+            machine: Machine {
+                id: "local",
+                grants: std::collections::BTreeSet::new(),
+                signed_in: std::collections::BTreeSet::from(["claude-run".to_owned()]),
+                applied: std::collections::BTreeMap::new(),
+                unsupported: std::collections::BTreeSet::new(),
+            },
+            peer: &peer,
+            online: true,
+        }];
+        let portable = std::collections::BTreeSet::new();
+        let launch = Launch {
+            task: "t-active",
+            needs: &[],
+            portable: &portable,
+            pinned: None,
+            now: 0,
+        };
+        let outcome = route(
+            &mut route_store,
+            engine,
+            &launch,
+            &stations,
+            &mut FirstChoice,
+        );
+        assert!(matches!(
+            outcome,
+            Err(Blocked::Withdrawn(Withdrawal::Removed))
+        ));
+        outcome.unwrap_err()
+    });
+    assert!(matches!(
+        refusal,
+        orbist_engine::execution::Blocked::Withdrawn(orbist_engine::execution::Withdrawal::Removed)
+    ));
 }

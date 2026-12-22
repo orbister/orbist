@@ -410,21 +410,44 @@ pub fn list_cli_statuses(journal: &impl Durable) -> Result<Vec<HostCliStatus>, R
     Ok(rows)
 }
 
+#[must_use]
+pub fn safe_cli_error(raw: &str) -> &'static str {
+    orbist_trace::skip!("Maps any CLI error text to a safe static string without secrets");
+    match raw.trim() {
+        "CLI update timed out" => "CLI update timed out",
+        "CLI update cancelled" => "CLI update cancelled",
+        _ => "CLI update failed",
+    }
+}
+
 pub fn save_cli_status(
     journal: &mut impl Durable,
     status: &HostCliStatus,
 ) -> Result<(), ReplicaError> {
+    let mut scrubbed = status.clone();
+    scrub_cli_status(&mut scrubbed);
     orbist_trace::event!(
         "cli.status_saved",
-        "host": status.host,
-        "harness": harness_key(status.harness),
-        "update_available": status.update_available,
-        "broken_routes": status.broken_routes.len()
+        "host": scrubbed.host,
+        "harness": harness_key(scrubbed.harness),
+        "update_available": scrubbed.update_available,
+        "broken_routes": scrubbed.broken_routes.len()
     );
     journal.record(&[journal::put(
-        status_key(&status.host, status.harness),
-        status,
+        status_key(&scrubbed.host, scrubbed.harness),
+        &scrubbed,
     )?])
+}
+
+fn scrub_cli_status(status: &mut HostCliStatus) {
+    orbist_trace::skip!("Scrubs raw CLI error text before storing or returning status");
+    status.last_error = status.last_error.as_deref().map(|raw| {
+        if raw.contains("; ") {
+            "CLI update failed".to_owned()
+        } else {
+            safe_cli_error(raw).to_owned()
+        }
+    });
 }
 
 #[derive(Deserialize)]
@@ -713,7 +736,7 @@ fn record_stopped_update(
     } else {
         stopped.previous.and_then(|s| s.checked_at)
     };
-    let status = build_preserved_status(StatusUpdate {
+    let mut status = build_preserved_status(StatusUpdate {
         previous: stopped.previous,
         host: stopped.request.host,
         harness: stopped.request.harness,
@@ -728,13 +751,110 @@ fn record_stopped_update(
         last_error: stopped.last_error,
         recheck_pending: stopped.recheck_pending,
     });
+    scrub_cli_status(&mut status);
     save_cli_status(journal, &status)?;
     Ok(status)
+}
+
+pub const CLI_UPDATE_HOLD_TTL_MS: u64 = 5 * 60 * 1000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CliUpdateHold {
+    pub pid: u32,
+    pub start_time: u64,
+    pub deadline_ms: u64,
+}
+
+fn wall_clock_ms() -> u64 {
+    orbist_trace::skip!("Wall-clock milliseconds for CLI update hold deadlines");
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+#[must_use]
+pub fn process_start_time(pid: u32) -> Option<u64> {
+    orbist_trace::skip!("Read-only process liveness and start-time check for update holds");
+    if pid == 0 {
+        return None;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let after_comm = stat.rsplit_once(')')?.1;
+        let fields: Vec<&str> = after_comm.split_whitespace().collect();
+        fields.get(19)?.parse::<u64>().ok()
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        use rustix::process::{Pid, test_kill_process};
+        let pid = i32::try_from(pid).ok().and_then(Pid::from_raw)?;
+        test_kill_process(pid).ok().map(|()| 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        Some(0)
+    }
+}
+
+#[must_use]
+pub fn current_process_owner() -> (u32, u64) {
+    orbist_trace::skip!(
+        "Captures current process PID and start time for CLI update hold ownership"
+    );
+    let pid = std::process::id();
+    let start_time = process_start_time(pid).unwrap_or(0);
+    (pid, start_time)
+}
+
+#[must_use]
+pub fn owner_is_live(pid: u32, expected_start: u64) -> bool {
+    orbist_trace::skip!("Checks whether a CLI update hold owner process is still alive");
+    match process_start_time(pid) {
+        None => false,
+        Some(actual) => expected_start == 0 || actual == 0 || actual == expected_start,
+    }
+}
+
+#[must_use]
+pub fn hold_is_active(
+    hold: &CliUpdateHold,
+    now_ms: u64,
+    owner_alive: impl FnOnce(u32, u64) -> bool,
+) -> bool {
+    orbist_trace::skip!("Pure CLI update hold liveness and deadline check");
+    now_ms < hold.deadline_ms && owner_alive(hold.pid, hold.start_time)
+}
+
+fn read_hold(
+    journal: &impl Durable,
+    host: &str,
+    harness: Harness,
+) -> Result<Option<CliUpdateHold>, ReplicaError> {
+    orbist_trace::skip!("Reads structured CLI update hold, treating legacy booleans as stale");
+    let raw: Option<serde_json::Value> = journal::read(journal, &updating_key(host, harness))?;
+    Ok(raw.and_then(|value| serde_json::from_value::<CliUpdateHold>(value).ok()))
 }
 
 fn updating_key(host: &str, harness: Harness) -> String {
     orbist_trace::skip!("Pure journal key builder for in-progress CLI updates");
     format!("{UPDATING_PREFIX}{host}/{}", harness_key(harness))
+}
+
+pub fn is_cli_updating_at(
+    journal: &impl Durable,
+    host: &str,
+    harness: Harness,
+    now_ms: u64,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only check of whether an active owned CLI update holds new work");
+    let Some(hold) = read_hold(journal, host, harness)? else {
+        return Ok(false);
+    };
+    Ok(hold_is_active(&hold, now_ms, owner_is_live))
 }
 
 pub fn is_cli_updating(
@@ -743,7 +863,24 @@ pub fn is_cli_updating(
     harness: Harness,
 ) -> Result<bool, ReplicaError> {
     orbist_trace::skip!("Read-only check of whether a CLI update currently holds new work");
-    Ok(journal::read::<bool>(journal, &updating_key(host, harness))?.unwrap_or(false))
+    is_cli_updating_at(journal, host, harness, wall_clock_ms())
+}
+
+pub fn write_cli_update_hold(
+    journal: &mut impl Durable,
+    host: &str,
+    harness: Harness,
+    hold: CliUpdateHold,
+) -> Result<(), ReplicaError> {
+    journal.record(&[journal::put(updating_key(host, harness), &hold)?])?;
+    orbist_trace::event!(
+        "cli.update_hold_changed",
+        "host": host,
+        "harness": harness_key(harness),
+        "updating": true,
+        "pid": hold.pid
+    );
+    Ok(())
 }
 
 pub fn set_cli_updating(
@@ -752,40 +889,115 @@ pub fn set_cli_updating(
     harness: Harness,
     updating: bool,
 ) -> Result<(), ReplicaError> {
-    let key = updating_key(host, harness);
-    let change = if updating {
-        journal::put(key, &true)?
-    } else {
-        journal::delete(key)
-    };
-    journal.record(&[change])?;
+    if updating {
+        let (pid, start_time) = current_process_owner();
+        let deadline_ms = wall_clock_ms().saturating_add(CLI_UPDATE_HOLD_TTL_MS);
+        return write_cli_update_hold(
+            journal,
+            host,
+            harness,
+            CliUpdateHold {
+                pid,
+                start_time,
+                deadline_ms,
+            },
+        );
+    }
+    journal.record(&[journal::delete(updating_key(host, harness))])?;
     orbist_trace::event!(
         "cli.update_hold_changed",
         "host": host,
         "harness": harness_key(harness),
-        "updating": updating
+        "updating": false
     );
     Ok(())
+}
+
+pub fn clear_stale_cli_update_holds(
+    journal: &mut impl Durable,
+    host: &str,
+    now_ms: u64,
+    clear_all_for_host: bool,
+) -> Result<usize, ReplicaError> {
+    let prefix = format!("{UPDATING_PREFIX}{host}/");
+    let keys = [
+        Harness::Claude,
+        Harness::Codex,
+        Harness::Antigravity,
+        Harness::Pi,
+        Harness::Cursor,
+        Harness::Grok,
+    ];
+    let mut deletes = Vec::new();
+    for harness in keys {
+        let key = format!("{prefix}{}", harness_key(harness));
+        let Some(raw): Option<serde_json::Value> = journal::read(journal, &key)? else {
+            continue;
+        };
+        let active = if clear_all_for_host {
+            false
+        } else {
+            serde_json::from_value::<CliUpdateHold>(raw)
+                .ok()
+                .is_some_and(|hold| hold_is_active(&hold, now_ms, owner_is_live))
+        };
+        if !active {
+            deletes.push(journal::delete(key));
+        }
+    }
+    let cleared = deletes.len();
+    if !deletes.is_empty() {
+        journal.record(&deletes)?;
+        orbist_trace::event!("cli.update_holds_cleared", "host": host, "count": cleared);
+    } else {
+        orbist_trace::skip!("No stale CLI update holds found for host");
+    }
+    Ok(cleared)
+}
+
+pub fn clear_local_cli_update_holds(
+    journal: &mut impl Durable,
+    host: &str,
+) -> Result<usize, ReplicaError> {
+    orbist_trace::skip!("Clears all prior-process local CLI update holds on service start");
+    clear_stale_cli_update_holds(journal, host, wall_clock_ms(), true)
 }
 
 fn begin_cli_update_record(
     journal: &mut impl Durable,
     status: &HostCliStatus,
+    now_ms: u64,
 ) -> Result<bool, ReplicaError> {
     let hold_key = updating_key(&status.host, status.harness);
-    if journal::read::<bool>(journal, &hold_key)?.unwrap_or(false) {
+    if is_cli_updating_at(journal, &status.host, status.harness, now_ms)? {
         return Ok(false);
     }
-    let status_key = format!("{PREFIX}{}/{}", status.host, harness_key(status.harness));
+    let (pid, start_time) = current_process_owner();
+    let hold = CliUpdateHold {
+        pid,
+        start_time,
+        deadline_ms: now_ms.saturating_add(CLI_UPDATE_HOLD_TTL_MS),
+    };
+    let mut scrubbed = status.clone();
+    scrubbed.last_error = scrubbed
+        .last_error
+        .as_deref()
+        .map(|raw| safe_cli_error(raw).to_owned());
+    let status_key = format!(
+        "{PREFIX}{}/{}",
+        scrubbed.host,
+        harness_key(scrubbed.harness)
+    );
     journal.record(&[
-        journal::put(status_key, status)?,
-        journal::put(hold_key, &true)?,
+        journal::put(status_key, &scrubbed)?,
+        journal::put(hold_key, &hold)?,
     ])?;
     orbist_trace::event!(
         "cli.update_started",
-        "host": status.host,
-        "harness": harness_key(status.harness),
-        "recheck_pending": status.recheck_pending
+        "host": scrubbed.host,
+        "harness": harness_key(scrubbed.harness),
+        "recheck_pending": scrubbed.recheck_pending,
+        "pid": pid
     );
     Ok(true)
 }
@@ -870,7 +1082,7 @@ pub fn begin_harness_update(
         last_error: None,
         recheck_pending: true,
     });
-    if !begin_cli_update_record(journal, &pending_status)? {
+    if !begin_cli_update_record(journal, &pending_status, request.now)? {
         return Ok(Err(CliUpdateOutcome {
             status: pending_status,
             gate: UpdateGate::Busy {

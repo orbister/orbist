@@ -146,6 +146,7 @@ macro_rules! operation_only {
             | Request::CliVersions
             | Request::CheckCliVersions
             | Request::UpdateCli { .. }
+            | Request::CancelCliUpdate { .. }
             | Request::RecheckCli { .. }
             | Request::StartAccountSignIn { .. }
             | Request::Browser { .. }

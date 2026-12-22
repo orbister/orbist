@@ -113,6 +113,13 @@ fn status_badges(entry: &CliVersionRow) -> Vec<AnyElement> {
                 .into_any_element(),
         );
     }
+    if entry.updating {
+        badges.push(
+            mono(tr!("Updating…"), 11.0)
+                .text_color(theme::accent())
+                .into_any_element(),
+        );
+    }
     if entry.recheck_pending {
         badges.push(
             mono(tr!("Recheck pending"), 11.0)
@@ -126,7 +133,22 @@ fn status_badges(entry: &CliVersionRow) -> Vec<AnyElement> {
 fn action_controls(entry: &CliVersionRow, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     orbist_trace::skip!("Builds installation-aware update and recheck controls");
     let mut actions = Vec::new();
-    if entry.local && entry.update_available {
+    if entry.local && entry.updating {
+        let spoken = tr!(
+            "Cancel update for {provider} on {host}",
+            provider = entry.provider,
+            host = entry.host
+        );
+        actions.push(
+            outline(
+                spoken,
+                tr!("Cancel update"),
+                Intent::CancelCliUpdate(entry.host.clone(), entry.harness.clone()),
+                cx,
+            )
+            .into_any_element(),
+        );
+    } else if entry.local && entry.update_available {
         if entry.active_sessions > 0 {
             actions.push(
                 mono(tr!("Finish active sessions to update"), 11.5)
@@ -367,6 +389,7 @@ mod tests {
             quota_checked: true,
             broken_routes: Vec::new(),
             recheck_pending: false,
+            updating: false,
             local: true,
         };
         assert!(version_line(&known).contains("2.0.0"));

@@ -736,11 +736,11 @@ fn disconnect_confirmation(account: &Account, cx: &mut Context<Shell>) -> AnyEle
     let message = match count {
         0 => tr!("Disconnect this account? New work will no longer be routed to it.").to_owned(),
         1 => tr!(
-            "1 active task uses this account. Disconnecting removes it from new routing and prevents that run from resuming on this account."
+            "1 active task uses this account. Disconnecting removes it from new routing; a process already running will finish on its own unless you stop it, and it cannot resume on this account."
         )
         .to_owned(),
         n => tr!(
-            "{count} active tasks use this account. Disconnecting removes it from new routing and prevents those runs from resuming on this account.",
+            "{count} active tasks use this account. Disconnecting removes it from new routing; processes already running will finish on their own unless you stop them, and they cannot resume on this account.",
             count = n
         ),
     };

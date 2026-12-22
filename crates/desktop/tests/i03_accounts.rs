@@ -381,11 +381,11 @@ impl Drop for LocaleGuard {
     }
 }
 
-fn german_translations() -> std::collections::BTreeMap<String, String> {
+fn locale_translations(code: &str) -> std::collections::BTreeMap<String, String> {
     let raw = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("locales/de.yml"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("locales/{code}.yml")),
     )
-    .expect("de.yml");
+    .expect("locale yml");
     raw.lines()
         .filter(|line| line.starts_with('"'))
         .flat_map(|line| {
@@ -394,8 +394,46 @@ fn german_translations() -> std::collections::BTreeMap<String, String> {
             ))
             .expect("quoted key and value")
         })
-        .filter(|(k, v)| k != v && !k.contains('{') && k.len() >= 4)
+        .filter(|(k, v)| k != v && k.len() >= 4)
         .collect()
+}
+
+fn template_matches_english(template: &str, visible: &str) -> bool {
+    if !template.contains('{') {
+        return template == visible;
+    }
+    let mut parts = Vec::new();
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        let Some(close) = rest[open..].find('}') else {
+            return false;
+        };
+        parts.push(&rest[..open]);
+        rest = &rest[open + close + 1..];
+    }
+    parts.push(rest);
+    let non_empty_literals: usize = parts.iter().map(|p| p.trim().len()).sum();
+    if non_empty_literals < 3 {
+        return false;
+    }
+    let Some(mut cursor) = visible.strip_prefix(parts[0]) else {
+        return false;
+    };
+    let last = *parts.last().unwrap_or(&"");
+    let Some(end_trimmed) = cursor.strip_suffix(last) else {
+        return false;
+    };
+    cursor = end_trimmed;
+    for middle in &parts[1..parts.len().saturating_sub(1)] {
+        let Some(pos) = cursor.find(middle) else {
+            return false;
+        };
+        if pos == 0 {
+            return false;
+        }
+        cursor = &cursor[pos + middle.len()..];
+    }
+    !cursor.is_empty() || parts.len() == 2
 }
 
 fn overlaps(a: gpui::Bounds<gpui::Pixels>, b: gpui::Bounds<gpui::Pixels>) -> bool {
@@ -418,7 +456,7 @@ fn disconnect_with_running_work_warns_before_confirming(cx: &mut TestAppContext)
     assert_seen(
         cx,
         &[
-            "1 active task uses this account. Disconnecting removes it from new routing and prevents that run from resuming on this account.",
+            "1 active task uses this account. Disconnecting removes it from new routing; a process already running will finish on its own unless you stop it, and it cannot resume on this account.",
             "Claude · Personal: Confirm disconnect",
         ],
     );
@@ -449,7 +487,7 @@ fn accounts_and_usage_contain_content_at_150_percent_and_long_locale(cx: &mut Te
     let (shell, cx) = open_settings(cx, FixtureWorkspace::crowded(), SettingsTab::Appearance);
     click(cx, "Size: 150%");
     orbist_desktop::locale::choose("Deutsch");
-    let de = german_translations();
+    let de = locale_translations("de");
     let allow_english_exact: std::collections::BTreeSet<&str> = [
         "Claude",
         "Codex",
@@ -488,10 +526,20 @@ fn accounts_and_usage_contain_content_at_150_percent_and_long_locale(cx: &mut Te
         for (label, _) in &items {
             if let Some(visible) = label.strip_prefix("text:") {
                 let trimmed = visible.trim();
-                if !allow_english_exact.contains(trimmed)
-                    && let Some(translated) = de.get(trimmed)
-                {
-                    panic!("{tab:?}: untranslated visible text {trimmed:?} (de: {translated:?})");
+                if !allow_english_exact.contains(trimmed) {
+                    if let Some(translated) = de.get(trimmed) {
+                        panic!(
+                            "{tab:?}: untranslated visible text {trimmed:?} (de: {translated:?})"
+                        );
+                    }
+                    if let Some((template, translated)) = de
+                        .iter()
+                        .find(|(k, _)| k.contains('{') && template_matches_english(k, trimmed))
+                    {
+                        panic!(
+                            "{tab:?}: untranslated templated text {trimmed:?} matching {template:?} (de: {translated:?})"
+                        );
+                    }
                 }
             }
             assert!(
@@ -569,4 +617,70 @@ fn accounts_and_usage_contain_content_at_150_percent_and_long_locale(cx: &mut Te
         }
     }
     assert!(problems.is_empty(), "{problems:#?}");
+}
+
+#[gpui::test]
+fn accounts_and_usage_translate_visible_text_in_all_twelve_locales(cx: &mut TestAppContext) {
+    let _guard = LocaleGuard("English");
+    let allow_english_exact: std::collections::BTreeSet<&str> = [
+        "Claude",
+        "Codex",
+        "Antigravity",
+        "Cursor",
+        "OpenRouter",
+        "First mate",
+        "Direct",
+        "Homebrew",
+        "Laptop",
+        "Studio-mac",
+        "Plus",
+        "Team",
+        "Work",
+        "Personal",
+        "Plan",
+        "Model",
+        "Cost",
+        "Token",
+        "Status",
+        "Limit",
+        "Update",
+        "Copy",
+        "Details",
+    ]
+    .into_iter()
+    .collect();
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::crowded(), SettingsTab::Intelligence);
+    for &(language, code) in orbist_desktop::locale::LOCALES {
+        if code == "en" {
+            continue;
+        }
+        orbist_desktop::locale::choose(language);
+        let dict = locale_translations(code);
+        for tab in [SettingsTab::Intelligence, SettingsTab::Usage] {
+            show_settings(&shell, cx, tab);
+            cx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(9000.0)));
+            for (label, _) in common::laid_out(cx) {
+                let Some(visible) = label.strip_prefix("text:") else {
+                    continue;
+                };
+                let trimmed = visible.trim();
+                if allow_english_exact.contains(trimmed) {
+                    continue;
+                }
+                if let Some(translated) = dict.get(trimmed) {
+                    panic!(
+                        "{code} {tab:?}: untranslated visible text {trimmed:?} (expected {translated:?})"
+                    );
+                }
+                if let Some((template, translated)) = dict
+                    .iter()
+                    .find(|(k, _)| k.contains('{') && template_matches_english(k, trimmed))
+                {
+                    panic!(
+                        "{code} {tab:?}: untranslated templated text {trimmed:?} matching {template:?} (expected {translated:?})"
+                    );
+                }
+            }
+        }
+    }
 }

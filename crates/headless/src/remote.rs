@@ -496,6 +496,7 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::CliVersions
         | LocalRequest::CheckCliVersions
         | LocalRequest::UpdateCli { .. }
+        | LocalRequest::CancelCliUpdate { .. }
         | LocalRequest::RecheckCli { .. }
         | LocalRequest::StoreCredential { .. }
         | LocalRequest::PiKey { .. }
@@ -4013,6 +4014,10 @@ fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
         LocalRequest::CliVersions,
         LocalRequest::CheckCliVersions,
         LocalRequest::UpdateCli {
+            host: "builder".into(),
+            harness: "claude".into(),
+        },
+        LocalRequest::CancelCliUpdate {
             host: "builder".into(),
             harness: "claude".into(),
         },

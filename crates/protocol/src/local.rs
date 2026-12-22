@@ -475,6 +475,10 @@ pub enum LocalRequest {
         host: String,
         harness: String,
     },
+    CancelCliUpdate {
+        host: String,
+        harness: String,
+    },
     RecheckCli {
         host: String,
         harness: String,

@@ -42,6 +42,7 @@ pub struct FixtureSettings {
     processes: RefCell<Vec<Process>>,
     pub(crate) heavy: RefCell<Option<HeavySummary>>,
     pub(crate) background_service: RefCell<Option<BackgroundService>>,
+    extra_spends: RefCell<Vec<crate::usage_projection::UsageSpendRow>>,
     feedback: RefCell<Feedback>,
     pub build: Build,
 }
@@ -458,6 +459,74 @@ impl FixtureSettings {
             account.running_tasks = tasks;
         }
     }
+
+    pub(crate) fn set_account_identity_changed(&self, id: &str, changed: bool) {
+        orbist_trace::skip!(
+            "Snapshot helper toggling identity-changed warning on a fixture account"
+        );
+        if let Some(account) = self
+            .intelligence
+            .borrow_mut()
+            .accounts
+            .iter_mut()
+            .find(|account| account.id() == id)
+        {
+            account.native_identity_changed = changed;
+        }
+    }
+
+    pub(crate) fn set_account_models_general(&self, id: &str, general: bool) {
+        orbist_trace::skip!("Snapshot helper marking an account model list as CLI general");
+        if let Some(account) = self
+            .intelligence
+            .borrow_mut()
+            .accounts
+            .iter_mut()
+            .find(|account| account.id() == id)
+        {
+            account.models_are_general = general;
+        }
+    }
+
+    pub(crate) fn push_extra_spend(&self, row: crate::usage_projection::UsageSpendRow) {
+        orbist_trace::skip!("Snapshot helper supplying additional usage data rows");
+        self.extra_spends.borrow_mut().push(row);
+    }
+
+    pub(crate) fn add_duplicate_label_account(&self) {
+        orbist_trace::skip!("Snapshot helper adding a second account with the same Personal label");
+        let mut board = self.intelligence.borrow_mut();
+        let mut dup = sample_account(
+            "Claude",
+            "Personal",
+            "Pro",
+            (25, 30),
+            Some("4h 05m"),
+            &["home-server"],
+        );
+        dup.active = false;
+        board.accounts.push(dup);
+        self.extra_spends
+            .borrow_mut()
+            .push(crate::usage_projection::UsageSpendRow {
+                key: "FM3K-130".to_owned(),
+                title: "Duplicate label spend".to_owned(),
+                provider: "Claude".to_owned(),
+                account_id: "claude-personal-2".to_owned(),
+                account_label: "Personal".to_owned(),
+                model: "claude-sonnet-5-5".to_owned(),
+                computer: "home-server".to_owned(),
+                work_id: Some("orbist".to_owned()),
+                work_name: Some("orbist".to_owned()),
+                tokens: 120_000,
+                money_micros: None,
+                cost_kind: CostKind::Unknown,
+                billing: crate::usage_projection::BillingKind::Unknown,
+                at_ms: Some(FIXTURE_NOW_DAY.saturating_mul(crate::usage_projection::DAY_MS)),
+                token_parts: [60_000, 12_000, 40_000, 8_000],
+                tone: Tone::Fine,
+            });
+    }
 }
 
 fn fleet_view() -> fleet::View {
@@ -605,6 +674,7 @@ impl Default for FixtureSettings {
             processes: RefCell::new(processes()),
             heavy: RefCell::new(None),
             background_service: RefCell::new(None),
+            extra_spends: RefCell::new(Vec::new()),
             feedback: RefCell::new(feedback()),
             build: if cfg!(debug_assertions) {
                 Build::Development
@@ -1425,13 +1495,15 @@ impl UsageSource for FixtureSettings {
         } else {
             Vec::new()
         };
+        let mut spends = fixture_spend_rows();
+        spends.extend(self.extra_spends.borrow().iter().cloned());
         let mut projected =
             crate::usage_projection::project_usage(crate::usage_projection::UsageProjectionInput {
                 now_ms: FIXTURE_NOW_DAY.saturating_mul(crate::usage_projection::DAY_MS),
                 days,
                 filter,
                 works,
-                spends: fixture_spend_rows(),
+                spends,
                 accounts: account_refs,
                 savings,
                 local_computer: "this computer".to_owned(),
@@ -1971,6 +2043,7 @@ impl IntelligenceSource for FixtureSettings {
             quota_checked: true,
             broken_routes: Vec::new(),
             recheck_pending: false,
+            updating: false,
             local: true,
         };
         let remote = crate::sources::CliVersionRow {

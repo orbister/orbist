@@ -2169,3 +2169,8 @@ _version: 1
 "{count} active tasks use this account. Disconnecting removes it from new routing and prevents those runs from resuming on this account.": "{count} active tasks use this account. Disconnecting removes it from new routing and prevents those runs from resuming on this account."
 "{id}: Confirm disconnect": "{id}: Confirm disconnect"
 "Confirm disconnect": "Confirm disconnect"
+"Updating…": "Updating…"
+"Cancel update": "Cancel update"
+"Cancel update for {provider} on {host}": "Cancel update for {provider} on {host}"
+"1 active task uses this account. Disconnecting removes it from new routing; a process already running will finish on its own unless you stop it, and it cannot resume on this account.": "1 active task uses this account. Disconnecting removes it from new routing; a process already running will finish on its own unless you stop it, and it cannot resume on this account."
+"{count} active tasks use this account. Disconnecting removes it from new routing; processes already running will finish on their own unless you stop them, and they cannot resume on this account.": "{count} active tasks use this account. Disconnecting removes it from new routing; processes already running will finish on their own unless you stop them, and they cannot resume on this account."

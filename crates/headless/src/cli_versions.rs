@@ -18,7 +18,8 @@ use orbist_engine::{
     execution::{
         Harness, HarnessSnapshot, Model, Programs, QuotaTransport,
         cli_versions::{
-            CliHostOps, CliInstallMethod, CliUpdatePlan, detect_install_method, parse_harness_key,
+            CliHostOps, CliInstallMethod, CliUpdatePlan, CliUpdateRequest, PendingCliUpdate,
+            begin_harness_update, detect_install_method, finish_harness_update, parse_harness_key,
             parse_semver,
         },
         driver_command, probe_harness_version_fresh,
@@ -45,6 +46,39 @@ pub(crate) struct RealCliHost {
     snapshots: RefCell<BTreeMap<(Harness, String), Result<HarnessSnapshot, String>>>,
 }
 
+pub(crate) struct CliUpdateDone {
+    pub host: String,
+    pub harness: Harness,
+    pub accounts: Vec<String>,
+    pub active_sessions: usize,
+    pub offline: bool,
+    pub pending: PendingCliUpdate,
+    pub result: Result<(), String>,
+}
+
+fn kill_process_tree(child: &mut std::process::Child) {
+    orbist_trace::skip!("Terminates CLI updater and any child processes it spawned");
+    #[cfg(unix)]
+    {
+        use rustix::process::{Pid, Signal, kill_process_group};
+        if let Ok(raw) = i32::try_from(child.id())
+            && let Some(pgid) = Pid::from_raw(raw)
+        {
+            let _ = kill_process_group(pgid, Signal::TERM);
+            let deadline = Instant::now() + Duration::from_millis(120);
+            while Instant::now() < deadline {
+                if child.try_wait().ok().flatten().is_some() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            let _ = kill_process_group(pgid, Signal::KILL);
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 impl RealCliHost {
     pub(crate) fn new(
         programs: Programs,
@@ -64,13 +98,12 @@ impl RealCliHost {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn with_update_controls(
         mut self,
         timeout: Duration,
         cancel: Arc<AtomicBool>,
     ) -> Self {
-        orbist_trace::skip!("Test helper configuring CLI update timeout and cancel flag");
+        orbist_trace::skip!("Configures CLI update timeout and cancel flag");
         self.update_timeout = timeout;
         self.cancel = cancel;
         self
@@ -233,6 +266,11 @@ impl CliHostOps for RealCliHost {
         if let Some(path) = self.programs.launch_path() {
             command.env("PATH", path);
         }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
         let mut child = command
             .args(&plan.args)
             .stdin(Stdio::null())
@@ -243,14 +281,12 @@ impl CliHostOps for RealCliHost {
         let started = Instant::now();
         let status = loop {
             if self.cancel.load(Ordering::Relaxed) {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_process_tree(&mut child);
                 orbist_trace::event!("cli.update_cancelled", "harness": format!("{harness:?}"));
                 return Err("CLI update cancelled".to_owned());
             }
             if started.elapsed() >= self.update_timeout {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_process_tree(&mut child);
                 orbist_trace::event!("cli.update_timed_out", "harness": format!("{harness:?}"));
                 return Err("CLI update timed out".to_owned());
             }
@@ -349,15 +385,15 @@ pub(crate) fn check(service: &Service, home: &mut Coordinator) -> LocalReply {
 }
 
 pub(crate) fn update(
-    service: &Service,
+    service: &mut Service,
     home: &mut Coordinator,
     host: &str,
     harness: &str,
 ) -> LocalReply {
     orbist_trace::skip!(
-        "update_cli_on_host emits cli.updated, cli.update_blocked or cli.update_failed"
+        "begin_harness_update and finish_update emit cli.update_started, cli.updated or cli.update_failed"
     );
-    let Some(harness) = parse_harness_key(harness) else {
+    let Some(parsed_harness) = parse_harness_key(harness) else {
         return refused(format!("unknown harness: {harness}"));
     };
     let offline = !service.allows_network();
@@ -365,18 +401,102 @@ pub(crate) fn update(
     if host != local_name {
         return refused("Update this CLI directly on its own computer");
     }
+    let active_sessions = match desktop::cli_versions::active_sessions_for(home, parsed_harness) {
+        Ok(count) => count,
+        Err(error) => return refused(error),
+    };
+    let accounts = match desktop::cli_versions::accounts_for(home, parsed_harness) {
+        Ok(accounts) => accounts,
+        Err(error) => return refused(error),
+    };
     let ops = service.cli_host(home);
     let now = super::view::millis();
-    desktop::cli_versions::update_cli_on_host(home, host, harness, &ops, offline, now).map_or_else(
-        refused,
-        |outcome| {
-            LocalReply::Output(json!({
+    let request = CliUpdateRequest {
+        host,
+        harness: parsed_harness,
+        accounts: &accounts,
+        active_sessions,
+        offline,
+        now,
+    };
+    let pending = match begin_harness_update(&mut desktop::Journal(home), request, &ops) {
+        Ok(Ok(pending)) => pending,
+        Ok(Err(outcome)) => {
+            return LocalReply::Output(json!({
                 "status": outcome.status,
                 "gate": outcome.gate,
                 "updated": outcome.updated,
-            }))
-        },
-    )
+                "started": false,
+            }));
+        }
+        Err(error) => return refused(error),
+    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    let key = (host.to_owned(), harness.to_owned());
+    service.insert_cli_update(key, Arc::clone(&cancel));
+    let reports = service.reports_sender();
+    let bg_ops = service
+        .cli_host(home)
+        .with_update_controls(UPDATE_TIMEOUT, cancel);
+    let bg_host = host.to_owned();
+    let bg_plan = pending.update_plan.clone();
+    thread::spawn(move || {
+        let result = bg_ops.run_update(parsed_harness, &bg_plan);
+        drop(reports.send(super::service::Report::CliUpdateDone(Box::new(
+            CliUpdateDone {
+                host: bg_host,
+                harness: parsed_harness,
+                accounts,
+                active_sessions,
+                offline,
+                pending,
+                result,
+            },
+        ))));
+    });
+    LocalReply::Output(json!({
+        "updated": false,
+        "started": true,
+    }))
+}
+
+pub(crate) fn cancel(service: &mut Service, host: &str, harness: &str) -> LocalReply {
+    if service.cancel_cli_update(host, harness) {
+        orbist_trace::event!("cli.update_cancel_requested", "host": host, "harness": harness);
+        LocalReply::Done
+    } else {
+        refused("No CLI update is currently running")
+    }
+}
+
+pub(crate) fn finish_update(service: &mut Service, home: &mut Coordinator, done: CliUpdateDone) {
+    let harness_str = orbist_engine::execution::cli_versions::harness_key(done.harness).to_owned();
+    service.remove_cli_update(&done.host, &harness_str);
+    let ops = service.cli_host(home);
+    let request = CliUpdateRequest {
+        host: &done.host,
+        harness: done.harness,
+        accounts: &done.accounts,
+        active_sessions: done.active_sessions,
+        offline: done.offline,
+        now: super::view::millis(),
+    };
+    match finish_harness_update(
+        &mut desktop::Journal(home),
+        request,
+        done.pending,
+        done.result,
+        &ops,
+    ) {
+        Ok(outcome) => {
+            if outcome.updated
+                && let Some(version) = outcome.status.installed.as_deref()
+            {
+                let _ = desktop::cli_versions::sync_updated_version(home, done.harness, version);
+            }
+        }
+        Err(error) => orbist_trace::err!("Could not finalize CLI update: {error}"),
+    }
 }
 
 pub(crate) fn recheck(
@@ -452,12 +572,12 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("claude");
-        let script = "#!/bin/sh\nif [ \"$1\" = \"update\" ]; then sleep 30; exit 0; fi\necho \"2.0.0 (Claude Code)\"\n";
+        let script = "#!/bin/sh\nif [ \"$1\" = \"update\" ]; then if [ -x /bin/sleep ]; then /bin/sleep 30; else /usr/bin/sleep 30; fi; exit 0; fi\necho \"2.0.0 (Claude Code)\"\n";
         fs::write(&bin, script).unwrap();
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
 
         let programs = Programs::confined(dir.path(), dir.path());
-        let transport = Arc::new(FakeTransport {
+        let transport: Arc<dyn QuotaTransport> = Arc::new(FakeTransport {
             result: Err("connection reset by peer".into()),
         });
         let cancel = Arc::new(AtomicBool::new(false));
@@ -521,6 +641,64 @@ mod tests {
         });
         let err = ops2.run_update(Harness::Claude, &plan).unwrap_err();
         assert_eq!(err, "CLI update cancelled");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancelling_update_kills_whole_process_group_including_grandchild() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("grandchild.pid");
+        let bin = dir.path().join("claude");
+        let script = format!(
+            "#!/bin/sh\nSLEEP=/usr/bin/sleep; [ -x /bin/sleep ] && SLEEP=/bin/sleep\nif [ \"$1\" = \"update\" ]; then\n  \"$SLEEP\" 30 &\n  echo $! > {}\n  wait\n  exit 0\nfi\necho \"2.0.0 (Claude Code)\"\n",
+            pid_file.display()
+        );
+        fs::write(&bin, script).unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let programs = Programs::confined(dir.path(), dir.path());
+        let transport: Arc<dyn QuotaTransport> = Arc::new(FakeTransport {
+            result: Err("connection reset by peer".into()),
+        });
+        let cancel = Arc::new(AtomicBool::new(false));
+        let trigger = Arc::clone(&cancel);
+        let ops = RealCliHost::new(programs, transport, true, true)
+            .with_update_controls(Duration::from_secs(10), cancel);
+        let plan = CliUpdatePlan {
+            runnable: true,
+            program: Some("claude".into()),
+            args: vec!["update".into()],
+            manual_command: "claude update".into(),
+            note: None,
+        };
+        let pid_path = pid_file.clone();
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !pid_path.exists() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(10));
+            }
+            trigger.store(true, Ordering::Relaxed);
+        });
+        let err = ops.run_update(Harness::Claude, &plan).unwrap_err();
+        assert_eq!(err, "CLI update cancelled");
+        let grandchild_pid: u32 = fs::read_to_string(&pid_file)
+            .expect("grandchild pid recorded")
+            .trim()
+            .parse()
+            .expect("valid pid");
+        // Wait briefly for kernel process reap after SIGTERM/SIGKILL to process group.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while orbist_engine::execution::cli_versions::process_start_time(grandchild_pid).is_some()
+            && Instant::now() < deadline
+        {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            orbist_engine::execution::cli_versions::process_start_time(grandchild_pid).is_none(),
+            "grandchild process {grandchild_pid} must be killed with process group"
+        );
     }
 
     #[cfg(unix)]

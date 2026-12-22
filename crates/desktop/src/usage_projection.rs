@@ -415,7 +415,7 @@ fn filter_savings(
     }
     rows.into_iter()
         .filter(|row| {
-            let in_period = row.at_ms.is_none_or(|at| at >= since_ms && at <= now_ms);
+            let in_period = row.at_ms.is_some_and(|at| at >= since_ms && at <= now_ms);
             let work_ok = chosen_work_id.is_none_or(|work| row.work_id.as_deref() == Some(work));
             let account_ok =
                 chosen_account_id.is_none_or(|id| row.account_id.as_deref() == Some(id));
@@ -756,6 +756,52 @@ mod tests {
 
     fn day_stub(day: u64) -> String {
         format!("d{day}")
+    }
+
+    #[test]
+    fn undated_savings_are_excluded_from_period_totals() {
+        let now = 10 * DAY_MS + 1000;
+        let out = project_usage(UsageProjectionInput {
+            now_ms: now,
+            days: 7,
+            filter: UsageFilter::default(),
+            works: vec![],
+            spends: vec![],
+            accounts: vec![],
+            savings: vec![
+                UsageSavingsRow {
+                    hooks: vec![],
+                    work_id: None,
+                    account_id: None,
+                    computer: None,
+                    at_ms: Some(10 * DAY_MS),
+                    before: 200,
+                    after: 100,
+                    input: Some(10),
+                    output: Some(5),
+                    usd_micros: Some(1000),
+                },
+                UsageSavingsRow {
+                    hooks: vec![],
+                    work_id: None,
+                    account_id: None,
+                    computer: None,
+                    at_ms: None,
+                    before: 9_000,
+                    after: 1_000,
+                    input: Some(100),
+                    output: Some(50),
+                    usd_micros: Some(90_000),
+                },
+            ],
+            local_computer: "mac".into(),
+            format: TokenFormat::Exact,
+            reverse_recent: false,
+            unknown_work_label: "Other".into(),
+            day_label: day_stub,
+        });
+        assert_eq!(out.board.savings.len(), 1);
+        assert_eq!(out.board.savings[0].before, 200);
     }
 
     #[test]

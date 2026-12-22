@@ -3470,6 +3470,13 @@ impl IntelligenceSource for Home {
             .map(|row| {
                 let harness = execution::cli_versions::harness_key(row.harness).to_owned();
                 let local = !remote && row.host == local_name;
+                let updating = local
+                    && execution::cli_versions::is_cli_updating(
+                        &desktop::Journal(&mut coordinator),
+                        &row.host,
+                        row.harness,
+                    )
+                    .unwrap_or(false);
                 crate::sources::CliVersionRow {
                     host: row.host,
                     harness,
@@ -3488,6 +3495,7 @@ impl IntelligenceSource for Home {
                     quota_checked: row.quota_checked,
                     broken_routes: row.broken_routes,
                     recheck_pending: row.recheck_pending,
+                    updating,
                     local,
                 }
             })
@@ -3514,6 +3522,13 @@ impl IntelligenceSource for Home {
         })? {
             LocalReply::Output(value) => {
                 self.settle();
+                if value
+                    .get("started")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false)
+                {
+                    return Ok(());
+                }
                 let updated = value
                     .get("updated")
                     .and_then(serde_json::Value::as_bool)
@@ -3542,6 +3557,21 @@ impl IntelligenceSource for Home {
             }
             LocalReply::Refused { reason } => Err(reason),
             _ => Err("CLI update failed".into()),
+        }
+    }
+
+    fn cancel_cli_update(&self, host: &str, harness: &str) -> Result<(), String> {
+        orbist_trace::event!("desktop.cancel_cli_update", "host": host, "harness": harness);
+        match self.link.request(LocalRequest::CancelCliUpdate {
+            host: host.to_owned(),
+            harness: harness.to_owned(),
+        })? {
+            LocalReply::Done | LocalReply::Output(_) => {
+                self.settle();
+                Ok(())
+            }
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Err("Could not cancel CLI update".into()),
         }
     }
 

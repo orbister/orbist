@@ -833,3 +833,80 @@ width = 1440
 height = 900
 props = {showKey=false}
 state = {sel=""}
+
+[[state]]
+name = "settings-usage-token-split"
+width = 1280
+height = 2920
+design = "Usage token split: subscription, API-charged and unknown"
+
+[[state.board]]
+file = "Set-Usage.dc.html"
+width = 1280
+height = 2920
+
+[[state]]
+name = "settings-usage-date-unknown"
+width = 1280
+height = 2920
+design = "Usage undated spend shown separately as Date unknown"
+
+[[state.board]]
+file = "Set-Usage.dc.html"
+width = 1280
+height = 2920
+
+[[state]]
+name = "settings-usage-duplicate-accounts"
+width = 1280
+height = 2920
+design = "Usage account filter with duplicate labels disambiguated"
+
+[[state.board]]
+file = "Set-Usage.dc.html"
+width = 1280
+height = 2920
+
+[[state]]
+name = "settings-intelligence-disconnect"
+width = 1280
+height = 2200
+design = "Disconnect confirmation warning for active work"
+
+[[state.board]]
+file = "Set-Intelligence.dc.html"
+width = 1280
+height = 2200
+
+[[state]]
+name = "settings-intelligence-identity-changed"
+width = 1280
+height = 2200
+design = "Antigravity native identity changed recovery actions"
+
+[[state.board]]
+file = "Set-Intelligence.dc.html"
+width = 1280
+height = 2200
+
+[[state]]
+name = "settings-intelligence-models"
+width = 1280
+height = 2200
+design = "Inspect models panel labeled as CLI general model list"
+
+[[state.board]]
+file = "Set-Intelligence.dc.html"
+width = 1280
+height = 2200
+
+[[state]]
+name = "settings-custom-api-error"
+width = 1280
+height = 2200
+design = "Custom API inline validation error"
+
+[[state.board]]
+file = "Set-Intelligence.dc.html"
+width = 1280
+height = 2200

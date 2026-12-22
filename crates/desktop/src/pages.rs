@@ -247,6 +247,7 @@ pub enum Intent {
     InspectModels(String),
     CheckCliVersions,
     UpdateCli(String, String),
+    CancelCliUpdate(String, String),
     RecheckCli(String, String),
     RoutingMode(usize),
     RunLimits(Box<orbist_engine::execution::limits::Limits>),
@@ -913,6 +914,9 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         }
         Intent::UpdateCli(host, harness) => {
             state.settings_error = sources.update_cli(host, harness).err();
+        }
+        Intent::CancelCliUpdate(host, harness) => {
+            state.settings_error = sources.cancel_cli_update(host, harness).err();
         }
         Intent::RecheckCli(host, harness) => {
             state.settings_error = sources.recheck_cli(host, harness).err();

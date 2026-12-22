@@ -974,6 +974,7 @@ pub struct CliVersionRow {
     pub quota_checked: bool,
     pub broken_routes: Vec<orbist_engine::execution::cli_versions::BrokenRoute>,
     pub recheck_pending: bool,
+    pub updating: bool,
     pub local: bool,
 }
 
@@ -1005,6 +1006,10 @@ pub trait IntelligenceSource {
     }
     fn update_cli(&self, _host: &str, _harness: &str) -> Result<(), String> {
         orbist_trace::skip!("Only a connected service updates host CLIs");
+        Err("Connect to the Orbist service".into())
+    }
+    fn cancel_cli_update(&self, _host: &str, _harness: &str) -> Result<(), String> {
+        orbist_trace::skip!("Only a connected service cancels host CLI updates");
         Err("Connect to the Orbist service".into())
     }
     fn recheck_cli(&self, _host: &str, _harness: &str) -> Result<(), String> {

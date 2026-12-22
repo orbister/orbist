@@ -61,6 +61,7 @@ pub(crate) enum Report {
     ),
     SignIn,
     Quota(Instant, Vec<QuotaResult>),
+    CliUpdateDone(Box<crate::cli_versions::CliUpdateDone>),
     #[cfg(target_os = "linux")]
     BeforeSleep(tokio::sync::oneshot::Sender<()>),
 }
@@ -77,7 +78,8 @@ impl Report {
             | Self::Webhook(_)
             | Self::Session(..)
             | Self::SignIn
-            | Self::Quota(..) => Ok(()),
+            | Self::Quota(..)
+            | Self::CliUpdateDone(..) => Ok(()),
             #[cfg(target_os = "linux")]
             Self::BeforeSleep(_) => Ok(()),
         }
@@ -151,6 +153,7 @@ pub(crate) struct Service {
     proxies: crate::proxy_service::Proxies,
     stop_confirmation: Option<(String, u64, u64)>,
     stops: HashMap<String, Arc<AtomicBool>>,
+    cli_updates: HashMap<(String, String), Arc<AtomicBool>>,
     views: watch::Sender<LocalView>,
     door: Option<Door>,
     desktops: Option<Desktops>,
@@ -289,6 +292,7 @@ impl Service {
             proxies: crate::proxy_service::Proxies::default(),
             stop_confirmation: None,
             stops: HashMap::new(),
+            cli_updates: HashMap::new(),
             views,
             door: None,
             desktops: None,
@@ -308,8 +312,35 @@ impl Service {
             developer: developer_build(),
             freeze: None,
         };
+        let _ = desktop::cli_versions::clear_local_update_holds(home);
         service.recheck_phone_diagnostics(home);
         Ok((service, received))
+    }
+
+    pub(crate) fn reports_sender(&self) -> mpsc::UnboundedSender<Report> {
+        orbist_trace::skip!("Clones internal report channel for background CLI update task");
+        self.reports.clone()
+    }
+
+    pub(crate) fn insert_cli_update(&mut self, key: (String, String), cancel: Arc<AtomicBool>) {
+        orbist_trace::skip!("Tracks cancel flag for an active background CLI update");
+        self.cli_updates.insert(key, cancel);
+    }
+
+    pub(crate) fn cancel_cli_update(&mut self, host: &str, harness: &str) -> bool {
+        orbist_trace::skip!("Signals cancellation for an active background CLI update");
+        if let Some(flag) = self.cli_updates.get(&(host.to_owned(), harness.to_owned())) {
+            flag.store(true, Ordering::Relaxed);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn remove_cli_update(&mut self, host: &str, harness: &str) {
+        orbist_trace::skip!("Removes finished background CLI update tracking entry");
+        self.cli_updates
+            .remove(&(host.to_owned(), harness.to_owned()));
     }
 
     pub(crate) fn phone_devices(
@@ -987,6 +1018,10 @@ impl Service {
                 self.take_quota(home, started, results);
                 Ok(())
             }
+            Report::CliUpdateDone(done) => {
+                crate::cli_versions::finish_update(self, home, *done);
+                return;
+            }
             Report::Observation(task, event) => desktop::observation(home, &task, &event),
             Report::Session(task, session) => {
                 self.recovery.invalidate_active();
@@ -1542,6 +1577,9 @@ impl Service {
             LocalRequest::CheckCliVersions => crate::cli_versions::check(self, home),
             LocalRequest::UpdateCli { host, harness } => {
                 crate::cli_versions::update(self, home, &host, &harness)
+            }
+            LocalRequest::CancelCliUpdate { host, harness } => {
+                crate::cli_versions::cancel(self, &host, &harness)
             }
             LocalRequest::RecheckCli { host, harness } => {
                 crate::cli_versions::recheck(self, home, &host, &harness)
@@ -2917,6 +2955,99 @@ done
             LocalReply::Done
         );
         assert!(!desktop::accounts(&home).unwrap()[0].native_identity_changed);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cli_update_runs_in_background_answers_requests_and_cancels() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let folder = tempfile::tempdir().unwrap();
+        let bin = folder.path().join("claude");
+        std::fs::write(
+            &bin,
+            "#!/bin/sh\nif [ \"$1\" = \"update\" ]; then if [ -x /bin/sleep ]; then /bin/sleep 30; else /usr/bin/sleep 30; fi; exit 0; fi\necho \"2.0.0 (Claude Code)\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let identity = PeerIdentity {
+            node_key: NodeKey("local".to_owned()),
+            tailnet_id: TailnetId("local".to_owned()),
+            device_name: "desk".to_owned(),
+        };
+        let store = Staged::new(Store::open(&folder.path().join("orbist.redb")).unwrap());
+        let batch = store.batch();
+        let address = SocketAddr::from(([127, 0, 0, 1], 0));
+        let mut home = Coordinator::restore(identity, address, store).unwrap();
+        let actions = ToolServer {
+            program: "true".to_owned(),
+            arguments: Vec::new(),
+        };
+        let programs = Programs::confined(folder.path(), folder.path());
+        let (mut service, mut received) = Service::start(
+            &mut home,
+            folder.path().to_owned(),
+            programs,
+            actions,
+            batch,
+            cloud::Runtime::default(),
+        )
+        .unwrap();
+
+        let reply = call(
+            &mut home,
+            &mut service,
+            LocalRequest::UpdateCli {
+                host: "desk".into(),
+                harness: "claude".into(),
+            },
+        );
+        match reply {
+            LocalReply::Output(val) => {
+                assert_eq!(val.get("started").and_then(Value::as_bool), Some(true));
+            }
+            other => panic!("expected started output, got {other:?}"),
+        }
+
+        // Service immediately answers other requests while the update runs in the background.
+        let list_reply = call(&mut home, &mut service, LocalRequest::CliVersions);
+        assert!(matches!(list_reply, LocalReply::Output(_)));
+        assert!(
+            desktop::cli_versions::is_harness_updating(&mut home, execution::Harness::Claude)
+                .unwrap()
+        );
+
+        // Cancelling signals the background update task cleanly.
+        assert_eq!(
+            call(
+                &mut home,
+                &mut service,
+                LocalRequest::CancelCliUpdate {
+                    host: "desk".into(),
+                    harness: "claude".into(),
+                },
+            ),
+            LocalReply::Done
+        );
+
+        let report = received
+            .blocking_recv()
+            .expect("background update completion report");
+        service.take(&mut home, report);
+        assert!(
+            !desktop::cli_versions::is_harness_updating(&mut home, execution::Harness::Claude)
+                .unwrap()
+        );
+        let status = execution::cli_versions::load_cli_status(
+            &desktop::Journal(&mut home),
+            "desk",
+            execution::Harness::Claude,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(status.recheck_pending);
+        assert_eq!(status.last_error.as_deref(), Some("CLI update cancelled"));
     }
 }
 

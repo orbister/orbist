@@ -25,13 +25,25 @@ fn commit(home: &mut Coordinator, changes: &[orbist_store::Change]) -> Result<()
         .map_err(|_| ReplicaError::Unreplicated)
 }
 
-pub fn is_harness_updating(
-    home: &mut Coordinator,
-    harness: Harness,
-) -> Result<bool, ReplicaError> {
+pub fn is_harness_updating(home: &mut Coordinator, harness: Harness) -> Result<bool, ReplicaError> {
     orbist_trace::skip!("Read-only check of whether a local CLI update holds new runs");
     let host_name = home.identity().device_name.clone();
     cli_versions::is_cli_updating(&Journal(home), &host_name, harness)
+}
+
+pub fn clear_local_update_holds(home: &mut Coordinator) -> Result<usize, ReplicaError> {
+    orbist_trace::skip!("Clears orphaned local CLI update holds at service startup");
+    let host_name = home.identity().device_name.clone();
+    cli_versions::clear_local_cli_update_holds(&mut Journal(home), &host_name)
+}
+
+pub fn sync_updated_version(
+    home: &mut Coordinator,
+    harness: Harness,
+    version: &str,
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Delegates to sync_sign_in_version after background CLI update finishes");
+    sync_sign_in_version(home, harness, version)
 }
 
 pub fn active_sessions_for(home: &Coordinator, harness: Harness) -> Result<usize, ReplicaError> {

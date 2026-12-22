@@ -2168,3 +2168,8 @@ _version: 1
 "{count} active tasks use this account. Disconnecting removes it from new routing and prevents those runs from resuming on this account.": "{count} aktive Aufgaben nutzen dieses Konto. Durch das Trennen wird es aus dem neuen Routing entfernt und diese Läufe können darauf nicht fortgesetzt werden."
 "{id}: Confirm disconnect": "{id}: Trennung bestätigen"
 "Confirm disconnect": "Trennung bestätigen"
+"Updating…": "Wird aktualisiert…"
+"Cancel update": "Update abbrechen"
+"Cancel update for {provider} on {host}": "Update für {provider} auf {host} abbrechen"
+"1 active task uses this account. Disconnecting removes it from new routing; a process already running will finish on its own unless you stop it, and it cannot resume on this account.": "1 aktive Aufgabe nutzt dieses Konto. Durch das Trennen wird es aus dem neuen Routing entfernt; ein bereits laufender Prozess läuft von selbst zu Ende, sofern Sie ihn nicht stoppen, und kann auf diesem Konto nicht fortgesetzt werden."
+"{count} active tasks use this account. Disconnecting removes it from new routing; processes already running will finish on their own unless you stop them, and they cannot resume on this account.": "{count} aktive Aufgaben nutzen dieses Konto. Durch das Trennen wird es aus dem neuen Routing entfernt; bereits laufende Prozesse laufen von selbst zu Ende, sofern Sie sie nicht stoppen, und können auf diesem Konto nicht fortgesetzt werden."
