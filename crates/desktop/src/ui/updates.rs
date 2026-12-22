@@ -17,7 +17,7 @@ use crate::{
 #[derive(Default)]
 pub(super) struct Updates {
     home: Option<Rc<Home>>,
-    prefs: Preferences,
+    pub(super) prefs: Preferences,
     banner: Option<Banner>,
     history: Option<Upgrade>,
     busy: bool,

@@ -141,11 +141,11 @@ pub fn start_with_cloud(
         tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
-            .map_err(|error| ("runtime", error.to_string()))
+            .map_err(|error| ("runtime", error.to_string(), ExitCode::FAILURE))
             .and_then(|runtime| {
                 runtime
                     .block_on(run::run(cli, service_prefix, restart, open_cloud))
-                    .map_err(|error| ((&error).into(), error.to_string()))
+                    .map_err(|error| ((&error).into(), error.to_string(), startup_exit(&error)))
             })
     };
     let ran = run();
@@ -154,12 +154,30 @@ pub fn start_with_cloud(
             orbist_trace::event!("headless.finished", "command": mode);
             ExitCode::SUCCESS
         }
-        Err((category, error)) => {
+        Err((category, error, exit)) => {
             orbist_trace::event!("headless.failed", "command": mode, "error": category);
             orbist_trace::err!("{error}");
-            ExitCode::FAILURE
+            exit
         }
     }
+}
+
+fn startup_exit(error: &run::RunError) -> ExitCode {
+    use orbist_store::recovery::OpenFailure;
+    orbist_trace::skip!("Only desktop-launched services use the reserved store exit statuses");
+    if std::env::var_os(OpenFailure::SERVICE_ENV).is_none() {
+        return ExitCode::FAILURE;
+    }
+    let failure = match error {
+        run::RunError::Store(error)
+        | run::RunError::Coordinator(orbist_fleet::CoordinatorError::Store(error))
+        | run::RunError::Durability(orbist_fleet::ReplicaError::Store(error)) => {
+            OpenFailure::from(error)
+        }
+        run::RunError::State(state::StateError::Io(error)) => OpenFailure::from_io(error),
+        _ => return ExitCode::FAILURE,
+    };
+    ExitCode::from(failure as u8)
 }
 
 #[test]
