@@ -25,6 +25,7 @@ mod questions;
 mod registry;
 mod resources;
 mod retention;
+pub mod skills;
 mod spec;
 mod spent;
 mod sweep;
@@ -65,8 +66,8 @@ pub use conversations::{
 pub use copies::{Unprepared, isolate_copy, prepare_copy};
 pub use crew::{
     CrewError, Outcome, Progress, Report, TaskPlanInfo, advance_plans_for_task, is_task_backlogged,
-    is_task_blocked, open_plan, plan, report, resolve_step, review_view, reviews, revise_plan,
-    run_plan, set_task_backlog, task_plan_info,
+    is_task_blocked, open_owned_plan, open_plan, plan, plan_owner, report, resolve_step,
+    review_view, reviews, revise_plan, run_plan, set_task_backlog, task_plan_info,
 };
 pub use delivery::{
     DeliveryError, Waiting, delivery_evidence, head, mergeable, propose_head, record_review,
@@ -80,7 +81,7 @@ pub(crate) use evidence::definition;
 pub(crate) use evidence::verified_ms;
 pub use evidence::{
     Resume, criteria, evidence, finish_task, finish_verified, finished_tasks, intend_edit,
-    record_check, require, resume_point,
+    record_check, report_evidence, require, resume_point,
 };
 pub use heavy::{
     HeavyConfig, HeavyJob, HeavyReport, HeavyStatus, HostLoadProbe, Load, LoadProbe, Platform,
@@ -93,8 +94,8 @@ pub use inbox::{
     SteerError, acknowledge, authorize, generation, inbox, pending, receive, steer, switch_model,
 };
 pub use intake::{
-    Receipt, SubmitError, Task, Turn, TurnKind, Unusable, draft, history, receipt_exists, submit,
-    submit_at, tasks, turns_for_targets,
+    Receipt, SubmitError, Task, Turn, TurnKind, Unusable, draft, history, owner_given,
+    owner_given_key, receipt_exists, submit, submit_at, submit_by_owner, tasks, turns_for_targets,
 };
 pub use integrations::{
     Configured, Health, Integration, IntegrationError, Reachable, configure_integration,
@@ -146,6 +147,14 @@ pub use resources::{
 pub use retention::{
     close_task, finished_at, history_export, is_pinned, mark_delivered, pin_task, retain_tasks,
 };
+pub use skills::{
+    MigrationReport, PreviewStep, SkillIssue, SkillOrigin, SkillPreview, SkillRecord,
+    SkillValidation, classify_step_risk, cleanup_orphan_enabled_flags, copy_built_in_skill,
+    copy_skill_name, delete_skill, ensure_personal_skills_dir, is_safe_existing_skill_name,
+    is_valid_skill_slug, list_skills, migrate_runbooks, parse_skill_md, personal_skills_dir,
+    preview_skill, render_skill_md, runbook_to_skill_slug, save_skill, save_skill_checked,
+    skill_content_hash, toggle_skill, validate_skill,
+};
 pub use spec::{
     Layout, Published, SpecError, layout, maintenance, private_instructions, project_layout,
     publish_project_outcome, publish_spec, record_outcome, replace_spec, save_instructions,
@@ -154,6 +163,7 @@ pub use spec::{
 pub use spent::{SpentError, answer_spent, hold_spent, spent_decisions};
 pub use sweep::{Kept, Swept, sweep_copies};
 pub use system::{Busy, Limits, admit};
+pub(crate) use tools::clear_command_success;
 pub use tools::{
     CommandLimits, CommandRecord, LocalShell, Observer, Ran, Shell, Stop, ToolError,
     allow_commands, allow_limited_commands, command_record, run_command, run_observed,

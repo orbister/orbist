@@ -461,6 +461,7 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
     orbist_trace::skip!("The remote session records refused workspace requests");
     match request {
@@ -530,6 +531,12 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::TeachLesson { .. }
         | LocalRequest::RecallLessons { .. }
         | LocalRequest::SaveRunbook { .. }
+        | LocalRequest::ListSkills { .. }
+        | LocalRequest::SaveSkill { .. }
+        | LocalRequest::DeleteSkill { .. }
+        | LocalRequest::CopySkill { .. }
+        | LocalRequest::ToggleSkill { .. }
+        | LocalRequest::OpenSkillsFolder
         | LocalRequest::AllowCommands { .. }
         | LocalRequest::WithdrawCommands { .. }
         | LocalRequest::RunCommand { .. }
@@ -812,7 +819,7 @@ pub(crate) fn can_steer(home: &Coordinator, caller: &Caller) -> bool {
     orbist_trace::skip!(
         "Recheck the authenticated desktop grant at commit time without recording pins"
     );
-    *caller == Caller::owner()
+    caller.origin() == "local"
         || saved(home).into_iter().any(|(pin, role)| {
             role.access() == Access::Work && Caller::remote(&pin, role) == *caller
         })

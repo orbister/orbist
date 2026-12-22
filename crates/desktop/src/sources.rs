@@ -102,6 +102,107 @@ pub struct ActivePreference {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProjectReadinessIssueKind {
+    MissingFolder,
+    MissingRepository,
+    NoAccounts,
+    ExpiredCredentials { accounts: Vec<String> },
+    NoEligibleComputer,
+    PinnedWorkerUnavailable,
+    UnsetCostCap,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectReadinessIssue {
+    pub kind: ProjectReadinessIssueKind,
+    pub recovery_target: &'static str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SkillsFolderNote {
+    Ready,
+    OpenerFailed { program: String, error: String },
+    Message(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkillsFolderOutcome {
+    pub path: String,
+    pub opened: bool,
+    pub note: Option<SkillsFolderNote>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectReadiness {
+    pub ok: bool,
+    pub issues: Vec<ProjectReadinessIssue>,
+}
+
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn evaluate_project_readiness(
+    folder_exists: bool,
+    repo_count: usize,
+    accounts: u8,
+    expired_accounts: &[String],
+    cost_limit: usize,
+    cap: Option<u64>,
+    pinned_unavailable: bool,
+    eligible_computers: usize,
+    local_only: bool,
+) -> ProjectReadiness {
+    orbist_trace::skip!("Pure project readiness evaluator for UI validation");
+    let mut issues = Vec::new();
+    if !folder_exists {
+        issues.push(ProjectReadinessIssue {
+            kind: ProjectReadinessIssueKind::MissingFolder,
+            recovery_target: "folder",
+        });
+    }
+    if !local_only && repo_count == 0 {
+        issues.push(ProjectReadinessIssue {
+            kind: ProjectReadinessIssueKind::MissingRepository,
+            recovery_target: "repository",
+        });
+    }
+    if accounts == 0 {
+        issues.push(ProjectReadinessIssue {
+            kind: ProjectReadinessIssueKind::NoAccounts,
+            recovery_target: "accounts",
+        });
+    }
+    if !expired_accounts.is_empty() {
+        issues.push(ProjectReadinessIssue {
+            kind: ProjectReadinessIssueKind::ExpiredCredentials {
+                accounts: expired_accounts.to_vec(),
+            },
+            recovery_target: "accounts",
+        });
+    }
+    if cost_limit == 1 && cap.is_none() {
+        issues.push(ProjectReadinessIssue {
+            kind: ProjectReadinessIssueKind::UnsetCostCap,
+            recovery_target: "cap",
+        });
+    }
+    if pinned_unavailable {
+        issues.push(ProjectReadinessIssue {
+            kind: ProjectReadinessIssueKind::PinnedWorkerUnavailable,
+            recovery_target: "devices",
+        });
+    } else if !local_only && eligible_computers == 0 {
+        issues.push(ProjectReadinessIssue {
+            kind: ProjectReadinessIssueKind::NoEligibleComputer,
+            recovery_target: "devices",
+        });
+    }
+    ProjectReadiness {
+        ok: issues.is_empty(),
+        issues,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectSettings {
     pub project: Project,
     pub instructions: String,
@@ -800,6 +901,7 @@ pub trait IntegrationSource {
     fn forge(&self) -> ForgeBoard;
 }
 
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Account {
     pub provider: String,
@@ -815,6 +917,7 @@ pub struct Account {
     pub machines: Vec<String>,
     pub active: bool,
     pub paused: bool,
+    pub credential_expired: bool,
 }
 
 impl Account {
@@ -966,12 +1069,133 @@ pub struct Runbook {
     pub experimental: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkillScope {
+    BuiltIn,
+    Personal,
+    Project,
+    Plugin,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkillItem {
+    pub slug: String,
+    pub name: String,
+    pub description: String,
+    pub body: String,
+    pub on: bool,
+    pub scope: SkillScope,
+    pub project: u64,
+    pub icon: &'static str,
+    pub experimental: bool,
+    pub origin_label: String,
+    pub disk_hash: Option<String>,
+    pub sync_error: Option<String>,
+}
+
 pub const RUNBOOK_FOLDER: &str = "~/Orbist/runbooks";
 
 pub trait RunbookSource {
     fn runbooks(&self) -> Vec<Runbook>;
+    fn skill_items(&self) -> Vec<SkillItem> {
+        orbist_trace::skip!("Default projection from legacy runbooks into unified skills");
+        self.runbooks()
+            .into_iter()
+            .map(|book| SkillItem {
+                slug: orbist_engine::work::runbook_to_skill_slug(&book.name),
+                description: book.hint.clone(),
+                body: book.hint,
+                name: book.name,
+                on: book.on,
+                scope: if book.yours {
+                    SkillScope::Personal
+                } else {
+                    SkillScope::BuiltIn
+                },
+                project: 0,
+                icon: book.icon,
+                experimental: book.experimental,
+                origin_label: if book.yours {
+                    "Personal".to_owned()
+                } else {
+                    "Built in".to_owned()
+                },
+                disk_hash: None,
+                sync_error: None,
+            })
+            .collect()
+    }
+    fn skills_folder(&self) -> String {
+        orbist_trace::skip!("Default personal skills folder path");
+        RUNBOOK_FOLDER.to_owned()
+    }
     fn copy_runbook(&self, name: &str);
+    fn copy_runbook_result(&self, name: &str) -> Result<String, String> {
+        orbist_trace::skip!("Default copy delegates to copy_runbook");
+        let copy_name = orbist_engine::work::copy_skill_name(name);
+        if self
+            .runbooks()
+            .iter()
+            .any(|book| book.yours && book.name == copy_name)
+        {
+            return Err(format!("{copy_name} already exists"));
+        }
+        self.copy_runbook(name);
+        Ok(copy_name)
+    }
     fn toggle_runbook(&self, name: &str);
+    fn toggle_skill(&self, _project: u64, slug: &str, _enabled: bool) -> Result<(), String> {
+        orbist_trace::skip!("Default skill toggle delegates to legacy runbook toggle");
+        let name = self
+            .runbooks()
+            .into_iter()
+            .find(|b| orbist_engine::work::runbook_to_skill_slug(&b.name) == slug || b.name == slug)
+            .map_or_else(|| slug.to_owned(), |b| b.name);
+        self.toggle_runbook(&name);
+        Ok(())
+    }
+    fn save_skill(
+        &self,
+        _project: u64,
+        _name: &str,
+        _description: &str,
+        _body: &str,
+        _enabled: bool,
+    ) -> Result<SkillItem, String> {
+        orbist_trace::skip!("Default source cannot persist skills");
+        Err("Skills cannot be saved on this source".to_owned())
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn save_skill_checked(
+        &self,
+        project: u64,
+        _target_slug: Option<&str>,
+        name: &str,
+        description: &str,
+        body: &str,
+        enabled: bool,
+        _expected_disk_hash: Option<&str>,
+    ) -> Result<SkillItem, String> {
+        orbist_trace::skip!("Default source delegates checked skill save to save_skill");
+        self.save_skill(project, name, description, body, enabled)
+    }
+    fn delete_skill(
+        &self,
+        _project: u64,
+        _slug: &str,
+        _expected_disk_hash: Option<&str>,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("Default source cannot delete skills");
+        Err("Skills cannot be deleted on this source".to_owned())
+    }
+    fn open_skills_folder(&self) -> Result<SkillsFolderOutcome, String> {
+        orbist_trace::skip!("Default source exposes the folder path without spawning");
+        Ok(SkillsFolderOutcome {
+            path: self.skills_folder(),
+            opened: false,
+            note: Some(SkillsFolderNote::Ready),
+        })
+    }
     fn proposal(&self) -> Option<Vec<Fact>>;
     fn approve_proposal(&self, wording: Option<&str>);
     fn dismiss_proposal(&self);
@@ -1384,4 +1608,47 @@ pub(crate) fn fleet_time() -> u64 {
         return fixed;
     }
     jiff::Timestamp::now().as_millisecond().unsigned_abs()
+}
+
+#[cfg(test)]
+mod readiness_tests {
+    use super::*;
+
+    #[test]
+    fn project_readiness_reports_missing_resources_and_recovery_targets() {
+        let ready = evaluate_project_readiness(true, 1, 2, &[], 0, None, false, 1, false);
+        assert!(ready.ok);
+        assert_eq!(ready.issues, Vec::new());
+
+        let local_ready = evaluate_project_readiness(true, 0, 1, &[], 0, None, false, 0, true);
+        assert!(local_ready.ok);
+
+        let broken = evaluate_project_readiness(false, 0, 0, &[], 1, None, true, 0, false);
+        assert!(!broken.ok);
+        let targets: Vec<&str> = broken.issues.iter().map(|i| i.recovery_target).collect();
+        assert_eq!(
+            targets,
+            ["folder", "repository", "accounts", "cap", "devices"]
+        );
+
+        let expired = vec!["Fake · Expired".to_owned()];
+        let expired_check =
+            evaluate_project_readiness(true, 1, 1, &expired, 0, None, false, 1, false);
+        assert!(!expired_check.ok);
+        assert_eq!(expired_check.issues.len(), 1);
+        assert_eq!(
+            expired_check.issues[0].kind,
+            ProjectReadinessIssueKind::ExpiredCredentials {
+                accounts: vec!["Fake · Expired".to_owned()],
+            }
+        );
+        assert_eq!(expired_check.issues[0].recovery_target, "accounts");
+
+        let no_workers = evaluate_project_readiness(true, 1, 1, &[], 0, None, false, 0, false);
+        assert_eq!(no_workers.issues.len(), 1);
+        assert_eq!(
+            no_workers.issues[0].kind,
+            ProjectReadinessIssueKind::NoEligibleComputer
+        );
+    }
 }
