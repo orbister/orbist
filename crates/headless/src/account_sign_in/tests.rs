@@ -1,6 +1,11 @@
 use std::{
     fs,
+    io::Write as _,
     path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -17,17 +22,108 @@ use crate::service::{
 };
 
 const PATIENCE: Duration = Duration::from_secs(20);
+const WATCHDOG: Duration = Duration::from_secs(90);
+
+#[derive(Default)]
+struct Trail {
+    stage: String,
+    seen: String,
+}
 
 struct Bench {
     folder: TempDir,
     data: PathBuf,
     home: Coordinator,
     service: Service,
+    trail: Arc<Mutex<Trail>>,
+    finished: Arc<AtomicBool>,
+}
+
+fn report_stall(name: &str, trail: &Mutex<Trail>, folder: &std::path::Path) -> ! {
+    let held = trail
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut text = format!(
+        "{name} made no progress for {WATCHDOG:?}\nstuck at: {}\nlast sign-ins: {}\n",
+        held.stage, held.seen
+    );
+    text.extend(
+        walk(folder, 0)
+            .into_iter()
+            .map(|entry| format!("file: {entry}\n")),
+    );
+    if cfg!(windows)
+        && let Ok(output) = std::process::Command::new("tasklist").output()
+    {
+        let listing = String::from_utf8_lossy(&output.stdout);
+        text.extend(
+            listing
+                .lines()
+                .filter(|line| {
+                    ["rustc", "claude", "codex", "orbist"]
+                        .iter()
+                        .any(|n| line.contains(n))
+                })
+                .map(|line| format!("process: {line}\n")),
+        );
+    }
+    let mut stderr = std::io::stderr();
+    drop(stderr.write_all(text.as_bytes()));
+    drop(stderr.flush());
+    std::process::exit(101)
+}
+
+fn walk(folder: &std::path::Path, depth: usize) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .flat_map(|entry| {
+            let path = entry.path();
+            let mut found = vec![path.display().to_string()];
+            if depth < 4 && path.is_dir() {
+                found.extend(walk(&path, depth + 1));
+            }
+            found
+        })
+        .collect()
 }
 
 impl Bench {
+    fn stage(&self, stage: impl Into<String>) {
+        if let Ok(mut held) = self.trail.lock() {
+            held.stage = stage.into();
+        }
+    }
+
     fn new(cli: Option<&str>) -> Self {
         let folder = TempDir::new().unwrap();
+        let trail = Arc::new(Mutex::new(Trail {
+            stage: "creating the bench".into(),
+            ..Trail::default()
+        }));
+        let finished = Arc::new(AtomicBool::new(false));
+        {
+            let (trail, finished) = (Arc::clone(&trail), Arc::clone(&finished));
+            let name = thread::current()
+                .name()
+                .unwrap_or("sign-in test")
+                .to_owned();
+            let root = folder.path().to_owned();
+            let started = Instant::now();
+            thread::spawn(move || {
+                while !finished.load(Ordering::SeqCst) {
+                    if started.elapsed() >= WATCHDOG {
+                        report_stall(&name, &trail, &root);
+                    }
+                    thread::sleep(Duration::from_millis(250));
+                }
+            });
+        }
+        if let Ok(mut held) = trail.lock() {
+            held.stage = "compiling the fake CLI".into();
+        }
         let bin = folder.path().join("bin");
         let data = folder.path().join("data");
         fs::create_dir_all(&bin).unwrap();
@@ -47,6 +143,9 @@ impl Bench {
                     .success()
             );
         }
+        if let Ok(mut held) = trail.lock() {
+            held.stage = "opening the service".into();
+        }
         let programs = Programs::confined(&bin, folder.path());
         let (home, service) = open_using(&data, cloud::Runtime::default(), programs);
         Self {
@@ -54,10 +153,19 @@ impl Bench {
             data,
             home,
             service,
+            trail,
+            finished,
         }
     }
 
     fn call(&mut self, request: LocalRequest) -> LocalReply {
+        let text = format!("{request:?}");
+        self.stage(format!(
+            "handling {}",
+            text.split(|c: char| !c.is_alphanumeric())
+                .next()
+                .unwrap_or("a request")
+        ));
         call(&mut self.home, &mut self.service, request)
     }
 
@@ -79,14 +187,24 @@ impl Bench {
         }
     }
 
-    fn until(&mut self, met: impl Fn(&AccountSignInView) -> bool) -> AccountSignInView {
+    fn until(&mut self, what: &str, met: impl Fn(&AccountSignInView) -> bool) -> AccountSignInView {
         let deadline = Instant::now() + PATIENCE;
         loop {
+            self.stage(format!("waiting until {what}: advancing the service"));
             self.service.advance(&mut self.home);
-            if let Some(found) = self.view().sign_ins.into_iter().find(|view| met(view)) {
-                return found;
+            self.stage(format!("waiting until {what}: reading the view"));
+            let views = self.view().sign_ins;
+            if let Ok(mut held) = self.trail.lock() {
+                held.seen = format!("{views:?}");
             }
-            assert!(Instant::now() < deadline, "{:?}", self.view().sign_ins);
+            if let Some(found) = views.iter().find(|view| met(view)) {
+                return found.clone();
+            }
+            assert!(
+                Instant::now() < deadline,
+                "gave up after {PATIENCE:?} waiting until {what}; last sign-ins: {views:?}"
+            );
+            self.stage(format!("waiting until {what}: sleeping"));
             thread::sleep(Duration::from_millis(50));
         }
     }
@@ -100,23 +218,41 @@ impl Bench {
     }
 }
 
-#[test]
-fn claude_sign_in_relays_the_pasted_code_and_registers_the_account() {
-    let mut events = orbist_trace::subscribe();
-    let collector = thread::spawn(move || {
+impl Drop for Bench {
+    fn drop(&mut self) {
+        self.finished.store(true, Ordering::SeqCst);
+    }
+}
+
+fn collect_until_done(
+    mut events: tokio::sync::broadcast::Receiver<serde_json::Value>,
+) -> thread::JoinHandle<Vec<serde_json::Value>> {
+    use tokio::sync::broadcast::error::TryRecvError;
+    thread::spawn(move || {
         let mut seen = Vec::new();
-        loop {
-            match events.blocking_recv() {
+        let deadline = Instant::now() + WATCHDOG;
+        while Instant::now() < deadline {
+            match events.try_recv() {
                 Ok(event) if event["event"] == "test.sign_in.done" => return seen,
                 Ok(event) => seen.push(event),
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                Err(_) => return seen,
+                Err(TryRecvError::Empty) => thread::sleep(Duration::from_millis(10)),
+                Err(TryRecvError::Lagged(_)) => {}
+                Err(TryRecvError::Closed) => return seen,
             }
         }
-    });
+        seen
+    })
+}
+
+#[test]
+fn claude_sign_in_relays_the_pasted_code_and_registers_the_account() {
+    let events = orbist_trace::subscribe();
+    let collector = collect_until_done(events);
     let mut bench = Bench::new(Some("claude"));
     let session = bench.start("claude", false);
-    let waiting = bench.until(|view| view.needs_code && view.url.is_some());
+    let waiting = bench.until("the CLI asks for a code and a link is offered", |view| {
+        view.needs_code && view.url.is_some()
+    });
     assert_eq!(waiting.state, AccountSignInState::Waiting);
     assert_eq!(waiting.account, "claude-1");
     assert_eq!(
@@ -131,7 +267,9 @@ fn claude_sign_in_relays_the_pasted_code_and_registers_the_account() {
         }),
         LocalReply::Done
     );
-    let signed = bench.until(|view| view.state != AccountSignInState::Waiting);
+    let signed = bench.until("the sign-in settles", |view| {
+        view.state != AccountSignInState::Waiting
+    });
     assert_eq!(signed.state, AccountSignInState::SignedIn, "{signed:?}");
     assert_eq!(signed.url, None);
     assert_eq!(bench.accounts(), ["claude-1"]);
@@ -174,6 +312,7 @@ fn claude_sign_in_relays_the_pasted_code_and_registers_the_account() {
     }
 
     orbist_trace::event!("test.sign_in.done");
+    bench.stage("joining the trace collector");
     let events = collector.join().unwrap();
     assert!(events.iter().any(|event| {
         event["event"] == "account.sign_in_settled"
@@ -211,12 +350,14 @@ fn claude_sign_in_relays_the_pasted_code_and_registers_the_account() {
 fn a_rejected_code_fails_with_the_cli_reason_and_a_manual_command() {
     let mut bench = Bench::new(Some("claude"));
     let session = bench.start("claude", false);
-    bench.until(|view| view.needs_code);
+    bench.until("the CLI asks for a code", |view| view.needs_code);
     bench.call(LocalRequest::AccountSignInCode {
         session: session.clone(),
         code: "bad".into(),
     });
-    let failed = bench.until(|view| view.state != AccountSignInState::Waiting);
+    let failed = bench.until("the sign-in settles", |view| {
+        view.state != AccountSignInState::Waiting
+    });
     assert_eq!(failed.state, AccountSignInState::Failed);
     assert!(failed.detail.contains("Invalid code"), "{failed:?}");
     let root = bench.data.join("logins").join("claude-1");
@@ -243,7 +384,7 @@ fn a_rejected_code_fails_with_the_cli_reason_and_a_manual_command() {
 fn cancel_stops_the_cli_and_removes_its_home() {
     let mut bench = Bench::new(Some("codex"));
     let session = bench.start("codex", false);
-    let waiting = bench.until(|view| view.url.is_some());
+    let waiting = bench.until("a link is offered", |view| view.url.is_some());
     assert_eq!(
         waiting.url.as_deref(),
         Some("https://auth.openai.com/oauth/authorize?response_type=code"),
@@ -274,13 +415,15 @@ fn cancel_stops_the_cli_and_removes_its_home() {
 fn codex_device_sign_in_shows_the_code_and_checks_status_in_its_home() {
     let mut bench = Bench::new(Some("codex"));
     bench.start("codex", true);
-    let waiting = bench.until(|view| view.device_code.is_some());
+    let waiting = bench.until("a device code is shown", |view| view.device_code.is_some());
     assert_eq!(waiting.device_code.as_deref(), Some("WXYZ-7K2Q"));
     assert_eq!(
         waiting.url.as_deref(),
         Some("https://auth.openai.com/codex/device")
     );
-    let signed = bench.until(|view| view.state != AccountSignInState::Waiting);
+    let signed = bench.until("the sign-in settles", |view| {
+        view.state != AccountSignInState::Waiting
+    });
     assert_eq!(signed.state, AccountSignInState::SignedIn, "{signed:?}");
     assert_eq!(bench.accounts(), ["codex-1"]);
     let root = bench.data.join("logins").join("codex-1");
@@ -291,7 +434,9 @@ fn codex_device_sign_in_shows_the_code_and_checks_status_in_its_home() {
     );
 
     bench.start("codex", true);
-    bench.until(|view| view.account == "codex-2" && view.state == AccountSignInState::SignedIn);
+    bench.until("codex-2 signs in", |view| {
+        view.account == "codex-2" && view.state == AccountSignInState::SignedIn
+    });
     assert_eq!(
         bench.accounts(),
         ["codex-1", "codex-2"],
@@ -303,14 +448,18 @@ fn codex_device_sign_in_shows_the_code_and_checks_status_in_its_home() {
 fn a_missing_cli_offers_the_official_install_command() {
     let mut bench = Bench::new(None);
     bench.start("claude", false);
-    let missing = bench.until(|view| view.state != AccountSignInState::Waiting);
+    let missing = bench.until("the sign-in settles", |view| {
+        view.state != AccountSignInState::Waiting
+    });
     assert_eq!(missing.state, AccountSignInState::Missing);
     assert_eq!(
         missing.install,
         "curl -fsSL https://claude.ai/install.sh | bash"
     );
     bench.start("codex", false);
-    let missing = bench.until(|view| view.provider == "codex");
+    let missing = bench.until("the codex sign-in is listed", |view| {
+        view.provider == "codex"
+    });
     assert_eq!(missing.install, "npm i -g @openai/codex");
     assert_eq!(bench.accounts(), [] as [String; 0]);
     assert!(matches!(
@@ -327,7 +476,9 @@ fn a_cli_that_exits_cleanly_without_a_sign_in_fails() {
     let mut bench = Bench::new(Some("claude"));
     fs::write(bench.folder.path().join("bin/claude.skip"), "").unwrap();
     bench.start("claude", false);
-    let failed = bench.until(|view| view.state != AccountSignInState::Waiting);
+    let failed = bench.until("the sign-in settles", |view| {
+        view.state != AccountSignInState::Waiting
+    });
     assert_eq!(failed.state, AccountSignInState::Failed);
     assert_eq!(bench.accounts(), [] as [String; 0]);
 }
@@ -378,7 +529,9 @@ fn account_settings_bind_roles_restrict_pins_and_meter_two_workspaces() {
     use orbist_protocol::local::AccountSetting as Field;
     let mut bench = Bench::new(Some("codex"));
     bench.start("codex", true);
-    bench.until(|v| v.state == AccountSignInState::SignedIn);
+    bench.until("the sign-in succeeds", |v| {
+        v.state == AccountSignInState::SignedIn
+    });
     let id = "codex-1";
     for (setting, value) in [
         (Field::FirstMate, "1"),
@@ -523,7 +676,9 @@ fn login_cli_disables_browser_opening_when_launched_by_orbist() {
 
     let mut bench = Bench::new(Some("codex"));
     bench.start("codex", true);
-    let signed = bench.until(|view| view.state != AccountSignInState::Waiting);
+    let signed = bench.until("the sign-in settles", |view| {
+        view.state != AccountSignInState::Waiting
+    });
     assert_eq!(signed.state, AccountSignInState::SignedIn);
     let root = bench.data.join("logins").join("codex-1");
     assert!(
@@ -671,7 +826,7 @@ fn a_claude_prompt_without_a_link_explains_itself_and_offers_recovery() {
     let mut bench = Bench::new(Some("claude"));
     fs::write(bench.folder.path().join("bin/claude.nolink"), "").unwrap();
     bench.start("claude", false);
-    let waiting = bench.until(|view| view.needs_code);
+    let waiting = bench.until("the CLI asks for a code", |view| view.needs_code);
     assert_eq!(waiting.state, AccountSignInState::Waiting);
     assert_eq!(waiting.url, None);
     assert_eq!(waiting.reason, "link_missing");

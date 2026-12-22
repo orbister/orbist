@@ -1,4 +1,5 @@
 mod appearance;
+pub(super) use appearance::ThemeBuilder;
 mod automation;
 mod cli_versions;
 pub(super) mod cloud;
