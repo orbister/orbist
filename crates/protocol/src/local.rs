@@ -319,6 +319,36 @@ pub enum LocalRequest {
         name: String,
         enabled: bool,
     },
+    ListSkills {
+        project: Option<u64>,
+    },
+    SaveSkill {
+        project: u64,
+        #[serde(default)]
+        slug: Option<String>,
+        name: String,
+        description: String,
+        body: String,
+        enabled: bool,
+        #[serde(default)]
+        expected_disk_hash: Option<String>,
+    },
+    DeleteSkill {
+        project: u64,
+        slug: String,
+        #[serde(default)]
+        expected_disk_hash: Option<String>,
+    },
+    CopySkill {
+        name: String,
+        project: u64,
+    },
+    ToggleSkill {
+        project: u64,
+        slug: String,
+        enabled: bool,
+    },
+    OpenSkillsFolder,
     ApproveProposal {
         name: String,
         wording: Option<String>,
@@ -988,7 +1018,13 @@ impl LocalOperation {
             | Self::ApproveAlways
             | Self::StartFreeze
             | Self::StopFreeze
-            | Self::ExportCorpus => LocalAccess::OwnerOnly,
+            | Self::ExportCorpus
+            | Self::ListSkills
+            | Self::SaveSkill
+            | Self::DeleteSkill
+            | Self::CopySkill
+            | Self::ToggleSkill
+            | Self::OpenSkillsFolder => LocalAccess::OwnerOnly,
         }
     }
 }
@@ -1006,7 +1042,7 @@ fn every_local_operation_has_an_explicit_access_class() {
             LocalAccess::OwnerOnly => counts[3] += 1,
         }
     }
-    assert_eq!(counts, [10, 9, 1, 182]);
+    assert_eq!(counts, [10, 9, 1, 188]);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

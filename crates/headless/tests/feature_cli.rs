@@ -184,7 +184,11 @@ fn check_history(state: &Path, pinned: &str, expired: &str) {
         "{exported}"
     );
     assert!(!exported.contains("drop this expired task"), "{exported}");
-    assert!(exported.contains("check exports before push"), "{exported}");
+    let recalled = cli_json(state, &["lesson", "recall", "--project", "1"]);
+    assert_eq!(
+        recalled["applicable"],
+        serde_json::json!(["check exports before push"])
+    );
 }
 
 #[test]
@@ -399,9 +403,21 @@ fn check_spec(state: &Path, client: &mut Client, repo: &Path, task: &str) {
             "note.txt matched",
         ],
     );
-    let exported = cli_json(state, &["history", "export"]).to_string();
-    assert!(exported.contains("CLI artifact verified"), "{exported}");
-    assert!(exported.contains("note.txt matched"), "{exported}");
+    let view = client.view_after(&LocalRequest::View);
+    let trace = view
+        .mates
+        .iter()
+        .flat_map(|mate| &mate.crew)
+        .find(|crew| crew.task == task)
+        .and_then(|crew| crew.trace.as_ref())
+        .unwrap();
+    assert!(
+        trace
+            .criteria
+            .iter()
+            .any(|item| item == "CLI artifact verified")
+    );
+    assert!(trace.evidence.iter().any(|item| item == "note.txt matched"));
 
     assert_eq!(
         client.call(&LocalRequest::Fleet(fleet::Action::Learning {
@@ -477,6 +493,13 @@ fn git_artifacts_and_spec_actions_work_through_cli() {
         LocalReply::Done
     );
 
+    assert_eq!(
+        client.call(&LocalRequest::SelectRepository {
+            project: 1,
+            repository: 0,
+        }),
+        LocalReply::Done
+    );
     check_git_cli(&state, &repo);
 
     let task = submit(
@@ -585,7 +608,7 @@ fn managed_agent(state: &Path, out: &Path) -> String {
         "git",
         format!("git --project 1 --repository 0 --revision 0 --state {state} -- status"),
     );
-    writeln!(script, "touch {}", quote(&format!("{out}/done"))).unwrap();
+    writeln!(script, ": >{}", quote(&format!("{out}/done"))).unwrap();
     script.push_str(&QUICK_AGENT["read line\n".len()..]);
     script
 }

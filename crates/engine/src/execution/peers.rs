@@ -573,7 +573,10 @@ mod tests {
         if std::env::var_os("ORBIST_LOGIN_TEST").is_some() {
             rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)?;
             let mut terminal = Command::new("/bin/cat").stdin(Stdio::piped()).spawn()?;
-            println!("{}", terminal.id());
+            std::io::Write::write_all(
+                &mut std::io::stdout(),
+                format!("{}\n", terminal.id()).as_bytes(),
+            )?;
             std::io::Read::read(&mut std::io::stdin(), &mut [0])?;
             terminal.kill()?;
             return Ok(());
