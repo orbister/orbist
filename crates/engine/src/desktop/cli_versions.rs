@@ -25,6 +25,15 @@ fn commit(home: &mut Coordinator, changes: &[orbist_store::Change]) -> Result<()
         .map_err(|_| ReplicaError::Unreplicated)
 }
 
+pub fn is_harness_updating(
+    home: &mut Coordinator,
+    harness: Harness,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only check of whether a local CLI update holds new runs");
+    let host_name = home.identity().device_name.clone();
+    cli_versions::is_cli_updating(&Journal(home), &host_name, harness)
+}
+
 pub fn active_sessions_for(home: &Coordinator, harness: Harness) -> Result<usize, ReplicaError> {
     orbist_trace::skip!("Read-only count of active runs for a harness");
     Ok(host::runs(home)?

@@ -8,7 +8,7 @@ use crate::journal;
 const CLAUDE_POLLING_KEY: &str = "policy/claude-usage-polling";
 const AGY_IDENTITY_PREFIX: &str = "identity-state/";
 pub const CLAUDE_POLL_INTERVALS: [u64; 4] = [60, 300, 900, 1800];
-pub const DEFAULT_CLAUDE_POLL_SECONDS: u64 = 120;
+pub const DEFAULT_CLAUDE_POLL_SECONDS: u64 = 300;
 const MIN_CLAUDE_POLL_SECONDS: u64 = 60;
 const MAX_CLAUDE_POLL_SECONDS: u64 = 3600;
 
@@ -39,11 +39,19 @@ pub struct ClaudePollingPolicy {
     pub interval_seconds: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct StoredClaudePolling {
+    enabled: bool,
+    interval_seconds: u64,
+    #[serde(default)]
+    consented: bool,
+}
+
 impl Default for ClaudePollingPolicy {
     fn default() -> Self {
-        orbist_trace::skip!("Pure default polling preference");
+        orbist_trace::skip!("Pure default polling preference: off until opted in");
         Self {
-            enabled: true,
+            enabled: false,
             interval_seconds: DEFAULT_CLAUDE_POLL_SECONDS,
         }
     }
@@ -51,12 +59,21 @@ impl Default for ClaudePollingPolicy {
 
 #[must_use]
 pub fn clamp_claude_interval(seconds: u64) -> u64 {
-    orbist_trace::skip!("Pure bounds check for Claude usage polling interval");
+    orbist_trace::skip!("Snaps Claude usage polling interval to one of the offered choices");
     if seconds == 0 {
-        DEFAULT_CLAUDE_POLL_SECONDS
-    } else {
-        seconds.clamp(MIN_CLAUDE_POLL_SECONDS, MAX_CLAUDE_POLL_SECONDS)
+        return DEFAULT_CLAUDE_POLL_SECONDS;
     }
+    let clamped = seconds.clamp(MIN_CLAUDE_POLL_SECONDS, MAX_CLAUDE_POLL_SECONDS);
+    let mut best = CLAUDE_POLL_INTERVALS[0];
+    let mut best_dist = clamped.abs_diff(best);
+    for &choice in &CLAUDE_POLL_INTERVALS[1..] {
+        let dist = clamped.abs_diff(choice);
+        if dist < best_dist || (dist == best_dist && choice > best) {
+            best = choice;
+            best_dist = dist;
+        }
+    }
+    best
 }
 
 #[must_use]
@@ -77,10 +94,14 @@ pub fn should_poll_claude(offline: bool, policy: ClaudePollingPolicy, elapsed_ms
 
 pub fn claude_polling_policy(journal: &impl Durable) -> Result<ClaudePollingPolicy, ReplicaError> {
     orbist_trace::skip!("Read persisted Claude usage polling preference");
-    let mut policy: ClaudePollingPolicy =
-        journal::read(journal, CLAUDE_POLLING_KEY)?.unwrap_or_default();
-    policy.interval_seconds = clamp_claude_interval(policy.interval_seconds);
-    Ok(policy)
+    let Some(stored): Option<StoredClaudePolling> = journal::read(journal, CLAUDE_POLLING_KEY)?
+    else {
+        return Ok(ClaudePollingPolicy::default());
+    };
+    Ok(ClaudePollingPolicy {
+        enabled: stored.consented && stored.enabled,
+        interval_seconds: clamp_claude_interval(stored.interval_seconds),
+    })
 }
 
 pub fn set_claude_polling_policy(
@@ -91,7 +112,12 @@ pub fn set_claude_polling_policy(
         enabled: policy.enabled,
         interval_seconds: clamp_claude_interval(policy.interval_seconds),
     };
-    journal.record(&[journal::put(CLAUDE_POLLING_KEY.to_owned(), &normalized)?])?;
+    let stored = StoredClaudePolling {
+        enabled: normalized.enabled,
+        interval_seconds: normalized.interval_seconds,
+        consented: true,
+    };
+    journal.record(&[journal::put(CLAUDE_POLLING_KEY.to_owned(), &stored)?])?;
     orbist_trace::event!(
         "account.claude_polling_updated",
         "enabled": normalized.enabled,
@@ -336,11 +362,52 @@ mod tests {
     }
 
     #[test]
-    fn claude_interval_clamps_into_safe_bounds() {
+    fn claude_interval_snaps_to_offered_choices_and_defaults_off() {
+        let default = ClaudePollingPolicy::default();
+        assert!(!default.enabled);
+        assert!(CLAUDE_POLL_INTERVALS.contains(&default.interval_seconds));
         assert_eq!(clamp_claude_interval(0), DEFAULT_CLAUDE_POLL_SECONDS);
-        assert_eq!(clamp_claude_interval(5), MIN_CLAUDE_POLL_SECONDS);
+        assert_eq!(clamp_claude_interval(5), 60);
+        assert_eq!(clamp_claude_interval(120), 60);
+        assert_eq!(clamp_claude_interval(180), 300);
         assert_eq!(clamp_claude_interval(300), 300);
-        assert_eq!(clamp_claude_interval(99_999), MAX_CLAUDE_POLL_SECONDS);
+        assert_eq!(clamp_claude_interval(99_999), 1800);
+        for raw in [0, 1, 60, 120, 299, 300, 600, 900, 1350, 1800, 3600, 99_999] {
+            assert!(CLAUDE_POLL_INTERVALS.contains(&clamp_claude_interval(raw)));
+        }
+    }
+
+    #[test]
+    fn legacy_claude_polling_without_consent_stays_off_after_upgrade() {
+        use orbist_store::Store;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&dir.path().join("orbist.redb")).unwrap();
+        store
+            .record(&[journal::put(
+                CLAUDE_POLLING_KEY.to_owned(),
+                &serde_json::json!({ "enabled": true, "interval_seconds": 120 }),
+            )
+            .unwrap()])
+            .unwrap();
+        let loaded = claude_polling_policy(&store).unwrap();
+        assert!(!loaded.enabled);
+        assert!(CLAUDE_POLL_INTERVALS.contains(&loaded.interval_seconds));
+        assert!(!may_fetch_claude_usage(false, loaded));
+
+        let saved = set_claude_polling_policy(
+            &mut store,
+            ClaudePollingPolicy {
+                enabled: true,
+                interval_seconds: 120,
+            },
+        )
+        .unwrap();
+        assert!(saved.enabled);
+        assert!(CLAUDE_POLL_INTERVALS.contains(&saved.interval_seconds));
+        let reloaded = claude_polling_policy(&store).unwrap();
+        assert!(reloaded.enabled);
+        assert_eq!(reloaded.interval_seconds, saved.interval_seconds);
     }
 }
 
@@ -372,6 +439,12 @@ mod proofs {
         let clamped = clamp_claude_interval(raw);
         assert!(clamped >= MIN_CLAUDE_POLL_SECONDS);
         assert!(clamped <= MAX_CLAUDE_POLL_SECONDS);
+        assert!(
+            clamped == CLAUDE_POLL_INTERVALS[0]
+                || clamped == CLAUDE_POLL_INTERVALS[1]
+                || clamped == CLAUDE_POLL_INTERVALS[2]
+                || clamped == CLAUDE_POLL_INTERVALS[3]
+        );
     }
 
     #[kani::proof]

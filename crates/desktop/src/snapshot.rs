@@ -249,6 +249,14 @@ fn settings_state(name: &str) -> Option<State> {
             });
             state.tab = None;
         }
+        if name == "settings-usage-savings" {
+            state.workspace = FixtureWorkspace::sample();
+            state.prepare = Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Usage, window, cx);
+                shell.run_setting(&Intent::SavingsSource(2), window, cx);
+            });
+            state.tab = None;
+        }
         if name == "settings-usage-drill" {
             state.workspace = FixtureWorkspace::sample();
             state.prepare = Some(|shell, window, cx| {

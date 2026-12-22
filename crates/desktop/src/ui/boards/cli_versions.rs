@@ -221,40 +221,35 @@ fn cli_row(entry: &CliVersionRow, cx: &mut Context<Shell>) -> AnyElement {
             div()
                 .w_full()
                 .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_x(px(10.0))
-                .gap_y(px(6.0))
+                .flex_col()
+                .gap(px(6.0))
                 .child(
                     div()
-                        .min_w(px(120.0))
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .text_size(size_of(13.5))
-                                        .text_color(theme::text())
-                                        .child(entry.provider.clone()),
-                                )
-                                .children(status_badges(entry)),
-                        )
-                        .child(quiet(versions))
-                        .child(quiet(method)),
-                )
-                .child(
-                    div()
+                        .w_full()
                         .flex()
                         .flex_wrap()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap_x(px(12.0))
+                        .gap_y(px(6.0))
+                        .child(
+                            div()
+                                .text_size(size_of(13.5))
+                                .text_color(theme::text())
+                                .flex_none()
+                                .child(entry.provider.clone()),
+                        )
+                        .children(status_badges(entry)),
+                )
+                .child(quiet(versions))
+                .child(quiet(method))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_x(px(12.0))
+                        .gap_y(px(6.0))
                         .children(action_controls(entry, cx)),
                 ),
         )

@@ -506,3 +506,61 @@ fn tracks_cli_versions_independently_per_host() {
     assert!(!builder.update_plan.runnable);
     assert_eq!(builder.active_sessions, 1);
 }
+
+#[test]
+fn update_persists_recheck_pending_and_hold_before_running() {
+    use orbist_engine::execution::cli_versions::{
+        begin_harness_update, finish_harness_update, is_cli_updating,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let store_path = dir.path().join("orbist.redb");
+    let mut store = Store::open(&store_path).unwrap();
+    let ops = FakeCliHost::new("2.0.0", "2.1.0", CliInstallMethod::Direct, true);
+    let request = CliUpdateRequest {
+        host: "laptop",
+        harness: Harness::Claude,
+        accounts: &[],
+        active_sessions: 0,
+        offline: false,
+        now: 100,
+    };
+    let pending = begin_harness_update(&mut store, request, &ops)
+        .unwrap()
+        .expect("update allowed when idle");
+    // Simulate a crash/restart before finish_harness_update runs.
+    drop(store);
+    let mut reopened = Store::open(&store_path).unwrap();
+    assert!(
+        load_cli_status(&reopened, "laptop", Harness::Claude)
+            .unwrap()
+            .is_some_and(|s| s.recheck_pending)
+    );
+    assert!(is_cli_updating(&reopened, "laptop", Harness::Claude).unwrap());
+
+    // While hold is active, a second update attempt is blocked atomically.
+    let blocked = update_harness_cli(
+        &mut reopened,
+        CliUpdateRequest {
+            now: 200,
+            ..request
+        },
+        &ops,
+    )
+    .unwrap();
+    assert!(!blocked.updated);
+    assert!(matches!(blocked.gate, UpdateGate::Busy { .. }));
+
+    // Completing with an error releases the hold while keeping recheck_pending.
+    let outcome = finish_harness_update(
+        &mut reopened,
+        request,
+        pending,
+        Err("simulated crash".into()),
+        &ops,
+    )
+    .unwrap();
+    assert!(!outcome.updated);
+    assert!(outcome.status.recheck_pending);
+    assert!(!is_cli_updating(&reopened, "laptop", Harness::Claude).unwrap());
+}

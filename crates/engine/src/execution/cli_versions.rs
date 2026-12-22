@@ -10,6 +10,7 @@ use super::{
 use crate::journal;
 
 const PREFIX: &str = "cli-version/";
+const UPDATING_PREFIX: &str = "cli-updating/";
 const SLOTS: &str = "slot/";
 const ROLES: &str = "role/";
 const CODEX_SELF_UPDATE_MIN: (u64, u64, u64) = (0, 126, 0);
@@ -731,11 +732,80 @@ fn record_stopped_update(
     Ok(status)
 }
 
-pub fn update_harness_cli(
+fn updating_key(host: &str, harness: Harness) -> String {
+    orbist_trace::skip!("Pure journal key builder for in-progress CLI updates");
+    format!("{UPDATING_PREFIX}{host}/{}", harness_key(harness))
+}
+
+pub fn is_cli_updating(
+    journal: &impl Durable,
+    host: &str,
+    harness: Harness,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only check of whether a CLI update currently holds new work");
+    Ok(journal::read::<bool>(journal, &updating_key(host, harness))?.unwrap_or(false))
+}
+
+pub fn set_cli_updating(
+    journal: &mut impl Durable,
+    host: &str,
+    harness: Harness,
+    updating: bool,
+) -> Result<(), ReplicaError> {
+    let key = updating_key(host, harness);
+    let change = if updating {
+        journal::put(key, &true)?
+    } else {
+        journal::delete(key)
+    };
+    journal.record(&[change])?;
+    orbist_trace::event!(
+        "cli.update_hold_changed",
+        "host": host,
+        "harness": harness_key(harness),
+        "updating": updating
+    );
+    Ok(())
+}
+
+fn begin_cli_update_record(
+    journal: &mut impl Durable,
+    status: &HostCliStatus,
+) -> Result<bool, ReplicaError> {
+    let hold_key = updating_key(&status.host, status.harness);
+    if journal::read::<bool>(journal, &hold_key)?.unwrap_or(false) {
+        return Ok(false);
+    }
+    let status_key = format!("{PREFIX}{}/{}", status.host, harness_key(status.harness));
+    journal.record(&[
+        journal::put(status_key, status)?,
+        journal::put(hold_key, &true)?,
+    ])?;
+    orbist_trace::event!(
+        "cli.update_started",
+        "host": status.host,
+        "harness": harness_key(status.harness),
+        "recheck_pending": status.recheck_pending
+    );
+    Ok(true)
+}
+
+#[derive(Debug, Clone)]
+pub struct PendingCliUpdate {
+    previous: Option<HostCliStatus>,
+    installed: Option<String>,
+    available: Option<String>,
+    install_method: CliInstallMethod,
+    writable: bool,
+    pub update_plan: CliUpdatePlan,
+    pub gate: UpdateGate,
+}
+
+pub fn begin_harness_update(
     journal: &mut impl Durable,
     request: CliUpdateRequest<'_>,
     ops: &impl CliHostOps,
-) -> Result<CliUpdateOutcome, ReplicaError> {
+) -> Result<Result<PendingCliUpdate, CliUpdateOutcome>, ReplicaError> {
     let previous = load_cli_status(journal, request.host, request.harness)?;
     let installed = ops
         .installed_version(request.harness)
@@ -774,24 +844,77 @@ pub fn update_harness_cli(
             "harness": harness_key(request.harness),
             "active_sessions": request.active_sessions
         );
-        return Ok(CliUpdateOutcome {
+        return Ok(Err(CliUpdateOutcome {
             status,
             gate,
             updated: false,
-        });
+        }));
     }
-    if ops.run_update(request.harness, &update_plan).is_err() {
+    let pending_status = build_preserved_status(StatusUpdate {
+        previous: previous.as_ref(),
+        host: request.host,
+        harness: request.harness,
+        installed: installed.clone(),
+        available: available.clone(),
+        install_method,
+        writable,
+        update_plan: update_plan.clone(),
+        active_sessions: request.active_sessions,
+        broken_routes: check_routes(
+            journal,
+            request.harness,
+            installed.is_some(),
+            previous.as_ref().and_then(|s| s.login_ok),
+        )?,
+        checked_at: Some(request.now),
+        last_error: None,
+        recheck_pending: true,
+    });
+    if !begin_cli_update_record(journal, &pending_status)? {
+        return Ok(Err(CliUpdateOutcome {
+            status: pending_status,
+            gate: UpdateGate::Busy {
+                active_sessions: request.active_sessions.max(1),
+            },
+            updated: false,
+        }));
+    }
+    Ok(Ok(PendingCliUpdate {
+        previous,
+        installed,
+        available,
+        install_method,
+        writable,
+        update_plan,
+        gate,
+    }))
+}
+
+pub fn finish_harness_update(
+    journal: &mut impl Durable,
+    request: CliUpdateRequest<'_>,
+    pending: PendingCliUpdate,
+    run_result: Result<(), String>,
+    ops: &impl CliHostOps,
+) -> Result<CliUpdateOutcome, ReplicaError> {
+    set_cli_updating(journal, request.host, request.harness, false)?;
+    if let Err(err) = run_result {
+        let message = if err.trim().is_empty() {
+            "CLI update failed".to_owned()
+        } else {
+            err
+        };
         let status = record_stopped_update(
             journal,
             StoppedUpdate {
-                previous: previous.as_ref(),
+                previous: pending.previous.as_ref(),
                 request,
-                installed,
-                available,
-                install_method,
-                writable,
-                update_plan,
-                last_error: Some("CLI update failed".to_owned()),
+                installed: pending.installed,
+                available: pending.available,
+                install_method: pending.install_method,
+                writable: pending.writable,
+                update_plan: pending.update_plan,
+                last_error: Some(message),
                 recheck_pending: true,
             },
         )?;
@@ -802,7 +925,7 @@ pub fn update_harness_cli(
         );
         return Ok(CliUpdateOutcome {
             status,
-            gate,
+            gate: pending.gate,
             updated: false,
         });
     }
@@ -824,9 +947,23 @@ pub fn update_harness_cli(
     )?;
     Ok(CliUpdateOutcome {
         status,
-        gate,
+        gate: pending.gate,
         updated: true,
     })
+}
+
+pub fn update_harness_cli(
+    journal: &mut impl Durable,
+    request: CliUpdateRequest<'_>,
+    ops: &impl CliHostOps,
+) -> Result<CliUpdateOutcome, ReplicaError> {
+    orbist_trace::skip!("begin_harness_update and finish_harness_update emit the lifecycle events");
+    let pending = match begin_harness_update(journal, request, ops)? {
+        Ok(pending) => pending,
+        Err(outcome) => return Ok(outcome),
+    };
+    let run_result = ops.run_update(request.harness, &pending.update_plan);
+    finish_harness_update(journal, request, pending, run_result, ops)
 }
 
 pub fn probe_host_status(

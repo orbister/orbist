@@ -224,6 +224,19 @@ fn recent_overview(board: &UsageBoard, scope: &str) -> AnyElement {
         .gap(px(12.0))
         .child(super::quiet(tr!("Work: {scope}", scope = scope)))
         .child(div().flex().flex_wrap().gap(px(16.0)).children(periods))
+        .children(board.undated.as_ref().map(|amount| {
+            let cost = if amount.cost_kind == CostKind::Unknown {
+                tr!("cost unavailable").to_owned()
+            } else {
+                dollar_label(amount)
+            };
+            let line = tr!(
+                "Date unknown: {tokens} tokens · {cost}",
+                tokens = amount.tokens,
+                cost = cost
+            );
+            super::label(line.clone()).child(mono(line, 12.5).text_color(theme::muted()))
+        }))
         .children(board.incomplete_dates.then(|| {
             super::quiet(tr!(
                 "Some usage has no date or a future date and is excluded from these totals."
@@ -257,12 +270,22 @@ fn totals(board: &UsageBoard, view: UsageView) -> AnyElement {
     } else {
         tr!("Per task: {a0}", a0 = board.per_task.tokens)
     };
+    let days_note = match board.covered_days {
+        0 => tr!("No dated days in period"),
+        1 => tr!("Over 1 day with data"),
+        n => tr!("Over {n} days with data", n = n),
+    };
     let figures = [
-        (tr!("Total"), total, &board.total),
-        (tr!("Per day"), per_day_spoken, &board.per_day),
-        (tr!("Per task"), per_task_spoken, &board.per_task),
+        (tr!("Total"), total, &board.total, None),
+        (
+            tr!("Per day"),
+            per_day_spoken,
+            &board.per_day,
+            Some(days_note),
+        ),
+        (tr!("Per task"), per_task_spoken, &board.per_task, None),
     ]
-    .map(|(name, spoken, amount)| {
+    .map(|(name, spoken, amount, note)| {
         let tag = view.dollars.then(|| cost_tag(amount.cost_kind)).flatten();
         control(SharedString::from(spoken.clone()), Role::Group, spoken)
             .flex_1()
@@ -271,6 +294,7 @@ fn totals(board: &UsageBoard, view: UsageView) -> AnyElement {
             .gap(px(8.0))
             .child(heading(name))
             .child(mono(amount.shown(view.dollars).to_owned(), 24.0))
+            .children(note.map(super::quiet))
             .children(tag.map(|tag| super::quiet(tag.to_owned())))
     });
     let provenance = [
@@ -280,6 +304,14 @@ fn totals(board: &UsageBoard, view: UsageView) -> AnyElement {
                 "{tokens} tokens",
                 tokens = board.breakdown.subscription_tokens
             ),
+        ),
+        (
+            tr!("API-charged usage"),
+            tr!("{tokens} tokens", tokens = board.breakdown.api_tokens),
+        ),
+        (
+            tr!("Unknown billing"),
+            tr!("{tokens} tokens", tokens = board.breakdown.unknown_tokens),
         ),
         (
             tr!("Reported API charges"),
@@ -945,16 +977,29 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
     if let Some(as_of) = &board.stale_as_of {
         let stale_label = tr!("Readings stale");
         let as_of_label = tr!("as of {a0}", a0 = as_of);
+        let enable_polling = (!board.offline)
+            .then_some(board.claude_polling)
+            .flatten()
+            .filter(|policy| !policy.enabled);
         body.push(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .text_size(size_of(12.0))
                 .text_color(theme::quiet())
                 .child(super::label(stale_label).child(mono(stale_label, 12.0)))
                 .child("·")
                 .child(super::label(as_of_label.clone()).child(mono(as_of_label, 12.0)))
+                .children(enable_polling.map(|policy| {
+                    super::outline(
+                        tr!("Turn on Claude usage polling"),
+                        tr!("Turn on Claude usage polling"),
+                        Intent::ClaudePolling(true, policy.interval_seconds),
+                        cx,
+                    )
+                }))
                 .into_any_element(),
         );
     }

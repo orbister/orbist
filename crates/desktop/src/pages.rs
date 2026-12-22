@@ -267,6 +267,9 @@ pub enum Intent {
     SaveAccount,
     CancelAccount,
     Account(String, AccountChange),
+    PromptDisconnect(String),
+    ConfirmDisconnect(String),
+    CancelDisconnect,
     Login {
         mode: String,
         account: Option<String>,
@@ -408,6 +411,7 @@ pub struct PageState {
     pub settings_error: Option<String>,
     pub history_confirmation: Option<bool>,
     pub account_edit: Option<(String, orbist_protocol::local::AccountSetting)>,
+    pub confirm_disconnect: Option<String>,
     pub custom_endpoint: bool,
     pub pi_provider: Option<&'static str>,
     pub vault_notice: Option<String>,
@@ -455,6 +459,7 @@ impl PageState {
     pub(crate) fn open(&mut self, tab: SettingsTab, sources: &dyn SettingsSources) {
         self.history_confirmation = None;
         self.account_edit = None;
+        self.confirm_disconnect = None;
         self.shown_models = None;
         self.custom_endpoint = false;
         self.vault_notice = None;
@@ -482,6 +487,7 @@ impl Default for PageState {
             settings_error: None,
             history_confirmation: None,
             account_edit: None,
+            confirm_disconnect: None,
             custom_endpoint: false,
             pi_provider: None,
             vault_notice: None,
@@ -945,7 +951,23 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             state.account_edit = None;
             state.settings_error = None;
         }
-        Intent::Account(id, change) => sources.change_account(id, *change),
+        Intent::Account(id, change) => {
+            if *change == AccountChange::Disconnect {
+                state.confirm_disconnect = Some(id.clone());
+            } else {
+                sources.change_account(id, *change);
+            }
+        }
+        Intent::PromptDisconnect(id) => {
+            state.confirm_disconnect = Some(id.clone());
+        }
+        Intent::ConfirmDisconnect(id) => {
+            state.confirm_disconnect = None;
+            sources.change_account(id, AccountChange::Disconnect);
+        }
+        Intent::CancelDisconnect => {
+            state.confirm_disconnect = None;
+        }
         Intent::RunLimits(limits) => state.settings_error = sources.set_limits(limits).err(),
         Intent::EndAccess(name) => state.settings_error = sources.end_access(name).err(),
         Intent::RoutingMode(..)

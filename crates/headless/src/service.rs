@@ -1776,12 +1776,17 @@ impl Service {
 }
 
 fn authorize_spawn(home: &mut Coordinator, task: &str) -> Result<(), Refusal> {
-    orbist_trace::skip!("Recheck project scope just before launch without exposing the login");
+    orbist_trace::skip!("Recheck project scope and CLI update hold just before launch");
     let run = desktop::runs(home)
         .map_err(|_| Refusal::Revoked)?
         .into_iter()
         .find(|r| r.task == task)
         .ok_or(Refusal::Revoked)?;
+    if desktop::cli_versions::is_harness_updating(home, execution::harness_for(&run.provider))
+        .unwrap_or(false)
+    {
+        return Err(Refusal::Revoked);
+    }
     execution::in_scope(&desktop::Journal(home), &run.account, task)
         .unwrap_or(false)
         .then_some(())

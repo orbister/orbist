@@ -100,6 +100,7 @@ pub struct Account {
     pub priority: u32,
     pub cap: Option<u32>,
     pub models: Vec<String>,
+    pub models_are_general: bool,
     pub cli_version: Option<String>,
     pub holder: Option<String>,
     pub machines: Vec<String>,
@@ -291,19 +292,22 @@ pub fn accounts(home: &Coordinator) -> Result<Vec<Account>, ReplicaError> {
             } else {
                 (None, false)
             };
-            let models = match journal::get::<Vec<String>>(
+            let (models, models_are_general) = match journal::get::<Vec<String>>(
                 home,
                 &format!("account-models/{}", sign_in.identity),
             )? {
-                Some(list) if !list.is_empty() => list,
-                _ => journal::get::<Vec<execution::Model>>(
-                    home,
-                    &format!("models/{}", sign_in.harness as u8),
-                )?
-                .unwrap_or_default()
-                .into_iter()
-                .map(|model| model.name)
-                .collect(),
+                Some(list) if !list.is_empty() => (list, false),
+                _ => (
+                    journal::get::<Vec<execution::Model>>(
+                        home,
+                        &format!("models/{}", sign_in.harness as u8),
+                    )?
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|model| model.name)
+                    .collect(),
+                    true,
+                ),
             };
             Ok(Account {
                 sign_in,
@@ -314,6 +318,7 @@ pub fn accounts(home: &Coordinator) -> Result<Vec<Account>, ReplicaError> {
                 priority,
                 cap,
                 models,
+                models_are_general,
                 cli_version,
                 holder,
                 machines,

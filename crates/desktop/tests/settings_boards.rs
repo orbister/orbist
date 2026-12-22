@@ -419,7 +419,7 @@ fn project_page_renames_tags_and_sets_rigor(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn accounts_show_origins_models_polling_and_shared_routing_limits(cx: &mut TestAppContext) {
-    let (_shell, cx) = open_settings(
+    let (shell, cx) = open_settings(
         cx,
         FixtureWorkspace::every_state(),
         SettingsTab::Intelligence,
@@ -445,17 +445,58 @@ fn accounts_show_origins_models_polling_and_shared_routing_limits(cx: &mut TestA
         common::bounds_of(&items, &format!("text:{label}"));
     }
     assert!(!seen(cx, "Update Claude on laptop"));
+
+    // Inspect models displays the account's actual models and Hide models removes them.
     click(cx, "Claude · Personal: More");
     click(cx, "Claude · Personal: Inspect models");
-    assert_seen(cx, &["Claude · Personal: Available models"]);
+    assert_seen(
+        cx,
+        &[
+            "Claude · Personal: Available models",
+            "claude-sonnet-5-5",
+            "claude-opus-4-6",
+        ],
+    );
     click(cx, "Claude · Personal: More");
     click(cx, "Claude · Personal: Hide models");
     assert!(!seen(cx, "Claude · Personal: Available models"));
-    click(cx, "Claude usage polling, on");
+    assert!(!seen(cx, "claude-opus-4-6"));
+
+    // Claude usage polling defaults OFF with an offered interval matching the real policy.
+    let initial_polling =
+        shell.read_with(cx, |shell, _| shell.sources().intelligence().claude_polling);
+    assert!(!initial_polling.enabled);
+    assert!(
+        orbist_engine::execution::CLAUDE_POLL_INTERVALS.contains(&initial_polling.interval_seconds)
+    );
+    assert_eq!(initial_polling.interval_seconds, 300);
     assert_seen(cx, &["Claude usage polling, off"]);
+    click(cx, "Claude usage polling, off");
+    assert_seen(cx, &["Claude usage polling, on"]);
+    assert!(shell.read_with(cx, |shell, _| {
+        shell.sources().intelligence().claude_polling.enabled
+    }));
+    click(cx, "Polling interval: 15m");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| {
+            shell
+                .sources()
+                .intelligence()
+                .claude_polling
+                .interval_seconds
+        }),
+        900
+    );
+
+    // Adding accounts creates distinct sign-in sessions.
     click(cx, "Add account: Claude");
     click(cx, "Add account: Codex");
-    assert_seen(cx, &["Add account: Claude", "Add account: Codex"]);
+    click(cx, "Refresh");
+    let sign_ins = shell.read_with(cx, |shell, _| shell.sources().intelligence().sign_ins);
+    assert_eq!(sign_ins.len(), 2);
+    assert_ne!(sign_ins[0].session, sign_ins[1].session);
+    assert_seen(cx, &["Claude · claude-1", "Codex · codex-2"]);
+
     click(cx, "Routing");
     assert_seen(cx, &["Account priority", "Claude · Personal: priority 2"]);
     click(cx, "Limits & safeguards");

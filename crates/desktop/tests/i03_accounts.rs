@@ -171,15 +171,31 @@ fn accounts_and_usage_share_independent_windows_and_separate_balances(cx: &mut T
             "Extra balance: 14.50 credits",
         ],
     );
+    // Live readers never emit quota windows for Cursor or Pi.
+    let accounts = shell.read_with(cx, |shell, _| shell.sources().intelligence().accounts);
+    for provider in ["Cursor", "Pi"] {
+        let acct = accounts
+            .iter()
+            .find(|a| a.provider == provider)
+            .expect("fixture provider account");
+        assert!(
+            acct.windows.is_empty(),
+            "{provider} must not invent windows"
+        );
+        assert_eq!(acct.used, None, "{provider} must not invent used percent");
+    }
     show_settings(&shell, cx, SettingsTab::Usage);
     assert_seen(
         cx,
         &[
             "Today · UTC: 1.3M tokens · $2.46, estimated",
             "Last 7 days · UTC: 2.1M tokens · $6.34, estimated",
-            "Subscription usage: 2.3M tokens",
+            "Subscription usage: 804k tokens",
+            "API-charged usage: 1.5M tokens",
+            "Unknown billing: 0 tokens",
             "Reported API charges: $3.02",
             "Estimated API cost: $4.02",
+            "Over 6 days with data",
             "Capacity & upcoming resets",
             "Fable weekly: 72% used, 50% expected, resets in 3d 12h",
             "Gemini weekly: 74% used, 40% expected, resets in 2d",
@@ -198,7 +214,8 @@ fn usage_filters_and_task_drill_in_preserve_filters(cx: &mut TestAppContext) {
         &[
             "Today · UTC: 1.3M tokens · $2.46, estimated",
             "Total: 2.3M tokens in 30 days",
-            "Subscription usage: 2.3M tokens",
+            "Subscription usage: 804k tokens",
+            "API-charged usage: 1.5M tokens",
             "Reported API charges: $3.02",
             "Estimated API cost: $4.02",
             "Gemini weekly: 74% used, 40% expected, resets in 2d",
@@ -212,7 +229,8 @@ fn usage_filters_and_task_drill_in_preserve_filters(cx: &mut TestAppContext) {
         &[
             "Today · UTC: 981k tokens · $0.62, reported",
             "Total: 981k tokens in 30 days",
-            "Subscription usage: 981k tokens",
+            "Subscription usage: 0 tokens",
+            "API-charged usage: 981k tokens",
             "Reported API charges: $0.62",
             "Estimated API cost: —",
             "5-hour session: 12% used, 20% expected, resets in 3d",
@@ -253,6 +271,7 @@ fn usage_filters_and_task_drill_in_preserve_filters(cx: &mut TestAppContext) {
         &[
             "Total: 96k tokens in 30 days",
             "Subscription usage: 96k tokens",
+            "API-charged usage: 0 tokens",
             "Reported API charges: —",
             "Estimated API cost: $0.22",
             "Gemini weekly: 74% used, 40% expected, resets in 2d",
@@ -354,11 +373,110 @@ fn remote_accounts_hide_custom_api_and_pi_key_chips(cx: &mut TestAppContext) {
     assert!(!common::seen(cx, "Base URL"));
 }
 
+struct LocaleGuard(&'static str);
+
+impl Drop for LocaleGuard {
+    fn drop(&mut self) {
+        orbist_desktop::locale::choose(self.0);
+    }
+}
+
+fn german_translations() -> std::collections::BTreeMap<String, String> {
+    let raw = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("locales/de.yml"),
+    )
+    .expect("de.yml");
+    raw.lines()
+        .filter(|line| line.starts_with('"'))
+        .flat_map(|line| {
+            serde_json::from_str::<std::collections::BTreeMap<String, String>>(&format!(
+                "{{{line}}}"
+            ))
+            .expect("quoted key and value")
+        })
+        .filter(|(k, v)| k != v && !k.contains('{') && k.len() >= 4)
+        .collect()
+}
+
+fn overlaps(a: gpui::Bounds<gpui::Pixels>, b: gpui::Bounds<gpui::Pixels>) -> bool {
+    let ax1 = a.origin.x + a.size.width;
+    let ay1 = a.origin.y + a.size.height;
+    let bx1 = b.origin.x + b.size.width;
+    let by1 = b.origin.y + b.size.height;
+    a.origin.x < bx1 && ax1 > b.origin.x && a.origin.y < by1 && ay1 > b.origin.y
+}
+
+#[gpui::test]
+fn disconnect_with_running_work_warns_before_confirming(cx: &mut TestAppContext) {
+    let workspace = FixtureWorkspace::sample();
+    workspace.set_account_running_tasks("Claude · Personal", vec!["ORB-10".into()]);
+    let (shell, cx) = open_settings(cx, workspace, SettingsTab::Intelligence);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(3600.0)));
+    click(cx, "Claude · Personal: More");
+    click(cx, "Claude · Personal: Advanced");
+    click(cx, "Claude · Personal: Disconnect");
+    assert_seen(
+        cx,
+        &[
+            "1 active task uses this account. Disconnecting removes it from new routing and prevents that run from resuming on this account.",
+            "Claude · Personal: Confirm disconnect",
+        ],
+    );
+    click(cx, "Cancel");
+    assert!(shell.read_with(cx, |shell, _| {
+        shell
+            .sources()
+            .intelligence()
+            .accounts
+            .iter()
+            .any(|a| a.id() == "Claude · Personal")
+    }));
+    click(cx, "Claude · Personal: Disconnect");
+    click(cx, "Claude · Personal: Confirm disconnect");
+    assert!(!shell.read_with(cx, |shell, _| {
+        shell
+            .sources()
+            .intelligence()
+            .accounts
+            .iter()
+            .any(|a| a.id() == "Claude · Personal")
+    }));
+}
+
 #[gpui::test]
 fn accounts_and_usage_contain_content_at_150_percent_and_long_locale(cx: &mut TestAppContext) {
+    let _guard = LocaleGuard("English");
     let (shell, cx) = open_settings(cx, FixtureWorkspace::crowded(), SettingsTab::Appearance);
     click(cx, "Size: 150%");
     orbist_desktop::locale::choose("Deutsch");
+    let de = german_translations();
+    let allow_english_exact: std::collections::BTreeSet<&str> = [
+        "Claude",
+        "Codex",
+        "Antigravity",
+        "Cursor",
+        "OpenRouter",
+        "First mate",
+        "Direct",
+        "Homebrew",
+        "Laptop",
+        "Studio-mac",
+        "Plus",
+        "Team",
+        "Work",
+        "Personal",
+        "Plan",
+        "Model",
+        "Cost",
+        "Token",
+        "Status",
+        "Limit",
+        "Update",
+        "Copy",
+        "Details",
+    ]
+    .into_iter()
+    .collect();
     let mut problems = Vec::new();
     for tab in [SettingsTab::Intelligence, SettingsTab::Usage] {
         show_settings(&shell, cx, tab);
@@ -368,25 +486,59 @@ fn accounts_and_usage_contain_content_at_150_percent_and_long_locale(cx: &mut Te
         ));
         let items = common::laid_out(cx);
         for (label, _) in &items {
-            for untranslated in [
-                "text:Plan",
-                "5-hour session",
-                "Weekly",
-                "Fable weekly",
-                "Claude 5-hour",
-                "Find a setting",
-                "Arbeit: All ",
-                "Subscription",
-                "this computer",
-            ] {
-                assert!(!label.contains(untranslated), "{tab:?}: {label}");
+            if let Some(visible) = label.strip_prefix("text:") {
+                let trimmed = visible.trim();
+                if !allow_english_exact.contains(trimmed)
+                    && let Some(translated) = de.get(trimmed)
+                {
+                    panic!("{tab:?}: untranslated visible text {trimmed:?} (de: {translated:?})");
+                }
             }
+            assert!(
+                !label.contains("credits"),
+                "{tab:?}: untranslated unit 'credits' in {label}"
+            );
             assert_ne!(label, "Arbeit: All");
         }
         problems.extend(common::containment_problems(
             cx,
             &format!("{tab:?}, Deutsch, 150%"),
         ));
+        if tab == SettingsTab::Intelligence {
+            cx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(9000.0)));
+            let wide = common::laid_out(cx);
+            let bounds = |text: &str| common::bounds_of(&wide, &format!("text:{text}"));
+            // Reset times align right under the amount column, never under the middle of the meter.
+            let used = bounds("48% verbraucht");
+            let reset = bounds("Zurücksetzung in 3h 10m");
+            assert!(
+                reset.origin.x >= used.origin.x - gpui::px(40.0),
+                "reset time fell left under meter: used={used:?} reset={reset:?}"
+            );
+            // Policy description uses full row width instead of squeezing beside the toggle.
+            let policy = bounds(
+                "Die Prüfung der Claude-Nutzung kann den Nutzungsendpunkt von Anthropic kontaktieren.",
+            );
+            assert!(
+                policy.size.width >= gpui::px(360.0),
+                "policy description squeezed: {policy:?}"
+            );
+            // CLI row badges and actions do not overlap or run together.
+            let cli_texts = [
+                "Update verfügbar",
+                "1 aktiv · geschützt",
+                "Aktive Sitzungen zum Aktualisieren beenden",
+            ];
+            let cli_boxes: Vec<_> = cli_texts.iter().map(|t| (*t, bounds(t))).collect();
+            for (i, (la, ba)) in cli_boxes.iter().enumerate() {
+                for (lb, bb) in &cli_boxes[i + 1..] {
+                    assert!(
+                        !overlaps(*ba, *bb),
+                        "CLI texts overlap: {la:?}={ba:?} and {lb:?}={bb:?}"
+                    );
+                }
+            }
+        }
         if tab == SettingsTab::Usage {
             cx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(9000.0)));
             let wide = common::laid_out(cx);
@@ -416,6 +568,5 @@ fn accounts_and_usage_contain_content_at_150_percent_and_long_locale(cx: &mut Te
             }
         }
     }
-    orbist_desktop::locale::choose("English");
     assert!(problems.is_empty(), "{problems:#?}");
 }

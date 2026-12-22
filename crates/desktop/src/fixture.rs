@@ -269,6 +269,11 @@ impl FixtureWorkspace {
         self.settings_data.set_intelligence_remote(remote);
     }
 
+    pub fn set_account_running_tasks(&self, id: &str, tasks: Vec<String>) {
+        orbist_trace::skip!("Test fixture attaches active tasks to an account");
+        self.settings_data.set_account_running_tasks(id, tasks);
+    }
+
     #[must_use]
     pub fn sample() -> Self {
         orbist_trace::skip!("Builds an in-memory fixture workspace without runtime transitions");

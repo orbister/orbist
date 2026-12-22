@@ -470,46 +470,60 @@ pub(super) fn window_row(id_prefix: &str, window: &QuotaWindowView) -> AnyElemen
     )
     .w_full()
     .flex()
-    .flex_wrap()
-    .items_center()
-    .gap_x(px(12.0))
-    .gap_y(px(4.0))
+    .flex_col()
+    .gap(px(4.0))
     .child(
         div()
-            .w(size_of(162.0))
-            .min_w(size_of(130.0))
-            .text_size(size_of(12.0))
-            .text_color(theme::muted())
-            .child(name),
+            .w_full()
+            .flex()
+            .items_center()
+            .gap_x(px(12.0))
+            .child(
+                div()
+                    .w(size_of(162.0))
+                    .min_w(size_of(120.0))
+                    .flex_none()
+                    .text_size(size_of(12.0))
+                    .text_color(theme::muted())
+                    .child(name),
+            )
+            .child(window_meter(window, fill))
+            .child(
+                mono(remaining, 12.0)
+                    .flex_none()
+                    .text_color(if window.exhausted {
+                        theme::lava()
+                    } else if window.stale {
+                        theme::quiet()
+                    } else {
+                        theme::text()
+                    }),
+            ),
     )
-    .child(window_meter(window, fill))
     .child(
-        mono(remaining, 12.0)
-            .w(px(124.0))
-            .flex_none()
-            .text_color(if window.exhausted {
-                theme::lava()
-            } else if window.stale {
-                theme::quiet()
-            } else {
-                theme::text()
-            }),
+        div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_end()
+            .gap_x(px(10.0))
+            .gap_y(px(2.0))
+            .child(
+                mono(reset_label(window.reset.as_deref()), 11.5)
+                    .flex_none()
+                    .text_color(theme::quiet()),
+            )
+            .children(status.map(|state| {
+                mono(state.to_owned(), 11.0)
+                    .flex_none()
+                    .text_color(if window.exhausted {
+                        theme::lava()
+                    } else {
+                        theme::ember()
+                    })
+            })),
     )
-    .child(
-        mono(reset_label(window.reset.as_deref()), 11.5)
-            .min_w(size_of(136.0))
-            .flex_none()
-            .text_color(theme::quiet()),
-    )
-    .children(status.map(|state| {
-        mono(state.to_owned(), 11.0)
-            .flex_none()
-            .text_color(if window.exhausted {
-                theme::lava()
-            } else {
-                theme::ember()
-            })
-    }))
     .into_any_element()
 }
 
@@ -517,7 +531,10 @@ pub(super) fn balance_lines(balances: &[String]) -> Vec<AnyElement> {
     orbist_trace::skip!("Renders extra usage and credit balances separately from percentages");
     balances
         .iter()
-        .map(|line| {
+        .map(|raw| {
+            let line = raw
+                .strip_suffix(" credits")
+                .map_or_else(|| raw.clone(), |num| format!("{num} {}", tr!("credits")));
             let text = tr!("Extra balance");
             let spoken = format!("{text}: {line}");
             control(
@@ -530,7 +547,7 @@ pub(super) fn balance_lines(balances: &[String]) -> Vec<AnyElement> {
             .gap(px(6.0))
             .text_size(size_of(11.5))
             .child(quiet(text))
-            .child(mono(line.clone(), 11.5).text_color(theme::muted()))
+            .child(mono(line, 11.5).text_color(theme::muted()))
             .into_any_element()
         })
         .collect()
@@ -658,6 +675,13 @@ fn models_panel(account: &Account) -> AnyElement {
     .pr(px(16.0))
     .pb(px(10.0))
     .child(heading(tr!("Available models")))
+    .children(
+        (account.models_are_general && !account.models.is_empty()).then(|| {
+            quiet(tr!(
+                "Showing the CLI's general model list, not account-specific models."
+            ))
+        }),
+    )
     .child(if account.models.is_empty() {
         quiet(tr!(
             "No models reported yet. Refresh this account to inspect available models."
@@ -705,7 +729,69 @@ fn account_windows_block(id: &str, account: &Account, spoken: String) -> Option<
     )
 }
 
-fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+fn disconnect_confirmation(account: &Account, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Confirms disconnecting an account and explains impact on active work");
+    let id = account.id();
+    let count = account.running_tasks.len();
+    let message = match count {
+        0 => tr!("Disconnect this account? New work will no longer be routed to it.").to_owned(),
+        1 => tr!(
+            "1 active task uses this account. Disconnecting removes it from new routing and prevents that run from resuming on this account."
+        )
+        .to_owned(),
+        n => tr!(
+            "{count} active tasks use this account. Disconnecting removes it from new routing and prevents those runs from resuming on this account.",
+            count = n
+        ),
+    };
+    control(
+        gpui::SharedString::from(format!("confirm-disconnect-{id}")),
+        gpui::Role::Group,
+        message.clone(),
+    )
+    .w_full()
+    .flex()
+    .flex_col()
+    .gap(px(8.0))
+    .pl(px(62.0))
+    .pr(px(16.0))
+    .pb(px(12.0))
+    .child(
+        div()
+            .text_size(size_of(12.5))
+            .text_color(theme::lava())
+            .child(message),
+    )
+    .child(
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(px(8.0))
+            .child(outline(
+                tr!("Cancel"),
+                tr!("Cancel"),
+                Intent::CancelDisconnect,
+                cx,
+            ))
+            .child(
+                outline(
+                    tr!("{id}: Confirm disconnect", id = id),
+                    tr!("Confirm disconnect"),
+                    Intent::ConfirmDisconnect(id),
+                    cx,
+                )
+                .text_color(theme::lava()),
+            ),
+    )
+    .into_any_element()
+}
+
+fn account_row(
+    account: &Account,
+    board: &IntelligenceBoard,
+    state: &PageState,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
     let id = account.id();
     let others = if account.machines.is_empty() {
         tr!("None").to_owned()
@@ -730,6 +816,12 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
         .as_deref()
         .is_some_and(|name| name == menu || name == format!("advanced-{id}"));
     let has_windows = !account.windows.is_empty();
+    let show_pace = !has_windows && account.used.is_some();
+    let stale_claude_off = account.provider == "Claude"
+        && !board.offline
+        && !board.claude_polling.enabled
+        && account.windows.iter().any(|w| w.stale);
+    let confirming_disconnect = state.confirm_disconnect.as_deref() == Some(id.as_str());
     div()
         .flex()
         .flex_col()
@@ -738,7 +830,7 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
                 .flex_wrap()
                 .child(mark(&account.provider, account.active))
                 .child(account_identity_block(account))
-                .children((!has_windows).then(|| {
+                .children(show_pace.then(|| {
                     control(
                         gpui::SharedString::from(spoken.clone()),
                         gpui::Role::Image,
@@ -750,7 +842,7 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
                     .child(pace(account))
                     .into_any_element()
                 }))
-                .children((!has_windows).then(|| {
+                .children(show_pace.then(|| {
                     mono(
                         account.used.map_or_else(
                             || tr!("unavailable").to_owned(),
@@ -762,7 +854,7 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
                     .flex_none()
                     .into_any_element()
                 }))
-                .children((!has_windows).then(|| {
+                .children(show_pace.then(|| {
                     mono(reset_label(account.reset.as_deref()), 12.0)
                         .min_w(size_of(136.0))
                         .flex_none()
@@ -793,7 +885,25 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
                 ),
         )
         .children(account_windows_block(&id, account, spoken.clone()))
+        .children(stale_claude_off.then(|| {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .pl(px(62.0))
+                .pr(px(16.0))
+                .pb(px(8.0))
+                .child(outline(
+                    tr!("Turn on Claude usage polling"),
+                    tr!("Turn on Claude usage polling"),
+                    Intent::ClaudePolling(true, board.claude_polling.interval_seconds),
+                    cx,
+                ))
+                .into_any_element()
+        }))
         .children(open.then(|| detail_line(&id, details)))
+        .children(confirming_disconnect.then(|| disconnect_confirmation(account, cx)))
         .children(
             account
                 .native_identity_changed
@@ -859,7 +969,7 @@ fn providers(
                 .accounts
                 .iter()
                 .filter(|account| account.provider == name)
-                .map(|account| account_row(account, state, cx))
+                .map(|account| account_row(account, board, state, cx))
                 .collect();
             div()
                 .flex()
@@ -1260,10 +1370,12 @@ fn claude_polling_section(board: &IntelligenceBoard, cx: &mut Context<Shell>) ->
     orbist_trace::skip!("Renders Claude usage polling consent and interval controls");
     let intervals = orbist_engine::execution::CLAUDE_POLL_INTERVALS;
     let labels = [tr!("1m"), tr!("5m"), tr!("15m"), tr!("30m")];
+    let normalized =
+        orbist_engine::execution::clamp_claude_interval(board.claude_polling.interval_seconds);
     let selected = intervals
         .iter()
-        .position(|&secs| secs == board.claude_polling.interval_seconds)
-        .unwrap_or(0);
+        .position(|&secs| secs == normalized)
+        .unwrap_or(1);
     let choices = labels
         .into_iter()
         .zip(intervals)
@@ -1277,21 +1389,46 @@ fn claude_polling_section(board: &IntelligenceBoard, cx: &mut Context<Shell>) ->
     let toggle = switch(
         tr!("Claude usage polling"),
         board.claude_polling.enabled,
-        Intent::ClaudePolling(
-            !board.claude_polling.enabled,
-            board.claude_polling.interval_seconds,
-        ),
+        Intent::ClaudePolling(!board.claude_polling.enabled, normalized),
         cx,
     );
     let interval = segmented(tr!("Polling interval"), choices, selected, cx);
+    let policy_row = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .px(px(16.0))
+        .py(px(12.0))
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.0))
+                        .min_w_0()
+                        .child(super::super::common::glyph("usage", 16.0, theme::muted()))
+                        .child(
+                            div()
+                                .text_size(size_of(14.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .child(tr!("Claude usage polling")),
+                        ),
+                )
+                .child(toggle),
+        )
+        .child(div().w_full().pl(px(28.0)).child(quiet(tr!(
+            "Checking Claude usage may contact Anthropic's usage endpoint."
+        ))))
+        .into_any_element();
     let mut rows = vec![
-        lined(
-            "usage",
-            tr!("Claude usage polling"),
-            tr!("Checking Claude usage may contact Anthropic's usage endpoint."),
-            tr!("Claude usage polling").to_owned(),
-            vec![toggle],
-        ),
+        policy_row,
         lined(
             "clock",
             tr!("Polling interval"),
@@ -2381,6 +2518,8 @@ mod tests {
             priority: 0,
             cap: None,
             models: Vec::new(),
+            models_are_general: false,
+            running_tasks: Vec::new(),
             holder: None,
             first_mate: false,
             used: None,

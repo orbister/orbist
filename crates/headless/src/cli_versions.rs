@@ -5,8 +5,12 @@ use std::{
     io::Read,
     path::Path,
     process::{Command, Stdio},
-    sync::Arc,
-    time::Duration,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
 };
 
 use orbist_engine::{
@@ -27,6 +31,8 @@ use serde_json::json;
 use crate::service::Service;
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
+const UPDATE_TIMEOUT: Duration = Duration::from_secs(120);
+const UPDATE_POLL_INTERVAL: Duration = Duration::from_millis(20);
 const MAX_RELEASE_BYTES: u64 = 64 * 1024;
 
 pub(crate) struct RealCliHost {
@@ -34,6 +40,8 @@ pub(crate) struct RealCliHost {
     transport: Arc<dyn QuotaTransport>,
     allow_network: bool,
     allow_claude_usage: bool,
+    update_timeout: Duration,
+    cancel: Arc<AtomicBool>,
     snapshots: RefCell<BTreeMap<(Harness, String), Result<HarnessSnapshot, String>>>,
 }
 
@@ -50,8 +58,22 @@ impl RealCliHost {
             transport,
             allow_network,
             allow_claude_usage,
+            update_timeout: UPDATE_TIMEOUT,
+            cancel: Arc::new(AtomicBool::new(false)),
             snapshots: RefCell::new(BTreeMap::new()),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_update_controls(
+        mut self,
+        timeout: Duration,
+        cancel: Arc<AtomicBool>,
+    ) -> Self {
+        orbist_trace::skip!("Test helper configuring CLI update timeout and cancel flag");
+        self.update_timeout = timeout;
+        self.cancel = cancel;
+        self
     }
 
     fn snapshot(&self, harness: Harness, account: &str) -> Result<HarnessSnapshot, String> {
@@ -90,17 +112,38 @@ fn dir_writable(path: &Path) -> bool {
     }
 }
 
+fn has_http_auth_status(lower: &str) -> bool {
+    orbist_trace::skip!("Checks for explicit HTTP 401 or 403 auth status tokens");
+    let tokens: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect();
+    tokens.windows(2).any(|pair| {
+        matches!(pair[0], "http" | "status" | "code" | "error") && matches!(pair[1], "401" | "403")
+    }) || tokens.windows(2).any(|pair| {
+        (pair[0] == "401" && pair[1] == "unauthorized")
+            || (pair[0] == "403" && pair[1] == "forbidden")
+    })
+}
+
 fn looks_like_auth_failure(message: &str) -> bool {
-    orbist_trace::skip!("Pure substring classification for CLI auth errors");
-    let lower = message.to_ascii_lowercase();
-    lower.contains("unauthorized")
-        || lower.contains("401")
-        || lower.contains("sign in")
-        || lower.contains("signed out")
-        || lower.contains("login")
-        || lower.contains("expired")
-        || lower.contains("not authenticated")
-        || lower.contains("invalid token")
+    orbist_trace::skip!("Pure status-code and exact provider error code check for CLI auth errors");
+    let lower = message.trim().to_ascii_lowercase();
+    if has_http_auth_status(&lower) {
+        return true;
+    }
+    const EXACT_CODES: [&str; 9] = [
+        "invalid_api_key",
+        "invalid_grant",
+        "authentication_error",
+        "unauthorized_client",
+        "token_expired",
+        "invalid_token",
+        "not_authenticated",
+        "oauth token revoked",
+        "missing bearer",
+    ];
+    EXACT_CODES.iter().any(|code| lower.contains(code))
 }
 
 fn release_url(harness: Harness, method: CliInstallMethod) -> Option<&'static str> {
@@ -190,13 +233,35 @@ impl CliHostOps for RealCliHost {
         if let Some(path) = self.programs.launch_path() {
             command.env("PATH", path);
         }
-        let status = command
+        let mut child = command
             .args(&plan.args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status()
+            .spawn()
             .map_err(|_| "Could not run CLI update".to_owned())?;
+        let started = Instant::now();
+        let status = loop {
+            if self.cancel.load(Ordering::Relaxed) {
+                let _ = child.kill();
+                let _ = child.wait();
+                orbist_trace::event!("cli.update_cancelled", "harness": format!("{harness:?}"));
+                return Err("CLI update cancelled".to_owned());
+            }
+            if started.elapsed() >= self.update_timeout {
+                let _ = child.kill();
+                let _ = child.wait();
+                orbist_trace::event!("cli.update_timed_out", "harness": format!("{harness:?}"));
+                return Err("CLI update timed out".to_owned());
+            }
+            match child
+                .try_wait()
+                .map_err(|_| "Could not monitor CLI update".to_owned())?
+            {
+                Some(status) => break status,
+                None => thread::sleep(UPDATE_POLL_INTERVAL),
+            }
+        };
         if !status.success() {
             return Err("CLI update failed".to_owned());
         }
@@ -366,11 +431,96 @@ mod tests {
     }
 
     #[test]
-    fn auth_failure_classification_flags_login_errors() {
+    fn auth_failure_classification_uses_status_codes_and_exact_errors() {
         assert!(looks_like_auth_failure("401 Unauthorized"));
-        assert!(looks_like_auth_failure("Please sign in again"));
-        assert!(looks_like_auth_failure("token expired"));
+        assert!(looks_like_auth_failure("HTTP 401 from provider"));
+        assert!(looks_like_auth_failure("status: 403"));
+        assert!(looks_like_auth_failure("error: invalid_api_key"));
+        assert!(looks_like_auth_failure("authentication_error"));
+        assert!(looks_like_auth_failure("invalid_grant"));
+        assert!(looks_like_auth_failure("token_expired"));
+        assert!(!looks_like_auth_failure("login page returned 503"));
+        assert!(!looks_like_auth_failure("failed to parse login URL"));
+        assert!(!looks_like_auth_failure("cache expired before read"));
         assert!(!looks_like_auth_failure("connection reset by peer"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hanging_cli_update_times_out_and_supports_cancel_with_recheck_pending() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("claude");
+        let script = "#!/bin/sh\nif [ \"$1\" = \"update\" ]; then sleep 30; exit 0; fi\necho \"2.0.0 (Claude Code)\"\n";
+        fs::write(&bin, script).unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let programs = Programs::confined(dir.path(), dir.path());
+        let transport = Arc::new(FakeTransport {
+            result: Err("connection reset by peer".into()),
+        });
+        let cancel = Arc::new(AtomicBool::new(false));
+        let ops = RealCliHost::new(programs.clone(), Arc::clone(&transport), true, true)
+            .with_update_controls(Duration::from_millis(120), Arc::clone(&cancel));
+        let plan = CliUpdatePlan {
+            runnable: true,
+            program: Some("claude".into()),
+            args: vec!["update".into()],
+            manual_command: "claude update".into(),
+            note: None,
+        };
+        let store_path = dir.path().join("orbist.redb");
+        let mut store = orbist_store::Store::open(&store_path).unwrap();
+        let outcome = orbist_engine::execution::cli_versions::update_harness_cli(
+            &mut store,
+            orbist_engine::execution::cli_versions::CliUpdateRequest {
+                host: "laptop",
+                harness: Harness::Claude,
+                accounts: &[],
+                active_sessions: 0,
+                offline: false,
+                now: 100,
+            },
+            &ops,
+        )
+        .unwrap();
+        assert!(!outcome.updated);
+        assert_eq!(
+            outcome.status.last_error.as_deref(),
+            Some("CLI update timed out")
+        );
+        assert!(outcome.status.recheck_pending);
+        assert!(
+            !orbist_engine::execution::cli_versions::is_cli_updating(
+                &store,
+                "laptop",
+                Harness::Claude
+            )
+            .unwrap()
+        );
+
+        drop(store);
+        let reopened = orbist_store::Store::open(&store_path).unwrap();
+        let saved = orbist_engine::execution::cli_versions::load_cli_status(
+            &reopened,
+            "laptop",
+            Harness::Claude,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(saved.recheck_pending);
+
+        let cancel2 = Arc::new(AtomicBool::new(false));
+        let cancel_trigger = Arc::clone(&cancel2);
+        let ops2 = RealCliHost::new(programs, transport, true, true)
+            .with_update_controls(Duration::from_secs(10), cancel2);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(80));
+            cancel_trigger.store(true, Ordering::Relaxed);
+        });
+        let err = ops2.run_update(Harness::Claude, &plan).unwrap_err();
+        assert_eq!(err, "CLI update cancelled");
     }
 
     #[cfg(unix)]

@@ -642,6 +642,8 @@ pub enum Tone {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CostBreakdown {
     pub subscription_tokens: String,
+    pub api_tokens: String,
+    pub unknown_tokens: String,
     pub reported_api_cost: String,
     pub estimated_api_cost: String,
 }
@@ -725,6 +727,8 @@ impl UsageFilter {
 pub struct UsageBoard {
     pub today: Option<Amount>,
     pub last_seven_days: Option<Amount>,
+    pub undated: Option<Amount>,
+    pub covered_days: u64,
     pub incomplete_dates: bool,
     pub context_days: Vec<String>,
     pub savings: Vec<System1Usage>,
@@ -741,8 +745,11 @@ pub struct UsageBoard {
     pub shortages: Vec<Shortage>,
     pub stale_as_of: Option<String>,
     pub filter_accounts: Vec<String>,
+    pub filter_account_ids: Vec<String>,
     pub filter_models: Vec<String>,
     pub filter_computers: Vec<String>,
+    pub offline: bool,
+    pub claude_polling: Option<orbist_engine::execution::ClaudePollingPolicy>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -874,6 +881,8 @@ pub struct Account {
     pub priority: u32,
     pub cap: Option<u32>,
     pub models: Vec<String>,
+    pub models_are_general: bool,
+    pub running_tasks: Vec<String>,
     pub holder: Option<String>,
     pub first_mate: bool,
     pub used: Option<u8>,
