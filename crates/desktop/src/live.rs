@@ -22,7 +22,7 @@ use crate::card::{Card, Chip};
 use crate::cases::crew_card;
 use crate::model::{
     Crewmate, Event, Failure, FirstMate, Notice, PodSize, Provider, Quota, Resume, ServiceNotice,
-    Speaker, StoreRecovery, StoreRecoveryKind, Turn, Unsent, Workspace,
+    Speaker, StoreRecovery, Turn, Unsent, Workspace,
 };
 use crate::sources::SettingsSources;
 
@@ -152,7 +152,19 @@ impl Home {
     pub fn open(folder: &Path) -> anyhow::Result<Rc<Self>> {
         orbist_trace::skip!("Marks the installed desktop; the link traces the connection");
         let data = folder.to_owned();
-        let mut home = Self::supervised(folder, Box::new(move || service::find_or_start(&data)))?;
+        if std::env::var_os("ORBIST_DATA_DIR").is_some() {
+            fs::metadata(folder)?;
+        }
+        let mut home = Self::supervised(
+            folder,
+            Box::new(move || {
+                fs::metadata(&data).map_err(|error| {
+                    anyhow::Error::new(orbist_store::recovery::OpenFailure::from_io(&error))
+                        .context(error)
+                })?;
+                service::find_or_start(&data)
+            }),
+        )?;
         let desktop = Rc::get_mut(&mut home).context("shared desktop during startup")?;
         desktop.installed_desktop = true;
         desktop.login_entry = general::login_entry();
@@ -178,7 +190,7 @@ impl Home {
 
     pub fn supervised(folder: &Path, start: link::Start) -> anyhow::Result<Rc<Self>> {
         orbist_trace::skip!("Reads the supervision flag and records nothing");
-        fs::create_dir_all(folder)
+        create_data_folder(folder)
             .with_context(|| format!("cannot create {}", folder.display()))?;
         orbist_trace::skip!("Initializes the local vault matcher before connecting");
         orbist_engine::execution::DeviceVault::new(folder).protect_output()?;
@@ -705,22 +717,6 @@ fn order_cards(
     });
 }
 
-fn classify_store_recovery(reason: &str) -> Option<StoreRecoveryKind> {
-    orbist_trace::skip!("Pure classification of store startup failure text");
-    if reason.contains("is newer than the supported schema") {
-        Some(StoreRecoveryKind::Newer)
-    } else if reason.contains("migration from schema") {
-        Some(StoreRecoveryKind::Migration)
-    } else if reason.contains("the store is damaged")
-        || reason.contains("store database error")
-        || reason.contains("manual recovery")
-    {
-        Some(StoreRecoveryKind::Damaged)
-    } else {
-        None
-    }
-}
-
 fn project_steps(steps: &[orbist_protocol::PlanStepView]) -> (Vec<crate::model::PlanStep>, u8, u8) {
     orbist_trace::skip!("Pure projection of protocol plan steps for display");
     let projected: Vec<crate::model::PlanStep> = steps
@@ -743,6 +739,8 @@ fn project_steps(steps: &[orbist_protocol::PlanStepView]) -> (Vec<crate::model::
     (projected, done, total)
 }
 
+type RecoveryCache = Option<((u64, String), Option<StoreRecovery>)>;
+
 pub struct LiveWorkspace {
     navigation: Option<desktop::Navigation>,
     home: Rc<Home>,
@@ -755,6 +753,7 @@ pub struct LiveWorkspace {
     shown: Option<LocalView>,
     version: u64,
     service: Option<ServiceNotice>,
+    recovery_cache: std::cell::RefCell<RecoveryCache>,
 }
 
 impl LiveWorkspace {
@@ -853,6 +852,7 @@ impl LiveWorkspace {
             shown,
             version,
             service,
+            recovery_cache: std::cell::RefCell::new(None),
         };
         workspace.read();
         workspace
@@ -1648,14 +1648,130 @@ impl Workspace for LiveWorkspace {
     }
 
     fn store_recovery(&self) -> Option<StoreRecovery> {
-        orbist_trace::skip!("Pure classification of local service startup store errors");
-        let reason = self.home.link.mirror().refused.clone()?;
-        let kind = classify_store_recovery(&reason)?;
-        Some(StoreRecovery {
-            kind,
+        orbist_trace::skip!("Cached read-only inspection of local store recovery errors");
+        let mirror = self.home.link.mirror();
+        let failure = mirror.store_failure?;
+        let reason = mirror.refused.clone()?;
+        let cache_key = (mirror.version, reason.clone());
+        drop(mirror);
+        if let Some((cached_key, cached)) = self.recovery_cache.borrow().as_ref()
+            && cached_key == &cache_key
+        {
+            return cached.clone();
+        }
+        let store_path = self.home.folder.join("orbist.redb");
+        let report =
+            orbist_store::recovery::inspect(&store_path, orbist_store::CURRENT_SCHEMA, failure);
+        let result = Some(StoreRecovery {
+            kind: report.kind,
             detail: reason,
-            preserved: self.home.folder.join("orbist.redb").display().to_string(),
-        })
+            current_modified: fs::metadata(&store_path)
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|duration| duration.as_secs()),
+            preserved: store_path.display().to_string(),
+            data_dir: self.home.folder.display().to_string(),
+            schema_found: report.schema_found,
+            schema_supported: report.schema_supported,
+            backups: report
+                .backups
+                .into_iter()
+                .map(|backup| crate::model::RecoveryBackup {
+                    digest: backup.digest,
+                    path: backup.path.display().to_string(),
+                    name: backup.name,
+                    schema: backup.schema,
+                    record_count: backup.record_count,
+                    modified_unix_secs: backup.modified_unix_secs,
+                    byte_len: backup.byte_len,
+                })
+                .collect(),
+            readable_records: report.readable_records,
+            folder_writable: report.folder_writable,
+            disk_full: report.disk_full,
+        });
+        *self.recovery_cache.borrow_mut() = Some((cache_key, result.clone()));
+        result
+    }
+
+    fn can_open_data_folder(&self) -> bool {
+        orbist_trace::skip!("Only expose the folder action when the directory can be read");
+        fs::read_dir(&self.home.folder).is_ok()
+    }
+
+    fn create_recovery_folder(&self) -> Result<(), String> {
+        orbist_trace::event!("desktop.create_recovery_folder");
+        create_data_folder(&self.home.folder).map_err(|error| error.to_string())?;
+        self.retry_service();
+        Ok(())
+    }
+
+    fn open_recovery_folder(&self) -> Result<(), String> {
+        orbist_trace::skip!("Opens the local store folder via the engine platform opener");
+        orbist_engine::execution::open_folder(&self.home.folder).map_err(|error| error.to_string())
+    }
+
+    fn restore_recovery_backup(
+        &self,
+        selected: &crate::model::RecoveryBackup,
+    ) -> Result<String, String> {
+        let store_path = self.home.folder.join("orbist.redb");
+        if !self
+            .store_recovery()
+            .is_some_and(|state| state.plan().can_restore && state.backups.contains(selected))
+        {
+            return Err(orbist_store::recovery::RestoreError::Unconfirmed.to_string());
+        }
+        let backup = Path::new(&selected.path);
+        let receipt = orbist_store::recovery::restore_backup(
+            &store_path,
+            backup,
+            orbist_store::CURRENT_SCHEMA,
+            orbist_store::recovery::RestoreConfirmation::Confirmed {
+                store: &store_path,
+                backup,
+                digest: selected.digest,
+            },
+        )
+        .map_err(|error| {
+            *self.recovery_cache.borrow_mut() = None;
+            if matches!(
+                error,
+                orbist_store::recovery::RestoreError::Published { .. }
+            ) {
+                self.home.link.retry();
+            }
+            error.to_string()
+        })?;
+        orbist_trace::event!(
+            "desktop.recovery_restored",
+            "records": receipt.restored_records,
+            "preserved": receipt.preserved_original.is_some()
+        );
+        *self.recovery_cache.borrow_mut() = None;
+        self.home.link.retry();
+        Ok(receipt
+            .preserved_original
+            .map_or_else(String::new, |path| path.display().to_string()))
+    }
+
+    fn export_recovery_readable(&self) -> Result<(String, usize, usize), String> {
+        let store_path = self.home.folder.join("orbist.redb");
+        let dest = orbist_store::recovery::default_export_path(&store_path)
+            .map_err(|error| error.to_string())?;
+        let receipt = orbist_store::recovery::export_readable(&store_path, &dest)
+            .map_err(|error| error.to_string())?;
+        orbist_trace::event!(
+            "desktop.recovery_exported",
+            "exported": receipt.exported,
+            "skipped": receipt.skipped
+        );
+        Ok((
+            receipt.path.display().to_string(),
+            receipt.exported,
+            receipt.skipped,
+        ))
     }
 
     fn preview_retain(&self, scope: &str, older_than: u64) -> Result<usize, String> {
@@ -1682,6 +1798,7 @@ impl Workspace for LiveWorkspace {
 
     fn retry_service(&self) {
         orbist_trace::event!("desktop.service_retry");
+        *self.recovery_cache.borrow_mut() = None;
         self.home.link.retry();
     }
 
@@ -1746,6 +1863,62 @@ impl Workspace for LiveWorkspace {
 
     fn refreshed(&self) -> Option<Rc<dyn Workspace>> {
         Some(Rc::new(Self::new(Rc::clone(&self.home))))
+    }
+}
+
+pub fn create_data_folder(folder: &Path) -> std::io::Result<()> {
+    orbist_trace::skip!("Creates missing application data directories with private permissions");
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.recursive(true).create(folder)
+}
+
+const SHOW_WINDOW: &str = ".orbist-show-window";
+
+#[must_use]
+pub fn running_window_available(folder: &Path) -> bool {
+    orbist_trace::skip!("Checks for the window listener without opening a store");
+    fs::File::options()
+        .read(true)
+        .write(true)
+        .open(folder.join(".orbist-window"))
+        .is_ok_and(|file| matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock)))
+}
+
+pub fn show_running_window(folder: &Path) -> std::io::Result<()> {
+    orbist_trace::event!("desktop.show_requested");
+    if !running_window_available(folder) {
+        return Err(std::io::ErrorKind::NotConnected.into());
+    }
+    fs::File::create_new(folder.join(SHOW_WINDOW)).map(drop)
+}
+
+fn listen_for_window(folder: &Path) -> std::io::Result<fs::File> {
+    orbist_trace::skip!("Advertises a window only for the lifetime of its listener");
+    let file = fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(folder.join(".orbist-window"))?;
+    file.try_lock().map_err(std::io::Error::from)?;
+    Ok(file)
+}
+
+impl Home {
+    #[must_use]
+    pub fn window_listener(&self) -> Option<fs::File> {
+        orbist_trace::skip!("The desktop can still open without window activation support");
+        listen_for_window(&self.folder).ok()
+    }
+
+    #[must_use]
+    pub fn take_window_request(&self) -> bool {
+        orbist_trace::skip!("Tray activation traces accepted window requests");
+        let path = self.folder.join(SHOW_WINDOW);
+        fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() == 0)
+            && fs::remove_file(path).is_ok()
     }
 }
 

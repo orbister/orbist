@@ -1,6 +1,7 @@
 mod corpus;
 mod migration;
 mod records;
+pub mod recovery;
 
 use std::{
     fs::{self, File, TryLockError},
@@ -78,9 +79,10 @@ impl Store {
     }
 
     pub fn open_with(path: &Path, migrations: &'static [Migration]) -> Result<Self, StoreError> {
+        orbist_trace::event!("store.open_requested");
         let lease = acquire(&sibling(path, "lock"))?;
+        recovery::finish_restore(path)?;
         let staging = sibling(path, "migrating");
-        remove_if_present(&staging)?;
         migration::prepare(path, &staging, migrations)?;
         Ok(Self {
             database: Database::open(path).map_err(StoreError::database)?,

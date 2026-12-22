@@ -1,11 +1,12 @@
 use std::{
     fs::{self, File},
+    io,
     path::Path,
 };
 
 use redb::{Database, ReadOnlyDatabase, ReadableDatabase, ReadableTable, TableDefinition};
 
-use crate::{Change, Migration, Record, Scope, StoreError, records};
+use crate::{Change, Migration, Record, Scope, StoreError, records, recovery};
 
 const META: TableDefinition<&str, u64> = TableDefinition::new("meta");
 const SCHEMA_KEY: &str = "schema";
@@ -42,22 +43,41 @@ pub(crate) fn prepare(
     staging: &Path,
     migrations: &[Migration],
 ) -> Result<(), StoreError> {
+    orbist_trace::event!("store.prepare");
     if !path.try_exists()? {
+        crate::remove_if_present(staging)?;
         create(staging, supported(migrations))?;
         return publish(staging, path);
     }
-    let found = version(path, staging)?;
+    let found = version(path)?;
     let supported = supported(migrations);
     if found > supported {
         return Err(StoreError::Newer { found, supported });
     }
     if found < supported {
+        crate::remove_if_present(staging)?;
         fs::copy(path, staging)?;
+        if let Err(error) = recovery::create_backup(path, supported) {
+            drop(fs::remove_file(staging));
+            return Err(match error {
+                recovery::RestoreError::Io { source, .. } => StoreError::Io(source),
+                recovery::RestoreError::Store(err) => err,
+                other => StoreError::Damaged(other.to_string()),
+            });
+        }
         if let Err(error) = migrate(staging, found, migrations) {
-            fs::remove_file(staging)?;
+            drop(fs::remove_file(staging));
             return Err(error);
         }
         publish(staging, path)?;
+    } else if fs::symlink_metadata(staging).is_ok() {
+        crate::remove_if_present(staging).map_err(|error| match error {
+            StoreError::Io(io_err) => StoreError::Io(io::Error::new(
+                io_err.kind(),
+                format!("{}: {io_err}", staging.display()),
+            )),
+            other => other,
+        })?;
     }
     Ok(())
 }
@@ -74,16 +94,18 @@ fn create(path: &Path, version: u64) -> Result<(), StoreError> {
     transaction.commit().map_err(StoreError::database)
 }
 
-fn version(path: &Path, scratch: &Path) -> Result<u64, StoreError> {
+pub(crate) fn version(path: &Path) -> Result<u64, StoreError> {
+    orbist_trace::skip!(
+        "Probes a private copy when redb needs writable recovery to read the schema"
+    );
     if let Ok(database) = ReadOnlyDatabase::open(path) {
         return read_version(&database);
     }
-    fs::copy(path, scratch)?;
-    let version = Database::open(scratch)
-        .map_err(StoreError::database)
-        .and_then(|database| read_version(&database));
-    fs::remove_file(scratch)?;
-    version
+    let mut probe = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+    io::copy(&mut File::open(path)?, &mut probe)?;
+    let scratch = probe.into_temp_path();
+    let database = Database::open(&scratch).map_err(StoreError::database)?;
+    read_version(&database)
 }
 
 fn read_version(database: &impl ReadableDatabase) -> Result<u64, StoreError> {

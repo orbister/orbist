@@ -298,18 +298,52 @@ fn review_reminders_only_announce_after_a_separate_completion_refresh() {
     assert_eq!(later, [notice("Review t2 · 3")]);
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StoreRecoveryKind {
-    Newer,
-    Migration,
-    Damaged,
+pub use orbist_store::recovery::OpenFailure as StoreRecoveryKind;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecoveryBackup {
+    pub digest: [u8; 32],
+    pub path: String,
+    pub name: String,
+    pub schema: u64,
+    pub record_count: usize,
+    pub modified_unix_secs: u64,
+    pub byte_len: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoreRecovery {
+    pub current_modified: Option<u64>,
     pub kind: StoreRecoveryKind,
     pub detail: String,
     pub preserved: String,
+    pub data_dir: String,
+    pub schema_found: Option<u64>,
+    pub schema_supported: u64,
+    pub backups: Vec<RecoveryBackup>,
+    pub readable_records: usize,
+    pub folder_writable: bool,
+    pub disk_full: bool,
+}
+
+impl StoreRecovery {
+    #[must_use]
+    pub fn plan(&self) -> orbist_store::recovery::RecoveryPlan {
+        orbist_trace::skip!("Calls the shared pure recovery decision function");
+        orbist_store::recovery::decide_recovery(orbist_store::recovery::RecoveryFacts {
+            schema_found: match self.kind {
+                StoreRecoveryKind::Newer => self
+                    .schema_found
+                    .or_else(|| Some(self.schema_supported.saturating_add(1))),
+                _ => self.schema_found,
+            },
+            schema_supported: self.schema_supported,
+            failure: self.kind,
+            verified_backup_count: self.backups.len(),
+            readable_record_count: self.readable_records,
+            folder_writable: self.folder_writable,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -526,6 +560,31 @@ pub trait Workspace {
     fn store_recovery(&self) -> Option<StoreRecovery> {
         orbist_trace::skip!("Workspaces without a local store failure have no recovery screen");
         None
+    }
+
+    fn can_open_data_folder(&self) -> bool {
+        orbist_trace::skip!("Workspaces without a local data folder cannot open one");
+        false
+    }
+
+    fn create_recovery_folder(&self) -> Result<(), String> {
+        orbist_trace::skip!("A workspace without a local data folder cannot create it");
+        Err(tr!("The data folder is missing").to_owned())
+    }
+
+    fn open_recovery_folder(&self) -> Result<(), String> {
+        orbist_trace::skip!("Default workspace has no local data folder to open");
+        Ok(())
+    }
+
+    fn restore_recovery_backup(&self, _selected: &RecoveryBackup) -> Result<String, String> {
+        orbist_trace::skip!("Default workspace has no local backups to restore");
+        Err("No verified backup is available.".to_owned())
+    }
+
+    fn export_recovery_readable(&self) -> Result<(String, usize, usize), String> {
+        orbist_trace::skip!("Default workspace has no local store to export");
+        Err("No readable records are available.".to_owned())
     }
 
     fn preview_retain(&self, _scope: &str, _older_than: u64) -> Result<usize, String> {

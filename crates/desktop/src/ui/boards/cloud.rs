@@ -396,7 +396,7 @@ fn reason(why: Reason) -> String {
     }
     .to_owned()
 }
-pub(super) fn time(seconds: u64) -> String {
+pub(in crate::ui) fn time(seconds: u64) -> String {
     if seconds < 86400 {
         return format!("{:02}:{:02}", seconds / 3600, seconds / 60 % 60);
     }

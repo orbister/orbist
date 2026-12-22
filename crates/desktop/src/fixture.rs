@@ -14,6 +14,10 @@ pub struct FixtureWorkspace {
     pub(crate) desktop_key: Option<String>,
     service: Option<ServiceNotice>,
     store_recovery: Option<StoreRecovery>,
+    pub recovery_opened_folder: std::cell::Cell<bool>,
+    pub recovery_restored_backup: std::cell::RefCell<Option<String>>,
+    pub recovery_exported: std::cell::Cell<bool>,
+    pub recovery_retried: std::cell::Cell<bool>,
     deck: Option<Vec<Card>>,
     pub recovery: Option<orbist_protocol::RecoveryView>,
     pub settings_data: FixtureSettings,
@@ -282,6 +286,10 @@ impl FixtureWorkspace {
             desktop_key: None,
             service: None,
             store_recovery: None,
+            recovery_opened_folder: std::cell::Cell::new(false),
+            recovery_restored_backup: std::cell::RefCell::new(None),
+            recovery_exported: std::cell::Cell::new(false),
+            recovery_retried: std::cell::Cell::new(false),
             recovery: None,
             deck: None,
             settings_data: FixtureSettings::default(),
@@ -440,6 +448,48 @@ impl Workspace for FixtureWorkspace {
     fn store_recovery(&self) -> Option<StoreRecovery> {
         orbist_trace::skip!("Reads fixture store recovery state without mutating data");
         self.store_recovery.clone()
+    }
+
+    fn open_recovery_folder(&self) -> Result<(), String> {
+        orbist_trace::skip!("Records folder open in fixture workspace");
+        self.recovery_opened_folder.set(true);
+        Ok(())
+    }
+
+    fn restore_recovery_backup(
+        &self,
+        selected: &crate::model::RecoveryBackup,
+    ) -> Result<String, String> {
+        orbist_trace::skip!("Simulates confirmed backup restore in fixture workspace");
+        let Some(recovery) = self.store_recovery.as_ref() else {
+            return Err("No recovery in progress.".to_owned());
+        };
+        if !recovery.backups.contains(selected) {
+            return Err("Backup is not valid or compatible.".to_owned());
+        }
+        *self.recovery_restored_backup.borrow_mut() = Some(selected.path.clone());
+        Ok(format!("{}.before-restore", recovery.preserved))
+    }
+
+    fn export_recovery_readable(&self) -> Result<(String, usize, usize), String> {
+        orbist_trace::skip!("Simulates readable export in fixture workspace");
+        let Some(recovery) = self.store_recovery.as_ref() else {
+            return Err("No recovery in progress.".to_owned());
+        };
+        if recovery.readable_records == 0 {
+            return Err("No readable records are available.".to_owned());
+        }
+        self.recovery_exported.set(true);
+        Ok((
+            format!("{}/orbist-export.json", recovery.data_dir),
+            recovery.readable_records,
+            1,
+        ))
+    }
+
+    fn retry_service(&self) {
+        orbist_trace::skip!("Records retry service in fixture workspace");
+        self.recovery_retried.set(true);
     }
 
     fn knowledge_used(&self, _key: &str) -> usize {
