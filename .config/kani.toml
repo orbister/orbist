@@ -315,6 +315,8 @@ orbist-engine = [
     "work/evidence.rs:Trail::resume",
     "work/evidence.rs:Trail::verified",
     "work/evidence.rs:passes",
+    "work/skills/risk.rs:composes",
+    "work/skills/slug.rs:slug_byte",
     "work/heavy.rs:allowlist_matches",
     "work/heavy.rs:parse_load_percent",
     "work/heavy.rs:service_actions",
