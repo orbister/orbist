@@ -219,14 +219,10 @@ pub fn plan() -> Card {
     .action(primary("Approve plan"))
 }
 
-#[must_use]
-pub fn merge() -> Card {
-    use crate::merge_card::MergeData;
-    use orbist_protocol::{
-        CheckOutcome, MergeCheckView, MergeChecksView, MergeFileView, MergeFilesView,
-    };
+fn sample_merge_data() -> crate::merge_card::MergeData {
+    orbist_trace::skip!("Pure fixture data for the sample merge card");
     let rev = "a1b2c3d4e5f6";
-    let merge = MergeData {
+    crate::merge_card::MergeData {
         task_title: Some("iOS framework search path fix".to_owned()),
         target_branch: Some("main".to_owned()),
         revision: Some(rev.to_owned()),
@@ -235,17 +231,20 @@ pub fn merge() -> Card {
         reviewer: Some("claude-reviewer".to_owned()),
         review_revision: Some(rev.to_owned()),
         hold: None,
-        checks: Some(MergeChecksView {
+        local_merge: false,
+        whitespace_ok: None,
+        manual_merge: false,
+        checks: Some(orbist_protocol::MergeChecksView {
             revision: rev.to_owned(),
             reported: true,
             items: vec![
-                MergeCheckView {
+                orbist_protocol::MergeCheckView {
                     name: "unit".to_owned(),
-                    outcome: CheckOutcome::Passed,
+                    outcome: orbist_protocol::CheckOutcome::Passed,
                 },
-                MergeCheckView {
+                orbist_protocol::MergeCheckView {
                     name: "widget-journey".to_owned(),
-                    outcome: CheckOutcome::Passed,
+                    outcome: orbist_protocol::CheckOutcome::Passed,
                 },
             ],
             passed: 2,
@@ -256,20 +255,20 @@ pub fn merge() -> Card {
             unknown: 0,
             failed_names: Vec::new(),
         }),
-        files: Some(MergeFilesView {
+        files: Some(orbist_protocol::MergeFilesView {
             revision: rev.to_owned(),
             items: vec![
-                MergeFileView {
+                orbist_protocol::MergeFileView {
                     path: "embed-frameworks.sh".to_owned(),
                     added: Some(88),
                     removed: Some(0),
                 },
-                MergeFileView {
+                orbist_protocol::MergeFileView {
                     path: "project.pbxproj".to_owned(),
                     added: Some(12),
                     removed: Some(4),
                 },
-                MergeFileView {
+                orbist_protocol::MergeFileView {
                     path: "bundle-search.test.ts".to_owned(),
                     added: Some(36),
                     removed: Some(0),
@@ -278,12 +277,19 @@ pub fn merge() -> Card {
             total_files: 3,
             binary_files: 0,
             truncated: 0,
+            partial: false,
             total_added: 136,
             total_removed: 4,
         }),
         is_review: false,
         comparison: None,
-    };
+    }
+}
+
+#[must_use]
+pub fn merge() -> Card {
+    orbist_trace::skip!("Pure fixture builder for the sample merge card");
+    let merge = sample_merge_data();
     let title = merge.title_for("iOS framework search path fix");
     let facts = merge.stats_facts();
     let rows = merge.file_rows();

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use orbist_engine::execution::forge::live::{
-    all_checks_clear, can_merge_be_primary as engine_can_merge_be_primary, is_current_revision,
+    all_checks_clear, can_merge_be_primary_for_mode, is_current_revision,
 };
 use orbist_protocol::{MergeCardView, MergeChecksView, MergeFileView, MergeFilesView};
 
@@ -25,9 +25,8 @@ impl MergeFile {
     pub fn line_label(&self) -> String {
         orbist_trace::skip!("Pure formatter for a file's recorded line counts");
         match (self.added, self.removed) {
-            (Some(added), Some(0)) => format!("+{added}"),
+            (Some(added), Some(0) | None) => format!("+{added}"),
             (Some(added), Some(removed)) => format!("+{added} -{removed}"),
-            (Some(added), None) => format!("+{added}"),
             (None, Some(removed)) => format!("-{removed}"),
             (None, None) => tr!("binary").to_owned(),
         }
@@ -44,6 +43,9 @@ pub struct MergeData {
     pub reviewer: Option<String>,
     pub review_revision: Option<String>,
     pub hold: Option<String>,
+    pub local_merge: bool,
+    pub whitespace_ok: Option<bool>,
+    pub manual_merge: bool,
     pub checks: Option<MergeChecksView>,
     pub files: Option<MergeFilesView>,
     pub is_review: bool,
@@ -51,6 +53,7 @@ pub struct MergeData {
 }
 
 fn clean(value: Option<String>) -> Option<String> {
+    orbist_trace::skip!("Pure trim-and-filter helper for optional merge fields");
     value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
 }
 
@@ -70,6 +73,9 @@ impl MergeData {
             reviewer: clean(view.reviewer.clone()),
             review_revision: clean(view.review_revision.clone()),
             hold: clean(view.hold.clone()),
+            local_merge: view.local_merge,
+            whitespace_ok: view.whitespace_ok,
+            manual_merge: view.manual_merge,
             checks: view.checks.clone(),
             files: view.files.clone(),
             is_review: false,
@@ -109,9 +115,11 @@ impl MergeData {
     #[must_use]
     pub fn can_merge_be_primary(&self) -> bool {
         orbist_trace::skip!("Delegates merge primary-action safety gate to engine rule");
-        engine_can_merge_be_primary(
+        can_merge_be_primary_for_mode(
+            self.local_merge,
             self.hold.as_deref(),
             self.checks.as_ref(),
+            self.whitespace_ok,
             self.revision.as_deref(),
         )
     }
@@ -137,6 +145,12 @@ impl MergeData {
     pub fn truncated_files(&self) -> u32 {
         orbist_trace::skip!("Reads truncated file count for the merge card");
         self.files.as_ref().map_or(0, |files| files.truncated)
+    }
+
+    #[must_use]
+    pub fn files_partial(&self) -> bool {
+        orbist_trace::skip!("Reads whether the returned PR file list is shorter than changedFiles");
+        self.files.as_ref().is_some_and(|files| files.partial)
     }
 
     #[must_use]
@@ -199,6 +213,15 @@ impl MergeData {
         (label, tone)
     }
 
+    fn format_whitespace(&self) -> (String, Tone) {
+        orbist_trace::skip!("Pure formatter for local git diff --check result");
+        match self.whitespace_ok {
+            Some(true) => (tr!("Whitespace check passed").to_owned(), Tone::Accent),
+            Some(false) => (tr!("Whitespace check failed").to_owned(), Tone::Lava),
+            None => (tr!("Not reported").to_owned(), Tone::Plain),
+        }
+    }
+
     #[must_use]
     pub fn stats_facts(&self) -> Vec<Fact> {
         orbist_trace::skip!("Pure builder for merge card summary facts");
@@ -225,6 +248,9 @@ impl MergeData {
                 } else {
                     format!("+{} -{}", files.total_added, files.total_removed)
                 };
+                if files.partial {
+                    line_label = tr!("{label} (partial)", label = line_label);
+                }
                 if stale {
                     count_label = tr!("{label} (for an earlier revision)", label = count_label);
                     line_label = tr!("{label} (for an earlier revision)", label = line_label);
@@ -233,12 +259,18 @@ impl MergeData {
             }
             None => (not_reported(), not_reported()),
         };
-        let (checks_label, checks_tone) = self.format_checks();
+        let gate_fact = if self.local_merge && self.checks.is_none() {
+            let (label, tone) = self.format_whitespace();
+            fact(tr!("Whitespace"), &label).tone(tone)
+        } else {
+            let (label, tone) = self.format_checks();
+            fact(tr!("Checks"), &label).tone(tone)
+        };
         let target = self.target_branch.clone().unwrap_or_else(not_reported);
         vec![
             fact(tr!("Files"), &files_value),
             fact(tr!("Lines"), &lines_value),
-            fact(tr!("Checks"), &checks_label).tone(checks_tone),
+            gate_fact,
             fact(tr!("Target"), &target),
         ]
     }
@@ -272,6 +304,9 @@ impl MergeData {
             fact(tr!("Commit author"), &author),
             fact(tr!("Reviewer"), &reviewer),
         ];
+        if self.manual_merge {
+            facts.push(fact(tr!("Merge mode"), tr!("Manual review before merge")));
+        }
         if let Some(pr) = &self.pr {
             facts.push(fact(tr!("PR"), pr));
         }
@@ -311,8 +346,15 @@ impl MergeData {
         }
         lines.extend(self.metadata_facts().iter().map(Fact::spoken));
         let truncated = self.truncated_files();
+        let partial = self.files_partial();
         if truncated > 0 {
-            lines.push(tr!("and {n} more", n = truncated));
+            lines.push(if partial {
+                tr!("and {n} more (partial list)", n = truncated)
+            } else {
+                tr!("and {n} more", n = truncated)
+            });
+        } else if partial {
+            lines.push(tr!("Partial file list").to_owned());
         }
         lines
     }

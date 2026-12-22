@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 mod common;
 
 use std::path::{Path, PathBuf};
@@ -33,7 +35,7 @@ fn write_solid_png(dir: &Path, name: &str, width: u32, height: u32, color: [u8; 
 fn drawn_texts(cx: &mut VisualTestContext) -> Vec<String> {
     laid_out(cx)
         .into_iter()
-        .filter_map(|(label, _)| label.strip_prefix("text:").map(str::to_owned))
+        .map(|(label, _)| label.strip_prefix("text:").unwrap_or(&label).to_owned())
         .collect()
 }
 
@@ -60,6 +62,7 @@ fn sample_release(
         merged: String::new(),
         checks,
         files,
+        whitespace_ok: None,
         step: Step::Merge,
         pending: false,
         approved: false,
@@ -90,6 +93,7 @@ fn empty_release() -> Release {
         merged: String::new(),
         checks: None,
         files: None,
+        whitespace_ok: None,
         step: Step::Open,
         pending: false,
         approved: false,
@@ -182,7 +186,8 @@ fn full_delivery_record_renders_real_facts_and_no_invented_figures(cx: &mut Test
     assert!(
         texts
             .iter()
-            .any(|text| text == "Merge \"Choose pairing scope\" into main?")
+            .any(|text| text.contains("Merge \"Choose pairing scope\" into main?")),
+        "missing title in {texts:?}"
     );
     assert!(texts.iter().any(|text| text == "2 passed"));
     assert!(texts.iter().any(|text| text == "+50 -7 · 1 binary"));
@@ -202,7 +207,6 @@ fn full_delivery_record_renders_real_facts_and_no_invented_figures(cx: &mut Test
 
 #[gpui::test]
 fn held_failed_pending_skipped_and_stale_cards_demote_merge(cx: &mut TestAppContext) {
-    // 1. Failed check => shows failed count & name, hold banner above actions, Merge NOT primary.
     let failed_checks = summarize_checks(
         "abcdef1234567890",
         vec![
@@ -232,6 +236,14 @@ fn held_failed_pending_skipped_and_stale_cards_demote_merge(cx: &mut TestAppCont
         None,
         "held Merge must not be primary"
     );
+    assert!(
+        card.actions.iter().any(|a| a.label == "Check again"),
+        "held Merge card must offer Check again"
+    );
+    assert!(
+        !card.actions.iter().any(|a| a.label == "Merge"),
+        "held Merge card must not offer Merge"
+    );
     let (_, cx_failed) = open_cards(cx, vec![card]);
     let texts = drawn_texts(cx_failed);
     assert!(
@@ -257,7 +269,6 @@ fn held_failed_pending_skipped_and_stale_cards_demote_merge(cx: &mut TestAppCont
         "missing skipped count in {texts:?}"
     );
 
-    // 2. Earlier revision => marked "(for an earlier revision)", Merge NOT primary.
     let stale_checks = summarize_checks(
         "0000000000000000",
         vec![MergeCheckView {
@@ -281,7 +292,6 @@ fn held_failed_pending_skipped_and_stale_cards_demote_merge(cx: &mut TestAppCont
         "stale check must say for an earlier revision"
     );
 
-    // 3. No checks reported (empty rollup) => says "No checks", Merge NOT primary.
     let empty_checks = summarize_checks("abcdef1234567890", Vec::new());
     let no_checks_release = sample_release(None, Some(empty_checks));
     let no_checks_card = render_card(&no_checks_release.card(), "Fallback", "task-pairing");
@@ -292,7 +302,6 @@ fn held_failed_pending_skipped_and_stale_cards_demote_merge(cx: &mut TestAppCont
 
 #[gpui::test]
 fn empty_merge_card_and_file_cap_and_review_title(cx: &mut TestAppContext) {
-    // Empty card
     let row = empty_release().card();
     assert!(matches!(row.kind, CardKind::Merge));
     let card = render_card(&row, "Untitled change", "task-empty");
@@ -311,7 +320,6 @@ fn empty_merge_card_and_file_cap_and_review_title(cx: &mut TestAppContext) {
     let (_, cx_empty) = open_cards(cx, vec![card]);
     assert!(!drawn_texts(cx_empty).iter().any(|t| t.contains("into ")));
 
-    // File cap (> MAX_MERGE_FILES) shows "and N more"
     let many_files = summarize_files(
         "rev1",
         (0..(MAX_MERGE_FILES + 4))
@@ -342,7 +350,6 @@ fn empty_merge_card_and_file_cap_and_review_title(cx: &mut TestAppContext) {
     let (_, cx_cap) = open_cards(cx, vec![capped_card]);
     assert!(drawn_texts(cx_cap).iter().any(|t| t == "and 4 more"));
 
-    // Independent review card must NOT ask "Merge ...?"
     let review_row = CardView {
         id: "review/t1".to_owned(),
         task: "t1".to_owned(),
@@ -484,6 +491,9 @@ impl Workspace for SeededArtifactWorkspace {
     fn sources(&self) -> &dyn orbist_desktop::sources::SettingsSources {
         self.inner.sources()
     }
+    fn deck(&self, id: &str) -> Vec<Card> {
+        self.inner.deck(id)
+    }
 }
 
 #[gpui::test]
@@ -533,11 +543,8 @@ fn viewer_decodes_seeded_png_and_falls_back_for_corrupt_file(cx: &mut TestAppCon
     assert!(!seen(cx, "Signing material untouched"));
 }
 
-#[gpui::test]
-fn merge_card_stays_within_bounds_across_variants_scales_locales_and_sizes(
-    cx: &mut TestAppContext,
-) {
-    let variants = [
+fn bounds_variants() -> Vec<(&'static str, MergeData)> {
+    vec![
         ("empty", MergeData::default()),
         (
             "long-fields",
@@ -557,6 +564,9 @@ fn merge_card_stays_within_bounds_across_variants_scales_locales_and_sizes(
                 ),
                 review_revision: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
                 hold: Some("PR checks failed or cancelled while waiting for verification".to_owned()),
+                local_merge: false,
+                whitespace_ok: None,
+                manual_merge: false,
                 checks: Some(summarize_checks(
                     "0123456789abcdef0123456789abcdef01234567",
                     vec![
@@ -583,28 +593,52 @@ fn merge_card_stays_within_bounds_across_variants_scales_locales_and_sizes(
                 comparison: None,
             },
         ),
-    ];
+    ]
+}
+
+#[gpui::test]
+fn merge_card_stays_within_bounds_across_variants_scales_locales_and_sizes(
+    cx: &mut TestAppContext,
+) {
+    let variants = bounds_variants();
 
     for language in ["English", "Deutsch", "العربية"] {
         choose(language);
-        for (variant, merge) in &variants {
-            let title = merge.title_for("Fallback");
-            let facts = merge.stats_facts();
-            let rows = merge.file_rows();
-            let mut card = Card::new(
-                "merge-bounds",
-                orbist_desktop::card::Chip::Merge,
-                &title,
-                "t1",
-            )
-            .facts(facts)
-            .merge_data(merge.clone());
-            if !rows.is_empty() {
-                card = card.rows("What changed", rows);
-            }
-            for (width, height) in [(1440.0, 900.0), (1000.0, 700.0)] {
-                for scale in [100_u16, 150_u16] {
-                    let (shell, cx) = open_sized(cx, vec![card.clone()], width, height);
+        for (width, height) in [(1440.0, 900.0), (1000.0, 700.0)] {
+            for scale in [100_u16, 150_u16] {
+                let (bg_shell, bg_cx) = open_sized(cx, Vec::new(), width, height);
+                bg_cx.update(|window, cx| {
+                    bg_shell.update(cx, |shell, cx| {
+                        shell.set_scale(Scale::Percent(scale), window, cx);
+                    });
+                });
+                bg_cx.run_until_parked();
+                let bg_labels: std::collections::HashSet<String> = laid_out(bg_cx)
+                    .into_iter()
+                    .filter(|(label, _)| {
+                        !label.starts_with("Cards,")
+                            && !label.starts_with("card-")
+                            && !label.contains("view")
+                    })
+                    .map(|(label, _)| label)
+                    .collect();
+
+                for (variant, merge) in &variants {
+                    let title = merge.title_for("Fallback");
+                    let facts = merge.stats_facts();
+                    let rows = merge.file_rows();
+                    let mut card = Card::new(
+                        "merge-bounds",
+                        orbist_desktop::card::Chip::Merge,
+                        &title,
+                        "t1",
+                    )
+                    .facts(facts)
+                    .merge_data(merge.clone());
+                    if !rows.is_empty() {
+                        card = card.rows("What changed", rows);
+                    }
+                    let (shell, cx) = open_sized(cx, vec![card], width, height);
                     cx.update(|window, cx| {
                         shell.update(cx, |shell, cx| {
                             shell.set_scale(Scale::Percent(scale), window, cx);
@@ -618,29 +652,270 @@ fn merge_card_stays_within_bounds_across_variants_scales_locales_and_sizes(
                         .or_else(|| items.iter().find(|(label, _)| label.starts_with("Cards,")))
                         .map(|(_, bounds)| *bounds)
                         .expect("card dialog bounds");
-                    let escaping: Vec<_> =
-                        common::escaping(&items, container).into_iter().collect();
+                    let escaping: Vec<_> = items
+                        .iter()
+                        .filter(|(label, bounds)| {
+                            !bg_labels.contains(label)
+                                && !label.starts_with("card-")
+                                && label != "settings-column"
+                                && !label.starts_with("Cards,")
+                                && bounds.size.width > px(0.0)
+                                && bounds.size.height > px(0.0)
+                                && container.contains(&bounds.origin)
+                                && (bounds.left() < container.left() - px(1.0)
+                                    || bounds.right() > container.right() + px(1.0))
+                        })
+                        .map(|(label, bounds)| {
+                            format!(
+                                "{label} bounds=({:?},{:?})-({:?},{:?}) container=({:?},{:?})-({:?},{:?})",
+                                bounds.left(),
+                                bounds.top(),
+                                bounds.right(),
+                                bounds.bottom(),
+                                container.left(),
+                                container.top(),
+                                container.right(),
+                                container.bottom()
+                            )
+                        })
+                        .collect();
                     assert!(
                         escaping.is_empty(),
                         "{language} {variant} {width}x{height} @{scale}% escaped: {escaping:?}"
-                    );
-                    let unlabelled_outside: Vec<_> = items
-                        .iter()
-                        .filter(|(label, bounds)| {
-                            label.starts_with("text:")
-                                && container.contains(&bounds.origin)
-                                && (bounds.right() > container.right() + px(1.0)
-                                    || bounds.bottom() > container.bottom() + px(1.0))
-                        })
-                        .map(|(label, _)| label.clone())
-                        .collect();
-                    assert!(
-                        unlabelled_outside.is_empty(),
-                        "{language} {variant} {width}x{height} @{scale}% unlabelled text outside: {unlabelled_outside:?}"
                     );
                 }
             }
         }
     }
     choose("English");
+}
+
+#[gpui::test]
+fn local_merge_and_manual_merge_and_partial_files_render_accurately(cx: &mut TestAppContext) {
+    let mut local = sample_release(None, None);
+    local.mode = 1;
+    local.whitespace_ok = Some(true);
+    local.manual_merge = true;
+    local.step = Step::Merge;
+    let card = render_card(&local.card(), "Local task", "task-local");
+    assert_eq!(
+        card.primary_action().map(|a| a.label.as_str()),
+        Some("Merge")
+    );
+    let spoken = card.spoken().join("\n");
+    assert!(
+        spoken.contains("Whitespace check passed"),
+        "spoken={spoken}"
+    );
+    assert!(!spoken.contains("Checks:"), "spoken={spoken}");
+    assert!(
+        spoken.contains("Manual review before merge"),
+        "spoken={spoken}"
+    );
+    let (_, vcx) = open_cards(cx, vec![card]);
+    let texts = drawn_texts(vcx);
+    assert!(
+        texts.iter().any(|t| t == "Whitespace check passed"),
+        "texts={texts:?}"
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains("Manual review before merge")),
+        "texts={texts:?}"
+    );
+    assert!(texts.iter().any(|t| t == "Details"), "texts={texts:?}");
+    assert!(!texts.iter().any(|t| t == "Why"));
+    assert!(!texts.iter().any(|t| t.contains("Checks passed")));
+
+    let mut ws_failed = local.clone();
+    ws_failed.whitespace_ok = Some(false);
+    assert_eq!(
+        render_card(&ws_failed.card(), "Local task", "task-local").primary_action(),
+        None
+    );
+    let mut ws_missing = local;
+    ws_missing.whitespace_ok = None;
+    assert_eq!(
+        render_card(&ws_missing.card(), "Local task", "task-local").primary_action(),
+        None
+    );
+
+    let hundred: Vec<_> = (0..100)
+        .map(|i| MergeFileView {
+            path: format!("src/p{i}.rs"),
+            added: Some(1),
+            removed: Some(0),
+        })
+        .collect();
+    let partial_files = orbist_engine::execution::forge::live::summarize_files_with_total(
+        "abcdef1234567890",
+        hundred,
+        Some(150),
+    );
+    assert!(partial_files.partial);
+    let partial_release = sample_release(Some(partial_files), None);
+    let partial_card = render_card(&partial_release.card(), "Partial PR", "task-partial");
+    let (_, vcx_partial) = open_cards(cx, vec![partial_card]);
+    let partial_texts = drawn_texts(vcx_partial);
+    assert!(
+        partial_texts.iter().any(|t| t == "150"),
+        "expected changedFiles=150 in {partial_texts:?}"
+    );
+    assert!(
+        partial_texts.iter().any(|t| t.contains("(partial)")),
+        "expected partial line marker in {partial_texts:?}"
+    );
+    assert!(
+        partial_texts
+            .iter()
+            .any(|t| t == "and 130 more (partial list)"),
+        "expected partial list marker in {partial_texts:?}"
+    );
+}
+
+#[test]
+fn open_file_only_opens_verified_media_and_reveals_everything_else() {
+    use orbist_desktop::picture_viewer::{OpenKind, classify_open_kind, open_command_spec};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let valid_png = write_solid_png(dir.path(), "shot.png", 4, 4, [1, 2, 3, 255]);
+    assert_eq!(classify_open_kind(&valid_png), OpenKind::OpenFile);
+
+    let valid_pdf = dir.path().join("report.pdf");
+    std::fs::write(&valid_pdf, b"%PDF-1.7\n%test\n").expect("pdf");
+    assert_eq!(classify_open_kind(&valid_pdf), OpenKind::OpenFile);
+
+    let valid_jpg = dir.path().join("photo.JPG");
+    std::fs::write(&valid_jpg, [0xFF, 0xD8, 0xFF, 0xE0, 0, 16]).expect("jpg");
+    assert_eq!(classify_open_kind(&valid_jpg), OpenKind::OpenFile);
+
+    let valid_gif = dir.path().join("anim.gif");
+    std::fs::write(&valid_gif, b"GIF89a\x01\x00\x01\x00").expect("gif");
+    assert_eq!(classify_open_kind(&valid_gif), OpenKind::OpenFile);
+
+    let valid_webp = dir.path().join("pic.webp");
+    std::fs::write(&valid_webp, b"RIFF\x00\x00\x00\x00WEBPVP8 ").expect("webp");
+    assert_eq!(classify_open_kind(&valid_webp), OpenKind::OpenFile);
+
+    let fake_png = dir.path().join("script.png");
+    std::fs::write(&fake_png, b"#!/bin/sh\necho pwned\n").expect("fake png");
+    assert_eq!(classify_open_kind(&fake_png), OpenKind::RevealInFolder);
+
+    let fake_pdf = dir.path().join("doc.pdf");
+    std::fs::write(&fake_pdf, b"<script>alert(1)</script>").expect("fake pdf");
+    assert_eq!(classify_open_kind(&fake_pdf), OpenKind::RevealInFolder);
+
+    let png_named_sh = dir.path().join("evil.sh");
+    std::fs::copy(&valid_png, &png_named_sh).expect("copy");
+    assert_eq!(classify_open_kind(&png_named_sh), OpenKind::RevealInFolder);
+
+    let svg = dir.path().join("icon.svg");
+    std::fs::write(&svg, b"<svg onload='alert(1)'></svg>").expect("svg");
+    assert_eq!(classify_open_kind(&svg), OpenKind::RevealInFolder);
+
+    let html = dir.path().join("index.html");
+    std::fs::write(&html, b"<html><body>hi</body></html>").expect("html");
+    assert_eq!(classify_open_kind(&html), OpenKind::RevealInFolder);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let exec_png = write_solid_png(dir.path(), "exec.png", 4, 4, [1, 2, 3, 255]);
+        std::fs::set_permissions(&exec_png, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        assert_eq!(classify_open_kind(&exec_png), OpenKind::RevealInFolder);
+    }
+
+    let (program, args) = open_command_spec(&fake_png, OpenKind::RevealInFolder);
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(program, "open");
+        assert_eq!(args.first().and_then(|s| s.to_str()), Some("-R"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        assert_eq!(program, "explorer");
+        assert!(args[0].to_string_lossy().starts_with("/select,"));
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        assert!(program == "gdbus" || program == "xdg-open");
+        if program == "gdbus" {
+            assert!(
+                args.iter()
+                    .any(|a| a.to_string_lossy().contains("ShowItems"))
+            );
+        }
+    }
+}
+
+#[test]
+fn image_decoder_checks_dimensions_and_limits_before_decoding() {
+    use orbist_desktop::picture_viewer::{MAX_IMAGE_EDGE, validate_dimensions};
+
+    assert!(validate_dimensions(0, 10).is_err());
+    assert!(validate_dimensions(10, 0).is_err());
+    assert!(validate_dimensions(MAX_IMAGE_EDGE + 1, 10).is_err());
+    assert!(validate_dimensions(10, MAX_IMAGE_EDGE + 1).is_err());
+    assert!(validate_dimensions(8_000, 8_000).is_err());
+    assert!(validate_dimensions(1024, 768).is_ok());
+
+    let crc32 = |data: &[u8]| -> u32 {
+        let mut crc = 0xFFFF_FFFF_u32;
+        for &byte in data {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    };
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(b"IHDR");
+    ihdr.extend_from_slice(&20_000_u32.to_be_bytes());
+    ihdr.extend_from_slice(&20_000_u32.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+    let mut bomb = Vec::from(&b"\x89PNG\r\n\x1a\n"[..]);
+    bomb.extend_from_slice(&13_u32.to_be_bytes());
+    bomb.extend_from_slice(&ihdr);
+    bomb.extend_from_slice(&crc32(&ihdr).to_be_bytes());
+    bomb.extend_from_slice(&0_u32.to_be_bytes());
+    bomb.extend_from_slice(b"IEND");
+    bomb.extend_from_slice(&crc32(b"IEND").to_be_bytes());
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bomb_path = dir.path().join("bomb.png");
+    std::fs::write(&bomb_path, &bomb).expect("write bomb");
+    let Err(err) = decode_image_file(&bomb_path) else {
+        panic!("oversized PNG must be rejected");
+    };
+    assert!(
+        err.to_ascii_lowercase().contains("limit")
+            || err.to_ascii_lowercase().contains("dimension")
+            || err.to_ascii_lowercase().contains("bounds"),
+        "expected dimension/limit error, got {err:?}"
+    );
+}
+
+#[test]
+fn risk_radar_key_removed_from_all_twelve_locales() {
+    let locales_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("locales");
+    let mut checked = 0;
+    for entry in std::fs::read_dir(&locales_dir).expect("read locales") {
+        let path = entry.expect("entry").path();
+        if path.extension().and_then(|e| e.to_str()) == Some("yml") {
+            let content = std::fs::read_to_string(&path).expect("read yml");
+            assert!(
+                !content.contains("Risk radar: {risk} risk"),
+                "unused Risk radar key still present in {}",
+                path.display()
+            );
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 12);
 }

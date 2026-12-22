@@ -72,12 +72,8 @@ pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
             let facts = merge.stats_facts();
             let rows = merge.file_rows();
             let action = row.update.rsplit(':').next().unwrap_or_default();
-            let safe_primary = action != "Merge" || merge.can_merge_be_primary();
-            let lead_action = if safe_primary {
-                primary(action)
-            } else {
-                secondary(action, Hotkey::None)
-            };
+            let is_held = merge.hold.is_some();
+            let is_unreadable = row.update == "unreadable";
             let mut result = Card::new(&row.id, Chip::Merge, &title, byline)
                 .lead(localized_lead(row).as_deref().unwrap_or(&row.lead))
                 .task(&row.task)
@@ -87,7 +83,26 @@ pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
             if !rows.is_empty() {
                 result = result.rows("What changed", rows);
             }
-            result = result.merge_data(merge).action(lead_action);
+            result = result.merge_data(merge);
+            if is_unreadable {
+                return result;
+            }
+            let lead_action =
+                if is_held && matches!(action, "Check" | "Independent review" | "Merge") {
+                    secondary("Check again", Hotkey::None)
+                } else {
+                    let safe_primary = action != "Merge"
+                        || result
+                            .merge
+                            .as_ref()
+                            .is_some_and(crate::merge_card::MergeData::can_merge_be_primary);
+                    if safe_primary {
+                        primary(action)
+                    } else {
+                        secondary(action, Hotkey::None)
+                    }
+                };
+            result = result.action(lead_action);
             if !matches!(action, "Deploy" | "Merge") {
                 result = result.action(secondary("Review before merge", Hotkey::None));
             }

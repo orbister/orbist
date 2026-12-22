@@ -449,6 +449,7 @@ fn ringed(glyph: &str, tone: gpui::Hsla) -> gpui::Div {
 }
 
 pub fn strips(card: &Card, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    orbist_trace::skip!("Pure projection of post-merge follow-up strips");
     card.details
         .iter()
         .enumerate()

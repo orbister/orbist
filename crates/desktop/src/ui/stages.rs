@@ -2,8 +2,8 @@ use std::f32::consts::TAU;
 
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ObjectFit, ParentElement, Role,
-    SharedString, StatefulInteractiveElement, Styled, canvas, div, img, prelude::FluentBuilder, px,
-    relative,
+    SharedString, StatefulInteractiveElement, Styled, StyledImage, canvas, div, img,
+    prelude::FluentBuilder, px, relative,
 };
 
 use super::boards::popup;
@@ -2176,15 +2176,8 @@ fn viewer_button(
         .children(cap.map(|cap| keycap(cap.to_owned())))
 }
 
-fn viewer_top(
-    shell: &Shell,
-    index: usize,
-    total: usize,
-    name: &str,
-    from: &str,
-    dimensions: Option<(u32, u32)>,
-    cx: &mut Context<Shell>,
-) -> AnyElement {
+fn viewer_zoom_controls(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    orbist_trace::skip!("Pure layout builder for picture viewer zoom controls");
     let zoom_label = if shell.zoom == 0 {
         tr!("Fit").to_owned()
     } else {
@@ -2208,29 +2201,51 @@ fn viewer_top(
             cx.notify();
         })
     };
-    let zoom_out =
-        viewer_button(tr!("Zoom out, -").to_owned(), "−", None, None).on_click(zoom_by(-25));
-    let zoom_in =
-        viewer_button(tr!("Zoom in, +").to_owned(), "+", None, None).on_click(zoom_by(25));
-    let fit = viewer_button(
-        labelled(tr!("Fit"), "0"),
-        tr!("Fit"),
-        Some("max"),
-        Some("0"),
-    )
-    .on_click(set_zoom(0));
-    let actual = viewer_button(
-        labelled(tr!("Actual size"), "1"),
-        tr!("Actual size"),
-        Some("actual"),
-        Some("1"),
-    )
-    .on_click(set_zoom(100));
-    let zoom_toggle = viewer_button(tr!("Zoom").to_owned(), tr!("Zoom"), Some("zoom"), None)
-        .on_click(cx.listener(|shell, _, _, cx| {
-            shell.zoom = if shell.zoom > 100 { 100 } else { 200 };
-            cx.notify();
-        }));
+    vec![
+        control("zoom", Role::Label, zoom_spoken)
+            .child(mono(zoom_label, 12.0))
+            .into_any_element(),
+        viewer_button(tr!("Zoom out, -").to_owned(), "−", None, None)
+            .on_click(zoom_by(-25))
+            .into_any_element(),
+        viewer_button(tr!("Zoom in, +").to_owned(), "+", None, None)
+            .on_click(zoom_by(25))
+            .into_any_element(),
+        viewer_button(tr!("Zoom").to_owned(), tr!("Zoom"), Some("zoom"), None)
+            .on_click(cx.listener(|shell, _, _, cx| {
+                shell.zoom = if shell.zoom > 100 { 100 } else { 200 };
+                cx.notify();
+            }))
+            .into_any_element(),
+        viewer_button(
+            labelled(tr!("Fit"), "0"),
+            tr!("Fit"),
+            Some("max"),
+            Some("0"),
+        )
+        .on_click(set_zoom(0))
+        .into_any_element(),
+        viewer_button(
+            labelled(tr!("Actual size"), "1"),
+            tr!("Actual size"),
+            Some("actual"),
+            Some("1"),
+        )
+        .on_click(set_zoom(100))
+        .into_any_element(),
+    ]
+}
+
+fn viewer_top(
+    shell: &Shell,
+    index: usize,
+    total: usize,
+    name: &str,
+    from: &str,
+    dimensions: Option<(u32, u32)>,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Pure layout builder for the picture viewer toolbar");
     let details = dimensions
         .map(|(w, h)| format!("{w} × {h}"))
         .or_else(|| shell.workspace.picture_details(name));
@@ -2247,7 +2262,10 @@ fn viewer_top(
                 .text_size(size_of(14.0))
                 .child(name.to_owned()),
         )
-        .children(details.map(|details| mono(details, 11.0).text_color(theme::quiet())))
+        .children(details.map(|details| {
+            control("picture-dimensions", Role::Label, details.clone())
+                .child(mono(details, 11.0).text_color(theme::quiet()))
+        }))
         .child(
             mono(format!("{} / {}", index + 1, total), 11.0)
                 .px(px(8.0))
@@ -2267,12 +2285,7 @@ fn viewer_top(
             .child(tr!("From card {from}", from = from)),
         )
         .child(div().flex_1())
-        .child(control("zoom", Role::Label, zoom_spoken).child(mono(zoom_label, 12.0)))
-        .child(zoom_out)
-        .child(zoom_in)
-        .child(zoom_toggle)
-        .child(fit)
-        .child(actual)
+        .children(viewer_zoom_controls(shell, cx))
         .child(
             viewer_button(
                 labelled(tr!("Save"), &keycap_for(&primary_keystroke("s"))),
@@ -2292,6 +2305,7 @@ fn strip_item(
     file: &str,
     cx: &mut Context<Shell>,
 ) -> gpui::Stateful<gpui::Div> {
+    orbist_trace::skip!("Pure layout builder for an artifact viewer strip thumbnail");
     button(("strip", position), tr!("Show {file}", file = file))
         .flex_col()
         .gap(px(5.0))
@@ -2328,6 +2342,26 @@ fn viewer_arrow(
         .bg(theme::raised())
         .child(icon(glyph, 16.0, theme::text()))
         .on_click(cx.listener(move |shell, _, window, cx| shell.move_item(delta, window, cx)))
+}
+
+fn viewer_legend() -> gpui::Div {
+    orbist_trace::skip!("Pure layout builder for picture viewer keyboard legend");
+    let legend =
+        [("← →", "pictures"), ("+ -", "zoom"), (tr!("Esc"), "close")].map(|(cap, what)| {
+            div()
+                .flex()
+                .gap(px(6.0))
+                .text_size(size_of(11.5))
+                .text_color(theme::quiet())
+                .child(keycap(cap))
+                .child(what)
+        });
+    div()
+        .flex()
+        .justify_center()
+        .gap(px(16.0))
+        .py(px(10.0))
+        .children(legend)
 }
 
 pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElement {
@@ -2402,16 +2436,6 @@ pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElemen
         .enumerate()
         .map(|(position, file)| strip_item(position, index, file, cx))
         .collect();
-    let legend =
-        [("← →", "pictures"), ("+ -", "zoom"), (tr!("Esc"), "close")].map(|(cap, what)| {
-            div()
-                .flex()
-                .gap(px(6.0))
-                .text_size(size_of(11.5))
-                .text_color(theme::quiet())
-                .child(keycap(cap))
-                .child(what)
-        });
     div()
         .id("viewer")
         .absolute()
@@ -2425,14 +2449,7 @@ pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElemen
         .child(top)
         .child(stage)
         .child(div().flex().justify_center().gap(px(8.0)).children(strip))
-        .child(
-            div()
-                .flex()
-                .justify_center()
-                .gap(px(16.0))
-                .py(px(10.0))
-                .children(legend),
-        )
+        .child(viewer_legend())
         .into_any_element()
 }
 

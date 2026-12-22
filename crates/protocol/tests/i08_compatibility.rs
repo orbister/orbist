@@ -719,3 +719,197 @@ fn v0_1_0_decoder_reads_all_card_and_mate_variants() -> Result<(), Box<dyn std::
     assert!(mate_old.crew.is_empty());
     Ok(())
 }
+
+fn filled_merge_card() -> orbist_protocol::CardView {
+    use orbist_protocol::{
+        CardKind, CardView, CheckOutcome, MergeCardView, MergeCheckView, MergeChecksView,
+        MergeFileView, MergeFilesView,
+    };
+
+    CardView {
+        id: "delivery/task-1".into(),
+        task: "task-1".into(),
+        kind: CardKind::Merge,
+        lead: "Pull request · Merge".into(),
+        update: "abc123:4:Merge".into(),
+        risk: None,
+        command: None,
+        merge: Some(MergeCardView {
+            task_title: Some("Real merge card".into()),
+            target_branch: Some("main".into()),
+            revision: Some("abc123".into()),
+            commit_author: Some("Ada <ada@example.org>".into()),
+            pr: Some("https://github.com/orbister/orbist/pull/379".into()),
+            reviewer: Some("reviewer-1".into()),
+            review_revision: Some("abc123".into()),
+            hold: Some("PR checks pending".into()),
+            local_merge: false,
+            whitespace_ok: None,
+            manual_merge: true,
+            checks: Some(MergeChecksView {
+                revision: "abc123".into(),
+                reported: true,
+                items: vec![
+                    MergeCheckView {
+                        name: "unit".into(),
+                        outcome: CheckOutcome::Passed,
+                    },
+                    MergeCheckView {
+                        name: "lint".into(),
+                        outcome: CheckOutcome::Failed,
+                    },
+                    MergeCheckView {
+                        name: "e2e".into(),
+                        outcome: CheckOutcome::Pending,
+                    },
+                    MergeCheckView {
+                        name: "docs".into(),
+                        outcome: CheckOutcome::Skipped,
+                    },
+                    MergeCheckView {
+                        name: "cancel".into(),
+                        outcome: CheckOutcome::Cancelled,
+                    },
+                    MergeCheckView {
+                        name: "other".into(),
+                        outcome: CheckOutcome::Unknown,
+                    },
+                ],
+                passed: 1,
+                failed: 1,
+                pending: 1,
+                skipped: 1,
+                cancelled: 1,
+                unknown: 1,
+                failed_names: vec!["lint".into()],
+            }),
+            files: Some(MergeFilesView {
+                revision: "abc123".into(),
+                items: vec![MergeFileView {
+                    path: "crates/a.rs".into(),
+                    added: Some(12),
+                    removed: Some(3),
+                }],
+                total_files: 1,
+                binary_files: 0,
+                truncated: 0,
+                partial: false,
+                total_added: 12,
+                total_removed: 3,
+            }),
+        }),
+    }
+}
+
+#[test]
+fn filled_merge_card_bidirectional_compatibility() -> Result<(), Box<dyn std::error::Error>> {
+    use orbist_protocol::{CardKind, CardView};
+
+    #[derive(serde::Deserialize)]
+    struct V010CardView {
+        id: String,
+        task: String,
+        lead: String,
+        update: String,
+    }
+
+    let filled = filled_merge_card();
+    let wire = serde_json::to_value(&filled)?;
+    let old: V010CardView = serde_json::from_value(wire.clone())?;
+    assert_eq!(old.id, "delivery/task-1");
+    assert_eq!(old.task, "task-1");
+    assert_eq!(old.lead, "Pull request · Merge");
+    assert_eq!(old.update, "abc123:4:Merge");
+
+    let old_wire = json!({
+        "id": "old-1",
+        "task": "t-old",
+        "kind": "outcome",
+        "card_kind": "merge",
+        "lead": "Old lead",
+        "update": "u1"
+    });
+    let from_old: CardView = serde_json::from_value(old_wire)?;
+    assert_eq!(from_old.kind, CardKind::Merge);
+    assert!(from_old.merge.is_none());
+
+    let roundtrip: CardView = serde_json::from_value(wire)?;
+    assert_eq!(roundtrip, filled);
+    Ok(())
+}
+
+#[test]
+fn unknown_check_outcome_and_wire_caps() -> Result<(), Box<dyn std::error::Error>> {
+    use orbist_protocol::{
+        CardView, CheckOutcome, MAX_FAILED_CHECK_NAMES, MAX_MERGE_CHECKS, MAX_MERGE_FILES,
+        MAX_MERGE_NAME_LEN, MAX_MERGE_PATH_LEN,
+    };
+
+    let mut future = serde_json::to_value(filled_merge_card())?;
+    future["merge"]["future_field"] = json!("ignored");
+    future["merge"]["checks"]["items"][0]["outcome"] = json!("quantum_verified");
+    let decoded_future: CardView = serde_json::from_value(future)?;
+    let checks = decoded_future
+        .merge
+        .as_ref()
+        .and_then(|m| m.checks.as_ref())
+        .ok_or("missing checks")?;
+    assert_eq!(checks.items[0].outcome, CheckOutcome::Unknown);
+
+    let long_name = "a".repeat(2000);
+    let long_path = "b".repeat(2000);
+    let many_checks: Vec<_> = (0..150)
+        .map(|_| json!({ "name": long_name, "outcome": "passed" }))
+        .collect();
+    let many_failed: Vec<_> = (0..25).map(|_| json!(long_name)).collect();
+    let many_files: Vec<_> = (0..40)
+        .map(|_| json!({ "path": long_path, "added": 1, "removed": 0 }))
+        .collect();
+    let oversized = json!({
+        "id": "delivery/big",
+        "task": "big",
+        "kind": "outcome",
+        "card_kind": "merge",
+        "lead": "",
+        "update": "u",
+        "merge": {
+            "checks": {
+                "revision": "r",
+                "reported": true,
+                "items": many_checks,
+                "failed_names": many_failed
+            },
+            "files": {
+                "revision": "r",
+                "items": many_files,
+                "total_files": 40
+            }
+        }
+    });
+    let capped: CardView = serde_json::from_value(oversized)?;
+    let merge = capped.merge.ok_or("missing merge")?;
+    let checks = merge.checks.ok_or("missing checks")?;
+    let files = merge.files.ok_or("missing files")?;
+    assert!(checks.items.len() <= MAX_MERGE_CHECKS);
+    assert!(
+        checks
+            .items
+            .iter()
+            .all(|c| c.name.len() <= MAX_MERGE_NAME_LEN)
+    );
+    assert!(checks.failed_names.len() <= MAX_FAILED_CHECK_NAMES);
+    assert!(
+        checks
+            .failed_names
+            .iter()
+            .all(|n| n.len() <= MAX_MERGE_NAME_LEN)
+    );
+    assert!(files.items.len() <= MAX_MERGE_FILES);
+    assert!(
+        files
+            .items
+            .iter()
+            .all(|f| f.path.len() <= MAX_MERGE_PATH_LEN)
+    );
+    Ok(())
+}

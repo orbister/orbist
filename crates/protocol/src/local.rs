@@ -1266,6 +1266,68 @@ mod card_kind {
 
 pub const MAX_MERGE_FILES: usize = 20;
 pub const MAX_FAILED_CHECK_NAMES: usize = 10;
+pub const MAX_MERGE_CHECKS: usize = 100;
+pub const MAX_MERGE_NAME_LEN: usize = 256;
+pub const MAX_MERGE_PATH_LEN: usize = 512;
+
+#[must_use]
+pub fn truncate_utf8(text: &str, max_bytes: usize) -> String {
+    orbist_trace::skip!("Pure UTF-8-safe length cap for wire strings");
+    if text.len() <= max_bytes {
+        return text.to_owned();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
+}
+
+fn deserialize_check_name<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    orbist_trace::skip!("Pure wire-length cap on check names during deserialization");
+    let raw = String::deserialize(deserializer)?;
+    Ok(truncate_utf8(&raw, MAX_MERGE_NAME_LEN))
+}
+
+fn deserialize_file_path<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    orbist_trace::skip!("Pure wire-length cap on file paths during deserialization");
+    let raw = String::deserialize(deserializer)?;
+    Ok(truncate_utf8(&raw, MAX_MERGE_PATH_LEN))
+}
+
+fn deserialize_check_items<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<MergeCheckView>, D::Error> {
+    orbist_trace::skip!("Pure wire-count cap on check items during deserialization");
+    let mut items = Vec::<MergeCheckView>::deserialize(deserializer)?;
+    items.truncate(MAX_MERGE_CHECKS);
+    Ok(items)
+}
+
+fn deserialize_failed_names<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<String>, D::Error> {
+    orbist_trace::skip!("Pure wire-count and length cap on failed check names");
+    let names = Vec::<String>::deserialize(deserializer)?;
+    Ok(names
+        .into_iter()
+        .take(MAX_FAILED_CHECK_NAMES)
+        .map(|name| truncate_utf8(&name, MAX_MERGE_NAME_LEN))
+        .collect())
+}
+
+fn deserialize_file_items<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<MergeFileView>, D::Error> {
+    orbist_trace::skip!("Pure wire-count cap on file items during deserialization");
+    let mut items = Vec::<MergeFileView>::deserialize(deserializer)?;
+    items.truncate(MAX_MERGE_FILES);
+    Ok(items)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1275,11 +1337,13 @@ pub enum CheckOutcome {
     Pending,
     Skipped,
     Cancelled,
+    #[serde(other)]
     Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MergeCheckView {
+    #[serde(deserialize_with = "deserialize_check_name")]
     pub name: String,
     pub outcome: CheckOutcome,
 }
@@ -1290,7 +1354,11 @@ pub struct MergeChecksView {
     pub revision: String,
     #[serde(default)]
     pub reported: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "deserialize_check_items"
+    )]
     pub items: Vec<MergeCheckView>,
     #[serde(default)]
     pub passed: u32,
@@ -1304,13 +1372,18 @@ pub struct MergeChecksView {
     pub cancelled: u32,
     #[serde(default)]
     pub unknown: u32,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "deserialize_failed_names"
+    )]
     pub failed_names: Vec<String>,
 }
 
 impl MergeChecksView {
     #[must_use]
     pub const fn total(&self) -> u32 {
+        orbist_trace::skip!("Pure sum of recorded check outcome counts");
         self.passed
             .saturating_add(self.failed)
             .saturating_add(self.pending)
@@ -1322,6 +1395,7 @@ impl MergeChecksView {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct MergeFileView {
+    #[serde(deserialize_with = "deserialize_file_path")]
     pub path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added: Option<u32>,
@@ -1333,7 +1407,11 @@ pub struct MergeFileView {
 pub struct MergeFilesView {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub revision: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "deserialize_file_items"
+    )]
     pub items: Vec<MergeFileView>,
     #[serde(default)]
     pub total_files: u32,
@@ -1341,6 +1419,8 @@ pub struct MergeFilesView {
     pub binary_files: u32,
     #[serde(default)]
     pub truncated: u32,
+    #[serde(default)]
+    pub partial: bool,
     #[serde(default)]
     pub total_added: u32,
     #[serde(default)]
@@ -1365,6 +1445,12 @@ pub struct MergeCardView {
     pub review_revision: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_merge: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whitespace_ok: Option<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manual_merge: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks: Option<MergeChecksView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

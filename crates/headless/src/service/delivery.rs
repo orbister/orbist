@@ -84,9 +84,9 @@ pub(super) fn stage(home: &mut Coordinator, task: &str) -> Result<(), ReplicaErr
         &run,
         head,
         base,
-        target_branch,
+        &target_branch,
         repo,
-        desktop::scrubbed(&author),
+        &desktop::scrubbed(&author),
         files,
     )
 }
@@ -107,7 +107,18 @@ pub(super) fn answer(
     match action {
         "Cancel delivery" => r.step = Step::Cancelled,
         "Review before merge" if r.merged.is_empty() => r.manual_merge = true,
-        label if label == r.step.label() => r.approved = true,
+        "Check again"
+            if !r.hold.is_empty() && matches!(r.step, Step::Check | Step::Review | Step::Merge) =>
+        {
+            r.step = Step::Check;
+            r.approved = true;
+        }
+        label if label == r.step.label() => {
+            if r.step == Step::Merge && !r.hold.is_empty() {
+                anyhow::bail!("Merge is held: {}", desktop::scrubbed(&r.hold));
+            }
+            r.approved = true;
+        }
         _ => anyhow::bail!("Invalid delivery action"),
     }
     orbist_trace::event!("delivery.decision","task":task.0,"step":r.step);
@@ -201,6 +212,7 @@ struct StepEvidence {
     target_branch: Option<String>,
     files: Option<orbist_protocol::MergeFilesView>,
     checks: Option<orbist_protocol::MergeChecksView>,
+    whitespace_ok: Option<bool>,
 }
 
 enum ResultOfStep {
@@ -265,6 +277,74 @@ impl Job {
         ))
     }
 
+    fn check_or_merge(&self, r: &Release) -> ResultOfStep {
+        use ResultOfStep::{Held, Uncertain};
+        orbist_trace::skip!("Called only from Job::run which records delivery.run");
+        let diff_ok = git(
+            &self.copy,
+            &["diff", "--check", &format!("{}...{}", r.base, r.head)],
+        )
+        .is_some();
+        if r.mode == 1 {
+            let evidence = StepEvidence {
+                target_branch: (!r.target_branch.is_empty()).then(|| r.target_branch.clone()),
+                files: r.files.clone(),
+                checks: None,
+                whitespace_ok: Some(diff_ok),
+            };
+            if !diff_ok {
+                return Held("Local diff check failed", evidence);
+            }
+            if r.step == Step::Check {
+                return ResultOfStep::Checked(evidence);
+            }
+            return self
+                .merge(r)
+                .map_or(Uncertain, |sha| ResultOfStep::Merged(sha, evidence));
+        }
+        let Some(pr) = self.pr_snapshot(r) else {
+            return Held(
+                "Forge unavailable; checks not reported",
+                StepEvidence::default(),
+            );
+        };
+        if !pr.open {
+            return Held("PR is no longer open", StepEvidence::default());
+        }
+        if pr.head_oid != r.head {
+            return Held("PR head changed", StepEvidence::default());
+        }
+        let evidence = StepEvidence {
+            target_branch: pr.base_branch,
+            files: pr.files,
+            checks: Some(pr.checks),
+            whitespace_ok: None,
+        };
+        if !diff_ok {
+            return Held("Local diff check failed", evidence);
+        }
+        let Some(checks) = evidence.checks.as_ref() else {
+            return Held("Checks not reported", evidence);
+        };
+        if checks.total() == 0 {
+            return Held("No checks reported on PR", evidence);
+        }
+        if checks.failed > 0 || checks.cancelled > 0 {
+            return Held("PR checks failed or cancelled", evidence);
+        }
+        if checks.pending > 0 || checks.unknown > 0 {
+            return Held("PR checks pending or unknown", evidence);
+        }
+        if !live::all_checks_clear(checks) {
+            return Held("No passing checks recorded", evidence);
+        }
+        if r.step == Step::Check {
+            return ResultOfStep::Checked(evidence);
+        }
+        self.merge(r)
+            .map_or(Uncertain, |sha| ResultOfStep::Merged(sha, evidence))
+    }
+
     fn run(&self, r: &Release) -> ResultOfStep {
         use ResultOfStep::{Held, Uncertain};
         orbist_trace::event!("delivery.run","task":r.task.0,"step":r.step);
@@ -285,70 +365,7 @@ impl Job {
         }
         match r.step {
             Step::Open => self.open(r).map_or(Uncertain, ResultOfStep::Open),
-            Step::Check | Step::Merge => {
-                let diff_ok = git(
-                    &self.copy,
-                    &["diff", "--check", &format!("{}...{}", r.base, r.head)],
-                )
-                .is_some();
-                if r.mode == 1 {
-                    if !diff_ok {
-                        return Held("Local diff check failed", StepEvidence::default());
-                    }
-                    let evidence = StepEvidence {
-                        target_branch: (!r.target_branch.is_empty())
-                            .then(|| r.target_branch.clone()),
-                        files: r.files.clone(),
-                        checks: None,
-                    };
-                    if r.step == Step::Check {
-                        return ResultOfStep::Checked(evidence);
-                    }
-                    return self
-                        .merge(r)
-                        .map_or(Uncertain, |sha| ResultOfStep::Merged(sha, evidence));
-                }
-                let Some(pr) = self.pr_snapshot(r) else {
-                    return Held(
-                        "Forge unavailable; checks not reported",
-                        StepEvidence::default(),
-                    );
-                };
-                if !pr.open {
-                    return Held("PR is no longer open", StepEvidence::default());
-                }
-                if pr.head_oid != r.head {
-                    return Held("PR head changed", StepEvidence::default());
-                }
-                let evidence = StepEvidence {
-                    target_branch: pr.base_branch,
-                    files: pr.files,
-                    checks: Some(pr.checks),
-                };
-                if !diff_ok {
-                    return Held("Local diff check failed", evidence);
-                }
-                let Some(checks) = evidence.checks.as_ref() else {
-                    return Held("Checks not reported", evidence);
-                };
-                if checks.total() == 0 {
-                    return Held("No checks reported on PR", evidence);
-                }
-                if checks.failed > 0 || checks.cancelled > 0 {
-                    return Held("PR checks failed or cancelled", evidence);
-                }
-                if checks.pending > 0 || checks.unknown > 0 {
-                    return Held("PR checks pending or unknown", evidence);
-                }
-                if !live::all_checks_clear(checks) {
-                    return Held("No passing checks recorded", evidence);
-                }
-                if r.step == Step::Check {
-                    return ResultOfStep::Checked(evidence);
-                }
-                self.merge(r)
-                    .map_or(Uncertain, |sha| ResultOfStep::Merged(sha, evidence))
-            }
+            Step::Check | Step::Merge => self.check_or_merge(r),
             Step::Review => self.review(r).unwrap_or(Held(
                 "Independent reviewer unavailable",
                 StepEvidence::default(),
@@ -479,6 +496,9 @@ fn apply_evidence(r: &mut Release, evidence: StepEvidence) {
     if evidence.files.is_some() {
         r.files = evidence.files;
     }
+    if evidence.whitespace_ok.is_some() {
+        r.whitespace_ok = evidence.whitespace_ok;
+    }
     r.checks = evidence.checks;
 }
 
@@ -535,9 +555,13 @@ fn settle(home: &mut Coordinator, mut r: Release, result: ResultOfStep) -> anyho
             if evidence.checks.is_none() {
                 r.checks = None;
             }
+            if r.mode == 1 && evidence.whitespace_ok.is_none() {
+                r.whitespace_ok = None;
+            }
             if evidence.target_branch.is_some()
                 || evidence.files.is_some()
                 || evidence.checks.is_some()
+                || evidence.whitespace_ok.is_some()
             {
                 apply_evidence(&mut r, evidence);
             }
@@ -545,6 +569,7 @@ fn settle(home: &mut Coordinator, mut r: Release, result: ResultOfStep) -> anyho
         }
         ResultOfStep::Uncertain => {
             r.checks = None;
+            r.whitespace_ok = None;
             r.pending = true;
             r.hold = "Confirm the external outcome before continuing".into();
         }

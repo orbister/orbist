@@ -455,6 +455,7 @@ pub trait Workspace {
     }
 
     fn artifact_path(&self, _mate: &str, _name: &str) -> Option<std::path::PathBuf> {
+        orbist_trace::skip!("Default workspace exposes no local artifact paths");
         None
     }
 

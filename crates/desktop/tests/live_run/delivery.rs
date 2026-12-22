@@ -346,7 +346,8 @@ fn quick_checks_then_stops_at_missing_merge_grant_and_priced_cap() {
     await_state(&home, |w| {
         w.deck("project/1").iter().any(|c| {
             c.lead.contains("Local merge · Merge")
-                && c.lead.contains("Checks passed")
+                && c.lead.contains("Whitespace check passed")
+                && !c.lead.contains("Checks passed")
                 && !c.lead.contains("Reviewed by")
         })
     });

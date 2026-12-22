@@ -23,11 +23,11 @@ pub use local::{
     AccountAction, AccountSignInState, AccountSignInView, ApprovalView, ArtifactView, CardKind,
     CardView, CheckOutcome, Credential, CrewStatus, CrewView, DecisionView, DesktopRequest,
     KnowledgeCollectionView, KnowledgeKind, KnowledgeNodeView, LocalReply, LocalRequest, LocalView,
-    LoginView, MAX_FAILED_CHECK_NAMES, MAX_MERGE_FILES, MachineView, MateView, MediaKind,
-    MemberHealth, MemberHealthView, MergeCardView, MergeCheckView, MergeChecksView, MergeFileView,
-    MergeFilesView, NoticeView, PinnedNoteView, PlanStepState, PlanStepView, PreferenceView,
-    ProjectEdit, RecoveryView, RuleEdit, RunView, StatusView, SuggestionView, TaskTraceView,
-    TurnView, WorkspaceView,
+    LoginView, MAX_FAILED_CHECK_NAMES, MAX_MERGE_CHECKS, MAX_MERGE_FILES, MAX_MERGE_NAME_LEN,
+    MAX_MERGE_PATH_LEN, MachineView, MateView, MediaKind, MemberHealth, MemberHealthView,
+    MergeCardView, MergeCheckView, MergeChecksView, MergeFileView, MergeFilesView, NoticeView,
+    PinnedNoteView, PlanStepState, PlanStepView, PreferenceView, ProjectEdit, RecoveryView,
+    RuleEdit, RunView, StatusView, SuggestionView, TaskTraceView, TurnView, WorkspaceView,
 };
 pub use message::{
     AttemptReport, AttemptState, DriverReport, Envelope, HealthReport, Heartbeat, Message,

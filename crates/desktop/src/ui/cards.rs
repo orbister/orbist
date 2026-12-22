@@ -141,6 +141,7 @@ fn pill(chip: Chip) -> gpui::Div {
 }
 
 fn head(card: &Card) -> gpui::Div {
+    orbist_trace::skip!("Pure layout builder for the card header");
     div()
         .flex()
         .flex_wrap()
@@ -362,6 +363,7 @@ fn drawn(card: &Card) -> AnyElement {
 }
 
 fn column(title: &str) -> gpui::Div {
+    orbist_trace::skip!("Pure layout builder for a merge card column heading");
     div()
         .flex_1()
         .min_w_0()
@@ -369,29 +371,37 @@ fn column(title: &str) -> gpui::Div {
         .flex_col()
         .gap(px(8.0))
         .child(
-            div()
-                .text_size(size_of(10.5))
-                .text_color(theme::quiet())
-                .child(title.to_uppercase()),
+            control(
+                SharedString::from(format!("merge-col-{title}")),
+                Role::Label,
+                title.to_owned(),
+            )
+            .text_size(size_of(10.5))
+            .text_color(theme::quiet())
+            .child(title.to_uppercase()),
         )
 }
 
 fn merge_columns(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> gpui::Div {
+    orbist_trace::skip!("Pure layout builder for merge provenance, diff, and comparison columns");
     let metadata = card
         .merge
         .as_ref()
-        .map(crate::merge_card::MergeData::metadata_facts)
-        .unwrap_or_default();
+        .map_or_default(crate::merge_card::MergeData::metadata_facts);
     let provenance = metadata.into_iter().enumerate().map(|(index, fact)| {
         control(("merge-meta", index), Role::Label, fact.spoken())
+            .w_full()
             .flex()
             .flex_col()
             .gap(px(2.0))
             .min_w_0()
+            .overflow_hidden()
             .child(mono(fact.label, 10.0).text_color(theme::quiet()))
             .child(
                 div()
+                    .w_full()
                     .min_w_0()
+                    .overflow_hidden()
                     .text_size(size_of(12.0))
                     .text_color(theme::muted())
                     .child(mask(&fact.value)),
@@ -402,6 +412,10 @@ fn merge_columns(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> gpui::D
         .merge
         .as_ref()
         .map_or(0, crate::merge_card::MergeData::truncated_files);
+    let partial = card
+        .merge
+        .as_ref()
+        .is_some_and(crate::merge_card::MergeData::files_partial);
     let mut what_changed = if changed_rows.is_empty() {
         vec![
             line("what-changed-empty", tr!("Not reported").to_owned())
@@ -412,8 +426,19 @@ fn merge_columns(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> gpui::D
         changed_rows
     };
     if truncated > 0 {
+        let more_label = if partial {
+            tr!("and {n} more (partial list)", n = truncated)
+        } else {
+            tr!("and {n} more", n = truncated)
+        };
         what_changed.push(
-            line("what-changed-more", tr!("and {n} more", n = truncated))
+            line("what-changed-more", more_label)
+                .text_color(theme::quiet())
+                .into_any_element(),
+        );
+    } else if partial {
+        what_changed.push(
+            line("what-changed-partial", tr!("Partial file list").to_owned())
                 .text_color(theme::quiet())
                 .into_any_element(),
         );
@@ -428,7 +453,7 @@ fn merge_columns(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> gpui::D
         .flex_wrap()
         .gap(px(14.0))
         .child(
-            column(tr!("Why"))
+            column(tr!("Details"))
                 .min_w(px(170.0))
                 .max_w(px(220.0))
                 .children(provenance),
@@ -778,6 +803,56 @@ fn switcher(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Div {
         .children(views)
 }
 
+fn merge_hold_banner(card: &Card) -> Option<gpui::Div> {
+    orbist_trace::skip!("Pure layout builder for merge hold and failed-check banner");
+    card.merge.as_ref().and_then(|merge| {
+        let hold = merge.hold.as_deref();
+        let failed = merge.failed_check_names();
+        if hold.is_none() && failed.is_empty() {
+            return None;
+        }
+        let mut lines = Vec::new();
+        if let Some(reason) = hold {
+            let text = tr!("Held: {reason}", reason = reason);
+            lines.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(icon("alert", 13.0, theme::lava()))
+                    .child(
+                        line("merge-hold", text)
+                            .flex_1()
+                            .min_w_0()
+                            .text_color(theme::lava()),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if !failed.is_empty() {
+            let text = tr!("Failed: {names}", names = failed.join(", "));
+            lines.push(
+                line("merge-failed-checks", text)
+                    .min_w_0()
+                    .text_color(theme::lava())
+                    .into_any_element(),
+            );
+        }
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .p(px(10.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(theme::lava().opacity(0.6))
+                .bg(theme::lava().opacity(0.08))
+                .children(lines),
+        )
+    })
+}
+
 fn body(
     shell: &Shell,
     card: &Card,
@@ -849,52 +924,7 @@ fn body(
     };
     let details = details(shell, card, cx);
     let answering = !inert && takes_reply(card);
-    let hold_banner = card.merge.as_ref().and_then(|merge| {
-        let hold = merge.hold.as_deref();
-        let failed = merge.failed_check_names();
-        if hold.is_none() && failed.is_empty() {
-            return None;
-        }
-        let mut lines = Vec::new();
-        if let Some(reason) = hold {
-            let text = tr!("Held: {reason}", reason = reason);
-            lines.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(icon("alert", 13.0, theme::lava()))
-                    .child(
-                        line("merge-hold", text)
-                            .flex_1()
-                            .min_w_0()
-                            .text_color(theme::lava()),
-                    )
-                    .into_any_element(),
-            );
-        }
-        if !failed.is_empty() {
-            let text = tr!("Failed: {names}", names = failed.join(", "));
-            lines.push(
-                line("merge-failed-checks", text)
-                    .min_w_0()
-                    .text_color(theme::lava())
-                    .into_any_element(),
-            );
-        }
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .p(px(10.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(theme::lava().opacity(0.6))
-                .bg(theme::lava().opacity(0.08))
-                .children(lines),
-        )
-    });
+    let hold_banner = merge_hold_banner(card);
     let footer = footer(shell, card, inert, cx);
     div()
         .id("card-body")

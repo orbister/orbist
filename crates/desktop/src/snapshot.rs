@@ -67,6 +67,7 @@ fn light(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
 }
 
 fn card_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Maps a snapshot name to a card state fixture");
     Some(match name {
         "stack-open" => open(Overlay::Cards),
         "cards-list" => State {
@@ -88,7 +89,7 @@ fn card_state(name: &str) -> Option<State> {
         "card-attention-error" => cards(vec![cases::turn_failed()], None),
         "card-attention-stalled" => cards(vec![cases::stalled()], None),
         "card-action" => cards(vec![cases::required_action(), cases::consent()], None),
-        "card-merge" => cards(vec![cases::merge()], None),
+        "card-merge" | "card-merge-de" | "card-merge-ar" => cards(vec![cases::merge()], None),
         "card-merge-empty" => {
             let row = orbist_protocol::CardView {
                 id: "delivery/empty".to_owned(),
@@ -109,8 +110,6 @@ fn card_state(name: &str) -> Option<State> {
                 None,
             )
         }
-        "card-merge-de" => cards(vec![cases::merge()], None),
-        "card-merge-ar" => cards(vec![cases::merge()], None),
         "card-merge-150" => cards(
             vec![cases::merge()],
             Some(|shell, window, cx| {

@@ -130,6 +130,102 @@ fn hold_cards(
     Ok(())
 }
 
+fn push_delivery_cards(
+    home: &mut Coordinator,
+    task: &TaskId,
+    cards: &mut Vec<CardView>,
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Read-only projection of merge, review, evidence, and delivery cards");
+    let delivery_read = execution::forge::live::release(home, task);
+    let unreadable_hold = "Delivery record could not be read";
+    let task_title = super::task_of(home, &task.0)?
+        .and_then(|row| row.input.lines().next().map(super::scrubbed))
+        .filter(|title| !title.is_empty());
+    if let Ok(head) = work::mergeable(home, task) {
+        let merge = match &delivery_read {
+            Ok(Some(delivery)) => delivery.card().merge,
+            Ok(None) => Some(MergeCardView {
+                task_title: task_title.clone(),
+                revision: Some(head.clone()),
+                ..MergeCardView::default()
+            }),
+            Err(_) => Some(MergeCardView {
+                task_title: task_title.clone(),
+                revision: Some(head.clone()),
+                hold: Some(unreadable_hold.to_owned()),
+                ..MergeCardView::default()
+            }),
+        };
+        cards.push(CardView {
+            id: format!("merge/{}", task.0),
+            task: task.0.clone(),
+            kind: CardKind::Merge,
+            update: format!("Ready to merge {head}"),
+            lead: format!("Ready to merge {head}"),
+            risk: None,
+            command: None,
+            merge,
+        });
+    }
+    if let Some(review) = work::review_view(home, task)?
+        && let Some(evidence) = review.evidence
+    {
+        let lead = format!(
+            "Independent review · {} · revision {}\n{}\n{}",
+            task.0, review.revision, review.brief, evidence
+        );
+        cards.push(CardView {
+            id: format!("review/{}", task.0),
+            task: task.0.clone(),
+            kind: CardKind::Merge,
+            update: lead.clone(),
+            lead,
+            risk: None,
+            command: None,
+            merge: Some(MergeCardView {
+                task_title,
+                review_revision: Some(review.revision.to_string()),
+                ..MergeCardView::default()
+            }),
+        });
+    }
+    let checks = work::evidence(home, task)?;
+    if checks.len() > work::criteria(home, task)?.len() {
+        let lead = checks.join("\n");
+        cards.push(CardView {
+            id: format!("evidence/{}", task.0),
+            task: task.0.clone(),
+            kind: CardKind::Evidence,
+            update: lead.clone(),
+            lead,
+            risk: None,
+            command: None,
+            merge: None,
+        });
+    }
+    match delivery_read {
+        Ok(Some(delivery)) => cards.push(delivery.card()),
+        Ok(None) => {}
+        Err(_) => {
+            cards.push(CardView {
+                id: format!("delivery/{}", task.0),
+                task: task.0.clone(),
+                kind: CardKind::Merge,
+                lead: "Delivery record could not be read. Work is held until it is readable."
+                    .to_owned(),
+                update: "unreadable".to_owned(),
+                risk: None,
+                command: None,
+                merge: Some(MergeCardView {
+                    hold: Some(unreadable_hold.to_owned()),
+                    ..MergeCardView::default()
+                }),
+            });
+        }
+    }
+    Ok(())
+}
+
 pub fn task_cards(
     home: &mut Coordinator,
     task: &TaskId,
@@ -192,88 +288,7 @@ pub fn task_cards(
             add(CardKind::Attention, "command-limit", reason);
         }
     }
-    let delivery_read = execution::forge::live::release(home, task);
-    let unreadable_hold = "Delivery record could not be read";
-    let task_title = super::task_of(home, &task.0)?
-        .and_then(|row| row.input.lines().next().map(super::scrubbed))
-        .filter(|title| !title.is_empty());
-    if let Ok(head) = work::mergeable(home, task) {
-        let merge = match &delivery_read {
-            Ok(Some(delivery)) => delivery.card().merge,
-            Ok(None) => Some(MergeCardView {
-                task_title: task_title.clone(),
-                revision: Some(head.clone()),
-                ..MergeCardView::default()
-            }),
-            Err(_) => Some(MergeCardView {
-                task_title: task_title.clone(),
-                revision: Some(head.clone()),
-                hold: Some(unreadable_hold.to_owned()),
-                ..MergeCardView::default()
-            }),
-        };
-        cards.push(CardView {
-            id: format!("merge/{}", task.0),
-            task: task.0.clone(),
-            kind: CardKind::Merge,
-            update: format!("Ready to merge {head}"),
-            lead: format!("Ready to merge {head}"),
-            risk: None,
-            command: None,
-            merge,
-        });
-    }
-    if let Some(review) = work::review_view(home, task)?
-        && let Some(evidence) = review.evidence
-    {
-        let lead = format!(
-            "Independent review · {} · revision {}\n{}\n{}",
-            task.0, review.revision, review.brief, evidence
-        );
-        cards.push(CardView {
-            id: format!("review/{}", task.0),
-            task: task.0.clone(),
-            kind: CardKind::Merge,
-            update: lead.clone(),
-            lead,
-            risk: None,
-            command: None,
-            merge: Some(MergeCardView {
-                task_title,
-                review_revision: Some(review.revision.to_string()),
-                ..MergeCardView::default()
-            }),
-        });
-    }
-    let checks = work::evidence(home, task)?;
-    if checks.len() > work::criteria(home, task)?.len() {
-        push_card(
-            &mut cards,
-            CardKind::Evidence,
-            "evidence",
-            checks.join("\n"),
-        );
-    }
-    match delivery_read {
-        Ok(Some(delivery)) => cards.push(delivery.card()),
-        Ok(None) => {}
-        Err(_) => {
-            cards.push(CardView {
-                id: format!("delivery/{}", task.0),
-                task: task.0.clone(),
-                kind: CardKind::Merge,
-                lead: "Delivery record could not be read. Work is held until it is readable."
-                    .to_owned(),
-                update: "unreadable".to_owned(),
-                risk: None,
-                command: None,
-                merge: Some(MergeCardView {
-                    hold: Some(unreadable_hold.to_owned()),
-                    ..MergeCardView::default()
-                }),
-            });
-        }
-    }
+    push_delivery_cards(home, task, &mut cards)?;
     Ok(cards)
 }
 

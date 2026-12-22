@@ -1,4 +1,4 @@
-#![allow(clippy::expect_used)]
+#![allow(clippy::expect_used, clippy::panic)]
 #![cfg(unix)]
 
 mod common;
@@ -10,13 +10,15 @@ use std::process::Command;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use common::laid_out;
 use common::served::Served;
-use common::{laid_out, open_with, press, primary_key};
 use gpui::TestAppContext;
 use orbist_desktop::card::Card;
 use orbist_desktop::live::LiveWorkspace;
 use orbist_desktop::model::Workspace;
-use orbist_desktop::sources::SignIn;
+use orbist_desktop::sources::{
+    IntegrationSource, IntelligenceSource, ProjectChange, ProjectSource, SignIn,
+};
 use orbist_engine::desktop;
 use orbist_engine::execution::{
     self, Authentication, Harness, Host, Method, Probe, Programs, Scrubber, connect,
@@ -44,17 +46,14 @@ fn fake(root: &Path, name: &str, script: &str) {
     fs::set_permissions(file, fs::Permissions::from_mode(0o755)).expect("executable");
 }
 
-fn setup_git_and_gh(
-    root: &Path,
-    pr_view_json: &str,
-    local_branch: &str,
-    delivery_mode: usize,
-) -> Served {
+fn write_fake_tools(root: &Path, pr_view_json: &str) {
     fs::create_dir_all(root.join("bin")).expect("bin");
     fake(
         root,
         "claude",
         r#"
+[ "${1:-}" = --version ] && echo 9.9 && exit 0
+[ "$*" = 'auth status --json' ] && echo '{"loggedIn":true}' && exit 0
 read line
 echo "line 1" > changed.txt
 printf '\000\001\002' > asset.bin
@@ -97,6 +96,15 @@ esac
 "#
         ),
     );
+}
+
+fn setup_git_and_gh(
+    root: &Path,
+    pr_view_json: &str,
+    local_branch: &str,
+    delivery_mode: usize,
+) -> Served {
+    write_fake_tools(root, pr_view_json);
     let repo = root.join("demo");
     fs::create_dir(&repo).expect("repo");
     for args in [
@@ -127,7 +135,8 @@ esac
                 .success()
         );
     }
-    let home = Served::new(root, Programs::confined(root.join("bin"), root));
+    let path = format!("{}:/usr/bin:/bin", root.join("bin").display());
+    let home = Served::new(root, Programs::confined(path, root));
     home.add_project(&repo.to_string_lossy(), "Deliver a task")
         .expect("add project");
     home.settle();
@@ -154,7 +163,8 @@ esac
         home.account_sign_in(SignIn::Forge {
             forge: "github".into(),
             existing: true,
-        });
+        })
+        .expect("choose host");
         await_state(&home, |_| {
             home.forge().connected.as_deref() == Some("octocat")
         });
@@ -182,7 +192,7 @@ fn await_state(home: &Served, mut ready: impl FnMut(&LiveWorkspace) -> bool) {
 fn drawn_texts(cx: &mut gpui::VisualTestContext) -> Vec<String> {
     laid_out(cx)
         .into_iter()
-        .filter_map(|(label, _)| label.strip_prefix("text:").map(str::to_owned))
+        .map(|(label, _)| label.strip_prefix("text:").unwrap_or(&label).to_owned())
         .collect()
 }
 
@@ -203,15 +213,18 @@ fn wire_roundtrip_delivery(home: &Served) -> CardView {
     })
 }
 
+fn decide_latest(home: &Served, card: &Card, action: &str) -> Result<(), String> {
+    home.settle();
+    LiveWorkspace::new(Rc::clone(home)).decide(card, action, false)
+}
+
 fn drive_pr_check(home: &Served, root: &Path, offline: bool) -> Card {
-    let ws = LiveWorkspace::new(Rc::clone(home));
-    assert!(ws.ask("project/1", "ship real change"));
+    assert!(LiveWorkspace::new(Rc::clone(home)).ask("project/1", "ship real change"));
     await_state(home, |w| {
         w.deck("project/1").iter().any(|c| {
             c.id.starts_with("delivery/") && c.actions.first().is_some_and(|a| a.label == "Open PR")
         })
     });
-    // Before PR is opened, PR mode must NOT leak the local feature branch into the title.
     let pre = wire_roundtrip_delivery(home);
     let pre_card = orbist_desktop::live::render_card(&pre, "ship real change", "project/1");
     assert!(
@@ -219,7 +232,7 @@ fn drive_pr_check(home: &Served, root: &Path, offline: bool) -> Card {
         "PR mode leaked local branch: {}",
         pre_card.title
     );
-    ws.decide(&pre_card, "Open PR", false).expect("open pr");
+    decide_latest(home, &pre_card, "Open PR").expect("open pr");
     await_state(home, |w| {
         w.deck("project/1").iter().any(|c| {
             c.id.starts_with("delivery/") && c.actions.first().is_some_and(|a| a.label == "Check")
@@ -232,7 +245,7 @@ fn drive_pr_check(home: &Served, root: &Path, offline: bool) -> Card {
     let check_card =
         orbist_desktop::live::render_card(&check_view, "ship real change", "project/1");
     let before_version = check_view.update.clone();
-    ws.decide(&check_card, "Check", false).expect("check");
+    decide_latest(home, &check_card, "Check").expect("check");
     await_state(home, |w| {
         w.deck("project/1").iter().any(|c| {
             c.id.starts_with("delivery/")
@@ -256,7 +269,7 @@ fn pr_live_scenarios_match_recorded_checks_and_pr_base(cx: &mut TestAppContext) 
         ),
         (
             "forge-offline",
-            r#"{}"#,
+            "{}",
             true,
             vec![
                 "Not reported",
@@ -320,6 +333,11 @@ fn pr_live_scenarios_match_recorded_checks_and_pr_base(cx: &mut TestAppContext) 
                 card.primary_action().map(|a| a.label.as_str()) != Some("Merge"),
                 "{name}: Merge must not be primary"
             );
+            assert!(
+                card.actions.iter().any(|a| a.label == "Check again"),
+                "{name}: held card must offer Check again, got {:?}",
+                card.actions
+            );
         }
         let (_, vcx) = common::open_cards(cx, vec![card]);
         let texts = drawn_texts(vcx);
@@ -338,18 +356,152 @@ fn pr_live_scenarios_match_recorded_checks_and_pr_base(cx: &mut TestAppContext) 
     }
 }
 
+#[gpui::test]
+fn pr_live_reaches_merge_step_and_demotes_when_head_moves(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().expect("dir");
+    let pr_json = r#"{"state":"OPEN","baseRefName":"release/pr-base","headRefOid":"__HEAD__","changedFiles":2,"files":[{"path":"changed.txt","additions":1,"deletions":0},{"path":"asset.bin","additions":0,"deletions":0}],"statusCheckRollup":[{"name":"ci-linux","conclusion":"SUCCESS"}]}"#;
+    let home = setup_git_and_gh(dir.path(), pr_json, "local-feature-branch", 0);
+    home.change_project(0, &ProjectChange::Rigor(0));
+    home.settle();
+
+    let merge_card = drive_pr_check(&home, dir.path(), false);
+    assert_eq!(
+        merge_card.primary_action().map(|a| a.label.as_str()),
+        Some("Merge"),
+        "all-passed PR at real Merge step must make Merge primary"
+    );
+    let head_sha = fs::read_to_string(dir.path().join("bin/git.head"))
+        .expect("head")
+        .trim()
+        .to_owned();
+    let (_, vcx) = common::open_cards(cx, vec![merge_card.clone()]);
+    let texts = drawn_texts(vcx);
+    for needle in [
+        "release/pr-base",
+        "1 passed",
+        "Files: 2",
+        "Lines: +1 -0",
+        head_sha.as_str(),
+        "agent <agent@example.org>",
+    ] {
+        assert!(
+            texts.iter().any(|t| t.contains(needle)),
+            "missing {needle:?} in {texts:?}"
+        );
+    }
+    assert!(!texts.iter().any(|t| t.contains("local-feature-branch")));
+    assert!(!texts.iter().any(|t| t.contains("Checks passed")));
+
+    fs::write(
+        dir.path().join("bin/git.head"),
+        "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n",
+    )
+    .expect("move head");
+    let before_update = wire_roundtrip_delivery(&home).update;
+    decide_latest(&home, &merge_card, "Merge").expect("merge attempt");
+    await_state(&home, |w| {
+        w.deck("project/1").iter().any(|c| {
+            c.id.starts_with("delivery/")
+                && !c.lead.contains("In progress or awaiting reconciliation")
+        }) && wire_roundtrip_delivery(&home).update != before_update
+    });
+    let held_view = wire_roundtrip_delivery(&home);
+    let held_card = orbist_desktop::live::render_card(&held_view, "ship real change", "project/1");
+    assert_eq!(
+        held_card.primary_action(),
+        None,
+        "Merge must not be primary once PR head moves"
+    );
+    assert!(
+        held_card.actions.iter().any(|a| a.label == "Check again"),
+        "held card must offer Check again"
+    );
+    let (_, vcx_held) = common::open_cards(cx, vec![held_card.clone()]);
+    let held_texts = drawn_texts(vcx_held);
+    assert!(
+        held_texts
+            .iter()
+            .any(|t| t.contains("Held: PR head changed")),
+        "held_texts={held_texts:?}"
+    );
+    assert!(!held_texts.iter().any(|t| t.contains("1 passed")));
+
+    decide_latest(&home, &held_card, "Merge").expect("queued merge request");
+    home.settle();
+    std::thread::sleep(Duration::from_millis(150));
+    home.seed(|engine| {
+        let release = execution::forge::live::releases(engine)
+            .expect("releases")
+            .into_iter()
+            .next()
+            .expect("release");
+        assert_eq!(release.hold, "PR head changed");
+        assert!(!release.approved);
+        assert_eq!(release.step, execution::forge::live::Step::Merge);
+        assert!(release.checks.is_none());
+    });
+
+    fs::write(dir.path().join("bin/git.head"), format!("{head_sha}\n")).expect("restore head");
+    decide_latest(&home, &held_card, "Check again").expect("check again");
+    await_state(&home, |w| {
+        w.deck("project/1").iter().any(|c| {
+            c.id.starts_with("delivery/") && c.primary_action().is_some_and(|a| a.label == "Merge")
+        })
+    });
+    let rechecked = wire_roundtrip_delivery(&home);
+    let rechecked_meta = rechecked.merge.as_ref().expect("rechecked meta");
+    assert!(rechecked_meta.hold.is_none());
+    assert_eq!(rechecked_meta.checks.as_ref().map(|c| c.passed), Some(1));
+}
+
 #[test]
 fn unreadable_release_keeps_other_task_cards_and_shows_held_card() {
     let dir = tempfile::tempdir().expect("dir");
-    let home = setup_git_and_gh(dir.path(), r#"{}"#, "main", 1);
+    let home = setup_git_and_gh(dir.path(), "{}", "main", 1);
     home.seed(|engine| {
+        let healthy = orbist_engine::execution::forge::live::Release {
+            task: orbist_domain::tasks::TaskId("t-healthy".to_owned()),
+            project: orbist_domain::projects::ProjectId(1),
+            mode: 1,
+            head: "11112222".to_owned(),
+            base: "00001111".to_owned(),
+            target_branch: "main".to_owned(),
+            task_title: "Healthy task".to_owned(),
+            author: "team".to_owned(),
+            commit_author: "Ada <ada@example.org>".to_owned(),
+            repo: String::new(),
+            login: String::new(),
+            pr: String::new(),
+            reviewer: String::new(),
+            review_revision: String::new(),
+            reviewing: String::new(),
+            merged: String::new(),
+            checks: None,
+            files: None,
+            whitespace_ok: Some(true),
+            step: orbist_engine::execution::forge::live::Step::Merge,
+            pending: false,
+            approved: false,
+            hold: String::new(),
+            manual_merge: false,
+            rigor: 0,
+            version: 2,
+        };
+        let good = orbist_store::Change::Put(orbist_store::Record {
+            scope: orbist_store::Scope::Engine,
+            key: format!("forge/release/{}", healthy.task.0),
+            updated_at: 0,
+            value: serde_json::to_value(&healthy).expect("serialize healthy"),
+        });
         let task = orbist_domain::tasks::TaskId("t-corrupt".to_owned());
-        let bad = orbist_engine::journal::put(
-            format!("forge/release/{}", task.0),
-            &"not-a-release-struct",
-        )
-        .expect("put");
-        engine.commit_with(None, &[bad]).expect("commit");
+        let bad = orbist_store::Change::Put(orbist_store::Record {
+            scope: orbist_store::Scope::Engine,
+            key: format!("forge/release/{}", task.0),
+            updated_at: 0,
+            value: serde_json::json!("not-a-release-struct"),
+        });
+        engine.commit_with(None, &[good, bad]).expect("commit");
+
         let cards = desktop::task_cards(engine, &task, None).expect("task_cards must not fail");
         let delivery = cards
             .iter()
@@ -363,31 +515,73 @@ fn unreadable_release_keeps_other_task_cards_and_shows_held_card() {
                 .join("\n")
                 .contains("Delivery record could not be read")
         );
+
+        let healthy_cards = desktop::task_cards(engine, &healthy.task, None)
+            .expect("healthy task_cards must succeed");
+        let healthy_delivery = healthy_cards
+            .iter()
+            .find(|c| c.id == "delivery/t-healthy")
+            .expect("healthy delivery card");
+        assert_eq!(
+            healthy_delivery
+                .merge
+                .as_ref()
+                .and_then(|m| m.whitespace_ok),
+            Some(true)
+        );
+
+        let listed = execution::forge::live::releases(engine).expect("releases must not fail");
+        assert!(listed.iter().any(|r| r.task.0 == "t-healthy"));
+        let (ok, bad_keys) = execution::forge::live::releases_partitioned(engine)
+            .expect("releases_partitioned must not fail");
+        assert!(ok.iter().any(|r| r.task.0 == "t-healthy"));
+        assert!(bad_keys.iter().any(|k| k == "forge/release/t-corrupt"));
     });
 }
 
 #[gpui::test]
 fn local_merge_keeps_local_branch_and_does_not_inflate_ci_checks(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().expect("dir");
-    let home = setup_git_and_gh(dir.path(), r#"{}"#, "local-main", 1);
-    let ws = Rc::new(LiveWorkspace::new(Rc::clone(&home)));
-    assert!(ws.ask("project/1", "local change"));
+    let home = setup_git_and_gh(dir.path(), "{}", "local-main", 1);
+    home.change_project(0, &ProjectChange::Rigor(0));
+    home.settle();
+    assert!(LiveWorkspace::new(Rc::clone(&home)).ask("project/1", "local change"));
     await_state(&home, |w| {
-        w.deck("project/1")
-            .iter()
-            .any(|c| c.id.starts_with("delivery/"))
+        w.deck("project/1").iter().any(|c| {
+            c.id.starts_with("delivery/") && c.actions.first().is_some_and(|a| a.label == "Check")
+        })
     });
-    let card_view = wire_roundtrip_delivery(&home);
-    let rendered = orbist_desktop::live::render_card(&card_view, "local change", "project/1");
-    assert_eq!(rendered.title, "Merge \"local change\" into local-main?");
+    let check_view = wire_roundtrip_delivery(&home);
+    let check_card = orbist_desktop::live::render_card(&check_view, "local change", "project/1");
+    assert_eq!(check_card.title, "Merge \"local change\" into local-main?");
     assert_eq!(
-        rendered.primary_action().map(|a| a.label.as_str()),
+        check_card.primary_action().map(|a| a.label.as_str()),
         Some("Check")
     );
-    let (_, vcx) = open_with(cx, ws);
-    press(vcx, &primary_key("j"));
-    vcx.run_until_parked();
+    decide_latest(&home, &check_card, "Check").expect("check");
+    await_state(&home, |w| {
+        w.deck("project/1").iter().any(|c| {
+            c.id.starts_with("delivery/") && c.actions.first().is_some_and(|a| a.label == "Merge")
+        })
+    });
+    let merge_view = wire_roundtrip_delivery(&home);
+    let merge_meta = merge_view.merge.as_ref().expect("merge meta");
+    assert!(merge_meta.local_merge);
+    assert_eq!(merge_meta.whitespace_ok, Some(true));
+    assert!(merge_meta.checks.is_none());
+    let rendered = orbist_desktop::live::render_card(&merge_view, "local change", "project/1");
+    assert_eq!(
+        rendered.primary_action().map(|a| a.label.as_str()),
+        Some("Merge"),
+        "local merge with passing git diff --check must make Merge primary"
+    );
+    let (_, vcx) = common::open_cards(cx, vec![rendered]);
     let texts = drawn_texts(vcx);
     assert!(texts.iter().any(|t| t == "local-main"), "texts={texts:?}");
-    assert!(texts.iter().any(|t| t == "Not reported"), "texts={texts:?}");
+    assert!(
+        texts.iter().any(|t| t == "Whitespace check passed"),
+        "texts={texts:?}"
+    );
+    assert!(!texts.iter().any(|t| t.contains("Checks passed")));
+    assert!(!texts.iter().any(|t| t == "CHECKS"));
 }

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, AnyElement, Context, IntoElement, ObjectFit, ParentElement, Role,
-    StatefulInteractiveElement, Styled, div, img, px, relative,
+    StatefulInteractiveElement, Styled, StyledImage, div, img, px, relative,
 };
 
 use super::common::{button, control, mono, size_of};
@@ -87,6 +87,7 @@ fn meter(fact: &Fact) -> AnyElement {
 }
 
 pub fn stats(card: &Card) -> AnyElement {
+    orbist_trace::skip!("Pure layout builder for card summary stat cells");
     let cells = card.facts.iter().enumerate().map(|(index, fact)| {
         let cell = control(("fact", index), Role::Label, fact.spoken())
             .flex_1()
@@ -220,6 +221,7 @@ fn divider() -> gpui::Div {
 }
 
 pub fn before_after(images: &ComparisonImages) -> Option<AnyElement> {
+    orbist_trace::skip!("Pure layout builder for real decoded before/after comparison images");
     let before = decode_image_file(&images.before).ok()?;
     let after = decode_image_file(&images.after).ok()?;
     let pane = |decoded: crate::picture_viewer::DecodedImage| {

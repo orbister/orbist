@@ -105,7 +105,7 @@ impl Job {
                 "--repo",
                 &r.repo,
                 "--json",
-                "baseRefName,headRefOid,statusCheckRollup,state,files",
+                "baseRefName,headRefOid,statusCheckRollup,state,files,changedFiles",
             ])
             .and_then(|s| serde_json::from_str::<Value>(&s).ok())?;
         let head_oid = view["headRefOid"].as_str()?.to_owned();
@@ -133,6 +133,9 @@ impl Job {
             .collect();
         let checks =
             orbist_engine::execution::forge::live::summarize_checks(&head_oid, check_items);
+        let changed_files = view["changedFiles"]
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok());
         let files = view["files"].as_array().map(|entries| {
             let list = entries
                 .iter()
@@ -151,7 +154,11 @@ impl Job {
                     })
                 })
                 .collect();
-            orbist_engine::execution::forge::live::summarize_files(&head_oid, list)
+            orbist_engine::execution::forge::live::summarize_files_with_total(
+                &head_oid,
+                list,
+                changed_files,
+            )
         });
         Some(PrSnapshot {
             open,
