@@ -503,10 +503,6 @@ fn accessible_appearance(cx: &mut TestAppContext) {
                 shell.set_scale(Scale::clamped(percent), window, cx);
             });
         });
-        press(cx, &primary_key("enter"));
-        assert_eq!(answer(&shell, cx, "merge"), None);
-        press(cx, "tab");
-        cx.update(|_, cx| shell.update(cx, |shell, _| shell.advance_card_clock_for_test(501)));
         let merge = format!("Merge when checks pass, {}", keycap("enter"));
         assert_seen(cx, &[&merge, "Risk: Low", "Figure: rows"]);
         let rem = cx.update(|window, _| f32::from(window.rem_size()));

@@ -1,9 +1,9 @@
 pub use orbist_policy::card_guard::{
     ActionRoute, ArmState, AuthorizedCardAction, CARD_SETTLE_MS, CardActionBlock,
     CardActionDecision, CardActionInput, CardActionKind, CardFingerprint, CardGuardState,
-    CardOpenDecision, CardOpenInput, CommandState, CommandVisibility, DraftState, FieldState,
-    GuardCardKind, LocationState, OpenPolicy, OpenSource, Rememberable, RepeatState,
-    authorize_card_action, decide_card_action, decide_card_open,
+    CardOpenDecision, CardOpenInput, CardPressRecord, CommandState, CommandVisibility, DraftState,
+    FieldState, GuardCardKind, LocationState, OpenPolicy, OpenSource, Rememberable, RepeatState,
+    authorize_card_action, decide_card_action, decide_card_open, press_permits_click,
 };
 
 use crate::card::{Action, Card, Chip, mask};

@@ -400,11 +400,32 @@ fn meta_row(card: &Card, inline: bool) -> AnyElement {
             if idx > 0 {
                 children.push(div().flex_none().child("·").into_any_element());
             }
-            children.push(div().min_w_0().child(part).into_any_element());
+            let selector = part.clone();
+            children.push(
+                div()
+                    .min_w_0()
+                    .debug_selector(move || selector)
+                    .child(part)
+                    .into_any_element(),
+            );
         }
         row.children(children).into_any_element()
     } else {
-        row.child(div().min_w_0().child(meta)).into_any_element()
+        let mut children = Vec::new();
+        for (idx, part) in meta_parts(card).into_iter().enumerate() {
+            if idx > 0 {
+                children.push(div().flex_none().child("·").into_any_element());
+            }
+            let selector = part.clone();
+            children.push(
+                div()
+                    .min_w_0()
+                    .debug_selector(move || selector)
+                    .child(part)
+                    .into_any_element(),
+            );
+        }
+        row.children(children).into_any_element()
     }
 }
 
@@ -486,6 +507,7 @@ fn actions_row(shell: &Shell, card: &Card, inline: bool, cx: &mut Context<Shell>
     } else {
         ActionRoute::MouseClick
     };
+    let fp = card_guard::card_fingerprint(card);
     let buttons = card_guard::ordered_approval_actions(card)
         .into_iter()
         .map(|(index, action)| {
@@ -503,12 +525,11 @@ fn actions_row(shell: &Shell, card: &Card, inline: bool, cx: &mut Context<Shell>
                 .as_deref()
                 .map_or_else(|| label.clone(), |cap| labelled(&label, cap));
             let id = SharedString::from(if inline {
-                format!("inline-action-{index}")
+                format!("inline-action-{}-{:x}-{index}", fp.id, fp.revision)
             } else {
-                format!("card-action-{index}")
+                format!("card-action-{}-{:x}-{index}", fp.id, fp.revision)
             });
-            shell
-                .decision_button(format!("approval-{index}"), button(id, accessible), cx)
+            let styled = button(id, accessible)
                 .flex_none()
                 .h(px(32.0))
                 .px(px(12.0))
@@ -527,17 +548,20 @@ fn actions_row(shell: &Shell, card: &Card, inline: bool, cx: &mut Context<Shell>
                 .when(disabled, |btn| btn.opacity(0.45))
                 .text_size(size_of(13.0))
                 .child(label)
-                .children(cap.map(keycap))
-                .on_click(cx.listener(move |shell, event, window, cx| {
-                    cx.stop_propagation();
-                    shell.run_card_action(
-                        crate::card_guard::click_route(event, route),
-                        index,
-                        false,
-                        window,
-                        cx,
-                    );
-                }))
+                .children(cap.map(keycap));
+            shell.decision_button(
+                super::DecisionButton {
+                    key: format!("approval-{}-{:x}-{index}", fp.id, fp.revision),
+                    card: fp.clone(),
+                    route,
+                    disabled,
+                },
+                styled,
+                move |shell, route, window, cx| {
+                    shell.run_card_action(route, index, false, window, cx);
+                },
+                cx,
+            )
         });
     div()
         .flex_none()

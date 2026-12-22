@@ -1,20 +1,50 @@
 use std::cell::{Cell, RefCell};
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct DecisionButtonState {
+    pub key: String,
+    pub opacity: f32,
+    pub disabled: bool,
+    pub a11y_disabled: bool,
+}
+
 thread_local! {
     static LABELS: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
     static MISSING: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static CARDS: Cell<usize> = const { Cell::new(0) };
+    static BUTTONS: RefCell<Option<Vec<DecisionButtonState>>> = const { RefCell::new(None) };
 }
 
 pub fn record() {
     orbist_trace::skip!("Test probe that starts collecting element selectors");
     LABELS.with(|labels| *labels.borrow_mut() = Some(Vec::new()));
+    BUTTONS.with(|buttons| *buttons.borrow_mut() = Some(Vec::new()));
 }
 
 #[must_use]
 pub fn take() -> Vec<String> {
     orbist_trace::skip!("Test probe that returns the collected element selectors");
     LABELS.with(|labels| labels.borrow_mut().take().unwrap_or_default())
+}
+
+#[must_use]
+pub fn take_decision_buttons() -> Vec<DecisionButtonState> {
+    orbist_trace::skip!("Test probe returning painted decision button opacity and disabled states");
+    BUTTONS.with(|buttons| buttons.borrow_mut().take().unwrap_or_default())
+}
+
+pub(crate) fn note_decision_button(key: &str, opacity: f32, disabled: bool, a11y_disabled: bool) {
+    orbist_trace::skip!("Test probe remembering painted decision button state");
+    BUTTONS.with(|buttons| {
+        if let Some(buttons) = buttons.borrow_mut().as_mut() {
+            buttons.push(DecisionButtonState {
+                key: key.to_owned(),
+                opacity,
+                disabled,
+                a11y_disabled,
+            });
+        }
+    });
 }
 
 pub(crate) fn note(selector: &str) {

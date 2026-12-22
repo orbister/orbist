@@ -401,6 +401,11 @@ fn enter_alone_never_answers_a_decision(cx: &mut TestAppContext) {
     press(cx, "enter");
     assert!(shell.read_with(cx, |shell, _| shell.deck().answer("ORB-24").is_none()));
     type_into(cx, "pair later");
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            shell.advance_card_clock_for_test(orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
+        });
+    });
     press(cx, "enter");
     assert!(shell.read_with(cx, |shell, _| shell.deck().answer("ORB-24").is_some()));
 }

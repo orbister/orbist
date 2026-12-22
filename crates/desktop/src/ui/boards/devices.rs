@@ -1436,32 +1436,31 @@ pub fn view(
             );
             let action = |label: &str, key: &str, allow: bool, cx: &mut Context<Shell>| {
                 let req = request.clone();
-                shell
-                    .decision_button(
-                        format!("desktop-{index}-{allow}"),
-                        button(format!("{label} {}", request.fingerprint), label.to_owned()),
-                        cx,
-                    )
+                let fp = crate::card_guard::desktop_consent_fingerprint(request);
+                let accessible = format!("{label} {}", request.fingerprint);
+                let id = format!("desktop-{}-{:x}-{allow}", fp.id, fp.revision);
+                let styled = button(id.clone(), accessible)
                     .h(px(28.0))
                     .px(px(10.0))
                     .border_1()
                     .border_color(theme::hairline_strong())
                     .gap(px(8.0))
+                    .when(!allow, |btn| btn.text_color(theme::lava()))
                     .child(label.to_owned())
-                    .when(index == 0, |btn| btn.child(keycap(keycap_for(key))))
-                    .on_click(cx.listener(move |shell, event, window, cx| {
-                        shell.decide_desktop_guarded(
-                            crate::card_guard::click_route(
-                                event,
-                                crate::card_guard::ActionRoute::MouseClick,
-                            ),
-                            req.clone(),
-                            allow,
-                            false,
-                            window,
-                            cx,
-                        );
-                    }))
+                    .when(index == 0, |btn| btn.child(keycap(keycap_for(key))));
+                shell.decision_button(
+                    super::super::DecisionButton {
+                        key: id,
+                        card: fp,
+                        route: crate::card_guard::ActionRoute::MouseClick,
+                        disabled: false,
+                    },
+                    styled,
+                    move |shell, route, window, cx| {
+                        shell.decide_desktop_guarded(route, req.clone(), allow, false, window, cx);
+                    },
+                    cx,
+                )
             };
             row(format!("{title} · {}", request.fingerprint))
                 .child(
@@ -1471,9 +1470,7 @@ pub fn view(
                         .child(mono(request.fingerprint.clone(), 12.0).text_color(theme::muted())),
                 )
                 .child(action(tr!("Allow"), ALLOW_DESKTOP_KEY, true, cx))
-                .child(
-                    action(tr!("Refuse"), REFUSE_DESKTOP_KEY, false, cx).text_color(theme::lava()),
-                )
+                .child(action(tr!("Refuse"), REFUSE_DESKTOP_KEY, false, cx))
                 .into_any_element()
         });
         body.push(section(tr!("Desktops asking to connect"), divided(rows)));

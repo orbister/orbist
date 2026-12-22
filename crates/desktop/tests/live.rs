@@ -213,6 +213,11 @@ fn a_notice_opens_its_card_and_the_answer_records_the_update_seen(cx: &mut TestA
     assert_seen(cx, &["Which phone?"]);
     click(cx, "Your own answer");
     type_into(cx, "the old one");
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            shell.advance_card_clock_for_test(orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
+        });
+    });
     press(cx, "enter");
     first.settle();
     let decisions = first.decisions();
@@ -1004,6 +1009,11 @@ fn send_old_reply(cx: &mut TestAppContext, refresh: bool) {
         tick(&shell, cx, &first);
         assert_seen(cx, &["Which account?"]);
     }
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            shell.advance_card_clock_for_test(orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
+        });
+    });
     press(cx, "enter");
     tick(&shell, cx, &first);
     assert_follow_up_waits(&first);

@@ -235,8 +235,7 @@ pub struct Shell {
     selected_result: usize,
     results_scroll: ScrollHandle,
     card_guard: crate::card_guard::CardGuardState,
-    button_bounds: std::collections::HashMap<String, gpui::Bounds<gpui::Pixels>>,
-    moved_at: u64,
+    press_state: CardPressState,
     card_clock_start: std::time::Instant,
     card_clock_offset_ms: u64,
     card_focus: FocusHandle,
@@ -383,8 +382,7 @@ impl Shell {
             selected_result: 0,
             results_scroll: ScrollHandle::new(),
             card_guard: crate::card_guard::CardGuardState::default(),
-            button_bounds: std::collections::HashMap::new(),
-            moved_at: 0,
+            press_state: CardPressState::default(),
             card_clock_start: std::time::Instant::now(),
             card_clock_offset_ms: 0,
             card_focus: cx.focus_handle(),
@@ -1152,10 +1150,9 @@ impl Shell {
                 self.waiting_announcement = None;
                 let cards = self.cards();
                 let visible = self.deck.visible(&cards);
-                let position = self
-                    .waiting_cards
-                    .pop_front()
-                    .and_then(|wanted| {
+                let mut position = None;
+                while let Some(wanted) = self.waiting_cards.pop_front() {
+                    if let Some(found) =
                         visible
                             .iter()
                             .position(|card| card.id == wanted)
@@ -1164,8 +1161,12 @@ impl Shell {
                                     .iter()
                                     .position(|card| card.task.as_deref() == Some(wanted.as_str()))
                             })
-                    })
-                    .unwrap_or_else(|| self.deck.position(&cards));
+                    {
+                        position = Some(found);
+                        break;
+                    }
+                }
+                let position = position.unwrap_or_else(|| self.deck.position(&cards));
                 self.deck.select(&cards, position);
                 self.load_reply(window, cx);
                 let fp = self
@@ -1564,39 +1565,128 @@ impl Shell {
         orbist_trace::skip!("Require both the card and its action positions to have settled");
         self.card_guard
             .visible_ms(now)
-            .min(now.saturating_sub(self.moved_at))
+            .min(now.saturating_sub(self.press_state.moved_at))
+    }
+
+    pub(crate) fn record_card_press(
+        &mut self,
+        key: String,
+        card: crate::card_guard::CardFingerprint,
+        position: gpui::Point<gpui::Pixels>,
+    ) {
+        orbist_trace::skip!("Record which settled card revision a pointer press started on");
+        let now = self.card_now_ms();
+        let age = self.click_age(now);
+        let bounds = self.press_state.button_bounds.get(&key).copied();
+        self.press_state.pending_press = Some(CardPress {
+            key,
+            card,
+            _position: position,
+            bounds,
+            at_ms: now,
+            age_at_down_ms: age,
+            settled_at_down: age >= crate::card_guard::CARD_SETTLE_MS,
+        });
+    }
+
+    pub(crate) fn click_route_for(
+        &mut self,
+        event: &gpui::ClickEvent,
+        pointer: crate::card_guard::ActionRoute,
+        key: &str,
+        card: &crate::card_guard::CardFingerprint,
+    ) -> Option<crate::card_guard::ActionRoute> {
+        orbist_trace::skip!("Accept pointer clicks only if the press started on this settled card");
+        let press = self.press_state.pending_press.take();
+        let route = crate::card_guard::click_route(event, pointer);
+        if !route.is_click() {
+            return Some(route);
+        }
+        let current_bounds = self.press_state.button_bounds.get(key).copied();
+        let moved = press
+            .as_ref()
+            .is_some_and(|p| self.press_state.moved_at > p.at_ms || current_bounds != p.bounds);
+        let record = press.as_ref().map(|p| crate::card_guard::CardPressRecord {
+            button_key: p.key.clone(),
+            card: p.card.clone(),
+            age_at_down_ms: p.age_at_down_ms,
+            settled_at_down: p.settled_at_down,
+        });
+        if crate::card_guard::press_permits_click(record.as_ref(), key, card, moved) {
+            Some(route)
+        } else {
+            orbist_trace::event!(
+                "desktop.card_action_blocked",
+                "card": &card.id,
+                "route": format!("{pointer:?}"),
+                "reason": "press_mismatch_or_settling"
+            );
+            None
+        }
     }
 
     fn decision_button(
         &self,
-        key: String,
+        spec: DecisionButton,
         button: gpui::Stateful<gpui::Div>,
+        on_click: impl Fn(&mut Self, crate::card_guard::ActionRoute, &mut Window, &mut Context<Self>)
+        + 'static,
         cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        orbist_trace::skip!("Dim settling buttons and track their actual on-screen position");
+    ) -> gpui::AnyElement {
+        orbist_trace::skip!(
+            "Dim settling buttons, bind pointer-down, and mark disabled to assistive tools"
+        );
+        let DecisionButton {
+            key,
+            card,
+            route: pointer_route,
+            disabled: caller_disabled,
+        } = spec;
         let entity = cx.weak_entity();
-        let age = self.click_age(self.card_now_ms());
+        let now = self.card_now_ms();
+        let age = self.click_age(now);
         let settling = age < crate::card_guard::CARD_SETTLE_MS;
         if settling {
-            let delay = std::time::Duration::from_millis(crate::card_guard::CARD_SETTLE_MS - age);
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(delay).await;
-                let _updated = this.update(cx, |_, cx| cx.notify());
-            })
-            .detach();
+            let origin = now.saturating_sub(age);
+            if self.press_state.settle_timer_origin.get() != Some(origin) {
+                self.press_state.settle_timer_origin.set(Some(origin));
+                let delay =
+                    std::time::Duration::from_millis(crate::card_guard::CARD_SETTLE_MS - age);
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(delay).await;
+                    let _updated = this.update(cx, |shell, cx| {
+                        if shell.press_state.settle_timer_origin.get() == Some(origin) {
+                            shell.press_state.settle_timer_origin.set(None);
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
         }
-        button
-            .when(settling, |b| b.opacity(0.4).cursor_not_allowed())
+        let opacity = if settling { SETTLING_OPACITY } else { 1.0 };
+        let down_key = key.clone();
+        let down_card = card.clone();
+        let bounds_key = key.clone();
+        let mut inner = button
+            .when(settling, |b| b.opacity(opacity).cursor_not_allowed())
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |shell, event: &gpui::MouseDownEvent, _, _| {
+                    shell.record_card_press(down_key.clone(), down_card.clone(), event.position);
+                }),
+            )
             .child(
                 gpui::canvas(
                     move |bounds, _, cx| {
                         let _updated = entity.update(cx, |shell, cx| {
                             if shell
+                                .press_state
                                 .button_bounds
-                                .insert(key, bounds)
+                                .insert(bounds_key.clone(), bounds)
                                 .is_some_and(|old| old != bounds)
                             {
-                                shell.moved_at = shell.card_now_ms();
+                                shell.press_state.moved_at = shell.card_now_ms();
                                 cx.notify();
                             }
                         });
@@ -1605,7 +1695,30 @@ impl Shell {
                 )
                 .absolute()
                 .inset_0(),
-            )
+            );
+        if !settling {
+            let click_key = key.clone();
+            let click_card = card;
+            inner = gpui::StatefulInteractiveElement::on_click(
+                inner,
+                cx.listener(move |shell, event, window, cx| {
+                    cx.stop_propagation();
+                    if let Some(route) =
+                        shell.click_route_for(event, pointer_route, &click_key, &click_card)
+                    {
+                        on_click(shell, route, window, cx);
+                    }
+                }),
+            );
+        }
+        GuardedButton {
+            inner,
+            key,
+            opacity,
+            disabled: settling || caller_disabled,
+            a11y_disabled: std::cell::Cell::new(false),
+        }
+        .into_any_element()
     }
 
     fn observe_active_card(&mut self) {
@@ -1640,6 +1753,11 @@ impl Shell {
             self.approval_preview = None;
             self.approval_cmd_scroll = ScrollHandle::new();
             self.approval_cmd_index = 0;
+        }
+        if self.card_guard.shown() != active_fp.as_ref() {
+            self.press_state.pending_press = None;
+            self.press_state.button_bounds.clear();
+            self.press_state.settle_timer_origin.set(None);
         }
         self.card_guard.observe_shown(active_fp, self.card_now_ms());
     }
@@ -4310,5 +4428,179 @@ impl Render for Shell {
                 .opacity(0.0)
             }))
             .children(self.toolbar_popup(cx))
+    }
+}
+
+const SETTLING_OPACITY: f32 = 0.65;
+
+#[derive(Default)]
+struct CardPressState {
+    button_bounds: std::collections::HashMap<String, gpui::Bounds<gpui::Pixels>>,
+    pending_press: Option<CardPress>,
+    settle_timer_origin: std::cell::Cell<Option<u64>>,
+    moved_at: u64,
+}
+
+struct DecisionButton {
+    key: String,
+    card: crate::card_guard::CardFingerprint,
+    route: crate::card_guard::ActionRoute,
+    disabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct CardPress {
+    key: String,
+    card: crate::card_guard::CardFingerprint,
+    _position: gpui::Point<gpui::Pixels>,
+    bounds: Option<gpui::Bounds<gpui::Pixels>>,
+    at_ms: u64,
+    age_at_down_ms: u64,
+    settled_at_down: bool,
+}
+
+struct GuardedButton {
+    inner: gpui::Stateful<gpui::Div>,
+    key: String,
+    opacity: f32,
+    disabled: bool,
+    a11y_disabled: std::cell::Cell<bool>,
+}
+
+impl gpui::Element for GuardedButton {
+    type RequestLayoutState = <gpui::Stateful<gpui::Div> as gpui::Element>::RequestLayoutState;
+    type PrepaintState = <gpui::Stateful<gpui::Div> as gpui::Element>::PrepaintState;
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        orbist_trace::skip!("Delegate element id to wrapped button");
+        <gpui::Stateful<gpui::Div> as gpui::Element>::id(&self.inner)
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        orbist_trace::skip!("Delegate source location to wrapped button");
+        self.inner.source_location()
+    }
+
+    fn a11y_role(&self) -> Option<gpui::Role> {
+        orbist_trace::skip!("Delegate accessibility role to wrapped button");
+        self.inner.a11y_role()
+    }
+
+    fn write_a11y_info(&self, node: &mut gpui::accesskit::Node) {
+        orbist_trace::skip!("Expose settling or blocked decision buttons as disabled");
+        self.inner.write_a11y_info(node);
+        if self.disabled {
+            node.set_disabled();
+        }
+        self.a11y_disabled.set(node.is_disabled());
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&gpui::GlobalElementId>,
+        inspector_id: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (gpui::LayoutId, Self::RequestLayoutState) {
+        orbist_trace::skip!("Delegate layout to wrapped button");
+        self.inner.request_layout(id, inspector_id, window, cx)
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&gpui::GlobalElementId>,
+        inspector_id: Option<&gpui::InspectorElementId>,
+        bounds: gpui::Bounds<gpui::Pixels>,
+        request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        orbist_trace::skip!("Delegate prepaint to wrapped button");
+        self.inner
+            .prepaint(id, inspector_id, bounds, request_layout, window, cx)
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&gpui::GlobalElementId>,
+        inspector_id: Option<&gpui::InspectorElementId>,
+        bounds: gpui::Bounds<gpui::Pixels>,
+        request_layout: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        orbist_trace::skip!("Delegate paint and record dimming state for probes");
+        probe::note_decision_button(
+            &self.key,
+            self.opacity,
+            self.disabled,
+            self.a11y_disabled.get(),
+        );
+        self.inner.paint(
+            id,
+            inspector_id,
+            bounds,
+            request_layout,
+            prepaint,
+            window,
+            cx,
+        );
+    }
+}
+
+#[cfg(test)]
+mod settling_contrast_tests {
+    use super::SETTLING_OPACITY;
+    use crate::themes::{DARK_PALETTE, LIGHT_PALETTE, MIN_TEXT_CONTRAST};
+
+    fn channel(value: f32) -> f32 {
+        let s = value / 255.0;
+        if s <= 0.03928 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    fn luminance([r, g, b]: [f32; 3]) -> f32 {
+        0.2126 * channel(r.round()) + 0.7152 * channel(g.round()) + 0.0722 * channel(b.round())
+    }
+
+    fn unpack(rgb: u32) -> [f32; 3] {
+        [
+            f32::from(((rgb >> 16) & 0xff) as u8),
+            f32::from(((rgb >> 8) & 0xff) as u8),
+            f32::from((rgb & 0xff) as u8),
+        ]
+    }
+
+    fn blend(fg: [f32; 3], bg: [f32; 3], alpha: f32) -> [f32; 3] {
+        [
+            fg[0] * alpha + bg[0] * (1.0 - alpha),
+            fg[1] * alpha + bg[1] * (1.0 - alpha),
+            fg[2] * alpha + bg[2] * (1.0 - alpha),
+        ]
+    }
+
+    fn contrast(a: [f32; 3], b: [f32; 3]) -> f32 {
+        let l1 = luminance(a);
+        let l2 = luminance(b);
+        (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
+    }
+
+    #[test]
+    fn settling_button_dimming_keeps_readable_contrast() {
+        for (name, palette) in [("dark", DARK_PALETTE), ("light", LIGHT_PALETTE)] {
+            let wash_alpha = f32::from((palette.accent_wash & 0xff) as u8) / 255.0;
+            let bg = blend(
+                unpack(palette.accent_wash >> 8),
+                unpack(palette.raised),
+                wash_alpha,
+            );
+            let fg = blend(unpack(palette.text), bg, SETTLING_OPACITY);
+            let ratio = contrast(fg, bg);
+            assert!(ratio >= MIN_TEXT_CONTRAST, "{name}:{ratio:.2}");
+        }
     }
 }

@@ -189,6 +189,15 @@ impl Release {
         }
         if self.step == Step::Deploy && !self.pending {
             lead.push_str("\nRelease waiting for deployment");
+            if !self.repo.is_empty() && !self.merged.is_empty() {
+                let _written = write!(
+                    lead,
+                    "\nDeploy target · {} · orbist-deploy.yml @ orbist-deploy-{}",
+                    self.repo, self.merged
+                );
+            } else if !self.repo.is_empty() {
+                let _written = write!(lead, "\nDeploy target · {} · orbist-deploy.yml", self.repo);
+            }
         }
         for (label, value) in [
             ("PR", &self.pr),

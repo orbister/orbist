@@ -315,6 +315,31 @@ pub struct CardFingerprint {
     pub revision: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CardPressRecord {
+    pub button_key: String,
+    pub card: CardFingerprint,
+    pub age_at_down_ms: u64,
+    pub settled_at_down: bool,
+}
+
+#[must_use]
+pub fn press_permits_click(
+    press: Option<&CardPressRecord>,
+    button_key: &str,
+    card: &CardFingerprint,
+    moved_since_press: bool,
+) -> bool {
+    orbist_trace::skip!("Accept pointer click only if the press began on this settled card");
+    press.is_some_and(|p| {
+        p.button_key == button_key
+            && &p.card == card
+            && p.settled_at_down
+            && p.age_at_down_ms >= CARD_SETTLE_MS
+            && !moved_since_press
+    })
+}
+
 #[derive(Clone, Debug)]
 pub struct CardGuardState {
     shown: Option<CardFingerprint>,
@@ -622,6 +647,60 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn press_binding_rejects_swaps_grace_presses_and_moves() {
+        let card_a = CardFingerprint {
+            id: "a".into(),
+            revision: 1,
+        };
+        let card_b = CardFingerprint {
+            id: "b".into(),
+            revision: 2,
+        };
+        let settled = CardPressRecord {
+            button_key: "approval-a-1-0".into(),
+            card: card_a.clone(),
+            age_at_down_ms: CARD_SETTLE_MS,
+            settled_at_down: true,
+        };
+        assert!(press_permits_click(
+            Some(&settled),
+            "approval-a-1-0",
+            &card_a,
+            false
+        ));
+        assert!(!press_permits_click(None, "approval-a-1-0", &card_a, false));
+        assert!(!press_permits_click(
+            Some(&settled),
+            "approval-b-2-0",
+            &card_b,
+            false
+        ));
+        assert!(!press_permits_click(
+            Some(&settled),
+            "approval-a-1-0",
+            &card_b,
+            false
+        ));
+        assert!(!press_permits_click(
+            Some(&settled),
+            "approval-a-1-0",
+            &card_a,
+            true
+        ));
+        let during_grace = CardPressRecord {
+            age_at_down_ms: CARD_SETTLE_MS - 1,
+            settled_at_down: false,
+            ..settled
+        };
+        assert!(!press_permits_click(
+            Some(&during_grace),
+            "approval-a-1-0",
+            &card_a,
+            false
+        ));
+    }
 }
 
 #[cfg(kani)]
@@ -836,5 +915,48 @@ mod proofs {
         });
         assert_eq!(decision.open, OpenPolicy::DeferWithCount);
         assert!(decision.announce_politely);
+    }
+
+    #[kani::proof]
+    fn press_during_grace_or_after_move_never_permits_click() {
+        orbist_trace::skip!("Kani formal verification harness");
+        let card = CardFingerprint {
+            id: String::new(),
+            revision: kani::any(),
+        };
+        let age: u64 = kani::any();
+        let settled: bool = kani::any();
+        let moved: bool = kani::any();
+        kani::assume(!settled || age < CARD_SETTLE_MS || moved);
+        let press = CardPressRecord {
+            button_key: String::new(),
+            card: card.clone(),
+            age_at_down_ms: age,
+            settled_at_down: settled,
+        };
+        assert!(!press_permits_click(Some(&press), "", &card, moved));
+    }
+
+    #[kani::proof]
+    fn press_on_different_card_revision_never_permits_click() {
+        orbist_trace::skip!("Kani formal verification harness");
+        let rev_a: u64 = kani::any();
+        let rev_b: u64 = kani::any();
+        kani::assume(rev_a != rev_b);
+        let card_a = CardFingerprint {
+            id: String::new(),
+            revision: rev_a,
+        };
+        let card_b = CardFingerprint {
+            id: String::new(),
+            revision: rev_b,
+        };
+        let press = CardPressRecord {
+            button_key: String::new(),
+            card: card_a,
+            age_at_down_ms: kani::any(),
+            settled_at_down: kani::any(),
+        };
+        assert!(!press_permits_click(Some(&press), "", &card_b, false));
     }
 }

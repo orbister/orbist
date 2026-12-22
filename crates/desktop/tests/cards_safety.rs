@@ -648,6 +648,8 @@ fn approval_200_line_command_scrolls_by_keyboard_with_buttons_visible(cx: &mut T
             && end.bottom() <= viewport.bottom()
             && end.bottom() <= gpui::px(700.)
     );
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.update(|_, cx| shell.update(cx, |shell, _| shell.advance_card_clock_for_test(501)));
     assert!(shell.read_with(cx, |shell, _| {
         shell
@@ -974,6 +976,8 @@ fn wrapped_long_line_requires_show_all_before_allow(cx: &mut TestAppContext) {
         None
     );
     common::click(cx, &more);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.update(|_, cx| shell.update(cx, |shell, _| shell.advance_card_clock_for_test(501)));
     common::click(cx, "Allow once, ⏎");
     assert_eq!(
@@ -1246,7 +1250,19 @@ fn ctrl_j_opens_newly_arrived_waiting_card_not_deck_current(cx: &mut TestAppCont
         "Ctrl+J must open the newly arrived waiting card, not the previous deck current"
     );
     cx.update(|_, cx| shell.update(cx, |shell, _| shell.advance_card_clock_for_test(501)));
-    let at = common::center_of(cx, "Allow once, ⏎");
+    let at = common::center_of(cx, "Allow once");
+    cx.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: gpui::MouseButton::Left,
+                position: at,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+    });
     first.seed(|engine| {
         let approval = desktop::pending_approvals(engine)
             .expect("pending")
@@ -1261,11 +1277,33 @@ fn ctrl_j_opens_newly_arrived_waiting_card_not_deck_current(cx: &mut TestAppCont
     let remaining = shell.read_with(cx, |shell, _| shell.current_card().expect("first card"));
     assert_eq!(remaining.task.as_deref(), Some("t1"));
     assert!(!shell.read_with(cx, |shell, _| shell.is_card_armed(&remaining)));
-    cx.simulate_click(at, gpui::Modifiers::default());
+    cx.update(|_, cx| shell.update(cx, |shell, _| shell.advance_card_clock_for_test(501)));
+    cx.executor().advance_clock(Duration::from_millis(501));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                button: gpui::MouseButton::Left,
+                position: at,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+            }),
+            cx,
+        );
+    });
     cx.run_until_parked();
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.deck().answer(&remaining.id)),
-        None
+        None,
+        "a press that began on t2 must not answer t1 even after t1 settles"
+    );
+    let at_remaining = common::center_of(cx, "Allow once");
+    cx.simulate_click(at_remaining, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer(&remaining.id)),
+        Some(orbist_desktop::deck::Answer::Action(0)),
+        "a fresh click on t1 after it settles must answer once"
     );
 }
 
@@ -1309,4 +1347,381 @@ fn desktop_consent_uses_same_gate_and_blocks_held_key(cx: &mut TestAppContext) {
         press(cx, "alt-a");
     }
     assert!(shell.read_with(cx, |shell, _| shell.sources().devices().requests.is_empty()));
+}
+
+fn mouse_down(cx: &mut VisualTestContext, position: gpui::Point<gpui::Pixels>) {
+    cx.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: gpui::MouseButton::Left,
+                position,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+}
+
+fn mouse_up(cx: &mut VisualTestContext, position: gpui::Point<gpui::Pixels>) {
+    cx.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                button: gpui::MouseButton::Left,
+                position,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+            }),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+}
+
+fn a11y_node_for(cx: &mut VisualTestContext, label: &str) -> serde_json::Value {
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let tree = cx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("accessibility tree");
+    let tree: serde_json::Value = serde_json::from_str(&tree).expect("valid tree");
+    tree["nodes"]
+        .as_object()
+        .expect("nodes map")
+        .values()
+        .find(|node| node["aria"]["label"].as_str() == Some(label))
+        .cloned()
+        .expect("missing accessibility node")
+}
+
+#[gpui::test]
+fn press_started_on_another_card_never_answers_after_swap(cx: &mut TestAppContext) {
+    let _locale = lock_locale();
+    orbist_desktop::locale::choose("English");
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    type_into(cx, "Task one");
+    press(cx, "enter");
+    first.settle();
+    let workdir = folder.path().join("work");
+    std::fs::create_dir_all(&workdir).expect("work directory");
+    type_into(cx, "Task two");
+    press(cx, "enter");
+    first.settle();
+    seed_run(&first, "t1", &workdir);
+    seed_run(&first, "t2", &workdir);
+    first.seed(|engine| {
+        for (task, detail) in [("t1", "echo first"), ("t2", "echo second")] {
+            let _ = desktop::request_approval(
+                engine,
+                task,
+                &Ask {
+                    tool: "Bash".into(),
+                    detail: detail.into(),
+                },
+            )
+            .expect("seed approval");
+        }
+    });
+    first.settle();
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.tick(window, cx);
+            shell.open_overlay(orbist_desktop::session::Overlay::Cards, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    let first_shown = shell.read_with(cx, |shell, _| shell.current_card().expect("first card"));
+    let first_task = first_shown.task.clone().expect("task");
+    cx.update(|_, cx| shell.update(cx, |shell, _| shell.advance_card_clock_for_test(501)));
+    let at = common::center_of(cx, "Allow once, ⏎");
+    mouse_down(cx, at);
+    first.seed(move |engine| {
+        let approval = desktop::pending_approvals(engine)
+            .expect("pending")
+            .into_iter()
+            .find(|a| a.task == first_task)
+            .expect("current approval");
+        desktop::decide_approval(engine, &approval, false).expect("resolve from another client");
+    });
+    first.settle();
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.tick(window, cx)));
+    cx.run_until_parked();
+    let swapped = shell.read_with(cx, |shell, _| shell.current_card().expect("swapped card"));
+    assert_ne!(swapped.id, first_shown.id);
+    cx.update(|_, cx| shell.update(cx, |shell, _| shell.advance_card_clock_for_test(501)));
+    cx.executor().advance_clock(Duration::from_millis(501));
+    cx.run_until_parked();
+    mouse_up(cx, at);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer(&swapped.id)),
+        None,
+        "releasing a press started on another card must never answer the swapped card"
+    );
+}
+
+#[gpui::test]
+fn press_inside_grace_released_after_grace_never_answers(cx: &mut TestAppContext) {
+    let _locale = lock_locale();
+    orbist_desktop::locale::choose("English");
+    let card = approval_card(Some("echo press"), Some("writes"));
+    let (shell, cx) = open_with(
+        cx,
+        Rc::new(orbist_desktop::fixture::FixtureWorkspace::with_cards(vec![
+            card,
+        ])),
+    );
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_overlay(orbist_desktop::session::Overlay::Cards, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    let at = common::center_of(cx, "Allow once, ⏎");
+    mouse_down(cx, at);
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            shell.advance_card_clock_for_test(orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
+        });
+    });
+    cx.executor().advance_clock(Duration::from_millis(
+        orbist_desktop::card_guard::CARD_SETTLE_MS + 1,
+    ));
+    cx.run_until_parked();
+    mouse_up(cx, at);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
+        None,
+        "press started inside the grace must not answer when released after it"
+    );
+    let at_after = common::center_of(cx, "Allow once, ⏎");
+    cx.simulate_click(at_after, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
+        Some(orbist_desktop::deck::Answer::Action(0)),
+        "a normal click after grace must answer once"
+    );
+}
+
+#[gpui::test]
+fn unarmed_auto_card_single_click_after_grace_answers(cx: &mut TestAppContext) {
+    let _locale = lock_locale();
+    orbist_desktop::locale::choose("English");
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    type_into(cx, "Check local setup");
+    press(cx, "enter");
+    first.settle();
+    let workdir = folder.path().join("work");
+    std::fs::create_dir_all(&workdir).expect("work directory");
+    seed_run(&first, "t1", &workdir);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.focus_root_for_test(window, cx));
+    });
+    first.seed(|engine| {
+        let _ = desktop::request_approval(
+            engine,
+            "t1",
+            &Ask {
+                tool: "Bash".into(),
+                detail: "echo auto".into(),
+            },
+        )
+        .expect("seed approval");
+    });
+    first.settle();
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.tick(window, cx)));
+    cx.run_until_parked();
+    let card = shell.read_with(cx, |shell, _| shell.current_card().expect("auto card"));
+    assert!(!shell.read_with(cx, |shell, _| shell.is_card_armed(&card)));
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            shell.advance_card_clock_for_test(orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
+        });
+    });
+    cx.executor().advance_clock(Duration::from_millis(
+        orbist_desktop::card_guard::CARD_SETTLE_MS + 1,
+    ));
+    cx.run_until_parked();
+    let at = common::center_of(cx, "Allow once");
+    cx.simulate_click(at, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer(&card.id)),
+        Some(orbist_desktop::deck::Answer::Action(0)),
+        "one click after 500 ms on an unarmed auto-opened card must answer"
+    );
+}
+
+#[gpui::test]
+fn click_after_layout_move_inside_grace_does_not_answer(cx: &mut TestAppContext) {
+    let _locale = lock_locale();
+    orbist_desktop::locale::choose("English");
+    let card = approval_card(Some("echo move"), Some("writes"));
+    let (shell, cx) = open_with(
+        cx,
+        Rc::new(orbist_desktop::fixture::FixtureWorkspace::with_cards(vec![
+            card,
+        ])),
+    );
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_overlay(orbist_desktop::session::Overlay::Cards, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            shell.advance_card_clock_for_test(orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
+        });
+    });
+    let before = common::center_of(cx, "Allow once, ⏎");
+    cx.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(900.0)));
+    cx.run_until_parked();
+    let after = common::center_of(cx, "Allow once, ⏎");
+    assert_ne!(before, after, "resize must move the drawn button");
+    cx.simulate_click(after, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
+        None,
+        "click within 500 ms of a layout move must not answer"
+    );
+}
+
+#[gpui::test]
+fn keyboard_click_on_unarmed_auto_card_does_not_answer(cx: &mut TestAppContext) {
+    let _locale = lock_locale();
+    orbist_desktop::locale::choose("English");
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    type_into(cx, "Check local setup");
+    press(cx, "enter");
+    first.settle();
+    let workdir = folder.path().join("work");
+    std::fs::create_dir_all(&workdir).expect("work directory");
+    seed_run(&first, "t1", &workdir);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.focus_root_for_test(window, cx));
+    });
+    first.seed(|engine| {
+        let _ = desktop::request_approval(
+            engine,
+            "t1",
+            &Ask {
+                tool: "Bash".into(),
+                detail: "echo keyclick".into(),
+            },
+        )
+        .expect("seed approval");
+    });
+    first.settle();
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.tick(window, cx)));
+    cx.run_until_parked();
+    let card = shell.read_with(cx, |shell, _| shell.current_card().expect("auto card"));
+    assert!(!shell.read_with(cx, |shell, _| shell.is_card_armed(&card)));
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            shell.advance_card_clock_for_test(orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
+        });
+    });
+    cx.executor().advance_clock(Duration::from_millis(
+        orbist_desktop::card_guard::CARD_SETTLE_MS + 1,
+    ));
+    cx.run_until_parked();
+    common::tab_to(cx, "Allow once");
+    assert!(!shell.read_with(cx, |shell, _| shell.is_card_armed(&card)));
+    press(cx, "enter");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer(&card.id)),
+        None,
+        "Enter on an unarmed button must not answer"
+    );
+    press(cx, "space");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer(&card.id)),
+        None,
+        "Space on an unarmed button must not answer"
+    );
+}
+
+#[gpui::test]
+fn settling_button_is_dimmed_disabled_and_recovers_without_mouse_move(cx: &mut TestAppContext) {
+    let _locale = lock_locale();
+    orbist_desktop::locale::choose("English");
+    let card = approval_card(Some("echo dimming"), Some("writes"));
+    let (shell, cx) = open_with(
+        cx,
+        Rc::new(orbist_desktop::fixture::FixtureWorkspace::with_cards(vec![
+            card,
+        ])),
+    );
+    cx.simulate_accessibility_activation();
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_overlay(orbist_desktop::session::Overlay::Cards, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    orbist_desktop::ui::probe::record();
+    let during = a11y_node_for(cx, "Allow once, ⏎");
+    let during_buttons = orbist_desktop::ui::probe::take_decision_buttons();
+    drop(orbist_desktop::ui::probe::take());
+    assert!(
+        !during_buttons.is_empty()
+            && during_buttons
+                .iter()
+                .all(|btn| btn.opacity < 1.0 && btn.disabled && btn.a11y_disabled),
+        "settling buttons must be painted dimmed and marked disabled in accesskit: {during_buttons:?}"
+    );
+    let during_actions = during["aria"]["on_action"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        !during_actions
+            .iter()
+            .any(|action| action.as_str() == Some("Click")),
+        "settling button must not expose Click action to assistive tools: {during}"
+    );
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            shell.advance_card_clock_for_test(orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
+        });
+    });
+    cx.executor().advance_clock(Duration::from_millis(
+        orbist_desktop::card_guard::CARD_SETTLE_MS + 1,
+    ));
+    cx.run_until_parked();
+    orbist_desktop::ui::probe::record();
+    let after = a11y_node_for(cx, "Allow once, ⏎");
+    let after_buttons = orbist_desktop::ui::probe::take_decision_buttons();
+    drop(orbist_desktop::ui::probe::take());
+    assert!(
+        !after_buttons.is_empty()
+            && after_buttons
+                .iter()
+                .all(|btn| (btn.opacity - 1.0).abs() < f32::EPSILON
+                    && !btn.disabled
+                    && !btn.a11y_disabled),
+        "settled buttons must clear dimming and disabled state without mouse movement: {after_buttons:?}"
+    );
+    let after_actions = after["aria"]["on_action"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        after_actions
+            .iter()
+            .any(|action| action.as_str() == Some("Click")),
+        "settled button must restore Click action without mouse movement: {after}"
+    );
 }

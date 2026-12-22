@@ -432,6 +432,7 @@ fn choices(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> Vec<AnyElemen
     }
     let chosen = shell.deck.answer(&card.id);
     let recommended = card_parts::recommended(card);
+    let fp = crate::card_guard::card_fingerprint(card);
     card.choices
         .iter()
         .enumerate()
@@ -439,45 +440,43 @@ fn choices(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> Vec<AnyElemen
             let cap = keycap_for(&primary_keystroke(&(index + 1).to_string()));
             let picked = chosen == Some(Answer::Choice(index));
             let lit = picked || (chosen.is_none() && recommended == Some(index));
-            shell
-                .decision_button(
-                    format!("choice-{index}"),
-                    button(("choice", index), labelled(choice, &cap)),
-                    cx,
-                )
-                .aria_selected(picked)
-                .justify_start()
-                .gap(px(10.0))
-                .h(px(30.0))
-                .px(px(10.0))
-                .border_1()
-                .border_color(if lit {
-                    theme::accent()
-                } else {
-                    theme::hairline()
-                })
-                .bg(if lit {
-                    theme::accent_wash()
-                } else {
-                    theme::clear()
-                })
-                .text_size(size_of(13.0))
-                .child(keycap(cap))
-                .child(div().flex_1().child(choice.clone()))
-                .children(card_parts::trait_of(card, index))
-                .on_click(cx.listener(move |shell, event, window, cx| {
-                    shell.run_card_choice(
-                        crate::card_guard::click_route(
-                            event,
-                            crate::card_guard::ActionRoute::MouseClick,
-                        ),
-                        index,
-                        false,
-                        window,
-                        cx,
-                    );
-                }))
-                .into_any_element()
+            let styled = button(
+                SharedString::from(format!("choice-{}-{:x}-{index}", fp.id, fp.revision)),
+                labelled(choice, &cap),
+            )
+            .aria_selected(picked)
+            .justify_start()
+            .gap(px(10.0))
+            .h(px(30.0))
+            .px(px(10.0))
+            .border_1()
+            .border_color(if lit {
+                theme::accent()
+            } else {
+                theme::hairline()
+            })
+            .bg(if lit {
+                theme::accent_wash()
+            } else {
+                theme::clear()
+            })
+            .text_size(size_of(13.0))
+            .child(keycap(cap))
+            .child(div().flex_1().child(choice.clone()))
+            .children(card_parts::trait_of(card, index));
+            shell.decision_button(
+                super::DecisionButton {
+                    key: format!("choice-{}-{:x}-{index}", fp.id, fp.revision),
+                    card: fp.clone(),
+                    route: crate::card_guard::ActionRoute::MouseClick,
+                    disabled: false,
+                },
+                styled,
+                move |shell, route, window, cx| {
+                    shell.run_card_choice(route, index, false, window, cx);
+                },
+                cx,
+            )
         })
         .collect()
 }
@@ -548,41 +547,43 @@ fn action_button(
     let label = cap
         .as_ref()
         .map_or_else(|| name.clone(), |cap| labelled(&name, cap));
-    shell
-        .decision_button(
-            format!("action-{index}"),
-            button(("card-action", index), label),
-            cx,
-        )
-        .h(px(32.0))
-        .px(px(12.0))
-        .rounded(px(10.0))
-        .border_1()
-        .border_color(if action.primary {
-            theme::accent()
-        } else {
-            theme::hairline()
-        })
-        .bg(if action.primary && !inert {
-            theme::accent_wash()
-        } else {
-            theme::clear()
-        })
-        .text_color(if inert { theme::quiet() } else { theme::text() })
-        .text_size(size_of(13.0))
-        .children(glyph(&name).map(|glyph| icon(glyph, 14.0, theme::text())))
-        .child(name)
-        .children(cap.map(keycap))
-        .on_click(cx.listener(move |shell, event, window, cx| {
-            shell.run_card_action(
-                crate::card_guard::click_route(event, crate::card_guard::ActionRoute::MouseClick),
-                index,
-                false,
-                window,
-                cx,
-            );
-        }))
-        .into_any_element()
+    let fp = crate::card_guard::card_fingerprint(card);
+    let styled = button(
+        SharedString::from(format!("card-action-{}-{:x}-{index}", fp.id, fp.revision)),
+        label,
+    )
+    .h(px(32.0))
+    .px(px(12.0))
+    .rounded(px(10.0))
+    .border_1()
+    .border_color(if action.primary {
+        theme::accent()
+    } else {
+        theme::hairline()
+    })
+    .bg(if action.primary && !inert {
+        theme::accent_wash()
+    } else {
+        theme::clear()
+    })
+    .text_color(if inert { theme::quiet() } else { theme::text() })
+    .text_size(size_of(13.0))
+    .children(glyph(&name).map(|glyph| icon(glyph, 14.0, theme::text())))
+    .child(name)
+    .children(cap.map(keycap));
+    shell.decision_button(
+        super::DecisionButton {
+            key: format!("action-{}-{:x}-{index}", fp.id, fp.revision),
+            card: fp,
+            route: crate::card_guard::ActionRoute::MouseClick,
+            disabled: false,
+        },
+        styled,
+        move |shell, route, window, cx| {
+            shell.run_card_action(route, index, false, window, cx);
+        },
+        cx,
+    )
 }
 
 fn footer(shell: &Shell, card: &Card, inert: bool, cx: &mut Context<Shell>) -> gpui::Div {
@@ -1233,10 +1234,15 @@ pub fn stack(shell: &Shell, viewport: Size<Pixels>, cx: &mut Context<Shell>) -> 
         .width()
         .max(least)
         .min(f32::from(viewport.width) - 24.0);
-    let top = match (wide, shell.deck.maximized()) {
+    let top: f32 = match (wide, shell.deck.maximized()) {
         (true, _) => 8.0,
         (false, true) => 24.0,
         (false, false) => 64.0,
+    };
+    let top = if f32::from(viewport.height) <= 760.0 {
+        top.min(16.0)
+    } else {
+        top
     };
     let reserve = top + 176.0;
     let height = (f32::from(viewport.height) - reserve).max(240.0);
@@ -1380,15 +1386,15 @@ fn stack_container(
 
 fn inline_actions(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> gpui::Div {
     orbist_trace::skip!("Renders inline decision action buttons through the single gate");
+    let fp = crate::card_guard::card_fingerprint(card);
     let actions = card.actions.iter().enumerate().map(|(index, action)| {
         let label = card.action_label(action).to_owned();
         let cap = hotkey_cap(action.hotkey);
-        let id = SharedString::from(format!("inline-action-{index}"));
+        let id = SharedString::from(format!("inline-action-{}-{:x}-{index}", fp.id, fp.revision));
         let accessible = cap
             .as_deref()
             .map_or_else(|| label.clone(), |cap| labelled(&label, cap));
-        shell
-            .decision_button(format!("inline-{index}"), button(id, accessible), cx)
+        let styled = button(id, accessible)
             .h(px(30.0))
             .px(px(10.0))
             .rounded(px(8.0))
@@ -1400,19 +1406,20 @@ fn inline_actions(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> gpui::
             })
             .text_size(size_of(12.5))
             .child(label)
-            .children(cap.map(keycap))
-            .on_click(cx.listener(move |shell, event, window, cx| {
-                shell.run_card_action(
-                    crate::card_guard::click_route(
-                        event,
-                        crate::card_guard::ActionRoute::DetailSheet,
-                    ),
-                    index,
-                    false,
-                    window,
-                    cx,
-                );
-            }))
+            .children(cap.map(keycap));
+        shell.decision_button(
+            super::DecisionButton {
+                key: format!("inline-{}-{:x}-{index}", fp.id, fp.revision),
+                card: fp.clone(),
+                route: crate::card_guard::ActionRoute::DetailSheet,
+                disabled: false,
+            },
+            styled,
+            move |shell, route, window, cx| {
+                shell.run_card_action(route, index, false, window, cx);
+            },
+            cx,
+        )
     });
     div().flex().flex_wrap().gap(px(8.0)).children(actions)
 }

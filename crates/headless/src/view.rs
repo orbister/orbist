@@ -946,3 +946,53 @@ fn digest_tracks_choices_risk_and_delivery_summary() {
     card.lead.push_str("target changed");
     assert_ne!(before, digest(&mut card));
 }
+
+#[test]
+fn deploy_card_shows_target_and_includes_it_in_digest() {
+    use orbist_engine::execution::forge::live::{Release, Step};
+    let make = |repo: &str, merged: &str| {
+        let mut release = Release {
+            task: orbist_domain::tasks::TaskId("t-deploy".into()),
+            project: ProjectId(0),
+            mode: 0,
+            head: "aaa111".into(),
+            base: "main".into(),
+            review_summary: "Target · main".into(),
+            author: "acct".into(),
+            commit_author: "dev".into(),
+            repo: repo.into(),
+            login: "dev".into(),
+            pr: "12".into(),
+            reviewer: "rev".into(),
+            reviewing: String::new(),
+            merged: merged.into(),
+            step: Step::Deploy,
+            pending: false,
+            approved: false,
+            hold: String::new(),
+            manual_merge: false,
+            rigor: 1,
+            version: 1,
+        };
+        let mut card = release.card();
+        finalize_cards(std::slice::from_mut(&mut card));
+        release.version = 1;
+        card
+    };
+    let first = make("orbister/orbist", "def5678");
+    let other_repo = make("orbister/other", "def5678");
+    assert!(
+        first.lead.contains("orbist-deploy.yml"),
+        "Deploy card must show workflow target: {}",
+        first.lead
+    );
+    assert!(
+        first.lead.contains("orbist-deploy-def5678"),
+        "Deploy card must show tag target: {}",
+        first.lead
+    );
+    assert_ne!(
+        first.digest, other_repo.digest,
+        "Deploy target change must change digest"
+    );
+}

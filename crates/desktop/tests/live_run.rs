@@ -486,11 +486,13 @@ fn a_permission_request_waits_on_a_card_and_the_answer_reaches_the_agent() {
                 .any(|a| a.label == "Always for this project")
         );
         assert_eq!(crew(&workspace).state, CrewState::Asking);
+        let decision = if choice == "Allow once" {
+            orbist_desktop::card::DecisionAnswer::ApproveOnce
+        } else {
+            orbist_desktop::card::DecisionAnswer::Deny { message: None }
+        };
         workspace
-            .decide(
-                &card,
-                &orbist_desktop::card::DecisionAnswer::Action(choice.into()),
-            )
+            .decide(&card, &decision)
             .expect("the answer is taken");
         home.settle();
 
