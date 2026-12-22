@@ -1,3 +1,4 @@
+use orbist_engine::desktop::SecretUse;
 use orbist_protocol::fleet::{self, Action as FleetAction};
 use std::cell::RefCell;
 
@@ -570,22 +571,47 @@ fn default_appearance() -> Appearance {
 
 fn default_secrets() -> SecretBoard {
     orbist_trace::skip!("Builds sample secret metadata without values");
-    let secret = |name: &str, use_note: &str, protected| Secret {
+    let secret = |name: &str, usage: SecretUse, protected| Secret {
+        use_note: match &usage {
+            SecretUse::Unused => "not in use".into(),
+            SecretUse::Task { harness, task } => format!("{harness} may use it for {task}"),
+        },
+        usage: Some(usage),
         available: true,
         name: name.to_owned(),
-        use_note: use_note.to_owned(),
         protected,
     };
     SecretBoard {
-        keyring: "system keyring".to_owned(),
+        keyring: crate::sources::KeyringKind::System,
         unlocked: true,
         secrets: vec![
-            secret("NPM_TOKEN", "codex may use it for FM3K-121", false),
-            secret("STRIPE_TEST_KEY", "codex may use it for FM3K-112", false),
-            secret("SENTRY_DSN", "claude may use it for FM3K-108", false),
-            secret("OPENAI_API_KEY", "not in use", false),
-            secret("DEPLOY_SSH_KEY", "not in use", true),
-            secret("PROD_DB_URL", "not in use", true),
+            secret(
+                "NPM_TOKEN",
+                SecretUse::Task {
+                    harness: "codex".into(),
+                    task: "FM3K-121".into(),
+                },
+                false,
+            ),
+            secret(
+                "STRIPE_TEST_KEY",
+                SecretUse::Task {
+                    harness: "codex".into(),
+                    task: "FM3K-112".into(),
+                },
+                false,
+            ),
+            secret(
+                "SENTRY_DSN",
+                SecretUse::Task {
+                    harness: "claude".into(),
+                    task: "FM3K-108".into(),
+                },
+                false,
+            ),
+            secret("OPENAI_API_KEY", SecretUse::Unused, false),
+            secret("DEPLOY_SSH_KEY", SecretUse::Unused, true),
+            secret("PROD_DB_URL", SecretUse::Unused, true),
         ],
         sites: vec![("linear.app".to_owned(), 2), ("vercel.com".to_owned(), 3)],
         scopes: Vec::new(),
@@ -886,6 +912,7 @@ impl DeviceSource for FixtureSettings {
                 "Preset": {"value": "Balanced", "winner": "Default", "policy_limit": null, "desired": null},
                 "Cap": {"value": "2", "winner": "Default", "policy_limit": null, "desired": null},
                 "Routing": {"value": "Automatic", "winner": "Default", "policy_limit": null, "desired": null},
+                "Reference": {"value": "Automatic", "winner": "Default", "policy_limit": null, "desired": null},
                 "Mcp": {"value": "Configured", "winner": "Default", "policy_limit": null, "desired": null},
                 "Diagnostics": {"value": "Normal", "winner": "Default", "policy_limit": null, "desired": null},
             },
@@ -1532,6 +1559,7 @@ impl SecretSource for FixtureSettings {
         }
         for secret in &mut self.secrets.borrow_mut().secrets {
             if secret.name == name && !secret.protected && secret.use_note == usage {
+                secret.usage = Some(SecretUse::Unused);
                 "not in use".clone_into(&mut secret.use_note);
                 return Ok(());
             }
@@ -1545,6 +1573,7 @@ impl SecretSource for FixtureSettings {
             board.secrets.push(Secret {
                 available: true,
                 name: name.to_owned(),
+                usage: Some(SecretUse::Unused),
                 use_note: "not in use".to_owned(),
                 protected: false,
             });

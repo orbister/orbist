@@ -804,6 +804,11 @@ fn locked_keyring_hides_credential_actions_until_retry(cx: &mut TestAppContext) 
     let workspace = FixtureWorkspace::every_state();
     workspace.settings_data.lock_keyring();
     let (_, cx) = open_settings(cx, workspace, SettingsTab::Secrets);
+    assert!(
+        common::laid_out(cx)
+            .iter()
+            .any(|(id, _)| id.starts_with("glyph:lock-closed#"))
+    );
     assert_seen(
         cx,
         &[
@@ -824,6 +829,11 @@ fn locked_keyring_hides_credential_actions_until_retry(cx: &mut TestAppContext) 
     }
     common::tab_to(cx, "Check again");
     common::press(cx, "enter");
+    assert!(
+        common::laid_out(cx)
+            .iter()
+            .any(|(id, _)| id.starts_with("glyph:lock#"))
+    );
     assert_seen(
         cx,
         &[

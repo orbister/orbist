@@ -2995,7 +2995,16 @@ impl SecretSource for Home {
             }
         }
         SecretBoard {
-            keyring: status.to_owned(),
+            keyring: match status {
+                "System keyring" | "System keyring locked or unavailable" => {
+                    crate::sources::KeyringKind::System
+                }
+                "Secret Service unavailable · sealed device vault" => {
+                    crate::sources::KeyringKind::Sealed
+                }
+                "Use the host computer" => crate::sources::KeyringKind::Host,
+                other => crate::sources::KeyringKind::Legacy(other.to_owned()),
+            },
             unlocked,
             secrets: secrets
                 .into_iter()
@@ -3011,6 +3020,7 @@ impl SecretSource for Home {
                         }),
                     name: secret.name,
                     use_note: secret.use_note,
+                    usage: secret.usage,
                     protected: secret.protected,
                 })
                 .collect(),

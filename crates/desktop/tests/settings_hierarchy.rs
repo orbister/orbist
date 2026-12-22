@@ -520,9 +520,21 @@ fn german_integration_summary_keeps_the_count_and_target_readable(cx: &mut TestA
     click(cx, "Size: 150%");
     orbist_desktop::locale::choose("Deutsch");
     common::show_settings(&shell, cx, SettingsTab::Integrations);
-    cx.simulate_resize(size(px(1280.0), px(4000.0)));
+    cx.simulate_resize(size(px(1000.0), px(4000.0)));
     let items = laid_out(cx);
     let problems = common::containment_problems(cx, "German integrations");
+    let right = cx.debug_bounds("settings-column").unwrap().right();
+    for name in ["mcp-files", "Google", "Team search"] {
+        let action = items
+            .iter()
+            .find(|(label, _)| label == &format!("{name}: Aktionen"))
+            .unwrap()
+            .1;
+        assert!(
+            right - action.right() < px(48.0),
+            "{name} {action:?} {right:?}"
+        );
+    }
     orbist_desktop::locale::choose("English");
     assert_eq!(problems, Vec::<String>::new());
     assert!(
@@ -535,7 +547,7 @@ fn german_integration_summary_keeps_the_count_and_target_readable(cx: &mut TestA
             .iter()
             .any(|(text, bounds)| text.contains("home-server")
                 && text.starts_with("text:")
-                && bounds.size.width >= px(180.0))
+                && bounds.size.width >= px(320.0))
     );
 }
 
@@ -557,4 +569,63 @@ fn german_keyboard_help_and_search_fit_at_large_scale(cx: &mut TestAppContext) {
         )
     );
     assert!(search.is_some_and(|bounds| bounds.size.width >= px(270.0)));
+}
+
+#[gpui::test]
+fn local_connections_show_no_device_error(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::crowded(), SettingsTab::Integrations);
+    for tab in [SettingsTab::Integrations, SettingsTab::Secrets] {
+        common::show_settings(&shell, cx, tab);
+        assert!(!seen(cx, "Retry"));
+        assert!(
+            !laid_out(cx)
+                .iter()
+                .any(|(label, _)| label.contains("unsupported"))
+        );
+    }
+    assert_seen(cx, &["Credential reference: Automatic"]);
+}
+
+#[gpui::test]
+fn german_connection_metadata_uses_local_labels(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::crowded(), SettingsTab::Secrets);
+    orbist_desktop::locale::choose("Deutsch");
+    common::show_settings(&shell, cx, SettingsTab::Secrets);
+    assert_seen(
+        cx,
+        &[
+            "NPM_TOKEN: codex darf es für FM3K-121 verwenden",
+            "OPENAI_API_KEY: nicht verwendet",
+        ],
+    );
+    assert_seen(cx, &["Schlüsselbund: Systemschlüsselbund · entsperrt"]);
+    click(cx, "NPM_TOKEN: Zugriff beenden");
+    assert_seen(
+        cx,
+        &[
+            "Zugriff für NPM_TOKEN beenden? Betroffene Verwendung: codex darf es für FM3K-121 verwenden",
+        ],
+    );
+    click(cx, "NPM_TOKEN: Beenden des Zugriffs abbrechen");
+    click(cx, "NPM_TOKEN: Ersetzen");
+    assert_seen(
+        cx,
+        &["NPM_TOKEN ersetzen? Betroffene Nutzung: codex darf es für FM3K-121 verwenden"],
+    );
+    common::show_settings(&shell, cx, SettingsTab::Integrations);
+    click(cx, "GitHub: Aktionen");
+    assert_seen(cx, &["Repositorys lesen: immer erlaubt"]);
+    click(cx, "mcp-files: Aktionen");
+    assert_seen(cx, &["List files: immer erlaubt"]);
+    orbist_desktop::locale::choose("English");
+}
+
+#[gpui::test]
+fn unlocked_secret_form_follows_status_card(cx: &mut TestAppContext) {
+    let (_, cx) = open_settings(cx, FixtureWorkspace::crowded(), SettingsTab::Secrets);
+    let status = cx
+        .debug_bounds("Keyring: system keyring · unlocked")
+        .unwrap();
+    let add = cx.debug_bounds("Add secret").unwrap();
+    assert!(add.top() - status.bottom() < px(48.0), "{status:?} {add:?}");
 }

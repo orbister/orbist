@@ -26,9 +26,9 @@ pub use approvals::{
 };
 pub use cards::{pin_note, pinned_notes, project_cards, task_cards, unpin_note, upgrade_card};
 pub use catalog::{
-    Account, AccountChange, Listed, Rule, Runbook, Secret, Slot, accounts, change_account,
-    integrations, refresh_account_versions, remove_integration, remove_rule, remove_secret, rules,
-    runbooks, save_rule, save_rule_at, save_secret, secrets, slots,
+    Account, AccountChange, Listed, Rule, Runbook, Secret, SecretUse, Slot, accounts,
+    change_account, integrations, refresh_account_versions, remove_integration, remove_rule,
+    remove_secret, rules, runbooks, save_rule, save_rule_at, save_secret, secrets, slots,
 };
 pub use checkpoints::{
     CaptureError, RecoveryView, capture_run, capture_runs, checkpoint_result, recovery_summary,

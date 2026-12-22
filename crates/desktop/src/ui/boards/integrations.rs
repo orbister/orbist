@@ -268,25 +268,11 @@ fn summary(integration: &Integration, state: &PageState, cx: &mut Context<Shell>
             cx,
         )
     });
-    row(said)
-        .flex_wrap()
-        .child(tile(glyph(integration), theme::muted()))
-        .child(
-            label(tr!("{name} is {health}", name = name, health = health)).child(mark(
-                Cue::health(standing),
-                color,
-                8.0,
-            )),
-        )
-        .child(div().text_size(size_of(14.0)).child(name.clone()))
-        .child(mono(health, 12.0).text_color(color))
-        .child(
-            mono(shown, 12.0)
-                .flex_1()
-                .min_w(px(180.0))
-                .text_color(theme::quiet()),
-        )
-        .children(command)
+    let controls = div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .flex_none()
         .child(div().flex().gap(px(4.0)).children(dots))
         .child(
             mono(tr!("{on} of {total}", on = on, total = total), 12.0)
@@ -316,6 +302,46 @@ fn summary(integration: &Integration, state: &PageState, cx: &mut Context<Shell>
                 12.0,
                 theme::quiet(),
             )),
+        );
+    let header = div()
+        .flex()
+        .w_full()
+        .items_center()
+        .gap(px(10.))
+        .child(tile(glyph(integration), theme::muted()))
+        .child(
+            label(tr!("{name} is {health}", name = name, health = health)).child(mark(
+                Cue::health(standing),
+                color,
+                8.0,
+            )),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .child(div().text_size(size_of(14.0)).child(name.clone()))
+                .child(mono(health, 12.0).text_color(color)),
+        )
+        .child(controls);
+    row(said)
+        .flex_col()
+        .flex_nowrap()
+        .items_start()
+        .gap(px(6.))
+        .child(header)
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .w_full()
+                .gap(px(8.))
+                .child(mono(shown, 12.0).flex_auto().text_color(theme::quiet()))
+                .children(command),
         )
         .into_any_element()
 }
@@ -325,6 +351,25 @@ fn details(shell: &Shell, integration: &Integration, cx: &mut Context<Shell>) ->
     orbist_trace::skip!("Renders integration controls without recording tool metadata");
     let name = integration.name.clone();
     let lines = integration.actions.iter().map(|action| {
+        let permission = if matches!(integration.server, Server::Service) {
+            match (name.as_str(), action.name.as_str()) {
+                ("GitHub", "Read repositories") => tr!("Read repositories"),
+                ("GitHub", "Open pull requests") => tr!("Open pull requests"),
+                ("GitHub", "Merge pull requests") => tr!("Merge pull requests"),
+                ("GitHub", "Create issues") => tr!("Create issues"),
+                ("GitHub", "Delete branches") => tr!("Delete branches"),
+                ("Slack", "Read channels") => tr!("Read channels"),
+                ("Slack", "Post messages") => tr!("Post messages"),
+                ("Slack", "Read threads") => tr!("Read threads"),
+                ("Google", "Read mail") => tr!("Read mail"),
+                ("Google", "Send mail") => tr!("Send mail"),
+                ("Google", "Read calendar") => tr!("Read calendar"),
+                ("Google", "Change calendar") => tr!("Change calendar"),
+                _ => action.name.as_str(),
+            }
+        } else {
+            action.name.as_str()
+        };
         let (spoken, word, color) = if !action.on {
             (tr!("off"), tr!("Off"), theme::quiet())
         } else if action.ask {
@@ -332,7 +377,7 @@ fn details(shell: &Shell, integration: &Integration, cx: &mut Context<Shell>) ->
         } else {
             (tr!("always allowed"), tr!("Always"), theme::quiet())
         };
-        row(format!("{}: {spoken}", action.name))
+        row(format!("{permission}: {spoken}"))
             .flex_wrap()
             .min_h(px(32.0))
             .py(px(4.0))
@@ -344,7 +389,7 @@ fn details(shell: &Shell, integration: &Integration, cx: &mut Context<Shell>) ->
                     .flex_1()
                     .min_w_0()
                     .text_size(size_of(13.5))
-                    .child(action.name.clone()),
+                    .child(permission.to_owned()),
             )
             .children(
                 (action.on
@@ -364,7 +409,7 @@ fn details(shell: &Shell, integration: &Integration, cx: &mut Context<Shell>) ->
             )
             .child(
                 act(
-                    format!("{name} {}: {word}", action.name),
+                    format!("{name} {permission}: {word}"),
                     Intent::Policy(name.clone(), action.name.clone(), !action.ask),
                     cx,
                 )
@@ -373,7 +418,7 @@ fn details(shell: &Shell, integration: &Integration, cx: &mut Context<Shell>) ->
                 .child(word),
             )
             .child(switch(
-                &format!("{name} {}", action.name),
+                &format!("{name} {permission}"),
                 action.on,
                 Intent::SetAction(name.clone(), action.name.clone(), !action.on),
                 cx,

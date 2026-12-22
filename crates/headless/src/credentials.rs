@@ -202,7 +202,13 @@ pub(crate) fn store(
     if current.is_some() {
         return Ok(());
     }
-    metadata(home, name, UNUSED.into(), false)
+    save_metadata(
+        home,
+        name,
+        UNUSED.into(),
+        false,
+        Some(desktop::SecretUse::Unused),
+    )
 }
 
 pub(crate) fn metadata(
@@ -212,9 +218,21 @@ pub(crate) fn metadata(
     protected: bool,
 ) -> Result<(), String> {
     orbist_trace::skip!("Credential labels and usage notes stay out of service traces");
+    save_metadata(home, name, use_note, protected, None)
+}
+
+fn save_metadata(
+    home: &mut Coordinator,
+    name: String,
+    use_note: String,
+    protected: bool,
+    usage: Option<desktop::SecretUse>,
+) -> Result<(), String> {
+    orbist_trace::skip!("Persist usage facts alongside the legacy confirmation text");
     desktop::save_secret(
         home,
         &desktop::Secret {
+            usage,
             name,
             use_note,
             protected,

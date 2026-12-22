@@ -330,6 +330,10 @@ async fn adding_a_reference_updates_use_note_and_blocks_legacy_removal() -> io::
     let before = orbist_engine::desktop::secrets(&home).unwrap();
     assert_eq!(before.len(), 1);
     assert_eq!(before[0].use_note, "not in use");
+    assert_eq!(
+        before[0].usage,
+        Some(orbist_engine::desktop::SecretUse::Unused)
+    );
     assert!(!before[0].protected);
     let save_ref = LocalRequest::SaveSecret {
         name: "TOKEN".into(),
@@ -342,6 +346,7 @@ async fn adding_a_reference_updates_use_note_and_blocks_legacy_removal() -> io::
     let after = orbist_engine::desktop::secrets(&home).unwrap();
     assert_eq!(after.len(), 1);
     assert_eq!(after[0].use_note, "deploy task");
+    assert_eq!(after[0].usage, None);
     assert!(after[0].protected);
     let legacy = serde_json::json!({"type":"remove_secret","body":{"name":"TOKEN"}});
     write(&mut client, &legacy).await?;

@@ -492,9 +492,33 @@ pub(in crate::ui) fn local_projects_permission_row(
     }
 }
 
+fn no_local_connection_settings(shell: &Shell) -> bool {
+    orbist_trace::skip!("Hide absent local connection controls without hiding failed writes");
+    if shell.scope.node.is_some() || shell.scope.write_failed {
+        return false;
+    }
+    let key = match shell.pages.tab {
+        SettingsTab::Secrets => "Reference",
+        SettingsTab::Integrations => "Mcp",
+        _ => return false,
+    };
+    let row = &shell.scope.view["settings"][key];
+    shell.scope.error.as_deref() == Some("unsupported")
+        || (shell.scope.error.is_none()
+            && shell
+                .scope
+                .config
+                .as_ref()
+                .is_some_and(|config| !config.failed && !config.pending())
+            && (!row["value"].is_string() || !row["winner"].is_string()))
+}
+
 pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     orbist_trace::skip!("Display resolved rows without exposing local editors on another computer");
-    if title(shell).is_empty() || single_local_projects_row(shell) {
+    if title(shell).is_empty()
+        || single_local_projects_row(shell)
+        || no_local_connection_settings(shell)
+    {
         return None;
     }
     let choices = shell.choices();
@@ -543,11 +567,25 @@ pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
         body = body.child(control("editing-device", Role::Label, label.clone()).child(label));
     }
     if let Some(message) = &shell.scope.error {
-        let message = label_for(message);
+        let message = if matches!(
+            shell.pages.tab,
+            SettingsTab::Secrets | SettingsTab::Integrations
+        ) {
+            if message == "unsupported" {
+                tr!("Update Orbist on this computer to change its settings here.")
+            } else {
+                tr!("Could not load settings. Check the connection and try again.")
+            }
+        } else {
+            label_for(message)
+        };
         body = body
             .child(control("device-error", Role::Alert, message).child(message))
             .child(
                 button("retry-device-settings", tr!("Retry"))
+                    .self_start()
+                    .px(px(12.))
+                    .py(px(6.))
                     .child(tr!("Retry"))
                     .focusable()
                     .tab_stop(true)
@@ -665,7 +703,15 @@ fn rows(shell: &Shell, device: &Choice, mut body: gpui::Div, cx: &mut Context<Sh
     for &key in scoped_keys(shell.pages.tab, device.node.is_some()) {
         let row = &view["settings"][format!("{key:?}")];
         let (Some(value), Some(source)) = (row["value"].as_str(), row["winner"].as_str()) else {
-            body = body.child(tr!("unsupported"));
+            if matches!(key, SettingKey::Reference | SettingKey::Mcp) {
+                if device.node.is_some() {
+                    body = body.child(tr!(
+                        "Update Orbist on this computer to change its settings here."
+                    ));
+                }
+            } else {
+                body = body.child(tr!("unsupported"));
+            }
             continue;
         };
         let limit = row["policy_limit"]

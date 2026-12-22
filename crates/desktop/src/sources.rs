@@ -815,12 +815,21 @@ pub struct Secret {
     pub available: bool,
     pub name: String,
     pub use_note: String,
+    pub usage: Option<orbist_engine::desktop::SecretUse>,
     pub protected: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyringKind {
+    System,
+    Sealed,
+    Host,
+    Legacy(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SecretBoard {
-    pub keyring: String,
+    pub keyring: KeyringKind,
     pub unlocked: bool,
     pub secrets: Vec<Secret>,
     pub sites: Vec<(String, u8)>,

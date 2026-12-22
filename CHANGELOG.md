@@ -114,6 +114,7 @@
 
 ### Settings
 
+- Secrets shows a closed padlock while locked and translates usage details. Integrations keeps actions together at larger text sizes and translates built-in permissions.
 - Integrations distinguishes configured MCP commands from missing executables and offers connection checks and recovery.
 - Secrets shows local availability and asks for confirmation before replacing a credential. Locked storage hides credential actions. Replacing a key verifies the new keyring entry before switching, and End access refuses protected or changed references. Adding a duplicate name no longer replaces the saved value.
 
