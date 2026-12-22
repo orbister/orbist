@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Run one named Cargo test from PACKAGE, TEST and FILTER. Used by targeted-test.yml.
+set -euo pipefail
+
+fail() { printf '::error::%s\n' "$1" >&2; exit 2; }
+
+[[ ${PACKAGE:-} =~ ^(orbist-[a-z0-9]+|xtask)$ ]] || fail 'package must be a workspace package'
+[[ ${TEST:-} =~ ^[a-z][a-z0-9_]{0,63}$ ]] || fail 'test must be an integration test file name or lib'
+[[ ${FILTER:-} =~ ^[a-z_][A-Za-z0-9_:]{7,159}$ ]] || fail 'filter must be one test name; CI runs whole files'
+
+arguments=(test --locked --package "$PACKAGE")
+if [[ $TEST == lib ]]; then arguments+=(--lib); else arguments+=(--test "$TEST"); fi
+arguments+=(-- "$FILTER")
+
+# Compiled dependencies stay on the machine between jobs. Start again when they grow too large.
+target=$HOME/.cache/orbist/targeted
+mkdir -p "$target"
+if (( $(du -sm "$target" | cut -f1) > ${TARGET_LIMIT_MB:-20000} )); then rm -rf "$target"; fi
+export CARGO_TARGET_DIR=$target
+
+# Leave half of the machine to its owner.
+cores=$(( ($(nproc) + 1) / 2 ))
+printf 'cargo %s\n' "${arguments[*]}"
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+nice -n 10 cargo --config "build.jobs=$cores" "${arguments[@]}" 2>&1 | tee "$log"
+grep -qE '^test result: ok\. [1-9][0-9]* passed' "$log" || fail 'no test has this name'
