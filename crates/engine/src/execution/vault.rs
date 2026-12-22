@@ -380,9 +380,13 @@ impl Record {
     }
 
     fn headless(&self, error: &VaultError) -> bool {
-        error.0 == OFFLINE
+        let headless = error.0 == OFFLINE
             && !matches!(self.authority, Authority::Native | Authority::Removing)
-            && self.legacy.is_none()
+            && self.legacy.is_none();
+        if headless {
+            orbist_trace::event!("vault.keyring_offline");
+        }
+        headless
     }
 
     fn mark_native(&self) -> Result<(), VaultError> {
