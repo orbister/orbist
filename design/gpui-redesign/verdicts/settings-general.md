@@ -1,13 +1,12 @@
 # settings-general
 
 Verdict: pass
-Score: 90
+Score: 93
 Majors: 0
-Desktop tree: `7f2eb7b83925c7db617b356bc8d1b1fde33fc0ea`
+Desktop tree: `ffbb4c4ccbb365641856a9b8360ac73b936fdbe4`
 
-1. Organization banner: chevron after "2 settings" missing. Severity: minor.
-2. Sections Everyday, Crew, Working files, Claude Code policy, Sharing, Version in order with matching rows, icons, mono values, switches and segmented controls (Set-General, design.md Settings). Severity: none.
-3. Title, subtitle and first card sit lower than the board; page padding larger. Severity: minor.
-4. Claude rows use a four-point sparkle against the board asterisk. Severity: minor.
-5. Sidebar groups You, Work, Connections, Records, Developer; Devices ember dot sits next to the label, board right-aligns it. Severity: minor.
-6. Frame ends after Update channel; Start over lies below the crop. Severity: minor.
+1. Everyday, Working files, Confirmations, Claude Code policy, On this computer, Dictation, Updates and Start over appear in that order with one card style. Severity: none.
+2. Each Start over row says what it erases and what it keeps. Severity: none.
+3. The Dictation row with `Verify` has an icon but no title until a check has run. Severity: minor.
+4. Updates titles are heavier than the titles in the sections above. Severity: minor.
+5. The search field has no search icon or shortcut hint, on this branch and on main. Severity: minor.

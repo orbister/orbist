@@ -29,6 +29,7 @@ pub struct Prefs {
     pub show_in_dock: bool,
     pub keep_files: bool,
     pub keep_days: u32,
+    pub confirm_before_retry: bool,
 }
 
 impl Default for Prefs {
@@ -41,6 +42,7 @@ impl Default for Prefs {
             recent: Vec::new(),
             appearance: Appearance {
                 theme: 0,
+                custom_theme: None,
                 language: "English".to_owned(),
                 scale: 100,
                 reduced_motion: false,
@@ -75,6 +77,7 @@ impl Default for Prefs {
             show_in_dock: false,
             keep_files: true,
             keep_days: 0,
+            confirm_before_retry: true,
         }
     }
 }
@@ -120,15 +123,17 @@ mod tests {
         orbist_trace::skip!("Preference migration test");
         let old: Prefs = serde_json::from_str(r#"{"volume":21}"#)?;
         assert!(!old.start_at_login && !old.show_in_dock);
-        assert!(old.notify && old.keep_files);
+        assert!(old.notify && old.keep_files && old.confirm_before_retry);
         assert_eq!(old.keep_days, 0);
         let saved: Prefs = serde_json::from_str(&serde_json::to_string(&Prefs {
             start_at_login: true,
             keep_days: 30,
+            confirm_before_retry: false,
             ..Prefs::default()
         })?)?;
         assert!(saved.start_at_login);
         assert_eq!(saved.keep_days, 30);
+        assert!(!saved.confirm_before_retry);
         Ok(())
     }
 

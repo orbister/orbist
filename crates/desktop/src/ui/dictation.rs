@@ -56,54 +56,87 @@ impl Dictation {
             || self.key.read(cx).is_composing()
     }
 
+    pub fn refresh_locale(&self, window: &mut Window, cx: &mut Context<Shell>) {
+        orbist_trace::skip!("Updates the masked API key placeholder when locale changes");
+        self.key.update(cx, |input, cx| {
+            input.set_placeholder(tr!("Optional · blank keeps key for same URL"), window, cx);
+        });
+    }
+
     pub fn settings(&self, cx: &mut Context<Shell>) -> AnyElement {
         orbist_trace::skip!("Settings display excludes stored keys");
-        let rows = [
-            (tr!("Base URL"), &self.base),
-            (tr!("Model"), &self.model),
-            (tr!("API key"), &self.key),
+        let mut rows: Vec<AnyElement> = [
+            ("globe", tr!("Base URL"), &self.base),
+            ("cpu", tr!("Model"), &self.model),
+            ("lock", tr!("API key"), &self.key),
         ]
-        .map(|(label, state)| {
+        .into_iter()
+        .enumerate()
+        .map(|(index, (glyph, label, state))| {
             div()
-                .flex()
-                .items_center()
-                .child(div().w(px(96.)).child(label))
-                .child(div().flex_1().child(Input::new(state)))
-        });
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_3()
-            .rounded_lg()
-            .bg(theme::surface())
-            .child(super::boards::label(tr!("Dictation")).child(tr!("Dictation")))
-            .children(rows)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        button("verify-dictation", tr!("Verify"))
-                            .focusable()
-                            .tab_stop(true)
-                            .focus(|style| style.border_2().border_color(theme::accent()))
-                            .on_action(cx.listener(|shell, _: &super::Open, window, cx| {
-                                shell.verify_dictation(window, cx);
-                                cx.stop_propagation();
-                            }))
-                            .px_3()
-                            .py_1()
-                            .bg(theme::hover())
-                            .child(tr!("Verify"))
-                            .on_click(cx.listener(|shell, _, window, cx| {
-                                shell.verify_dictation(window, cx);
-                            })),
-                    )
-                    .child(self.status),
-            )
-            .into_any_element()
+                .debug_selector(move || format!("dictation-row-{index}"))
+                .child(
+                    super::boards::row(label)
+                        .child(icon(glyph, 16.0, theme::quiet()))
+                        .child(
+                            div()
+                                .debug_selector(move || format!("dictation-label-{index}"))
+                                .flex_none()
+                                .w(super::common::size_of(140.0))
+                                .text_size(super::common::size_of(14.0))
+                                .text_color(theme::text())
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .debug_selector(move || format!("dictation-input-{index}"))
+                                .flex_1()
+                                .min_w(px(200.0))
+                                .child(Input::new(state)),
+                        ),
+                )
+                .into_any_element()
+        })
+        .collect();
+        rows.push(
+            div()
+                .debug_selector(|| "dictation-verify-row".to_owned())
+                .child(
+                    super::boards::row(tr!("Verify"))
+                        .child(icon("check-circle", 16.0, theme::quiet()))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(super::common::size_of(12.5))
+                                .text_color(theme::quiet())
+                                .child(self.status),
+                        )
+                        .child(
+                            button("verify-dictation", tr!("Verify"))
+                                .focusable()
+                                .tab_stop(true)
+                                .focus(|style| style.border_2().border_color(theme::accent()))
+                                .on_action(cx.listener(|shell, _: &super::Open, window, cx| {
+                                    shell.verify_dictation(window, cx);
+                                    cx.stop_propagation();
+                                }))
+                                .flex_none()
+                                .h(px(30.0))
+                                .px(px(12.0))
+                                .rounded(px(10.0))
+                                .border_1()
+                                .border_color(theme::hairline_strong())
+                                .text_size(super::common::size_of(12.5))
+                                .child(tr!("Verify"))
+                                .on_click(cx.listener(|shell, _, window, cx| {
+                                    shell.verify_dictation(window, cx);
+                                })),
+                        ),
+                )
+                .into_any_element(),
+        );
+        super::boards::section(tr!("Dictation"), super::boards::divided(rows))
     }
 
     pub fn control(&self, cx: &mut Context<Shell>) -> AnyElement {

@@ -265,8 +265,76 @@ fn record_state(name: &str) -> State {
     state
 }
 
+fn appearance_or_general_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Builds theme, builder, locale and scale snapshot states");
+    let (tab, prepare): (SettingsTab, Prepare) = match name {
+        "settings-appearance-light" => (SettingsTab::Appearance, light),
+        "settings-appearance-tokyo-night" => (SettingsTab::Appearance, |shell, window, cx| {
+            shell.run_setting(&Intent::Theme(2), window, cx);
+        }),
+        "settings-appearance-dracula" => (SettingsTab::Appearance, |shell, window, cx| {
+            shell.run_setting(&Intent::Theme(3), window, cx);
+        }),
+        "settings-appearance-catppuccin-mocha" => (SettingsTab::Appearance, |shell, window, cx| {
+            shell.run_setting(&Intent::Theme(4), window, cx);
+        }),
+        "settings-appearance-builder" => {
+            let mut state = open(Overlay::Settings);
+            state.tab = Some(SettingsTab::Appearance);
+            let dir =
+                std::env::temp_dir().join(format!("orbist-snapshot-themes-{}", std::process::id()));
+            let seed = crate::themes::seed_from_palette(
+                "Harbor Slate",
+                crate::themes::TOKYO_NIGHT_PALETTE,
+            );
+            drop(crate::themes::save_theme(&dir, "Harbor Slate", &seed));
+            state.workspace.settings_data.set_themes_dir(dir);
+            state.prepare = Some(|shell, window, cx| {
+                shell.run_setting(&Intent::Theme(2), window, cx);
+                shell.run_setting(
+                    &Intent::OpenThemeBuilder(Some("harbor-slate".to_owned())),
+                    window,
+                    cx,
+                );
+            });
+            return Some(state);
+        }
+        "settings-appearance-long" => {
+            let mut state = open(Overlay::Settings);
+            state.tab = Some(SettingsTab::Appearance);
+            let mut appearance = state.workspace.settings_data.appearance();
+            "Deutsch".clone_into(&mut appearance.language);
+            state.workspace.settings_data.set_appearance(appearance);
+            return Some(state);
+        }
+        "settings-appearance-150" => (SettingsTab::Appearance, |shell, window, cx| {
+            shell.run_setting(&Intent::Size(150), window, cx);
+        }),
+        "settings-general-long" => {
+            let mut state = open(Overlay::Settings);
+            state.tab = Some(SettingsTab::General);
+            let mut appearance = state.workspace.settings_data.appearance();
+            "Deutsch".clone_into(&mut appearance.language);
+            state.workspace.settings_data.set_appearance(appearance);
+            return Some(state);
+        }
+        "settings-general-150" => (SettingsTab::General, |shell, window, cx| {
+            shell.run_setting(&Intent::Size(150), window, cx);
+        }),
+        _ => return None,
+    };
+    Some(State {
+        tab: Some(tab),
+        prepare: Some(prepare),
+        ..open(Overlay::Settings)
+    })
+}
+
 fn settings_state(name: &str) -> Option<State> {
     orbist_trace::skip!("Builds a static settings snapshot state");
+    if let Some(state) = appearance_or_general_state(name) {
+        return Some(state);
+    }
     if matches!(name, "settings-panels-de" | "settings-keyboard-de") {
         return Some(State {
             tab: Some(if name == "settings-panels-de" {
@@ -275,13 +343,6 @@ fn settings_state(name: &str) -> Option<State> {
                 SettingsTab::Keyboard
             }),
             prepare: Some(|shell, window, cx| shell.run_setting(&Intent::Size(150), window, cx)),
-            ..open(Overlay::Settings)
-        });
-    }
-    if name == "settings-appearance-light" {
-        return Some(State {
-            tab: Some(SettingsTab::Appearance),
-            prepare: Some(light),
             ..open(Overlay::Settings)
         });
     }
