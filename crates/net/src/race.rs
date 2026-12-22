@@ -531,6 +531,21 @@ impl Default for RouteRacer {
     }
 }
 
+fn direct_candidate(address: SocketAddr) -> PlannedCandidate {
+    orbist_trace::skip!(
+        "direct_candidate is a deterministic step of the route racing helper and its owning caller records the resulting state change"
+    );
+    let class = match classify_direct_address(address) {
+        AddressClass::Tailnet => RouteClass::Tailscale,
+        AddressClass::Lan | AddressClass::Loopback | AddressClass::Public => RouteClass::DirectLan,
+    };
+    PlannedCandidate::Direct {
+        class,
+        address,
+        start: Duration::ZERO,
+    }
+}
+
 impl RouteRacer {
     #[must_use]
     pub fn new(config: RaceConfig, gate: DialGate) -> Self {
@@ -658,19 +673,7 @@ impl RouteRacer {
         let mut out = Vec::new();
         let ordered = order_direct_addresses(&target.direct_addresses);
         let has_direct = !ordered.is_empty();
-        for address in ordered {
-            let class = match classify_direct_address(address) {
-                AddressClass::Tailnet => RouteClass::Tailscale,
-                AddressClass::Lan | AddressClass::Loopback | AddressClass::Public => {
-                    RouteClass::DirectLan
-                }
-            };
-            out.push(PlannedCandidate::Direct {
-                class,
-                address,
-                start: Duration::ZERO,
-            });
-        }
+        out.extend(ordered.into_iter().map(direct_candidate));
         if let Some((ssh_target, tunnel)) = &target.ssh {
             out.push(PlannedCandidate::Ssh {
                 target: *ssh_target,
@@ -1094,27 +1097,27 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(2)]
-    fn route_racer_plan_direct_and_ssh__classify_lan_and_tailnet_before_relay() {
-        let tailnet = kani::any();
-        let address = SocketAddr::from((
-            if tailnet {
-                [100, 64, 0, 1]
-            } else {
-                [10, 0, 0, 1]
-            },
-            7,
-        ));
-        let racer = RouteRacer::default();
-        let target = RouteTarget::new(vec![address]);
-        let plan = racer.plan_direct_and_ssh(&target);
-        assert_eq!(plan.len(), 1);
-        assert_eq!(plan[0].rank(), DialRank::Direct);
-        assert_eq!(plan[0].start(), Duration::ZERO);
-        assert!(
-            matches!(&plan[0], PlannedCandidate::Direct{class,..} if *class==if tailnet {RouteClass::Tailscale} else {RouteClass::DirectLan})
-        );
-        std::mem::forget((racer, target, plan));
+    fn direct_candidate__tailnet_only_in_its_range_and_no_head_start() {
+        let ip: [u8; 4] = kani::any();
+        let address = SocketAddr::from((ip, kani::any()));
+        let candidate = super::direct_candidate(address);
+        assert_eq!(candidate.rank(), DialRank::Direct);
+        assert_eq!(candidate.start(), Duration::ZERO);
+        let PlannedCandidate::Direct {
+            class,
+            address: dialed,
+            ..
+        } = &candidate
+        else {
+            panic!("a direct address stays a direct candidate");
+        };
+        let tailnet = *class == RouteClass::Tailscale;
+        assert_eq!(*dialed, address);
+        assert_eq!(tailnet, (ip[0] == 100) & (ip[1] >> 6 == 1));
+        assert!(tailnet || *class == RouteClass::DirectLan);
+        kani::cover!(tailnet);
+        kani::cover!(!tailnet);
+        std::mem::forget(candidate);
     }
 
     fn failure(n: u8) -> NetError {

@@ -99,7 +99,7 @@ orbist-net = [
     "race.rs:RaceConfig::default",
     "race.rs:RaceConfig::relay_starts",
     "race.rs:RouteRacer::plan_connect",
-    "race.rs:RouteRacer::plan_direct_and_ssh",
+    "race.rs:direct_candidate",
     "race.rs:error_priority",
     "race.rs:prefer_error",
     "relay.rs:RelayRole::as_str",

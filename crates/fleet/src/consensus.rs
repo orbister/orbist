@@ -1367,7 +1367,8 @@ mod proofs {
         let node = witnessed("b");
         let generation: u64 = kani::any();
         kani::assume(generation > 1);
-        let votes = if kani::any() { ["a", "b"] } else { ["b", "w"] };
+        let witness: bool = kani::any();
+        let votes = if witness { ["b", "w"] } else { ["a", "b"] };
         let result = node.admit(
             generation - 1,
             generation,
@@ -1375,8 +1376,8 @@ mod proofs {
             true,
             PromotionAuthorization::VerifiedVotes(&votes),
         );
-        kani::cover!(generation == u64::MAX && votes[1] == "w");
-        kani::cover!(generation == u64::MAX && votes[1] == "b");
+        kani::cover!((generation == u64::MAX) & witness);
+        kani::cover!((generation == u64::MAX) & !witness);
         assert_eq!(result, Ok(()));
         forget(node);
     }
@@ -1384,7 +1385,8 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(3)]
     fn node_on_vote__witnessed_campaign() {
-        let voter = if kani::any() { "a" } else { "w" };
+        let witness: bool = kani::any();
+        let voter = if witness { "w" } else { "a" };
         let mut node = witnessed(voter);
         let generation: u64 = kani::any();
         kani::assume(generation > 1);
@@ -1395,8 +1397,8 @@ mod proofs {
             position: (0, 0),
         };
         let reply = node.on_vote(&request);
-        kani::cover!(generation == u64::MAX && voter == "a");
-        kani::cover!(generation == u64::MAX && voter == "w");
+        kani::cover!((generation == u64::MAX) & !witness);
+        kani::cover!((generation == u64::MAX) & witness);
         assert_eq!(reply.node, voter);
         assert_eq!(reply.generation, generation);
         assert_eq!(reply.ballot, Ballot::Granted);
@@ -1732,8 +1734,8 @@ mod proofs {
         let reached =
             position.0 > fenced_at.0 || position.0 == fenced_at.0 && position.1 >= fenced_at.1;
         assert_eq!(caught_up, current && reached);
-        kani::cover!(fenced && caught_up && generation == u64::MAX);
-        kani::cover!(fenced && !caught_up && current);
+        kani::cover!(fenced & caught_up & (generation == u64::MAX));
+        kani::cover!(fenced & !caught_up & current);
     }
 
     #[kani::proof]
@@ -1855,12 +1857,14 @@ mod proofs {
         let log = &log[..len];
         let after: u64 = kani::any();
         let batch = super::append_batch(log, after);
-        kani::cover!(batch.is_some_and(<[_]>::is_empty));
-        kani::cover!(batch.is_some_and(|batch| batch.len() == 3));
-        kani::cover!(batch.is_none());
         match batch {
-            None => assert!(after > len as u64),
+            None => {
+                kani::cover!(len == 3);
+                assert!(after > len as u64);
+            }
             Some(batch) => {
+                kani::cover!(batch.is_empty());
+                kani::cover!(batch.len() == 3);
                 let start = usize::try_from(after).unwrap();
                 assert!(start <= len);
                 assert_eq!(batch.len(), len - start);
