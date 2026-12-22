@@ -837,6 +837,13 @@ impl CrashLoop {
     async fn launched_with(
         script: fn(&Path) -> String,
     ) -> Result<(Self, Worker, Device), Box<dyn Error>> {
+        Self::launched_with_limit(script, None).await
+    }
+
+    async fn launched_with_limit(
+        script: fn(&Path) -> String,
+        limits: Option<orbist_protocol::workload::RunLimits>,
+    ) -> Result<(Self, Worker, Device), Box<dyn Error>> {
         let temp = tempfile::tempdir()?;
         let repo = temp.path().join("repo");
         let repo_id = init_git_repo(&repo)?;
@@ -865,7 +872,7 @@ impl CrashLoop {
             profile,
             prompt: "interrupted".to_owned(),
             instructions: Vec::new(),
-            limits: None,
+            limits,
             handoff: None,
         };
         receive_batch(&mut worker, &mut device, Some(order.clone()), Vec::new())?;
@@ -1929,6 +1936,17 @@ fn verified_diagnostics_controls_worker_health_trace() -> TestResult {
 #[cfg(unix)]
 #[tokio::test]
 async fn settings_budget_holds_before_worker_dispatch_and_signs_only_the_remainder() -> TestResult {
+    dispatch_with_budget(false).await
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn old_worker_is_held_before_receiving_an_unreadable_limit() -> TestResult {
+    dispatch_with_budget(true).await
+}
+
+#[cfg(unix)]
+async fn dispatch_with_budget(old: bool) -> TestResult {
     use orbist_engine::work;
     use orbist_protocol::{Capture, Command as WorkCommand, LocalReply, LocalRequest, RequestId};
     let temp = tempfile::tempdir()?;
@@ -1983,6 +2001,34 @@ async fn settings_budget_holds_before_worker_dispatch_and_signs_only_the_remaind
             .any(|run| run.detail.contains("Budget reached"))
     );
     set(home, 100);
+    if old {
+        #[derive(serde::Deserialize, serde::Serialize)]
+        #[serde(deny_unknown_fields)]
+        struct Previous {
+            silence: u64,
+            no_progress: u64,
+            wall_clock: Option<u64>,
+            context: Option<u64>,
+        }
+        let mut wire = serde_json::to_value(Previous {
+            silence: 600,
+            no_progress: 1800,
+            wall_clock: None,
+            context: None,
+        })?;
+        wire["remaining_micros"] = serde_json::json!(20);
+        assert!(serde_json::from_value::<Previous>(wire).is_err());
+        home.withdraw_capability(&TestFleet::worker_node(), "task-spending-v1")
+            .map_err(|_| "withdraw")?;
+        assert!(desktop::prepare_runs(home, setup)?.is_empty());
+        assert!(home.assignments().next().is_none());
+        assert!(
+            desktop::runs(home)?
+                .iter()
+                .any(|run| run.detail.contains("Update Orbist on "))
+        );
+        return Ok(());
+    }
     for _ in 0..2 {
         assert!(desktop::prepare_runs(home, setup)?.is_empty());
     }
@@ -2008,5 +2054,45 @@ async fn settings_budget_holds_before_worker_dispatch_and_signs_only_the_remaind
     if let Some(active) = worker.active.get(&attempt) {
         assert!(active.stop.load(std::sync::atomic::Ordering::SeqCst));
     }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn resumed_worker_charges_each_leg_once_across_order_replay() -> TestResult {
+    let limits = orbist_protocol::workload::RunLimits {
+        remaining_micros: Some(100),
+        silence: 600,
+        no_progress: 1800,
+        wall_clock: None,
+        context: None,
+    };
+    let (mut crash, mut worker, mut device) =
+        CrashLoop::launched_with_limit(counting_blocking_claude_script, Some(limits)).await?;
+    crash.await_session(&mut worker, &mut device)?;
+    let id = crash.order.attempt.clone();
+    worker
+        .updates_tx
+        .send(super::RunUpdate::Spend(id.clone(), 1, Some(70)))?;
+    worker.poll(&mut device, 1550)?;
+    drop(worker);
+    drop(device);
+    let (mut device, mut worker) = crash.restart().await?;
+    crash.launched(2)?;
+    receive_batch(
+        &mut worker,
+        &mut device,
+        Some(crash.order.clone()),
+        Vec::new(),
+    )?;
+    for amount in [29, 29, 30] {
+        worker
+            .updates_tx
+            .send(super::RunUpdate::Spend(id.clone(), 1, Some(amount)))?;
+        worker.poll(&mut device, 2100 + amount)?;
+        assert_eq!(worker.budget_hold(&id)?.is_some(), amount == 30);
+    }
+    assert_eq!(worker.runs[&id].billed, Some(100));
+    crash.launched(2)?;
     Ok(())
 }

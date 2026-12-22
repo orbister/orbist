@@ -1354,11 +1354,13 @@ impl Service {
                 task,
                 expected,
                 spent,
+                receipt,
             } => match execution::limits::allow_more(
                 &mut desktop::Journal(home),
                 &task,
                 expected,
                 spent,
+                receipt.as_deref(),
             ) {
                 Ok(true) => LocalReply::Done,
                 Ok(false) => refused(&"Budget changed. Refresh the task."),

@@ -499,6 +499,7 @@ fn is_host_only_request(request: &LocalRequest) -> bool {
             | LocalRequest::ForgetDesktop { .. }
             | LocalRequest::ContextUsage
             | LocalRequest::DecideRoute { .. }
+            | LocalRequest::SampleTaskTokens { .. }
             | LocalRequest::SimulateRoute { .. }
             | LocalRequest::System1Providers
             | LocalRequest::SaveSystem1Token { .. }
@@ -3977,6 +3978,26 @@ fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
             agent: "global".into(),
             name: "project".into(),
             arguments: serde_json::json!({"action":"create"}),
+        },
+        LocalRequest::ConfigureAccount {
+            identity: "a".into(),
+            setting: orbist_protocol::local::AccountSetting::Budget,
+            value: "100".into(),
+        },
+        LocalRequest::SampleTaskTokens { task: "t1".into() },
+        LocalRequest::AllowTaskSpend {
+            task: "t1".into(),
+            expected: 100,
+            spent: 100,
+            receipt: None,
+        },
+        LocalRequest::SwitchHeldAccount {
+            task: "t1".into(),
+            account: "other".into(),
+        },
+        LocalRequest::SaveSystem1Token {
+            key_name: "test".into(),
+            value: orbist_protocol::local::Credential(String::new()),
         },
         LocalRequest::SetRunLimits {
             task: None,

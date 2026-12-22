@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::NodeKey;
 
+pub const TASK_SPENDING: &str = "task-spending-v1";
 pub const EXECUTION: &str = "provider-work-v1";
 pub const BUSY_CHECKOUT: &str = "busy-checkout";
 

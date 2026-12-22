@@ -185,6 +185,7 @@ fn simulated_routes_follow_saved_order_and_match_real_decisions()
                     .ok_or("no route")?;
                 for kind in ["Build", "Review"] {
                     let preview = desktop::simulate_route(&mut home, kind, level, stage)?;
+                    assert_eq!(preview.assumption, "local_preview");
                     assert_eq!(preview.model.as_deref(), Some(expected.model.as_str()));
                     assert_eq!(Some(&preview.tier), expected.tier.as_ref());
                     assert_eq!(Some(&preview.tier_reason), expected.tier_reason.as_ref());

@@ -968,7 +968,7 @@ impl LiveWorkspace {
         answer: &str,
     ) -> Option<(&'static str, LocalRequest)> {
         orbist_trace::skip!("Maps pool switch and delivery card answers to local requests");
-        if let Some((expected, spent, _)) = cards::budget_card(id) {
+        if let Some(info) = cards::budget_card(id) {
             let task = card.task.clone()?;
             if answer == tr!("Stop") {
                 return Some(("stop", LocalRequest::Stop { task }));
@@ -978,8 +978,9 @@ impl LiveWorkspace {
                     "allow_task_spend",
                     LocalRequest::AllowTaskSpend {
                         task,
-                        expected,
-                        spent: spent?,
+                        expected: info.limit,
+                        spent: info.spent,
+                        receipt: info.receipt.map(str::to_owned),
                     },
                 ));
             }

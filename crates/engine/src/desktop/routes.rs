@@ -514,7 +514,7 @@ pub fn simulate_task_route(
         tier_reason: "No eligible route".to_owned(),
         allowance: "Unavailable".to_owned(),
         rejected: Vec::new(),
-        assumption: "Simulated locally using production routing rules; no work launched and zero tokens spent.".to_owned(),
+        assumption: "local_preview".to_owned(),
     };
     if let Some(decision) = decision {
         simulation.rule = format!("{task_kind} · {level_name} · {stage_name}");

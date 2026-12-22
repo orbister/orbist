@@ -28,15 +28,15 @@ fn unset_budget_has_no_currency_and_edits_inline(cx: &mut TestAppContext) {
     assert_seen(
         cx,
         &[
-            "Ask before spending more than: Not configured",
-            "Per task including children · warns at 80%, holds at 100%. A turn can exceed the limit before cost is reported.",
+            "Ask before spending more than: Not configured · per task",
+            "Each new task gets its own limit. Per task including children · warns at 80%, holds at 100%. A turn can exceed the limit before cost is reported. Worker changes apply from the next turn.",
             "Silence: 10 min",
             "Large turn (tokens): 200k",
         ],
     );
     check_budget_text(
         cx,
-        "Ask before spending more than: Not configured",
+        "Ask before spending more than: Not configured · per task",
         "Not configured",
     );
     cx.simulate_accessibility_activation();
@@ -53,7 +53,10 @@ fn unset_budget_has_no_currency_and_edits_inline(cx: &mut TestAppContext) {
         "unset budget row must fit inside card"
     );
 
-    click(cx, "Ask before spending more than: Not configured");
+    click(
+        cx,
+        "Ask before spending more than: Not configured · per task",
+    );
     assert_seen(cx, &["Save", "Clear", "Cancel"]);
     shell.read_with(cx, |s, _| {
         s.sources()
@@ -62,7 +65,10 @@ fn unset_budget_has_no_currency_and_edits_inline(cx: &mut TestAppContext) {
     });
     show_settings(&shell, cx, SettingsTab::Routing);
     show_settings(&shell, cx, SettingsTab::Limits);
-    assert_seen(cx, &["Ask before spending more than $1234567.89"]);
+    assert_seen(
+        cx,
+        &["Ask before spending more than $1234567.89 · per task"],
+    );
     assert!(
         containment_problems(cx, "limits large en").is_empty(),
         "large budget must stay inside card"
@@ -70,12 +76,15 @@ fn unset_budget_has_no_currency_and_edits_inline(cx: &mut TestAppContext) {
 
     check_budget_text(
         cx,
-        "Ask before spending more than $1234567.89",
+        "Ask before spending more than $1234567.89 · per task",
         "$1234567.89",
     );
-    click(cx, "Ask before spending more than $1234567.89");
+    click(cx, "Ask before spending more than $1234567.89 · per task");
     click(cx, "Clear");
-    assert_seen(cx, &["Ask before spending more than: Not configured"]);
+    assert_seen(
+        cx,
+        &["Ask before spending more than: Not configured · per task"],
+    );
 }
 
 #[test]
@@ -123,7 +132,7 @@ fn budget_limits_long_locale_and_scaled_text_stay_contained(cx: &mut TestAppCont
     cx.simulate_resize(size(px(640.0), px(4000.0)));
     check_budget_text(
         cx,
-        "Nachfragen vor Ausgaben darüber: Nicht eingerichtet",
+        "Nachfragen vor Ausgaben darüber: Nicht eingerichtet · pro Aufgabe",
         "Nicht eingerichtet",
     );
     assert_seen(
@@ -316,7 +325,10 @@ fn saved_route_budget_never_becomes_a_machine_dollar_limit(cx: &mut TestAppConte
     let (shell, cx) = common::open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&served))));
     common::press(cx, "enter");
     show_settings(&shell, cx, SettingsTab::Limits);
-    assert_seen(cx, &["Ask before spending more than: Not configured"]);
+    assert_seen(
+        cx,
+        &["Ask before spending more than: Not configured · per task"],
+    );
     shell.read_with(cx, |s, _| {
         s.sources().set_budget("2.75").expect("set dollars");
     });

@@ -43,6 +43,7 @@ macro_rules! quiet_reads {
             | Request::DiscoverDevices
             | Request::MachineConfiguration { .. }
             | Request::System1Providers
+            | Request::SampleTaskTokens { .. }
             | Request::SimulateRoute { .. }
     };
 }

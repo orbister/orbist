@@ -800,6 +800,14 @@ pub struct Shortage {
 pub const PERIODS: [u16; 3] = [7, 30, 90];
 
 pub trait UsageSource {
+    fn sample_tasks(&self) -> Vec<(String, String)> {
+        orbist_trace::skip!("No task samples without live history");
+        Vec::new()
+    }
+    fn sample_tokens(&self, _task: &str) -> Option<orbist_system1::Savings> {
+        orbist_trace::skip!("No estimates without authorized schemas");
+        None
+    }
     fn usage(&self, days: u16, work: usize) -> UsageBoard;
     fn works(&self) -> Vec<String>;
 }

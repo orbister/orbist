@@ -65,6 +65,10 @@ struct RunEntry {
     tokens: u64,
     #[serde(default)]
     billed: Option<u64>,
+    #[serde(default)]
+    prior_tokens: u64,
+    #[serde(default)]
+    prior_micros: u64,
     workspace: Option<PathBuf>,
     handoff: bool,
     session: Option<String>,
@@ -471,6 +475,8 @@ impl Worker {
                             started: None,
                             tokens: 0,
                             billed: None,
+                            prior_tokens: 0,
+                            prior_micros: 0,
                             workspace: None,
                             limits: None,
                             handoff: false,
@@ -511,6 +517,8 @@ impl Worker {
                 started: None,
                 tokens: 0,
                 billed: None,
+                prior_tokens: 0,
+                prior_micros: 0,
                 workspace: None,
                 limits: order.limits.clone(),
                 handoff: order.handoff.is_some(),
@@ -758,6 +766,8 @@ impl Worker {
             instructions: entry.instructions.clone(),
             handoff: None,
         };
+        entry.prior_tokens = entry.tokens;
+        entry.prior_micros = entry.billed.unwrap_or_default();
         entry.recoveries += 1;
         let recovery = entry.recoveries;
         orbist_trace::event!("worker.attempt_resuming", "task": &attempt.task_id.0, "recovery": recovery);
@@ -951,6 +961,8 @@ impl Worker {
                     if let Some(entry) = self.runs.get_mut(&attempt)
                         && let Some(profile) = &entry.profile
                     {
+                        let tokens = entry.prior_tokens.saturating_add(tokens);
+                        let billed = billed.map(|cost| entry.prior_micros.saturating_add(cost));
                         entry.tokens = entry.tokens.max(tokens);
                         entry.billed = entry.billed.max(billed);
                         execution::observe_spend(
@@ -1034,7 +1046,8 @@ impl Worker {
             if let Ok(turn) = &outcome
                 && turn.tokens > 0
             {
-                execution::spend(&mut self.pools, &profile.account, &charge, turn.tokens)
+                let tokens = self.runs[attempt].prior_tokens.saturating_add(turn.tokens);
+                execution::observe_spend(&mut self.pools, &profile.account, &charge, tokens, None)
                     .map_err(io::Error::other)?;
             } else {
                 execution::record_usage(&mut self.pools, &profile.account, &charge, None)
@@ -1055,7 +1068,7 @@ impl Worker {
         };
         self.finish_order(device, attempt, digest, attempt_state)?;
         if let Some(entry) = self.runs.get_mut(attempt) {
-            entry.tokens = entry.tokens.max(tokens);
+            entry.tokens = entry.tokens.max(entry.prior_tokens.saturating_add(tokens));
             entry.lifecycle = Lifecycle::Finished;
             drop(entry.control.record(status, summary));
         }

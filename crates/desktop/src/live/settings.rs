@@ -3023,6 +3023,34 @@ fn costs_by(
 }
 
 impl UsageSource for Home {
+    fn sample_tasks(&self) -> Vec<(String, String)> {
+        orbist_trace::skip!("Offer local task identifiers and short titles");
+        self.tasks(&self.targets())
+            .into_iter()
+            .map(|(id, _, input, _)| {
+                let title: String = input
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(48)
+                    .collect();
+                let label = format!("{id} · {title}");
+                (id, label)
+            })
+            .collect()
+    }
+    fn sample_tokens(&self, task: &str) -> Option<orbist_system1::Savings> {
+        orbist_trace::skip!("Read only token totals from a local task sample");
+        let orbist_protocol::LocalReply::Output(value) = self
+            .link
+            .request(LocalRequest::SampleTaskTokens { task: task.into() })
+            .ok()?
+        else {
+            return None;
+        };
+        serde_json::from_value(value).ok()
+    }
     fn usage(&self, days: u16, work: usize) -> UsageBoard {
         orbist_trace::skip!("Read-only usage listing for display");
         let providers = self.accounts();

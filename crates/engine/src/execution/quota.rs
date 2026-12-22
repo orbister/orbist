@@ -720,34 +720,72 @@ pub(crate) fn project_spend(
     ))
 }
 
+fn receipts(
+    ledger: &Ledger,
+    includes: impl Fn(&str) -> bool,
+    mut visit: impl FnMut(&str, Option<u64>),
+) {
+    orbist_trace::skip!("Attribute unknown and priced receipts with the same task lookup");
+    let belongs = |id: &str| {
+        includes(ledger.charge_tasks.get(id).map_or_else(
+            || id.split_once('/').map_or(id, |(task, _)| task),
+            String::as_str,
+        ))
+    };
+    for id in &ledger.unresolved {
+        if belongs(id) {
+            visit(id, None);
+        }
+    }
+    for id in &ledger.charges {
+        if belongs(id) && !id.starts_with(r#"["shared","#) {
+            visit(
+                id,
+                ledger
+                    .stamps
+                    .get(id)
+                    .and_then(|stamp| stamp.reported_money().or_else(|| stamp.estimated_money())),
+            );
+        }
+    }
+}
+
 fn total_spend(
     ledgers: impl IntoIterator<Item = Ledger>,
     includes: impl Fn(&str) -> bool,
 ) -> Option<u64> {
-    orbist_trace::skip!("Unknown or unpriced receipts cannot establish remaining budget");
-    let mut total = 0_u64;
+    orbist_trace::skip!("Account and project limits never accept unpriced receipts");
+    let mut total = Some(0);
     for ledger in ledgers {
-        let belongs = |id: &str| {
-            includes(ledger.charge_tasks.get(id).map_or_else(
-                || id.split_once('/').map_or(id, |(task, _)| task),
-                String::as_str,
-            ))
-        };
-        if ledger.unresolved.iter().any(|id| belongs(id)) {
-            return None;
-        }
-        for charge in &ledger.charges {
-            if !belongs(charge) || charge.starts_with(r#"["shared","#) {
-                continue;
-            }
-            let money = ledger
-                .stamps
-                .get(charge)
-                .and_then(|stamp| stamp.reported_money().or_else(|| stamp.estimated_money()));
-            total = orbist_policy::spending::add(Some(total), money)?;
-        }
+        receipts(&ledger, &includes, |_, money| {
+            total = orbist_policy::spending::add(total, money)
+        });
     }
-    Some(total)
+    total
+}
+
+type MissingReceipts = BTreeSet<(String, String)>;
+
+pub(super) fn family_receipts(
+    journal: &impl Durable,
+    tasks: &BTreeSet<String>,
+) -> Result<(u64, MissingReceipts), ReplicaError> {
+    orbist_trace::skip!("Only an explicit task grant can exclude these exact unpriced charges");
+    let mut known = 0u64;
+    let mut missing = BTreeSet::new();
+    for (account, ledger) in journal::entries_in::<Ledger>(journal, "quota/")? {
+        receipts(
+            &ledger,
+            |task| tasks.contains(task),
+            |id, money| match money {
+                Some(value) => known = known.saturating_add(value),
+                None => {
+                    missing.insert((account.clone(), id.to_owned()));
+                }
+            },
+        );
+    }
+    Ok((known, missing))
 }
 
 pub(crate) fn costs(journal: &impl Durable, account: &str) -> Result<Vec<u64>, ReplicaError> {

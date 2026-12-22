@@ -80,6 +80,10 @@ pub struct Budget {
     pub task: String,
     pub spent: Option<u64>,
     pub limit: u64,
+    pub unknown: usize,
+    pub receipt: Option<String>,
+    known: u64,
+    missing: BTreeSet<(String, String)>,
     pub(crate) family: BTreeSet<String>,
 }
 
@@ -115,10 +119,17 @@ pub fn budget(journal: &impl Durable, task: &str) -> Result<Option<Budget>, Repl
         if !seen.insert(current.clone()) {
             return Err(ReplicaError::Contested);
         }
-        if let Some(limit) = policy(journal, &current)?
-            .ask_above_micros
-            .filter(|v| *v > 0)
-        {
+        let parent = journal::read::<Parent>(journal, &format!("{prefix}{current}"))?;
+        let ceiling =
+            if parent.is_some() {
+                journal::read(journal, &format!("spending/limits/task/{current}"))?.or(
+                    journal::read::<Limits>(journal, &format!("limits/task/{current}"))?
+                        .and_then(|saved| saved.ask_above_micros),
+                )
+            } else {
+                policy(journal, &current)?.ask_above_micros
+            };
+        if let Some(limit) = ceiling.filter(|v| *v > 0) {
             let links = journal::entries_in::<Parent>(journal, prefix)?;
             let mut family = BTreeSet::from([current.clone()]);
             loop {
@@ -132,8 +143,24 @@ pub fn budget(journal: &impl Durable, task: &str) -> Result<Option<Budget>, Repl
                     break;
                 }
             }
-            let spent = super::quota::spent_micros(journal, &family)?;
+            let (known, mut missing) = super::quota::family_receipts(journal, &family)?;
+            let accepted: BTreeSet<(String, String)> =
+                journal::read(journal, &format!("spending/accepted/{current}"))?
+                    .unwrap_or_default();
+            missing.retain(|id| !accepted.contains(id));
+            let receipt = if missing.is_empty() {
+                None
+            } else {
+                use sha2::{Digest, Sha256};
+                let bytes = serde_json::to_vec(&(&current, known, &missing))?;
+                Some(format!("{:x}", Sha256::digest(bytes)))
+            };
+            let spent = missing.is_empty().then_some(known);
             let candidate = Budget {
+                known,
+                unknown: missing.len(),
+                receipt,
+                missing,
                 task: current.clone(),
                 spent,
                 limit,
@@ -149,7 +176,7 @@ pub fn budget(journal: &impl Durable, task: &str) -> Result<Option<Budget>, Repl
                 held.family = family;
             }
         }
-        let Some(parent) = journal::read::<Parent>(journal, &format!("{prefix}{current}"))? else {
+        let Some(parent) = parent else {
             break;
         };
         current = parent.parent;
@@ -162,18 +189,38 @@ pub fn allow_more(
     task: &str,
     expected: u64,
     spent: u64,
+    receipt: Option<&str>,
 ) -> Result<bool, ReplicaError> {
     orbist_trace::skip!("Revalidate the exact held receipt and reject duplicate card actions");
     let Some(held) = budget(journal, task)? else {
         return Ok(false);
     };
-    let Some(raised) = orbist_policy::spending::release(held.limit, held.spent, expected, spent)
-    else {
+    if held.limit != expected || held.receipt.as_deref() != receipt {
+        return Ok(false);
+    }
+    let mut changes = Vec::new();
+    let raised = if receipt.is_some() {
+        let Some(raised) = held.known.checked_add(expected) else {
+            return Ok(false);
+        };
+        let key = format!("spending/accepted/{}", held.task);
+        let mut accepted: BTreeSet<(String, String)> =
+            journal::read(journal, &key)?.unwrap_or_default();
+        accepted.extend(held.missing);
+        changes.push(journal::put(key, &accepted)?);
+        raised
+    } else if let Some(raised) =
+        orbist_policy::spending::release(held.limit, held.spent, expected, spent)
+    {
+        raised
+    } else {
         return Ok(false);
     };
-    let mut settings = policy(journal, &held.task)?;
-    settings.ask_above_micros = Some(raised);
-    configure(journal, Some(&held.task), &settings)?;
+    changes.push(journal::put(
+        format!("spending/limits/task/{}", held.task),
+        &raised,
+    )?);
+    journal.record(&changes)?;
     Ok(true)
 }
 
@@ -330,12 +377,14 @@ pub fn policy(journal: &impl Durable, task: &str) -> Result<Limits, ReplicaError
     let mut limits: Limits = journal::read(journal, "limits/default")?.unwrap_or_default();
     limits.ask_above_micros =
         journal::read(journal, "spending/limits/default")?.or(limits.ask_above_micros);
+    let task_limit: Option<u64> = journal::read(journal, &format!("spending/limits/task/{task}"))?;
     if let Some(mut saved) = journal::read::<Limits>(journal, &format!("limits/task/{task}"))? {
-        saved.ask_above_micros = journal::read(journal, &format!("spending/limits/task/{task}"))?
+        saved.ask_above_micros = task_limit
             .or(saved.ask_above_micros)
             .or(limits.ask_above_micros);
         return Ok(saved);
     }
+    limits.ask_above_micros = task_limit.or(limits.ask_above_micros);
     if journal::read::<super::Demand>(journal, &format!("demand/{task}"))?
         .is_some_and(|d| d.priority == super::Priority::Interactive)
     {

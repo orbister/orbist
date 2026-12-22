@@ -493,6 +493,9 @@ fn data_request(home: &mut Coordinator, data: &Path, request: &LocalRequest) -> 
                         .map_err(text)
                 }),
         )),
+        LocalRequest::SampleTaskTokens { task } => {
+            Some(output(crate::tools::sample(home, task, data)))
+        }
         LocalRequest::SimulateRoute {
             task_kind,
             level,
@@ -501,7 +504,6 @@ fn data_request(home: &mut Coordinator, data: &Path, request: &LocalRequest) -> 
             desktop::simulate_route(home, task_kind, level, stage)
                 .map_err(text)
                 .and_then(|mut sim| {
-                    sim.assumption = "local_preview".into();
                     for (_, reason) in &mut sim.rejected {
                         *reason = match reason.as_str() {
                             text if text.starts_with("Project cost limit") => "project_limit",

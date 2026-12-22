@@ -514,10 +514,7 @@ mod recorded {
                 "Sample comparison · local estimate",
             ],
         );
-        assert_seen(cx, &["5 → 5"]);
-        click(cx, "Sample task: Build something new");
-        click(cx, "Sample task option: Review local edits");
-        assert_seen(cx, &["4 → 4"]);
+        assert_seen(cx, &["Sample task: Choose"]);
         click(cx, "Decision & extraction chain: Cheapest slotted");
         click(
             cx,

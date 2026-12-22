@@ -135,14 +135,23 @@ fn hold_cards(
             && let Some(budget) = execution::limits::budget(journal, &task.0)?
             && budget.remaining() == 0
         {
-            let spent = budget
-                .spent
-                .map_or_else(|| "unknown".to_owned(), |v| v.to_string());
+            let spent = if let Some(receipt) = budget.receipt {
+                format!("unknown-{}-{receipt}", budget.unknown)
+            } else {
+                budget.spent.ok_or(ReplicaError::Contested)?.to_string()
+            };
             let key = format!("budget/{}/{spent}/{}", budget.limit, budget.task);
             add(
                 CardKind::Attention,
                 &key,
-                format!("{} · {detail}", budget.task),
+                if budget.unknown > 0 {
+                    format!(
+                        "{} · Budget usage unknown. The cost of {} turns is unknown. Raising the limit alone does not accept them.",
+                        budget.task, budget.unknown
+                    )
+                } else {
+                    format!("{} · {detail}", budget.task)
+                },
             );
         } else {
             add(CardKind::Attention, "held", detail.clone());
@@ -171,14 +180,7 @@ fn pool_card(journal: &Journal<'_>, task: &TaskId) -> Result<Option<CardView>, R
     } else {
         None
     };
-    let lead = match &pool_switch {
-        Some(offer) => format!("Account pool on hold. Switch to {}", offer.label),
-        None if offered.is_some() => "Account not allowed for this project".to_owned(),
-        None => held.blocked.as_ref().map_or_else(
-            || "Account pool on hold.".to_owned(),
-            |reason| format!("Account pool on hold. {reason}."),
-        ),
-    };
+    let lead = "Account pool on hold.".to_owned();
     Ok(Some(CardView {
         id: format!("pool/{}", task.0),
         task: task.0.clone(),

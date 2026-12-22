@@ -110,7 +110,7 @@ fn edits() -> [(Field, &'static str, &'static str); 11] {
         (
             Field::Budget,
             tr!("Spending budget"),
-            tr!("Total microdollars"),
+            tr!("Total microdollars · approximate while a computer is offline"),
         ),
         (
             Field::Reserve,
@@ -1343,92 +1343,59 @@ fn append_switches(
     }
 }
 
-fn sample_comparison(
-    config: Option<&System1Config>,
-    state: &PageState,
-    cx: &mut Context<Shell>,
-) -> AnyElement {
-    orbist_trace::skip!("Run the real local schema pruner on the selected sample");
-    let choices = [tr!("Build something new"), tr!("Review local edits")];
-    let selected = usize::from(state.sample_review);
+fn sample_comparison(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Display estimates only after the user chooses a real task");
+    let tasks = shell.sources().sample_tasks();
+    let empty = tasks.is_empty();
+    let selected = state.sample_task.as_ref().and_then(|(task, savings)| {
+        tasks
+            .iter()
+            .find(|(id, _)| id == task)
+            .map(|(_, label)| (label.clone(), *savings))
+    });
+    let current = selected
+        .as_ref()
+        .map_or(tr!("Choose"), |(label, _)| label.as_str());
     let picker = dropdown(
         tr!("Sample task"),
-        choices[selected],
-        choices
-            .iter()
-            .enumerate()
-            .map(|(i, name)| ((*name).to_owned(), Intent::SampleReview(i == 1)))
+        current,
+        tasks
+            .into_iter()
+            .map(|(id, label)| (label, Intent::SampleTask(id)))
             .collect(),
         state,
         cx,
     );
-    let names = if state.sample_review {
-        &["git_diff", "read_file", "review_comments", "list_files"][..]
-    } else {
-        &[
-            "create_file",
-            "write_file",
-            "read_file",
-            "run_tests",
-            "list_files",
-        ][..]
-    };
-    let schemas=names.iter().map(|name| format!(r#"{{"name":"{name}","inputSchema":{{"type":"object","properties":{{"path":{{"type":"string"}}}}}}}}"#)).collect::<Vec<_>>();
-    let tools = names
-        .iter()
-        .zip(&schemas)
-        .map(|(name, schema)| orbist_system1::Tool {
-            name: (*name).to_owned(),
-            schema_bytes: u32::try_from(schema.len()).unwrap_or(u32::MAX),
-            relevance: orbist_system1::relevance(names[0], name, schema),
-        })
-        .collect::<Vec<_>>();
-    let pruning = config.is_some_and(|c| c.enabled && c.prune);
-    let policy = orbist_system1::PrunePolicy {
-        max_bytes: if pruning { 256 } else { u32::MAX },
-        required: vec![names[0].into()],
-        called: vec![],
-    };
-    let kept = orbist_system1::prune(&tools, &policy);
-    let delivered = kept
-        .iter()
-        .map(|i| schemas[*i].as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    let savings = orbist_system1::savings(&schemas.join("\n"), &delivered);
-    let delta_text = tr!(
-        "{before} → {after} tokens (est. net saved, no paid call made)",
-        before = savings.before,
-        after = savings.after
-    );
-    let cost = tr!(
-        "Estimated cost at $1 per million tokens · ${before} → ${after}",
-        before = orbist_engine::execution::limits::format_budget_usd(savings.before),
-        after = orbist_engine::execution::limits::format_budget_usd(savings.after)
-    );
-    let tools_text = format!("{} → {}", tools.len(), kept.len());
-    let changes = if kept.len() < tools.len() {
-        tr!("Pruned unused MCP tool schemas")
-    } else {
-        tr!("No optimizations applied in this preview.")
-    };
-    divided([
-        row(tr!("Sample task")).child(picker).into_any_element(),
-        row(delta_text.clone())
-            .child(titled(
-                tr!("Tokens (local estimate)").to_owned(),
-                delta_text,
-            ))
-            .into_any_element(),
-        row(cost.clone()).child(quiet(cost)).into_any_element(),
-        row(tools_text.clone())
-            .child(titled(tr!("MCP tools").to_owned(), tools_text))
-            .into_any_element(),
-        row(changes)
-            .child(titled(tr!("What changed").to_owned(), changes.to_owned()))
-            .into_any_element(),
-    ])
-    .into_any_element()
+    let mut rows = vec![row(tr!("Sample task")).child(picker).into_any_element()];
+    if let Some((_, Some(savings))) = selected {
+        let delta = tr!(
+            "{before} → {after} tokens (est. net saved, no paid call made)",
+            before = savings.before,
+            after = savings.after
+        );
+        let changes = if savings.after < savings.before {
+            tr!("Pruned unused MCP tool schemas")
+        } else {
+            tr!("No optimizations applied in this preview.")
+        };
+        rows.push(
+            row(delta.clone())
+                .child(titled(tr!("Tokens (local estimate)").to_owned(), delta))
+                .into_any_element(),
+        );
+        rows.push(
+            row(changes)
+                .child(titled(tr!("What changed").to_owned(), changes.to_owned()))
+                .into_any_element(),
+        );
+    } else if selected.is_some() || empty {
+        rows.push(
+            row(tr!("Unavailable"))
+                .child(quiet(tr!("Unavailable")))
+                .into_any_element(),
+        );
+    }
+    divided(rows).into_any_element()
 }
 
 fn search_service_form(shell: &Shell, kind: MediaKind, cx: &mut Context<Shell>) -> AnyElement {
@@ -2075,13 +2042,16 @@ fn budget_control(
     }
     let (spoken, text) = if let Some(value) = &board.ask_above {
         (
-            tr!("Ask before spending more than ${a0}", a0 = value),
+            tr!("Ask before spending more than ${a0} · per task", a0 = value),
             format!("${value}"),
         )
     } else {
         let unset = tr!("Not configured");
         (
-            tr!("Ask before spending more than: {state}", state = unset),
+            tr!(
+                "Ask before spending more than: {state} · per task",
+                state = unset
+            ),
             unset.to_owned(),
         )
     };
@@ -2154,8 +2124,8 @@ fn limits(
                                 .child(tr!("Ask before a task spends more than")),
                         )
                         .child(
-                            label(tr!("Per task including children · warns at 80%, holds at 100%. A turn can exceed the limit before cost is reported.")).child(
-                                quiet(tr!("Per task including children · warns at 80%, holds at 100%. A turn can exceed the limit before cost is reported.")),
+                            label(tr!("Each new task gets its own limit. Per task including children · warns at 80%, holds at 100%. A turn can exceed the limit before cost is reported. Worker changes apply from the next turn.")).child(
+                                quiet(tr!("Each new task gets its own limit. Per task including children · warns at 80%, holds at 100%. A turn can exceed the limit before cost is reported. Worker changes apply from the next turn.")),
                             ),
                         ),
                 )
@@ -2349,14 +2319,7 @@ pub fn view(
         }
         body.push(section(
             tr!("Sample comparison · local estimate"),
-            sample_comparison(
-                board
-                    .system1
-                    .as_ref()
-                    .map(|s| s.pending.as_ref().unwrap_or(&s.effective)),
-                state,
-                cx,
-            ),
+            sample_comparison(shell, state, cx),
         ));
         let learning = shell.sources().fleet().learning;
         let title = tr!("Learn personal preferences");

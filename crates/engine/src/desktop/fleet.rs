@@ -642,8 +642,15 @@ fn candidates(
 ) -> Result<Vec<fleet::Worker>, ReplicaError> {
     orbist_trace::skip!("Apply machine holds before ranking the remaining candidates");
     let mut workers = workers(home, now)?;
+    let limited = execution::limits::budget(&Journal(home), task)?.is_some();
     for worker in &mut workers {
-        if worker.reason.is_none() {
+        if limited
+            && !home
+                .capabilities(&worker.id)
+                .contains(orbist_protocol::workload::TASK_SPENDING)
+        {
+            worker.reason = Some(format!("Update Orbist on {}", worker.name));
+        } else if worker.reason.is_none() {
             worker.reason = super::machine::worker_blocked(home, worker, task)?.map(str::to_owned);
         }
     }

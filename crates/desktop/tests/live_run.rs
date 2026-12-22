@@ -1182,12 +1182,15 @@ fn settings_budget_holds_a_real_task_and_clearing_it_releases_the_turn(cx: &mut 
     let (shell, cx) = open_with(cx, workspace.clone());
     press(cx, "enter");
     show_settings(&shell, cx, SettingsTab::Limits);
-    click(cx, "Ask before spending more than: Not configured");
+    click(
+        cx,
+        "Ask before spending more than: Not configured · per task",
+    );
     click(cx, "Budget USD");
     cx.simulate_input("5");
     click(cx, "Save");
     home.settle();
-    assert_seen(cx, &["Ask before spending more than $5.00"]);
+    assert_seen(cx, &["Ask before spending more than $5.00 · per task"]);
     assert!(workspace.ask("global", "write the notes"));
     home.settle();
     let runs = desktop::runs(&home.coordinator()).expect("read runs");
@@ -1201,7 +1204,7 @@ fn settings_budget_holds_a_real_task_and_clearing_it_releases_the_turn(cx: &mut 
             .any(|c| c.lead.contains("Budget reached") && c.lead.contains("Limits"))
     );
     assert!(!folder.path().join("home/copies/t1/notes.txt").exists());
-    click(cx, "Ask before spending more than $5.00");
+    click(cx, "Ask before spending more than $5.00 · per task");
     click(cx, "Clear");
     home.settle();
     assert_eq!(crew(&settled(&home)).state, CrewState::Landed);

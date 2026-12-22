@@ -149,10 +149,15 @@ pub enum LocalRequest {
         task: String,
         expected: u64,
         spent: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        receipt: Option<String>,
     },
     SwitchHeldAccount {
         task: String,
         account: String,
+    },
+    SampleTaskTokens {
+        task: String,
     },
     SimulateRoute {
         task_kind: String,

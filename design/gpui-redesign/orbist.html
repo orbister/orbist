@@ -1185,7 +1185,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     };
     let html = (sections || []).map(([heading, rows]) => panel(heading, heading === "Updates" ? updateRows() : heading === "Dictation" ? dictation : rows.map(id === "general" ? generalRow : row).join(""))).join("");
     if (id === "limits") html = panel("On this computer", `
-      <div class="list-row"><span class="grow">Spending per task including children<br><span class="small quiet">Warn at 80%, hold at 100% · $5 spent in this example. A turn can exceed the limit before cost is reported.</span></span><button id="budget-value"></button></div>
+      <div class="list-row"><span class="grow">Each new task gets its own limit including children. Worker changes apply from the next turn.<br><span class="small quiet">Warn at 80%, hold at 100% · $5 spent in this example. A turn can exceed the limit before cost is reported.</span></span><button id="budget-value"></button></div>
       <form id="budget-form" hidden><label>Budget USD <input id="budget-input" type="number" min="0.000001" step="0.000001" required></label>
         <button id="budget-save">Save</button><button type="button" id="budget-clear">Clear</button><button type="button" id="budget-cancel">Cancel</button></form>
       <output id="budget-status"></output>
@@ -2697,7 +2697,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("s1-key").disabled = !pending;
     $("s1-setup").hidden = !pending;
     const after = active ? 18400 - (s1.compress ? 6200 : 0) - (s1.mcp ? 2100 : 0) - (s1.skills ? 1300 : 0) : 18400;
-    $("s1-sample").textContent = `Local sample estimate · 18,400 → ${after.toLocaleString("en-US")} tokens · 38 → ${active && s1.mcp ? 12 : 38} tools · $0.0184 → $${(after / 1000000).toFixed(4)} at $1 per million tokens · No provider call`;
+    $("s1-sample").textContent = `Simulated task example · 18,400 → ${after.toLocaleString("en-US")} tokens · 38 → ${active && s1.mcp ? 12 : 38} tools · No provider call`;
     $("s1-status").textContent = active ? "Active" : s1.enabled ? "Held · token required" : "Off";
     $("s1-chain").disabled = !active;
     const savedM = !active ? 0 : features.reduce((sum, [k, , , m]) => sum + (s1[k] ? m : 0), 0);

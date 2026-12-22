@@ -4,17 +4,62 @@ use orbist_remote::cards::{CardChange, MachineCards, Unservable};
 
 use crate::card::{Card, Chip, Hotkey, primary, secondary};
 
-pub(super) fn budget_card(id: &str) -> Option<(u64, Option<u64>, &str)> {
-    orbist_trace::skip!("Read the versioned task threshold from the Attention card");
+pub(super) struct BudgetCard<'a> {
+    pub limit: u64,
+    pub spent: u64,
+    pub receipt: Option<&'a str>,
+    count: usize,
+    owner: &'a str,
+}
+
+pub(super) fn budget_card(id: &str) -> Option<BudgetCard<'_>> {
+    orbist_trace::skip!("Read the receipt snapshot from the Attention card");
     let mut parts = id.strip_prefix("budget/")?.splitn(4, '/');
     let limit = parts.next()?.parse().ok()?;
-    let spent = match parts.next()? {
-        "unknown" => None,
-        value => Some(value.parse().ok()?),
+    let value = parts.next()?;
+    let (spent, count, receipt) = if let Some(unknown) = value.strip_prefix("unknown-") {
+        let (count, receipt) = unknown.split_once('-')?;
+        (0, count.parse().ok()?, Some(receipt))
+    } else {
+        (value.parse().ok()?, 0, None)
     };
     let owner = parts.next()?;
     parts.next()?;
-    Some((limit, spent, owner))
+    Some(BudgetCard {
+        limit,
+        spent,
+        receipt,
+        count,
+        owner,
+    })
+}
+
+fn spending_card(card: Card, id: &str) -> Card {
+    orbist_trace::skip!("Render only explicit grants against the receipt shown");
+    let Some(info) = budget_card(id) else {
+        return card;
+    };
+    let amount = orbist_engine::execution::limits::format_budget_usd(info.limit);
+    let lead = if info.receipt.is_some() {
+        tr!(
+            "The cost of {count} turns is unknown for {task}. Allow more excludes these turns and grants ${limit} from now. Raising the limit alone keeps this hold. Worker changes apply from the next turn.",
+            count = info.count,
+            task = info.owner,
+            limit = amount
+        )
+    } else {
+        let used = orbist_engine::execution::limits::format_budget_usd(info.spent);
+        tr!(
+            "Budget reached for {task} · ${spent} of ${limit} · Limits. Worker changes apply from the next turn.",
+            task = info.owner,
+            spent = used,
+            limit = amount
+        )
+    };
+    card.lead(&lead)
+        .action(primary(&tr!("Allow ${amount} more", amount = amount)))
+        .action(secondary(tr!("Change limit"), Hotkey::None))
+        .action(secondary(tr!("Stop"), Hotkey::None))
 }
 
 fn localized_lead(row: &CardView) -> Option<String> {
@@ -108,32 +153,7 @@ pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
             card(Chip::Attention).action(primary("Retry"))
         }
         CardKind::Attention if row.id.starts_with("budget/") => {
-            let Some((limit, spent, owner)) = budget_card(&row.id) else {
-                return card(Chip::Attention);
-            };
-            let amount = orbist_engine::execution::limits::format_budget_usd(limit);
-            let mut rendered = if let Some(used) = spent {
-                let used = orbist_engine::execution::limits::format_budget_usd(used);
-                card(Chip::Attention)
-                    .lead(&tr!(
-                        "Budget reached for {task} · ${spent} of ${limit} · Limits",
-                        task = owner,
-                        spent = used,
-                        limit = amount
-                    ))
-                    .action(primary(&tr!("Allow ${amount} more", amount = amount)))
-                    .action(secondary(tr!("Change limit"), Hotkey::None))
-            } else {
-                card(Chip::Attention)
-                    .lead(&tr!(
-                        "Usage unknown for {task} · limit ${limit}",
-                        task = owner,
-                        limit = amount
-                    ))
-                    .action(primary(tr!("Change limit")))
-            };
-            rendered = rendered.action(secondary(tr!("Stop"), Hotkey::None));
-            rendered
+            spending_card(card(Chip::Attention), &row.id)
         }
         CardKind::Attention if row.id.starts_with("pool/") => {
             let mut rendered = card(Chip::Attention);
@@ -521,6 +541,24 @@ mod tests {
         );
         assert_eq!(projection.cards(), vec![(1, second)]);
         Ok(())
+    }
+
+    #[test]
+    fn unknown_budget_requires_explicit_acceptance() {
+        let row = card(
+            "budget/2000000/unknown-2-snapshot/t1/t1",
+            "t1",
+            CardKind::Attention,
+            "fallback",
+        );
+        let rendered = super::render(&row, "Task", "Byline");
+        assert!(rendered.lead.contains("cost of 2 turns"));
+        assert!(rendered.lead.contains("Raising the limit alone"));
+        assert_eq!(rendered.actions[0].label, "Allow $2.00 more");
+        assert_eq!(
+            super::budget_card(&row.id).unwrap().receipt,
+            Some("snapshot")
+        );
     }
 
     #[test]

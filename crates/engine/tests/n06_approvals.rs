@@ -238,8 +238,8 @@ mod recovery {
             .unwrap();
             assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
             let db = &mut Journal(&mut coord);
-            assert!(execution::limits::allow_more(db, task, 100, 110).unwrap());
-            assert!(!execution::limits::allow_more(db, task, 100, 110).unwrap());
+            assert!(execution::limits::allow_more(db, task, 100, 110, None).unwrap());
+            assert!(!execution::limits::allow_more(db, task, 100, 110, None).unwrap());
             assert_eq!(
                 execution::limits::budget(db, task)
                     .unwrap()
@@ -453,6 +453,13 @@ mod recovery {
                 )
                 .unwrap();
             }
+            assert_eq!(
+                execution::limits::budget(&Journal(&mut coord), &child)
+                    .unwrap()
+                    .unwrap()
+                    .task,
+                first
+            );
             assert!(desktop::monitor_budget(&mut coord, first).unwrap());
             assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
             assert_budget_card(&mut coord, &sibling, "Budget reached");
@@ -461,6 +468,60 @@ mod recovery {
                 desktop::prepare_runs(&mut coord, setup).unwrap()[0].task,
                 next
             );
+        });
+    }
+
+    #[test]
+    fn unknown_turns_need_explicit_consent_each_time_across_restart() {
+        with_run("unknown-consent", |setup, mut coord, task| {
+            let fail = |home: &mut Coordinator| {
+                desktop::settle_run(
+                    home,
+                    setup,
+                    task,
+                    Err(execution::DriveError::Io(std::io::Error::other("failed"))),
+                )
+                .unwrap();
+                queue_run(home, task).unwrap();
+            };
+            budget(&mut coord, None, Some(100));
+            fail(&mut coord);
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            budget(&mut coord, None, Some(200));
+            drop(coord);
+            let mut coord = reopen(setup);
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            assert_budget_card(&mut coord, task, "cost of 1");
+            let db = &mut Journal(&mut coord);
+            let held = execution::limits::budget(db, task).unwrap().unwrap();
+            assert_eq!(held.unknown, 1);
+            assert!(!execution::limits::allow_more(db, task, 200, 0, None).unwrap());
+            assert!(
+                execution::limits::allow_more(db, task, 200, 0, held.receipt.as_deref()).unwrap()
+            );
+            assert_eq!(
+                execution::limits::budget(db, task)
+                    .unwrap()
+                    .unwrap()
+                    .remaining(),
+                200
+            );
+            drop(coord);
+            let mut coord = reopen(setup);
+            assert_eq!(desktop::prepare_runs(&mut coord, setup).unwrap().len(), 1);
+            fail(&mut coord);
+            assert!(
+                !execution::limits::allow_more(
+                    &mut Journal(&mut coord),
+                    task,
+                    200,
+                    0,
+                    held.receipt.as_deref()
+                )
+                .unwrap()
+            );
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            assert_budget_card(&mut coord, task, "cost of 1");
         });
     }
 
@@ -666,12 +727,13 @@ mod recovery {
             let run = &desktop::runs(&coord).unwrap()[0];
             let cards = desktop::task_cards(&mut coord, &TaskId(task.into()), Some(run)).unwrap();
             let card = cards.iter().find(|c| c.id.starts_with("pool/")).unwrap();
-            assert!(card.lead.contains("Switch to Design team"), "{card:?}");
+            assert_eq!(card.pool_switch.as_ref().unwrap().label, "Design team");
+            assert!(!card.lead.contains("Design team"));
             execution::set_use_on(&mut Journal(&mut coord), "other", &["999"]).unwrap();
             let cards = desktop::task_cards(&mut coord, &TaskId(task.into()), Some(run)).unwrap();
             assert!(cards.iter().any(|card| card.id.starts_with("pool/")
                 && card.pool_switch.is_none()
-                && card.lead.contains("not allowed")));
+                && card.reason_code.as_deref() == Some("project_scope")));
             assert!(!desktop::switch_held_account(&mut coord, task, "other", 12).unwrap());
             execution::set_task_project(&mut Journal(&mut coord), task, "global").unwrap();
             execution::set_use_on(&mut Journal(&mut coord), "other", &["global"]).unwrap();
