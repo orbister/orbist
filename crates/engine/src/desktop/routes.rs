@@ -294,6 +294,14 @@ fn rejection(
     if account.machines.is_empty() {
         return Ok(Some("No eligible computer capacity"));
     }
+    capacity_rejection(home, id)
+}
+
+fn capacity_rejection(
+    home: &mut Coordinator,
+    id: &str,
+) -> Result<Option<&'static str>, ReplicaError> {
+    orbist_trace::skip!("Apply launch caps to saved options even without a connected account card");
     Ok(match host::account_capacity(home, id, None)? {
         host::Capacity::Busy => Some("No eligible computer capacity"),
         host::Capacity::Spent => Some("Account spending budget reached"),
@@ -359,7 +367,14 @@ fn route_choices(
                     Allowance::Fresh(0)
                 )
             {
-                rejected.push((option.account, "Quota exhausted".to_owned()));
+                rejected.push((
+                    decide_label(connected, &option.account),
+                    "Quota exhausted".to_owned(),
+                ));
+                continue;
+            }
+            if !is_connected && let Some(reason) = capacity_rejection(home, &option.account)? {
+                rejected.push((decide_label(connected, &option.account), reason.to_owned()));
                 continue;
             }
             kept.push(option);

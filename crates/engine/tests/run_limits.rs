@@ -189,6 +189,11 @@ fn simulated_routes_follow_saved_order_and_match_real_decisions()
                     assert_eq!(Some(&preview.tier), expected.tier.as_ref());
                     assert_eq!(Some(&preview.tier_reason), expected.tier_reason.as_ref());
                     assert_eq!(preview.mode, mode);
+                    assert_eq!(
+                        preview.account,
+                        Some(orbist_protocol::account::mask_account(&expected.account))
+                    );
+                    assert_eq!(preview.allowance, expected.certainty);
                 }
             }
         }
@@ -238,6 +243,24 @@ fn reprioritizing_a_rule_changes_the_next_preview_and_dispatch()
             .account,
         "two"
     );
+    assert_eq!(
+        desktop::simulate_route(&mut home, "Build", "Low", "Build")?
+            .model
+            .as_deref(),
+        Some("model-two")
+    );
+    let journal = &mut Journal(&mut home);
+    execution::set_account_metric(journal, "two", "budget", "100")?;
+    execution::spend_reported_at(journal, "two", "prior", 10, 100, 1)?;
+    let preview = desktop::simulate_route(&mut home, "Build", "Low", "Build")?;
+    assert_eq!(preview.model.as_deref(), Some("model-one"));
+    assert!(
+        preview
+            .rejected
+            .iter()
+            .any(|(_, why)| why.contains("budget"))
+    );
+    execution::set_account_metric(&mut Journal(&mut home), "two", "budget", "101")?;
     assert_eq!(
         desktop::simulate_route(&mut home, "Build", "Low", "Build")?
             .model
