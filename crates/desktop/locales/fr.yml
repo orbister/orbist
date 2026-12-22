@@ -2021,7 +2021,6 @@ _version: 1
 "{name}: {used}% used, {state}, resets {reset}": "{name} : {used}% utilisé, {state}, réinitialisation {reset}"
 "{tokens} tokens": "{tokens} jetons"
 "{title} · device verification": "{title} · vérification de l’appareil"
-"Ask your first mate…": "Demandez à votre second…"
 "15m": "15 min"
 "1m": "1 min"
 "30m": "30 min"

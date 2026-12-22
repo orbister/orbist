@@ -2021,7 +2021,6 @@ _version: 1
 "{name}: {used}% used, {state}, resets {reset}": "{name}: {used}% usado, {state}, redefine {reset}"
 "{tokens} tokens": "{tokens} tokens"
 "{title} · device verification": "{title} · verificação do dispositivo"
-"Ask your first mate…": "Peça ao seu imediato…"
 "15m": "15 min"
 "1m": "1 min"
 "30m": "30 min"

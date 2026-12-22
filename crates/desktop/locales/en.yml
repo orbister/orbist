@@ -2075,7 +2075,6 @@ _version: 1
 "{name}: {used}% used, {state}, resets {reset}": "{name}: {used}% used, {state}, resets {reset}"
 "{tokens} tokens": "{tokens} tokens"
 "{title} · device verification": "{title} · device verification"
-"Ask your first mate…": "Ask your first mate…"
 "15m": "15m"
 "1m": "1m"
 "30m": "30m"

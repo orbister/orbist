@@ -2074,7 +2074,6 @@ _version: 1
 "{name}: {used}% used, {state}, resets {reset}": "{name}: {used}% genutzt, {state}, Zurücksetzung {reset}"
 "{tokens} tokens": "{tokens} Token"
 "{title} · device verification": "{title} · Geräteprüfung"
-"Ask your first mate…": "Frag deinen ersten Offizier…"
 "15m": "15 Min."
 "1m": "1 Min."
 "30m": "30 Min."

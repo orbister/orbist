@@ -2072,7 +2072,6 @@ _version: 1
 "{name}: {used}% used, {state}, resets {reset}": "{name}: تم استخدام {used}%، {state}، يُعاد الضبط {reset}"
 "{tokens} tokens": "{tokens} رمز"
 "{title} · device verification": "{title} · التحقق من الجهاز"
-"Ask your first mate…": "اطلب من مساعدك الأول…"
 "15m": "15 د"
 "1m": "1 د"
 "30m": "30 د"

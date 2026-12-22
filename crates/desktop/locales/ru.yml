@@ -2021,7 +2021,6 @@ _version: 1
 "{name}: {used}% used, {state}, resets {reset}": "{name}: использовано {used}%, {state}, сброс {reset}"
 "{tokens} tokens": "{tokens} токенов"
 "{title} · device verification": "{title} · проверка устройства"
-"Ask your first mate…": "Попросите старпома…"
 "15m": "15 мин"
 "1m": "1 мин"
 "30m": "30 мин"

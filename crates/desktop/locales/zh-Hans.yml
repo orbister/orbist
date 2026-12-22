@@ -2002,7 +2002,6 @@ _version: 1
 "{name}: {used}% used, {state}, resets {reset}": "{name}：已用 {used}%，{state}，重置时间 {reset}"
 "{tokens} tokens": "{tokens} 词元"
 "{title} · device verification": "{title} · 设备验证"
-"Ask your first mate…": "向大副提问…"
 "15m": "15分钟"
 "1m": "1分钟"
 "30m": "30分钟"

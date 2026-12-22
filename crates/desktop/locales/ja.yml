@@ -2021,7 +2021,6 @@ _version: 1
 "{name}: {used}% used, {state}, resets {reset}": "{name}: {used}%使用済み、{state}、リセット {reset}"
 "{tokens} tokens": "{tokens} トークン"
 "{title} · device verification": "{title} · デバイス検証"
-"Ask your first mate…": "一等航海士に依頼…"
 "15m": "15分"
 "1m": "1分"
 "30m": "30分"

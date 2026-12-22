@@ -2021,7 +2021,6 @@ _version: 1
 "{name}: {used}% used, {state}, resets {reset}": "{name}: đã dùng {used}%, {state}, đặt lại {reset}"
 "{tokens} tokens": "{tokens} token"
 "{title} · device verification": "{title} · xác minh trên thiết bị"
-"Ask your first mate…": "Nhờ thuyền phó…"
 "15m": "15p"
 "1m": "1p"
 "30m": "30p"

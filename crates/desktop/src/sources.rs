@@ -995,7 +995,6 @@ pub trait IntegrationSource {
     fn forge(&self) -> ForgeBoard;
 }
 
-#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct Account {
