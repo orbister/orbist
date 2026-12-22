@@ -1839,6 +1839,10 @@ impl Shell {
     ) {
         orbist_trace::skip!("Routes desktop-control consent through the same single armed gate");
         let now = self.card_now_ms();
+        if !self.sources().devices().requests.contains(&request) {
+            orbist_trace::event!("desktop.card_action_blocked", "reason": "RequestChanged");
+            return;
+        }
         let fp = crate::card_guard::desktop_consent_fingerprint(&request);
         self.card_guard.observe_shown(Some(fp.clone()), now);
         let field_state = self.field_state(window, cx);
@@ -3337,6 +3341,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         orbist_trace::skip!("Routes every card keyboard input through the single armed gate");
+        if let Ok(number @ 1..=4) = stroke.parse::<usize>()
+            && self.active_card().is_some_and(|card| !card.choices.is_empty()) {
+            self.run_card_choice(crate::card_guard::ActionRoute::Digit, number - 1, event.is_held, window, cx);
+            return;
+        }
         if matches!(stroke, "tab" | "shift-tab")
             && self.card_open_source() == crate::card_guard::OpenSource::Automatic
         {
@@ -3741,6 +3750,15 @@ impl Render for Shell {
             .active_card()
             .as_ref()
             .map(crate::card_guard::card_fingerprint);
+        let active_fp = if self.session.overlay() == Some(&Overlay::Settings)
+            && self.pages.tab == SettingsTab::Devices {
+            let requests = self.sources().devices().requests;
+            let selected = requests.iter().map(crate::card_guard::desktop_consent_fingerprint)
+                .find(|fp| self.card_guard.shown() == Some(fp));
+            selected.or_else(|| requests.first().map(crate::card_guard::desktop_consent_fingerprint))
+        } else {
+            active_fp
+        };
         self.card_guard.observe_shown(active_fp, self.card_now_ms());
         let body = if let Some(recovery) = self.workspace.store_recovery() {
             views::store_recovery(self, &recovery, cx)

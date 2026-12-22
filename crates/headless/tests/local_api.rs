@@ -82,6 +82,27 @@ fn a_service_runs_an_ask_and_keeps_its_approval_across_a_restart() {
         }),
         LocalReply::Refused { reason } if reason.to_lowercase().contains("changed")
     ));
+    for request in [
+        LocalRequest::ApproveAlways {
+            approval: asked.id.clone(),
+            digest: Some("stale".into()),
+        },
+        LocalRequest::Approve {
+            lifetime: orbist_protocol::local::ApprovalLifetime::Once,
+            approval: asked.id.clone(),
+            allow: true,
+            digest: digest.clone(),
+            message: Some("Always for this project".into()),
+        },
+        LocalRequest::Answer {
+            task: asked.id.clone(),
+            question: asked.id.clone(),
+            answer: "Allow once".into(),
+            digest: digest.clone(),
+        },
+    ] {
+        assert!(matches!(client.call(&request), LocalReply::Refused { .. }));
+    }
     let approve = LocalRequest::Approve {
         lifetime: orbist_protocol::local::ApprovalLifetime::Once,
         approval: asked.id.clone(),

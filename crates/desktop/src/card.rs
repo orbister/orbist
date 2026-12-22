@@ -311,16 +311,6 @@ pub struct Action {
     pub kind: orbist_policy::card_guard::CardActionKind,
 }
 
-fn infer_action_kind(label: &str) -> orbist_policy::card_guard::CardActionKind {
-    orbist_trace::skip!("Maps built-in card action labels to typed action kinds at construction");
-    match label {
-        "Allow once" => orbist_policy::card_guard::CardActionKind::AllowOnce,
-        "Always for this project" => orbist_policy::card_guard::CardActionKind::AlwaysForProject,
-        "Deny" => orbist_policy::card_guard::CardActionKind::Deny,
-        _ => orbist_policy::card_guard::CardActionKind::Other,
-    }
-}
-
 #[must_use]
 pub fn glyph(label: &str) -> Option<&'static str> {
     match label {
@@ -343,7 +333,7 @@ pub fn primary(label: &str) -> Action {
         hotkey: Hotkey::Enter,
         primary: true,
         enabled: true,
-        kind: infer_action_kind(label),
+        kind: orbist_policy::card_guard::CardActionKind::Other,
     }
 }
 
@@ -355,7 +345,7 @@ pub fn secondary(label: &str, hotkey: Hotkey) -> Action {
         hotkey,
         primary: false,
         enabled: true,
-        kind: infer_action_kind(label),
+        kind: orbist_policy::card_guard::CardActionKind::Other,
     }
 }
 
@@ -532,6 +522,27 @@ impl Card {
     #[must_use]
     pub fn choices(mut self, choices: &[&str]) -> Self {
         self.choices = choices.iter().map(|choice| (*choice).to_owned()).collect();
+        self
+    }
+
+    #[must_use]
+    pub fn approval_actions(mut self) -> Self {
+        use orbist_policy::card_guard::CardActionKind;
+        orbist_trace::skip!("Build typed approval actions from the service permission");
+        self.actions.push(Action {
+            kind: CardActionKind::AllowOnce,
+            ..primary("Allow once")
+        });
+        if self.rememberable {
+            self.actions.push(Action {
+                kind: CardActionKind::AlwaysForProject,
+                ..secondary("Always for this project", Hotkey::Primary("2"))
+            });
+        }
+        self.actions.push(Action {
+            kind: CardActionKind::Deny,
+            ..secondary("Deny", Hotkey::Primary("shift-d"))
+        });
         self
     }
 

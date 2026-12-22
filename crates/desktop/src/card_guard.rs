@@ -478,7 +478,7 @@ pub fn ordered_approval_actions(card: &Card) -> Vec<(usize, &Action)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::card::{Card, Chip, Hotkey, MASK, primary, secondary};
+    use crate::card::{Card, Chip, MASK};
 
     #[test]
     fn risk_analyser_never_claims_read_only_and_catches_wrappers_and_substitutions() {
@@ -602,9 +602,8 @@ mod tests {
     fn actions_order_is_deny_always_allow() {
         let card = Card::new("a1", Chip::RequiredAction, "Bash", "T-1 · Studio")
             .command(Some("echo hi"))
-            .action(primary("Allow once"))
-            .action(secondary("Always for this project", Hotkey::Primary("2")))
-            .action(secondary("Deny", Hotkey::Primary("shift-d")));
+            .rememberable(true)
+            .approval_actions();
         let labels: Vec<&str> = ordered_approval_actions(&card)
             .into_iter()
             .map(|(_, action)| action.label.as_str())

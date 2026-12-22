@@ -1024,13 +1024,7 @@ impl LiveWorkspace {
         self.projected_cards
             .iter()
             .filter(|(_, row)| row.task == "mcp-proxy" && row.kind == CardKind::Approval)
-            .map(|(_, row)| {
-                let mut card = cards::render(row, "MCP", &self.home.computer);
-                if card.computer.is_none() {
-                    card = card.computer(Some(&self.home.computer));
-                }
-                card
-            })
+            .map(|(_, row)| cards::render(row, "MCP", &self.home.computer))
             .collect()
     }
 
@@ -1107,10 +1101,10 @@ impl LiveWorkspace {
                 .filter(|(_, row)| row.task == key)
             {
                 let mut card = task_card(row, &mate, &byline, &task.note);
-                if card.computer.is_none() {
+                if row.kind != CardKind::Approval && card.computer.is_none() {
                     card = card.computer(Some(&mate.machine));
                 }
-                if card.folder.is_none() {
+                if row.kind != CardKind::Approval && card.folder.is_none() {
                     card = card.folder(mate.copy_path.as_deref().or(project_folder.as_deref()));
                 }
                 let details = route.get_or_insert_with(|| {

@@ -123,15 +123,7 @@ fn approval_sample(id: &str, risk: &str, command: &str) -> Card {
     .command(Some(command))
     .computer(Some("Studio"))
     .folder(Some("~/work/orbist"))
-    .action(crate::card::primary("Allow once"))
-    .action(crate::card::secondary(
-        "Always for this project",
-        crate::card::Hotkey::Primary("2"),
-    ))
-    .action(crate::card::secondary(
-        "Deny",
-        crate::card::Hotkey::Primary("shift-d"),
-    ))
+    .approval_actions()
 }
 
 fn approval_state(name: &str) -> State {

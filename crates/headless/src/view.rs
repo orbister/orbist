@@ -154,10 +154,7 @@ pub(crate) fn read_with(
             });
         }
     }
-    for card in &mut view.cards {
-        card.lead = desktop::scrubbed(&card.lead);
-        card.update = desktop::scrubbed(&card.update);
-    }
+    finalize_cards(&mut view.cards);
     let ready: HashMap<_, _> = snapshot
         .runs
         .iter()
@@ -172,6 +169,22 @@ pub(crate) fn read_with(
         }
     });
     Ok(view)
+}
+
+fn finalize_cards(cards: &mut [CardView]) {
+    orbist_trace::skip!("Bind replies to the displayed, scrubbed card revision");
+    for card in cards {
+        card.lead = desktop::scrubbed(&card.lead);
+        card.update = desktop::scrubbed(&card.update);
+        if card.kind != CardKind::Approval {
+            card.digest = Some(orbist_protocol::local::card_digest(
+                card.command.as_deref().unwrap_or_default(),
+                card.folder.as_deref().unwrap_or_default(),
+                card.computer.as_deref().unwrap_or_default(),
+                &[card.id.clone(), card.update.clone(), card.lead.clone(), format!("{:?}", card.kind)],
+            ));
+        }
+    }
 }
 
 fn push_mcp_cards(home: &mut Coordinator, approvals: &[Approval], cards: &mut Vec<CardView>) {
@@ -695,7 +708,7 @@ fn push_question_card(
         task: key.to_owned(),
         kind: CardKind::Question,
         lead: question.clone(),
-        digest: Some(orbist_protocol::local::card_digest(&question, "", "", &[])),
+        digest: None,
         update: question,
         risk: None,
         command: None,
