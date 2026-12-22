@@ -788,10 +788,11 @@ fn draft_editor(
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
-                .child(field(tr!("What happens"), &shell.forms.what))
+                .child(field(tr!("What happens"), &shell.forms.what).min_w_0())
                 .when_some(draft.what_error.clone(), |el, err| {
                     el.child(
                         label(err.clone())
+                            .min_w_0()
                             .text_size(size_of(12.0))
                             .text_color(theme::lava())
                             .child(err),
@@ -1157,6 +1158,7 @@ fn formed(name: &str, body: AnyElement) -> AnyElement {
         .child(
             div()
                 .flex_1()
+                .min_w_0()
                 .flex()
                 .items_center()
                 .gap(px(10.0))
@@ -1238,7 +1240,11 @@ fn form(
                 .items_center()
                 .gap(px(8.0))
                 .flex_none()
-                .child(heading(tr!("Minutes between runs")))
+                .child(
+                    div()
+                        .debug_selector(|| "automation-minutes-between-runs".to_owned())
+                        .child(heading(tr!("Minutes between runs"))),
+                )
                 .child(field(tr!("Minutes between runs"), &shell.forms.minutes).w(px(80.0))),
         )
         .into_any_element();

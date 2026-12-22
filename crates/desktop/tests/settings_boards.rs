@@ -763,23 +763,28 @@ fn new_draft_uses_system_time_zone_and_saved_rule_keeps_its_zone(cx: &mut TestAp
         &["Time zone option: Asia/Tokyo", "Time zone option: UTC"],
     );
     let items = common::laid_out(cx);
-    let tokyo_y = items
-        .iter()
-        .find(|(label, _)| label == "Time zone option: Asia/Tokyo")
-        .map(|(_, bounds)| f32::from(bounds.origin.y))
-        .expect("Asia/Tokyo option");
-    let utc_y = items
-        .iter()
-        .find(|(label, _)| label == "Time zone option: UTC")
-        .map(|(_, bounds)| f32::from(bounds.origin.y))
-        .expect("UTC option");
-    assert!(tokyo_y < utc_y, "system zone must appear before UTC");
-    assert!(
+    let bounds = |name: &str| {
         items
             .iter()
-            .any(|(label, _)| label.contains("Asia/Tokyo (UTC+09:00)")),
-        "picker must display current UTC offset"
+            .find(|(label, _)| label == name)
+            .map(|(_, bounds)| *bounds)
+            .unwrap_or_else(|| panic!("missing picker element {name}"))
+    };
+    let tokyo = bounds("Time zone option: Asia/Tokyo");
+    let utc = bounds("Time zone option: UTC");
+    assert!(
+        tokyo.origin.y < utc.origin.y,
+        "system zone must appear before UTC"
     );
+    for (option, text) in [
+        (tokyo, "text:Asia/Tokyo (UTC+09:00)"),
+        (utc, "text:UTC (UTC+00:00)"),
+    ] {
+        assert!(
+            option.contains(&bounds(text).center()),
+            "{text} outside its option"
+        );
+    }
     click(cx, "Search time zones");
     type_into(cx, "sydney");
     assert_seen(cx, &["Time zone option: Australia/Sydney"]);

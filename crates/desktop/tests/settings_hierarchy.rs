@@ -619,10 +619,8 @@ fn automation_minutes_between_runs_stays_inline_and_contained(cx: &mut TestAppCo
         } else {
             "Minutes between runs"
         };
-        let minutes_label = items
-            .iter()
-            .find(|(label, _)| label == &format!("text:{expected_label}"))
-            .map(|(_, bounds)| *bounds)
+        let minutes_label = cx
+            .debug_bounds("automation-minutes-between-runs")
             .expect("minutes between runs label");
         let minutes_field = items
             .iter()
