@@ -128,6 +128,9 @@ import XCTest
     }
 
     func testApprovalCardWithoutTimeOmitsAgeOnRealNode() async throws {
+        XCTAssertNil(PhoneConversationTime.when(nil))
+        XCTAssertNil(PhoneConversationTime.when(0))
+        XCTAssertNotNil(PhoneConversationTime.when(1_735_000_000_000))
         let session = ReadOnlySession(
             mac: JoinedMac(addresses: [], pin: "approval-notime", deviceID: "approval-notime", name: "Studio"),
             phone: try PhoneIdentity.loadOrCreate()

@@ -818,6 +818,35 @@ pub fn escape_and_cap(
     (out, None)
 }
 
+const SHORTENED_MARKER: &str = " … (shortened)";
+
+/// Scrub secrets, escape hidden characters and cap phone text, marking omissions inline or returning their byte count.
+#[must_use]
+pub fn wire_text(
+    raw: &str,
+    max_bytes: usize,
+    allow_newlines: bool,
+    inline_marker: bool,
+) -> (String, Option<usize>) {
+    orbist_trace::skip!("Single scrub-escape-cap pipeline for phone card wire strings");
+    let scrubbed = scrubbed(raw);
+    let (shown, hidden) = escape_and_cap(&scrubbed, max_bytes, allow_newlines);
+    if hidden.is_none() || !inline_marker {
+        return (shown, hidden);
+    }
+    let marker = if max_bytes >= SHORTENED_MARKER.len() {
+        SHORTENED_MARKER
+    } else if max_bytes >= "…".len() {
+        "…"
+    } else {
+        &".."[..max_bytes]
+    };
+    let prefix_limit = max_bytes - marker.len();
+    let (mut prefix, prefix_hidden) = escape_and_cap(&scrubbed, prefix_limit, allow_newlines);
+    prefix.push_str(marker);
+    (prefix, prefix_hidden.or(hidden))
+}
+
 #[must_use]
 pub fn escape_one_line(text: &str) -> String {
     orbist_trace::skip!("Pure unambiguous one-line escaping of untrusted text");
@@ -994,6 +1023,17 @@ mod escape_tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn wire_text_respects_even_tiny_inline_limits() {
+        for limit in 0..=super::SHORTENED_MARKER.len() {
+            let (shown, hidden) =
+                super::wire_text("a long string that must be shortened", limit, false, true);
+            assert!(shown.len() <= limit);
+            assert!(hidden.is_some());
+            assert!(limit == 0 || shown.contains('…') || shown.contains('.'));
         }
     }
 

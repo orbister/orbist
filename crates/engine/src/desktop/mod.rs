@@ -45,7 +45,7 @@ pub use host::{
     drive_checked, escape_and_cap, escape_hidden_controls, escape_multiline, escape_one_line,
     is_disguised_control, is_disguised_control_in, login_mode, note_session, observation,
     prepare_runs, publish_report, queue_run, recover_runs, resume_pools, review_available, runs,
-    scrubbed, settle_run, system_logins, task_of,
+    scrubbed, settle_run, system_logins, task_of, wire_text,
 };
 pub use journal::Journal;
 pub use projects::{

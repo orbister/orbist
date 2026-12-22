@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use super::{Service, serve};
 use orbist_domain::projects::NavigationTarget;
-use orbist_engine::desktop;
+use orbist_engine::desktop::{self, wire_text};
 use orbist_fleet::Coordinator;
 use orbist_protocol::{
     CardKind, CardView, CrewStatus, PhoneDiagnostic, PhoneReply, PhoneRequest, PhoneTask,
@@ -300,7 +300,6 @@ fn card_title(
     computer: &str,
 ) -> String {
     orbist_trace::skip!("Pure title formatter for phone cards");
-    let computer = computer.trim();
     match row.kind {
         CardKind::Approval => match (!computer.is_empty(), task_title) {
             (true, Some(name)) => format!("Approve on {computer}: {name}"),
@@ -344,31 +343,15 @@ const MAX_PHONE_CARD_TITLE_BYTES: usize = 1024;
 const MAX_PHONE_LEAD_BYTES: usize = 4 * 1024;
 const MAX_PHONE_COMMAND_BYTES: usize = 32 * 1024;
 const MAX_PHONE_FOLDER_BYTES: usize = 1024;
-const SHORTENED_MARKER: &str = " … (shortened)";
-
-fn wire_text(
-    raw: &str,
-    max_bytes: usize,
-    allow_newlines: bool,
-    inline_marker: bool,
-) -> (String, Option<usize>) {
-    orbist_trace::skip!("Single scrub-escape-cap pipeline for phone card wire strings");
-    let scrubbed = orbist_engine::desktop::scrubbed(raw);
-    let (shown, hidden) =
-        orbist_engine::desktop::escape_and_cap(&scrubbed, max_bytes, allow_newlines);
-    if hidden.is_none() || !inline_marker {
-        return (shown, hidden);
-    }
-    let prefix_limit = max_bytes.saturating_sub(SHORTENED_MARKER.len());
-    let (mut prefix, prefix_hidden) =
-        orbist_engine::desktop::escape_and_cap(&scrubbed, prefix_limit, allow_newlines);
-    prefix.push_str(SHORTENED_MARKER);
-    (prefix, prefix_hidden.or(hidden))
-}
 
 fn desktop_only_error(computer: &str) -> String {
     orbist_trace::skip!("Pure static refusal message naming where to approve");
-    let (clean, _) = wire_text(computer.trim(), MAX_PHONE_COMPUTER_BYTES, false, true);
+    let (clean, _) = wire_text(
+        computer.trim_matches(' '),
+        MAX_PHONE_COMPUTER_BYTES,
+        false,
+        true,
+    );
     if clean.is_empty() {
         "desktop-only:Commands can only be approved on the computer. Open Orbist on the computer to answer.".to_owned()
     } else {
@@ -450,14 +433,14 @@ fn insert_approval_fields(
 
 fn card_json(row: &CardView, task: Option<&PhoneTask>, created_at: u64, computer: &str) -> Value {
     orbist_trace::skip!("Read-only scrubbed, escaped and capped phone card projection");
-    let computer_raw = computer.trim();
+    let computer_raw = computer.trim_matches(' ');
     let computer_wire = if computer_raw.is_empty() {
         String::new()
     } else {
         wire_text(computer_raw, MAX_PHONE_COMPUTER_BYTES, false, true).0
     };
     let task_title_raw = task
-        .map(|t| strip_phone_photos(&t.title).trim())
+        .map(|t| strip_phone_photos(&t.title).trim_matches(' '))
         .filter(|s| !s.is_empty());
     let (outcome_code, outcome_label) = match task.map(|t| t.status) {
         Some(CrewStatus::Landed) => (Some("done"), Some("Done")),
@@ -977,7 +960,7 @@ fn read(
         "inf:computers:presence" => {
             let name = home.identity().device_name.as_str();
             let display = if name.is_empty() { "Orbist" } else { name };
-            json!([{"id": host, "name": display, "inReach": true}])
+            json!([{"id": host, "name": wire_text(display, MAX_PHONE_COMPUTER_BYTES, false, true).0, "inReach": true}])
         }
         _ => return Ok(None),
     }))
@@ -1472,12 +1455,29 @@ mod tests {
         );
     }
 
+    fn collect_strings<'a>(field: &'a str, value: &'a Value, out: &mut Vec<(&'a str, &'a str)>) {
+        match value {
+            Value::String(text) => out.push((field, text)),
+            Value::Object(fields) => {
+                for (key, child) in fields {
+                    collect_strings(key, child, out);
+                }
+            }
+            Value::Array(items) => {
+                for child in items {
+                    collect_strings(field, child, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
     #[test]
     fn every_wire_card_string_is_scrubbed_escaped_once_and_capped_visibly() {
         let secret = "s3cr3tpass";
         let payload = |tag: &str| {
             format!(
-                "{tag}\u{202E}\u{2800}\u{E0041}\t\n lit=\\u{{202E}} https://u:{secret}@h/p {}",
+                "\n{tag}\u{202E}\u{2800}\u{E0041}\t\n lit=\\u{{202E}} https://u:{secret}@h/p {}",
                 "z".repeat(40_000)
             )
         };
@@ -1508,15 +1508,21 @@ mod tests {
             };
             let wire = card_json(&card, Some(&task), 1_735_000_123_456, &payload("computer"));
             let obj = wire.as_object().unwrap();
-            for (field, value) in obj {
-                let Some(text) = value.as_str() else {
-                    continue;
-                };
-                if matches!(field.as_str(), "cardKind" | "author" | "outcome") {
+            let mut strings = Vec::new();
+            collect_strings("", &wire, &mut strings);
+            for (field, text) in strings {
+                if matches!(field, "taskTitle" | "computer") {
                     assert!(
-                        text.is_ascii(),
-                        "{field} must be a fixed ASCII enum literal"
+                        text.starts_with(r"\u{000A}"),
+                        "{field} lost leading newline"
                     );
+                }
+                if matches!(
+                    (field, text),
+                    ("cardKind", "approval" | "question" | "outcome")
+                        | ("author", "firstmate")
+                        | ("outcome", "done")
+                ) {
                     continue;
                 }
                 assert!(
@@ -1531,7 +1537,7 @@ mod tests {
                     "{kind:?}.{field} retained hidden/misleading char"
                 );
                 assert!(
-                    text.contains("\\u{202E}") || field == "body",
+                    text.contains("\\u{202E}"),
                     "{kind:?}.{field} missing escaped U+202E"
                 );
                 assert!(

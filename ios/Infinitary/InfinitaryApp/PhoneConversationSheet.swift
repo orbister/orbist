@@ -436,9 +436,11 @@ struct PhoneConversationSheet: View {
                     .foregroundStyle(borderColor)
                     .lineLimit(2)
                 Spacer(minLength: PhoneTheme.space2)
-                Text(PhoneConversationTime.when(Double(ask.createdAtMs)))
-                    .font(PhoneFont.mono)
-                    .foregroundStyle(PhoneTheme.muted)
+                if let when = PhoneConversationTime.when(Double(ask.createdAtMs)) {
+                    Text(when)
+                        .font(PhoneFont.mono)
+                        .foregroundStyle(PhoneTheme.muted)
+                }
             }
             Text(ask.text)
                 .font(PhoneFont.callout)
