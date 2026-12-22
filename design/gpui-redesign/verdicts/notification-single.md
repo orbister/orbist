@@ -2,6 +2,6 @@
 
 Verdict: pass
 Majors: 0
-Desktop tree: `d38bee93e3485e1f5f8da8bfbe058cb4112ada83`
+Desktop tree: `c4f025a3e6597233e70e27a744284930f909bdab`
 
-Compared the offscreen GPUI capture with the service notice board and the [notification design](../design.md). The success icon, computer label, result and Close fit in one card above the status bar. The bell shows one.
+One Success toast sits above the status bar, right of the composer and left of the crew rail. Bell shows 1. Chip, composer, rail and layers icon are intact. No overflow.

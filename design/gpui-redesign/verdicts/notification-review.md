@@ -2,6 +2,6 @@
 
 Verdict: pass
 Majors: 0
-Desktop tree: `d38bee93e3485e1f5f8da8bfbe058cb4112ada83`
+Desktop tree: `c4f025a3e6597233e70e27a744284930f909bdab`
 
-Compared the offscreen GPUI capture with the service notice board and the [notification design](../design.md). The bell count matches four rows. The service action stays under Unresolved. Long account text wraps within the panel and read controls remain visible.
+History lists four rows newest pinned first. Unresolved appears once, as the filter, and in the pinned row's status line. The panel covers the top of the crew rail while open, as a popup does. Minor: none that affects reading.

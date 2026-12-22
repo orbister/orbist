@@ -2,6 +2,6 @@
 
 Verdict: pass
 Majors: 0
-Desktop tree: `d38bee93e3485e1f5f8da8bfbe058cb4112ada83`
+Desktop tree: `c4f025a3e6597233e70e27a744284930f909bdab`
 
-Compared the offscreen GPUI capture with the service notice board and the [notification design](../design.md). At 150% on the light theme the German warning wraps and Retry remains visible. Minor issue outside the stack: the underlying canvas node label wraps narrowly and the panel overlaps the right of the composer.
+German at 150% on the light theme. Every notification string, the status bar device (Dieser Computer) and the chip (Du wirst gebraucht) are translated and on one line. The stack sits left of the rail and clear of the composer. It covers part of the orbit and one pod, a measured trade-off. Minor: the composer placeholder shrinks to two dots beside the Alt M keycap, in the composer from main, outside the notification stack.

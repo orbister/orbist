@@ -2,6 +2,6 @@
 
 Verdict: pass
 Majors: 0
-Desktop tree: `d38bee93e3485e1f5f8da8bfbe058cb4112ada83`
+Desktop tree: `c4f025a3e6597233e70e27a744284930f909bdab`
 
-Compared the offscreen GPUI capture with the service notice board and the [notification design](../design.md). Three full cards fit below View all. Each has its own Close. The latest warning sits nearest the status bar.
+View all and three toasts stack left of the rail and right of the composer. Text wraps cleanly and every Close is visible.

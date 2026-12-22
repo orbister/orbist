@@ -2,6 +2,6 @@
 
 Verdict: pass
 Majors: 0
-Desktop tree: `d38bee93e3485e1f5f8da8bfbe058cb4112ada83`
+Desktop tree: `c4f025a3e6597233e70e27a744284930f909bdab`
 
-Compared the offscreen GPUI capture with the service notice board and the [notification design](../design.md). After the controlled clock reaches eight seconds the last card is gone. The bell still shows one and the composer stays visible.
+After eight visible seconds the toast is gone and the bell keeps 1 unread. Chrome and canvas are unchanged.
