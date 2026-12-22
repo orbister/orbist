@@ -346,11 +346,6 @@ const MAX_PHONE_COMMAND_BYTES: usize = 32 * 1024;
 const MAX_PHONE_FOLDER_BYTES: usize = 1024;
 const SHORTENED_MARKER: &str = " … (shortened)";
 
-/// The single sanitization pipeline for every string sent to a phone on a card:
-/// 1. Scrub secrets.
-/// 2. Escape hidden/misleading characters and `u{`-preceding backslash runs once.
-/// 3. Cap without cutting inside UTF-8 or an escape, counting original (scrubbed) hidden bytes.
-/// When `inline_marker` is true, capped values end with a visible shortened suffix.
 fn wire_text(
     raw: &str,
     max_bytes: usize,
@@ -1535,7 +1530,6 @@ mod tests {
                         .all(|ch| !orbist_engine::desktop::is_disguised_control_in(ch, allow_nl)),
                     "{kind:?}.{field} retained hidden/misleading char"
                 );
-                // Escaped once: real U+202E -> \u{202E} (1 backslash), NOT doubled by a second pass.
                 assert!(
                     text.contains("\\u{202E}") || field == "body",
                     "{kind:?}.{field} missing escaped U+202E"
@@ -1600,7 +1594,6 @@ mod tests {
             );
         }
 
-        // Hidden char expansion must still report original (unescaped) hidden bytes.
         let expanded = format!("{}\u{202E}tail", "a".repeat(MAX_PHONE_COMMAND_BYTES - 4));
         let approval = CardView {
             id: "t1/approval/esc".to_owned(),

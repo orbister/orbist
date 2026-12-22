@@ -198,6 +198,7 @@ impl Notifier {
         view: &PhoneView,
         now: Instant,
     ) -> Vec<Outgoing> {
+        orbist_trace::skip!("Diffs cards for push delivery; notification text stays out of traces");
         let cards: BTreeSet<String> = view.cards.iter().map(card_id).collect();
         let Some(known) = self.known.replace(cards.clone()) else {
             return Vec::new();

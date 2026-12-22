@@ -745,8 +745,8 @@ pub fn escape_and_cap(
     max_bytes: usize,
     allow_newlines: bool,
 ) -> (String, Option<usize>) {
-    orbist_trace::skip!("Pure unambiguous escaping and atomic byte capping of untrusted text");
     use std::fmt::Write as _;
+    orbist_trace::skip!("Pure unambiguous escaping and atomic byte capping of untrusted text");
     let mut out = String::with_capacity(text.len().min(max_bytes));
     let mut i = 0;
     let bytes = text.as_bytes();
@@ -999,28 +999,22 @@ mod escape_tests {
 
     #[test]
     fn escape_and_cap_never_cuts_inside_escape_or_multibyte_char_and_counts_original_bytes() {
-        // 3-byte char '中' across the limit: "aa中" = 5 bytes, limit = 4 -> keep "aa", hide 3.
         let (shown, hidden) = escape_and_cap("aa中", 4, false);
         assert_eq!(shown, "aa");
         assert_eq!(hidden, Some(3));
 
-        // 4-byte char '🦀' across the limit: "aa🦀" = 6 bytes, limit = 5 -> keep "aa", hide 4.
         let (shown, hidden) = escape_and_cap("aa🦀", 5, false);
         assert_eq!(shown, "aa");
         assert_eq!(hidden, Some(4));
 
-        // Hidden char whose escape is 8 bytes: "aa\u{202E}bb" = 7 original bytes.
-        // At limit 6, must not cut inside "\u{202E}"; keeps "aa", hides 5 original bytes ("\u{202E}bb").
         let (shown, hidden) = escape_and_cap("aa\u{202E}bb", 6, false);
         assert_eq!(shown, "aa");
         assert_eq!(hidden, Some(5));
 
-        // At limit 10, whole "aa\u{202E}" (10 escaped bytes) fits, hiding 2 original bytes ("bb").
         let (shown, hidden) = escape_and_cap("aa\u{202E}bb", 10, false);
         assert_eq!(shown, "aa\\u{202E}");
         assert_eq!(hidden, Some(2));
 
-        // Escaped literal backslash before u{ stays whole across the limit.
         let (shown, hidden) = escape_and_cap("a\\u{202E}", 3, false);
         assert_eq!(shown, "a");
         assert_eq!(hidden, Some(8));

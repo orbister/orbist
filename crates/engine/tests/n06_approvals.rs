@@ -91,8 +91,6 @@ fn approvals_are_stored_raw_and_legacy_records_still_read() {
     let detail = "echo \u{202E}bad literal=\\u{202E} https://user:secretpass@host/path";
     let asked = waiting(&mut home, &task, detail);
 
-    // Stored approvals keep raw hidden chars and literal \u{ sequences (no escaping at rest),
-    // while scrubbing secrets.
     assert!(
         asked.command.contains('\u{202E}'),
         "approval command must be stored raw: {:?}",
@@ -114,7 +112,6 @@ fn approvals_are_stored_raw_and_legacy_records_still_read() {
         asked.summary
     );
 
-    // Existing saved approvals without created_at still deserialize cleanly.
     let mut value = serde_json::to_value(&asked).unwrap();
     value.as_object_mut().unwrap().remove("created_at");
     let legacy: Approval = serde_json::from_value(value).unwrap();
@@ -122,7 +119,6 @@ fn approvals_are_stored_raw_and_legacy_records_still_read() {
     assert_eq!(legacy.created_at, 0);
     assert_eq!(legacy.command, asked.command);
 
-    // Existing saved approvals written by 08172eb0 with escaped text still deserialize cleanly.
     let mut old_escaped = serde_json::to_value(&asked).unwrap();
     old_escaped["command"] = serde_json::json!("echo \\u{202E}bad");
     old_escaped["summary"] = serde_json::json!("Run \\u{202E}bad");
