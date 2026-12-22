@@ -1025,7 +1025,7 @@ mod tests {
                 fs::write(&store, CORRUPT).unwrap();
                 fs::write(&backup, &selected).unwrap();
                 if let Some(kind) = failure {
-                    let mut seen = Vec::new();
+                    let mut completed_steps = Vec::new();
                     let result = restore_backup_with_hook(
                         &store,
                         &backup,
@@ -1036,14 +1036,14 @@ mod tests {
                             digest: verify_backup(&backup, 1).unwrap().digest,
                         },
                         |done| {
-                            seen.push(done);
+                            completed_steps.push(done);
                             if done == step {
                                 return Err(kind.into());
                             }
                             Ok(())
                         },
                     );
-                    assert_eq!(seen, &STEPS[..=index]);
+                    assert_eq!(completed_steps, &STEPS[..=index]);
                     assert!(result.is_err(), "{step:?} {kind:?}");
                 } else {
                     let status = std::process::Command::new(std::env::current_exe().unwrap())
