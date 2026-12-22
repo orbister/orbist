@@ -2011,10 +2011,10 @@ impl Driver {
 impl Drop for Driver {
     fn drop(&mut self) {
         orbist_trace::skip!("Drop-time child cleanup; the owner records why the driver ended");
-        if self.0.kill().is_err() {
-            drop(self.0.inner_mut().kill());
-            drop(self.0.wait());
+        if self.0.start_kill().is_err() {
+            drop(self.0.inner_mut().start_kill());
         }
+        drop(self.0.inner_mut().wait());
     }
 }
 
