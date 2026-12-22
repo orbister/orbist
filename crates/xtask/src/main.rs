@@ -1,3 +1,4 @@
+mod captures;
 mod layout_tests;
 mod locales;
 mod release;
@@ -46,6 +47,23 @@ fn run(args: &[OsString]) -> Result<bool, String> {
             scenarios::check(&root, require_all, no_pending)
         }
         [command] if command == "engine-plan" => scenarios::engine_plan(&root),
+        [command, flag] if command == "snapshot" && flag == "--pending" => {
+            let names: Vec<_> = verdicts::pending(&root)?
+                .into_iter()
+                .map(OsString::from)
+                .collect();
+            if names.is_empty() {
+                println!("Every state has a current verdict.");
+                return Ok(true);
+            }
+            snapshot::capture(&root, &names)
+        }
+        [command, flag, output] if command == "snapshot" && flag == "--all" => {
+            snapshot::capture_all(&root, Path::new(output))
+        }
+        [command, main, branch] if command == "compare-captures" => {
+            captures::compare(&root, Path::new(main), Path::new(branch))
+        }
         [command, names @ ..] if command == "snapshot" => snapshot::capture(&root, names),
         [command] if command == "layout-tests" => layout_tests::check(&root),
         [command] if command == "locales" => locales::check(&root),
@@ -59,7 +77,7 @@ fn run(args: &[OsString]) -> Result<bool, String> {
         [command] if command == "reuse" => reuse::check(&root, &root),
         [command, checkout] if command == "reuse" => reuse::check(&root, Path::new(checkout)),
         _ => Err(
-            "Usage: cargo xtask [--root checkout] no-comments | scenarios [--require-all] [--no-pending] | engine-plan | snapshot [STATE ...] | layout-tests | locales | verdicts | release-boundary [--release-bin PATH] | trace-coverage | wire-compat | reuse [checkout]"
+            "Usage: cargo xtask [--root checkout] no-comments | scenarios [--require-all] [--no-pending] | engine-plan | snapshot [--pending | --all FOLDER | STATE ...] | compare-captures MAIN BRANCH | layout-tests | locales | verdicts | release-boundary [--release-bin PATH] | trace-coverage | wire-compat | reuse [checkout]"
                 .to_owned(),
         ),
     }

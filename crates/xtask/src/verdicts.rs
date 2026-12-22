@@ -67,7 +67,7 @@ fn parse(source: &str) -> Result<Verdict, String> {
     })
 }
 
-fn git(root: &Path, args: &[&str]) -> Result<String, String> {
+pub(super) fn git(root: &Path, args: &[&str]) -> Result<String, String> {
     let output = Command::new("git")
         .args(args)
         .current_dir(root)
@@ -109,15 +109,13 @@ fn judge(source: Option<&str>, tree: Option<&str>) -> (bool, String) {
     }
 }
 
-fn main_ref(root: &Path) -> Result<Option<&'static str>, String> {
+pub(super) fn main_ref(root: &Path) -> Result<Option<&'static str>, String> {
     match env::var("GITHUB_EVENT_NAME").as_deref() {
         Ok("pull_request") => {
-            let parents = git(root, &["rev-list", "--parents", "-n", "1", "HEAD"])?;
-            Ok(Some(if parents.split(' ').count() > 2 {
-                "HEAD^1"
-            } else {
-                "origin/main"
-            }))
+            let merged = env::var("GITHUB_SHA").is_ok_and(|merge| {
+                git(root, &["rev-parse", "HEAD"]).is_ok_and(|head| head == merge)
+            });
+            Ok(Some(if merged { "HEAD^1" } else { "origin/main" }))
         }
         Ok(_) => Ok(None),
         Err(_) => Ok(
@@ -127,7 +125,7 @@ fn main_ref(root: &Path) -> Result<Option<&'static str>, String> {
     }
 }
 
-fn outdated(root: &Path, main: &str, name: &str, tree: &str) -> Result<Option<String>, String> {
+fn outdated(root: &Path, main: &str, tree: &str) -> Result<Option<String>, String> {
     let exclude = format!("^{main}");
     let captured = git(root, &["rev-list", "HEAD", &exclude])?
         .lines()
@@ -138,7 +136,7 @@ fn outdated(root: &Path, main: &str, name: &str, tree: &str) -> Result<Option<St
         .map(str::to_owned);
     let Some(captured) = captured else {
         return Ok(Some(format!(
-            "{name}: captured from desktop tree {tree}, which no commit on this branch has. Capture it again. Merge main instead of rebasing to keep captures valid"
+            "captured from desktop tree {tree}, which no commit on this branch has. Capture it again. Merge main instead of rebasing to keep captures valid"
         )));
     };
     let range = format!("{captured}..HEAD");
@@ -156,13 +154,13 @@ fn outdated(root: &Path, main: &str, name: &str, tree: &str) -> Result<Option<St
     let changed: BTreeSet<_> = changed.lines().filter(|line| !line.is_empty()).collect();
     Ok(changed.first().map(|first| {
         format!(
-            "{name}: captured at {captured:.8}, before {} interface files changed, such as {first}. Capture it again",
+            "captured at {captured:.8}, before {} interface files changed, such as {first}. Capture it again",
             changed.len()
         )
     }))
 }
 
-fn outdated_verdicts(root: &Path, main: &str) -> Result<Vec<String>, String> {
+fn recorded(root: &Path, main: &str) -> Result<Vec<String>, String> {
     let base = git(root, &["merge-base", "HEAD", main])?;
     let mut paths = git(
         root,
@@ -180,20 +178,54 @@ fn outdated_verdicts(root: &Path, main: &str) -> Result<Vec<String>, String> {
         root,
         &["ls-files", "--others", "--exclude-standard", "--", VERDICTS],
     )?);
+    Ok(paths
+        .lines()
+        .filter_map(|path| path.rsplit('/').next()?.strip_suffix(".md"))
+        .map(str::to_owned)
+        .collect())
+}
+
+pub(super) fn current(root: &Path) -> Result<Vec<String>, String> {
+    let Some(main) = main_ref(root)? else {
+        return Ok(Vec::new());
+    };
+    let outdated = outdated_verdicts(root, main)?;
+    Ok(recorded(root, main)?
+        .into_iter()
+        .filter(|name| !outdated.iter().any(|(old, _)| old == name))
+        .collect())
+}
+
+fn outdated_verdicts(root: &Path, main: &str) -> Result<Vec<(String, String)>, String> {
     let mut found = Vec::new();
-    for path in paths.lines().filter(|path| !path.is_empty()) {
-        let name = path
-            .rsplit('/')
-            .next()
-            .and_then(|file| file.strip_suffix(".md"))
-            .unwrap_or(path);
-        let source = super::read_text(&root.join(path))?;
-        found.extend(match parse(&source).ok().and_then(|verdict| verdict.tree) {
-            Some(tree) => outdated(root, main, name, &tree)?,
-            None => Some(format!("{name}: no \"Desktop tree:\" line")),
-        });
+    for name in recorded(root, main)? {
+        let source = super::read_text(&root.join(VERDICTS).join(format!("{name}.md")))?;
+        let problem = match parse(&source).ok().and_then(|verdict| verdict.tree) {
+            Some(tree) => outdated(root, main, &tree)?,
+            None => Some("no \"Desktop tree:\" line".to_owned()),
+        };
+        found.extend(problem.map(|problem| (name, problem)));
     }
     Ok(found)
+}
+
+pub(super) fn pending(root: &Path) -> Result<Vec<String>, String> {
+    let design = root.join(DESIGN);
+    let manifest: Manifest = toml::from_str(&super::read_text(&design.join("visual-states.toml"))?)
+        .map_err(|error| format!("visual-states.toml: {error}"))?;
+    let outdated = main_ref(root)?
+        .map(|main| outdated_verdicts(root, main))
+        .transpose()?
+        .unwrap_or_default();
+    Ok(manifest
+        .state
+        .into_iter()
+        .map(|state| state.name)
+        .filter(|name| {
+            outdated.iter().any(|(old, _)| old == name)
+                || !root.join(VERDICTS).join(format!("{name}.md")).is_file()
+        })
+        .collect())
 }
 
 pub(super) fn check(root: &Path) -> Result<bool, String> {
@@ -218,8 +250,8 @@ pub(super) fn check(root: &Path) -> Result<bool, String> {
     }
     println!("{older} passing verdicts predate the current desktop tree");
     if let Some(main) = main_ref(root)? {
-        for problem in outdated_verdicts(root, main)? {
-            println!("{problem}");
+        for (name, problem) in outdated_verdicts(root, main)? {
+            println!("{name}: {problem}");
             passed = false;
         }
     }
@@ -314,7 +346,11 @@ mod tests {
         }
 
         fn problems(&self) -> Vec<String> {
-            outdated_verdicts(self.0.path(), "main").expect("verdict history")
+            outdated_verdicts(self.0.path(), "main")
+                .expect("verdict history")
+                .into_iter()
+                .map(|(name, problem)| format!("{name}: {problem}"))
+                .collect()
         }
     }
 
