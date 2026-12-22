@@ -2007,6 +2007,7 @@ impl Shell {
     }
 
     pub fn receive(&mut self, event: Event, cx: &mut Context<Self>) {
+        orbist_trace::skip!("The notification feed records arrivals without inbox contents");
         let previous_urgent = self.inbox.urgent.len();
         self.inbox.receive(event);
         self.sync_inbox(previous_urgent);

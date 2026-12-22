@@ -141,8 +141,8 @@ fn the_first_escape_in_the_composer_is_not_swallowed(cx: &mut TestAppContext) {
     cx.update(|_, cx| shell.update(cx, |shell, cx| shell.set_notice(Some("Saved".into()), cx)));
     cx.update(|_, cx| {
         shell.update(cx, |s, cx| {
-            s.toggle_panel(orbist_desktop::session::Panel::Activity, cx)
-        })
+            s.toggle_panel(orbist_desktop::session::Panel::Activity, cx);
+        });
     });
     assert_seen(cx, &[CLOSE]);
     press(cx, "alt-t");
