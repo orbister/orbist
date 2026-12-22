@@ -502,6 +502,7 @@ fn is_host_only_request(request: &LocalRequest) -> bool {
             | LocalRequest::SimulateRoute { .. }
             | LocalRequest::System1Providers
             | LocalRequest::SaveSystem1Token { .. }
+            | LocalRequest::AllowTaskSpend { .. }
             | LocalRequest::SwitchHeldAccount { .. }
             | LocalRequest::RefreshQuota
             | LocalRequest::StoreCredential { .. }

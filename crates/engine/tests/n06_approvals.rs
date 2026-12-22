@@ -214,99 +214,72 @@ mod recovery {
     }
 
     #[test]
-    fn budget_rechecks_receipts_after_a_turn_and_across_restart() {
-        with_run("budget-race", |setup, mut coord, first| {
-            let machine = coord.identity().node_key.0.clone();
-            execution::set_capacity(
-                &mut Journal(&mut coord),
-                &machine,
-                &execution::Capacity {
-                    agents: 3,
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-            execution::set_price(&mut Journal(&mut coord), "system-claude", 1_000_000).unwrap();
-            execution::spend_reported_at(&mut Journal(&mut coord), "other", "prior", 10, 80, 1)
-                .unwrap();
+    fn unrelated_unknown_usage_does_not_block_another_task() {
+        with_run("budget-isolation", |setup, mut coord, first| {
             budget(&mut coord, None, Some(100));
-            let second = submit(&mut coord, "second");
-            submit(&mut coord, "third");
-            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
-            let runs = desktop::runs(&coord).unwrap();
-            assert!(
-                runs.iter()
-                    .any(|r| r.task == second && r.detail.contains("Budget reserved")),
-                "{runs:?}"
-            );
-            desktop::settle_run(
-                &mut coord,
-                setup,
-                first,
-                Ok(execution::Turn {
-                    session: "session".into(),
-                    reply: "done".into(),
-                    tokens: 20,
-                }),
+            execution::record_usage(
+                &mut Journal(&mut coord),
+                "other",
+                &format!("{first}/missing"),
+                None,
             )
             .unwrap();
-            wake(&mut coord, first, "continue");
-            queue_run(&mut coord, first).unwrap();
-            drop(coord);
-            let mut coord = reopen(setup);
-            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
-            let runs = desktop::runs(&coord).unwrap();
-            assert_eq!(
-                runs.iter()
-                    .filter(|r| r.detail.contains("Budget reached"))
-                    .count(),
-                3,
-                "{runs:?}"
-            );
-            budget(&mut coord, None, Some(125));
+            assert!(desktop::monitor_budget(&mut coord, first).unwrap());
+            let next = submit(&mut coord, "independent");
             let orders = desktop::prepare_runs(&mut coord, setup).unwrap();
             assert_eq!(orders.len(), 1);
-            let working = desktop::runs(&coord)
-                .unwrap()
-                .into_iter()
-                .find(|r| r.state == RunState::Working)
-                .unwrap();
-            assert!(working.detail.contains("80%"), "{working:?}");
+            assert_eq!(orders[0].task, next);
+        });
+    }
+
+    #[test]
+    fn child_spend_holds_parent_and_siblings_but_not_an_unrelated_task() {
+        with_run("budget-family", |setup, mut coord, first| {
+            let child = submit(&mut coord, "child");
+            let sibling = submit(&mut coord, "sibling");
+            for task in [&child, &sibling] {
+                desktop::fleet::delegate(&mut coord, first, task, "verify output").unwrap();
+            }
             budget(&mut coord, None, Some(100));
-            assert!(
-                desktop::machine::blocked(&mut coord, &working.task)
-                    .unwrap()
-                    .is_some_and(|r| r.contains("Budget reached"))
+            budget(&mut coord, Some(first), Some(150));
+            for task in [first, &child] {
+                execution::spend_reported_at(
+                    &mut Journal(&mut coord),
+                    "other",
+                    &format!("{task}/prior"),
+                    10,
+                    75,
+                    1,
+                )
+                .unwrap();
+            }
+            assert!(desktop::monitor_budget(&mut coord, first).unwrap());
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            assert_budget_card(&mut coord, &sibling, "Budget reached");
+            let next = submit(&mut coord, "other");
+            assert_eq!(
+                desktop::prepare_runs(&mut coord, setup).unwrap()[0].task,
+                next
             );
         });
     }
 
     #[test]
-    fn budget_holds_unknown_spend_and_never_relaxes_machine_limit() {
-        with_run("budget-unknown", |setup, mut coord, task| {
-            budget(&mut coord, Some(task), Some(1000));
+    fn failed_turn_without_usage_holds_after_restart() {
+        with_run("budget-failed", |setup, mut coord, task| {
+            desktop::settle_run(
+                &mut coord,
+                setup,
+                task,
+                Err(execution::DriveError::Io(std::io::Error::other("failed"))),
+            )
+            .unwrap();
             budget(&mut coord, None, Some(100));
-            assert_eq!(
-                execution::limits::policy(&Journal(&mut coord), task)
-                    .unwrap()
-                    .ask_above_micros,
-                Some(100)
-            );
-            execution::spend(&mut Journal(&mut coord), "other", "unpriced", 10).unwrap();
-            completed(&mut coord, setup, task);
-            let second = submit(&mut coord, "second");
+            queue_run(&mut coord, task).unwrap();
+            drop(coord);
+            let mut coord = reopen(setup);
             assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
-            let runs = desktop::runs(&coord).unwrap();
-            assert!(
-                runs.iter()
-                    .any(|r| r.task == second && r.detail.contains("Budget usage unknown")),
-                "{runs:?}"
-            );
-            budget(&mut coord, None, None);
-            assert_eq!(
-                desktop::prepare_runs(&mut coord, setup).unwrap()[0].task,
-                second
-            );
+            assert_budget_card(&mut coord, task, "Budget usage unknown");
         });
     }
 
@@ -330,7 +303,18 @@ mod recovery {
             with_run(
                 &format!("budget-{scope}-scope"),
                 |setup, mut coord, first| {
-                    completed(&mut coord, setup, first);
+                    execution::set_price(&mut Journal(&mut coord), "system-claude", 0).unwrap();
+                    desktop::settle_run(
+                        &mut coord,
+                        setup,
+                        first,
+                        Ok(execution::Turn {
+                            session: "first".into(),
+                            reply: "done".into(),
+                            tokens: 1,
+                        }),
+                    )
+                    .unwrap();
                     let target = if scope == "project" {
                         let folder = setup.data.join("rail");
                         fs::create_dir_all(&folder).unwrap();
@@ -392,6 +376,20 @@ mod recovery {
                         desktop::monitor_budget(&mut coord, &task).unwrap(),
                         "{scope}"
                     );
+                    let run = desktop::runs(&coord)
+                        .unwrap()
+                        .into_iter()
+                        .find(|r| r.task == task)
+                        .unwrap();
+                    execution::spend_reported_at(
+                        &mut Journal(&mut coord),
+                        &run.account,
+                        &format!("{task}/{}/0", run.started),
+                        1,
+                        1,
+                        2,
+                    )
+                    .unwrap();
                     desktop::settle_run(
                         &mut coord,
                         setup,
@@ -408,7 +406,7 @@ mod recovery {
                         desktop::prepare_runs(&mut coord, setup).unwrap()[0].task,
                         task
                     );
-                    if scope != "task" {
+                    if matches!(scope, "project" | "account") {
                         submit_to(&mut coord, "competing", target);
                     }
                     assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
@@ -420,8 +418,15 @@ mod recovery {
     #[test]
     fn budget_change_interrupts_the_running_driver_with_an_actionable_notice() {
         with_run("budget-interrupt", |setup, mut coord, task| {
-            execution::spend_reported_at(&mut Journal(&mut coord), "other", "prior", 10, 80, 1)
-                .unwrap();
+            execution::spend_reported_at(
+                &mut Journal(&mut coord),
+                "other",
+                &format!("{task}/prior"),
+                10,
+                80,
+                1,
+            )
+            .unwrap();
             budget(&mut coord, None, Some(100));
             assert!(!desktop::monitor_budget(&mut coord, task).unwrap());
             assert!(desktop::runs(&coord).unwrap()[0].detail.contains("80%"));

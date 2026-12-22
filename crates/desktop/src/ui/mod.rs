@@ -1411,6 +1411,10 @@ impl Shell {
             "action": chosen.label,
             "primary": chosen.primary
         );
+        if card.id.starts_with("budget/") && chosen.label == tr!("Change limit") {
+            self.run_setting(&Intent::Open(SettingsTab::Limits), window, cx);
+            return;
+        }
         if chosen.hotkey == Hotkey::Escape {
             self.dismiss(window, cx);
         } else if chosen.primary && !card.evidence.is_empty() {

@@ -29,7 +29,7 @@ fn unset_budget_has_no_currency_and_edits_inline(cx: &mut TestAppContext) {
         cx,
         &[
             "Ask before spending more than: Not configured",
-            "On this computer · warns at 80%, holds at 100%",
+            "Per task including children · warns at 80%, holds at 100%. A turn can exceed the limit before cost is reported.",
             "Silence: 10 min",
             "Large turn (tokens): 200k",
         ],

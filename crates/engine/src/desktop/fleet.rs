@@ -393,7 +393,7 @@ fn lease_holders(home: &mut Coordinator) -> Result<BTreeMap<String, String>, Rep
 }
 
 fn task_order(
-    home: &Coordinator,
+    home: &mut Coordinator,
     policy: &execution::limits::Limits,
     task: &work::Task,
     node: &NodeKey,
@@ -406,15 +406,17 @@ fn task_order(
     applied.grants.retain(|g| allowed.contains(g));
     let origin =
         origin(home, &task.id.0)?.map_or_else(|| task.target.conversation().0, |o| o.parent);
+    let remaining_micros =
+        execution::limits::budget(&Journal(home), &task.id.0)?.map(|budget| budget.remaining());
     Ok(Order {
-        limits: (*policy != execution::limits::Limits::default()).then_some(
-            orbist_protocol::workload::RunLimits {
+        limits: (remaining_micros.is_some() || *policy != execution::limits::Limits::default())
+            .then_some(orbist_protocol::workload::RunLimits {
+                remaining_micros,
                 silence: policy.silence,
                 no_progress: policy.no_progress,
                 wall_clock: policy.wall_clock,
                 context: policy.context,
-            },
-        ),
+            }),
         attempt,
         worker: node.clone(),
         origin,
@@ -782,8 +784,15 @@ pub(super) fn place(
         return hold(home, run, &no_worker_message(best_blocker, pin.is_some()));
     };
     let attempt = next_attempt(home, &task.id).ok_or(ReplicaError::Contested)?;
-    let profile = choices[node.0.as_str()];
-    let order = task_order(home, &policy, &task, node, profile, attempt)?;
+    let profile = choices[node.0.as_str()].clone();
+    match host::account_capacity(home, &profile.account, None)? {
+        host::Capacity::Spent => return hold(home, run, host::ACCOUNT_HOLD),
+        host::Capacity::Busy => {
+            return hold(home, run, "Account capacity reserved by another turn.");
+        }
+        host::Capacity::Ready => {}
+    }
+    let order = task_order(home, &policy, &task, node, &profile, attempt)?;
     if !admit_order(home, &task, &order)? {
         return hold(
             home,
@@ -874,6 +883,16 @@ fn presentation(home: &Coordinator, execution: &Execution, at_ms: u64) -> Run {
             0
         },
     }
+}
+
+pub(super) fn assigned(home: &Coordinator, task: &str) -> bool {
+    orbist_trace::skip!("Include remote reservations before the first provider event");
+    live(home).any(|(id, _)| id.task_id.0 == task)
+}
+
+pub(super) fn account_busy(home: &Coordinator, account: &str) -> bool {
+    orbist_trace::skip!("Count the signed account identity, never a masked display label");
+    live(home).any(|(_, run)| run.order.profile.account == account)
 }
 
 fn live(home: &Coordinator) -> impl Iterator<Item = (&AttemptRef, &Execution)> {
@@ -1427,6 +1446,20 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
             continue;
         };
         let task = &id.task_id.0;
+        if execution.events.iter().any(|ev| ev.started.is_some()) {
+            let account = execution.order.profile.account.clone();
+            let tokens = execution.events.last().map_or(0, |ev| ev.tokens);
+            let charge = format!("{task}/worker/{}", id.attempt_id.0);
+            let billed = execution.events.last().and_then(|ev| ev.billed_micros);
+            if tokens == 0 && billed.is_none() {
+                execution::record_usage(&mut Journal(home), &account, &charge, None)?;
+            } else {
+                execution::observe_spend(&mut Journal(home), &account, &charge, tokens, billed)?;
+            }
+        }
+        let Some(execution) = home.assignment(&id).and_then(|a| a.execution.as_deref()) else {
+            continue;
+        };
         let mut run = presentation(home, execution, now_ms);
         match home.check_caller(task) {
             Err(Refusal::Revoked) => {

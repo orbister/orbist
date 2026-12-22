@@ -44,7 +44,7 @@ pub use host::{
     Order, Run, RunState, Setup, admit_workspace, choose_login, dispatch_recovery, drive,
     drive_checked, login_mode, monitor_budget, note_session, observation, prepare_runs,
     publish_report, queue_run, recover_runs, resume_pools, review_available, runs, scrubbed,
-    settle_run, switch_held_account, system_logins, task_of,
+    settle_run, spending_hold, switch_held_account, system_logins, task_of,
 };
 pub use journal::Journal;
 pub use projects::{

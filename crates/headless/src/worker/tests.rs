@@ -1926,69 +1926,75 @@ fn verified_diagnostics_controls_worker_health_trace() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn worker_budget_reads_its_own_limit_and_receipts_after_restart() -> TestResult {
-    let temp = tempfile::tempdir()?;
-    let profile = Profile {
-        project: 7,
-        repository: "repo".into(),
-        revision: 1,
-        driver: "codex".into(),
-        account: "system-codex".into(),
-        grants: vec!["read".to_owned()],
-    };
-    let programs = Programs::none();
-    let node = TestFleet::worker_node();
-    let mut worker = Worker::open(temp.path(), &programs, &node)?;
-    assert!(worker.pool_available(&profile)?);
-    execution::limits::configure(
-        &mut worker.pools,
-        None,
-        &execution::limits::Limits {
-            ask_above_micros: Some(100),
-            ..Default::default()
-        },
-    )?;
-    execution::spend_reported_at(&mut worker.pools, "prior", "receipt", 9, 100, 1)?;
-    drop(worker);
-    let worker = Worker::open(temp.path(), &programs, &node)?;
-    assert!(!worker.pool_available(&profile)?);
-    let other = Worker::open(&temp.path().join("other"), &programs, &node)?;
-    assert!(other.pool_available(&profile)?);
-    Ok(())
-}
-
 #[cfg(unix)]
 #[tokio::test]
-async fn worker_budget_stops_the_provider_and_blocks_restart_until_raised() -> TestResult {
-    let (mut crash, mut worker, mut device) =
-        CrashLoop::launched_with(counting_blocking_claude_script).await?;
-    crash.await_session(&mut worker, &mut device)?;
-    ack(&mut worker, &mut device, &crash.order.attempt, 1)?;
-    execution::spend_reported_at(&mut worker.pools, "other", "prior", 10, 80, 1)?;
-    let set = |worker: &mut Worker, limit| {
-        execution::limits::configure(
-            &mut worker.pools,
-            None,
-            &execution::limits::Limits {
-                ask_above_micros: Some(limit),
-                ..Default::default()
+async fn settings_budget_holds_before_worker_dispatch_and_signs_only_the_remainder() -> TestResult {
+    use orbist_engine::work;
+    use orbist_protocol::{Capture, Command as WorkCommand, LocalReply, LocalRequest, RequestId};
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let (mut fleet, mut device, mut worker, _) = offered_order(root).await?;
+    let home = &mut fleet.coordinator;
+    let repo = root.join("repo");
+    let id = work::register(home, &repo, std::slice::from_ref(&repo))?;
+    work::create_project(home, id, "app")?;
+    let task = work::submit(
+        home,
+        "captain",
+        &WorkCommand::Ask {
+            request: RequestId("task".into()),
+            target: orbist_domain::projects::NavigationTarget::Project(id),
+            capture: Capture::Typed("build".into()),
+        },
+    )?
+    .ok_or("missing task")?
+    .task;
+    let set = |home: &mut Coordinator, limit: u64| {
+        let reply = crate::settings::answer(
+            home,
+            root,
+            LocalRequest::SetRunLimits {
+                task: None,
+                limits: serde_json::json!({"ask_above_micros":limit}),
             },
-        )
+        );
+        assert!(matches!(reply, LocalReply::Done));
     };
-    set(&mut worker, 80)?;
-    let held = wait_for_event(&mut worker, &mut device, 2000)?;
-    assert_eq!(held.report.status, Status::Blocked);
-    assert!(held.report.summary.contains("Budget reached"));
-    drop(worker);
-    drop(device);
-    let (mut device, mut worker) = crash.restart().await?;
-    assert_eq!(worker.poll(&mut device, 3000)?.profiles, []);
-    assert_eq!(crash.launches()?.len(), 1);
-    set(&mut worker, 100)?;
-    assert_eq!(
-        worker.poll(&mut device, 4000)?.profiles,
-        [crash.order.profile]
+    let programs = Programs::none();
+    let setup = Setup {
+        data: root,
+        programs: &programs,
+    };
+    execution::spend_reported_at(
+        &mut desktop::Journal(home),
+        "prior",
+        &format!("{}/prior", task.0),
+        10,
+        80,
+        1,
+    )?;
+    set(home, 80);
+    desktop::queue_run(home, &task.0)?;
+    assert!(desktop::prepare_runs(home, setup)?.is_empty());
+    assert!(home.assignments().next().is_none());
+    assert!(
+        desktop::runs(home)?
+            .iter()
+            .any(|run| run.detail.contains("Budget reached"))
     );
+    set(home, 100);
+    for _ in 0..2 {
+        assert!(desktop::prepare_runs(home, setup)?.is_empty());
+    }
+    assert_eq!(home.assignments().count(), 1);
+    sync_once(&mut fleet, &mut device, &mut worker, 1050).await?;
+    let entry = worker.runs.values().next().ok_or("missing signed order")?;
+    assert_eq!(
+        entry.limits.as_ref().and_then(|l| l.remaining_micros),
+        Some(20)
+    );
+    assert_eq!(device.executions(), 0);
+    sync_once(&mut fleet, &mut device, &mut worker, 1060).await?;
+    assert_eq!(device.executions(), 1);
     Ok(())
 }

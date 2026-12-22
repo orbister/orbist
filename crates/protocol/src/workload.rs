@@ -21,6 +21,8 @@ pub struct Profile {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunLimits {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_micros: Option<u64>,
     pub silence: u64,
     pub no_progress: u64,
     pub wall_clock: Option<u64>,
@@ -60,6 +62,8 @@ pub struct Started {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Event {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub billed_micros: Option<u64>,
     pub report: Report,
     pub started: Option<Started>,
     pub tokens: u64,

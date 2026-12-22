@@ -1,7 +1,7 @@
 use crate::{journal, work::CommandLimits};
 use orbist_fleet::{Durable, ReplicaError};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -75,14 +75,113 @@ impl BudgetStatus {
     }
 }
 
-pub fn budget_status(journal: &impl Durable, task: &str) -> Result<BudgetStatus, ReplicaError> {
-    orbist_trace::skip!("Read current limits and receipts on the execution host at each admission");
-    let limit = policy(journal, task)?.ask_above_micros;
-    if limit.is_none_or(|value| value == 0) {
-        return Ok(BudgetStatus::Unset);
+#[derive(Debug, PartialEq, Eq)]
+pub struct Budget {
+    pub task: String,
+    pub spent: Option<u64>,
+    pub limit: u64,
+}
+
+impl Budget {
+    #[must_use]
+    pub fn remaining(&self) -> u64 {
+        orbist_trace::skip!("Missing usage grants no further spending");
+        self.spent
+            .map_or(0, |spent| self.limit.saturating_sub(spent))
     }
-    Ok(super::quota::spent_micros(journal)?
-        .map_or(BudgetStatus::Unknown, |spent| check_budget(spent, limit)))
+
+    #[must_use]
+    pub fn status(&self) -> BudgetStatus {
+        orbist_trace::skip!("Report the tightest task or ancestor threshold");
+        self.spent.map_or(BudgetStatus::Unknown, |spent| {
+            check_budget(spent, Some(self.limit))
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct Parent {
+    parent: String,
+}
+
+pub fn budget(journal: &impl Durable, task: &str) -> Result<Option<Budget>, ReplicaError> {
+    orbist_trace::skip!("Resolve each ancestor's allowance against its entire subtree");
+    let prefix = "desktop/origin/";
+    let mut current = task.to_owned();
+    let mut seen = BTreeSet::new();
+    let mut result: Option<Budget> = None;
+    loop {
+        if !seen.insert(current.clone()) {
+            return Err(ReplicaError::Contested);
+        }
+        if let Some(limit) = policy(journal, &current)?
+            .ask_above_micros
+            .filter(|v| *v > 0)
+        {
+            let links = journal::entries_in::<Parent>(journal, prefix)?;
+            let mut family = BTreeSet::from([current.clone()]);
+            loop {
+                let before = family.len();
+                for (key, link) in &links {
+                    if family.contains(&link.parent) {
+                        family.insert(key[prefix.len()..].to_owned());
+                    }
+                }
+                if family.len() == before {
+                    break;
+                }
+            }
+            let spent = super::quota::spent_micros(journal, &family)?;
+            let candidate = Budget {
+                task: current.clone(),
+                spent,
+                limit,
+            };
+            if result
+                .as_ref()
+                .is_none_or(|b| candidate.remaining() < b.remaining())
+            {
+                result = Some(candidate);
+            }
+        }
+        let Some(parent) = journal::read::<Parent>(journal, &format!("{prefix}{current}"))? else {
+            break;
+        };
+        current = parent.parent;
+    }
+    Ok(result)
+}
+
+pub fn allow_more(
+    journal: &mut impl Durable,
+    task: &str,
+    expected: u64,
+    spent: u64,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Revalidate the exact held receipt and reject duplicate card actions");
+    let Some(held) = budget(journal, task)? else {
+        return Ok(false);
+    };
+    if held.limit != expected || held.spent != Some(spent) || spent < expected {
+        return Ok(false);
+    }
+    let Some(raised) = spent.checked_add(expected) else {
+        return Ok(false);
+    };
+    let mut settings = policy(journal, &held.task)?;
+    settings.ask_above_micros = Some(raised);
+    configure(journal, Some(&held.task), &settings)?;
+    Ok(true)
+}
+
+pub fn attempt_spend(journal: &impl Durable, attempt: &str) -> Result<Option<u64>, ReplicaError> {
+    orbist_trace::skip!("Read only receipts for the signed worker attempt");
+    super::quota::spent_micros(journal, &BTreeSet::from([attempt.to_owned()]))
+}
+
+pub fn budget_status(journal: &impl Durable, task: &str) -> Result<BudgetStatus, ReplicaError> {
+    orbist_trace::skip!("Check the task and all ancestor spending caps");
+    Ok(budget(journal, task)?.map_or(BudgetStatus::Unset, |b| b.status()))
 }
 
 pub fn parse_budget_usd(raw: &str) -> Result<Option<u64>, &'static str> {
@@ -220,12 +319,7 @@ pub fn policy(journal: &impl Durable, task: &str) -> Result<Limits, ReplicaError
     orbist_trace::skip!("Read policy at dispatch and grant boundaries");
     let mut limits: Limits = journal::read(journal, "limits/default")?.unwrap_or_default();
     if let Some(mut saved) = journal::read::<Limits>(journal, &format!("limits/task/{task}"))? {
-        saved.ask_above_micros = saved
-            .ask_above_micros
-            .into_iter()
-            .chain(limits.ask_above_micros)
-            .filter(|limit| *limit > 0)
-            .min();
+        saved.ask_above_micros = saved.ask_above_micros.or(limits.ask_above_micros);
         return Ok(saved);
     }
     if journal::read::<super::Demand>(journal, &format!("demand/{task}"))?
@@ -269,6 +363,7 @@ pub struct Daily {
 
 #[derive(Clone, Debug)]
 pub enum Observation {
+    Spend(u64, Option<u64>),
     Warning(Option<&'static str>),
     Input(u64),
     Compaction,
@@ -311,7 +406,7 @@ pub fn observe(
             totals.compactions += 1;
             "compaction".into()
         }
-        Observation::Warning(_) => return Ok(()),
+        Observation::Warning(_) | Observation::Spend(..) => return Ok(()),
     };
     totals.entries += 1;
     let index = totals.entries;

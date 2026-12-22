@@ -4,6 +4,19 @@ use orbist_remote::cards::{CardChange, MachineCards, Unservable};
 
 use crate::card::{Card, Chip, Hotkey, primary, secondary};
 
+pub(super) fn budget_card(id: &str) -> Option<(u64, Option<u64>, &str)> {
+    orbist_trace::skip!("Read the versioned task threshold from the Attention card");
+    let mut parts = id.strip_prefix("budget/")?.splitn(4, '/');
+    let limit = parts.next()?.parse().ok()?;
+    let spent = match parts.next()? {
+        "unknown" => None,
+        value => Some(value.parse().ok()?),
+    };
+    let owner = parts.next()?;
+    parts.next()?;
+    Some((limit, spent, owner))
+}
+
 fn localized_lead(row: &CardView) -> Option<String> {
     orbist_trace::skip!("Formats known engine card messages without changing the wire data");
     if row.kind == CardKind::Attention
@@ -83,6 +96,34 @@ pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
         }
         CardKind::Attention if row.id.starts_with("checkpoint/") => {
             card(Chip::Attention).action(primary("Retry"))
+        }
+        CardKind::Attention if row.id.starts_with("budget/") => {
+            let Some((limit, spent, owner)) = budget_card(&row.id) else {
+                return card(Chip::Attention);
+            };
+            let amount = orbist_engine::execution::limits::format_budget_usd(limit);
+            let mut rendered = if let Some(used) = spent {
+                let used = orbist_engine::execution::limits::format_budget_usd(used);
+                card(Chip::Attention)
+                    .lead(&tr!(
+                        "Budget reached for {task} · ${spent} of ${limit} · Limits",
+                        task = owner,
+                        spent = used,
+                        limit = amount
+                    ))
+                    .action(primary(&tr!("Allow ${amount} more", amount = amount)))
+                    .action(secondary(tr!("Change limit"), Hotkey::None))
+            } else {
+                card(Chip::Attention)
+                    .lead(&tr!(
+                        "Usage unknown for {task} · limit ${limit}",
+                        task = owner,
+                        limit = amount
+                    ))
+                    .action(primary(tr!("Change limit")))
+            };
+            rendered = rendered.action(secondary(tr!("Stop"), Hotkey::None));
+            rendered
         }
         CardKind::Attention if row.id.starts_with("pool/") => {
             let mut rendered = card(Chip::Attention);

@@ -128,6 +128,7 @@ macro_rules! operation_only {
             | Request::SetInventoryPush { .. }
             | Request::StoreCredential { .. }
             | Request::SaveSystem1Token { .. }
+            | Request::AllowTaskSpend { .. }
             | Request::SwitchHeldAccount { .. }
             | Request::PiKey { .. }
             | Request::CustomEndpoint { .. }

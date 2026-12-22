@@ -145,6 +145,11 @@ pub enum LocalRequest {
         key_name: String,
         value: Credential,
     },
+    AllowTaskSpend {
+        task: String,
+        expected: u64,
+        spent: u64,
+    },
     SwitchHeldAccount {
         task: String,
         account: String,

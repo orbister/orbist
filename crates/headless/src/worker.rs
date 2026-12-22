@@ -63,6 +63,8 @@ struct RunEntry {
     control: RunControl,
     started: Option<Started>,
     tokens: u64,
+    #[serde(default)]
+    billed: Option<u64>,
     workspace: Option<PathBuf>,
     handoff: bool,
     session: Option<String>,
@@ -218,26 +220,27 @@ impl Worker {
         Ok(canonical)
     }
 
-    fn budget_hold(&self, task: &str) -> io::Result<Option<&'static str>> {
-        orbist_trace::skip!(
-            "Consult this worker's receipts and active native turns, not the coordinator's budget"
-        );
-        let status =
-            execution::limits::budget_status(&self.pools, task).map_err(io::Error::other)?;
-        if let Some(reason) = status.hold_reason() {
-            return Ok(Some(reason));
-        }
-        Ok(
-            (status != execution::limits::BudgetStatus::Unset && !self.active.is_empty())
-                .then_some("Budget reserved by another task. Waiting for its usage receipt."),
-        )
+    fn budget_hold(&self, attempt: &AttemptRef) -> io::Result<Option<&'static str>> {
+        orbist_trace::skip!("Use the authenticated remaining allowance for this attempt only");
+        let Some(limit) = self
+            .runs
+            .get(attempt)
+            .and_then(|run| run.limits.as_ref())
+            .and_then(|l| l.remaining_micros)
+        else {
+            return Ok(None);
+        };
+        let spent = execution::limits::attempt_spend(&self.pools, &serde_json::to_string(attempt)?)
+            .map_err(io::Error::other)?;
+        Ok(match spent {
+            None => execution::limits::BudgetStatus::Unknown.hold_reason(),
+            Some(total) if total >= limit => execution::limits::BudgetStatus::Hold.hold_reason(),
+            Some(_) => None,
+        })
     }
 
     fn pool_available(&self, profile: &Profile) -> io::Result<bool> {
         orbist_trace::skip!("Reads pool capacity and records nothing");
-        if self.budget_hold("")?.is_some() {
-            return Ok(false);
-        }
         let pool = if profile.driver == "agy" {
             "antigravity"
         } else {
@@ -286,12 +289,10 @@ impl Worker {
         let mut dirty = self.reconcile_orphans(device)?;
         dirty |= self.drain_updates(device)?;
         dirty |= self.check_withdrawals(device);
-        for (attempt, active) in &mut self.active {
-            if !active.stop.load(Ordering::SeqCst)
-                && let Some(reason) =
-                    execution::limits::budget_status(&self.pools, &attempt.task_id.0)
-                        .map_err(io::Error::other)?
-                        .hold_reason()
+        for attempt in self.active.keys().cloned().collect::<Vec<_>>() {
+            if let Some(reason) = self.budget_hold(&attempt)?
+                && let Some(active) = self.active.get_mut(&attempt)
+                && !active.stop.load(Ordering::SeqCst)
             {
                 active.budget_hold = Some(reason);
                 active.stop.store(true, Ordering::SeqCst);
@@ -469,6 +470,7 @@ impl Worker {
                             control,
                             started: None,
                             tokens: 0,
+                            billed: None,
                             workspace: None,
                             limits: None,
                             handoff: false,
@@ -508,6 +510,7 @@ impl Worker {
                 control: RunControl::new(scope_for(order, &self.node)),
                 started: None,
                 tokens: 0,
+                billed: None,
                 workspace: None,
                 limits: order.limits.clone(),
                 handoff: order.handoff.is_some(),
@@ -556,7 +559,7 @@ impl Worker {
             );
         }
 
-        if let Some(reason) = self.budget_hold(&order.attempt.task_id.0)? {
+        if let Some(reason) = self.budget_hold(&order.attempt)? {
             return self.fail_before_start(device, &order.attempt, digest, reason, false);
         }
         if !self.pool_available(&order.profile)? {
@@ -671,7 +674,7 @@ impl Worker {
         orbist_trace::skip!(
             "Spawns under the launch approval; start_process and resume_orphan record the launch"
         );
-        if let Some(reason) = self.budget_hold(&order.attempt.task_id.0)? {
+        if let Some(reason) = self.budget_hold(&order.attempt)? {
             return Err(io::Error::other(reason));
         }
         let entry = self
@@ -885,7 +888,7 @@ impl Worker {
                     )?;
                 }
                 Lifecycle::Running => {
-                    if !stop_requested && self.budget_hold(&attempt.task_id.0)?.is_some() {
+                    if !stop_requested && self.budget_hold(&attempt)?.is_some() {
                         continue;
                     }
                     let failure = if stop_requested {
@@ -926,6 +929,22 @@ impl Worker {
         while let Ok(update) = self.updates_rx.try_recv() {
             dirty = true;
             match update {
+                RunUpdate::Spend(attempt, tokens, billed) => {
+                    if let Some(entry) = self.runs.get_mut(&attempt)
+                        && let Some(profile) = &entry.profile
+                    {
+                        entry.tokens = entry.tokens.max(tokens);
+                        entry.billed = billed.or(entry.billed);
+                        execution::observe_spend(
+                            &mut self.pools,
+                            &profile.account,
+                            &serde_json::to_string(&attempt)?,
+                            tokens,
+                            billed,
+                        )
+                        .map_err(io::Error::other)?;
+                    }
+                }
                 RunUpdate::Session { attempt, session } => {
                     if let Some(entry) = self.runs.get_mut(&attempt) {
                         entry.session = Some(session);
@@ -999,12 +1018,7 @@ impl Worker {
             {
                 execution::spend(&mut self.pools, &profile.account, &charge, turn.tokens)
                     .map_err(io::Error::other)?;
-            } else if budget_hold.is_none()
-                && execution::limits::policy(&self.pools, &attempt.task_id.0)
-                    .map_err(io::Error::other)?
-                    .ask_above_micros
-                    .is_some()
-            {
+            } else {
                 execution::record_usage(&mut self.pools, &profile.account, &charge, None)
                     .map_err(io::Error::other)?;
             }
@@ -1023,7 +1037,7 @@ impl Worker {
         };
         self.finish_order(device, attempt, digest, attempt_state)?;
         if let Some(entry) = self.runs.get_mut(attempt) {
-            entry.tokens = tokens;
+            entry.tokens = entry.tokens.max(tokens);
             entry.lifecycle = Lifecycle::Finished;
             drop(entry.control.record(status, summary));
         }
@@ -1077,12 +1091,14 @@ impl Worker {
                 let started = (report.status == Status::Started)
                     .then(|| entry.started.clone())
                     .flatten();
-                let tokens = if report.status == Status::Completed {
-                    entry.tokens
-                } else {
-                    0
-                };
+                let tokens =
+                    if entry.lifecycle == Lifecycle::Finished && report.status != Status::Started {
+                        entry.tokens
+                    } else {
+                        0
+                    };
                 return Some(Event {
+                    billed_micros: entry.billed,
                     report: report.clone(),
                     started,
                     tokens,

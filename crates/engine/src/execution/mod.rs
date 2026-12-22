@@ -124,9 +124,9 @@ pub(crate) use quota::shared_run_charged;
 pub use quota::{
     Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing,
     account_token_totals, admit_shared_run, allowance, apply_reading, charges, mark_stale,
-    quota_as_of, quota_ttl_ms, record_system1, record_token_usage, record_usage, refresh_quota,
-    report_quota, reset_allowance, set_price, spend, spend_at, spend_reported_at, standing,
-    take_reading, token_breakdown, unresolved_usage,
+    observe_spend, quota_as_of, quota_ttl_ms, record_system1, record_token_usage, record_usage,
+    refresh_quota, report_quota, reset_allowance, set_price, spend, spend_at, spend_reported_at,
+    standing, take_reading, token_breakdown, unresolved_usage,
 };
 pub(crate) use quota::{Stamp, account_spend, project_spend};
 pub use quota_readers::{

@@ -2123,8 +2123,8 @@ fn limits(
                                 .child(tr!("Ask before a task spends more than")),
                         )
                         .child(
-                            label(tr!("On this computer · warns at 80%, holds at 100%")).child(
-                                quiet(tr!("On this computer · warns at 80%, holds at 100%")),
+                            label(tr!("Per task including children · warns at 80%, holds at 100%. A turn can exceed the limit before cost is reported.")).child(
+                                quiet(tr!("Per task including children · warns at 80%, holds at 100%. A turn can exceed the limit before cost is reported.")),
                             ),
                         ),
                 )

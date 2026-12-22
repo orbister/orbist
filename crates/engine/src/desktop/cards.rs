@@ -124,7 +124,22 @@ fn hold_cards(
             || r.detail.starts_with("Allowance ")
             || (r.state == RunState::Waiting && super::host::budget_detail(&r.detail))
     }) {
-        add(CardKind::Attention, "held", run.detail.clone());
+        if run.detail.starts_with("Budget ")
+            && let Some(budget) = execution::limits::budget(journal, &task.0)?
+            && budget.remaining() == 0
+        {
+            let spent = budget
+                .spent
+                .map_or_else(|| "unknown".to_owned(), |v| v.to_string());
+            let key = format!("budget/{}/{spent}/{}", budget.limit, budget.task);
+            add(
+                CardKind::Attention,
+                &key,
+                format!("{} · {}", budget.task, run.detail),
+            );
+        } else {
+            add(CardKind::Attention, "held", run.detail.clone());
+        }
     }
     Ok(())
 }

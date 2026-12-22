@@ -1171,7 +1171,7 @@ fn settings_budget_holds_a_real_task_and_clearing_it_releases_the_turn(cx: &mut 
         orbist_engine::execution::spend_reported_at(
             &mut desktop::Journal(engine),
             "system-claude",
-            "prior",
+            "t1/prior",
             40,
             5_000_000,
             1,

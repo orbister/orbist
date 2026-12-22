@@ -1350,6 +1350,20 @@ impl Service {
             LocalRequest::Retry { task } => retry(home, &task),
             LocalRequest::Stop { task } => self.stop(home, &task),
             LocalRequest::Steer { task, message } => steer(home, &task, &message),
+            LocalRequest::AllowTaskSpend {
+                task,
+                expected,
+                spent,
+            } => match execution::limits::allow_more(
+                &mut desktop::Journal(home),
+                &task,
+                expected,
+                spent,
+            ) {
+                Ok(true) => LocalReply::Done,
+                Ok(false) => refused(&"Budget changed. Refresh the task."),
+                Err(error) => refused(&error),
+            },
             LocalRequest::SwitchHeldAccount { task, account } => {
                 match desktop::switch_held_account(home, &task, &account, view::millis() / 1000) {
                     Ok(true) => LocalReply::Done,
