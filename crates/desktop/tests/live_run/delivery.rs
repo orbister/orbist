@@ -430,13 +430,14 @@ fn failed_batch_member_stays_held_while_its_sibling_lands() {
     await_state(&home, |w| {
         w.deck("project/1")
             .iter()
-            .any(|c| c.lead.contains("Checks failed"))
+            .any(|c| c.lead.contains("Forge unavailable; checks not reported"))
     });
     fs::remove_file(dir.path().join("bin/gh.fail")).expect("next check green");
     assert!(LiveWorkspace::new(Rc::clone(&home)).ask("project/1", "second"));
     await_state(&home, |w| {
         let deck = w.deck("project/1");
-        deck.iter().any(|c| c.lead.contains("Checks failed"))
+        deck.iter()
+            .any(|c| c.lead.contains("Forge unavailable; checks not reported"))
             && deck.iter().any(|c| c.lead.contains("Merged · aaaaa"))
     });
     assert_eq!(home.projects()[0].batch.len(), 2);
