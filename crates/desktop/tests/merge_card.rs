@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use common::{laid_out, open_cards, open_with, press, primary_key, seen};
-use gpui::{Bounds, Entity, Size, TestAppContext, VisualTestContext, WindowBounds, WindowOptions, point, px, size};
+use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 use image::{Rgba, RgbaImage};
 use orbist_desktop::card::Card;
 use orbist_desktop::cases;
@@ -16,7 +16,7 @@ use orbist_desktop::merge_card::{ComparisonImages, RiskProfile};
 use orbist_desktop::model::Workspace;
 use orbist_desktop::picture_viewer::decode_image_file;
 use orbist_desktop::session::Stage;
-use orbist_desktop::ui::{self, Motion, Shell};
+use orbist_desktop::ui::Shell;
 use orbist_domain::{projects::ProjectId, tasks::TaskId};
 use orbist_engine::execution::forge::live::{Release, Step};
 use orbist_protocol::{CardKind, CardView, MergeCardView, MergeFileView};
@@ -96,25 +96,10 @@ fn open_sized(
     width: f32,
     height: f32,
 ) -> (Entity<Shell>, &mut VisualTestContext) {
-    cx.update(ui::init);
-    let workspace: Rc<dyn Workspace> = Rc::new(FixtureWorkspace::with_cards(cards));
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-            point(px(0.0), px(0.0)),
-            size(px(width), px(height)),
-        ))),
-        ..WindowOptions::default()
-    };
-    let (shell, cx) = cx
-        .add_window_with_options(options, |window, cx| {
-            Shell::new(workspace, Motion::Frozen(0.0), window, cx)
-        })
-        .expect("open sized window");
-    let handle = shell;
-    let cx = cx;
-    handle.update(cx, |shell, cx| shell.open_cards(cx));
+    let (shell, cx) = open_cards(cx, cards);
+    cx.simulate_resize(size(px(width), px(height)));
     cx.run_until_parked();
-    (handle, cx)
+    (shell, cx)
 }
 
 #[gpui::test]
@@ -142,7 +127,10 @@ fn full_delivery_record_renders_real_facts_and_no_invented_figures(cx: &mut Test
     assert!(spoken.contains("Lines: +50 -7"), "spoken={spoken}");
     assert!(spoken.contains("Checks: 11 / 12"), "spoken={spoken}");
     assert!(spoken.contains("Target: main"), "spoken={spoken}");
-    assert!(spoken.contains("Revision: abcdef1234567890"), "spoken={spoken}");
+    assert!(
+        spoken.contains("Revision: abcdef1234567890"),
+        "spoken={spoken}"
+    );
     assert!(
         spoken.contains("Commit author: Ada Lovelace <ada@example.com>"),
         "spoken={spoken}"
@@ -164,7 +152,9 @@ fn full_delivery_record_renders_real_facts_and_no_invented_figures(cx: &mut Test
         "missing risk must not draw a radar"
     );
     assert!(
-        !items.iter().any(|(label, _)| label == "Before" || label == "After"),
+        !items
+            .iter()
+            .any(|(label, _)| label == "Before" || label == "After"),
         "missing images must not draw before/after"
     );
 }
@@ -224,7 +214,11 @@ fn empty_merge_card_shows_not_reported_everywhere_and_no_figures(cx: &mut TestAp
     assert!(seen(cx, "Checks: Not reported"));
     assert!(seen(cx, "Target: Not reported"));
     assert!(!items.iter().any(|(label, _)| label.contains("Risk radar")));
-    assert!(!items.iter().any(|(label, _)| label == "Before" || label == "After"));
+    assert!(
+        !items
+            .iter()
+            .any(|(label, _)| label == "Before" || label == "After")
+    );
 
     let bare = CardView {
         id: "merge/none".to_owned(),
@@ -242,14 +236,32 @@ fn empty_merge_card_shows_not_reported_everywhere_and_no_figures(cx: &mut TestAp
 
 #[gpui::test]
 fn radar_renders_only_when_every_axis_is_reported(cx: &mut TestAppContext) {
-    assert!(RiskProfile::validated("Codex", [Some(0.2), Some(0.4), None, Some(0.6), Some(0.8)]).is_none());
+    assert!(
+        RiskProfile::validated("Codex", [Some(0.2), Some(0.4), None, Some(0.6), Some(0.8)])
+            .is_none()
+    );
     assert!(RiskProfile::validated("", [Some(0.2); 5]).is_none());
-    assert!(RiskProfile::validated("Codex", [Some(1.2), Some(0.2), Some(0.2), Some(0.2), Some(0.2)]).is_none());
-    assert!(RiskProfile::validated("Codex", [Some(f32::NAN), Some(0.2), Some(0.2), Some(0.2), Some(0.2)]).is_none());
+    assert!(
+        RiskProfile::validated(
+            "Codex",
+            [Some(1.2), Some(0.2), Some(0.2), Some(0.2), Some(0.2)]
+        )
+        .is_none()
+    );
+    assert!(
+        RiskProfile::validated(
+            "Codex",
+            [Some(f32::NAN), Some(0.2), Some(0.2), Some(0.2), Some(0.2)]
+        )
+        .is_none()
+    );
 
     let mut card = cases::merge();
     let merge = card.merge.as_mut().expect("fixture merge data");
-    merge.risk = RiskProfile::validated("Codex", [Some(0.2), Some(0.4), Some(0.3), Some(0.7), Some(0.1)]);
+    merge.risk = RiskProfile::validated(
+        "Codex",
+        [Some(0.2), Some(0.4), Some(0.3), Some(0.7), Some(0.1)],
+    );
     assert!(merge.risk.is_some());
 
     let (_, cx) = open_cards(cx, vec![card]);
@@ -332,17 +344,17 @@ impl Workspace for SeededArtifactWorkspace {
     fn quotas(&self) -> &[orbist_desktop::model::Quota] {
         self.inner.quotas()
     }
-    fn computer(&self) -> &'static str {
+    fn computer(&self) -> &str {
         self.inner.computer()
     }
-    fn cards(&self, mate: &str) -> Vec<Card> {
-        self.inner.cards(mate)
+    fn needs_first_run(&self) -> bool {
+        self.inner.needs_first_run()
     }
     fn artifact_path(&self, _mate: &str, name: &str) -> Option<PathBuf> {
         let candidate = self.dir.join(name);
         candidate.is_file().then_some(candidate)
     }
-    fn sources(&self) -> &dyn orbist_desktop::sources::Sources {
+    fn sources(&self) -> &dyn orbist_desktop::sources::SettingsSources {
         self.inner.sources()
     }
 }
@@ -369,8 +381,10 @@ fn viewer_decodes_seeded_png_and_falls_back_for_corrupt_file(cx: &mut TestAppCon
     });
     let (shell, cx) = open_with(cx, ws);
     press(cx, &primary_key("j"));
-    shell.update(cx, |shell, cx| {
-        shell.show_stage(Stage::Viewer(0), cx.window_mut(), cx);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_stage(Stage::Viewer(0), window, cx);
+        });
     });
     cx.run_until_parked();
     assert!(!seen(cx, "Signing material untouched"));
@@ -378,14 +392,16 @@ fn viewer_decodes_seeded_png_and_falls_back_for_corrupt_file(cx: &mut TestAppCon
     assert!(seen(cx, "16 × 12"));
 
     // Fit and Actual size must set distinct zoom modes.
-    common::click(cx, &format!("Fit, 0"));
+    common::click(cx, "Fit, 0");
     shell.read_with(cx, |shell, _| assert_eq!(shell.zoom(), 0));
-    common::click(cx, &format!("Actual size, 1"));
+    common::click(cx, "Actual size, 1");
     shell.read_with(cx, |shell, _| assert_eq!(shell.zoom(), 100));
 
     // Switch to corrupt file => explicit fallback with Open file.
-    shell.update(cx, |shell, cx| {
-        shell.show_stage(Stage::Viewer(1), cx.window_mut(), cx);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_stage(Stage::Viewer(1), window, cx);
+        });
     });
     cx.run_until_parked();
     assert!(seen(cx, "Preview not available"));
@@ -395,7 +411,6 @@ fn viewer_decodes_seeded_png_and_falls_back_for_corrupt_file(cx: &mut TestAppCon
 
 #[gpui::test]
 fn merge_card_stays_within_bounds_across_scales_locales_and_sizes(cx: &mut TestAppContext) {
-    let original = orbist_desktop::locale::current();
     for language in ["English", "Deutsch", "العربية"] {
         choose(language);
         for (width, height) in [(1440.0, 900.0), (1000.0, 700.0)] {
@@ -406,8 +421,10 @@ fn merge_card_stays_within_bounds_across_scales_locales_and_sizes(cx: &mut TestA
                     [Some(0.2), Some(0.5), Some(0.3), Some(0.8), Some(0.1)],
                 );
                 let (shell, cx) = open_sized(cx, vec![card], width, height);
-                shell.update(cx, |shell, cx| {
-                    shell.set_scale(Scale::Percent(scale), cx.window_mut(), cx);
+                cx.update(|window, cx| {
+                    shell.update(cx, |shell, cx| {
+                        shell.set_scale(Scale::Percent(scale), window, cx);
+                    });
                 });
                 cx.run_until_parked();
                 let items = laid_out(cx);
@@ -425,5 +442,5 @@ fn merge_card_stays_within_bounds_across_scales_locales_and_sizes(cx: &mut TestA
             }
         }
     }
-    choose(original);
+    choose("English");
 }

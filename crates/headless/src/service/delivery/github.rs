@@ -112,7 +112,8 @@ impl Job {
                     )
             })
             .collect();
-        let (passed, total) = orbist_engine::execution::forge::live::summarize_check_outcomes(&outcomes);
+        let (passed, total) =
+            orbist_engine::execution::forge::live::summarize_check_outcomes(&outcomes);
         Some((head_ok && passed == total, passed, total))
     }
 

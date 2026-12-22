@@ -224,7 +224,7 @@ pub fn task_cards(
             risk: None,
             command: None,
             merge: Some(MergeCardView {
-                review_revision: Some(review.revision),
+                review_revision: Some(review.revision.to_string()),
                 ..MergeCardView::default()
             }),
         });

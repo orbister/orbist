@@ -70,7 +70,5 @@ pub fn open_file(path: &Path) -> Result<(), String> {
         c.arg(path);
         c
     };
-    cmd.spawn()
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+    cmd.spawn().map(|_| ()).map_err(|error| error.to_string())
 }

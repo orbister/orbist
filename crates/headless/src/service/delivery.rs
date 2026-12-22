@@ -65,7 +65,8 @@ pub(super) fn stage(home: &mut Coordinator, task: &str) -> Result<(), ReplicaErr
         return Ok(());
     }
     let repo = github::repository(&project.folder).unwrap_or_default();
-    let target_branch = git(&project.folder, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default();
+    let target_branch =
+        git(&project.folder, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default();
     let files = git(
         &run.directory,
         &["diff", "--numstat", &format!("{base}...{head}")],
@@ -279,7 +280,11 @@ impl Job {
                     match self.check_rollup(r) {
                         Some((ok, pr_passed, pr_total)) => {
                             let base_passed = u32::from(diff_ok);
-                            (ok, pr_passed.saturating_add(base_passed), pr_total.saturating_add(1))
+                            (
+                                ok,
+                                pr_passed.saturating_add(base_passed),
+                                pr_total.saturating_add(1),
+                            )
                         }
                         None => (false, u32::from(diff_ok), 1),
                     }

@@ -297,7 +297,11 @@ pub fn before_after(images: &ComparisonImages) -> Option<AnyElement> {
             .flex()
             .items_center()
             .justify_center()
-            .child(img(decoded.render).size_full().object_fit(ObjectFit::Contain))
+            .child(
+                img(decoded.render)
+                    .size_full()
+                    .object_fit(ObjectFit::Contain),
+            )
     };
     Some(
         div()
@@ -325,8 +329,7 @@ pub fn before_after(images: &ComparisonImages) -> Option<AnyElement> {
                             .child(mono(tr!("Before"), 10.5)),
                     )
                     .child(
-                        control("after", Role::Label, tr!("After"))
-                            .child(mono(tr!("After"), 10.5)),
+                        control("after", Role::Label, tr!("After")).child(mono(tr!("After"), 10.5)),
                     ),
             )
             .into_any_element(),

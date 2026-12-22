@@ -101,7 +101,11 @@ fn card_state(name: &str) -> Option<State> {
                 merge: Some(orbist_protocol::MergeCardView::default()),
             };
             cards(
-                vec![crate::live::render_card(&row, "Choose pairing scope", "task-empty")],
+                vec![crate::live::render_card(
+                    &row,
+                    "Choose pairing scope",
+                    "task-empty",
+                )],
                 None,
             )
         }

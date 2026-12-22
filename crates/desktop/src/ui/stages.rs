@@ -2091,10 +2091,7 @@ pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     frame(vec![header, body])
 }
 
-fn preview_fallback(
-    path: Option<std::path::PathBuf>,
-    cx: &mut Context<Shell>,
-) -> gpui::Div {
+fn preview_fallback(path: Option<std::path::PathBuf>, cx: &mut Context<Shell>) -> gpui::Div {
     orbist_trace::skip!("Shows explicit unavailable fallback when an image cannot be decoded");
     let open = path.map(|path| {
         button("viewer-open-file", tr!("Open file"))
@@ -2118,10 +2115,14 @@ fn preview_fallback(
         .justify_center()
         .gap(px(10.0))
         .child(
-            control("preview-unavailable", Role::Label, tr!("Preview not available"))
-                .text_size(size_of(13.5))
-                .text_color(theme::muted())
-                .child(tr!("Preview not available")),
+            control(
+                "preview-unavailable",
+                Role::Label,
+                tr!("Preview not available"),
+            )
+            .text_size(size_of(13.5))
+            .text_color(theme::muted())
+            .child(tr!("Preview not available")),
         )
         .children(open)
 }

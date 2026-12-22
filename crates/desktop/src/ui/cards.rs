@@ -430,19 +430,17 @@ fn merge_columns(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> gpui::D
                 .children(provenance),
         )
         .child(
-            column(tr!("What changed"))
-                .min_w(px(180.0))
-                .child(
-                    control(
-                        "figure",
-                        Role::Figure,
-                        tr!("Figure: {a0}", a0 = card.figure.kind()),
-                    )
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .children(what_changed),
-                ),
+            column(tr!("What changed")).min_w(px(180.0)).child(
+                control(
+                    "figure",
+                    Role::Figure,
+                    tr!("Figure: {a0}", a0 = card.figure.kind()),
+                )
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .children(what_changed),
+            ),
         )
         .children(comparison.map(|preview| {
             column(tr!("Before / After"))

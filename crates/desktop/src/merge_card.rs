@@ -4,13 +4,7 @@ use orbist_protocol::{MergeCardView, MergeFileView};
 
 use crate::card::{Fact, Tone, fact};
 
-pub const RISK_AXES: [&str; 5] = [
-    "Behavior",
-    "Blast radius",
-    "Reversibility",
-    "Tests",
-    "Data",
-];
+pub const RISK_AXES: [&str; 5] = ["Behavior", "Blast radius", "Reversibility", "Tests", "Data"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RiskProfile {
@@ -109,9 +103,7 @@ pub struct MergeData {
 }
 
 fn clean(value: Option<String>) -> Option<String> {
-    value
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
+    value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
 }
 
 impl MergeData {
