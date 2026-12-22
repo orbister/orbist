@@ -272,7 +272,53 @@ fn answer(lines: &Receiver<String>, id: u64, deadline: Instant) -> Option<Value>
     }
 }
 
-fn converse(server: &mut Child, method: &str, params: &Value, patience: Duration) -> Option<Value> {
+fn call(server: &Path, command: &[String], tool: &str, arguments: &Value) -> Option<String> {
+    orbist_trace::skip!("The effect journal records the admitted MCP call");
+    let reply = mcp_request(
+        server,
+        command,
+        "tools/call",
+        &json!({"name":tool,"arguments":arguments}),
+        MCP_PATIENCE,
+    )?;
+    reply
+        .get("result")
+        .or_else(|| reply.get("error"))
+        .map(Value::to_string)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpTransportError {
+    MissingExecutable,
+    MissingDependency,
+    Unreachable,
+}
+
+#[must_use]
+pub fn mcp_executable_state(server: &Path) -> crate::work::ExecutableState {
+    orbist_trace::skip!("Read-only local executable availability check");
+    let Ok(meta) = std::fs::metadata(server) else {
+        return crate::work::ExecutableState::MissingFile;
+    };
+    if !meta.is_file() {
+        return crate::work::ExecutableState::MissingFile;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o111 == 0 {
+            return crate::work::ExecutableState::NotExecutable;
+        }
+    }
+    crate::work::ExecutableState::Available
+}
+
+fn converse_checked(
+    server: &mut Child,
+    method: &str,
+    params: &Value,
+    patience: Duration,
+) -> Option<Value> {
     orbist_trace::skip!("MCP transport carries private tool arguments and responses");
     let stdout = server.stdout.take()?;
     let (sender, lines) = mpsc::sync_channel(8);
@@ -295,7 +341,11 @@ fn converse(server: &mut Child, method: &str, params: &Value, patience: Duration
             "clientInfo": {"name": "orbist", "version": env!("CARGO_PKG_VERSION")},
         }}),
     )?;
-    answer(&lines, 1, deadline)?.get("result")?;
+    let init = answer(&lines, 1, deadline)?;
+    if init.get("error").is_some() {
+        return Some(init);
+    }
+    init.get("result")?;
     send(
         server,
         &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
@@ -307,19 +357,50 @@ fn converse(server: &mut Child, method: &str, params: &Value, patience: Duration
     answer(&lines, 2, deadline)
 }
 
-fn call(server: &Path, command: &[String], tool: &str, arguments: &Value) -> Option<String> {
-    orbist_trace::skip!("The effect journal records the admitted MCP call");
-    let reply = mcp_request(
-        server,
-        command,
-        "tools/call",
-        &json!({"name":tool,"arguments":arguments}),
-        MCP_PATIENCE,
-    )?;
-    reply
-        .get("result")
-        .or_else(|| reply.get("error"))
-        .map(Value::to_string)
+pub fn mcp_request_checked(
+    server: &Path,
+    command: &[String],
+    method: &str,
+    params: &Value,
+    patience: Duration,
+) -> Result<Value, McpTransportError> {
+    orbist_trace::skip!("MCP transport must not trace endpoint configuration");
+    match mcp_executable_state(server) {
+        crate::work::ExecutableState::MissingFile => {
+            return Err(McpTransportError::MissingExecutable);
+        }
+        crate::work::ExecutableState::NotExecutable => {
+            return Err(McpTransportError::MissingDependency);
+        }
+        crate::work::ExecutableState::Available => {}
+    }
+    let mut child = match Command::new(server)
+        .args(command)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) => {
+            return Err(match error.kind() {
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => {
+                    McpTransportError::MissingDependency
+                }
+                _ => McpTransportError::Unreachable,
+            });
+        }
+    };
+    let reply = converse_checked(&mut child, method, params, patience);
+    drop(child.kill());
+    let status = child.wait().ok().and_then(|status| status.code());
+    if let Some(reply) = reply {
+        Ok(reply)
+    } else if matches!(status, Some(126 | 127)) {
+        Err(McpTransportError::MissingDependency)
+    } else {
+        Err(McpTransportError::Unreachable)
+    }
 }
 
 #[must_use]
@@ -331,17 +412,7 @@ pub fn mcp_request(
     patience: Duration,
 ) -> Option<Value> {
     orbist_trace::skip!("MCP transport must not trace endpoint configuration");
-    let mut child = Command::new(server)
-        .args(command)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let reply = converse(&mut child, method, params, patience);
-    drop(child.kill());
-    drop(child.wait());
-    reply
+    mcp_request_checked(server, command, method, params, patience).ok()
 }
 
 impl Action<'_> {

@@ -2980,7 +2980,7 @@ impl SecretSource for Home {
         }
         let mut reads = vec![0u8; 14];
         let mut scopes = Vec::new();
-        if let Some(vault) = vault {
+        if let Some(vault) = &vault {
             for read in report(vault.history(), "read access history")
                 .into_iter()
                 .rev()
@@ -3000,6 +3000,15 @@ impl SecretSource for Home {
             secrets: secrets
                 .into_iter()
                 .map(|secret| Secret {
+                    available: unlocked
+                        && !secret.protected
+                        && vault.as_ref().is_some_and(|vault| {
+                            *self
+                                .available_secrets
+                                .borrow_mut()
+                                .entry(secret.name.clone())
+                                .or_insert_with(|| vault.contains(&secret.name).unwrap_or(false))
+                        }),
                     name: secret.name,
                     use_note: secret.use_note,
                     protected: secret.protected,
@@ -3010,9 +3019,14 @@ impl SecretSource for Home {
             scopes,
         }
     }
-    fn end_access(&self, name: &str) -> Result<(), String> {
+    fn end_access(&self, name: &str, usage: &str) -> Result<(), String> {
         orbist_trace::skip!("The service records revocation without names");
-        self.credential(LocalRequest::RemoveSecret { name: name.into() })
+        self.credential(LocalRequest::RemoveSecret {
+            name: name.into(),
+            expected_use: Some(usage.into()),
+        })?;
+        self.available_secrets.borrow_mut().remove(name);
+        Ok(())
     }
 
     fn add_secret(&self, name: &str, value: &str) -> Result<(), String> {
@@ -3024,6 +3038,19 @@ impl SecretSource for Home {
         });
         self.check_keyring();
         result
+    }
+    fn replace_secret(&self, name: &str, usage: &str, value: &str) -> Result<(), String> {
+        orbist_trace::skip!("Only a local, confirmed replacement may reach the custodian");
+        orbist_engine::execution::Scrubber::protect(&secrecy::SecretString::from(value.to_owned()));
+        let result = self.credential(LocalRequest::ReplaceCredential {
+            name: name.into(),
+            expected_use: usage.into(),
+            value: orbist_protocol::Credential(value.into()),
+        });
+        self.check_keyring();
+        result.map_err(|_| {
+            tr!("Replacement failed. Check the keyring and review affected uses.").to_owned()
+        })
     }
     fn secret_value(&self, name: &str) -> Option<String> {
         orbist_trace::skip!("Explicit local clipboard disclosure");
@@ -3040,6 +3067,7 @@ impl SecretSource for Home {
     }
     fn check_keyring(&self) {
         orbist_trace::skip!("Refresh only local keyring availability");
+        self.available_secrets.borrow_mut().clear();
         *self.vault_status.borrow_mut() = self.task_vault().map(|vault| vault.status());
     }
     fn delete_history(&self) {
@@ -3058,7 +3086,9 @@ impl SecretSource for Home {
     }
     fn check_secret(&self, name: &str) -> Result<(), String> {
         orbist_trace::skip!("The service records the child check");
+        self.available_secrets.borrow_mut().remove(name);
         self.credential(LocalRequest::CheckSecret { name: name.into() })
+            .map_err(|_| tr!("Unavailable").to_owned())
     }
     fn pi_key(&self, provider: &str, key: String) -> Result<(), String> {
         orbist_trace::skip!("Direct key entry bypasses replay and tracing");
@@ -3090,9 +3120,15 @@ impl IntegrationSource for Home {
         {
             return Err(tr!("Connect on the host computer").to_owned());
         }
-        match self.link.request(request)? {
+        match self
+            .link
+            .request(request)
+            .map_err(|err| orbist_engine::execution::Scrubber::machine_text(&err))?
+        {
             LocalReply::Done => Ok(None),
-            LocalReply::Output(value) => Ok(Some(value.to_string())),
+            LocalReply::Output(value) => Ok(Some(
+                orbist_engine::execution::Scrubber::machine_text(&value.to_string()),
+            )),
             _ => Err(tr!("The Orbist service sent an unexpected reply").to_owned()),
         }
     }
@@ -3108,6 +3144,22 @@ impl IntegrationSource for Home {
                 let status = statuses.iter().find(|status| {
                     status.name == service.name && status.health != work::Health::Disabled
                 });
+                let executable_state = service
+                    .command
+                    .as_deref()
+                    .map(|path| orbist_engine::execution::mcp_executable_state(Path::new(path)));
+                let executable_available =
+                    executable_state.map(|state| state == work::ExecutableState::Available);
+                let local_diagnostic = match executable_state {
+                    Some(work::ExecutableState::MissingFile) => {
+                        Some(work::Diagnostic::MissingExecutable)
+                    }
+                    Some(work::ExecutableState::NotExecutable) => {
+                        Some(work::Diagnostic::MissingDependency)
+                    }
+                    _ => None,
+                };
+                let diagnostic = status.and_then(|s| s.diagnostic).or(local_diagnostic);
                 let server = match (service.command, service.url) {
                     (Some(command), None) => Server::Coordinator {
                         command,
@@ -3120,10 +3172,13 @@ impl IntegrationSource for Home {
                 Integration {
                     signed_in: service.account,
                     healthy: listed.enabled
-                        && status.is_some_and(|status| status.health == work::Health::Ready),
+                        && status.is_some_and(|status| status.health == work::Health::Ready)
+                        && executable_available.unwrap_or(true),
                     checked: status.is_some(),
                     checked_at: status.map(|s| s.at),
                     paused: !listed.enabled,
+                    diagnostic,
+                    executable_available,
                     server,
                     actions: service
                         .actions

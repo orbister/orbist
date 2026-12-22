@@ -67,6 +67,7 @@ impl Shell {
         for field in [
             &self.forms.api_key,
             &self.forms.secret_value,
+            &self.forms.replacement,
             &self.forms.search_api_key,
         ] {
             field.update(cx, |input, cx| input.set_value("", window, cx));
@@ -807,18 +808,27 @@ mod credential_tests {
                 for field in [
                     &shell.forms.api_key,
                     &shell.forms.secret_value,
+                    &shell.forms.replacement,
                     &shell.forms.search_api_key,
                 ] {
                     field.update(cx, |input, cx| input.set_value("sample-key", window, cx));
                 }
-                shell.clear_scoped_secrets(window, cx);
+                shell.pages.tab = SettingsTab::Secrets;
+                shell.select_scoped_device(Some(NodeKey("removed-worker".into())), window, cx);
+                assert!(shell.remote_scope());
+                assert!(shell.scope.config.is_none());
+                assert!(shell.scope.error.is_some());
+                assert!(banner(shell, cx).is_some());
                 for field in [
                     &shell.forms.api_key,
                     &shell.forms.secret_value,
+                    &shell.forms.replacement,
                     &shell.forms.search_api_key,
                 ] {
                     assert!(field.read(cx).value().is_empty());
                 }
+                shell.select_scoped_device(None, window, cx);
+                assert!(!shell.remote_scope());
             });
         });
     }

@@ -72,6 +72,17 @@ impl Scrubber {
         scrub_url_userinfo(&ToolRedaction::default().scrub_text(text))
     }
 
+    #[must_use]
+    pub fn integration_text(text: &str) -> String {
+        use crate::inventory::{VaultCatalog, sanitize::contains_secret_pattern};
+        orbist_trace::skip!("Never record untrusted service labels or output");
+        if contains_secret_pattern(text, &VaultCatalog::default()) {
+            MASK.to_owned()
+        } else {
+            Self::machine_text(text)
+        }
+    }
+
     pub fn new(secrets: impl IntoIterator<Item = SecretString>) -> Result<Self, BuildError> {
         let secrets: Vec<SecretString> = secrets
             .into_iter()

@@ -505,9 +505,31 @@ width = 1280
 height = 1240
 
 [[state]]
+name = "settings-integrations-long"
+width = 1280
+height = 1240
+design = "Settings"
+
+[[state.board]]
+file = "Set-Integrations.dc.html"
+width = 1280
+height = 1240
+
+[[state]]
 name = "settings-secrets"
 width = 1280
 height = 1100
+design = "Settings"
+
+[[state.board]]
+file = "Set-Secrets.dc.html"
+width = 1280
+height = 1100
+
+[[state]]
+name = "settings-secrets-locked-long"
+width = 1280
+height = 1600
 design = "Settings"
 
 [[state.board]]

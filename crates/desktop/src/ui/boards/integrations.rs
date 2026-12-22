@@ -15,6 +15,7 @@ use crate::cues::{Cue, Health};
 use crate::pages::{Intent, PageState};
 use crate::sources::{ForgeBoard, Identity, Integration, Server, SignIn};
 use crate::theme;
+use orbist_engine::work::Diagnostic;
 use orbist_protocol::AccountSignInState;
 
 const CONNECT: [(&str, &str); 10] = [
@@ -35,6 +36,17 @@ fn glyph(integration: &Integration) -> &'static str {
         .iter()
         .find(|(name, _)| *name == integration.name)
         .map_or("integrations", |(_, glyph)| glyph)
+}
+
+fn diagnostic_label(diagnostic: Diagnostic) -> &'static str {
+    orbist_trace::skip!("Static secret-free diagnostic label for integration status");
+    match diagnostic {
+        Diagnostic::MissingExecutable => tr!("Executable missing"),
+        Diagnostic::MissingDependency => tr!("Missing dependency"),
+        Diagnostic::AuthExpired => tr!("Authentication expired"),
+        Diagnostic::NeedsAuthorization => tr!("Needs authorization on this computer"),
+        Diagnostic::Unreachable => tr!("Server unreachable"),
+    }
 }
 
 fn spoken(integration: &Integration) -> (String, String) {
@@ -103,11 +115,101 @@ fn entries(integration: &Integration, cx: &mut Context<Shell>) -> Vec<AnyElement
     .into()
 }
 
+fn recovery_row(integration: &Integration, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    orbist_trace::skip!("Renders inline recovery action for failing integration");
+    if integration.paused {
+        return None;
+    }
+    let diagnostic = integration.diagnostic?;
+    let name = integration.name.clone();
+    let reason = diagnostic_label(diagnostic);
+    let mut line = row(format!("{name}: {reason}"))
+        .flex_wrap()
+        .pl(px(58.0))
+        .pb(px(10.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(size_of(12.5))
+                .text_color(theme::ember())
+                .child(reason),
+        );
+    match diagnostic {
+        Diagnostic::AuthExpired => {
+            let intent = match &integration.server {
+                Server::Addressed { .. } | Server::Coordinator { .. } => {
+                    Intent::EditMcp(name.clone())
+                }
+                Server::Service if name == "GitHub" => Intent::SignIn(SignIn::Forge {
+                    forge: "github".to_owned(),
+                    existing: false,
+                }),
+                Server::Service | Server::Unknown => {
+                    Intent::Ask(tr!("Reconnect {name}", name = name))
+                }
+            };
+            line = line.child(outline(
+                tr!("{name}: Reconnect", name = name),
+                tr!("Reconnect"),
+                intent,
+                cx,
+            ));
+        }
+        Diagnostic::MissingExecutable | Diagnostic::MissingDependency => {
+            line = line
+                .child(outline(
+                    tr!("{name}: Edit command", name = name),
+                    tr!("Edit command"),
+                    Intent::EditMcp(name.clone()),
+                    cx,
+                ))
+                .child(outline(
+                    tr!("{name}: Check now", name = name),
+                    tr!("Check now"),
+                    Intent::CheckIntegration(name),
+                    cx,
+                ));
+        }
+        Diagnostic::NeedsAuthorization => {
+            line = line.child(outline(
+                tr!("{name}: Authorize on this computer", name = name),
+                tr!("Authorize on this computer"),
+                Intent::EditMcp(name),
+                cx,
+            ));
+        }
+        Diagnostic::Unreachable => {
+            line = line.child(outline(
+                tr!("{name}: Check now", name = name),
+                tr!("Check now"),
+                Intent::CheckIntegration(name),
+                cx,
+            ));
+        }
+    }
+    Some(line.into_any_element())
+}
+
 #[allow(clippy::too_many_lines)]
 fn summary(integration: &Integration, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Renders integration controls without recording tool metadata");
     let name = integration.name.clone();
     let (said, mut shown) = spoken(integration);
+    if let Server::Coordinator { host, .. } = &integration.server {
+        if !host.is_empty() {
+            shown.push_str(" · ");
+            shown.push_str(host);
+        }
+        if let Some(available) = integration.executable_available {
+            shown.push_str(" · ");
+            shown.push_str(if available {
+                tr!("Executable available")
+            } else {
+                tr!("Executable missing")
+            });
+        }
+    }
     if !matches!(integration.server, Server::Service)
         && let Some(user) = &integration.signed_in
     {
@@ -181,14 +283,15 @@ fn summary(integration: &Integration, state: &PageState, cx: &mut Context<Shell>
         .child(
             mono(shown, 12.0)
                 .flex_1()
-                .min_w_0()
+                .min_w(px(180.0))
                 .text_color(theme::quiet()),
         )
         .children(command)
         .child(div().flex().gap(px(4.0)).children(dots))
         .child(
             mono(tr!("{on} of {total}", on = on, total = total), 12.0)
-                .w(px(48.0))
+                .flex_none()
+                .whitespace_nowrap()
                 .text_color(theme::quiet()),
         )
         .child(
@@ -230,6 +333,7 @@ fn details(shell: &Shell, integration: &Integration, cx: &mut Context<Shell>) ->
             (tr!("always allowed"), tr!("Always"), theme::quiet())
         };
         row(format!("{}: {spoken}", action.name))
+            .flex_wrap()
             .min_h(px(32.0))
             .py(px(4.0))
             .px(px(0.0))
@@ -238,6 +342,7 @@ fn details(shell: &Shell, integration: &Integration, cx: &mut Context<Shell>) ->
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
                     .text_size(size_of(13.5))
                     .child(action.name.clone()),
             )
@@ -282,6 +387,7 @@ fn details(shell: &Shell, integration: &Integration, cx: &mut Context<Shell>) ->
     };
     let foot = div()
         .flex()
+        .flex_wrap()
         .gap(px(20.0))
         .py(px(8.0))
         .text_size(size_of(13.0))
@@ -336,17 +442,53 @@ fn details(shell: &Shell, integration: &Integration, cx: &mut Context<Shell>) ->
         .into_any_element()
 }
 
-fn connected(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+fn connected(
+    shell: &Shell,
+    board: &ForgeBoard,
+    state: &PageState,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
     orbist_trace::skip!("Renders saved integration details");
-    let rows: Vec<_> = shell
-        .sources()
-        .integrations()
+    let items = shell.sources().integrations();
+    if items.is_empty() && board.connected.is_none() && board.sign_ins.is_empty() {
+        let mut empty = row(tr!("No integrations connected yet"))
+            .flex_wrap()
+            .child(titled(
+                tr!("No integrations connected yet"),
+                tr!(
+                    "Connect GitHub or add an MCP server below to test tools and configure access."
+                ),
+            ));
+        if !board.remote {
+            empty = empty
+                .child(outline(
+                    tr!("Connect GitHub"),
+                    tr!("Connect GitHub"),
+                    Intent::SignIn(SignIn::Forge {
+                        forge: "github".to_owned(),
+                        existing: false,
+                    }),
+                    cx,
+                ))
+                .child(outline(
+                    tr!("Add MCP server"),
+                    tr!("Add MCP server"),
+                    Intent::EditMcp(String::new()),
+                    cx,
+                ));
+        }
+        return card().child(empty).into_any_element();
+    }
+    let rows: Vec<_> = items
         .iter()
         .map(|integration| {
             let mut block = div()
                 .flex()
                 .flex_col()
                 .child(summary(integration, state, cx));
+            if let Some(recovery) = recovery_row(integration, cx) {
+                block = block.child(recovery);
+            }
             if state.shown_command.as_ref() == Some(&integration.name)
                 && let Server::Coordinator { command, .. } = &integration.server
             {
@@ -365,6 +507,7 @@ fn connected(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyEl
             if state.menu.as_ref() == Some(&format!("remove-{name}")) {
                 block = block.child(
                     row(tr!("Remove saved settings for {name}?", name = name))
+                        .flex_wrap()
                         .child(quiet(tr!("Remove saved settings for {name}?", name = name)))
                         .child(outline(
                             tr!("Remove"),
@@ -431,8 +574,9 @@ fn connect(board: &ForgeBoard, cx: &mut Context<Shell>) -> AnyElement {
         tile.justify_start()
             .gap(px(10.0))
             .min_w(px(145.6))
-            .h(px(40.0))
+            .min_h(px(40.0))
             .px(px(12.0))
+            .py(px(6.0))
             .rounded(px(10.0))
             .border_1()
             .border_color(theme::hairline())
@@ -456,8 +600,26 @@ fn forges(board: &ForgeBoard, cx: &mut Context<Shell>) -> Vec<AnyElement> {
             tr!("GitHub"),
             card().child(
                 row(tr!("GitHub: connected as {user}", user = user))
+                    .flex_wrap()
                     .child(icon("branch", 16.0, theme::muted()))
-                    .child(titled(tr!("GitHub"), tr!("as {user}", user = user)))
+                    .child(mark(Cue::health(Health::Healthy), theme::accent(), 8.0))
+                    .child(titled(
+                        tr!("GitHub"),
+                        format!(
+                            "{} · {}",
+                            tr!("as {user}", user = user),
+                            tr!("This computer")
+                        ),
+                    ))
+                    .child(outline(
+                        tr!("GitHub: Reconnect"),
+                        tr!("Reconnect"),
+                        Intent::SignIn(SignIn::Forge {
+                            forge: "github".to_owned(),
+                            existing: false,
+                        }),
+                        cx,
+                    ))
                     .child(
                         outline(
                             tr!("GitHub: Disconnect"),
@@ -478,7 +640,7 @@ fn forges(board: &ForgeBoard, cx: &mut Context<Shell>) -> Vec<AnyElement> {
         );
         let retry = login.state == AccountSignInState::Failed;
         if login.existing || retry {
-            let mut actions = row(tr!("Sign-in options"));
+            let mut actions = row(tr!("Sign-in options")).flex_wrap();
             for (show, label, existing) in [
                 (login.existing, tr!("Use existing gh login"), true),
                 (retry, tr!("Try again"), false),
@@ -523,6 +685,7 @@ fn identity(who: &Identity, cx: &mut Context<Shell>) -> AnyElement {
             a0 = who.name,
             a1 = who.email
         ))
+        .flex_wrap()
         .child(icon("user", 16.0, theme::quiet()))
         .child(titled(who.name.clone(), who.email.clone()))
         .child(edit)
@@ -536,6 +699,7 @@ fn identity(who: &Identity, cx: &mut Context<Shell>) -> AnyElement {
                 all = all
             )
         })
+        .flex_wrap()
         .child(icon("monitor", 16.0, theme::quiet()))
         .child(titled(
             if who.saved_integrations.is_some() {
@@ -554,6 +718,7 @@ fn identity(who: &Identity, cx: &mut Context<Shell>) -> AnyElement {
     let notes = tr!("{a0} notes", a0 = who.notes);
     let inbox = card().child(
         row(tr!("Notes to yourself: {notes}", notes = notes))
+            .flex_wrap()
             .child(icon("inbox", 16.0, theme::quiet()))
             .child(titled(tr!("Notes to yourself"), notes.clone()))
             .child(link(
@@ -570,13 +735,13 @@ fn identity(who: &Identity, cx: &mut Context<Shell>) -> AnyElement {
         .child(
             div()
                 .flex_1()
-                .min_w(px(360.0))
+                .min_w(px(300.0))
                 .child(section(tr!("Commit identity"), mine)),
         )
         .child(
             div()
                 .flex_1()
-                .min_w(px(360.0))
+                .min_w(px(300.0))
                 .child(section(tr!("Orbist inbox"), inbox)),
         )
         .into_any_element()
@@ -590,6 +755,7 @@ fn data(who: &Identity, cx: &mut Context<Shell>) -> AnyElement {
             count = count
         );
         return row(message.clone())
+            .flex_wrap()
             .child(quiet(message))
             .into_any_element();
     }
@@ -602,6 +768,7 @@ fn data(who: &Identity, cx: &mut Context<Shell>) -> AnyElement {
     ]
     .map(|(name, size)| {
         row(format!("{name}: {size}"))
+            .flex_wrap()
             .child(icon("trash", 16.0, theme::lava()))
             .child(titled(name, ""))
             .child(mono(size, 12.0).text_color(theme::quiet()))
@@ -619,46 +786,71 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
     orbist_trace::skip!("Renders the integrations board; sign-in intents record changes");
     let who = shell.sources().identity();
     let board = shell.sources().forge();
-    let mut body = vec![
-        section(tr!("Connected"), connected(shell, state, cx)),
-        section(tr!("Connect"), connect(&board, cx)),
-    ];
+    let mut body = Vec::new();
     if state.menu.as_deref() == Some("mcp") {
-        body.insert(0,section(tr!("MCP server"),card()
-            .child(super::field(tr!("Integration name"),&shell.forms.mcp_name))
-            .child(super::field(tr!("Absolute program path or HTTPS URL"),&shell.forms.endpoint))
-            .child(quiet(tr!("Connect runs the program on this computer or contacts the server. Do not include credentials.")))
-            .child(row(tr!("MCP setup")).child(outline(tr!("Connect MCP"),tr!("Connect"),Intent::SaveMcp,cx)).child(outline(tr!("Cancel"),tr!("Cancel"),Intent::Menu("mcp".into()),cx)))));
+        body.push(section(
+            tr!("MCP server"),
+            card()
+                .child(super::field(tr!("Integration name"), &shell.forms.mcp_name))
+                .child(super::field(
+                    tr!("Absolute program path or HTTPS URL"),
+                    &shell.forms.endpoint,
+                ))
+                .child(quiet(tr!(
+                    "Connect runs the program on this computer or contacts the server. Do not include credentials."
+                )))
+                .child(
+                    row(tr!("MCP setup"))
+                        .flex_wrap()
+                        .child(outline(
+                            tr!("Connect MCP"),
+                            tr!("Connect"),
+                            Intent::SaveMcp,
+                            cx,
+                        ))
+                        .child(outline(
+                            tr!("Cancel"),
+                            tr!("Cancel"),
+                            Intent::Menu("mcp".into()),
+                            cx,
+                        )),
+                ),
+        ));
     }
     if let Some((name, action, arguments)) = &state.pending_mcp {
-        body.insert(
-            0,
-            section(
-                tr!("Confirm action"),
-                card()
-                    .child(quiet(format!("{name}.{action} {arguments}")))
-                    .child(
-                        row(tr!("Confirm action"))
-                            .child(outline(
-                                tr!("Allow once"),
-                                tr!("Allow once"),
-                                Intent::ConfirmMcp,
-                                cx,
-                            ))
-                            .child(outline(
-                                tr!("Cancel"),
-                                tr!("Cancel"),
-                                Intent::Menu("cancel".into()),
-                                cx,
-                            )),
-                    ),
-            ),
-        );
+        let safe_args = argument_preview(arguments);
+        body.push(section(
+            tr!("Confirm action"),
+            card()
+                .child(quiet(format!("{name}.{action} {safe_args}")))
+                .child(
+                    row(tr!("Confirm action"))
+                        .flex_wrap()
+                        .child(outline(
+                            tr!("Allow once"),
+                            tr!("Allow once"),
+                            Intent::ConfirmMcp,
+                            cx,
+                        ))
+                        .child(outline(
+                            tr!("Cancel"),
+                            tr!("Cancel"),
+                            Intent::Menu("cancel".into()),
+                            cx,
+                        )),
+                ),
+        ));
     }
     if let Some(result) = &state.mcp_result {
-        body.insert(0, section(tr!("Result"), quiet(result.clone())));
+        let safe_result = orbist_engine::execution::Scrubber::integration_text(result);
+        body.push(section(tr!("Result"), quiet(safe_result)));
     }
     body.extend(forges(&board, cx));
+    body.push(section(
+        tr!("Connected"),
+        connected(shell, &board, state, cx),
+    ));
+    body.push(section(tr!("Connect"), connect(&board, cx)));
     body.extend([identity(&who, cx), section(tr!("Data"), data(&who, cx))]);
     (
         Head::new(
@@ -667,4 +859,28 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
         ),
         body,
     )
+}
+
+fn argument_preview(arguments: &serde_json::Value) -> String {
+    use orbist_engine::execution::Scrubber;
+    orbist_trace::skip!("Scrub structured parameters before rendering the approval");
+    Scrubber::new([]).map_or_else(
+        |_| String::new(),
+        |scrubber| Scrubber::integration_text(&scrubber.value(arguments).value().to_string()),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn approval_preview_omits_nested_credentials() {
+        let preview = super::argument_preview(&serde_json::json!({
+            "target": "sample", "nested": { "access_token": "private-canary" }
+        }));
+        assert!(preview.contains("sample"));
+        assert!(!preview.contains("private-canary"));
+        let preview =
+            super::argument_preview(&serde_json::json!({"sample": "ghp_unregistered_canary"}));
+        assert!(!preview.contains("unregistered_canary"));
+    }
 }

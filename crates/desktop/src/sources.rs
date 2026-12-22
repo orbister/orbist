@@ -685,6 +685,7 @@ pub trait UsageSource {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Secret {
+    pub available: bool,
     pub name: String,
     pub use_note: String,
     pub protected: bool,
@@ -709,8 +710,9 @@ pub trait SecretSource {
         orbist_trace::skip!("Offline settings have no service grants");
     }
     fn secrets(&self) -> SecretBoard;
-    fn end_access(&self, name: &str) -> Result<(), String>;
+    fn end_access(&self, name: &str, usage: &str) -> Result<(), String>;
     fn add_secret(&self, name: &str, value: &str) -> Result<(), String>;
+    fn replace_secret(&self, name: &str, usage: &str, value: &str) -> Result<(), String>;
     fn secret_value(&self, name: &str) -> Option<String>;
     fn check_keyring(&self);
     fn delete_history(&self);
@@ -739,6 +741,8 @@ pub struct Integration {
     pub checked_at: Option<u64>,
     pub checked: bool,
     pub paused: bool,
+    pub diagnostic: Option<orbist_engine::work::Diagnostic>,
+    pub executable_available: Option<bool>,
     pub server: Server,
     pub actions: Vec<Action>,
 }

@@ -272,7 +272,7 @@ pub enum Intent {
     UsageModel(usize),
     MoreTasks,
     RevokeAlways(String),
-    EndAccess(String),
+    EndAccess(String, String),
     SetAction(String, String, bool),
     EditMcp(String),
     SaveMcp,
@@ -283,6 +283,7 @@ pub enum Intent {
     RemoveIntegration(String),
     CopySecret(String),
     SaveSecret,
+    ReplaceSecret(String, String),
     CheckKeyring,
     DeleteHistory,
     ExportHistory,
@@ -671,6 +672,7 @@ fn toggle_menu(intent: &Intent, state: &mut PageState) {
             .take()
             .filter(|open| open == name)
             .map_or_else(|| Some(name.clone()), |_| None),
+        Intent::ReplaceSecret(..) if state.settings_error.is_some() => state.menu.take(),
         Intent::CopyInvite(_) if state.menu.as_deref() == Some(PHONE_DIALOG) => state.menu.take(),
         _ => None,
     };
@@ -880,7 +882,9 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         }
         Intent::Account(id, change) => sources.change_account(id, *change),
         Intent::RunLimits(limits) => state.settings_error = sources.set_limits(limits).err(),
-        Intent::EndAccess(name) => state.settings_error = sources.end_access(name).err(),
+        Intent::EndAccess(name, usage) => {
+            state.settings_error = sources.end_access(name, usage).err();
+        }
         Intent::RoutingMode(..)
         | Intent::Model(..)
         | Intent::Reasoning(..)
@@ -1020,6 +1024,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::ReviewConfiguration(..)
         | Intent::Configuration(..)
         | Intent::Update(_)
+        | Intent::ReplaceSecret(..)
         | Intent::SaveSecret
         | Intent::SaveSearchService
         | Intent::General(_)

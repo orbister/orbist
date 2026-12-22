@@ -441,6 +441,8 @@ pub enum LocalRequest {
     },
     RemoveSecret {
         name: String,
+        #[serde(default)]
+        expected_use: Option<String>,
     },
     ConfigureAccount {
         identity: String,
@@ -753,6 +755,11 @@ pub enum LocalRequest {
         limit: usize,
     },
     StopFreeze,
+    ReplaceCredential {
+        name: String,
+        expected_use: String,
+        value: Credential,
+    },
     ExportCorpus {
         path: String,
     },

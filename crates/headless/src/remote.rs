@@ -367,6 +367,13 @@ fn local_context_request(request: &LocalRequest) -> bool {
     matches!(
         request,
         LocalRequest::CreateWorkspace { .. }
+            | LocalRequest::StoreCredential { .. }
+            | LocalRequest::ReplaceCredential { .. }
+            | LocalRequest::PiKey { .. }
+            | LocalRequest::CustomEndpoint { .. }
+            | LocalRequest::CheckSecret { .. }
+            | LocalRequest::RemoveSecret { .. }
+            | LocalRequest::SaveSecret { .. }
             | LocalRequest::SwitchWorkspace { .. }
             | LocalRequest::AddRepository { .. }
             | LocalRequest::RemoveRepository { .. }
@@ -490,12 +497,6 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::ContextUsage
         | LocalRequest::DecideRoute { .. }
         | LocalRequest::RefreshQuota
-        | LocalRequest::StoreCredential { .. }
-        | LocalRequest::PiKey { .. }
-        | LocalRequest::CustomEndpoint { .. }
-        | LocalRequest::CheckSecret { .. }
-        | LocalRequest::RemoveSecret { .. }
-        | LocalRequest::SaveSecret { .. }
         | LocalRequest::StartAccountSignIn { .. }
         | LocalRequest::Browser { .. }
         | LocalRequest::AccountSignInCode { .. }
@@ -3600,6 +3601,11 @@ fn remote_roles_cannot_submit_secrets_or_mutate_account_settings() {
             task: "a".into(),
             action: orbist_protocol::local::BrowserAction::SignIn("private".into()),
         },
+        LocalRequest::ReplaceCredential {
+            name: "KEY".into(),
+            expected_use: "task".into(),
+            value: orbist_protocol::Credential("private".into()),
+        },
         LocalRequest::StoreCredential {
             name: "KEY".into(),
             value: orbist_protocol::Credential("private".into()),
@@ -3623,7 +3629,10 @@ fn remote_roles_cannot_submit_secrets_or_mutate_account_settings() {
             key: orbist_protocol::Credential("private".into()),
         },
         LocalRequest::CheckSecret { name: "KEY".into() },
-        LocalRequest::RemoveSecret { name: "KEY".into() },
+        LocalRequest::RemoveSecret {
+            name: "KEY".into(),
+            expected_use: Some("not in use".into()),
+        },
         LocalRequest::StartAccountSignIn {
             provider: "claude".into(),
             device: false,

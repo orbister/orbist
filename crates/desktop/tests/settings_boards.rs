@@ -279,7 +279,8 @@ fn integrations_expand_to_permissions_and_offer_more(cx: &mut TestAppContext) {
             .iter()
             .any(|(label, _)| label == "text:failing")
     );
-    click(cx, "GitHub: Actions");
+    common::tab_to(cx, "GitHub: Actions");
+    common::press(cx, "enter");
     assert_seen(cx, &["GitHub Create issues, off"]);
     click(cx, "GitHub Create issues, off");
     assert_seen(
@@ -316,6 +317,55 @@ fn secrets_are_added_and_copied_without_being_shown(cx: &mut TestAppContext) {
     click(cx, "Save secret");
     assert_seen(cx, &["DEMO_TOKEN: not in use"]);
     assert!(!seen(cx, "abc123"));
+}
+
+#[gpui::test]
+fn replacement_is_masked_and_requires_confirmation(cx: &mut TestAppContext) {
+    let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Secrets);
+    common::tab_to(cx, "NPM_TOKEN: Replace");
+    common::press(cx, "enter");
+    assert_seen(
+        cx,
+        &["Replace NPM_TOKEN? Affected use: codex may use it for FM3K-121"],
+    );
+    assert_eq!(
+        common::containment_problems(cx, "Replacement"),
+        Vec::<String>::new()
+    );
+    type_into(cx, "private-canary");
+    assert!(
+        common::laid_out(cx)
+            .iter()
+            .all(|(label, _)| !label.contains("private-canary"))
+    );
+    common::tab_to(cx, "Cancel");
+    common::press(cx, "enter");
+    assert!(!seen(cx, "Confirm replacement"));
+    common::tab_to(cx, "NPM_TOKEN: Replace");
+    common::press(cx, "enter");
+    common::tab_to(cx, "Confirm replacement");
+    common::press(cx, "enter");
+    assert_seen(cx, &["Enter a secret name and value."]);
+    common::tab_to(cx, "Cancel");
+    common::press(cx, "enter");
+    common::tab_to(cx, "NPM_TOKEN: Replace");
+    common::press(cx, "enter");
+    type_into(cx, "private-canary");
+    common::tab_to(cx, "Confirm replacement");
+    common::press(cx, "enter");
+    assert_seen(
+        cx,
+        &[
+            "Credential replaced",
+            "NPM_TOKEN: codex may use it for FM3K-121",
+        ],
+    );
+    assert!(
+        common::laid_out(cx)
+            .iter()
+            .all(|(label, _)| !label.contains("private-canary"))
+    );
+    assert!(!seen(cx, "PROD_DB_URL: Replace"));
 }
 
 #[gpui::test]
@@ -411,4 +461,61 @@ fn project_page_renames_tags_and_sets_rigor(cx: &mut TestAppContext) {
     click(cx, "atlas: Remove");
     let count = shell.read_with(cx, |shell, _| shell.sources().projects().len());
     assert_eq!(count, 2);
+}
+
+#[gpui::test]
+fn locked_keyring_hides_credential_actions_until_retry(cx: &mut TestAppContext) {
+    let workspace = FixtureWorkspace::every_state();
+    workspace.settings_data.lock_keyring();
+    let (_, cx) = open_settings(cx, workspace, SettingsTab::Secrets);
+    assert_seen(
+        cx,
+        &[
+            "Keyring: system keyring · locked",
+            "A copy may still be stored. Unlock the keyring or start Secret Service, then select Check again to manage or end access.",
+            "NPM_TOKEN: codex may use it for FM3K-121",
+            "Expiry unknown",
+        ],
+    );
+    for label in [
+        "NPM_TOKEN: Check secret",
+        "NPM_TOKEN: Copy value",
+        "NPM_TOKEN: Replace",
+        "NPM_TOKEN: End access",
+        "Save secret",
+    ] {
+        assert!(!seen(cx, label), "{label}");
+    }
+    common::tab_to(cx, "Check again");
+    common::press(cx, "enter");
+    assert_seen(
+        cx,
+        &[
+            "Keyring: system keyring · unlocked",
+            "NPM_TOKEN: Copy value",
+            "Expiry unknown",
+        ],
+    );
+    assert!(!seen(
+        cx,
+        "A copy may still be stored. Unlock the keyring or start Secret Service, then select Check again to manage or end access."
+    ));
+    #[cfg(unix)]
+    assert_seen(cx, &["NPM_TOKEN: Check secret"]);
+}
+
+#[gpui::test]
+fn keyboard_revocation_reviews_active_use_and_excludes_protected_entries(cx: &mut TestAppContext) {
+    let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Secrets);
+    assert_seen(cx, &["PROD_DB_URL: not in use"]);
+    assert!(!seen(cx, "PROD_DB_URL: End access"));
+    common::tab_to(cx, "NPM_TOKEN: End access");
+    common::press(cx, "enter");
+    assert_seen(
+        cx,
+        &["End access for NPM_TOKEN? Affected use: codex may use it for FM3K-121"],
+    );
+    common::tab_to(cx, "NPM_TOKEN: Confirm ending access");
+    common::press(cx, "enter");
+    assert_seen(cx, &["NPM_TOKEN: not in use", "PROD_DB_URL: not in use"]);
 }

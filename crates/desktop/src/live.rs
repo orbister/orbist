@@ -139,6 +139,7 @@ pub struct Home {
     requests: RefCell<u64>,
     fleet_ui: RefCell<LiveFleetUi>,
     process_checks: RefCell<HashMap<String, String>>,
+    available_secrets: RefCell<std::collections::BTreeMap<String, bool>>,
     vault_status: RefCell<Option<(&'static str, bool)>>,
     diagnostics: RefCell<diagnostics::State>,
 }
@@ -209,6 +210,7 @@ impl Home {
             requests: RefCell::new(0),
             fleet_ui: RefCell::default(),
             process_checks: RefCell::default(),
+            available_secrets: RefCell::default(),
             vault_status: RefCell::default(),
             diagnostics: RefCell::new(diagnostics),
         }))

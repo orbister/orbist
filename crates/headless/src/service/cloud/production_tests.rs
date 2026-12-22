@@ -1781,3 +1781,90 @@ fn setup_is_local_and_never_saved_with_cloud_settings() {
     assert!(state.value.get("sign_in").is_none());
     assert!(state.value.get("provider_setup").is_none());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn credential_writes_keep_values_out_of_sync_and_recovery_records() {
+    use orbist_protocol::Credential;
+    use orbist_store::Scope;
+
+    let folder = tempfile::tempdir().unwrap();
+    let (mut home, mut service) = open_with(folder.path(), Runtime::default());
+    let name = "SYNC_TOKEN";
+    for request in [
+        LocalRequest::StoreCredential {
+            name: name.into(),
+            value: Credential("first-private-canary".into()),
+        },
+        LocalRequest::ReplaceCredential {
+            name: name.into(),
+            expected_use: "not in use".into(),
+            value: Credential("second-private-canary".into()),
+        },
+    ] {
+        assert!(matches!(
+            call(&mut home, &mut service, request),
+            Reply::Done
+        ));
+        service.advance(&mut home);
+        let records = home
+            .export(&[
+                Scope::Engine,
+                Scope::Credentials,
+                Scope::Log,
+                Scope::Requests,
+                Scope::Checkpoints,
+            ])
+            .unwrap();
+        let serialized = serde_json::to_string(&records).unwrap();
+        assert!(serialized.contains("desktop/secret/SYNC_TOKEN"));
+        assert!(!serialized.contains("private-canary"));
+        let mut view = current(&service);
+        view.sync.policy.secrets = Some(Id::new(7).unwrap());
+        let snapshot = Runtime::snapshot(&view);
+        assert_ne!(
+            snapshot,
+            [] as [(orbist_cloud::Category, serde_json::Value); 0]
+        );
+        for (_, value) in snapshot {
+            let text = value.to_string();
+            assert!(!text.contains("private-canary") && !text.contains(name));
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn revocation_refuses_protected_and_changed_uses_before_touching_the_vault() {
+    use orbist_engine::execution::{TaskVault, Vault};
+    let folder = tempfile::tempdir().unwrap();
+    let (mut home, mut service) = open_with(folder.path(), Runtime::default());
+    let name = "TASK_KEY";
+    let vault = TaskVault::new(folder.path(), "Settings");
+    vault.store(name, &"protected-canary".into()).unwrap();
+    for (protected, expected, permitted) in [
+        (true, "task", false),
+        (false, "previous", false),
+        (false, "task", true),
+    ] {
+        crate::credentials::metadata(&mut home, name.into(), "task".into(), protected).unwrap();
+        let request = LocalRequest::RemoveSecret {
+            name: name.into(),
+            expected_use: Some(expected.into()),
+        };
+        let reply = call(&mut home, &mut service, request);
+        assert_eq!(matches!(reply, Reply::Done), permitted);
+        assert_ne!(vault.contains(name).unwrap(), permitted);
+        if !permitted {
+            use secrecy::ExposeSecret;
+            assert!(
+                vault
+                    .load(name)
+                    .unwrap()
+                    .is_some_and(|value| value.expose_secret() == "protected-canary")
+            );
+        }
+        let listed = orbist_engine::desktop::secrets(&home).unwrap();
+        assert_ne!(listed.iter().any(|s| s.name == name), permitted);
+    }
+}
