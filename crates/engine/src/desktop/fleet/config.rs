@@ -721,9 +721,9 @@ mod tests {
 
     #[test]
     fn task_dependency_holds_without_prompt_keywords_and_lets_unrelated_continue() {
-        assert!(
-            task_needs_from_actions(&["environmental.audit", "reagent", "toolbox", "skillset"])
-                .is_empty()
+        assert_eq!(
+            task_needs_from_actions(&["environmental.audit", "reagent", "toolbox", "skillset"]),
+            Vec::<String>::new()
         );
         assert_eq!(
             task_needs_from_actions(&["mcp.invoke", "env.read"]),

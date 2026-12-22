@@ -92,7 +92,7 @@ pub fn installed_machine_settings(
         .into_iter()
         .find(|row| row.name == "machine.overrides")
     else {
-        return Ok(Default::default());
+        return Ok(orbist_protocol::control::MachineValues::default());
     };
     let values = serde_json::from_str(&row.value).map_err(|e| e.to_string())?;
     if !orbist_protocol::control::valid_machine_values(&values) {

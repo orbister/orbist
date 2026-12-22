@@ -28,7 +28,9 @@ fn window<'a>(
     cx: &'a mut TestAppContext,
     home: &Rc<Home>,
 ) -> (Entity<Shell>, &'a mut VisualTestContext) {
-    open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(home))))
+    let (shell, cx) = open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(home))));
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
+    (shell, cx)
 }
 
 fn bind(network: &MemoryNetwork, name: &str, last: u8) -> MemoryTransport {
@@ -1827,10 +1829,10 @@ fn panels_persist_across_restart_and_stay_local_with_remote_selected(cx: &mut Te
         show_settings(&shell, cx, SettingsTab::Intelligence);
         select_studio(&shell, cx);
         show_settings(&shell, cx, SettingsTab::Routing);
-        assert_seen(cx, &["Editing studio"]);
+        assert_seen(cx, &["On studio"]);
 
         show_settings(&shell, cx, SettingsTab::Panels);
-        assert!(!seen(cx, "Editing studio"));
+        assert!(!seen(cx, "On studio"));
         assert!(!seen(cx, "Device"));
         assert_seen(
             cx,
@@ -1855,7 +1857,7 @@ fn panels_persist_across_restart_and_stay_local_with_remote_selected(cx: &mut Te
         );
 
         show_settings(&shell, cx, SettingsTab::Routing);
-        assert_seen(cx, &["Editing studio"]);
+        assert_seen(cx, &["On studio"]);
     }
 
     served.seed(move |coordinator| {
@@ -1934,4 +1936,30 @@ fn reset_to_shared_uses_the_installed_coordinator_value(cx: &mut TestAppContext)
         assert_eq!(edited.values[&SettingKey::Permission], SettingValue::Ask);
         assert_eq!(edited.desired, 2);
     });
+}
+
+#[gpui::test]
+fn test_connectivity_shows_the_selected_workers_reply(cx: &mut TestAppContext) {
+    orbist_trace::skip!("Follow a connectivity test from the button to the worker reply");
+    let folder = tempfile::tempdir().unwrap();
+    let served = Served::new(folder.path(), Programs::none());
+    let (home, peer, mut studio, _) = enroll(&served);
+    let index = studio_index(&served);
+    let name = served.devices().devices[index].name.clone();
+    let (shell, cx) = window(cx, &served);
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::DeviceHealth(index));
+    click(cx, "Test connectivity");
+    served.settle();
+    show_settings(&shell, cx, SettingsTab::DeviceHealth(index));
+    assert_seen(cx, &[&format!("{name} · Testing")]);
+    served.seed(move |coordinator| {
+        run_exchange(coordinator, &home, &mut studio, &peer, Timestamp(now_ms()));
+        let order = studio.take_control().expect("probe order");
+        assert_eq!(order.action, DeviceControl::Probe);
+        studio.report_control(order.id, None);
+        run_exchange(coordinator, &home, &mut studio, &peer, Timestamp(now_ms()));
+    });
+    show_settings(&shell, cx, SettingsTab::DeviceHealth(index));
+    assert_seen(cx, &[&format!("{name} · Connected")]);
 }

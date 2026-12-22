@@ -43,6 +43,7 @@ fn sign_in_does_not_pair_or_enable_sync(cx: &mut TestAppContext) {
         &["Orbist account · Google", "Primary · Local", "Sign out"],
     );
     show_settings(&shell, cx, SettingsTab::Devices);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
     assert_seen(cx, &["Orbist account · Google", "Sign out"]);
     click(cx, "Sign out");
     assert!(!seen(cx, "Orbist account · Google"));
