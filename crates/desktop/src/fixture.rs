@@ -264,6 +264,11 @@ impl FixtureWorkspace {
         cloud.provider_setup = providers;
     }
 
+    pub fn set_intelligence_remote(&self, remote: bool) {
+        orbist_trace::skip!("Test fixture selects a remote machine context for Accounts");
+        self.settings_data.set_intelligence_remote(remote);
+    }
+
     #[must_use]
     pub fn sample() -> Self {
         orbist_trace::skip!("Builds an in-memory fixture workspace without runtime transitions");

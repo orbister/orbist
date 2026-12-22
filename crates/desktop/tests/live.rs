@@ -2373,6 +2373,54 @@ fn custom_api_reuses_a_vault_key_only_for_its_reviewed_base() {
     assert!(!format!("{:?}", second.secrets()).contains("planted-api-key"));
 }
 
+#[test]
+fn custom_api_supports_repeated_additions_without_cross_reusing_keys() {
+    use std::io::{BufRead, BufReader, Write};
+    let spawn_endpoint = |expected_key: &'static str, model: &'static str| {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("loopback");
+        let base = format!("http://{}/v1", listener.local_addr().expect("address"));
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("request");
+            let mut lines = BufReader::new(&stream).lines().map_while(Result::ok);
+            assert_eq!(lines.next().as_deref(), Some("GET /v1/models HTTP/1.1"));
+            let auth = format!("Authorization: Bearer {expected_key}");
+            assert!(
+                lines
+                    .take_while(|line| !line.is_empty())
+                    .any(|line| line.eq_ignore_ascii_case(&auth))
+            );
+            let body = format!("{{\"data\":[{{\"id\":\"{model}\"}}]}}");
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(reply.as_bytes()).expect("reply");
+        });
+        (base, server)
+    };
+    let (first_base, first_server) = spawn_endpoint("first-custom-key", "model-alpha");
+    let (second_base, second_server) = spawn_endpoint("second-custom-key", "model-beta");
+    let folder = tempfile::tempdir().expect("home");
+    let home = home(folder.path());
+    home.custom_endpoint(&first_base, "first-custom-key".into())
+        .expect("first endpoint");
+    assert!(
+        home.custom_endpoint(&second_base, String::new()).is_err(),
+        "first key must not be reused for a different base URL"
+    );
+    home.custom_endpoint(&second_base, "second-custom-key".into())
+        .expect("second endpoint");
+    first_server.join().expect("first request");
+    second_server.join().expect("second request");
+    home.settle();
+    let accounts = home.intelligence().accounts;
+    assert_eq!(accounts.len(), 2);
+    assert!(accounts.iter().all(|a| a.method == "Custom endpoint"));
+    let debug = format!("{accounts:?} {:?}", home.secrets());
+    assert!(!debug.contains("first-custom-key"));
+    assert!(!debug.contains("second-custom-key"));
+}
+
 fn assert_vault_after_restart(reopened: &Home, folder: &Path) {
     reopened.check_keyring();
     reopened

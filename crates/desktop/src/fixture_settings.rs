@@ -441,6 +441,11 @@ impl FixtureSettings {
         orbist_trace::skip!("Sets example refusal messages");
         self.devices.borrow_mut().refusals = refusal_rows(refusals);
     }
+
+    pub(crate) fn set_intelligence_remote(&self, remote: bool) {
+        orbist_trace::skip!("Toggles remote scope on the in-memory fixture board");
+        self.intelligence.borrow_mut().remote = remote;
+    }
 }
 
 fn fleet_view() -> fleet::View {

@@ -336,6 +336,25 @@ fn custom_api_form_keeps_labels_reuse_guidance_and_actions(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn remote_accounts_hide_custom_api_and_pi_key_chips(cx: &mut TestAppContext) {
+    let workspace = FixtureWorkspace::sample();
+    workspace.set_intelligence_remote(true);
+    let (_, cx) = open_settings(cx, workspace, SettingsTab::Intelligence);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(3600.0)));
+    assert_seen(
+        cx,
+        &[
+            "Add account: Claude",
+            "Add account: Codex",
+            "Add account: Antigravity",
+        ],
+    );
+    assert!(!common::seen(cx, "Add account: Custom API"));
+    assert!(!common::seen(cx, "Add account: Pi"));
+    assert!(!common::seen(cx, "Base URL"));
+}
+
+#[gpui::test]
 fn accounts_and_usage_contain_content_at_150_percent_and_long_locale(cx: &mut TestAppContext) {
     let (shell, cx) = open_settings(cx, FixtureWorkspace::crowded(), SettingsTab::Appearance);
     click(cx, "Size: 150%");

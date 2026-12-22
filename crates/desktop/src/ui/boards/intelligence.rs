@@ -1225,9 +1225,14 @@ fn connection_form(state: &PageState, shell: &Shell, cx: &mut Context<Shell>) ->
                 card.child(label(hint).child(quiet(hint)))
             })
             .children(notice.map(|message| {
+                let color = if message == tr!("Connected · key saved") {
+                    theme::accent()
+                } else {
+                    theme::lava()
+                };
                 label(message.to_owned())
                     .text_size(size_of(12.5))
-                    .text_color(theme::lava())
+                    .text_color(color)
                     .child(message.to_owned())
             }))
             .child(
