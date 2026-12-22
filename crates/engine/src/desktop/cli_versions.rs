@@ -48,6 +48,15 @@ pub fn record_updater_process(
     cli_versions::record_cli_updater_process(&mut Journal(home), host, harness, pid, start_time)
 }
 
+pub fn cancel_surviving_update(
+    home: &mut Coordinator,
+    host: &str,
+    harness: Harness,
+) -> Result<Result<bool, String>, ReplicaError> {
+    orbist_trace::skip!("Stops a recorded surviving CLI updater process and clears its hold");
+    cli_versions::cancel_cli_update_hold(&mut Journal(home), host, harness)
+}
+
 pub fn sync_updated_version(
     home: &mut Coordinator,
     harness: Harness,

@@ -760,6 +760,9 @@ fn record_stopped_update(
 }
 
 pub const CLI_UPDATE_HOLD_TTL_MS: u64 = 5 * 60 * 1000;
+const KILL_GRACE: std::time::Duration = std::time::Duration::from_millis(500);
+const KILL_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
+const KILL_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CliUpdateHold {
@@ -770,6 +773,13 @@ pub struct CliUpdateHold {
     pub updater_pid: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updater_start_time: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CliUpdateHoldState {
+    Inactive,
+    Active,
+    Overdue,
 }
 
 fn wall_clock_ms() -> u64 {
@@ -792,7 +802,14 @@ pub fn process_start_time(pid: u32) -> Option<u64> {
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
         let after_comm = stat.rsplit_once(')')?.1;
         let fields: Vec<&str> = after_comm.split_whitespace().collect();
-        fields.get(19)?.parse::<u64>().ok()
+        if matches!(fields.first().copied(), Some("Z" | "X" | "x")) {
+            return None;
+        }
+        fields
+            .get(19)?
+            .parse::<u64>()
+            .ok()
+            .filter(|&start| start != 0)
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -803,7 +820,10 @@ pub fn process_start_time(pid: u32) -> Option<u64> {
             ProcessesToUpdate::Some(&[target]),
             ProcessRefreshKind::new(),
         );
-        system.process(target).map(sysinfo::Process::start_time)
+        system
+            .process(target)
+            .map(sysinfo::Process::start_time)
+            .filter(|&start| start != 0)
     }
 }
 
@@ -820,10 +840,10 @@ pub fn current_process_owner() -> (u32, u64) {
 #[must_use]
 pub fn owner_matches_start(observed: Option<u64>, expected_start: u64) -> bool {
     orbist_trace::skip!("Pure comparison checking process liveness and recycled PID start time");
-    match observed {
-        None => false,
-        Some(actual) => expected_start == 0 || actual == expected_start,
+    if expected_start == 0 {
+        return false;
     }
+    observed == Some(expected_start)
 }
 
 #[must_use]
@@ -840,9 +860,32 @@ pub fn hold_is_active(
 ) -> bool {
     orbist_trace::skip!("Pure CLI update hold liveness and deadline check");
     if let Some(updater_pid) = hold.updater_pid {
-        return owner_alive(updater_pid, hold.updater_start_time.unwrap_or(0));
+        let Some(updater_start) = hold.updater_start_time.filter(|&start| start != 0) else {
+            return now_ms < hold.deadline_ms;
+        };
+        return owner_alive(updater_pid, updater_start);
+    }
+    if hold.start_time == 0 {
+        return now_ms < hold.deadline_ms;
     }
     now_ms < hold.deadline_ms && owner_alive(hold.pid, hold.start_time)
+}
+
+#[must_use]
+pub fn hold_state(
+    hold: &CliUpdateHold,
+    now_ms: u64,
+    owner_alive: impl FnOnce(u32, u64) -> bool,
+) -> CliUpdateHoldState {
+    orbist_trace::skip!("Pure CLI update hold state including overdue deadline detection");
+    if !hold_is_active(hold, now_ms, owner_alive) {
+        return CliUpdateHoldState::Inactive;
+    }
+    if now_ms >= hold.deadline_ms {
+        CliUpdateHoldState::Overdue
+    } else {
+        CliUpdateHoldState::Active
+    }
 }
 
 pub fn record_cli_updater_process(
@@ -852,6 +895,15 @@ pub fn record_cli_updater_process(
     updater_pid: u32,
     updater_start_time: u64,
 ) -> Result<(), ReplicaError> {
+    if updater_pid == 0 || updater_start_time == 0 {
+        orbist_trace::event!(
+            "cli.updater_unverified",
+            "host": host,
+            "harness": harness_key(harness),
+            "updater_pid": updater_pid
+        );
+        return Ok(());
+    }
     let mut hold = read_hold(journal, host, harness)?.unwrap_or(CliUpdateHold {
         pid: std::process::id(),
         start_time: process_start_time(std::process::id()).unwrap_or(0),
@@ -871,7 +923,127 @@ pub fn record_cli_updater_process(
     Ok(())
 }
 
-pub struct ManagedChild(Box<dyn process_wrap::std::ChildWrapper>);
+pub fn stop_recorded_process(pid: u32, expected_start: u64) -> Result<bool, String> {
+    orbist_trace::skip!("Stops a recorded CLI updater only after verifying PID and start time");
+    if pid == 0 || expected_start == 0 {
+        return Ok(false);
+    }
+    if !owner_is_live(pid, expected_start) {
+        return Ok(false);
+    }
+    #[cfg(unix)]
+    {
+        use rustix::process::{Pid, Signal, getpgid, kill_process, kill_process_group};
+        let Some(raw) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
+            return Ok(false);
+        };
+        let is_leader = getpgid(Some(raw)).ok() == Some(raw);
+        let send_signal = |signal| {
+            let outcome = if is_leader {
+                kill_process_group(raw, signal)
+            } else {
+                kill_process(raw, signal)
+            };
+            if let Err(error) = outcome
+                && error != rustix::io::Errno::SRCH
+            {
+                orbist_trace::err!("Could not signal CLI updater process {pid}: {error}");
+            }
+        };
+        if !owner_is_live(pid, expected_start) {
+            return Ok(false);
+        }
+        send_signal(Signal::TERM);
+        let grace = std::time::Instant::now() + KILL_GRACE;
+        while std::time::Instant::now() < grace {
+            if !owner_is_live(pid, expected_start) {
+                return Ok(true);
+            }
+            std::thread::sleep(KILL_POLL_INTERVAL);
+        }
+        if owner_is_live(pid, expected_start) {
+            send_signal(Signal::KILL);
+            let deadline = std::time::Instant::now() + KILL_WAIT_LIMIT;
+            while std::time::Instant::now() < deadline {
+                if !owner_is_live(pid, expected_start) {
+                    return Ok(true);
+                }
+                std::thread::sleep(KILL_POLL_INTERVAL);
+            }
+        }
+        Ok(!owner_is_live(pid, expected_start))
+    }
+    #[cfg(not(unix))]
+    {
+        use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+        let mut system = System::new();
+        let target = Pid::from_u32(pid);
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[target]),
+            ProcessRefreshKind::new(),
+        );
+        let Some(process) = system.process(target) else {
+            return Ok(false);
+        };
+        if process.start_time() != expected_start {
+            return Ok(false);
+        }
+        if !process.kill() {
+            return Ok(false);
+        }
+        let deadline = std::time::Instant::now() + KILL_WAIT_LIMIT;
+        while std::time::Instant::now() < deadline {
+            if !owner_is_live(pid, expected_start) {
+                return Ok(true);
+            }
+            std::thread::sleep(KILL_POLL_INTERVAL);
+        }
+        Ok(!owner_is_live(pid, expected_start))
+    }
+}
+
+pub fn cancel_cli_update_hold(
+    journal: &mut impl Durable,
+    host: &str,
+    harness: Harness,
+) -> Result<Result<bool, String>, ReplicaError> {
+    let Some(hold) = read_hold(journal, host, harness)? else {
+        return Ok(Ok(false));
+    };
+    if let (Some(pid), Some(start)) = (hold.updater_pid, hold.updater_start_time)
+        && start != 0
+    {
+        let stop_result = stop_recorded_process(pid, start);
+        if owner_is_live(pid, start) {
+            let reason = stop_result
+                .err()
+                .unwrap_or_else(|| "Could not stop the running CLI updater process".to_owned());
+            orbist_trace::err!(
+                "CLI updater process {pid} survived cancellation for {host}/{}",
+                harness_key(harness)
+            );
+            return Ok(Err(reason));
+        }
+    }
+    set_cli_updating(journal, host, harness, false)?;
+    if let Some(mut status) = load_cli_status(journal, host, harness)? {
+        status.last_error = Some("CLI update cancelled".to_owned());
+        status.recheck_pending = true;
+        save_cli_status(journal, &status)?;
+    }
+    orbist_trace::event!(
+        "cli.update_cancelled",
+        "host": host,
+        "harness": harness_key(harness),
+        "survived_restart": true
+    );
+    Ok(Ok(true))
+}
+
+pub struct ManagedChild {
+    child: Box<dyn process_wrap::std::ChildWrapper>,
+    reaped: bool,
+}
 
 impl ManagedChild {
     pub fn spawn(command: std::process::Command) -> std::io::Result<Self> {
@@ -883,25 +1055,74 @@ impl ManagedChild {
         wrapped.wrap(process_wrap::std::ProcessGroup::leader());
         #[cfg(windows)]
         wrapped.wrap(process_wrap::std::JobObject);
-        wrapped.spawn().map(Self)
+        wrapped.spawn().map(|child| Self {
+            child,
+            reaped: false,
+        })
     }
 
     #[must_use]
     pub fn id(&self) -> u32 {
         orbist_trace::skip!("Returns the spawned CLI updater process ID");
-        self.0.id()
+        self.child.id()
     }
 
     pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
         orbist_trace::skip!("Non-blocking poll of the spawned CLI updater process");
-        self.0.try_wait()
+        let result = self.child.try_wait()?;
+        if result.is_some() {
+            self.reaped = true;
+        }
+        Ok(result)
     }
 
     pub fn kill_tree(&mut self) {
         orbist_trace::skip!("Terminates the CLI updater process group or Windows job object");
-        drop(self.0.kill());
-        drop(self.0.wait());
+        #[cfg(unix)]
+        {
+            use rustix::process::{Pid, Signal, kill_process_group};
+            if self.reaped {
+                return;
+            }
+            if let Some(pid) = i32::try_from(self.child.id()).ok().and_then(Pid::from_raw)
+                && let Err(error) = kill_process_group(pid, Signal::TERM)
+                && error != rustix::io::Errno::SRCH
+            {
+                orbist_trace::err!("Could not send TERM to CLI updater group {pid:?}: {error}");
+            }
+            let grace = std::time::Instant::now() + KILL_GRACE;
+            loop {
+                if self.child.inner_mut().try_wait().ok().flatten().is_some() {
+                    self.reaped = true;
+                    return;
+                }
+                if std::time::Instant::now() >= grace {
+                    break;
+                }
+                std::thread::sleep(KILL_POLL_INTERVAL);
+            }
+        }
+        if self.child.start_kill().is_err() {
+            drop(self.child.inner_mut().start_kill());
+        }
+        let deadline = std::time::Instant::now() + KILL_WAIT_LIMIT;
+        while std::time::Instant::now() < deadline {
+            if self.child.inner_mut().try_wait().ok().flatten().is_some() {
+                self.reaped = true;
+                return;
+            }
+            std::thread::sleep(KILL_POLL_INTERVAL);
+        }
     }
+}
+
+pub fn read_cli_update_hold(
+    journal: &impl Durable,
+    host: &str,
+    harness: Harness,
+) -> Result<Option<CliUpdateHold>, ReplicaError> {
+    orbist_trace::skip!("Reads structured CLI update hold for diagnostics and tests");
+    read_hold(journal, host, harness)
 }
 
 fn read_hold(
@@ -919,6 +1140,28 @@ fn updating_key(host: &str, harness: Harness) -> String {
     format!("{UPDATING_PREFIX}{host}/{}", harness_key(harness))
 }
 
+pub fn cli_update_hold_state_at(
+    journal: &impl Durable,
+    host: &str,
+    harness: Harness,
+    now_ms: u64,
+) -> Result<CliUpdateHoldState, ReplicaError> {
+    orbist_trace::skip!("Read-only check of CLI update hold state including deadline overrun");
+    let Some(hold) = read_hold(journal, host, harness)? else {
+        return Ok(CliUpdateHoldState::Inactive);
+    };
+    Ok(hold_state(&hold, now_ms, owner_is_live))
+}
+
+pub fn cli_update_hold_state(
+    journal: &impl Durable,
+    host: &str,
+    harness: Harness,
+) -> Result<CliUpdateHoldState, ReplicaError> {
+    orbist_trace::skip!("Read-only check of current CLI update hold state");
+    cli_update_hold_state_at(journal, host, harness, wall_clock_ms())
+}
+
 pub fn is_cli_updating_at(
     journal: &impl Durable,
     host: &str,
@@ -926,10 +1169,7 @@ pub fn is_cli_updating_at(
     now_ms: u64,
 ) -> Result<bool, ReplicaError> {
     orbist_trace::skip!("Read-only check of whether an active owned CLI update holds new work");
-    let Some(hold) = read_hold(journal, host, harness)? else {
-        return Ok(false);
-    };
-    Ok(hold_is_active(&hold, now_ms, owner_is_live))
+    Ok(cli_update_hold_state_at(journal, host, harness, now_ms)? != CliUpdateHoldState::Inactive)
 }
 
 pub fn is_cli_updating(

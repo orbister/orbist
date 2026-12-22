@@ -2119,6 +2119,8 @@ _version: 1
 "cost unavailable": "không có chi phí"
 "Updating…": "Đang cập nhật…"
 "Cancel update": "Hủy cập nhật"
+"Update past deadline": "Cập nhật quá hạn"
+"The update passed its deadline and is still blocking this CLI. Cancel it to stop the updater process.": "Bản cập nhật đã quá hạn và vẫn đang chặn CLI này. Hãy hủy để dừng tiến trình cập nhật."
 "Cancel update for {provider} on {host}": "Hủy cập nhật {provider} trên {host}"
 "1 active task uses this account. Disconnecting removes it from new routing; a process already running will finish on its own unless you stop it, and it cannot resume on this account.": "Có 1 tác vụ đang chạy dùng tài khoản này. Ngắt kết nối sẽ gỡ khỏi định tuyến mới; tiến trình đang chạy sẽ tự hoàn tất trừ khi bạn dừng lại, và không thể tiếp tục trên tài khoản này."
 "{count} active tasks use this account. Disconnecting removes it from new routing; processes already running will finish on their own unless you stop them, and they cannot resume on this account.": "Có {count} tác vụ đang chạy dùng tài khoản này. Ngắt kết nối sẽ gỡ khỏi định tuyến mới; các tiến trình đang chạy sẽ tự hoàn tất trừ khi bạn dừng lại, và không thể tiếp tục trên tài khoản này."
@@ -2163,8 +2165,6 @@ _version: 1
 "Themes folder": "Thư mục giao diện"
 "Toggle light or dark base": "Chuyển nền sáng hoặc tối"
 
-"{title} · device verification": "{title} · xác minh trên thiết bị"
-"Ask your first mate…": "Nhờ thuyền phó…"
 "Confirmations": "Xác nhận"
 "Ask before restarting while work runs": "Hỏi trước khi khởi động lại khi có tác vụ đang chạy"
 "Ask for confirmation before pausing active tasks to restart the service": "Yêu cầu xác nhận trước khi tạm dừng tác vụ đang chạy để khởi động lại dịch vụ"

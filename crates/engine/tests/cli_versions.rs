@@ -590,6 +590,29 @@ fn update_persists_recheck_pending_and_hold_before_running() {
         123
     ));
     assert!(!orbist_engine::execution::cli_versions::owner_matches_start(None, 123));
+    assert!(
+        !orbist_engine::execution::cli_versions::owner_matches_start(Some(123), 0),
+        "start time 0 must never match any process"
+    );
+    assert!(
+        !orbist_engine::execution::cli_versions::owner_matches_start(Some(0), 0),
+        "start time 0 must never match 0"
+    );
+    let zero_updater_hold = CliUpdateHold {
+        pid: u32::MAX,
+        start_time: 1,
+        deadline_ms: now + CLI_UPDATE_HOLD_TTL_MS,
+        updater_pid: Some(42),
+        updater_start_time: Some(0),
+    };
+    assert!(
+        !hold_is_active(
+            &zero_updater_hold,
+            now + CLI_UPDATE_HOLD_TTL_MS + 1,
+            |_, _| { panic!("must not probe a process with start time 0") }
+        ),
+        "hold with updater start time 0 must expire at the deadline"
+    );
     let live_updater_hold = CliUpdateHold {
         pid: u32::MAX,
         start_time: 1,
@@ -671,4 +694,261 @@ fn update_persists_recheck_pending_and_hold_before_running() {
     assert!(!outcome.updated);
     assert!(outcome.status.recheck_pending);
     assert!(!is_cli_updating_at(&reopened, "laptop", Harness::Claude, now + 60).unwrap());
+}
+
+#[test]
+fn process_start_time_reads_current_process_on_every_platform() {
+    use orbist_engine::execution::cli_versions::process_start_time;
+
+    assert_eq!(process_start_time(0), None);
+    let start = process_start_time(std::process::id())
+        .expect("current process must have a readable start time");
+    assert!(start > 0, "process start time must be non-zero");
+}
+
+#[test]
+fn record_cli_updater_process_ignores_zero_start_time() {
+    use orbist_engine::execution::cli_versions::{
+        CLI_UPDATE_HOLD_TTL_MS, CliUpdateHold, is_cli_updating_at, record_cli_updater_process,
+        write_cli_update_hold,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&dir.path().join("orbist.redb")).unwrap();
+    let now = 1_000_000_u64;
+    write_cli_update_hold(
+        &mut store,
+        "laptop",
+        Harness::Claude,
+        CliUpdateHold {
+            pid: std::process::id(),
+            start_time: orbist_engine::execution::cli_versions::process_start_time(
+                std::process::id(),
+            )
+            .unwrap_or(1),
+            deadline_ms: now + CLI_UPDATE_HOLD_TTL_MS,
+            updater_pid: None,
+            updater_start_time: None,
+        },
+    )
+    .unwrap();
+    record_cli_updater_process(&mut store, "laptop", Harness::Claude, std::process::id(), 0)
+        .unwrap();
+    assert!(
+        !is_cli_updating_at(
+            &store,
+            "laptop",
+            Harness::Claude,
+            now + CLI_UPDATE_HOLD_TTL_MS + 1
+        )
+        .unwrap(),
+        "recording start_time 0 must fall back to the deadline instead of matching any live process"
+    );
+}
+
+#[test]
+fn managed_child_kill_tree_after_polling_finished_child_returns_bounded() {
+    use orbist_engine::execution::cli_versions::ManagedChild;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--list", "--format", "terse"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = ManagedChild::spawn(command).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "the probe child never exited");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for _ in 0..16 {
+        let _ = child.try_wait().unwrap();
+    }
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        child.kill_tree();
+        if let Err(err) = done_tx.send(()) {
+            eprintln!("kill_tree test receiver dropped: {err}");
+        }
+    });
+    assert!(
+        done_rx.recv_timeout(Duration::from_secs(10)).is_ok(),
+        "kill_tree on a polled finished child hung"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn managed_child_kill_tree_sends_term_before_kill_and_escalates() {
+    use orbist_engine::execution::cli_versions::ManagedChild;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().unwrap();
+    let term_marker = dir.path().join("term.seen");
+    let polite = dir.path().join("polite.sh");
+    std::fs::write(
+        &polite,
+        format!(
+            "#!/bin/sh\ntrap 'echo term > {}; exit 0' TERM\nSLEEP=/usr/bin/sleep; [ -x /bin/sleep ] && SLEEP=/bin/sleep\n\"$SLEEP\" 30 &\nwait\n",
+            term_marker.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&polite, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut command = Command::new(&polite);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = ManagedChild::spawn(command).unwrap();
+    std::thread::sleep(Duration::from_millis(120));
+    child.kill_tree();
+    let got = std::fs::read_to_string(&term_marker).unwrap_or_default();
+    assert_eq!(
+        got.trim(),
+        "term",
+        "kill_tree must send SIGTERM before SIGKILL on Unix"
+    );
+
+    let pid_file = dir.path().join("stubborn.pid");
+    let stubborn = dir.path().join("stubborn.sh");
+    std::fs::write(
+        &stubborn,
+        format!(
+            "#!/bin/sh\ntrap '' TERM\nSLEEP=/usr/bin/sleep; [ -x /bin/sleep ] && SLEEP=/bin/sleep\n\"$SLEEP\" 30 &\necho $! > {}\nwait\n",
+            pid_file.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&stubborn, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut command = Command::new(&stubborn);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = ManagedChild::spawn(command).unwrap();
+    let pid_deadline = Instant::now() + Duration::from_secs(2);
+    while !pid_file.exists() && Instant::now() < pid_deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let grandchild_pid: u32 = std::fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    child.kill_tree();
+    let wait_deadline = Instant::now() + Duration::from_secs(2);
+    while orbist_engine::execution::cli_versions::process_start_time(grandchild_pid).is_some()
+        && Instant::now() < wait_deadline
+    {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        orbist_engine::execution::cli_versions::process_start_time(grandchild_pid).is_none(),
+        "stubborn process group grandchild must be killed via SIGKILL escalation"
+    );
+}
+
+#[test]
+fn hold_state_reports_overdue_when_live_updater_passes_deadline() {
+    use orbist_engine::execution::cli_versions::{
+        CLI_UPDATE_HOLD_TTL_MS, CliUpdateHold, CliUpdateHoldState, hold_state,
+    };
+
+    let now = 1_000_000_u64;
+    let hold = CliUpdateHold {
+        pid: u32::MAX,
+        start_time: 1,
+        deadline_ms: now + CLI_UPDATE_HOLD_TTL_MS,
+        updater_pid: Some(42),
+        updater_start_time: Some(77),
+    };
+    assert_eq!(
+        hold_state(&hold, now + 1, |pid, start| pid == 42 && start == 77),
+        CliUpdateHoldState::Active
+    );
+    assert_eq!(
+        hold_state(&hold, now + CLI_UPDATE_HOLD_TTL_MS, |pid, start| {
+            pid == 42 && start == 77
+        }),
+        CliUpdateHoldState::Overdue
+    );
+    assert_eq!(
+        hold_state(&hold, now + CLI_UPDATE_HOLD_TTL_MS + 1, |_, _| false),
+        CliUpdateHoldState::Inactive
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn cancel_cli_update_hold_checks_start_time_and_stops_matching_updater() {
+    use orbist_engine::execution::cli_versions::{
+        CLI_UPDATE_HOLD_TTL_MS, CliUpdateHold, cancel_cli_update_hold, process_start_time,
+        write_cli_update_hold,
+    };
+    use std::process::Command;
+
+    let sleep_bin = if std::path::Path::new("/bin/sleep").exists() {
+        "/bin/sleep"
+    } else {
+        "/usr/bin/sleep"
+    };
+    let mut child = Command::new(sleep_bin).arg("30").spawn().unwrap();
+    let child_pid = child.id();
+    let child_start = process_start_time(child_pid).expect("real child start time");
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&dir.path().join("orbist.redb")).unwrap();
+    let now = 1_000_000_u64;
+    write_cli_update_hold(
+        &mut store,
+        "laptop",
+        Harness::Claude,
+        CliUpdateHold {
+            pid: u32::MAX,
+            start_time: 1,
+            deadline_ms: now,
+            updater_pid: Some(child_pid),
+            updater_start_time: Some(child_start.saturating_add(99)),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        cancel_cli_update_hold(&mut store, "laptop", Harness::Claude).unwrap(),
+        Ok(true)
+    );
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "cancel must not kill a process whose start time does not match"
+    );
+
+    write_cli_update_hold(
+        &mut store,
+        "laptop",
+        Harness::Claude,
+        CliUpdateHold {
+            pid: u32::MAX,
+            start_time: 1,
+            deadline_ms: now + CLI_UPDATE_HOLD_TTL_MS,
+            updater_pid: Some(child_pid),
+            updater_start_time: Some(child_start),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        cancel_cli_update_hold(&mut store, "laptop", Harness::Claude).unwrap(),
+        Ok(true)
+    );
+    drop(child.wait());
+    assert!(
+        process_start_time(child_pid).is_none(),
+        "cancel must stop a surviving updater when PID and start time match"
+    );
 }

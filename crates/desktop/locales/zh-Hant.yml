@@ -2100,6 +2100,8 @@ _version: 1
 "cost unavailable": "成本不可用"
 "Updating…": "正在更新…"
 "Cancel update": "取消更新"
+"Update past deadline": "更新已逾時"
+"The update passed its deadline and is still blocking this CLI. Cancel it to stop the updater process.": "更新已超過期限，仍在封鎖此 CLI。取消以停止更新程序。"
 "Cancel update for {provider} on {host}": "取消 {host} 上的 {provider} 更新"
 "1 active task uses this account. Disconnecting removes it from new routing; a process already running will finish on its own unless you stop it, and it cannot resume on this account.": "有 1 個執行中工作正在使用此帳戶。中斷後會將其從新路由移除；已在執行的程序會繼續完成（除非你手動停止），且無法在此帳戶繼續。"
 "{count} active tasks use this account. Disconnecting removes it from new routing; processes already running will finish on their own unless you stop them, and they cannot resume on this account.": "有 {count} 個執行中工作正在使用此帳戶。中斷後會將其從新路由移除；已在執行的程序會繼續完成（除非你手動停止），且無法在此帳戶繼續。"
@@ -2144,8 +2146,6 @@ _version: 1
 "Themes folder": "主題資料夾"
 "Toggle light or dark base": "切換淺色或深色基礎"
 
-"{title} · device verification": "{title} · 裝置驗證"
-"Ask your first mate…": "向大副提問…"
 "Confirmations": "確認"
 "Ask before restarting while work runs": "任務執行期間重新啟動前詢問"
 "Ask for confirmation before pausing active tasks to restart the service": "暫停作用中任務以重新啟動服務前請求確認"

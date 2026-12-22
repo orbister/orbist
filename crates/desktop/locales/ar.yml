@@ -2168,6 +2168,8 @@ _version: 1
 "Confirm disconnect": "تأكيد الفصل"
 "Updating…": "جارٍ التحديث…"
 "Cancel update": "إلغاء التحديث"
+"Update past deadline": "تجاوز التحديث الموعد النهائي"
+"The update passed its deadline and is still blocking this CLI. Cancel it to stop the updater process.": "تجاوز التحديث موعده النهائي ولا يزال يحظر واجهة سطر الأوامر هذه. ألغه لإيقاف عملية التحديث."
 "Cancel update for {provider} on {host}": "إلغاء تحديث {provider} على {host}"
 "1 active task uses this account. Disconnecting removes it from new routing; a process already running will finish on its own unless you stop it, and it cannot resume on this account.": "مهمة نشطة واحدة تستخدم هذا الحساب. يؤدي الفصل إلى إزالته من التوجيه الجديد؛ ستكتمل العملية الجارية تلقائيًا ما لم توقفها، ولا يمكنها الاستئناف على هذا الحساب."
 "{count} active tasks use this account. Disconnecting removes it from new routing; processes already running will finish on their own unless you stop them, and they cannot resume on this account.": "{count} مهام نشطة تستخدم هذا الحساب. يؤدي الفصل إلى إزالته من التوجيه الجديد؛ ستكتمل العمليات الجارية تلقائيًا ما لم توقفها، ولا يمكنها الاستئناف على هذا الحساب."
@@ -2212,8 +2214,6 @@ _version: 1
 "Themes folder": "مجلد السمات"
 "Toggle light or dark base": "تبديل الأساس الفاتح أو الداكن"
 
-"{title} · device verification": "{title} · التحقق من الجهاز"
-"Ask your first mate…": "اطلب من مساعدك الأول…"
 "Confirmations": "التأكيدات"
 "Ask before restarting while work runs": "السؤال قبل إعادة التشغيل أثناء تنفيذ المهام"
 "Ask for confirmation before pausing active tasks to restart the service": "طلب التأكيد قبل إيقاف المهام النشطة مؤقتًا لإعادة تشغيل الخدمة"

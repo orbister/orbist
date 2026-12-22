@@ -3913,8 +3913,84 @@ fn disconnect_live_account_with_running_work_warns_before_confirming(cx: &mut Te
     first.settle();
     assert_eq!(first.intelligence().accounts.len(), 0);
     let data = folder.path().to_owned();
+    let bin = folder.path().join("bin");
+    std::fs::create_dir_all(&bin).expect("bin dir");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let fake_claude = bin.join("claude");
+        std::fs::write(&fake_claude, "#!/bin/sh\nexit 0\n").expect("fake claude");
+        std::fs::set_permissions(&fake_claude, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod fake claude");
+    }
+    #[cfg(windows)]
+    {
+        let fake_claude = bin.join("claude.cmd");
+        std::fs::write(&fake_claude, "@exit /b 0\r\n").expect("fake claude");
+    }
+    let control_dir = tempfile::tempdir().expect("control folder");
+    let control_data = control_dir.path().to_owned();
+    let control_bin = bin.clone();
+    let control = home(control_dir.path());
+    control.seed(move |engine| {
+        use orbist_engine::execution::record_login;
+        use orbist_protocol::{Capture, Command, RequestId};
+        engine
+            .commit_with(
+                None,
+                &[orbist_store::Change::Put(orbist_store::Record {
+                    scope: orbist_store::Scope::Engine,
+                    key: "sign-in/claude-run".into(),
+                    updated_at: 1,
+                    value: serde_json::json!({
+                        "harness": Harness::Claude,
+                        "method": Method::Subscription,
+                        "identity": "claude-run",
+                        "version": "2.0.0",
+                    }),
+                })],
+            )
+            .expect("seed control account");
+        record_login(&mut desktop::Journal(engine), "claude-run", "claude")
+            .expect("record control login");
+        let task = work::submit(
+            engine,
+            "local",
+            &Command::Ask {
+                request: RequestId("disconnect-control".into()),
+                target: NavigationTarget::Global,
+                capture: Capture::Typed("control work".into()),
+            },
+        )
+        .expect("submit control task")
+        .expect("control receipt")
+        .task;
+        desktop::queue_run(engine, &task.0).expect("queue control");
+        let control_programs = Programs::confined(&control_bin, &control_bin);
+        let control_orders = desktop::prepare_runs(
+            engine,
+            desktop::Setup {
+                data: &control_data,
+                programs: &control_programs,
+            },
+        )
+        .expect("prepare control runs");
+        assert_eq!(
+            control_orders.len(),
+            1,
+            "control flow without disconnecting must start an order with the installed fake CLI"
+        );
+        assert_eq!(control_orders[0].task, task.0);
+        let control_run = desktop::runs(engine)
+            .expect("control runs")
+            .into_iter()
+            .find(|r| r.task == task.0)
+            .expect("control run");
+        assert_eq!(control_run.account, "claude-run");
+    });
     first.seed(move |engine| {
-        use orbist_engine::execution::{Selection, Withdrawal, set_selection};
+        use orbist_engine::execution::{Withdrawal, record_login};
+        use orbist_protocol::{Capture, Command, RequestId};
         let withdrawn: Option<Withdrawal> = engine
             .lookup(orbist_store::Scope::Engine, "withdrawn/claude-run")
             .unwrap()
@@ -3925,46 +4001,55 @@ fn disconnect_live_account_with_running_work_warns_before_confirming(cx: &mut Te
                 None,
                 &[orbist_store::Change::Put(orbist_store::Record {
                     scope: orbist_store::Scope::Engine,
-                    key: "task/t-follow-up".into(),
-                    updated_at: 1,
+                    key: "desktop/run/t-active".into(),
+                    updated_at: 2,
                     value: serde_json::json!({
-                        "id": "t-follow-up",
-                        "target": "global",
-                        "input": "continue work",
-                        "workspace": "default",
+                        "task": "t-active",
+                        "state": "Done",
+                        "detail": "",
+                        "account": "claude-run",
+                        "provider": "claude",
+                        "directory": "/tmp/work",
+                        "started": 1,
+                        "ended": 2,
                     }),
                 })],
             )
-            .expect("seed follow-up task");
-        let node = engine.identity().node_key.0.clone();
-        set_selection(
-            &mut desktop::Journal(engine),
-            "t-follow-up",
-            &Selection {
-                machine: node,
-                account: "claude-run".into(),
-                model: "claude-sonnet-4".into(),
+            .expect("finish prior run");
+        record_login(&mut desktop::Journal(engine), "claude-run", "claude")
+            .expect("record login to isolate withdrawal");
+        let task = work::submit(
+            engine,
+            "local",
+            &Command::Ask {
+                request: RequestId("disconnect-follow-up".into()),
+                target: NavigationTarget::Global,
+                capture: Capture::Typed("continue work".into()),
             },
         )
-        .expect("select disconnected account");
-        desktop::queue_run(engine, "t-follow-up").expect("queue follow-up");
+        .expect("submit follow-up task")
+        .expect("follow-up receipt")
+        .task;
+        desktop::queue_run(engine, &task.0).expect("queue follow-up");
+        let programs = Programs::confined(&bin, &bin);
         let orders = desktop::prepare_runs(
             engine,
             desktop::Setup {
                 data: &data,
-                programs: &Programs::none(),
+                programs: &programs,
             },
         )
         .expect("prepare runs");
         assert!(
             orders.is_empty(),
-            "disconnected account must not launch a new run"
+            "withdrawn account must not launch a new run even with the fake CLI installed"
         );
         let run = desktop::runs(engine)
             .expect("runs")
             .into_iter()
-            .find(|r| r.task == "t-follow-up")
+            .find(|r| r.task == task.0)
             .expect("queued follow-up run");
-        assert_ne!(run.state, desktop::RunState::Working);
+        assert_eq!(run.state, desktop::RunState::Failed);
+        assert_eq!(run.detail, "Account exhausted. No eligible sibling.");
     });
 }

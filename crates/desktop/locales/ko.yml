@@ -2119,6 +2119,8 @@ _version: 1
 "cost unavailable": "비용 정보 없음"
 "Updating…": "업데이트 중…"
 "Cancel update": "업데이트 취소"
+"Update past deadline": "업데이트 기한 초과"
+"The update passed its deadline and is still blocking this CLI. Cancel it to stop the updater process.": "업데이트가 기한을 지나 여전히 이 CLI를 차단하고 있습니다. 취소하여 업데이터 프로세스를 중지하세요."
 "Cancel update for {provider} on {host}": "{host}에서 {provider} 업데이트 취소"
 "1 active task uses this account. Disconnecting removes it from new routing; a process already running will finish on its own unless you stop it, and it cannot resume on this account.": "활성 작업 1개가 이 계정을 사용 중입니다. 연결을 해제하면 새 라우팅에서 제외되며, 이미 실행 중인 프로세스는 중지하지 않는 한 계속 완료되고 이 계정에서 재개할 수 없습니다."
 "{count} active tasks use this account. Disconnecting removes it from new routing; processes already running will finish on their own unless you stop them, and they cannot resume on this account.": "활성 작업 {count}개가 이 계정을 사용 중입니다. 연결을 해제하면 새 라우팅에서 제외되며, 이미 실행 중인 프로세스는 중지하지 않는 한 계속 완료되고 이 계정에서 재개할 수 없습니다."
@@ -2163,8 +2165,6 @@ _version: 1
 "Themes folder": "테마 폴더"
 "Toggle light or dark base": "라이트/다크 베이스 전환"
 
-"{title} · device verification": "{title} · 기기 검증"
-"Ask your first mate…": "일등 항해사에게 요청…"
 "Confirmations": "확인"
 "Ask before restarting while work runs": "작업 실행 중 다시 시작하기 전에 묻기"
 "Ask for confirmation before pausing active tasks to restart the service": "서비스를 다시 시작하기 위해 활성 작업을 일시 중지하기 전에 확인을 요청합니다"

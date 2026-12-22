@@ -1003,6 +1003,7 @@ pub struct CliVersionRow {
     pub broken_routes: Vec<orbist_engine::execution::cli_versions::BrokenRoute>,
     pub recheck_pending: bool,
     pub updating: bool,
+    pub update_overdue: bool,
     pub local: bool,
 }
 

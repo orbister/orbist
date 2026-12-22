@@ -3468,13 +3468,19 @@ impl IntelligenceSource for Home {
             .map(|row| {
                 let harness = execution::cli_versions::harness_key(row.harness).to_owned();
                 let local = !remote && row.host == local_name;
-                let updating = local
-                    && execution::cli_versions::is_cli_updating(
+                let hold_state = if local {
+                    execution::cli_versions::cli_update_hold_state(
                         &desktop::Journal(&mut coordinator),
                         &row.host,
                         row.harness,
                     )
-                    .unwrap_or(false);
+                    .unwrap_or(execution::cli_versions::CliUpdateHoldState::Inactive)
+                } else {
+                    execution::cli_versions::CliUpdateHoldState::Inactive
+                };
+                let updating = hold_state != execution::cli_versions::CliUpdateHoldState::Inactive;
+                let update_overdue =
+                    hold_state == execution::cli_versions::CliUpdateHoldState::Overdue;
                 crate::sources::CliVersionRow {
                     host: row.host,
                     harness,
@@ -3494,6 +3500,7 @@ impl IntelligenceSource for Home {
                     broken_routes: row.broken_routes,
                     recheck_pending: row.recheck_pending,
                     updating,
+                    update_overdue,
                     local,
                 }
             })

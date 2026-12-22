@@ -2119,6 +2119,8 @@ _version: 1
 "cost unavailable": "コスト不明"
 "Updating…": "更新中…"
 "Cancel update": "更新をキャンセル"
+"Update past deadline": "更新が期限切れです"
+"The update passed its deadline and is still blocking this CLI. Cancel it to stop the updater process.": "更新が期限を過ぎたままこの CLI をブロックしています。キャンセルして更新プロセスを停止してください。"
 "Cancel update for {provider} on {host}": "{host} の {provider} の更新をキャンセル"
 "1 active task uses this account. Disconnecting removes it from new routing; a process already running will finish on its own unless you stop it, and it cannot resume on this account.": "実行中のタスク 1 件がこのアカウントを使用しています。切断すると新規ルーティングから外れますが、すでに実行中のプロセスは停止しない限りそのまま完了し、このアカウントでは再開できません。"
 "{count} active tasks use this account. Disconnecting removes it from new routing; processes already running will finish on their own unless you stop them, and they cannot resume on this account.": "実行中のタスク {count} 件がこのアカウントを使用しています。切断すると新規ルーティングから外れますが、すでに実行中のプロセスは停止しない限りそのまま完了し、このアカウントでは再開できません。"
@@ -2163,8 +2165,6 @@ _version: 1
 "Themes folder": "テーマフォルダ"
 "Toggle light or dark base": "ライト/ダークベースを切り替え"
 
-"{title} · device verification": "{title} · デバイス検証"
-"Ask your first mate…": "一等航海士に依頼…"
 "Confirmations": "確認"
 "Ask before restarting while work runs": "作業中の再起動前に確認する"
 "Ask for confirmation before pausing active tasks to restart the service": "サービス再起動のため実行中のタスクを一時停止する前に確認します"

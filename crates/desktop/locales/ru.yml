@@ -2119,6 +2119,8 @@ _version: 1
 "cost unavailable": "стоимость недоступна"
 "Updating…": "Обновление…"
 "Cancel update": "Отменить обновление"
+"Update past deadline": "Обновление просрочено"
+"The update passed its deadline and is still blocking this CLI. Cancel it to stop the updater process.": "Обновление превысило срок и всё ещё блокирует этот CLI. Отмените его, чтобы остановить процесс обновления."
 "Cancel update for {provider} on {host}": "Отменить обновление {provider} на {host}"
 "1 active task uses this account. Disconnecting removes it from new routing; a process already running will finish on its own unless you stop it, and it cannot resume on this account.": "1 активная задача использует этот аккаунт. Отключение уберёт его из новой маршрутизации; уже запущенный процесс завершится сам, если вы его не остановите, и не сможет возобновиться на этом аккаунте."
 "{count} active tasks use this account. Disconnecting removes it from new routing; processes already running will finish on their own unless you stop them, and they cannot resume on this account.": "{count} активных задач используют этот аккаунт. Отключение уберёт его из новой маршрутизации; уже запущенные процессы завершатся сами, если вы их не остановите, и не смогут возобновиться на этом аккаунте."
@@ -2163,8 +2165,6 @@ _version: 1
 "Themes folder": "Папка тем"
 "Toggle light or dark base": "Переключить светлую или тёмную основу"
 
-"{title} · device verification": "{title} · проверка устройства"
-"Ask your first mate…": "Попросите старпома…"
 "Confirmations": "Подтверждения"
 "Ask before restarting while work runs": "Спрашивать перед перезапуском во время работы"
 "Ask for confirmation before pausing active tasks to restart the service": "Запрашивать подтверждение перед паузой активных задач для перезапуска службы"

@@ -61,12 +61,6 @@ pub(crate) enum Report {
     ),
     SignIn,
     Quota(Instant, Vec<QuotaResult>),
-    CliUpdateSpawned {
-        host: String,
-        harness: execution::Harness,
-        pid: u32,
-        start_time: u64,
-    },
     CliUpdateDone(Box<crate::cli_versions::CliUpdateDone>),
     #[cfg(target_os = "linux")]
     BeforeSleep(tokio::sync::oneshot::Sender<()>),
@@ -85,7 +79,6 @@ impl Report {
             | Self::Session(..)
             | Self::SignIn
             | Self::Quota(..)
-            | Self::CliUpdateSpawned { .. }
             | Self::CliUpdateDone(..) => Ok(()),
             #[cfg(target_os = "linux")]
             Self::BeforeSleep(_) => Ok(()),
@@ -1030,19 +1023,6 @@ impl Service {
                 self.take_quota(home, started, results);
                 Ok(())
             }
-            Report::CliUpdateSpawned {
-                host,
-                harness,
-                pid,
-                start_time,
-            } => {
-                if let Err(error) = desktop::cli_versions::record_updater_process(
-                    home, &host, harness, pid, start_time,
-                ) {
-                    orbist_trace::err!("Could not record CLI updater process: {error}");
-                }
-                return;
-            }
             Report::CliUpdateDone(done) => {
                 crate::cli_versions::finish_update(self, home, *done);
                 return;
@@ -1604,7 +1584,7 @@ impl Service {
                 crate::cli_versions::update(self, home, &host, &harness)
             }
             LocalRequest::CancelCliUpdate { host, harness } => {
-                crate::cli_versions::cancel(self, &host, &harness)
+                crate::cli_versions::cancel(self, home, &host, &harness)
             }
             LocalRequest::RecheckCli { host, harness } => {
                 crate::cli_versions::recheck(self, home, &host, &harness)
@@ -3043,6 +3023,15 @@ done
             desktop::cli_versions::is_harness_updating(&mut home, execution::Harness::Claude)
                 .unwrap()
         );
+        let hold = execution::cli_versions::read_cli_update_hold(
+            &desktop::Journal(&mut home),
+            "desk",
+            execution::Harness::Claude,
+        )
+        .unwrap()
+        .expect("hold recorded synchronously with spawn");
+        assert!(hold.updater_pid.is_some());
+        assert!(hold.updater_start_time.is_some_and(|start| start > 0));
 
         assert_eq!(
             call(
@@ -3077,6 +3066,7 @@ done
 
     #[cfg(unix)]
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn cli_update_hold_survives_service_restart_while_updater_child_lives() {
         let folder = tempfile::tempdir().unwrap();
         let store_path = folder.path().join("orbist.redb");
@@ -3139,7 +3129,7 @@ done
         drop(home1);
 
         let (mut home2, batch2) = make_home();
-        let (service2, _) = Service::start(
+        let (mut service2, _) = Service::start(
             &mut home2,
             folder.path().to_owned(),
             Programs::none(),
@@ -3152,6 +3142,28 @@ done
             desktop::cli_versions::is_harness_updating(&mut home2, execution::Harness::Claude)
                 .unwrap(),
             "hold must survive service restart while updater child is still running"
+        );
+        assert_eq!(
+            call(
+                &mut home2,
+                &mut service2,
+                LocalRequest::CancelCliUpdate {
+                    host: "desk".into(),
+                    harness: "claude".into(),
+                },
+            ),
+            LocalReply::Done,
+            "cancel must stop a surviving updater process after service restart"
+        );
+        assert!(
+            !desktop::cli_versions::is_harness_updating(&mut home2, execution::Harness::Claude)
+                .unwrap(),
+            "hold must clear after cancelling a surviving updater process"
+        );
+        let status = child.try_wait().unwrap();
+        assert!(
+            status.is_some() || execution::cli_versions::process_start_time(child_pid).is_none(),
+            "surviving updater child process must be stopped by CancelCliUpdate after restart"
         );
         drop(service2);
         drop(home2);

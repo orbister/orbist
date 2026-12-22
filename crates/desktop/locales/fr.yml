@@ -2119,6 +2119,8 @@ _version: 1
 "cost unavailable": "coût indisponible"
 "Updating…": "Mise à jour…"
 "Cancel update": "Annuler la mise à jour"
+"Update past deadline": "Mise à jour hors délai"
+"The update passed its deadline and is still blocking this CLI. Cancel it to stop the updater process.": "La mise à jour a dépassé son délai et bloque toujours cette CLI. Annulez-la pour arrêter le processus de mise à jour."
 "Cancel update for {provider} on {host}": "Annuler la mise à jour de {provider} sur {host}"
 "1 active task uses this account. Disconnecting removes it from new routing; a process already running will finish on its own unless you stop it, and it cannot resume on this account.": "1 tâche active utilise ce compte. Le déconnecter le retire du nouveau routage ; un processus déjà en cours se terminera de lui-même sauf si vous l'arrêtez, et ne pourra pas reprendre sur ce compte."
 "{count} active tasks use this account. Disconnecting removes it from new routing; processes already running will finish on their own unless you stop them, and they cannot resume on this account.": "{count} tâches actives utilisent ce compte. Le déconnecter le retire du nouveau routage ; les processus déjà en cours se termineront d'eux-mêmes sauf si vous les arrêtez, et ne pourront pas reprendre sur ce compte."
@@ -2163,8 +2165,6 @@ _version: 1
 "Themes folder": "Dossier des thèmes"
 "Toggle light or dark base": "Basculer entre base claire et sombre"
 
-"{title} · device verification": "{title} · vérification de l’appareil"
-"Ask your first mate…": "Demandez à votre second…"
 "Confirmations": "Confirmations"
 "Ask before restarting while work runs": "Demander avant de redémarrer pendant une tâche en cours"
 "Ask for confirmation before pausing active tasks to restart the service": "Demander confirmation avant de suspendre les tâches actives pour redémarrer le service"

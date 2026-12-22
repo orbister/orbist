@@ -82,6 +82,27 @@ fn broken_route_line(host: &str, route: &BrokenRoute) -> AnyElement {
     .into_any_element()
 }
 
+fn updating_badge(entry: &CliVersionRow) -> Option<(&'static str, gpui::Hsla)> {
+    orbist_trace::skip!("Selects the updating or overdue badge text and color");
+    if !entry.updating {
+        return None;
+    }
+    if entry.update_overdue {
+        Some((tr!("Update past deadline"), theme::lava()))
+    } else {
+        Some((tr!("Updating…"), theme::accent()))
+    }
+}
+
+fn overdue_notice(entry: &CliVersionRow) -> Option<&'static str> {
+    orbist_trace::skip!("Returns the overdue update guidance text when a hold passed its deadline");
+    (entry.updating && entry.update_overdue).then(|| {
+        tr!(
+            "The update passed its deadline and is still blocking this CLI. Cancel it to stop the updater process."
+        )
+    })
+}
+
 fn status_badges(entry: &CliVersionRow) -> Vec<AnyElement> {
     orbist_trace::skip!("Builds concise status badges for a host CLI row");
     let mut badges = Vec::new();
@@ -113,12 +134,8 @@ fn status_badges(entry: &CliVersionRow) -> Vec<AnyElement> {
                 .into_any_element(),
         );
     }
-    if entry.updating {
-        badges.push(
-            mono(tr!("Updating…"), 11.0)
-                .text_color(theme::accent())
-                .into_any_element(),
-        );
+    if let Some((label, color)) = updating_badge(entry) {
+        badges.push(mono(label, 11.0).text_color(color).into_any_element());
     }
     if entry.recheck_pending {
         badges.push(
@@ -277,6 +294,13 @@ fn cli_row(entry: &CliVersionRow, cx: &mut Context<Shell>) -> AnyElement {
         )
         .children(show_manual.then(|| manual_command_line(entry, cx)))
         .children(show_checked.then(|| quiet(tr!("Version, login, models and quota checked"))))
+        .children(overdue_notice(entry).map(|message| {
+            div()
+                .text_size(size_of(12.0))
+                .text_color(theme::ember())
+                .child(message)
+                .into_any_element()
+        }))
         .children(entry.last_error.is_some().then(|| {
             div()
                 .text_size(size_of(12.0))
@@ -390,6 +414,7 @@ mod tests {
             broken_routes: Vec::new(),
             recheck_pending: false,
             updating: false,
+            update_overdue: false,
             local: true,
         };
         assert!(version_line(&known).contains("2.0.0"));
@@ -398,8 +423,31 @@ mod tests {
         let missing = CliVersionRow {
             installed: None,
             available: None,
-            ..known
+            ..known.clone()
         };
         assert_eq!(version_line(&missing), tr!("Installed unknown"));
+
+        assert!(updating_badge(&known).is_none());
+        assert!(overdue_notice(&known).is_none());
+        let active = CliVersionRow {
+            updating: true,
+            update_overdue: false,
+            ..known.clone()
+        };
+        assert_eq!(
+            updating_badge(&active).map(|(l, _)| l),
+            Some(tr!("Updating…"))
+        );
+        assert!(overdue_notice(&active).is_none());
+        let overdue = CliVersionRow {
+            updating: true,
+            update_overdue: true,
+            ..known
+        };
+        assert_eq!(
+            updating_badge(&overdue).map(|(l, _)| l),
+            Some(tr!("Update past deadline"))
+        );
+        assert!(overdue_notice(&overdue).is_some());
     }
 }

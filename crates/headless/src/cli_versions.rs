@@ -36,7 +36,7 @@ const UPDATE_TIMEOUT: Duration = Duration::from_secs(120);
 const UPDATE_POLL_INTERVAL: Duration = Duration::from_millis(20);
 const MAX_RELEASE_BYTES: u64 = 64 * 1024;
 
-type SpawnedHook = Arc<dyn Fn(u32, u64) + Send + Sync>;
+type SpawnedUpdater = (ManagedChild, u32, Option<u64>);
 
 pub(crate) struct RealCliHost {
     programs: Programs,
@@ -45,7 +45,6 @@ pub(crate) struct RealCliHost {
     allow_claude_usage: bool,
     update_timeout: Duration,
     cancel: Arc<AtomicBool>,
-    on_spawned: Option<SpawnedHook>,
     snapshots: RefCell<BTreeMap<(Harness, String), Result<HarnessSnapshot, String>>>,
 }
 
@@ -74,7 +73,6 @@ impl RealCliHost {
             allow_claude_usage,
             update_timeout: UPDATE_TIMEOUT,
             cancel: Arc::new(AtomicBool::new(false)),
-            on_spawned: None,
             snapshots: RefCell::new(BTreeMap::new()),
         }
     }
@@ -90,10 +88,69 @@ impl RealCliHost {
         self
     }
 
-    pub(crate) fn with_on_spawned(mut self, hook: SpawnedHook) -> Self {
-        orbist_trace::skip!("Records spawned CLI updater PID and start time in the hold");
-        self.on_spawned = Some(hook);
-        self
+    pub(crate) fn spawn_update(
+        &self,
+        harness: Harness,
+        plan: &CliUpdatePlan,
+    ) -> Result<SpawnedUpdater, String> {
+        if !plan.runnable {
+            return Err(plan.manual_command.clone());
+        }
+        let program = plan
+            .program
+            .as_deref()
+            .ok_or_else(|| plan.manual_command.clone())?;
+        let resolved = self
+            .programs
+            .resolve(program)
+            .ok_or_else(|| format!("{program} is not installed"))?;
+        orbist_trace::event!("cli.update_exec", "harness": format!("{harness:?}"));
+        let mut command = Command::new(resolved);
+        if let Some(path) = self.programs.launch_path() {
+            command.env("PATH", path);
+        }
+        command
+            .args(&plan.args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let child =
+            ManagedChild::spawn(command).map_err(|_| "Could not run CLI update".to_owned())?;
+        let pid = child.id();
+        let start_time = process_start_time(pid);
+        Ok((child, pid, start_time))
+    }
+
+    pub(crate) fn wait_for_update(
+        &self,
+        harness: Harness,
+        mut child: ManagedChild,
+    ) -> Result<(), String> {
+        let started = Instant::now();
+        let status = loop {
+            if self.cancel.load(Ordering::Relaxed) {
+                child.kill_tree();
+                orbist_trace::event!("cli.update_cancelled", "harness": format!("{harness:?}"));
+                return Err("CLI update cancelled".to_owned());
+            }
+            if started.elapsed() >= self.update_timeout {
+                child.kill_tree();
+                orbist_trace::event!("cli.update_timed_out", "harness": format!("{harness:?}"));
+                return Err("CLI update timed out".to_owned());
+            }
+            match child
+                .try_wait()
+                .map_err(|_| "Could not monitor CLI update".to_owned())?
+            {
+                Some(status) => break status,
+                None => thread::sleep(UPDATE_POLL_INTERVAL),
+            }
+        };
+        if !status.success() {
+            return Err("CLI update failed".to_owned());
+        }
+        self.snapshots.borrow_mut().clear();
+        Ok(())
     }
 
     fn snapshot(&self, harness: Harness, account: &str) -> Result<HarnessSnapshot, String> {
@@ -238,59 +295,9 @@ impl CliHostOps for RealCliHost {
     }
 
     fn run_update(&self, harness: Harness, plan: &CliUpdatePlan) -> Result<(), String> {
-        if !plan.runnable {
-            return Err(plan.manual_command.clone());
-        }
-        let program = plan
-            .program
-            .as_deref()
-            .ok_or_else(|| plan.manual_command.clone())?;
-        let resolved = self
-            .programs
-            .resolve(program)
-            .ok_or_else(|| format!("{program} is not installed"))?;
-        orbist_trace::event!("cli.update_exec", "harness": format!("{harness:?}"));
-        let mut command = Command::new(resolved);
-        if let Some(path) = self.programs.launch_path() {
-            command.env("PATH", path);
-        }
-        command
-            .args(&plan.args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let mut child =
-            ManagedChild::spawn(command).map_err(|_| "Could not run CLI update".to_owned())?;
-        if let Some(hook) = &self.on_spawned {
-            let pid = child.id();
-            let start_time = process_start_time(pid).unwrap_or(0);
-            hook(pid, start_time);
-        }
-        let started = Instant::now();
-        let status = loop {
-            if self.cancel.load(Ordering::Relaxed) {
-                child.kill_tree();
-                orbist_trace::event!("cli.update_cancelled", "harness": format!("{harness:?}"));
-                return Err("CLI update cancelled".to_owned());
-            }
-            if started.elapsed() >= self.update_timeout {
-                child.kill_tree();
-                orbist_trace::event!("cli.update_timed_out", "harness": format!("{harness:?}"));
-                return Err("CLI update timed out".to_owned());
-            }
-            match child
-                .try_wait()
-                .map_err(|_| "Could not monitor CLI update".to_owned())?
-            {
-                Some(status) => break status,
-                None => thread::sleep(UPDATE_POLL_INTERVAL),
-            }
-        };
-        if !status.success() {
-            return Err("CLI update failed".to_owned());
-        }
-        self.snapshots.borrow_mut().clear();
-        Ok(())
+        orbist_trace::skip!("spawn_update and wait_for_update emit lifecycle events");
+        let (child, _, _) = self.spawn_update(harness, plan)?;
+        self.wait_for_update(harness, child)
     }
 
     fn check_login(&self, harness: Harness, account: &str) -> Result<bool, String> {
@@ -422,28 +429,44 @@ pub(crate) fn update(
         Err(error) => return refused(&error),
     };
     let cancel = Arc::new(AtomicBool::new(false));
-    let key = (host.to_owned(), harness.to_owned());
-    service.insert_cli_update(key, Arc::clone(&cancel));
-    let reports = service.reports_sender();
-    let spawn_reports = reports.clone();
-    let spawn_host = host.to_owned();
     let bg_ops = service
         .cli_host(home)
-        .with_update_controls(UPDATE_TIMEOUT, cancel)
-        .with_on_spawned(Arc::new(move |pid, start_time| {
-            drop(
-                spawn_reports.send(super::service::Report::CliUpdateSpawned {
-                    host: spawn_host.clone(),
+        .with_update_controls(UPDATE_TIMEOUT, Arc::clone(&cancel));
+    let (child, pid, start_time) = match bg_ops.spawn_update(parsed_harness, &pending.update_plan) {
+        Ok(spawned) => spawned,
+        Err(error) => {
+            if let Err(finish_err) = finish_harness_update(
+                &mut desktop::Journal(home),
+                CliUpdateRequest {
+                    host,
                     harness: parsed_harness,
-                    pid,
-                    start_time,
-                }),
-            );
-        }));
+                    accounts: &accounts,
+                    active_sessions,
+                    offline,
+                    now,
+                },
+                pending,
+                Err(error.clone()),
+                &ops,
+            ) {
+                orbist_trace::err!("Could not finalize failed CLI update spawn: {finish_err}");
+            }
+            return refused(&error);
+        }
+    };
+    if let Some(start) = start_time
+        && start != 0
+        && let Err(error) =
+            desktop::cli_versions::record_updater_process(home, host, parsed_harness, pid, start)
+    {
+        orbist_trace::err!("cannot record CLI updater process: {error}");
+    }
+    let key = (host.to_owned(), harness.to_owned());
+    service.insert_cli_update(key, cancel);
+    let reports = service.reports_sender();
     let bg_host = host.to_owned();
-    let bg_plan = pending.update_plan.clone();
     thread::spawn(move || {
-        let result = bg_ops.run_update(parsed_harness, &bg_plan);
+        let result = bg_ops.wait_for_update(parsed_harness, child);
         drop(reports.send(super::service::Report::CliUpdateDone(Box::new(
             CliUpdateDone {
                 host: bg_host,
@@ -462,12 +485,36 @@ pub(crate) fn update(
     }))
 }
 
-pub(crate) fn cancel(service: &mut Service, host: &str, harness: &str) -> LocalReply {
+pub(crate) fn cancel(
+    service: &mut Service,
+    home: &mut Coordinator,
+    host: &str,
+    harness: &str,
+) -> LocalReply {
     if service.cancel_cli_update(host, harness) {
         orbist_trace::event!("cli.update_cancel_requested", "host": host, "harness": harness);
-        LocalReply::Done
-    } else {
-        refused(&"No CLI update is currently running")
+        return LocalReply::Done;
+    }
+    let Some(parsed_harness) = parse_harness_key(harness) else {
+        return refused(&format!("unknown harness: {harness}"));
+    };
+    let local_name = home.identity().device_name.clone();
+    if host != local_name {
+        return refused(&"No CLI update is currently running");
+    }
+    match desktop::cli_versions::cancel_surviving_update(home, host, parsed_harness) {
+        Ok(Ok(true)) => {
+            orbist_trace::event!(
+                "cli.update_cancel_requested",
+                "host": host,
+                "harness": harness,
+                "survived_restart": true
+            );
+            LocalReply::Done
+        }
+        Ok(Ok(false)) => refused(&"No CLI update is currently running"),
+        Ok(Err(reason)) => refused(&reason),
+        Err(error) => refused(&error),
     }
 }
 

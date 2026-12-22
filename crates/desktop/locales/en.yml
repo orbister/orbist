@@ -2171,6 +2171,8 @@ _version: 1
 "Confirm disconnect": "Confirm disconnect"
 "Updating…": "Updating…"
 "Cancel update": "Cancel update"
+"Update past deadline": "Update past deadline"
+"The update passed its deadline and is still blocking this CLI. Cancel it to stop the updater process.": "The update passed its deadline and is still blocking this CLI. Cancel it to stop the updater process."
 "Cancel update for {provider} on {host}": "Cancel update for {provider} on {host}"
 "1 active task uses this account. Disconnecting removes it from new routing; a process already running will finish on its own unless you stop it, and it cannot resume on this account.": "1 active task uses this account. Disconnecting removes it from new routing; a process already running will finish on its own unless you stop it, and it cannot resume on this account."
 "{count} active tasks use this account. Disconnecting removes it from new routing; processes already running will finish on their own unless you stop them, and they cannot resume on this account.": "{count} active tasks use this account. Disconnecting removes it from new routing; processes already running will finish on their own unless you stop them, and they cannot resume on this account."
@@ -2215,8 +2217,6 @@ _version: 1
 "Themes folder": "Themes folder"
 "Toggle light or dark base": "Toggle light or dark base"
 
-"{title} · device verification": "{title} · device verification"
-"Ask your first mate…": "Ask your first mate…"
 "Confirmations": "Confirmations"
 "Ask before restarting while work runs": "Ask before restarting while work runs"
 "Ask for confirmation before pausing active tasks to restart the service": "Ask for confirmation before pausing active tasks to restart the service"

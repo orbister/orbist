@@ -2071,6 +2071,7 @@ impl IntelligenceSource for FixtureSettings {
             broken_routes: Vec::new(),
             recheck_pending: false,
             updating: false,
+            update_overdue: false,
             local: true,
         };
         let remote = crate::sources::CliVersionRow {
