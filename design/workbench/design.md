@@ -115,7 +115,7 @@ List density, evidence panel for every task or only for reviews, every shortcut,
 
 - It looks like its neighbours. People will feel at home, and will not remember it.
 - Chrome creeps back easily: the list, thread, panel and dock all invite "one more button".
-- 225 words on a merge, because list, thread, dock and panel are all in view.
+- 225 words with a request open, because list, thread, dock and panel are all in view.
 - It is the least surprising answer to a request for creative ones. It is here because you asked for what Orca and t3code do best.
 
 ## Flow tree by area
