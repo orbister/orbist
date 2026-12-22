@@ -3,6 +3,7 @@ name: CI and source distribution
 on:
   pull_request:
     branches: [main, datamonsterr/build-everything]
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, labeled]
   push:
     branches: [main]
   # Promotions can target an older commit than the caller.
@@ -43,6 +44,7 @@ jobs:
       run_release: ${{ steps.scope.outputs.run_release }}
       run_proofs: ${{ steps.scope.outputs.run_proofs }}
       proof_groups: ${{ steps.scope.outputs.proof_groups }}
+      full: ${{ steps.scope.outputs.full }}
       run_captures: ${{ steps.scope.outputs.run_captures }}
     steps:
       - &prerequisites
@@ -68,6 +70,10 @@ jobs:
 
       - name: Validate inventory and select affected suites
         id: scope
+        env:
+          FULL_CI: >-
+            ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft ||
+            contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: python3 scripts/ci_tests.py --scope >> "$GITHUB_OUTPUT"
 
   lint:
@@ -471,6 +477,11 @@ jobs:
     steps:
       - name: Verify required job results
         run: |
+          if [ "${{ github.event.pull_request.draft }}" = true ]; then
+            echo '::error::Draft pull request. Mark it ready to run every required job.'
+            exit 1
+          fi
+          test "${{ needs.scope.outputs.full }}" = true
           test "${{ needs.scope.result }}" = success
           test "${{ needs.lint.result }}" = success
           verify_result() {

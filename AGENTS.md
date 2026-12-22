@@ -24,4 +24,5 @@ Do not repeatedly run the full gate.
 Report ready PRs and CI blockers promptly. Merge only with explicit authorization and all required checks passing on the reviewed head. Never bypass checks.
 
 Before every push to a PR branch, run `git fetch origin main && scripts/check --push` and fix what it reports. Do not wrap it in `heavy`: only its Clippy step queues for a slot. It formats the code, then runs the comment, trace-coverage, test-assignment, locale, layout-test and visual-verdict checks, and Clippy for changed packages only. Merge `origin/main` into a PR branch instead of rebasing, because a capture is valid only while its commit stays on the branch. Upload captures to `evidence/ui-captures` under `pr-<N>/<full commit>/`. Before marking a PR ready, run `python3 scripts/pr_body.py <N>`.
+Keep a PR in draft until its head is final: drafts run only lint, Linux and capture jobs, and marking it ready runs the full matrix. For platform-specific work, add the `full-ci` label.
 Save unfinished work on a branch without a PR, such as `wip/<name>`, so it starts no CI run.

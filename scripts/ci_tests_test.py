@@ -1,3 +1,4 @@
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -137,7 +138,7 @@ class Scope(unittest.TestCase):
         selected = self.select("crates/headless/src/lib.rs", "crates/sim/tests/a.rs")
         self.assertEqual(selected["suites"], ["core", "app"])
         self.assertEqual([job["suite"] for job in selected["platform"]], ["app", "app"])
-        self.assertFalse(any(self.select("docs/development.md").values()))
+        self.assertEqual([key for key, value in self.select("docs/development.md").items() if value], ["full"])
 
     def test_proofs_follow_linux_core(self):
         for package in ci_tests.SUITES["core"]:
@@ -173,6 +174,43 @@ class Scope(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(tests("crates/sim/src/lib.rs", path), full)
 
+    def test_a_draft_runs_only_the_fast_jobs_and_check_rejects_it(self):
+        ready = self.select("crates/desktop/src/lib.rs")
+        draft = ci_tests.draft_selection(ready)
+        self.assertEqual({key for key in draft if draft[key] != ready[key]},
+                         {"platform", "full", "run_platform", "run_windows", "run_model", "run_release", "run_journeys",
+                          "run_proofs", "proof_groups"}
+                         & {key for key in ready if ready[key]})
+        self.assertEqual((draft["run_linux"], draft["run_captures"], draft["suites"]), (True, True, ready["suites"]))
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
+        script = dedent(workflow.split("Verify required job results\n        run: |\n")[1].split("\n\n")[0])
+        for key, value in draft.items():
+            script = script.replace("${{ needs.scope.outputs." + key + " }}", str(value).lower())
+        for job in ("scope", "lint", "linux"):
+            script = script.replace("${{ needs." + job + ".result }}", "success")
+        script = re.sub(r"\$\{\{ needs\.[a-z-]+\.result }}", "skipped", script)
+        for state in ("true", "false", ""):
+            check = script.replace("${{ github.event.pull_request.draft }}", state)
+            self.assertNotIn("${{", check)
+            self.assertNotEqual(subprocess.run(["bash", "-ec", check], stdout=subprocess.DEVNULL).returncode, 0, state)
+
+    def test_pull_request_workflows_cancel_old_runs_and_restart_when_ready(self):
+        full = "!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-ci')"
+        for path in (Path(__file__).resolve().parents[1] / ".github/workflows").glob("*.yml"):
+            workflow = path.read_text()
+            if "\n  pull_request:" not in workflow:
+                continue
+            with self.subTest(path=path.name):
+                block = workflow.split("\nconcurrency:\n", 1)[1].split("\n\n", 1)[0]
+                self.assertRegex(block, r"github\.ref\b|pull_request\.number")
+                self.assertRegex(block, r"cancel-in-progress: (true|\$\{\{ github\.event_name == 'pull_request' }})")
+                if path.name in {"android-device.yml", "pr-body.yml"}:
+                    continue
+                types = workflow.split("\n  pull_request:", 1)[1].split("types: [", 1)[1].split("]", 1)[0].split(", ")
+                self.assertEqual(set(types), {"opened", "reopened", "synchronize", "ready_for_review",
+                                              "converted_to_draft", "labeled"})
+                self.assertIn(full, " ".join(workflow.split()))
+
     def test_check_requires_the_selected_jobs_and_rejects_missing_flags(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
         script = workflow.split("Verify required job results\n        run: |\n")[1].split("\n\n")[0]
@@ -188,6 +226,10 @@ class Scope(unittest.TestCase):
                              "proofs": "run_proofs"}.items():
                 result = "success" if not key or flags[key] else "skipped"
                 check = check.replace("${{ needs." + job + ".result }}", result)
+            draft = check.replace("${{ github.event.pull_request.draft }}", "true")
+            self.assertNotEqual(subprocess.run(["bash", "-ec", draft], stdout=subprocess.DEVNULL).returncode, 0)
+            check = check.replace("${{ github.event.pull_request.draft }}", "false")
+            self.assertNotIn("${{", check)
             subprocess.run(["bash", "-ec", check], check=True)
             for invalid in (check.replace("success", "skipped", 1),
                             check.replace('verify_result "true" "success"', 'verify_result "true" "skipped"'),
