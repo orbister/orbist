@@ -2115,8 +2115,6 @@ _version: 1
 "Themes folder": "테마 폴더"
 "Toggle light or dark base": "라이트/다크 베이스 전환"
 
-"{title} · device verification": "{title} · 기기 검증"
-"Ask your first mate…": "일등 항해사에게 요청…"
 "Confirmations": "확인"
 "Ask before restarting while work runs": "작업 실행 중 다시 시작하기 전에 묻기"
 "Ask for confirmation before pausing active tasks to restart the service": "서비스를 다시 시작하기 위해 활성 작업을 일시 중지하기 전에 확인을 요청합니다"

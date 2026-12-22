@@ -2115,8 +2115,6 @@ _version: 1
 "Themes folder": "Thư mục giao diện"
 "Toggle light or dark base": "Chuyển nền sáng hoặc tối"
 
-"{title} · device verification": "{title} · xác minh trên thiết bị"
-"Ask your first mate…": "Nhờ thuyền phó…"
 "Confirmations": "Xác nhận"
 "Ask before restarting while work runs": "Hỏi trước khi khởi động lại khi có tác vụ đang chạy"
 "Ask for confirmation before pausing active tasks to restart the service": "Yêu cầu xác nhận trước khi tạm dừng tác vụ đang chạy để khởi động lại dịch vụ"

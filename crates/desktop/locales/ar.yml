@@ -2166,8 +2166,6 @@ _version: 1
 "Themes folder": "مجلد السمات"
 "Toggle light or dark base": "تبديل الأساس الفاتح أو الداكن"
 
-"{title} · device verification": "{title} · التحقق من الجهاز"
-"Ask your first mate…": "اطلب من مساعدك الأول…"
 "Confirmations": "التأكيدات"
 "Ask before restarting while work runs": "السؤال قبل إعادة التشغيل أثناء تنفيذ المهام"
 "Ask for confirmation before pausing active tasks to restart the service": "طلب التأكيد قبل إيقاف المهام النشطة مؤقتًا لإعادة تشغيل الخدمة"

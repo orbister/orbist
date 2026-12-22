@@ -2115,8 +2115,6 @@ _version: 1
 "Themes folder": "Папка тем"
 "Toggle light or dark base": "Переключить светлую или тёмную основу"
 
-"{title} · device verification": "{title} · проверка устройства"
-"Ask your first mate…": "Попросите старпома…"
 "Confirmations": "Подтверждения"
 "Ask before restarting while work runs": "Спрашивать перед перезапуском во время работы"
 "Ask for confirmation before pausing active tasks to restart the service": "Запрашивать подтверждение перед паузой активных задач для перезапуска службы"

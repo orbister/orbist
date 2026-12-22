@@ -2096,8 +2096,6 @@ _version: 1
 "Themes folder": "主题文件夹"
 "Toggle light or dark base": "切换浅色或深色基础"
 
-"{title} · device verification": "{title} · 设备验证"
-"Ask your first mate…": "向大副提问…"
 "Confirmations": "确认"
 "Ask before restarting while work runs": "任务运行期间重启前询问"
 "Ask for confirmation before pausing active tasks to restart the service": "暂停活跃任务以重启服务前请求确认"

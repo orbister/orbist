@@ -2115,8 +2115,6 @@ _version: 1
 "Themes folder": "Pasta de temas"
 "Toggle light or dark base": "Alternar base clara ou escura"
 
-"{title} · device verification": "{title} · verificação do dispositivo"
-"Ask your first mate…": "Peça ao seu imediato…"
 "Confirmations": "Confirmações"
 "Ask before restarting while work runs": "Perguntar antes de reiniciar enquanto há tarefas em andamento"
 "Ask for confirmation before pausing active tasks to restart the service": "Pedir confirmação antes de pausar tarefas ativas para reiniciar o serviço"

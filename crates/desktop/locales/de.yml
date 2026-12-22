@@ -2168,8 +2168,6 @@ _version: 1
 "Themes folder": "Design-Ordner"
 "Toggle light or dark base": "Helle oder dunkle Basis umschalten"
 
-"{title} · device verification": "{title} · Geräteprüfung"
-"Ask your first mate…": "Frag deinen ersten Offizier…"
 "Confirmations": "Bestätigungen"
 "Ask before restarting while work runs": "Vor dem Neustart bei laufender Arbeit fragen"
 "Ask for confirmation before pausing active tasks to restart the service": "Vor dem Pausieren aktiver Aufgaben für einen Dienstneustart um Bestätigung bitten"
