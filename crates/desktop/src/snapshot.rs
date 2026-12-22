@@ -280,6 +280,24 @@ fn appearance_or_general_state(name: &str) -> Option<State> {
     })
 }
 
+fn prepare_connection_preview(name: &str, workspace: &FixtureWorkspace) {
+    orbist_trace::skip!("Configure the sample lock and locale for connection previews");
+    if name == "settings-secrets-locked-long" {
+        workspace.settings_data.lock_keyring();
+    }
+    if matches!(
+        name,
+        "settings-integrations-long" | "settings-secrets-locked-long"
+    ) {
+        use crate::sources::AppearanceSource;
+        let settings = &workspace.settings_data;
+        let mut appearance = settings.appearance();
+        "Deutsch".clone_into(&mut appearance.language);
+        appearance.scale = 150;
+        settings.set_appearance(appearance);
+    }
+}
+
 fn settings_state(name: &str) -> Option<State> {
     orbist_trace::skip!("Builds a static settings snapshot state");
     if let Some(state) = appearance_or_general_state(name) {
@@ -367,20 +385,7 @@ fn settings_state(name: &str) -> Option<State> {
         if name.ends_with("-long") {
             state.workspace = FixtureWorkspace::crowded();
         }
-        if name == "settings-secrets-locked-long" {
-            state.workspace.settings_data.lock_keyring();
-        }
-        if matches!(
-            name,
-            "settings-integrations-long" | "settings-secrets-locked-long"
-        ) {
-            use crate::sources::AppearanceSource;
-            let settings = &state.workspace.settings_data;
-            let mut appearance = settings.appearance();
-            "Deutsch".clone_into(&mut appearance.language);
-            appearance.scale = 150;
-            settings.set_appearance(appearance);
-        }
+        prepare_connection_preview(name, &state.workspace);
         return Some(state);
     }
     None
