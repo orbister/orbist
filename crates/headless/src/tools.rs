@@ -739,9 +739,14 @@ mod tests {
         let agent = submit("agent");
         let other = submit("other");
         let child = submit("child");
+        let independent = submit("independent");
         desktop::fleet::delegate(&mut home, &mate, &agent, "ready")?;
         desktop::fleet::delegate(&mut home, &mate, &other, "ready")?;
         desktop::fleet::delegate(&mut home, &agent, &child, "ready")?;
+        for target in [&independent, &child] {
+            assert_eq!(act(&mut home, &agent, "crew_launch", json!({"task":target,"criteria":"changed"})), Err("Task outside your delegation".into()));
+        }
+        assert!(!desktop::fleet::may_direct(&home, &independent, &other)?);
         for target in [&other, &mate] {
             for (name, args) in [
                 ("crew_steer", json!({"task":target,"message":"adjust"})),

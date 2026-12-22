@@ -10,7 +10,7 @@
 
 #### Fixes
 
-- Local approvals, trust changes and history deletion require a verified person. Unverified callers get a prompt to use the Orbist app. Local inspection keeps pairing and account details private. Task evidence identifies agent reports and checks them against recorded command results.
+- Orbist blocks managed agents from using owner privileges directly through their processes, children, tools or connections, but does not isolate programs outside its supervision under the same system user. Unverified callers get a prompt to use the Orbist app. Local inspection keeps pairing and account details private. Task evidence identifies agent reports and checks them against recorded command results.
 - The service recognizes systemd user sessions and offers recovery advice for unverified launches. Crew steering and assignment follow task delegation. Linux preserves provider exit signals and reaps orphaned processes.
 
 - Independent reviews wait for an eligible account and recheck project access before sending a patch.

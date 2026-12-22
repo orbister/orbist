@@ -373,6 +373,42 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn terminal_processes_have_a_clean_session() -> std::io::Result<()> {
+        use std::process::Command;
+        let exe = std::env::current_exe()?;
+        if std::env::var_os("ORBIST_SESSION_TEST").is_some() {
+            let mut terminal = Command::new("/bin/cat").stdin(std::process::Stdio::piped()).spawn()?;
+            let peer = local_instance(terminal.id()).unwrap();
+            let result = classify(peer, u32::MAX, &snapshot(peer.0), &Runs::new());
+            terminal.wait()?;
+            assert_eq!(result, LocalPeer::Owner);
+            return Ok(());
+        }
+        let test = "execution::peers::tests::terminal_processes_have_a_clean_session";
+        if let Ok(output) = Command::new("unshare")
+            .args(["--user", "--map-root-user", "--pid", "--fork", "--mount-proc"])
+            .arg(exe).args(["--exact", test]).env("ORBIST_SESSION_TEST", "1").output()
+            && !String::from_utf8_lossy(&output.stderr).contains("Operation not permitted")
+        {
+            assert!(output.status.success(), "{output:?}");
+        }
+        let dir = tempfile::tempdir()?;
+        let socket = dir.path().join("tmux");
+        if let Ok(output) = Command::new("tmux").arg("-S").arg(&socket)
+            .args(["new-session", "-d", "-P", "-F", "#{pane_pid}", "/bin/cat"]).output()
+        {
+            assert!(output.status.success(), "{output:?}");
+            let pid = String::from_utf8_lossy(&output.stdout).trim().parse().unwrap();
+            let peer = local_instance(pid).unwrap();
+            let result = local_peer(peer);
+            Command::new("tmux").arg("-S").arg(socket).arg("kill-server").status()?;
+            assert_eq!(result, LocalPeer::Owner);
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn desktop_and_terminal_launch_paths() {
         let row = |parent, started| Process {
             parent,
@@ -380,6 +416,10 @@ mod tests {
             root: parent == 0,
             marked: Some(false),
         };
+        let mut boundary = BTreeMap::from([(2, row(0, 10)), (3, row(2, 11))]);
+        boundary.get_mut(&3).unwrap().marked = None;
+        boundary.get_mut(&2).unwrap().marked = Some(true);
+        assert_eq!(classify((3, 11), 4, &boundary, &Runs::new()), LocalPeer::Managed(None));
         let root = row(0, 1);
         let launcher = row(1, 10);
         let manager = Process {
