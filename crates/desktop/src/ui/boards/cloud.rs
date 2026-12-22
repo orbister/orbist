@@ -1717,16 +1717,15 @@ fn device_controls(shell: &Shell, device: &Device, cx: &mut Context<Shell>) -> A
     orbist_trace::skip!("Read only the selected device's last authenticated probe");
     let name = &device.name;
     let sources = shell.sources();
-    use orbist_protocol::fleet::{Action as FleetAction, ProbeState};
     let worker = device
         .node
         .clone()
         .unwrap_or_else(|| orbist_protocol::NodeKey(name.clone()));
     let outcome = match sources.fleet().probes.get(&worker) {
-        Some(ProbeState::Testing) => tr!("Testing"),
-        Some(ProbeState::Connected) => tr!("Connected"),
-        Some(ProbeState::Offline) => tr!("Offline"),
-        Some(ProbeState::Unsupported) => tr!("unsupported"),
+        Some(orbist_protocol::fleet::ProbeState::Testing) => tr!("Testing"),
+        Some(orbist_protocol::fleet::ProbeState::Connected) => tr!("Connected"),
+        Some(orbist_protocol::fleet::ProbeState::Offline) => tr!("Offline"),
+        Some(orbist_protocol::fleet::ProbeState::Unsupported) => tr!("unsupported"),
         None => device.status.as_str(),
     };
     let result = format!("{name} · {outcome}");
@@ -1738,7 +1737,7 @@ fn device_controls(shell: &Shell, device: &Device, cx: &mut Context<Shell>) -> A
                 .child(outline(
                     tr!("Test connectivity"),
                     tr!("Test connectivity"),
-                    Intent::Fleet(FleetAction::TestConnection { worker }),
+                    Intent::Fleet(orbist_protocol::fleet::Action::TestConnection { worker }),
                     cx,
                 ))
                 .into_any_element(),

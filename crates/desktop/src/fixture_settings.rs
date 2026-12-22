@@ -747,10 +747,7 @@ fn preview_move(
     Some(())
 }
 
-fn preview_retirement_proposal(
-    view: &mut fleet::View,
-    worker: &orbist_protocol::NodeKey,
-) -> Option<()> {
+fn preview_retirement_proposal(view: &mut fleet::View, worker: &orbist_protocol::NodeKey) {
     orbist_trace::skip!(
         "preview_retirement_proposal only builds view elements from current state and changes nothing"
     );
@@ -769,7 +766,6 @@ fn preview_retirement_proposal(
             worker: worker.clone(),
         },
     });
-    Some(())
 }
 
 impl DeviceSource for FixtureSettings {
@@ -845,7 +841,7 @@ impl DeviceSource for FixtureSettings {
                     .insert(worker.clone(), fleet::ProbeState::Connected);
             }
             FleetAction::PreviewRetirement { worker } => {
-                preview_retirement_proposal(&mut view, worker).ok_or_else(refused)?;
+                preview_retirement_proposal(&mut view, worker);
             }
             FleetAction::AbortRetirement { worker } => {
                 view.proposals.retain(|p| p.id != worker.0);
@@ -926,7 +922,7 @@ impl DeviceSource for FixtureSettings {
             ("Travel", tr!("Switch")),
         ]) {
             mate.name = tr!("{a0} first mate", a0 = project);
-            mate.action = action.to_owned();
+            action.clone_into(&mut mate.action);
             if mate.here {
                 mate.computer = tr!("this computer").into();
             }

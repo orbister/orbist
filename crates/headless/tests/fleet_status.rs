@@ -187,10 +187,11 @@ fn worker_installs_machine_revision_before_confirming_after_reconnect() {
         thread::sleep(Duration::from_millis(50));
     }
     drop(second);
-    use orbist_engine::execution::{Harness, NativeLaunch};
-    let (launch, _) = NativeLaunch::system(Harness::Codex)
-        .unwrap()
-        .worker_settings(&data, Harness::Codex)
+    let (launch, _) = orbist_engine::execution::NativeLaunch::system(
+        orbist_engine::execution::Harness::Codex,
+    )
+    .unwrap()
+    .worker_settings(&data, orbist_engine::execution::Harness::Codex)
         .unwrap();
     assert!(
         launch
