@@ -701,8 +701,8 @@ fn managed_approval_client(state: &std::path::Path) {
             assert!(view.fleet.pairing.is_none());
             assert!(view.cloud.is_none() && view.logins.is_empty());
             assert!(view.sign_ins.is_empty() && view.forge_sign_ins.is_empty());
-            assert!(view.approvals.is_empty());
-            assert!(view.runs[0].account.is_empty());
+            assert_eq!(view.approvals, []);
+            assert_eq!(view.runs[0].account, "");
         }
     }
     client.until(|_| state.join("approval").exists());
@@ -904,11 +904,11 @@ fn supervisor_reaps_adopted_children_and_preserves_run_status() {
                 "--supervise-managed-run",
                 "/bin/sh",
                 "-c",
-                r#"(/bin/true &)
+                r"(/bin/true &)
                 /usr/bin/setsid /bin/sleep 90 &
                 echo $!
                 read -r line
-                exit 37"#,
+                exit 37",
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

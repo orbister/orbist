@@ -225,8 +225,7 @@ mod tests {
         assert!(status.success());
         let stream =
             tokio::time::timeout(std::time::Duration::from_secs(10), listener.accept()).await??;
-        use super::super::LocalStream;
-        if let Ok(Some(handle)) = stream.peer_handle() {
+        if let Ok(Some(handle)) = super::super::LocalStream::peer_handle(&stream) {
             assert!(!super::super::alive(&Ok(Some(handle))));
         }
         let (send, mut calls) = tokio::sync::mpsc::channel(1);

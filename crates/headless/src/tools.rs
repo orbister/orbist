@@ -912,7 +912,7 @@ mod tests {
             steer_from(&mut home, &legacy, &elsewhere),
             Err(OUTSIDE.into())
         );
-        assert!(work::pending(&home, &TaskId(elsewhere.clone()))?.len() == 1);
+        assert_eq!(work::pending(&home, &TaskId(elsewhere.clone()))?.len(), 1);
         Ok(())
     }
 
@@ -1030,21 +1030,21 @@ mod tests {
             Err("Criteria stay as they were when the task was delegated".into())
         );
         assert_eq!(work::criteria(&home, &TaskId(own.clone()))?, ["tests pass"]);
-        assert!(desktop::runs(&mut home)?.iter().all(|run| run.task != own));
+        assert!(desktop::runs(&home)?.iter().all(|run| run.task != own));
         assert_eq!(
             launch(&mut home, &agent, &own, "tests pass")?,
             json!({"task": own})
         );
-        assert!(desktop::runs(&mut home)?.iter().any(|run| run.task == own));
+        assert!(desktop::runs(&home)?.iter().any(|run| run.task == own));
         let made = act(
             &mut home,
             &agent,
             "task_create",
             json!({"text":"new work","criteria":"builds"}),
         )?;
-        let new = made["task"].as_str().unwrap();
-        assert!(desktop::fleet::may_relaunch(&home, &agent, new)?);
-        assert!(desktop::runs(&mut home)?.iter().any(|run| run.task == new));
+        let created = made["task"].as_str().unwrap();
+        assert!(desktop::fleet::may_relaunch(&home, &agent, created)?);
+        assert!(desktop::runs(&home)?.iter().any(|run| run.task == created));
         Ok(())
     }
 
