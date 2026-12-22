@@ -7,6 +7,7 @@ use super::Door;
 
 pub(crate) const SERVICE: &str = "_orbist._tcp.local.";
 pub(crate) const WORKER: &str = "_orbist-worker._tcp.local.";
+pub(crate) const HOME: &str = "_orbist-home._tcp.local.";
 pub(crate) const HINT: usize = 16;
 
 pub(crate) struct Announcement {
@@ -35,7 +36,8 @@ impl Announcement {
         orbist_trace::skip!(
             "Announces only the public TLS fingerprint while the worker awaits stdin"
         );
-        let instance = format!("worker-{}", &node[..HINT]);
+        let hint = node.get(..HINT).unwrap_or(node);
+        let instance = format!("worker-{hint}");
         let info = ServiceInfo::new(
             WORKER,
             &instance,
@@ -45,6 +47,24 @@ impl Announcement {
             &[("node", node)][..],
         )?;
         Self::register(info, addresses)
+    }
+
+    pub(crate) fn home(node: &str, address: SocketAddr) -> mdns_sd::Result<Self> {
+        orbist_trace::skip!(
+            "Announces only the coordinator public node key and worker port as an untrusted hint"
+        );
+        let hint = node.get(..HINT).unwrap_or(node);
+        let instance = format!("home-{hint}");
+        let addresses = [address.ip()];
+        let info = ServiceInfo::new(
+            HOME,
+            &instance,
+            &format!("{instance}.local."),
+            addresses.as_slice(),
+            address.port(),
+            &[("node", node)][..],
+        )?;
+        Self::register(info, &addresses)
     }
 
     fn register(info: ServiceInfo, addresses: &[IpAddr]) -> mdns_sd::Result<Self> {
@@ -70,6 +90,52 @@ impl Drop for Announcement {
             orbist_trace::err!("phone: cannot stop the nearby announcement: {error}");
         }
     }
+}
+
+pub(crate) fn discover_home(
+    expected_node: &str,
+    allow_loopback: bool,
+    wait: std::time::Duration,
+) -> Vec<SocketAddr> {
+    orbist_trace::skip!("Untrusted mDNS lookup for coordinator address; TLS key pin verifies it");
+    if !orbist_policy::pairing::is_valid_node_key(expected_node) {
+        return Vec::new();
+    }
+    let Ok(daemon) = ServiceDaemon::new() else {
+        return Vec::new();
+    };
+    if allow_loopback || cfg!(test) {
+        drop(daemon.enable_interface(IfKind::LoopbackV4));
+    }
+    let Ok(receiver) = daemon.browse(HOME) else {
+        drop(daemon.shutdown());
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    let deadline = std::time::Instant::now() + wait;
+    while let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) {
+        let Ok(event) = receiver.recv_timeout(remaining) else {
+            break;
+        };
+        if let mdns_sd::ServiceEvent::ServiceResolved(info) = event {
+            if info.get_property_val_str("node") != Some(expected_node) {
+                continue;
+            }
+            let port = info.get_port();
+            if port == 0 {
+                continue;
+            }
+            for ip in info.get_addresses_v4() {
+                let candidate = SocketAddr::new(IpAddr::V4(ip), port);
+                if !found.contains(&candidate) {
+                    found.push(candidate);
+                }
+            }
+        }
+    }
+    drop(daemon.stop_browse(HOME));
+    drop(daemon.shutdown());
+    found
 }
 
 #[cfg(test)]

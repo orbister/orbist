@@ -1167,10 +1167,179 @@ fn same_name_workers_require_fingerprint_confirmation(cx: &mut TestAppContext) {
     });
     served.set_enrollment(Some(orbist_desktop::flows::Enrollment::default()));
     show_settings(&shell, cx, SettingsTab::Devices);
-    assert_seen(cx, &["Confirm AAAAAAAAAAAA", "Confirm BBBBBBBBBBBB"]);
-    click(cx, "Confirm BBBBBBBBBBBB");
-    assert_seen(cx, &["Confirm AAAAAAAAAAAA", "Confirmed BBBBBBBBBBBB"]);
+    assert_seen(cx, &["Confirm AAAA AAAA AAAA", "Confirm BBBB BBBB BBBB"]);
+    click(cx, "Confirm BBBB BBBB BBBB");
+    assert_seen(cx, &["Confirm AAAA AAAA AAAA", "Confirmed BBBB BBBB BBBB"]);
     assert!(served.devices().pairing.is_none());
+}
+
+#[gpui::test]
+fn pairing_empty_manual_entry_reason_codes_and_too_many_attempts(cx: &mut TestAppContext) {
+    use orbist_desktop::flows::{Enrollment, Pairing, Profile};
+    use orbist_desktop::pages::Intent;
+    use orbist_desktop::sources::SettingsSources as _;
+
+    let folder = tempfile::tempdir().expect("tempdir");
+    let served = Served::new(folder.path(), Programs::none());
+    let (shell, cx) = window(cx, &served);
+    press(cx, "enter");
+    served.set_enrollment(Some(Enrollment {
+        state: Pairing::Waiting,
+        chosen: Some(Profile::Worker),
+    }));
+    show_settings(&shell, cx, SettingsTab::Devices);
+    assert_seen(
+        cx,
+        &[
+            "No computer was found",
+            "Enter address and fingerprint manually",
+        ],
+    );
+    click(cx, "Pairing: Authorize");
+    assert!(served.devices().pairing.is_none());
+    assert_seen(cx, &["Confirm the fingerprint on the other computer."]);
+
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.run_setting(
+                &Intent::ConfirmManualPairing("192.168.1.50".to_owned(), "bad-key".to_owned()),
+                window,
+                cx,
+            );
+        });
+    });
+    assert_seen(cx, &["Enter both an address and a valid fingerprint."]);
+
+    let fp = "8EFWkwRUSVi7RgBFS1yFCW4IYc7WecS4kVEHjiuVShA".to_owned();
+    let other = "O1XcK5_uLQyZHJXpuA1FrudxRXxUvD9jX-AmxNDMdrQ".to_owned();
+    served.seed({
+        let other = other.clone();
+        move |home| {
+            home.report_discovered(orbist_protocol::fleet::DiscoveredDevice {
+                id: other.clone(),
+                name: "other".to_owned(),
+                address: "192.168.1.9".to_owned(),
+                transport: "LAN".to_owned(),
+                fingerprint: other,
+            });
+        }
+    });
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.run_setting(
+                &Intent::ConfirmManualPairing("192.168.1.50".to_owned(), fp.clone()),
+                window,
+                cx,
+            );
+        });
+    });
+    show_settings(&shell, cx, SettingsTab::Devices);
+    assert_seen(cx, &["Manual entry confirmed: 8EFW kwRU SVi7"]);
+
+    let (pair, _) = served.seed(move |home| {
+        orbist_engine::desktop::fleet::pairing::authorize_with_transport(
+            home,
+            "manual-box",
+            orbist_protocol::cloud::Profile::Worker,
+            Some("192.168.1.50"),
+            Some(&fp),
+            now_ms(),
+        )
+        .expect("authorize")
+    });
+    served.seed(move |home| {
+        orbist_engine::desktop::fleet::pairing::mark_too_many_attempts(home, &pair.offer_id)
+            .expect("mark ended");
+    });
+    show_settings(&shell, cx, SettingsTab::Devices);
+    assert_seen(
+        cx,
+        &[
+            "Ended after too many attempts. Create a new code.",
+            "New code",
+        ],
+    );
+}
+
+#[gpui::test]
+fn pairing_german_150_containment_for_confirm_waiting_and_empty(cx: &mut TestAppContext) {
+    use orbist_desktop::flows::{Enrollment, Pairing, Profile};
+    use orbist_desktop::pages::Intent;
+    use orbist_desktop::sources::SettingsSources as _;
+
+    let folder = tempfile::tempdir().expect("tempdir");
+    let served = Served::new(folder.path(), Programs::none());
+    let (shell, cx) = window(cx, &served);
+    press(cx, "enter");
+    let mut appearance = served.appearance();
+    "Deutsch".clone_into(&mut appearance.language);
+    served.set_appearance(appearance);
+
+    let key = "8EFWkwRUSVi7RgBFS1yFCW4IYc7WecS4kVEHjiuVShA".to_owned();
+    let key_b = "O1XcK5_uLQyZHJXpuA1FrudxRXxUvD9jX-AmxNDMdrQ".to_owned();
+
+    served.set_enrollment(Some(Enrollment::default()));
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.run_setting(&Intent::Size(150), window, cx);
+        });
+    });
+    show_settings(&shell, cx, SettingsTab::Devices);
+    let empty_problems = common::containment_problems(cx, "pairing-empty-de-150");
+    assert!(empty_problems.is_empty(), "empty: {empty_problems:?}");
+    assert_seen(
+        cx,
+        &[
+            "Kein Computer gefunden",
+            "Adresse und Fingerabdruck manuell eingeben",
+        ],
+    );
+
+    served.seed({
+        let key = key.clone();
+        let key_b = key_b.clone();
+        move |home| {
+            for (fp, last) in [(key, 2), (key_b, 3)] {
+                home.report_discovered(orbist_protocol::fleet::DiscoveredDevice {
+                    id: fp.clone(),
+                    name: "Studio".to_owned(),
+                    address: format!("192.168.1.{last}"),
+                    transport: "LAN".to_owned(),
+                    fingerprint: fp,
+                });
+            }
+        }
+    });
+    show_settings(&shell, cx, SettingsTab::Devices);
+    let confirm_problems = common::containment_problems(cx, "pairing-confirm-de-150");
+    assert!(confirm_problems.is_empty(), "confirm: {confirm_problems:?}");
+    assert_seen(
+        cx,
+        &[
+            "Bestätige 8EFW kwRU SVi7",
+            "Adresse und Fingerabdruck manuell eingeben",
+        ],
+    );
+
+    served.seed(move |home| {
+        orbist_engine::desktop::fleet::pairing::authorize_with_transport(
+            home,
+            "Studio",
+            orbist_protocol::cloud::Profile::Worker,
+            Some("192.168.1.2"),
+            Some(&key),
+            now_ms(),
+        )
+        .expect("authorize");
+    });
+    served.set_enrollment(Some(Enrollment {
+        state: Pairing::Waiting,
+        chosen: Some(Profile::Worker),
+    }));
+    show_settings(&shell, cx, SettingsTab::Devices);
+    let waiting_problems = common::containment_problems(cx, "pairing-waiting-de-150");
+    assert!(waiting_problems.is_empty(), "waiting: {waiting_problems:?}");
+    assert_seen(cx, &["Kopplung", "Wartet auf den anderen Computer"]);
 }
 
 #[gpui::test]

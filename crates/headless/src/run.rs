@@ -209,7 +209,10 @@ fn announce_worker(
     if join == Some("-") {
         let directory = state::directory(node.state.clone(), "worker")?;
         let key = remote::fingerprint(&directory)?;
-        orbist_trace::err!("Worker fingerprint: {}", &key[..12]);
+        orbist_trace::err!(
+            "Worker fingerprint: {}",
+            orbist_policy::pairing::group_fingerprint(&key, 12)
+        );
         if node.kind == NodeKind::System && node.tailnet.is_none() {
             let addresses: Vec<_> = phone::advertised(
                 ([0, 0, 0, 0], 0).into(),
@@ -219,8 +222,20 @@ fn announce_worker(
             .into_iter()
             .map(|a| a.ip())
             .collect();
-            if !addresses.is_empty() {
-                announced = phone::nearby::Announcement::worker(&key, &addresses).ok();
+            if addresses.is_empty() {
+                orbist_trace::event!("pairing.worker_announce_skipped", "reason": "no_addresses");
+            } else {
+                announced = phone::nearby::Announcement::worker(&key, &addresses)
+                    .map_err(|error| {
+                        orbist_trace::event!(
+                            "pairing.worker_announce_failed",
+                            "error": error.to_string()
+                        );
+                        orbist_trace::err!(
+                            "Cannot announce this computer on the local network: {error}"
+                        );
+                    })
+                    .ok();
             }
         }
     }
@@ -1366,7 +1381,16 @@ async fn coordinate<T: Transport>(
         pairing::listen(directory, transport.local_address(), agents.pairing.clone()).await?;
     let mut joining = std::pin::pin!(pairing::next(pairing.as_ref()));
     let mut desktop = None;
-    let mut worker_port = None;
+    let (mismatch_tx, mut mismatch_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let (discovery_tx, mut discovery_rx) = tokio::sync::mpsc::unbounded_channel::<(
+        Vec<orbist_protocol::fleet::DiscoveredDevice>,
+        tokio::sync::oneshot::Sender<LocalReply>,
+    )>();
+    let mut worker_port = if service.network_gate().allows_network() {
+        pairing::rebuild_worker_port(directory, &coordinator).await?
+    } else {
+        None
+    };
     orbist_trace::out!("listening {}", transport.local_address());
     let mut accepting = std::pin::pin!(transport.accept());
     let mut beat = tokio::time::interval(HEARTBEAT_INTERVAL);
@@ -1379,17 +1403,39 @@ async fn coordinate<T: Transport>(
                 request?.issue(&mut coordinator, directory, pairing.as_ref(), &mut worker_port).await?;
                 joining.set(pairing::next(pairing.as_ref()));
             }
-            proven = pairing::next_desktop(&mut desktop) => {
+            outcome = pairing::next_desktop(&mut desktop) => {
                 desktop = None;
-                if let Some(proven) = proven {
-                    if let Err(error) = proven.issue(&mut coordinator, directory, pairing.as_ref(), &mut worker_port).await {
-                        orbist_trace::err!("Cannot deliver worker offer: {error}");
+                match outcome {
+                    pairing::DesktopOutcome::Accepted(proven) => {
+                        if let Err(error) = proven.issue(&mut coordinator, directory, pairing.as_ref(), &mut worker_port).await {
+                            orbist_trace::err!("Cannot deliver worker offer: {error}");
+                        }
                     }
-                } else {
-                    orbist_trace::event!("pairing.desktop_offer_closed");
+                    pairing::DesktopOutcome::Ended { offer_id, reason } => {
+                        if reason == pairing::OfferEnd::TooManyAttempts
+                            && let Err(error) = orbist_engine::desktop::fleet::pairing::mark_too_many_attempts(&mut coordinator, &offer_id)
+                        {
+                            orbist_trace::err!("Cannot record ended pairing offer: {error}");
+                        }
+                        orbist_trace::event!("pairing.desktop_offer_closed");
+                    }
                 }
             }
-            connected = pairing::worker_session(worker_port.as_ref()) => {
+            Some(offer_id) = mismatch_rx.recv() => {
+                if let Err(error) = orbist_engine::desktop::fleet::pairing::note_mismatch(&mut coordinator, &offer_id) {
+                    orbist_trace::err!("Cannot record pairing mismatch: {error}");
+                }
+            }
+            Some((found, reply)) = discovery_rx.recv() => {
+                let now_ms = crate::view::millis();
+                coordinator.prune_discovered(now_ms);
+                for candidate in found {
+                    coordinator.report_discovered_at(candidate, now_ms);
+                }
+                orbist_trace::event!("device.discovered_listed");
+                reply.send(LocalReply::DiscoveredDevices(coordinator.discovered().to_vec())).ok();
+            }
+            connected = pairing::worker_session(&mut worker_port) => {
                 if let Ok(connection) = connected {
                     session(&mut coordinator, &mut contacts, connection, replica).await?;
                     execution::record_reported(&mut coordinator).ok();
@@ -1433,10 +1479,28 @@ async fn coordinate<T: Transport>(
                     orbist_trace::err!("remote: cannot listen: {error}");
                 }
                 if caller.origin() == "local"
+                    && matches!(request, LocalRequest::DiscoverDevices)
+                {
+                    let local_node = coordinator.identity().node_key.clone();
+                    let active_nodes = crate::settings::active_discovery_nodes(&coordinator);
+                    let tx = discovery_tx.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let found = crate::settings::scan_discovery(&local_node, &active_nodes);
+                        drop(tx.send((found, reply)));
+                    });
+                    continue;
+                }
+                if caller.origin() == "local"
                     && matches!(request, LocalRequest::AuthorizeDevice { .. })
                     && service.network_gate().allows_network()
                 {
-                    let outcome = pairing::arm_desktop_offer(directory, &mut coordinator, &request).await;
+                    let outcome = pairing::arm_desktop_offer(
+                        directory,
+                        &mut coordinator,
+                        &request,
+                        Some(mismatch_tx.clone()),
+                    )
+                    .await;
                     let response = match outcome {
                         Ok((handle, view)) => {
                             desktop = Some(handle);
@@ -1447,6 +1511,14 @@ async fn coordinate<T: Transport>(
                     reply.send(response).ok();
                     continue;
                 }
+                let revoke_target = match &request {
+                    LocalRequest::RevokePairing { target } => Some(target.clone()),
+                    LocalRequest::Fleet(
+                        orbist_protocol::fleet::Action::EmergencyRevoke { worker, .. }
+                        | orbist_protocol::fleet::Action::Retire { worker },
+                    ) => Some(worker.0.clone()),
+                    _ => None,
+                };
                 if caller.origin() == "local" && let Some(handle) = &desktop
                     && (matches!(&request, LocalRequest::CancelPairing { offer_id } if offer_id.is_empty() || offer_id == &handle.offer_id)
                         || matches!(request, LocalRequest::RevokePairing { .. }))
@@ -1454,9 +1526,16 @@ async fn coordinate<T: Transport>(
                     desktop = None;
                 }
                 service.handle_as(&mut coordinator, request, reply, &caller);
+                if let Some(target) = revoke_target {
+                    pairing::forget_worker_member(&coordinator, worker_port.as_ref(), &target);
+                }
                 if !service.network_gate().allows_network() {
                     desktop = None;
                     worker_port = None;
+                } else if worker_port.is_none()
+                    && let Ok(rebuilt) = pairing::rebuild_worker_port(directory, &coordinator).await
+                {
+                    worker_port = rebuilt;
                 }
                 continue;
             }
@@ -1786,6 +1865,9 @@ async fn work<T: Transport>(
                     return Err(error.into());
                 }
                 orbist_trace::err!("{error}");
+                if !matches!(error, SessionError::Refused { .. }) {
+                    pairing::rediscover_home(transport, &mut device).await;
+                }
             }
         }
         tokio::time::sleep(crate::status::beat_interval(HEARTBEAT_INTERVAL)).await;

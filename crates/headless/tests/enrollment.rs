@@ -1276,13 +1276,46 @@ fn desktop_code_is_ephemeral_and_only_the_selected_worker_enrolls() -> anyhow::R
         stalled.peek(&mut [0]).unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
     );
-    let joined = desktop_join(&worker, &offer.join_command, code)?;
+    let grouped = orbist_policy::pairing::group_fingerprint(&pin, 12);
+    let mut worker_cmd = headless();
+    worker_cmd
+        .env("ORBIST_TEST_HEARTBEAT_MS", "500")
+        .env("ORBIST_TRACE_DIR", &trace)
+        .args(["--debug", "worker", "--join", "-", "--state"])
+        .arg(&worker)
+        .arg("--confine-programs")
+        .arg(dir.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut worker_child = worker_cmd.spawn()?;
+    {
+        use std::io::Write as _;
+        worker_child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(format!("{code}\n").as_bytes())?;
+    }
+    let worker_out = worker_child.stdout.take().unwrap();
+    let worker_err = worker_child.stderr.take().unwrap();
+    let mut worker_proc = monitor(worker_child, worker_out);
+    let worker_stderr = Arc::new(std::sync::Mutex::new(String::new()));
+    let worker_stderr_copy = Arc::clone(&worker_stderr);
+    worker_proc.readers.push(std::thread::spawn(move || {
+        for line in BufReader::new(worker_err).lines().map_while(Result::ok) {
+            let mut buf = worker_stderr_copy.lock().unwrap();
+            buf.push_str(&line);
+            buf.push('\n');
+        }
+    }));
+    worker_proc.line_starting("enrolled");
+    assert_eq!(home.line_starting("session builder.local: "), "ok");
+    let worker_err_text = worker_stderr.lock().unwrap().clone();
     assert!(
-        joined.status.success(),
-        "{}",
-        String::from_utf8_lossy(&joined.stderr)
+        worker_err_text.contains(&grouped),
+        "expected grouped fingerprint {grouped:?} in {worker_err_text:?}"
     );
-    assert!(String::from_utf8_lossy(&joined.stderr).contains(&pin[..12]));
     assert!(
         std::net::TcpStream::connect(listener_addr).is_err(),
         "pairing listener must close after the code is used"
@@ -1299,27 +1332,100 @@ fn desktop_code_is_ephemeral_and_only_the_selected_worker_enrolls() -> anyhow::R
         .unwrap();
     assert_eq!(paired.status, PairingStatus::Paired);
     assert_eq!(paired.join_command, "");
+    let saved_port: serde_json::Value =
+        serde_json::from_slice(&fs::read(state.join("pairing-worker-port.json"))?)?;
+    let worker_port_addr: SocketAddr = saved_port["address"].as_str().unwrap().parse()?;
     assert_eq!(
         client.call(&LocalRequest::Shutdown),
         orbist_protocol::LocalReply::Done
     );
     assert!(home.child.wait()?.success());
     drop(home);
+
+    let restart = coordinator(&state, &[]);
+    restart.line_starting("listening ");
+    assert_eq!(restart.line_starting("session builder.local: "), "ok");
+
+    let mut restarted_client = support::Client::connect(&state);
+    let cloud_view = restarted_client
+        .view_after(&LocalRequest::View)
+        .cloud
+        .unwrap();
+    let offline_reply = restarted_client.call(&LocalRequest::SetNetworkMode(
+        orbist_protocol::cloud::Change::new(
+            &cloud_view,
+            orbist_protocol::cloud::NetworkMode::Offline,
+        ),
+    ));
+    let orbist_protocol::LocalReply::Cloud(offline_view) = offline_reply else {
+        panic!("expected cloud view after offline: {offline_reply:?}");
+    };
+    assert!(std::net::TcpStream::connect(worker_port_addr).is_err());
+    let online_reply = restarted_client.call(&LocalRequest::SetNetworkMode(
+        orbist_protocol::cloud::Change::new(
+            &offline_view,
+            orbist_protocol::cloud::NetworkMode::Online,
+        ),
+    ));
+    assert!(matches!(
+        online_reply,
+        orbist_protocol::LocalReply::Cloud(_)
+    ));
+    assert_eq!(restart.line_starting("session builder.local: "), "ok");
+
+    assert_eq!(
+        restarted_client.call(&LocalRequest::RevokePairing {
+            target: "builder.local".to_owned(),
+        }),
+        orbist_protocol::LocalReply::Done
+    );
+    assert_eq!(
+        restarted_client.call(&LocalRequest::Shutdown),
+        orbist_protocol::LocalReply::Done
+    );
+    assert!(restart.child.wait()?.success());
+    drop(restart);
+
+    let after_revoke = coordinator(&state, &[]);
+    after_revoke.line_starting("listening ");
+    let mut after_client = support::Client::connect(&state);
+    let restored = after_client.view_after(&LocalRequest::View);
+    assert!(!serde_json::to_string(&restored)?.contains(code));
+    assert_eq!(
+        restored.fleet.pairing.unwrap().status,
+        PairingStatus::Revoked
+    );
+    assert!(
+        after_revoke.child.try_wait()?.is_none(),
+        "coordinator stays healthy"
+    );
+    let wait_until = Instant::now() + Duration::from_secs(3);
+    while let Some(remaining) = wait_until.checked_duration_since(Instant::now()) {
+        match after_revoke.lines.as_ref().unwrap().recv_timeout(remaining) {
+            Ok(line) => {
+                assert!(
+                    !line.starts_with("session builder.local: ok"),
+                    "revoked worker must not reconnect after restart: {line}"
+                );
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    drop(worker_proc);
+    let _ = after_client.call(&LocalRequest::Shutdown);
+    drop(after_revoke);
+
     check_pairing_traces(&trace, code)?;
     for bytes in [
         fs::read(state.join("orbist.redb"))?,
         fs::read(log)?,
-        joined.stdout,
-        joined.stderr,
+        worker_err_text.into_bytes(),
         wrong.stdout,
         wrong.stderr,
     ] {
         assert!(!bytes.windows(code.len()).any(|w| w == code.as_bytes()));
     }
-    let restart = coordinator(&state, &[]);
-    restart.line_starting("listening ");
-    let restored = support::Client::connect(&state).view_after(&LocalRequest::View);
-    assert!(!serde_json::to_string(&restored)?.contains(code));
     Ok(())
 }
 

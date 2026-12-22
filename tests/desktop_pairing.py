@@ -22,15 +22,38 @@ with socket.socket(socket.AF_UNIX) as local:
         return json.loads(stream.read(size))
 
     devices = call({'type': 'discover_devices'})
-    assert devices['type'] == 'discovered_devices'
-    target, = [item for item in devices['body'] if item['transport'] == 'LAN'
+    assert devices['type'] == 'discovered_devices', devices
+    matches = [item for item in devices['body'] if item['transport'] == 'LAN'
                and item['fingerprint'] == sys.argv[1]]
+    if not matches:
+        sys.stderr.write(f"Expected LAN peer {sys.argv[1]} not found in: {devices['body']}\\n")
+        sys.exit(2)
+    target = matches[0]
     response = call({'type': 'authorize_device', 'body': {
         'name': target['name'], 'profile': 'worker',
         'address': target['address'], 'fingerprint': target['fingerprint'],
     }})
-    assert response['type'] == 'pairing'
+    assert response['type'] == 'pairing', response
     print(json.dumps(response['body']))
+"""
+
+CHECK_MULTICAST = """
+import os, sys
+IFF_MULTICAST = 0x1000
+found = []
+for name in sorted(os.listdir('/sys/class/net')):
+    if name == 'lo':
+        continue
+    try:
+        flags = int(open(f'/sys/class/net/{name}/flags').read().strip(), 16)
+    except OSError:
+        continue
+    if flags & IFF_MULTICAST:
+        found.append(name)
+if not found:
+    sys.stderr.write("Container network has no multicast-capable interface; mDNS discovery cannot run\\n")
+    sys.exit(3)
+print(','.join(found))
 """
 
 
@@ -55,7 +78,11 @@ def run():
         docker("network", "create", "--internal", network)
         stack.callback(docker, "network", "rm", network)
         desk, worker = host(stack, network), host(stack, network)
+        for cid in (desk, worker):
+            mcast = docker("exec", cid, "python3", "-c", CHECK_MULTICAST, check=False)
+            assert mcast.returncode == 0, mcast.stderr.strip() or "missing multicast support"
         pin = docker("exec", worker, BINARY, "remote-key", "--state", "/tmp/worker").stdout.strip()
+        grouped = f"{pin[:4]} {pin[4:8]} {pin[8:12]}"
         docker("exec", "-d", desk, "bash", "-ec",
                "exec orbist --headless coordinator --node loopback --tailnet local "
                "--name desk --port 0 --state /tmp/desk > /tmp/service.log")
@@ -68,8 +95,11 @@ def run():
         ))
         stack.callback(waiting.kill)
         assert select.select([waiting.stderr], [], [], 15)[0]
-        assert pin[:12] in waiting.stderr.readline()
-        offer = json.loads(docker("exec", desk, "python3", "-c", AUTHORIZE, pin).stdout)
+        first_line = waiting.stderr.readline()
+        assert grouped in first_line, f"expected grouped fingerprint {grouped!r} in {first_line!r}"
+        auth = docker("exec", desk, "python3", "-c", AUTHORIZE, pin, check=False)
+        assert auth.returncode == 0, f"discovery/authorize failed: {auth.stderr.strip()}"
+        offer = json.loads(auth.stdout)
         assert offer["join_command"].split() == command
         code = offer["join_code"]
         assert code.startswith("L.")

@@ -164,6 +164,24 @@ impl Device {
         self.home = Some(offer.home);
     }
 
+    #[must_use]
+    pub fn home(&self) -> Option<&HomePin> {
+        orbist_trace::skip!("Read-only accessor for pinned coordinator endpoint");
+        self.home.as_ref()
+    }
+
+    pub fn update_home_address(&mut self, expected_node: &NodeKey, address: SocketAddr) -> bool {
+        let Some(home) = self.home.as_mut() else {
+            return false;
+        };
+        if home.identity.node_key != *expected_node || home.address == address {
+            return false;
+        }
+        home.address = address;
+        orbist_trace::event!("device.home_address_updated");
+        true
+    }
+
     pub fn forget_offer(&mut self) {
         self.credential = None;
     }

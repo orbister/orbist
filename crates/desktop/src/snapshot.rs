@@ -144,6 +144,52 @@ fn desktop_state(name: &str) -> Option<State> {
             ..main_state()
         });
     }
+    if name == "settings-pairing-empty-de" {
+        let state = open(Overlay::Settings);
+        state
+            .workspace
+            .settings_data
+            .devices
+            .borrow_mut()
+            .enrollment = Some(crate::flows::Enrollment::default());
+        return Some(State {
+            prepare: Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Devices, window, cx);
+                shell.run_setting(&Intent::Size(150), window, cx);
+            }),
+            ..state
+        });
+    }
+    if name == "settings-pairing-waiting-de" {
+        let state = open(Overlay::Settings);
+        let mut board = state.workspace.settings_data.devices.borrow_mut();
+        board.enrollment = Some(crate::flows::Enrollment {
+            state: crate::flows::Pairing::Waiting,
+            chosen: Some(crate::flows::Profile::Worker),
+        });
+        board.pairing = Some(orbist_protocol::fleet::PairingView {
+            offer_id: "sample-offer".to_owned(),
+            device_name: "Studio".to_owned(),
+            profile: orbist_protocol::cloud::Profile::Worker,
+            status: orbist_protocol::fleet::PairingStatus::Waiting,
+            expires_at_ms: u64::MAX,
+            join_command: "orbist --headless worker --join -".to_owned(),
+            join_code: Some(orbist_protocol::Credential(
+                "L.8EFWkwRUSVi7RgBFS1yFCW4IYc7Wec".to_owned(),
+            )),
+            compare_phrase: "amber harbor".to_owned(),
+            progress: "Waiting for Studio".to_owned(),
+            last_error: None,
+        });
+        drop(board);
+        return Some(State {
+            prepare: Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Devices, window, cx);
+                shell.run_setting(&Intent::Size(150), window, cx);
+            }),
+            ..state
+        });
+    }
     if name.starts_with("settings-pairing-") {
         let state = open(Overlay::Settings);
         let mut board = state.workspace.settings_data.devices.borrow_mut();
@@ -444,6 +490,8 @@ pub fn capture(name: &str, output: &Path, width: f32, height: f32) -> anyhow::Re
     if matches!(
         name,
         "settings-pairing-de"
+            | "settings-pairing-empty-de"
+            | "settings-pairing-waiting-de"
             | "settings-schedule-preview-long"
             | "settings-keyboard-de"
             | "settings-panels-de"

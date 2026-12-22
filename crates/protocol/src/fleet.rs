@@ -147,6 +147,7 @@ pub enum PairingStatus {
     Paired,
     Revoked,
     Expired,
+    TooManyAttempts,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -164,6 +165,8 @@ pub struct PairingView {
     pub compare_phrase: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub progress: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

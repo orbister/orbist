@@ -1,4 +1,3 @@
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::fmt::Write as _;
 
 use orbist_fleet::{Coordinator, Liveness, ReplicaError};
@@ -32,15 +31,16 @@ struct PairingRecord {
     token_file: Option<String>,
     #[serde(default)]
     target_address: Option<String>,
+    #[serde(default)]
+    too_many_attempts: bool,
+    #[serde(default)]
+    last_error: Option<String>,
 }
 
 #[must_use]
 pub fn is_valid_node_key(raw: &str) -> bool {
     orbist_trace::skip!("Pure node key syntax validation without tracing key material");
-    raw.len() == 43
-        && URL_SAFE_NO_PAD
-            .decode(raw)
-            .is_ok_and(|bytes| bytes.len() == 32)
+    orbist_policy::pairing::is_valid_node_key(raw)
 }
 
 fn hex_of(bytes: &[u8]) -> String {
@@ -97,12 +97,10 @@ pub fn authorize_with_transport(
 ) -> Result<(PairingView, orbist_protocol::PairingOffer), String> {
     let device_name = name.trim();
     if device_name.is_empty() {
-        return Err("Choose a computer name before authorizing.".to_owned());
+        return Err("pairing_name_required".to_owned());
     }
     if fingerprint.is_some_and(|fp| !is_valid_node_key(fp)) {
-        return Err(
-            "Discovered peer did not advertise a valid node key; refusing DNS name pin.".to_owned(),
-        );
+        return Err("pairing_invalid_fingerprint".to_owned());
     }
     if let Some(existing) = journal::get::<PairingRecord>(home, PAIRING_KEY).map_err(super::text)? {
         if home.offer_used_by(&existing.offer_id).is_none() {
@@ -136,6 +134,8 @@ pub fn authorize_with_transport(
             .map(str::trim)
             .filter(|addr| !addr.is_empty())
             .map(str::to_owned),
+        too_many_attempts: false,
+        last_error: None,
     };
     super::commit(
         home,
@@ -157,9 +157,39 @@ pub fn authorize_with_transport(
             join_code: None,
             compare_phrase,
             progress: format!("Waiting for {device_name}"),
+            last_error: None,
         },
         offer,
     ))
+}
+
+pub fn mark_too_many_attempts(home: &mut Coordinator, offer_id: &str) -> Result<(), ReplicaError> {
+    let Some(mut record) = journal::get::<PairingRecord>(home, PAIRING_KEY)? else {
+        return Ok(());
+    };
+    if record.offer_hex != offer_id {
+        return Ok(());
+    }
+    let _ = home.revoke_offer(&record.offer_id).ok();
+    remove_token_file(record.token_file.take().as_deref());
+    record.too_many_attempts = true;
+    record.last_error = Some("pairing_too_many_attempts".to_owned());
+    super::commit(home, journal::put(PAIRING_KEY.to_owned(), &record)?)?;
+    orbist_trace::event!("fleet.pairing_too_many_attempts");
+    Ok(())
+}
+
+pub fn note_mismatch(home: &mut Coordinator, offer_id: &str) -> Result<(), ReplicaError> {
+    let Some(mut record) = journal::get::<PairingRecord>(home, PAIRING_KEY)? else {
+        return Ok(());
+    };
+    if record.offer_hex != offer_id || record.revoked || record.too_many_attempts {
+        return Ok(());
+    }
+    record.last_error = Some("pairing_fingerprint_mismatch".to_owned());
+    super::commit(home, journal::put(PAIRING_KEY.to_owned(), &record)?)?;
+    orbist_trace::event!("fleet.pairing_fingerprint_mismatch");
+    Ok(())
 }
 
 pub fn cancel(home: &mut Coordinator, offer_id: &str) -> Result<(), String> {
@@ -167,8 +197,16 @@ pub fn cancel(home: &mut Coordinator, offer_id: &str) -> Result<(), String> {
     else {
         return Ok(());
     };
-    if !offer_id.is_empty() && record.offer_hex != offer_id {
-        return Err("Pairing offer no longer active.".to_owned());
+    if offer_id.is_empty() {
+        let still_open = !record.revoked
+            && !record.too_many_attempts
+            && record.paired_node.is_none()
+            && home.offer_used_by(&record.offer_id).is_none();
+        if !still_open {
+            return Ok(());
+        }
+    } else if record.offer_hex != offer_id {
+        return Err("pairing_offer_inactive".to_owned());
     }
     let _ = home.revoke_offer(&record.offer_id).ok();
     remove_token_file(record.token_file.take().as_deref());
@@ -216,6 +254,11 @@ pub fn view(home: &Coordinator, now_ms: u64) -> Result<Option<PairingView>, Repl
             .is_some_and(|status| status.liveness == Liveness::Revoked)
     {
         (PairingStatus::Revoked, "Access revoked".to_owned())
+    } else if record.too_many_attempts {
+        (
+            PairingStatus::TooManyAttempts,
+            "pairing_too_many_attempts".to_owned(),
+        )
     } else if paired_node.is_some() {
         (
             PairingStatus::Paired,
@@ -239,6 +282,7 @@ pub fn view(home: &Coordinator, now_ms: u64) -> Result<Option<PairingView>, Repl
         join_code: None,
         compare_phrase: record.compare_phrase,
         progress,
+        last_error: record.last_error,
     }))
 }
 
@@ -304,5 +348,45 @@ mod tests {
         assert!(is_valid_node_key(&key));
         assert!(!is_valid_node_key(&format!(" {key}")));
         assert!(!is_valid_node_key(&format!("{key}=")));
+    }
+
+    #[test]
+    fn too_many_attempts_mismatch_and_empty_cancel_preserve_safety()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let store = orbist_store::Store::open(&dir.path().join("home.redb"))?;
+        let identity = orbist_protocol::PeerIdentity {
+            node_key: NodeKey("home".into()),
+            tailnet_id: orbist_protocol::TailnetId("local".into()),
+            device_name: "home".into(),
+        };
+        let mut home = Coordinator::restore(identity, ([127, 0, 0, 1], 4100).into(), store)?;
+        let (view, _) = authorize_with_transport(
+            &mut home,
+            "worker",
+            Profile::Worker,
+            Some("127.0.0.1"),
+            Some(&"A".repeat(43)),
+            10,
+        )?;
+        note_mismatch(&mut home, &view.offer_id)?;
+        let noted = super::view(&home, 11)?.unwrap();
+        assert_eq!(noted.status, PairingStatus::Waiting);
+        assert_eq!(
+            noted.last_error.as_deref(),
+            Some("pairing_fingerprint_mismatch")
+        );
+
+        mark_too_many_attempts(&mut home, &view.offer_id)?;
+        let ended = super::view(&home, 12)?.unwrap();
+        assert_eq!(ended.status, PairingStatus::TooManyAttempts);
+        assert_eq!(
+            ended.last_error.as_deref(),
+            Some("pairing_too_many_attempts")
+        );
+
+        cancel(&mut home, "")?;
+        assert!(super::view(&home, 13)?.is_some());
+        Ok(())
     }
 }
