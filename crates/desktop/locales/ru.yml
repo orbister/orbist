@@ -587,7 +587,7 @@ _version: 1
 "Key verified on this computer.": "Ключ проверен на этом компьютере."
 "Keyboard": "Клавиатура"
 "Keyring: {a0} · {state}": "Связка ключей: {a0} · {state}"
-"Keys": "Ключи"
+"Keys": "Клавиши"
 "Keys and sign-ins, kept in the keyring and lent for one task.": "Ключи и данные входа хранятся в связке ключей и выдаются на одну задачу."
 "Kind of task": "Тип задачи"
 "Knowledge": "Знания"

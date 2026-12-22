@@ -1073,6 +1073,7 @@ fn aside_row(shell: &Shell, cards: &[Card], cx: &mut Context<Shell>) -> Option<A
 }
 
 fn list(shell: &Shell, cards: &[Card], cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> {
+    orbist_trace::skip!("Renders the card list");
     let position = shell.deck.position(cards);
     let rows = shell
         .deck
@@ -1119,7 +1120,9 @@ fn list(shell: &Shell, cards: &[Card], cx: &mut Context<Shell>) -> gpui::Statefu
                 .child(mono(tag, 11.0).text_color(theme::quiet()))
                 .children(age.map(|age| {
                     control(("age", index), Role::Label, tr!("Age: {age}", age = age))
-                        .w(px(48.0))
+                        .min_w(size_of(48.0))
+                        .flex_none()
+                        .whitespace_nowrap()
                         .flex()
                         .justify_end()
                         .child(mono(age, 11.0).text_color(theme::muted()))

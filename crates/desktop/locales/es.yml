@@ -1151,7 +1151,7 @@ _version: 1
 "Key": "Clave"
 "Key verified on this computer.": "Clave verificada en este equipo."
 "Keyring: {a0} · {state}": "Llavero: {a0} · {state}"
-"Keys": "Claves"
+"Keys": "Teclas"
 "Keys and sign-ins, kept in the keyring and lent for one task.": "Claves e inicios de sesión guardados en el llavero y prestados para una sola tarea."
 "Kind of task": "Tipo de tarea"
 "Knowledge": "Conocimiento"

@@ -99,6 +99,7 @@ fn window<'a>(
     (shell, cx)
 }
 
+#[track_caller]
 fn until(
     shell: &Entity<Shell>,
     cx: &mut VisualTestContext,
@@ -111,7 +112,14 @@ fn until(
         if ready(cx) {
             return;
         }
-        assert!(Instant::now() < deadline, "the window never got there");
+        assert!(
+            Instant::now() < deadline,
+            "the window never got there: {:?}",
+            common::laid_out(cx)
+                .into_iter()
+                .map(|(label, _)| label)
+                .collect::<Vec<_>>()
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -313,6 +321,16 @@ fn relay(mut from: UnixStream, to: &Path, dropping: &AtomicBool) {
     std::io::copy(&mut upstream, &mut from).ok();
 }
 
+fn seen_in_the_stack(cx: &mut VisualTestContext, notice: &str) -> bool {
+    if let Some(count) = (1..=3)
+        .map(|count| format!("{count} more"))
+        .find(|count| common::seen(cx, count))
+    {
+        common::click(cx, &count);
+    }
+    common::seen(cx, notice)
+}
+
 #[gpui::test]
 fn a_write_given_up_on_keeps_its_words_until_retried_or_discarded(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("a temporary folder");
@@ -337,7 +355,7 @@ fn a_write_given_up_on_keeps_its_words_until_retried_or_discarded(cx: &mut TestA
     });
     let unsent = "Not sent: publish the notes";
 
-    until(&shell, cx, |cx| common::seen(cx, unsent));
+    until(&shell, cx, |cx| seen_in_the_stack(cx, unsent));
     let kept = std::fs::read_to_string(data.join("outbox.json")).expect("an outbox");
     assert!(kept.contains("publish the notes"), "{kept}");
     common::click(cx, "Copy");
@@ -346,7 +364,7 @@ fn a_write_given_up_on_keeps_its_words_until_retried_or_discarded(cx: &mut TestA
 
     dropping.store(false, Ordering::SeqCst);
     common::click(cx, "Retry");
-    until(&shell, cx, |cx| !common::seen(cx, unsent));
+    until(&shell, cx, |cx| !seen_in_the_stack(cx, unsent));
     until(&shell, cx, |_| {
         !LiveWorkspace::new(Rc::clone(&home)).first_mates()[0]
             .crew
@@ -356,7 +374,7 @@ fn a_write_given_up_on_keeps_its_words_until_retried_or_discarded(cx: &mut TestA
     dropping.store(true, Ordering::SeqCst);
     assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "publish the notes again"));
     let again = "Not sent: publish the notes again";
-    until(&shell, cx, |cx| common::seen(cx, again));
+    until(&shell, cx, |cx| seen_in_the_stack(cx, again));
     common::click(cx, "Discard");
     assert!(!common::seen(cx, again));
 }

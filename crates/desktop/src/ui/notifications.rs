@@ -128,6 +128,7 @@ fn stack_room(
     width: f32,
     height: f32,
     edge: f32,
+    header: f32,
     composer: Option<(f32, f32, f32)>,
 ) -> Option<Room> {
     orbist_trace::skip!("Pure geometry that keeps toasts clear of the composer");
@@ -151,7 +152,7 @@ fn stack_room(
     }
     Some(Room {
         width: narrow,
-        height: (top - STACK_GAP - 48.).max(56.),
+        height: (top - STACK_GAP - header).max(56.),
         bottom: height - top + STACK_GAP,
     })
 }
@@ -640,10 +641,10 @@ impl Shell {
 
     fn notifications_covered(&self) -> bool {
         orbist_trace::skip!("Pure check that a full-window surface owns the screen");
-        self.session.overlay().is_some()
-            || self.session.in_first_run()
-            || self.pages.menu.is_some()
+        let under_a_window = self.session.overlay().is_some() || self.pages.menu.is_some();
+        self.session.in_first_run()
             || self.workspace.store_recovery().is_some()
+            || (under_a_window && !self.pages.confirming_retry)
     }
 
     fn schedule_notifications(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -784,6 +785,7 @@ impl Shell {
             view.width.into(),
             view.height.into(),
             edge,
+            48. * f32::from(window.rem_size()) / 20.,
             composer.map(|c| (c.right().into(), c.top().into(), c.bottom().into())),
         )
         .map_or_else(
@@ -1508,7 +1510,7 @@ mod tests {
         {
             for right in [400., 700., 1000., 1300.] {
                 let (top, bottom) = (640., 700.);
-                let Some(r) = stack_room(width, 900., edge, Some((right, top, bottom))) else {
+                let Some(r) = stack_room(width, 900., edge, 48., Some((right, top, bottom))) else {
                     unreachable!();
                 };
                 let left = width - edge - r.width;
@@ -1520,7 +1522,7 @@ mod tests {
                 );
             }
         }
-        assert!(stack_room(1000., 900., stack_right(16.), None).is_none());
+        assert!(stack_room(1000., 900., stack_right(16.), 48., None).is_none());
     }
 
     #[test]

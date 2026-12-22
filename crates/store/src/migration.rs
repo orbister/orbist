@@ -6,7 +6,7 @@ use std::{
 
 use redb::{Database, ReadOnlyDatabase, ReadableDatabase, ReadableTable, TableDefinition};
 
-use crate::{Change, Migration, Record, Scope, StoreError, records, recovery};
+use crate::{Change, Migration, Scope, StoreError, records, recovery};
 
 const META: TableDefinition<&str, u64> = TableDefinition::new("meta");
 const SCHEMA_KEY: &str = "schema";

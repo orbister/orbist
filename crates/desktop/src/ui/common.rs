@@ -14,6 +14,57 @@ pub fn size_of(points: f32) -> gpui::Rems {
     gpui::rems(points / 16.0)
 }
 
+fn right_to_left(letter: char) -> bool {
+    orbist_trace::skip!("Pure character range check");
+    matches!(letter, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}')
+}
+
+fn right_to_left_chunks(text: &str) -> Vec<String> {
+    orbist_trace::skip!("Pure split of a sentence into chunks that keep their own direction");
+    let mut chunks: Vec<String> = Vec::new();
+    let mut latin = false;
+    for word in text.split_whitespace() {
+        let plain = !word.chars().any(right_to_left);
+        match chunks.last_mut() {
+            Some(last) if plain && latin => {
+                last.push(' ');
+                last.push_str(word);
+            }
+            _ => chunks.push(word.to_owned()),
+        }
+        latin = plain;
+    }
+    chunks
+}
+
+pub fn prose(text: impl Into<SharedString>) -> AnyElement {
+    orbist_trace::skip!("Lays out sentences word by word because GPUI cannot wrap right-to-left");
+    let text: SharedString = text.into();
+    if !text.chars().any(right_to_left) {
+        return div().child(text).into_any_element();
+    }
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_row_reverse()
+        .flex_wrap()
+        .gap_x(gpui::rems(0.25))
+        .children(
+            right_to_left_chunks(&text)
+                .into_iter()
+                .enumerate()
+                .map(|(index, chunk)| {
+                    div()
+                        .debug_selector(move || format!("right-to-left-{index}"))
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .child(chunk)
+                }),
+        )
+        .into_any_element()
+}
+
 pub fn control(
     id: impl Into<ElementId>,
     role: Role,
@@ -260,4 +311,18 @@ pub fn mono(text: impl Into<SharedString>, size: f32) -> Div {
             line.debug_selector(move || selector)
         })
         .child(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::right_to_left_chunks;
+
+    #[test]
+    fn right_to_left_sentences_keep_latin_phrases_together() {
+        assert_eq!(
+            right_to_left_chunks("\u{5d0} 1 2 \u{5d1} 3"),
+            ["\u{5d0}", "1 2", "\u{5d1}", "3"]
+        );
+        assert!(right_to_left_chunks("").is_empty());
+    }
 }

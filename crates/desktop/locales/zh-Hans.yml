@@ -571,7 +571,7 @@ _version: 1
 "Key verified on this computer.": "已在此电脑上验证密钥。"
 "Keyboard": "键盘"
 "Keyring: {a0} · {state}": "钥匙串：{a0} · {state}"
-"Keys": "密钥"
+"Keys": "按键"
 "Keys and sign-ins, kept in the keyring and lent for one task.": "密钥和登录信息保存在钥匙串中，每次只借给一个任务。"
 "Kind of task": "任务类型"
 "Knowledge": "知识"

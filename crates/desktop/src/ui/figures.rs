@@ -168,6 +168,7 @@ fn path(label: &str) -> gpui::Div {
 }
 
 pub fn diff_map(rows: &[Fact]) -> Vec<AnyElement> {
+    orbist_trace::skip!("Pure layout builder for changed-file rows");
     let scale = rows
         .iter()
         .filter_map(|fact| counts(&fact.value))
@@ -181,7 +182,7 @@ pub fn diff_map(rows: &[Fact]) -> Vec<AnyElement> {
                 .flex()
                 .items_center()
                 .gap(px(10.0))
-                .h(px(20.0))
+                .min_h(size_of(18.0))
                 .child(path(&fact.label))
                 .child(div().w(px(56.0)).flex_none().child(split_bar(
                     added,
@@ -191,8 +192,9 @@ pub fn diff_map(rows: &[Fact]) -> Vec<AnyElement> {
                 )))
                 .child(
                     mono(fact.value.clone(), 11.0)
-                        .w(px(52.0))
+                        .min_w(size_of(52.0))
                         .flex_none()
+                        .whitespace_nowrap()
                         .flex()
                         .justify_end()
                         .text_color(theme::quiet()),

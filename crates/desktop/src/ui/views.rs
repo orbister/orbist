@@ -5,7 +5,9 @@ use gpui::{
 
 use super::Shell;
 use super::common::mark;
-use super::common::{button, control, dot, heading, heading_in, icon, keycap, mono, size_of};
+use super::common::{
+    button, control, dot, heading, heading_in, icon, keycap, mono, prose, size_of,
+};
 use super::draw::tesseract;
 use super::stage::{crew_pod, glow, state_color};
 use super::stages;
@@ -346,7 +348,7 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
         .child(
             control("panel-title", Role::Heading, label)
                 .flex_1()
-                .min_w_0()
+                .whitespace_nowrap()
                 .child(heading(title)),
         );
     let mut batches = Vec::new();
@@ -936,7 +938,7 @@ pub fn store_recovery(
                 .min_w_0()
                 .text_size(size_of(20.0))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(title),
+                .child(prose(title)),
         )
         .child(
             control("store-recovery-lead", Role::Alert, announcement)
@@ -944,7 +946,7 @@ pub fn store_recovery(
                 .min_w_0()
                 .text_size(size_of(13.5))
                 .text_color(theme::muted())
-                .child(lead),
+                .child(prose(lead)),
         );
     if let Some(extra) = note {
         card = card.child(
@@ -953,7 +955,7 @@ pub fn store_recovery(
                 .min_w_0()
                 .text_size(size_of(12.5))
                 .text_color(theme::text())
-                .child(extra),
+                .child(prose(extra)),
         );
     }
     card = card
@@ -979,7 +981,7 @@ pub fn store_recovery(
                 .min_w_0()
                 .text_size(size_of(12.5))
                 .text_color(theme::muted())
-                .child(status.clone()),
+                .child(prose(status.clone())),
         );
     }
     card = card.child(recovery_details(shell, recovery, cx));

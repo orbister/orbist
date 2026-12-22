@@ -325,6 +325,23 @@ fn recovery_screen_bounds_at_100_and_150_in_en_de_ar(cx: &mut TestAppContext) {
                             .update(|window, cx| shell.read(cx).recovery_title_is_focused(window))
                     );
                     assert!(items.len() >= 4, "missing controls: {items:?}");
+                    let words: Vec<_> = [
+                        "right-to-left-0",
+                        "right-to-left-1",
+                        "right-to-left-2",
+                        "right-to-left-3",
+                        "right-to-left-4",
+                    ]
+                    .into_iter()
+                    .filter_map(|word| visual.debug_bounds(word))
+                    .collect();
+                    assert_eq!(!words.is_empty(), language == "العربية");
+                    for word in words {
+                        assert!(
+                            word.left() >= card.left() && word.right() <= card.right(),
+                            "{language} {scale}% {word:?} outside {card:?}"
+                        );
+                    }
                     for (index, (label, bounds)) in items.iter().enumerate() {
                         assert!(
                             bounds.left() >= card.left()

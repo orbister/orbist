@@ -1,5 +1,7 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
@@ -29,6 +31,7 @@ struct Scene {
     selected: Option<String>,
     shell: WeakEntity<Shell>,
     changes: HashMap<String, Change>,
+    composer: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
 }
 
 pub fn state_color(state: CrewState) -> Hsla {
@@ -399,50 +402,45 @@ impl Transition for gpui::Stateful<gpui::Div> {
 
 const STAGE_GUTTER_X: f32 = 16.0;
 const PLACEMENT_TOP: f32 = 514.0;
-const COMPOSER_WIDTH: f32 = 680.0;
-const COMPOSER_HEIGHT: f32 = 48.0;
+const ORBIT_BOTTOM: f32 = 476.0;
+const COMPOSER_CORNER: f32 = 28.0;
+const COMPOSER_WIDTH: f32 = 544.0;
+const COMPOSER_HEIGHT: f32 = 42.0;
 const STAGE_PAD_BOTTOM: f32 = 12.0;
 
-fn asking_tether_in(
+fn asking_tether(
     from: (f32, f32),
-    stage_height: f32,
-    stage_width: f32,
+    (left, top, middle): (f32, f32, f32),
 ) -> [super::draw::CubicSegment; 2] {
     orbist_trace::skip!("Pure Bezier geometry for the orbit-to-composer tether");
-    let composer_width = COMPOSER_WIDTH.min((stage_width - 2.0 * STAGE_GUTTER_X).max(0.0));
-    let composer_left = (stage_width - composer_width) / 2.0;
-    let composer_mid_y = stage_height - STAGE_PAD_BOTTOM - COMPOSER_HEIGHT / 2.0;
+    let beside = left >= STAGE_GUTTER_X + 4.0;
+    let gutter = if beside {
+        STAGE_GUTTER_X
+    } else {
+        left + COMPOSER_CORNER
+    };
+    let drop = ((from.0, 492.0), (gutter, 476.0), (gutter, PLACEMENT_TOP));
+    if beside {
+        return [
+            drop,
+            (
+                (gutter, middle - 4.0),
+                (gutter + 4.0, middle),
+                (left, middle),
+            ),
+        ];
+    }
     [
-        (
-            (from.0, 492.0),
-            (STAGE_GUTTER_X, 476.0),
-            (STAGE_GUTTER_X, PLACEMENT_TOP),
-        ),
-        (
-            (STAGE_GUTTER_X, composer_mid_y - 4.0),
-            (STAGE_GUTTER_X + 4.0, composer_mid_y),
-            (composer_left, composer_mid_y),
-        ),
+        drop,
+        ((gutter, top - 8.0), (gutter, top - 4.0), (gutter, top)),
     ]
 }
 
-#[cfg(test)]
-fn asking_tether(from: (f32, f32), stage_height: f32) -> [super::draw::CubicSegment; 2] {
-    asking_tether_in(from, stage_height, STAGE_WIDTH)
-}
-
 fn layer(paint: impl FnOnce(gpui::Point<gpui::Pixels>, &mut gpui::Window) + 'static) -> AnyElement {
-    orbist_trace::skip!("Pure canvas wrapper delegating to layer_bounds");
-    layer_bounds(move |bounds, window| paint(bounds.origin, window))
-}
-
-fn layer_bounds(
-    paint: impl FnOnce(gpui::Bounds<gpui::Pixels>, &mut gpui::Window) + 'static,
-) -> AnyElement {
     orbist_trace::skip!("Pure full-size canvas wrapper for orbit stage painting");
     canvas(
         |_, _, _| (),
-        move |bounds, (), window, _| paint(bounds, window),
+        move |bounds, (), window, _| paint(bounds.origin, window),
     )
     .absolute()
     .size_full()
@@ -450,7 +448,6 @@ fn layer_bounds(
 }
 
 fn scenery(scene: &Scene, elapsed: f32, fit: f32) -> Vec<AnyElement> {
-    let stage_width = STAGE_WIDTH * fit;
     let mut placements = orbit(&scene.crew, elapsed);
     for placed in &mut placements {
         placed.x *= fit;
@@ -502,18 +499,20 @@ fn scenery(scene: &Scene, elapsed: f32, fit: f32) -> Vec<AnyElement> {
             }),
         })
         .into_any_element();
-    let front = layer_bounds(move |bounds, window| {
-        let origin = bounds.origin;
+    let composer = scene.composer.clone();
+    let front = layer(move |origin, window| {
         let center = (RING.center_x * fit, RING.center_y);
         let radius = (RING.radius_x * fit, RING.radius_y);
         Brush::solid(origin, 1.0, theme::ring_front()).arc(center, radius, 0.0, PI, window);
-        if let Some(from) = asking {
-            let height = f32::from(bounds.size.height);
+        if let Some((from, composer)) = asking.zip(composer.get()) {
+            let at = composer.origin - origin;
+            let (left, top) = (f32::from(at.x), f32::from(at.y));
+            let middle = top + f32::from(composer.size.height) / 2.0;
             Brush {
                 dashes: &[3.0, 5.0],
                 ..Brush::solid(origin, 1.2, tint.opacity(0.8))
             }
-            .curves(from, &asking_tether_in(from, height, stage_width), window);
+            .curves(from, &asking_tether(from, (left, top, middle)), window);
         }
     });
     let pods = |behind: bool| {
@@ -614,7 +613,7 @@ fn composer(
         .relative()
         .flex_none()
         .w_full()
-        .min_h(size_of(42.0))
+        .min_h(size_of(COMPOSER_HEIGHT))
         .py(px(5.0))
         .flex_wrap()
         .rounded(px(22.0))
@@ -865,12 +864,13 @@ pub(super) fn view_in(shell: &Shell, avail_width: f32, cx: &mut Context<Shell>) 
         selected,
         shell: cx.entity().downgrade(),
         changes: shell.changes.clone(),
+        composer: shell.notifications.composer.clone(),
     };
     let stage = div()
         .relative()
         .flex_none()
         .w_full()
-        .max_w(size_of(660.0))
+        .max_w(size_of(COMPOSER_WIDTH))
         .h_full()
         .max_h(px(STAGE_HEIGHT + 48.0))
         .flex()
@@ -881,11 +881,21 @@ pub(super) fn view_in(shell: &Shell, avail_width: f32, cx: &mut Context<Shell>) 
         .justify_end()
         .child(
             div()
-                .absolute()
-                .top(px(0.))
-                .h_full()
-                .w(px(STAGE_WIDTH * fit))
-                .child(orbit_view(shell, scene, fit, cx)),
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .justify_end()
+                .child(
+                    div()
+                        .debug_selector(|| "orbit".to_owned())
+                        .relative()
+                        .flex_none()
+                        .h(px(ORBIT_BOTTOM))
+                        .w(px(STAGE_WIDTH * fit))
+                        .child(orbit_view(shell, scene, fit, cx)),
+                )
+                .child(div().flex_1().min_h_0()),
         )
         .child(
             div()
@@ -911,8 +921,8 @@ pub(super) fn view_in(shell: &Shell, avail_width: f32, cx: &mut Context<Shell>) 
 
 #[cfg(test)]
 mod tests {
+    use super::PLACEMENT_TOP;
     use super::asking_tether;
-    use super::{COMPOSER_HEIGHT, COMPOSER_WIDTH, PLACEMENT_TOP, STAGE_PAD_BOTTOM, STAGE_WIDTH};
 
     fn bezier(
         p0: (f32, f32),
@@ -935,24 +945,30 @@ mod tests {
     }
 
     #[test]
+    fn asking_tether_stops_above_a_composer_as_wide_as_the_stage() {
+        let [(_, _, drop), (_, _, end)] = asking_tether((300.0, 440.0), (-60.0, 580.0, 610.0));
+        assert_eq!(end, (super::COMPOSER_CORNER - 60.0, 580.0));
+        assert_eq!(drop.0, end.0);
+    }
+
+    #[test]
     fn asking_tether_clears_placement_and_meets_composer() {
-        let composer_left = (STAGE_WIDTH - COMPOSER_WIDTH) / 2.0;
+        let left = 60.0;
         let from = (300.0, 440.0);
-        for height in [620.0, 680.0, 740.0] {
-            let composer_mid_y = height - STAGE_PAD_BOTTOM - COMPOSER_HEIGHT / 2.0;
-            let segments = asking_tether(from, height);
+        for middle in [580.0, 640.0, 700.0] {
+            let segments = asking_tether(from, (left, middle - 26.0, middle));
             let mut start = from;
             for (c1, c2, end) in segments {
                 for step in 0_u16..=100 {
                     let t = f32::from(step) / 100.0;
                     let (x, y) = bezier(start, c1, c2, end, t);
-                    if y >= PLACEMENT_TOP && x > composer_left - 0.5 {
-                        assert!(end == (composer_left, composer_mid_y) && step == 100);
+                    if y >= PLACEMENT_TOP && x > left - 0.5 {
+                        assert!(end == (left, middle) && step == 100);
                     }
                 }
                 start = end;
             }
-            assert_eq!(start, (composer_left, composer_mid_y));
+            assert_eq!(start, (left, middle));
         }
     }
 }

@@ -107,6 +107,11 @@ fn problems(
             if chip.intersects(&composer) {
                 found.push(format!("{what}: the {label:?} chip overlaps the composer"));
             }
+            for name in ["placement-advice", "placement-choices"] {
+                if find(&items, name).is_none_or(|b| chip.intersects(&b)) {
+                    found.push(format!("{what}: the {label:?} chip touches {name}"));
+                }
+            }
             if let Some(line) = one_line
                 && chip.size.height > line + px(1.)
             {
@@ -131,8 +136,15 @@ fn notifications_never_cover_the_composer_or_each_other(cx: &mut TestAppContext)
             }
         });
     });
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            let one = "First mate login changed. Existing tasks are kept.";
+            shell.set_notice(Some(one.to_owned()), cx);
+        });
+    });
+    cx.simulate_resize(size(px(1280.0), px(800.0)));
+    let (mut found, _) = problems(cx, "one notice", true, None);
     common::press(cx, "alt-t");
-    let mut found = Vec::new();
     for percent in [100, 150] {
         cx.update(|window, cx| {
             shell.update(cx, |shell, cx| {
@@ -144,12 +156,8 @@ fn notifications_never_cover_the_composer_or_each_other(cx: &mut TestAppContext)
             let mut one_line = None;
             for code in ["en", "de"] {
                 rust_i18n::set_locale(code);
-                let (more, height) = problems(
-                    cx,
-                    &format!("{code} {percent}% {w}x{h}"),
-                    percent == 100 && w >= 1280.,
-                    one_line,
-                );
+                let (more, height) =
+                    problems(cx, &format!("{code} {percent}% {w}x{h}"), false, one_line);
                 found.extend(more);
                 one_line = one_line.or(height);
             }
