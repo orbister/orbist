@@ -14,13 +14,12 @@ use rustix::{
 };
 
 const SUPERVISE: &str = "--supervise-managed-run";
-const CHILDREN: &str = "/proc/thread-self/children";
 static PREFIX: OnceLock<Vec<String>> = OnceLock::new();
 
 pub fn supervise_runs(prefix: &[&str]) {
     orbist_trace::skip!("Initialize service protections once before starting workers");
     PREFIX.get_or_init(|| {
-        if std::fs::metadata(CHILDREN).is_err() {
+        if std::fs::metadata(children()).is_err() {
             orbist_trace::event!("approval.protection_unavailable", "layer": "orphan_cleanup");
         }
         if !super::peers::delegated() {
@@ -86,6 +85,11 @@ pub(super) fn stop(driver: &mut super::Driver) {
     }
 }
 
+fn children() -> String {
+    orbist_trace::skip!("Adopted orphans join the thread group leader's child list");
+    format!("/proc/self/task/{}/children", std::process::id())
+}
+
 fn child_ids(children: &str) -> impl Iterator<Item = Pid> {
     orbist_trace::skip!("Parse the kernel child list without logging process IDs");
     children
@@ -95,7 +99,7 @@ fn child_ids(children: &str) -> impl Iterator<Item = Pid> {
 
 fn adopted(leader: Option<Pid>) -> io::Result<bool> {
     orbist_trace::skip!("This single-threaded supervisor waits only for its own adopted children");
-    let children = match std::fs::read_to_string(CHILDREN) {
+    let children = match std::fs::read_to_string(children()) {
         Ok(children) => children,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
