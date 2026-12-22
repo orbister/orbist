@@ -21,6 +21,7 @@
 
 #### Fixes
 
+- Review before merge preserves a hold until the next check. PR file lists at the 100-file limit show as partial when the total is unknown.
 - Merge cards show only recorded delivery facts for each revision (`Files` capped with `and N more` and binary counts, `Lines`, `Checks` with separate passed/failed/pending/skipped/cancelled/unknown counts and failed check names, `Target` from PR base in PR mode or local branch in local merge, `Revision`, `Commit author`, `Reviewer`), show `Not reported` or `No checks` for missing data, display hold reasons prominently above actions while demoting `Merge` from primary, never inflate checks with `git diff --check`, omit the risk radar until live data produces it, omit before/after unless two real images decode, rename the after-merge strip button to `Copy command`, preserve other cards when a release read fails, and cache decoded viewer images by `(path, mtime, len)` with symlink containment or show `Preview not available · Open file` (#348).
 
 - **Named themes now apply their real palettes** — Tokyo Night, Dracula and Catppuccin Mocha each apply distinct surface, text, accent and hairline colors across the app instead of falling back to Dark. Theme preview tiles read from the same palette table. (#322)

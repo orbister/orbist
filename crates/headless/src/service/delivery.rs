@@ -122,7 +122,9 @@ pub(super) fn answer(
         _ => anyhow::bail!("Invalid delivery action"),
     }
     orbist_trace::event!("delivery.decision","task":task.0,"step":r.step);
-    r.hold.clear();
+    if action != "Review before merge" {
+        r.hold.clear();
+    }
     r.save(home)?;
     if r.step == Step::Cancelled {
         work::mark_delivered(home, &r.task, crate::copies::now_ms())?;
@@ -601,7 +603,10 @@ mod tests {
         let update = release.card().update;
         let error = answer(&mut home, task, &update, "Merge").unwrap_err();
         assert_eq!(error.to_string(), "Merge is held: PR head changed");
-        assert_eq!(serde_json::to_value(live::release(&home, task)?)?, serde_json::to_value(&release)?);
+        assert_eq!(
+            serde_json::to_value(live::release(&home, task)?)?,
+            serde_json::to_value(&release)?
+        );
 
         answer(&mut home, task, &update, "Review before merge")?;
         let manual = live::release(&home, task)?.unwrap();

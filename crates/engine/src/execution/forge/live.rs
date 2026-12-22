@@ -232,7 +232,8 @@ pub fn parse_numstat(output: &str) -> Vec<MergeFileView> {
 #[must_use]
 pub fn summarize_files(revision: &str, files: Vec<MergeFileView>) -> MergeFilesView {
     orbist_trace::skip!("Delegates to summarize_files_with_total when full list is present");
-    summarize_files_with_total(revision, files, None)
+    let total = u32::try_from(files.len()).unwrap_or(u32::MAX);
+    summarize_files_with_total(revision, files, Some(total))
 }
 
 #[must_use]
@@ -241,12 +242,15 @@ pub fn summarize_files_with_total(
     files: Vec<MergeFileView>,
     reported_total: Option<u32>,
 ) -> MergeFilesView {
+    const GH_PR_FILES_LIMIT: u32 = 100;
     orbist_trace::skip!(
         "Pure file summary capping wire items, summing totals, and flagging partial lists"
     );
     let listed_files = u32::try_from(files.len()).unwrap_or(u32::MAX);
     let total_files = reported_total.unwrap_or(listed_files).max(listed_files);
-    let partial = reported_total.is_some_and(|reported| reported > listed_files);
+    let partial = reported_total.map_or(listed_files == GH_PR_FILES_LIMIT, |total| {
+        total > listed_files
+    });
     let mut binary_files = 0_u32;
     let mut total_added = 0_u32;
     let mut total_removed = 0_u32;
@@ -557,6 +561,7 @@ mod tests {
                 removed: Some(0),
             })
             .collect();
+        assert!(!summarize_files_with_total("rev3", hundred[..99].to_vec(), None).partial);
         assert!(summarize_files_with_total("rev3", hundred.clone(), None).partial);
         assert!(!summarize_files_with_total("rev3", hundred.clone(), Some(100)).partial);
         assert!(!summarize_files("local", hundred.clone()).partial);
