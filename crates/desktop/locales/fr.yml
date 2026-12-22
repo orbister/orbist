@@ -2174,3 +2174,4 @@ _version: 1
 "Send mail": "Envoyer des e-mails"
 "Read calendar": "Lire le calendrier"
 "Change calendar": "Modifier le calendrier"
+"End access for {name}? Affected use: {use_note}": "Mettre fin à l’accès à {name} ? Utilisation concernée : {use_note}"

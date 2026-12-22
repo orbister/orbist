@@ -2155,3 +2155,4 @@ _version: 1
 "Send mail": "傳送郵件"
 "Read calendar": "讀取行事曆"
 "Change calendar": "修改行事曆"
+"End access for {name}? Affected use: {use_note}": "結束對 {name} 的存取權？受影響的用途：{use_note}"

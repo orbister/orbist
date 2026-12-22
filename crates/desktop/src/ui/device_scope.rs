@@ -498,11 +498,11 @@ fn no_local_connection_settings(shell: &Shell) -> bool {
         return false;
     }
     let key = match shell.pages.tab {
-        SettingsTab::Secrets => "Reference",
-        SettingsTab::Integrations => "Mcp",
+        SettingsTab::Secrets => SettingKey::Reference,
+        SettingsTab::Integrations => SettingKey::Mcp,
         _ => return false,
     };
-    let row = &shell.scope.view["settings"][key];
+    let row = &shell.scope.view["settings"][format!("{key:?}")];
     shell.scope.error.as_deref() == Some("unsupported")
         || (shell.scope.error.is_none()
             && shell

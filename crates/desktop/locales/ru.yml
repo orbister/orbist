@@ -2174,3 +2174,4 @@ _version: 1
 "Send mail": "Отправка писем"
 "Read calendar": "Чтение календаря"
 "Change calendar": "Изменение календаря"
+"End access for {name}? Affected use: {use_note}": "Закрыть доступ к {name}? Где используется: {use_note}"

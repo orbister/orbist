@@ -2174,3 +2174,4 @@ _version: 1
 "Send mail": "メールの送信"
 "Read calendar": "カレンダーの閲覧"
 "Change calendar": "カレンダーの変更"
+"End access for {name}? Affected use: {use_note}": "{name} へのアクセスを終了しますか？影響を受ける用途: {use_note}"

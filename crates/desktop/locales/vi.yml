@@ -2174,3 +2174,4 @@ _version: 1
 "Send mail": "Gửi thư"
 "Read calendar": "Đọc lịch"
 "Change calendar": "Thay đổi lịch"
+"End access for {name}? Affected use: {use_note}": "Kết thúc quyền truy cập {name}? Phạm vi sử dụng bị ảnh hưởng: {use_note}"
