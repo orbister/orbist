@@ -68,11 +68,18 @@ fn live_trace_links_requests_approvals_sessions_and_interruptions() {
     let task = ask(&mut client, "run", "check this change");
     let view = client.until(|view| !view.approvals.is_empty());
     let approval = view.approvals[0].id.clone();
+    let digest = view
+        .cards
+        .iter()
+        .find(|c| c.id == approval)
+        .and_then(|c| c.digest.clone());
     assert_eq!(
         client.call(&LocalRequest::Approve {
             lifetime: orbist_protocol::local::ApprovalLifetime::Once,
             approval,
-            allow: true
+            allow: true,
+            digest,
+            message: None,
         }),
         LocalReply::Done
     );
@@ -176,11 +183,18 @@ fn vault_canary_is_absent_from_timeline_cards_and_debug_trace() {
     let view = client.until(|view| !view.approvals.is_empty());
     assert!(view.cards.iter().any(|c| c.lead.contains("[masked]")));
     assert!(!serde_json::to_string(&view).unwrap().contains(canary));
+    let digest = view
+        .cards
+        .iter()
+        .find(|c| c.id == view.approvals[0].id)
+        .and_then(|c| c.digest.clone());
     assert_eq!(
         client.call(&LocalRequest::Approve {
             approval: view.approvals[0].id.clone(),
             allow: true,
-            lifetime: orbist_protocol::local::ApprovalLifetime::Once
+            lifetime: orbist_protocol::local::ApprovalLifetime::Once,
+            digest,
+            message: None,
         }),
         LocalReply::Done
     );

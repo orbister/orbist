@@ -119,6 +119,7 @@ fn verdict_pill(verdict: &str) -> gpui::Div {
 }
 
 fn pill(chip: Chip) -> gpui::Div {
+    orbist_trace::skip!("Renders the localized card category pill");
     let color = chip_color(chip);
     let shown = if chip == Chip::Merge {
         Chip::Decision
@@ -137,10 +138,11 @@ fn pill(chip: Chip) -> gpui::Div {
         .text_size(size_of(11.5))
         .text_color(color)
         .children((chip == Chip::Attention).then(|| icon("alert", 12.0, color)))
-        .child(shown.label())
+        .child(shown.display_label())
 }
 
 fn head(card: &Card) -> gpui::Div {
+    orbist_trace::skip!("Renders the localized card heading");
     div()
         .flex()
         .items_center()
@@ -150,7 +152,7 @@ fn head(card: &Card) -> gpui::Div {
             control(
                 "card-head",
                 Role::Heading,
-                format!("{}, {}", card.chip.label(), card.title),
+                format!("{}, {}", card.chip.display_label(), card.title),
             )
             .flex_1()
             .min_w_0()
@@ -424,6 +426,7 @@ fn merge_columns(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> gpui::D
 }
 
 fn choices(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    orbist_trace::skip!("Renders card choices through the single guarded route");
     if !card_parts::on_current_question(shell, card) {
         return Vec::new();
     }
@@ -436,7 +439,12 @@ fn choices(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> Vec<AnyElemen
             let cap = keycap_for(&primary_keystroke(&(index + 1).to_string()));
             let picked = chosen == Some(Answer::Choice(index));
             let lit = picked || (chosen.is_none() && recommended == Some(index));
-            button(("choice", index), labelled(choice, &cap))
+            shell
+                .decision_button(
+                    format!("choice-{index}"),
+                    button(("choice", index), labelled(choice, &cap)),
+                    cx,
+                )
                 .aria_selected(picked)
                 .justify_start()
                 .gap(px(10.0))
@@ -457,7 +465,18 @@ fn choices(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> Vec<AnyElemen
                 .child(keycap(cap))
                 .child(div().flex_1().child(choice.clone()))
                 .children(card_parts::trait_of(card, index))
-                .on_click(cx.listener(move |shell, _, _, cx| shell.choose(index, cx)))
+                .on_click(cx.listener(move |shell, event, window, cx| {
+                    shell.run_card_choice(
+                        crate::card_guard::click_route(
+                            event,
+                            crate::card_guard::ActionRoute::MouseClick,
+                        ),
+                        index,
+                        false,
+                        window,
+                        cx,
+                    );
+                }))
                 .into_any_element()
         })
         .collect()
@@ -523,11 +542,18 @@ fn action_button(
     } else {
         card.action_label(action).to_owned()
     };
-    let cap = hotkey_cap(action.hotkey);
+    let armed = shell.is_card_armed(card);
+    let show_cap = !action.primary || armed;
+    let cap = show_cap.then(|| hotkey_cap(action.hotkey)).flatten();
     let label = cap
         .as_ref()
         .map_or_else(|| name.clone(), |cap| labelled(&name, cap));
-    button(("card-action", index), label)
+    shell
+        .decision_button(
+            format!("action-{index}"),
+            button(("card-action", index), label),
+            cx,
+        )
         .h(px(32.0))
         .px(px(12.0))
         .rounded(px(10.0))
@@ -547,7 +573,15 @@ fn action_button(
         .children(glyph(&name).map(|glyph| icon(glyph, 14.0, theme::text())))
         .child(name)
         .children(cap.map(keycap))
-        .on_click(cx.listener(move |shell, _, window, cx| shell.act(index, window, cx)))
+        .on_click(cx.listener(move |shell, event, window, cx| {
+            shell.run_card_action(
+                crate::card_guard::click_route(event, crate::card_guard::ActionRoute::MouseClick),
+                index,
+                false,
+                window,
+                cx,
+            );
+        }))
         .into_any_element()
 }
 
@@ -724,12 +758,13 @@ fn segment(
 }
 
 fn switcher(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Div {
+    orbist_trace::skip!("Renders card view switcher tabs");
     let views = CardView::ALL.into_iter().enumerate().map(|(index, view)| {
         let current = shell.deck.view == view;
         segment(
             view.name(),
-            tr!("{a0} view", a0 = view.name()),
-            view.name(),
+            tr!("{a0} view", a0 = view.label()),
+            view.label(),
             current,
         )
         .child(keycap(keycap_for(&format!("alt-{}", index + 1))))
@@ -817,7 +852,8 @@ fn body(
         choices(shell, card, cx)
     };
     let details = details(shell, card, cx);
-    let answering = !inert && takes_reply(card);
+    let answering = !inert && !super::approval::is_approval(card) && takes_reply(card);
+    let is_approval = super::approval::is_approval(card);
     let footer = footer(shell, card, inert, cx);
     div()
         .id("card-body")
@@ -827,24 +863,26 @@ fn body(
         .max_h(px(height))
         .overflow_y_scroll()
         .child(head(card))
-        .children(early)
-        .children(required.then(|| required_lead(card)))
-        .children(banded.then(|| figures::stats(card)))
+        .children(is_approval.then(|| super::approval::render(shell, card, false, cx)))
+        .children((!is_approval).then_some(early).flatten())
+        .children((!is_approval && required).then(|| required_lead(card)))
+        .children((!is_approval && banded).then(|| figures::stats(card)))
         .children(
-            (!banded && !required).then(|| div().flex().flex_wrap().gap(px(12.0)).children(facts)),
+            (!is_approval && !banded && !required)
+                .then(|| div().flex().flex_wrap().gap(px(12.0)).children(facts)),
         )
-        .children(middle)
-        .children(late)
-        .children(choices)
+        .children(if is_approval { Vec::new() } else { middle })
+        .children((!is_approval).then_some(late).flatten())
+        .children(if is_approval { Vec::new() } else { choices })
         .children(answering.then(|| reply(shell)))
-        .children(details)
-        .children(claims(card))
+        .children(if is_approval { Vec::new() } else { details })
+        .children((!is_approval).then(|| claims(card)).flatten())
         .children(outcome.map(|text| line("outcome", text).text_color(theme::accent())))
         .children(inert.then(|| {
             line("inert", tr!("Nothing more to do on this card").to_owned())
                 .text_color(theme::quiet())
         }))
-        .child(footer)
+        .children((!is_approval).then_some(footer))
         .children(merge.then(|| strips(card, cx)).into_iter().flatten())
 }
 
@@ -1183,6 +1221,7 @@ fn put_every(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div
 }
 
 pub fn stack(shell: &Shell, viewport: Size<Pixels>, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders the card stack dialog; user actions trace separately");
     let cards = shell.cards();
     let view = shell.deck.view;
     let current = shell.deck.current(&cards);
@@ -1225,6 +1264,17 @@ pub fn stack(shell: &Shell, viewport: Size<Pixels>, cx: &mut Context<Shell>) -> 
         Some(card) => match view {
             CardView::Stack => sheet(width)
                 .child(top_row)
+                .children(
+                    (!shell.is_card_armed(card) && !super::approval::is_approval(card)).then(
+                        || {
+                            let hint = super::approval::interact_hint(shell);
+                            control("card-unarmed-hint", Role::Label, hint.clone())
+                                .text_size(size_of(11.5))
+                                .text_color(theme::accent())
+                                .child(hint)
+                        },
+                    ),
+                )
                 .child(body(shell, card, height, cx))
                 .child(tools(shell, cx))
                 .child(pager(shell, &cards, cx)),
@@ -1241,6 +1291,46 @@ pub fn stack(shell: &Shell, viewport: Size<Pixels>, cx: &mut Context<Shell>) -> 
             .child(tr!("No decisions or results to review."))
             .children(aside_row(shell, &cards, cx)),
     };
+    let stacked = view == CardView::Stack;
+    let auto_opened = shell.card_open_source() == crate::card_guard::OpenSource::Automatic;
+    let unarmed = current.is_some_and(|card| !shell.is_card_armed(card));
+    stack_container(
+        shell,
+        StackFrame {
+            view,
+            top,
+            stacked,
+            auto_opened,
+            unarmed,
+        },
+        content,
+        cx,
+    )
+}
+
+#[derive(Clone, Copy)]
+struct StackFrame {
+    view: CardView,
+    top: f32,
+    stacked: bool,
+    auto_opened: bool,
+    unarmed: bool,
+}
+
+fn stack_container(
+    shell: &Shell,
+    frame: StackFrame,
+    content: gpui::Div,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Wraps card stack content with focus ring and optional scrim");
+    let StackFrame {
+        view,
+        top,
+        stacked,
+        auto_opened,
+        unarmed,
+    } = frame;
     let edge = |inset: f32, height: f32| {
         div()
             .h(px(height))
@@ -1250,23 +1340,88 @@ pub fn stack(shell: &Shell, viewport: Size<Pixels>, cx: &mut Context<Shell>) -> 
             .border_color(theme::hairline())
             .bg(theme::raised().opacity(0.6))
     };
-    let stacked = view == CardView::Stack;
     let dialog = control(
         "card-stack",
         Role::Dialog,
-        tr!("Cards, {a0} view", a0 = view.name().to_lowercase()),
+        tr!("Cards, {a0} view", a0 = view.label().to_lowercase()),
     )
-    .mt(px(top))
+    .track_focus(&shell.card_focus)
+    .when(auto_opened || unarmed, |el| {
+        el.rounded(px(18.0))
+            .border_2()
+            .border_color(theme::accent())
+            .on_click(cx.listener(|shell, _, window, cx| {
+                if shell.click_age(shell.card_now_ms()) >= crate::card_guard::CARD_SETTLE_MS {
+                    shell.arm_active_card(window, cx);
+                }
+            }))
+    })
+    .mt(px(if auto_opened { top.min(24.0) } else { top }))
     .flex()
     .flex_col()
     .children(stacked.then(|| edge(40.0, 10.0)))
     .children(stacked.then(|| edge(20.0, 12.0)))
     .child(content);
-    scrim().child(dialog).into_any_element()
+    if auto_opened {
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .flex()
+            .items_start()
+            .justify_center()
+            .child(dialog)
+            .into_any_element()
+    } else {
+        scrim().child(dialog).into_any_element()
+    }
+}
+
+fn inline_actions(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> gpui::Div {
+    orbist_trace::skip!("Renders inline decision action buttons through the single gate");
+    let actions = card.actions.iter().enumerate().map(|(index, action)| {
+        let label = card.action_label(action).to_owned();
+        let cap = hotkey_cap(action.hotkey);
+        let id = SharedString::from(format!("inline-action-{index}"));
+        let accessible = cap
+            .as_deref()
+            .map_or_else(|| label.clone(), |cap| labelled(&label, cap));
+        shell
+            .decision_button(format!("inline-{index}"), button(id, accessible), cx)
+            .h(px(30.0))
+            .px(px(10.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(if action.primary {
+                theme::accent()
+            } else {
+                theme::hairline_strong()
+            })
+            .text_size(size_of(12.5))
+            .child(label)
+            .children(cap.map(keycap))
+            .on_click(cx.listener(move |shell, event, window, cx| {
+                shell.run_card_action(
+                    crate::card_guard::click_route(
+                        event,
+                        crate::card_guard::ActionRoute::DetailSheet,
+                    ),
+                    index,
+                    false,
+                    window,
+                    cx,
+                );
+            }))
+    });
+    div().flex().flex_wrap().gap(px(8.0)).children(actions)
 }
 
 fn inline_decision(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Renders the inline decision inside the task detail sheet");
+    if super::approval::is_approval(card) {
+        return super::approval::render(shell, card, true, cx);
+    }
     let expanded = shell.command_expanded(&card.id);
     let card_id = card.id.clone();
     let command_block = card
@@ -1308,30 +1463,6 @@ fn inline_decision(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> AnyEl
                         .child(mono(cmd.clone(), 11.5).text_color(theme::text()))
                 }))
         });
-    let actions = card.actions.iter().enumerate().map(|(index, action)| {
-        let label = card.action_label(action).to_owned();
-        let cap = hotkey_cap(action.hotkey);
-        let id = SharedString::from(format!("inline-action-{index}"));
-        let accessible = cap
-            .as_deref()
-            .map_or_else(|| label.clone(), |cap| labelled(&label, cap));
-        button(id, accessible)
-            .h(px(30.0))
-            .px(px(10.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(if action.primary {
-                theme::accent()
-            } else {
-                theme::hairline_strong()
-            })
-            .text_size(size_of(12.5))
-            .child(label)
-            .children(cap.map(keycap))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.act(index, window, cx);
-            }))
-    });
     div()
         .p(px(12.0))
         .rounded(px(12.0))
@@ -1359,7 +1490,7 @@ fn inline_decision(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> AnyEl
                 })),
         )
         .children(command_block)
-        .child(div().flex().flex_wrap().gap(px(8.0)).children(actions))
+        .child(inline_actions(shell, card, cx))
         .into_any_element()
 }
 

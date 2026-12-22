@@ -154,10 +154,7 @@ pub(crate) fn read_with(
             });
         }
     }
-    for card in &mut view.cards {
-        card.lead = desktop::scrubbed(&card.lead);
-        card.update = desktop::scrubbed(&card.update);
-    }
+    finalize_cards(&mut view.cards);
     let ready: HashMap<_, _> = snapshot
         .runs
         .iter()
@@ -174,6 +171,33 @@ pub(crate) fn read_with(
     Ok(view)
 }
 
+pub(crate) fn finalize_cards(cards: &mut [CardView]) {
+    orbist_trace::skip!("Bind replies to the displayed, scrubbed card revision");
+    for card in cards {
+        card.lead = desktop::scrubbed(&card.lead);
+        card.update = desktop::scrubbed(&card.update);
+        for choice in &mut card.choices {
+            *choice = desktop::scrubbed(choice);
+        }
+        if card.kind != CardKind::Approval {
+            let mut fields = card.choices.clone();
+            fields.extend([
+                card.risk.clone().unwrap_or_default(),
+                card.id.clone(),
+                card.update.clone(),
+                card.lead.clone(),
+                format!("{:?}", card.kind),
+            ]);
+            card.digest = Some(orbist_protocol::local::card_digest(
+                card.command.as_deref().unwrap_or_default(),
+                card.folder.as_deref().unwrap_or_default(),
+                card.computer.as_deref().unwrap_or_default(),
+                &fields,
+            ));
+        }
+    }
+}
+
 fn push_mcp_cards(home: &mut Coordinator, approvals: &[Approval], cards: &mut Vec<CardView>) {
     orbist_trace::skip!("Projects local MCP approvals without tracing command details");
     for approval in approvals.iter().filter(|a| a.task == "mcp-proxy") {
@@ -184,6 +208,7 @@ fn push_mcp_cards(home: &mut Coordinator, approvals: &[Approval], cards: &mut Ve
             );
         }
         cards.push(CardView {
+            choices: Vec::new(),
             id: approval.id.clone(),
             task: approval.task.clone(),
             kind: CardKind::Approval,
@@ -191,6 +216,10 @@ fn push_mcp_cards(home: &mut Coordinator, approvals: &[Approval], cards: &mut Ve
             update: approval.id.clone(),
             risk: Some(approval.risk.clone()),
             command: Some(approval.command.clone()),
+            computer: Some(approval.computer(home)),
+            folder: (!approval.folder().is_empty()).then(|| approval.folder()),
+            rememberable: approval.rememberable && approval.current(home),
+            digest: Some(approval.digest(home)),
         });
     }
 }
@@ -562,7 +591,7 @@ fn mate(
         if let Some(question) = question {
             push_question_card(home, view, &id, &key, question)?;
         } else if let Some(approval) = approval {
-            push_approval_card(view, &id, &key, approval);
+            push_approval_card(home, view, &id, &key, approval);
         } else if matches!(status, CrewStatus::Landed | CrewStatus::Failed)
             && !cards
                 .iter()
@@ -687,18 +716,29 @@ fn push_question_card(
         });
     }
     view.cards.push(CardView {
+        choices: Vec::new(),
         id: key.to_owned(),
         task: key.to_owned(),
         kind: CardKind::Question,
         lead: question.clone(),
+        digest: None,
         update: question,
         risk: None,
         command: None,
+        computer: None,
+        folder: None,
+        rememberable: false,
     });
     Ok(())
 }
 
-fn push_approval_card(view: &mut LocalView, mate: &str, key: &str, approval: &Approval) {
+fn push_approval_card(
+    home: &Coordinator,
+    view: &mut LocalView,
+    mate: &str,
+    key: &str,
+    approval: &Approval,
+) {
     orbist_trace::skip!("Read-only approval card projection during service refresh");
     view.notices.push(NoticeView {
         id: approval.id.clone(),
@@ -706,6 +746,7 @@ fn push_approval_card(view: &mut LocalView, mate: &str, key: &str, approval: &Ap
         mate: mate.to_owned(),
     });
     view.cards.push(CardView {
+        choices: Vec::new(),
         id: approval.id.clone(),
         task: key.to_owned(),
         kind: CardKind::Approval,
@@ -713,6 +754,10 @@ fn push_approval_card(view: &mut LocalView, mate: &str, key: &str, approval: &Ap
         update: approval.id.clone(),
         risk: (!approval.risk.is_empty()).then(|| approval.risk.clone()),
         command: (!approval.command.is_empty()).then(|| approval.command.clone()),
+        computer: Some(approval.computer(home)),
+        folder: (!approval.folder().is_empty()).then(|| approval.folder()),
+        rememberable: approval.rememberable,
+        digest: Some(approval.digest(home)),
     });
 }
 
@@ -732,6 +777,7 @@ fn push_outcome_card(view: &mut LocalView, mate: &str, key: &str, status: CrewSt
         });
     }
     view.cards.push(CardView {
+        choices: Vec::new(),
         id: key.to_owned(),
         task: key.to_owned(),
         kind: CardKind::Outcome,
@@ -739,6 +785,10 @@ fn push_outcome_card(view: &mut LocalView, mate: &str, key: &str, status: CrewSt
         update,
         risk: None,
         command: None,
+        computer: None,
+        folder: None,
+        rememberable: false,
+        digest: None,
     });
 }
 
@@ -863,4 +913,36 @@ fn reminders_are_deduplicated_and_bound_to_evidence() {
         .unwrap();
     }
     assert_eq!(view.notices.len(), 1);
+}
+
+#[test]
+fn digest_tracks_choices_risk_and_delivery_summary() {
+    let mut card = CardView {
+        id: "task".into(),
+        task: "task".into(),
+        kind: CardKind::Question,
+        choices: vec!["first".into(), "second".into()],
+        lead: "Choose".into(),
+        update: "1".into(),
+        command: None,
+        computer: None,
+        folder: None,
+        risk: None,
+        rememberable: false,
+        digest: None,
+    };
+    let digest = |card: &mut CardView| {
+        finalize_cards(std::slice::from_mut(card));
+        card.digest.clone()
+    };
+    let original = digest(&mut card);
+    card.choices.reverse();
+    assert_ne!(original, digest(&mut card));
+    card.choices.reverse();
+    card.risk = Some("network".into());
+    assert_ne!(original, digest(&mut card));
+    card.kind = CardKind::Merge;
+    let before = digest(&mut card);
+    card.lead.push_str("target changed");
+    assert_ne!(before, digest(&mut card));
 }

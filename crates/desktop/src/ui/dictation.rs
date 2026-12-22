@@ -49,6 +49,13 @@ impl Dictation {
         }
     }
 
+    pub fn is_composing(&self, cx: &gpui::App) -> bool {
+        orbist_trace::skip!("Checks IME composition across dictation settings inputs");
+        self.base.read(cx).is_composing()
+            || self.model.read(cx).is_composing()
+            || self.key.read(cx).is_composing()
+    }
+
     pub fn refresh_locale(&self, window: &mut Window, cx: &mut Context<Shell>) {
         orbist_trace::skip!("Updates the masked API key placeholder when locale changes");
         self.key.update(cx, |input, cx| {

@@ -107,6 +107,28 @@ pub fn worker(state: &Path, programs: &Path, name: &str, token: &str) -> Running
 
 pub struct Client(UnixStream);
 
+pub fn approval_fields(view: &LocalView) -> (String, Option<String>) {
+    let approval = view.approvals[0].id.clone();
+    let digest = view
+        .cards
+        .iter()
+        .find(|card| card.id == approval)
+        .and_then(|card| card.digest.clone());
+    assert!(digest.is_some());
+    (approval, digest)
+}
+
+pub fn reviewed_approval(view: &LocalView) -> LocalRequest {
+    let (approval, digest) = approval_fields(view);
+    LocalRequest::Approve {
+        lifetime: orbist_protocol::local::ApprovalLifetime::Once,
+        approval,
+        allow: true,
+        digest,
+        message: None,
+    }
+}
+
 impl Client {
     pub fn connect(state: &Path) -> Self {
         let stream = UnixStream::connect(state.join("local.sock")).unwrap();

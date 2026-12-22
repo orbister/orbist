@@ -29,6 +29,23 @@ impl Chip {
             Self::Merge => "Merge",
         }
     }
+
+    #[must_use]
+    pub fn display_label(self) -> &'static str {
+        orbist_trace::skip!("Localized display label for card chips");
+        match self {
+            Self::Decision | Self::Guide => tr!("Decision"),
+            Self::QuickAnswer => tr!("Quick answer"),
+            Self::Note => tr!("Note"),
+            Self::Ended => tr!("Ended"),
+            Self::Past => tr!("Past"),
+            Self::RequiredAction => tr!("Required action"),
+            Self::Secrets => tr!("Secrets"),
+            Self::Setup => tr!("Setup"),
+            Self::Attention => tr!("Attention"),
+            Self::Merge => tr!("Merge"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -276,11 +293,22 @@ pub enum Hotkey {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DecisionAnswer {
+    ApproveOnce,
+    ApproveAlways,
+    Deny { message: Option<String> },
+    Choice(String),
+    Action(String),
+    FreeReply(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Action {
     pub label: String,
     pub hotkey: Hotkey,
     pub primary: bool,
     pub enabled: bool,
+    pub kind: orbist_policy::card_guard::CardActionKind,
 }
 
 #[must_use]
@@ -299,21 +327,25 @@ pub fn glyph(label: &str) -> Option<&'static str> {
 
 #[must_use]
 pub fn primary(label: &str) -> Action {
+    orbist_trace::skip!("Pure primary action constructor");
     Action {
         label: label.to_owned(),
         hotkey: Hotkey::Enter,
         primary: true,
         enabled: true,
+        kind: orbist_policy::card_guard::CardActionKind::Other,
     }
 }
 
 #[must_use]
 pub fn secondary(label: &str, hotkey: Hotkey) -> Action {
+    orbist_trace::skip!("Pure secondary action constructor");
     Action {
         label: label.to_owned(),
         hotkey,
         primary: false,
         enabled: true,
+        kind: orbist_policy::card_guard::CardActionKind::Other,
     }
 }
 
@@ -351,6 +383,10 @@ pub struct Card {
     pub task: Option<String>,
     pub risk: Option<String>,
     pub command: Option<String>,
+    pub computer: Option<String>,
+    pub folder: Option<String>,
+    pub rememberable: bool,
+    pub digest: Option<String>,
 }
 
 impl Card {
@@ -375,7 +411,25 @@ impl Card {
             task: None,
             risk: None,
             command: None,
+            computer: None,
+            folder: None,
+            rememberable: false,
+            digest: None,
         }
+    }
+
+    #[must_use]
+    pub fn rememberable(mut self, rememberable: bool) -> Self {
+        orbist_trace::skip!("Pure builder setting whether the service allows Always");
+        self.rememberable = rememberable;
+        self
+    }
+
+    #[must_use]
+    pub fn digest(mut self, digest: Option<&str>) -> Self {
+        orbist_trace::skip!("Pure builder setting the reviewed-fields digest");
+        self.digest = digest.map(str::to_owned);
+        self
     }
 
     #[must_use]
@@ -396,6 +450,20 @@ impl Card {
     pub fn command(mut self, command: Option<&str>) -> Self {
         orbist_trace::skip!("Pure builder setting the card's raw command");
         self.command = command.map(str::to_owned);
+        self
+    }
+
+    #[must_use]
+    pub fn computer(mut self, computer: Option<&str>) -> Self {
+        orbist_trace::skip!("Pure builder setting the card's computer name");
+        self.computer = computer.map(str::to_owned);
+        self
+    }
+
+    #[must_use]
+    pub fn folder(mut self, folder: Option<&str>) -> Self {
+        orbist_trace::skip!("Pure builder setting the card's folder path");
+        self.folder = folder.map(str::to_owned);
         self
     }
 
@@ -458,6 +526,27 @@ impl Card {
     }
 
     #[must_use]
+    pub fn approval_actions(mut self) -> Self {
+        use orbist_policy::card_guard::CardActionKind;
+        orbist_trace::skip!("Build typed approval actions from the service permission");
+        self.actions.push(Action {
+            kind: CardActionKind::AllowOnce,
+            ..primary("Allow once")
+        });
+        if self.rememberable {
+            self.actions.push(Action {
+                kind: CardActionKind::AlwaysForProject,
+                ..secondary("Always for this project", Hotkey::Primary("2"))
+            });
+        }
+        self.actions.push(Action {
+            kind: CardActionKind::Deny,
+            ..secondary("Deny", Hotkey::Primary("shift-d"))
+        });
+        self
+    }
+
+    #[must_use]
     pub fn action(mut self, action: Action) -> Self {
         self.actions.push(action);
         self
@@ -494,6 +583,9 @@ impl Card {
                 tr!("Rewind conversation only")
             }
             "Reconcile" if self.id.starts_with("effect/") => tr!("Reconcile"),
+            "Deny" => tr!("Deny"),
+            "Always for this project" => tr!("Always for this project"),
+            "Allow once" => tr!("Allow once"),
             label => label,
         }
     }

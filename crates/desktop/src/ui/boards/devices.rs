@@ -8,7 +8,7 @@ use gpui::{
 use orbist_protocol::fleet::{Action, DeviceControlView, DeviceView, View};
 use qrcodegen::{QrCode, QrCodeEcc};
 
-use super::super::common::{control, dot, icon, keycap, mono, size_of};
+use super::super::common::{button, control, dot, icon, keycap, mono, size_of};
 use super::super::draw::Brush;
 use super::super::{
     ALLOW_DESKTOP_KEY, COPY_INVITE_KEY, NEW_INVITE_KEY, REFUSE_DESKTOP_KEY, REVOKE_INVITE_KEY,
@@ -1434,15 +1434,34 @@ pub fn view(
                 "Desktop requesting {role} access",
                 role = format!("{:?}", request.role)
             );
-            let action = |label: &str, key: &str, allow, cx: &mut Context<Shell>| {
-                outline(
-                    format!("{label} {}", request.fingerprint),
-                    label.to_owned(),
-                    Intent::DecideDesktop(request.clone(), allow),
-                    cx,
-                )
-                .gap(px(8.0))
-                .when(index == 0, |button| button.child(keycap(keycap_for(key))))
+            let action = |label: &str, key: &str, allow: bool, cx: &mut Context<Shell>| {
+                let req = request.clone();
+                shell
+                    .decision_button(
+                        format!("desktop-{index}-{allow}"),
+                        button(format!("{label} {}", request.fingerprint), label.to_owned()),
+                        cx,
+                    )
+                    .h(px(28.0))
+                    .px(px(10.0))
+                    .border_1()
+                    .border_color(theme::hairline_strong())
+                    .gap(px(8.0))
+                    .child(label.to_owned())
+                    .when(index == 0, |btn| btn.child(keycap(keycap_for(key))))
+                    .on_click(cx.listener(move |shell, event, window, cx| {
+                        shell.decide_desktop_guarded(
+                            crate::card_guard::click_route(
+                                event,
+                                crate::card_guard::ActionRoute::MouseClick,
+                            ),
+                            req.clone(),
+                            allow,
+                            false,
+                            window,
+                            cx,
+                        );
+                    }))
             };
             row(format!("{title} · {}", request.fingerprint))
                 .child(

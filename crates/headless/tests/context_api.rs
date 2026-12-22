@@ -349,11 +349,28 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
         "{}",
         drift_card.lead
     );
+    let previous_update = "previous update";
+    assert!(matches!(
+        client.call(&LocalRequest::Decide {
+            card: drift_card.id.clone(),
+            update: previous_update.into(),
+            answer: "Acknowledge".into(),
+            digest: Some(orbist_protocol::local::card_digest(
+                previous_update,
+                "",
+                "",
+                &[]
+            )),
+        }),
+        LocalReply::Refused { .. }
+    ));
+    assert!(drift_card.digest.is_some());
     assert_eq!(
         client.call(&LocalRequest::Decide {
             card: drift_card.id.clone(),
             update: drift_card.update.clone(),
             answer: "Acknowledge".into(),
+            digest: None,
         }),
         LocalReply::Done
     );

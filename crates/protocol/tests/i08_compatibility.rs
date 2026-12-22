@@ -684,6 +684,7 @@ fn v0_1_0_decoder_reads_all_card_and_mate_variants() -> Result<(), Box<dyn std::
         CardKind::Unknown,
     ] {
         let card_value = serde_json::to_value(CardView {
+            choices: Vec::new(),
             id: "c".into(),
             task: "t".into(),
             kind,
@@ -691,6 +692,10 @@ fn v0_1_0_decoder_reads_all_card_and_mate_variants() -> Result<(), Box<dyn std::
             update: "u".into(),
             risk: None,
             command: None,
+            computer: None,
+            folder: None,
+            rememberable: false,
+            digest: None,
         })?;
         let old_card: V010CardView = serde_json::from_value(card_value.clone())?;
         let expected_outcome = !matches!(kind, CardKind::Question | CardKind::Approval);

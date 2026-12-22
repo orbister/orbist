@@ -1297,17 +1297,34 @@ impl Service {
                 task,
                 question,
                 answer,
-            } => done(desktop::answer(home, &task, &question, &answer)),
+                digest,
+            } => {
+                if let Err(error) = validate_reply(home, &task, &question, digest.as_deref(), true)
+                {
+                    return refused(&error);
+                }
+                done(desktop::answer(home, &task, &question, &answer))
+            }
             LocalRequest::Decide {
                 card,
                 update,
                 answer,
-            } => decide_card(home, &card, &update, &answer),
+                digest,
+            } => decide_card(home, &card, &update, &answer, digest.as_deref()),
             LocalRequest::Approve {
                 approval,
                 allow,
                 lifetime,
-            } => self.approve(home, &approval, allow, lifetime),
+                digest,
+                message,
+            } => self.approve(
+                home,
+                &approval,
+                allow,
+                lifetime,
+                digest.as_deref(),
+                message.as_deref(),
+            ),
             LocalRequest::ReadPermissions => desktop::permissions(home)
                 .and_then(|view| Ok(serde_json::to_value(view)?))
                 .map_or_else(|e| refused(&e), LocalReply::Output),
@@ -1324,11 +1341,13 @@ impl Service {
                 &task,
                 &effect,
             )),
-            LocalRequest::ApproveAlways { approval } => self.approve(
+            LocalRequest::ApproveAlways { approval, digest } => self.approve(
                 home,
                 &approval,
                 true,
                 orbist_protocol::local::ApprovalLifetime::AlwaysV1,
+                digest.as_deref(),
+                None,
             ),
             LocalRequest::PinNote { note } => done(desktop::pin_note(home, &note)),
             LocalRequest::UnpinNote { id } => done(desktop::unpin_note(home, &id)),
@@ -1396,7 +1415,14 @@ impl Service {
                 task,
                 update,
                 action,
-            } => done(delivery::answer(home, &TaskId(task), &update, &action)),
+                digest,
+            } => done(delivery::answer(
+                home,
+                &TaskId(task),
+                &update,
+                action,
+                digest.as_deref(),
+            )),
             LocalRequest::DisconnectForge { forge } => {
                 done(
                     self.forges
@@ -1577,8 +1603,21 @@ impl Service {
         id: &str,
         allow: bool,
         lifetime: orbist_protocol::local::ApprovalLifetime,
+        digest: Option<&str>,
+        message: Option<&str>,
     ) -> LocalReply {
-        orbist_trace::event!("approval.local_decision", "approval_id": id, "allow": allow);
+        orbist_trace::event!(
+            "approval.local_decision",
+            "approval_id": id,
+            "allow": allow,
+            "has_digest": digest.is_some(),
+            "has_message": message.is_some(),
+        );
+        let Some(sent_digest) = digest else {
+            return refused(
+                &"This client is too old to approve commands safely. Update Orbist and try again.",
+            );
+        };
         let found = desktop::pending_approvals(home)
             .map(|pending| pending.into_iter().find(|approval| approval.id == id));
         let approval = match found {
@@ -1586,16 +1625,39 @@ impl Service {
             Ok(None) => return refused(&"nothing waits on this approval"),
             Err(error) => return refused(&error),
         };
+        if sent_digest != approval.digest(home) {
+            return refused(
+                &"This approval changed before your answer arrived. Review the updated request.",
+            );
+        }
+        if allow && message.is_some() {
+            return refused(&"A reply can only deny a command.");
+        }
+        if allow
+            && (approval.command.trim().is_empty()
+                || approval.folder().trim().is_empty()
+                || approval.computer(home).trim().is_empty())
+        {
+            return refused(&"Command, computer and folder are required for approval.");
+        }
         let allow = match home.check_caller(&approval.task) {
             Ok(()) => allow,
             Err(Refusal::Revoked) => false,
             Err(error) => return refused(&error),
         };
-        if allow
-            && lifetime == orbist_protocol::local::ApprovalLifetime::AlwaysV1
-            && !approval.current(home)
+        if allow && lifetime == orbist_protocol::local::ApprovalLifetime::AlwaysV1 {
+            if !approval.rememberable {
+                return refused(&"This command cannot be remembered with Always for this project.");
+            }
+            if !approval.current(home) {
+                return refused(&"Command revision or scope changed. Review the new request.");
+            }
+        }
+        if !allow
+            && let Some(text) = message.filter(|text| !text.trim().is_empty())
+            && let Err(error) = desktop::record_decision(home, id, id, &format!("Denied: {text}"))
         {
-            return refused(&"Command revision or scope changed. Review the new request.");
+            return refused(&error);
         }
         match self.waiting.remove(id) {
             Some(waiters) => done(
@@ -1654,8 +1716,44 @@ fn submit(home: &mut Coordinator, command: &Command) -> LocalReply {
     queued.map_or_else(|error| refused(&error), |()| LocalReply::Accepted { task })
 }
 
-fn decide_card(home: &mut Coordinator, card: &str, update: &str, answer: &str) -> LocalReply {
+fn validate_reply(
+    home: &mut Coordinator,
+    id: &str,
+    update: &str,
+    digest: Option<&str>,
+    question: bool,
+) -> Result<(), String> {
+    orbist_trace::skip!("Compares private card contents against fresh service state");
+    let current = view::read(home).map_err(|error| error.to_string())?;
+    if current.approvals.iter().any(|a| a.id == id) {
+        return Err("Free-text answers cannot approve commands. Use Deny or Approve.".into());
+    }
+    if digest.is_some()
+        && !current.cards.iter().any(|card| {
+            card.id == id
+                && card.update == update
+                && card.digest.as_deref() == digest
+                && (!question || card.kind == orbist_protocol::CardKind::Question)
+        })
+    {
+        return Err(
+            "This card changed before your answer arrived. Review the updated card.".into(),
+        );
+    }
+    Ok(())
+}
+
+fn decide_card(
+    home: &mut Coordinator,
+    card: &str,
+    update: &str,
+    answer: &str,
+    digest: Option<&str>,
+) -> LocalReply {
     orbist_trace::skip!("Carries the user's card answer, which must stay out of the trace");
+    if let Err(error) = validate_reply(home, card, update, digest, false) {
+        return refused(&error);
+    }
     if let Some((project, setting)) = card
         .strip_prefix("drift/")
         .and_then(|rest| rest.split_once('/'))

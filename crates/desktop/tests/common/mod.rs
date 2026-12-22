@@ -41,6 +41,11 @@ pub fn open_cards(
 ) -> (Entity<Shell>, &mut VisualTestContext) {
     let (shell, cx) = open(cx, FixtureWorkspace::with_cards(cards));
     press(cx, &primary_key("j"));
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            shell.advance_card_clock_for_test(orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
+        });
+    });
     (shell, cx)
 }
 

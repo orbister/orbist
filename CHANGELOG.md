@@ -26,6 +26,7 @@
 - Keyboard settings name shortcut conflicts and let you reassign a key or test it safely. Panels previews changes on this computer and adapts to narrow windows.
 - Settings search, automation tabs, draft status, conditions and weekday labels follow the selected language.
 - **Show composer placement labels** — The Device, Cloud · Claude and Cloud · Codex placement buttons above the composer now display their visible labels with the selected choice highlighted in the accent colour, wrap cleanly for longer translations and reveal the provider sandbox summary without overlapping crew badges or the composer.
+- **Review a card before answering (#346, #347)** — Arrivals wait while you type. A single click works once the card has stayed in place for half a second. Keyboard answers require deliberate focus. Approvals show the command, computer, folder and warnings. Typed replies deny commands. The service checks what you reviewed before allowing a command, merge or deployment.
 
 #### Features
 

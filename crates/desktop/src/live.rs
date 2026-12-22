@@ -949,23 +949,89 @@ impl LiveWorkspace {
         })
     }
 
-    fn approval_request(id: String, answer: &str) -> (&'static str, LocalRequest) {
-        orbist_trace::skip!("decide traces the selected approval action");
-        if answer == "Always for this project" {
-            (
-                "approve_always",
-                LocalRequest::ApproveAlways { approval: id },
-            )
-        } else {
-            let allow = answer == "Allow once";
-            (
-                if allow { "approve" } else { "deny" },
+    fn validate_decision(
+        &self,
+        card: &Card,
+        decision: &crate::card::DecisionAnswer,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("Reject unsupported cards and non-action delivery replies");
+        if self
+            .projected_cards
+            .iter()
+            .any(|(_, row)| row.id == card.id && row.kind == CardKind::Unknown)
+        {
+            return Err("Unsupported card kind".into());
+        }
+        if card.chip == Chip::Merge && !matches!(decision, crate::card::DecisionAnswer::Action(_)) {
+            return Err("Free-text replies cannot merge or deploy.".into());
+        }
+        Ok(())
+    }
+
+    fn approval_request(
+        card: &Card,
+        decision: &crate::card::DecisionAnswer,
+    ) -> Result<(&'static str, LocalRequest), String> {
+        orbist_trace::skip!("decide traces the selected typed approval action");
+        let id = card.id.clone();
+        let digest = card.digest.clone();
+        match decision {
+            crate::card::DecisionAnswer::ApproveAlways => {
+                if !card.rememberable {
+                    return Err(
+                        "This command cannot be remembered with Always for this project.".into(),
+                    );
+                }
+                Ok((
+                    "approve_always",
+                    LocalRequest::ApproveAlways {
+                        approval: id,
+                        digest,
+                    },
+                ))
+            }
+            crate::card::DecisionAnswer::ApproveOnce => Ok((
+                "approve",
                 LocalRequest::Approve {
                     lifetime: orbist_protocol::local::ApprovalLifetime::Once,
                     approval: id,
-                    allow,
+                    allow: true,
+                    digest,
+                    message: None,
                 },
-            )
+            )),
+            crate::card::DecisionAnswer::Deny { message } => Ok((
+                "deny",
+                LocalRequest::Approve {
+                    lifetime: orbist_protocol::local::ApprovalLifetime::Once,
+                    approval: id,
+                    allow: false,
+                    digest,
+                    message: message.clone(),
+                },
+            )),
+            crate::card::DecisionAnswer::FreeReply(text) => Ok((
+                "deny",
+                LocalRequest::Approve {
+                    lifetime: orbist_protocol::local::ApprovalLifetime::Once,
+                    approval: id,
+                    allow: false,
+                    digest,
+                    message: Some(text.clone()),
+                },
+            )),
+            crate::card::DecisionAnswer::Choice(_) | crate::card::DecisionAnswer::Action(_) => {
+                Ok((
+                    "deny",
+                    LocalRequest::Approve {
+                        lifetime: orbist_protocol::local::ApprovalLifetime::Once,
+                        approval: id,
+                        allow: false,
+                        digest,
+                        message: None,
+                    },
+                ))
+            }
         }
     }
 
@@ -994,12 +1060,17 @@ impl LiveWorkspace {
         let mut crew = Vec::new();
         let mut cards = self.mcp_cards(&target);
         let project_title = project.map_or("Global", |project| project.settings.name.as_str());
+        let project_folder = project.map(|project| project.folder.to_string_lossy().into_owned());
         for (_, row) in self
             .projected_cards
             .iter()
             .filter(|(_, row)| row.task == id && row.kind == CardKind::Drift)
         {
-            cards.push(cards::render(row, project_title, &self.home.computer));
+            cards.push(
+                cards::render(row, project_title, &self.home.computer)
+                    .computer(Some(&self.home.computer))
+                    .folder(project_folder.as_deref()),
+            );
             self.updates.insert(row.id.clone(), row.update.clone());
         }
         for task in seen.map_or(&[][..], |mate| &mate.crew) {
@@ -1049,6 +1120,12 @@ impl LiveWorkspace {
                 .filter(|(_, row)| row.task == key)
             {
                 let mut card = task_card(row, &mate, &byline, &task.note);
+                if row.kind != CardKind::Approval && card.computer.is_none() {
+                    card = card.computer(Some(&mate.machine));
+                }
+                if row.kind != CardKind::Approval && card.folder.is_none() {
+                    card = card.folder(mate.copy_path.as_deref().or(project_folder.as_deref()));
+                }
                 let details = route.get_or_insert_with(|| {
                     desktop::route_details(&mut self.home.coordinator(), &key).unwrap_or_default()
                 });
@@ -1084,7 +1161,7 @@ impl LiveWorkspace {
                 || "Global".to_owned(),
                 |project| project.settings.name.clone(),
             ),
-            folder: project.map(|project| project.folder.to_string_lossy().into_owned()),
+            folder: project_folder,
             branch,
             purpose: project.map_or_else(
                 || tr!("Everything that belongs to no one project").to_owned(),
@@ -1095,6 +1172,25 @@ impl LiveWorkspace {
             recalled,
         });
     }
+}
+
+fn decision_answer_text(decision: &crate::card::DecisionAnswer) -> (String, bool) {
+    orbist_trace::skip!("Pure conversion of typed decision into wire label and reply flag");
+    let answer_text = match decision {
+        crate::card::DecisionAnswer::ApproveOnce => "Allow once".to_owned(),
+        crate::card::DecisionAnswer::ApproveAlways => "Always for this project".to_owned(),
+        crate::card::DecisionAnswer::Deny { message } => {
+            message.clone().unwrap_or_else(|| "Deny".to_owned())
+        }
+        crate::card::DecisionAnswer::Choice(text)
+        | crate::card::DecisionAnswer::Action(text)
+        | crate::card::DecisionAnswer::FreeReply(text) => text.clone(),
+    };
+    let replies = matches!(
+        decision,
+        crate::card::DecisionAnswer::Choice(_) | crate::card::DecisionAnswer::FreeReply(_)
+    );
+    (answer_text, replies)
 }
 
 fn working_branch(project: &desktop::Project) -> Option<String> {
@@ -1454,7 +1550,7 @@ impl Workspace for LiveWorkspace {
         result
     }
 
-    fn decide(&self, card: &Card, answer: &str, replies: bool) -> Result<(), String> {
+    fn decide(&self, card: &Card, decision: &crate::card::DecisionAnswer) -> Result<(), String> {
         if self
             .home
             .upgrade
@@ -1465,17 +1561,12 @@ impl Workspace for LiveWorkspace {
             self.home.show_upgrade(None);
             return Ok(());
         }
-        if self
-            .projected_cards
-            .iter()
-            .any(|(_, row)| row.id == card.id && row.kind == CardKind::Unknown)
-        {
-            return Err("Unsupported card kind".into());
-        }
+        self.validate_decision(card, decision)?;
         let id = card.id.clone();
+        let (answer_text, replies) = decision_answer_text(decision);
         let question = self.updates.get(&card.id).filter(|_| replies);
         let (kind, request) =
-            if card.chip == Chip::Attention && answer == "Rewind conversation only" {
+            if card.chip == Chip::Attention && answer_text == "Rewind conversation only" {
                 let (at, task) = id
                     .strip_prefix("rewind/")
                     .and_then(|key| key.split_once('/'))
@@ -1487,7 +1578,7 @@ impl Workspace for LiveWorkspace {
                         at: at.parse().map_err(|_| "Unknown checkpoint")?,
                     },
                 )
-            } else if card.chip == Chip::Attention && answer == "Reconcile" {
+            } else if card.chip == Chip::Attention && answer_text == "Reconcile" {
                 let row = self
                     .projected_cards
                     .iter()
@@ -1500,7 +1591,7 @@ impl Workspace for LiveWorkspace {
                     .ok_or("Unknown effect")?
                     .to_owned();
                 ("reconcile", LocalRequest::ReconcileEffect { task, effect })
-            } else if card.chip == Chip::Attention && answer == "Retry" {
+            } else if card.chip == Chip::Attention && answer_text == "Retry" {
                 let task = id.strip_prefix("checkpoint/").unwrap_or(&id).to_owned();
                 ("retry", LocalRequest::Retry { task })
             } else if card.chip == Chip::Merge
@@ -1511,19 +1602,22 @@ impl Workspace for LiveWorkspace {
                     LocalRequest::Deliver {
                         task: task.to_owned(),
                         update: self.updates.get(&id).cloned().unwrap_or_default(),
-                        action: answer.to_owned(),
+                        action: serde_json::from_value(serde_json::Value::String(answer_text))
+                            .map_err(|_| "Unknown delivery action")?,
+                        digest: card.digest.clone(),
                     },
                 )
             } else if card.chip == Chip::RequiredAction {
-                Self::approval_request(id, answer)
-            } else if card.chip == Chip::Note && answer == "Pin to canvas" {
+                Self::approval_request(card, decision)?
+            } else if card.chip == Chip::Note && answer_text == "Pin to canvas" {
                 self.pin_output(card)?;
                 (
                     "pin_note",
                     LocalRequest::Decide {
                         card: id,
                         update: self.updates.get(&card.id).cloned().unwrap_or_default(),
-                        answer: answer.to_owned(),
+                        answer: answer_text,
+                        digest: card.digest.clone(),
                     },
                 )
             } else if let Some(question) = question
@@ -1534,7 +1628,8 @@ impl Workspace for LiveWorkspace {
                     LocalRequest::Answer {
                         task: id,
                         question: question.clone(),
-                        answer: answer.to_owned(),
+                        answer: answer_text,
+                        digest: card.digest.clone(),
                     },
                 )
             } else {
@@ -1543,7 +1638,8 @@ impl Workspace for LiveWorkspace {
                     LocalRequest::Decide {
                         card: id,
                         update: self.updates.get(&card.id).cloned().unwrap_or_default(),
-                        answer: answer.to_owned(),
+                        answer: answer_text,
+                        digest: card.digest.clone(),
                     },
                 )
             };
@@ -1810,6 +1906,7 @@ mod tests {
 
     fn card_view(id: &str, task: &str, kind: CardKind, lead: &str, update: &str) -> CardView {
         CardView {
+            choices: Vec::new(),
             id: id.to_owned(),
             task: task.to_owned(),
             kind,
@@ -1817,6 +1914,10 @@ mod tests {
             update: update.to_owned(),
             risk: None,
             command: None,
+            computer: None,
+            folder: None,
+            rememberable: false,
+            digest: None,
         }
     }
 

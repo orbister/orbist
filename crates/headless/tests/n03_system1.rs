@@ -395,15 +395,10 @@ fn proxy_uses_project_settings_and_records_flushed_page() {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());
     assert!(!command.status().unwrap().success());
-    let approval = api.view_after(&LocalRequest::View).approvals[0].id.clone();
-    assert_eq!(
-        api.call(&LocalRequest::Approve {
-            lifetime: orbist_protocol::local::ApprovalLifetime::Once,
-            approval,
-            allow: true
-        }),
-        LocalReply::Done
-    );
+    let view = api.view_after(&LocalRequest::View);
+    let reviewed = support::reviewed_approval(&view);
+
+    assert_eq!(api.call(&reviewed), LocalReply::Done);
     token::credential(&state, None).unwrap();
     assert!(!command.status().unwrap().success());
     token::provision(&state).unwrap();

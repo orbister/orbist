@@ -103,6 +103,8 @@ pub struct Approval {
     pub risk: String,
     #[serde(default)]
     pub command: String,
+    #[serde(default)]
+    pub rememberable: bool,
     operation: Operation,
 }
 
@@ -291,6 +293,10 @@ pub fn request_approval(
                 summary,
                 risk,
                 command,
+                rememberable: matches!(
+                    summarized.risk,
+                    crate::execution::RiskClass::Writes | crate::execution::RiskClass::ReadOnly
+                ) && operation.action != "mcp.launch",
                 operation,
             };
             keep(home, &approval, None)?;
@@ -327,7 +333,10 @@ pub fn decide(
 ) -> Result<bool, ReplicaError> {
     let lifetime = match lifetime {
         ApprovalLifetime::Once => Lifetime::Once,
-        ApprovalLifetime::AlwaysV1 if matches!(approval.risk.as_str(), "secrets" | "network") => {
+        ApprovalLifetime::AlwaysV1
+            if !approval.rememberable
+                || matches!(approval.risk.as_str(), "secrets" | "network") =>
+        {
             Lifetime::Once
         }
         ApprovalLifetime::AlwaysV1 => Lifetime::Always,
@@ -362,6 +371,45 @@ fn executable(path: &str) -> Option<String> {
 }
 
 impl Approval {
+    #[must_use]
+    pub fn computer(&self, home: &Coordinator) -> String {
+        orbist_trace::skip!("Read-only computer name for approval display and digest");
+        home.identity().device_name.clone()
+    }
+
+    #[must_use]
+    pub fn folder(&self) -> String {
+        orbist_trace::skip!("Read-only working folder for approval display and digest");
+        self.operation.scope.clone()
+    }
+
+    #[must_use]
+    pub fn options(&self) -> Vec<String> {
+        orbist_trace::skip!("Canonical ordered approval options included in the digest");
+        let mut options = vec![
+            self.operation.action.clone(),
+            self.risk.clone(),
+            self.summary.clone(),
+            "Deny".to_owned(),
+        ];
+        if self.rememberable {
+            options.push("Always for this project".to_owned());
+        }
+        options.push("Allow once".to_owned());
+        options
+    }
+
+    #[must_use]
+    pub fn digest(&self, home: &Coordinator) -> String {
+        orbist_trace::skip!("Pure SHA-256 digest of the approval fields shown to the user");
+        orbist_protocol::local::card_digest(
+            &self.command,
+            &self.folder(),
+            &self.computer(home),
+            &self.options(),
+        )
+    }
+
     pub fn current(&self, home: &mut Coordinator) -> bool {
         orbist_trace::skip!("Revalidates a reviewed command without tracing its arguments");
         let op = &self.operation;
@@ -501,6 +549,7 @@ pub fn approve_proxy(
                 ),
                 risk: "writes".to_owned(),
                 command: host::scrubbed(server),
+                rememberable: false,
                 operation,
             };
             keep(home, &approval, None)?;

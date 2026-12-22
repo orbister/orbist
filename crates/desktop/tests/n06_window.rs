@@ -106,7 +106,7 @@ fn work_continues_when_the_window_closes(cx: &mut TestAppContext) {
     let card = asked.deck("global").remove(0);
     assert_eq!(card.lead, "Claude wants to run `cargo publish`");
     asked
-        .decide(&card, "Allow once", false)
+        .decide(&card, &orbist_desktop::card::DecisionAnswer::ApproveOnce)
         .expect("the answer is taken");
     drop(asked);
     drop(home);
@@ -244,7 +244,10 @@ fn exercise_turn(home: &Rc<Home>) -> anyhow::Result<()> {
             .any(|card| card.chip == Chip::RequiredAction)
     });
     asked
-        .decide(&asked.deck("global")[0], "Allow once", false)
+        .decide(
+            &asked.deck("global")[0],
+            &orbist_desktop::card::DecisionAnswer::ApproveOnce,
+        )
         .map_err(anyhow::Error::msg)?;
     until(home, |workspace| {
         workspace.first_mates()[0].crew[0].state == CrewState::Landed

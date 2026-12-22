@@ -206,6 +206,7 @@ pub(super) fn handle(
             desktop::publish_summary(
                 home,
                 &CardView {
+                    choices: Vec::new(),
                     id: id.clone(),
                     task: agent.into(),
                     kind: CardKind::Evidence,
@@ -213,6 +214,10 @@ pub(super) fn handle(
                     update: format!("{id}/{}", view::millis()),
                     risk: None,
                     command: None,
+                    computer: None,
+                    folder: None,
+                    rememberable: false,
+                    digest: None,
                 },
             )
             .map_err(text)?;

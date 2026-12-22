@@ -141,6 +141,7 @@ pub fn task_cards(
     let mut cards = Vec::new();
     let mut add = |kind, key: &str, lead: String| {
         cards.push(CardView {
+            choices: Vec::new(),
             id: format!("{key}/{}", task.0),
             task: task.0.clone(),
             kind,
@@ -148,6 +149,10 @@ pub fn task_cards(
             lead,
             risk: None,
             command: None,
+            computer: None,
+            folder: None,
+            rememberable: false,
+            digest: None,
         });
     };
 
@@ -227,6 +232,7 @@ pub fn project_cards(
             .collect::<Vec<_>>()
             .join(" ");
         cards.push(CardView {
+            choices: Vec::new(),
             id: format!("drift/{}/{}", project.0, drift.setting),
             task: format!("project/{}", project.0),
             kind: CardKind::Drift,
@@ -234,6 +240,10 @@ pub fn project_cards(
             update: cited,
             risk: None,
             command: None,
+            computer: None,
+            folder: None,
+            rememberable: false,
+            digest: None,
         });
     }
     Ok(cards)
@@ -243,6 +253,7 @@ pub fn project_cards(
 pub fn upgrade_card(upgrade: &Upgrade) -> CardView {
     orbist_trace::skip!("Pure projection of the installed release notice");
     CardView {
+        choices: Vec::new(),
         id: format!("upgrade/{}", upgrade.version),
         task: "global".into(),
         kind: CardKind::WhatsNew,
@@ -254,5 +265,9 @@ pub fn upgrade_card(upgrade: &Upgrade) -> CardView {
             .join("\n"),
         risk: None,
         command: None,
+        computer: None,
+        folder: None,
+        rememberable: false,
+        digest: None,
     }
 }
