@@ -288,7 +288,7 @@ orbist-engine = [
     "execution/limits.rs:Limits::default",
     "execution/limits.rs:Limits::expiry",
     "execution/limits.rs:Limits::tightened",
-    "execution/peers.rs:classify",
+    "execution/peers.rs:classify_in",
     "execution/quota.rs:accept",
     "execution/quota.rs:current_allowance",
     "execution/quota.rs:update_reading",

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,11 +57,27 @@ fn classify(
     runs: &Runs,
 ) -> LocalPeer {
     orbist_trace::skip!("Pure classification of kernel-provided local process ancestry");
+    classify_in(
+        peer,
+        service,
+        snapshot.len(),
+        |pid| snapshot.get(&pid),
+        |pid| runs.get(&pid),
+    )
+}
+
+fn classify_in<'a>(
+    peer: (u32, u64),
+    service: u32,
+    known: usize,
+    process_of: impl Fn(u32) -> Option<&'a Process>,
+    run_of: impl Fn(u32) -> Option<&'a (u64, String)>,
+) -> LocalPeer {
+    orbist_trace::skip!("Pure walk over local process ancestry through bounded lookups");
     let (mut pid, expected) = peer;
-    if snapshot.get(&pid).is_none_or(|p| p.started != expected) {
+    if process_of(pid).is_none_or(|p| p.started != expected) {
         return LocalPeer::Unknown(PeerIssue::Identity);
     }
-    let mut visited = BTreeSet::new();
     let mut child_started = expected;
     let mut managed = false;
     let mut gap = None;
@@ -72,14 +88,14 @@ fn classify(
             issue.map_or(LocalPeer::Owner, LocalPeer::Unknown)
         }
     };
-    while visited.insert(pid) {
-        let Some(process) = snapshot.get(&pid) else {
+    for _ in 0..known {
+        let Some(process) = process_of(pid) else {
             return verdict(managed, Some(PeerIssue::Parent));
         };
         if process.started == 0 || process.started > child_started {
             return verdict(managed, Some(PeerIssue::Identity));
         }
-        if let Some((started, task)) = runs.get(&pid)
+        if let Some((started, task)) = run_of(pid)
             && *started == process.started
         {
             return LocalPeer::Managed(Some(task.clone()));
@@ -88,10 +104,8 @@ fn classify(
             return LocalPeer::Managed(None);
         }
         managed |= process.marked == Some(true);
-        let boundary = process.parent == 0
-            || snapshot
-                .get(&process.parent)
-                .is_some_and(|parent| parent.other);
+        let boundary =
+            process.parent == 0 || process_of(process.parent).is_some_and(|parent| parent.other);
         if process.marked.is_none() && !boundary && gap.is_none() {
             gap = Some(if pid == peer.0 {
                 PeerIssue::Sandbox
@@ -708,35 +722,36 @@ mod proofs {
     use super::*;
 
     #[kani::proof]
-    #[kani::unwind(10)]
-    fn classify__a_child_of_the_service_is_never_the_owner() {
+    #[kani::unwind(3)]
+    fn classify_in__a_child_of_the_service_is_never_the_owner() {
         let root = u64::from(kani::any::<u8>());
         let child = u64::from(kani::any::<u8>());
-        let rows = BTreeMap::from([
-            (
-                1,
-                Process {
-                    parent: 0,
-                    started: root,
-                    marked: Some(false),
-                    root: true,
-                    other: false,
-                },
-            ),
-            (
-                2,
-                Process {
-                    parent: 1,
-                    started: child,
-                    marked: Some(kani::any()),
-                    root: false,
-                    other: false,
-                },
-            ),
-        ]);
-        assert_ne!(
-            super::classify((2, child), 1, &rows, &Runs::new()),
-            LocalPeer::Owner
+        let service = Process {
+            parent: 0,
+            started: root,
+            marked: Some(false),
+            root: true,
+            other: false,
+        };
+        let caller = Process {
+            parent: 1,
+            started: child,
+            marked: Some(kani::any()),
+            root: false,
+            other: false,
+        };
+        let peer = super::classify_in(
+            (2, child),
+            1,
+            2,
+            |pid| match pid {
+                1 => Some(&service),
+                2 => Some(&caller),
+                _ => None,
+            },
+            |_| None,
         );
+        kani::cover!(matches!(peer, LocalPeer::Managed(None)));
+        assert!(!matches!(peer, LocalPeer::Owner));
     }
 }
