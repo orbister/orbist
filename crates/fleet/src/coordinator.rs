@@ -768,6 +768,7 @@ impl Coordinator {
     }
 
     pub fn report_discovered_at(&mut self, candidate: DiscoveredDevice, now_ms: u64) {
+        orbist_trace::skip!("Delegates to report_discovered_keeping_at which records the event");
         self.report_discovered_keeping_at(candidate, now_ms, None);
     }
 

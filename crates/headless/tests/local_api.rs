@@ -1015,7 +1015,10 @@ fn managed_pairing_client(state: &std::path::Path) {
         },
         LocalRequest::RevokePairing { target: offer_id },
     ];
-    let replies: Vec<LocalReply> = requests.iter().map(|request| client.call(request)).collect();
+    let replies: Vec<LocalReply> = requests
+        .iter()
+        .map(|request| client.call(request))
+        .collect();
     let label = if std::env::var_os("DETACHED").is_some() {
         "pairing-detached"
     } else {

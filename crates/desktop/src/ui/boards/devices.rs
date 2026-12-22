@@ -904,6 +904,7 @@ fn pairing_countdown(expires_at_ms: u64) -> String {
 }
 
 fn wrap_line(spoken: String, title: String, text: String) -> Stateful<Div> {
+    orbist_trace::skip!("Pure UI layout helper; callers record state changes");
     row(spoken).flex_wrap().child(
         div()
             .flex_1()

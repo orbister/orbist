@@ -11,6 +11,7 @@ const LAN_CODE_V6_LEN: usize = 46;
 
 #[must_use]
 const fn base64url_value(byte: u8) -> Option<u8> {
+    orbist_trace::skip!("Pure base64url character lookup with no side effects");
     match byte {
         b'A'..=b'Z' => Some(byte - b'A'),
         b'a'..=b'z' => Some(byte - b'a' + 26),
@@ -23,6 +24,7 @@ const fn base64url_value(byte: u8) -> Option<u8> {
 
 #[must_use]
 fn is_canonical_base64url(bytes: &[u8], expected_len: usize, pad_mask: u8) -> bool {
+    orbist_trace::skip!("Pure base64url canonical encoding check with no side effects");
     if bytes.len() != expected_len {
         return false;
     }
@@ -41,11 +43,13 @@ fn is_canonical_base64url(bytes: &[u8], expected_len: usize, pad_mask: u8) -> bo
 
 #[must_use]
 pub fn is_valid_node_key(raw: &str) -> bool {
+    orbist_trace::skip!("Pure node key syntax validation without tracing key material");
     is_canonical_base64url(raw.as_bytes(), NODE_KEY_LEN, 0x03)
 }
 
 #[must_use]
 pub fn is_valid_lan_code_format(raw: &str) -> bool {
+    orbist_trace::skip!("Pure LAN pairing code format check without tracing secret code");
     let Some(payload) = raw.strip_prefix("L.") else {
         return false;
     };
@@ -56,6 +60,7 @@ pub fn is_valid_lan_code_format(raw: &str) -> bool {
 
 #[must_use]
 pub fn display_join_code(raw: &str) -> String {
+    orbist_trace::skip!("Pure display formatting without tracing the secret pairing code");
     let Some(payload) = raw.strip_prefix("L.") else {
         return group_fingerprint(raw, raw.len());
     };
@@ -69,6 +74,7 @@ pub fn display_join_code(raw: &str) -> String {
 
 #[must_use]
 pub fn normalize_join_code(raw: &str) -> String {
+    orbist_trace::skip!("Pure whitespace stripping without tracing the secret pairing code");
     let trimmed = raw.trim();
     if let Some(payload) = trimmed.strip_prefix("L.") {
         let mut out = String::with_capacity(trimmed.len());
@@ -86,6 +92,7 @@ pub fn normalize_join_code(raw: &str) -> String {
 
 #[must_use]
 pub fn group_fingerprint(raw: &str, prefix_len: usize) -> String {
+    orbist_trace::skip!("Pure fingerprint grouping helper with no side effects");
     let prefix: String = raw.chars().take(prefix_len).collect();
     let mut grouped = String::with_capacity(prefix.len() + prefix.len() / 4);
     for (index, ch) in prefix.chars().enumerate() {
@@ -97,6 +104,7 @@ pub fn group_fingerprint(raw: &str, prefix_len: usize) -> String {
     grouped
 }
 
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AuthorizeInput {
     pub now_ms: u64,
@@ -121,6 +129,7 @@ pub enum AuthorizeDecision {
 
 #[must_use]
 pub const fn decide_pairing_attempt(input: AuthorizeInput) -> AuthorizeDecision {
+    orbist_trace::skip!("Pure pairing admission policy; callers trace the decision");
     if input.used {
         return AuthorizeDecision::AlreadyUsed;
     }
@@ -148,6 +157,7 @@ pub fn choose_discovered_index(
     fingerprints: &[&str],
     selected: Option<&str>,
 ) -> Result<Option<usize>, DiscoverySelectionError> {
+    orbist_trace::skip!("Pure fingerprint selection check; callers record the outcome");
     if let Some(key) = selected {
         if key.is_empty() {
             return Err(DiscoverySelectionError::ConfirmFingerprint);
@@ -173,6 +183,7 @@ pub enum DiscoveryAdmission {
 
 #[must_use]
 pub const fn is_discovery_expired(seen_at_ms: u64, now_ms: u64, ttl_ms: u64) -> bool {
+    orbist_trace::skip!("Pure discovery expiry check with no side effects");
     now_ms.saturating_sub(seen_at_ms) >= ttl_ms
 }
 
@@ -182,6 +193,7 @@ pub const fn decide_discovery_admission(
     live_count: usize,
     max_entries: usize,
 ) -> DiscoveryAdmission {
+    orbist_trace::skip!("Pure discovery table admission policy; callers record admission");
     if same_id_exists {
         DiscoveryAdmission::Replace
     } else if live_count < max_entries {
@@ -359,6 +371,7 @@ mod proofs {
 
     #[kani::proof]
     fn kani_is_valid_node_key_checks_canonical_padding() {
+        orbist_trace::skip!("Kani proof harness; never executed at runtime");
         let mut bytes = [b'A'; NODE_KEY_LEN];
         let last: u8 = kani::any();
         bytes[NODE_KEY_LEN - 1] = last;
@@ -369,6 +382,7 @@ mod proofs {
 
     #[kani::proof]
     fn kani_is_valid_node_key_rejects_other_lengths() {
+        orbist_trace::skip!("Kani proof harness; never executed at runtime");
         let len: usize = kani::any();
         kani::assume(len <= 46 && len != NODE_KEY_LEN);
         let buf = [b'A'; 46];
@@ -377,6 +391,7 @@ mod proofs {
 
     #[kani::proof]
     fn kani_lan_code_checks_v4_and_v6_padding() {
+        orbist_trace::skip!("Kani proof harness; never executed at runtime");
         let is_v6: bool = kani::any();
         let last: u8 = kani::any();
         let len = if is_v6 {
@@ -394,6 +409,7 @@ mod proofs {
 
     #[kani::proof]
     fn kani_decide_pairing_attempt_enforces_all_guards() {
+        orbist_trace::skip!("Kani proof harness; never executed at runtime");
         let input = AuthorizeInput {
             now_ms: kani::any(),
             expires_at_ms: kani::any(),
@@ -415,6 +431,7 @@ mod proofs {
 
     #[kani::proof]
     fn kani_choose_discovered_index_requires_exact_match() {
+        orbist_trace::skip!("Kani proof harness; never executed at runtime");
         let choices = ["k0", "k1", "k2"];
         let len: usize = kani::any();
         kani::assume(len <= 3);

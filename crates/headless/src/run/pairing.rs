@@ -302,6 +302,7 @@ struct OfferState {
 
 impl OfferState {
     fn new(expires: Instant) -> Self {
+        orbist_trace::skip!("Constructs in-memory pairing offer state; caller records arming");
         Self {
             used: AtomicBool::new(false),
             attempts_used: AtomicUsize::new(0),
@@ -318,6 +319,7 @@ impl OfferState {
         proof_valid: bool,
         at: Instant,
     ) -> AuthorizeDecision {
+        orbist_trace::skip!("Pure offer attempt check; caller traces the pairing outcome");
         let now_ms = u64::try_from(at.saturating_duration_since(self.started).as_millis())
             .unwrap_or(u64::MAX);
         let expires_at_ms = u64::try_from(
@@ -572,6 +574,7 @@ pub(super) struct WorkerPort {
 
 impl WorkerPort {
     fn from_transport(tls: KeyedTransport<Direct>) -> Self {
+        orbist_trace::skip!("Wraps an already-opened worker listener; caller traces bind outcome");
         let address = tls.local_address();
         let node_key = tls.local_identity().node_key.0.clone();
         let announced = announce_home(&node_key, address);
@@ -585,14 +588,17 @@ impl WorkerPort {
     }
 
     pub(super) fn local_address(&self) -> SocketAddr {
+        orbist_trace::skip!("Read-only accessor for the bound worker listener address");
         self.tls.local_address()
     }
 
     pub(super) fn local_identity(&self) -> &orbist_protocol::PeerIdentity {
+        orbist_trace::skip!("Read-only accessor for the coordinator transport identity");
         self.tls.local_identity()
     }
 
     pub(super) fn roster(&self) -> &Roster {
+        orbist_trace::skip!("Read-only accessor for the coordinator transport roster");
         self.tls.roster()
     }
 }
