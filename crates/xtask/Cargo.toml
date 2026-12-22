@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
 quote = "1"
 ra-ap-rustc_lexer = "0.189.0"
 serde = { version = "1", features = ["derive"] }
