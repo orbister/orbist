@@ -1518,7 +1518,7 @@ fn hold_three_occurrences(
     assert!(
         desktop::simulate_rule(coord, &fallback, 5000)
             .held_reason
-            .unwrap()
+            .ok_or("missing hold reason")?
             .contains("paused")
     );
     desktop::fleet::set_participation(coord, node, Participation::ExplicitOnly)?;
@@ -1529,7 +1529,13 @@ fn hold_three_occurrences(
     let held = desktop::run_rules(coord, 25000, &[event.clone(), event.clone()])?;
     assert_eq!(held.len(), 1);
     assert!(held[0].task.is_none());
-    assert!(held[0].note.as_ref().unwrap().contains("offline"));
+    assert!(
+        held[0]
+            .note
+            .as_ref()
+            .ok_or("missing hold reason")?
+            .contains("offline")
+    );
     assert!(
         desktop::simulate_rule(coord, &fallback, 25000)
             .placement_summary
@@ -1678,7 +1684,7 @@ async fn automation_fallback_respects_project_pin_and_excludes_exhausted_account
         batch.order.is_none(),
         "remote worker must not receive a task whose project is pinned to Here"
     );
-    assert!(desktop::fleet::view(&coord, 6000)?.attempts.is_empty());
+    assert_eq!(desktop::fleet::view(&coord, 6000)?.attempts, []);
 
     let here_task = fired[0].task.as_ref().ok_or("missing Here task")?;
     orbist_engine::work::close_task(&mut coord, here_task, 6100)
@@ -1802,6 +1808,6 @@ async fn automation_fallback_holds_when_project_pinned_worker_is_unavailable() -
             .unwrap()
             .contains("Fell back to project")
     );
-    assert!(desktop::fleet::view(&coord, 6002)?.attempts.is_empty());
+    assert_eq!(desktop::fleet::view(&coord, 6002)?.attempts, []);
     Ok(())
 }

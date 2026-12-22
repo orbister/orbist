@@ -434,16 +434,19 @@ fn german_held_pinned_rule_translates_engine_reasons(cx: &mut TestAppContext) {
         "found untranslated English engine reason in German Automation list"
     );
     shell.update(cx, |shell, cx| {
-        let _ = shell.sources().set_rule_placement(
-            1,
-            &orbist_engine::desktop::RulePlacement::Pinned {
-                device: "missing-box".to_owned(),
-                harness: "codex".to_owned(),
-                account: None,
-                model: None,
-            },
-            false,
-        );
+        shell
+            .sources()
+            .set_rule_placement(
+                1,
+                &orbist_engine::desktop::RulePlacement::Pinned {
+                    device: "missing-box".to_owned(),
+                    harness: "codex".to_owned(),
+                    account: None,
+                    model: None,
+                },
+                false,
+            )
+            .expect("set pin");
         cx.notify();
     });
     common::show_settings(&shell, cx, SettingsTab::AutomationRule(1));

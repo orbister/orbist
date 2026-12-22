@@ -806,11 +806,7 @@ fn simulate_rule_has_no_side_effects_and_pinned_removed_holds_without_firing() {
     assert_eq!(rule_runs(&engine, id).unwrap(), runs);
     pause_runner_rule(&mut engine, id, true).unwrap();
     pause_runner_rule(&mut engine, id, false).unwrap();
-    assert!(
-        run_rules(&mut engine, due_time + 1, &[])
-            .unwrap()
-            .is_empty()
-    );
+    assert_eq!(run_rules(&mut engine, due_time + 1, &[]).unwrap(), []);
     let tomorrow = due_time + 86_400_000;
     assert!(rule_runs(&engine, id).unwrap()[0].missed);
     assert_eq!(run_rules(&mut engine, tomorrow, &[]).unwrap().len(), 1);
@@ -820,11 +816,7 @@ fn simulate_rule_has_no_side_effects_and_pinned_removed_holds_without_firing() {
     };
     save_rule_at(&mut engine, &edited, Some(tomorrow)).unwrap();
     save_rule_at(&mut engine, &edited, Some(tomorrow)).unwrap();
-    assert!(
-        run_rules(&mut engine, tomorrow + 1, &[])
-            .unwrap()
-            .is_empty()
-    );
+    assert_eq!(run_rules(&mut engine, tomorrow + 1, &[]).unwrap(), []);
 }
 
 #[test]
