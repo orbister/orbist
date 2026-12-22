@@ -248,7 +248,10 @@ import XCTest
 
     private func type(_ words: String, into box: XCUIElement) {
         focus(box)
+        let start = ProcessInfo.processInfo.systemUptime
         box.typeText(words)
+        let elapsed = ProcessInfo.processInfo.systemUptime - start
+        XCTAssertLessThan(elapsed, wait, "Message box took \(elapsed)s to type ‘\(words)’. Check for an unfinished keyboard or card animation.")
         XCTAssertTrue(holds(box, words), "The message box holds \(words)")
     }
 

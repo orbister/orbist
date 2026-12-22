@@ -69,11 +69,15 @@ struct PhoneCards<Content: View>: View {
     var card: PhoneCard? { past ?? visibleStack.first(where: { $0.id == selected }) ?? visibleStack.first }
 
     private var hasPager: Bool {
-        (!visibleStack.isEmpty || deck.heldEntry != nil) && !messageContext.composerAside && !(messageContext.keyboardUp && phoneOnItsSide(verticalSize))
+        !visibleStack.isEmpty || deck.heldEntry != nil
+    }
+
+    private var pagerAside: Bool {
+        messageContext.composerAside || (messageContext.keyboardUp && phoneOnItsSide(verticalSize))
     }
 
     private var stage: some View {
-        VStack(spacing: PhoneTheme.space3) {
+        VStack(spacing: pagerAside ? 0 : PhoneTheme.space3) {
             if card != nil {
                 if swipeToDecide && past == nil {
                     cardDeck
@@ -91,7 +95,11 @@ struct PhoneCards<Content: View>: View {
             // INF-2095: the count and its menu take the stack in the same update, so it never draws a count its menu lacks.
             // INF-2568: on a phone on its side the keyboard leaves about two lines of room, which the field typed in needs.
             // INF-3468: on any device, while a text box in the card holds the keyboard, the pager steps aside for the card.
-            if hasPager && !sharedFoot { pager }
+            // Keep the UIKit menu button mounted through the keyboard animation (as for the composer).
+            // Removing it mid-transition can leave UIKit waiting for an animation to finish (INF-1590).
+            if hasPager && !sharedFoot {
+                pager.frame(height: pagerAside ? 0 : nil).phoneWaits(pagerAside)
+            }
         }
         // INF-3110, the captain's "widen the card only": the card takes the stage's whole width less its gutters on any width,
         // so a card beside it shows the same 8-point edge on an iPad as on an iPhone; the message box keeps the column.
@@ -99,7 +107,7 @@ struct PhoneCards<Content: View>: View {
     }
 
     var body: some View {
-        layout(AnyView(stage), AnyView(Group { if hasPager { pager } }))
+        layout(AnyView(stage), AnyView(Group { if hasPager && !pagerAside { pager } }))
         // INF-3462: no fill of its own, so the crew scene Home draws under the stage shows past the stage's edges.
         // INF-589 item 12: a soft tap once the computer accepts an answer or a reply; never on a page turn.
         .sensoryFeedback(.phone, trigger: sent)
@@ -555,10 +563,12 @@ struct PhoneCards<Content: View>: View {
             }
         }
         .background {
-            PhonePagerKeys(previous: canPagePrevious ? { page(-1) } : nil, next: canPageNext ? { page(1) } : nil,
-                           fresh: unshown.isEmpty ? nil : { showNew() },
-                           undo: deck.heldEntry != nil ? { undoHeld() } : nil)
-                .frame(width: 0, height: 0)
+            if !pagerAside {
+                PhonePagerKeys(previous: canPagePrevious ? { page(-1) } : nil, next: canPageNext ? { page(1) } : nil,
+                               fresh: unshown.isEmpty ? nil : { showNew() },
+                               undo: deck.heldEntry != nil ? { undoHeld() } : nil)
+                    .frame(width: 0, height: 0)
+            }
         }
     }
     private var pagerLabel: String { past != nil ? PhoneMessages.phoneCardsPagerPast() : PhoneMessages.phoneCardsPagerPosition(position: String(visibleIndex + 1), total: String(visibleStack.count)) }
@@ -1551,13 +1561,18 @@ struct PhoneCardPane: View {
     }
 
     @ViewBuilder var content: some View {
+        if card.isApprovalOnlyOnComputer && !card.isPast {
+            ApprovalOnlyBodyView(card: card, sessionComputer: session.mac.name)
+        } else {
+            regularContent
+        }
+    }
+
+    private var regularContent: some View {
         VStack(alignment: .leading, spacing: PhoneTheme.space4) {
             if card.isPast {
                 Text(ending).font(PhoneFont.caption).foregroundStyle(PhoneTheme.secondary).accessibilityIdentifier("past-ending")
             }
-            if card.isApprovalOnlyOnComputer && !card.isPast {
-                ApprovalOnlyBodyView(card: card, sessionComputer: session.mac.name)
-            } else {
             // INF-3149, the captain's direction C: what happens after the merge scrolls with the body. The Mac's
             // stepsWaitForMerge: a merge button, or the risk only a merge card carries, which it keeps once its buttons
             // go (the app merging on its own, a past card).
@@ -1628,7 +1643,6 @@ struct PhoneCardPane: View {
                     }
                 }.buttonStyle(PhoneChoiceStyle(.primary)).accessibilityIdentifier("answer-done")
                     .disabled(host.changing || !session.canChange)
-            }
             }
         }
     }
