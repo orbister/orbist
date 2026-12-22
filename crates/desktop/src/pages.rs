@@ -878,7 +878,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             }
         }
         Intent::SampleTask(task) => {
-            state.sample_task = Some((task.clone(), sources.sample_tokens(task)))
+            state.sample_task = Some((task.clone(), sources.sample_tokens(task)));
         }
         Intent::EditBudget => {
             state.budget_editing = true;

@@ -2931,27 +2931,8 @@ fn settings_budget_holds_phone_and_approved_rule_before_placement() {
     .unwrap();
     let rule = &runs[0].task.as_ref().unwrap().0;
     assert_eq!(phone, "t1");
-    for parent in [phone.as_str(), rule.as_str()] {
-        let created = crate::tools::act(&mut home,parent,"task_create",serde_json::json!({"text":"Follow up", "criteria":"Test the follow-up","backlog":"true"})).unwrap();
-        let child = created["task"].as_str().unwrap();
-        let family = execution::limits::budget(&desktop::Journal(&mut home), child)
-            .unwrap()
-            .unwrap();
-        assert_eq!(family.remaining(), if parent == phone { 0 } else { 100 });
-        execution::spend_reported_at(
-            &mut desktop::Journal(&mut home),
-            "prior",
-            &format!("{child}/prior"),
-            1,
-            10,
-            1,
-        )
-        .unwrap();
-        let root = execution::limits::budget(&desktop::Journal(&mut home), parent)
-            .unwrap()
-            .unwrap();
-        assert_eq!(root.spent, Some(if parent == phone { 110 } else { 10 }));
-    }
+    check_follow_up_budget(&mut home, &phone, 100);
+    check_follow_up_budget(&mut home, rule, 0);
     execution::spend_reported_at(
         &mut desktop::Journal(&mut home),
         "prior",
@@ -2986,4 +2967,34 @@ fn settings_budget_holds_phone_and_approved_rule_before_placement() {
         .unwrap();
         assert!(cards.iter().any(|c| c.id.starts_with("budget/100/110/")));
     }
+}
+
+fn check_follow_up_budget(home: &mut Coordinator, parent: &str, spent: u64) {
+    use orbist_engine::execution;
+    let created = crate::tools::act(
+        home,
+        parent,
+        "task_create",
+        serde_json::json!({"text":"Follow up", "criteria":"Test the follow-up","backlog":"true"}),
+    )
+    .unwrap();
+    let child = created["task"].as_str().unwrap();
+    let family = execution::limits::budget(&desktop::Journal(home), child)
+        .unwrap()
+        .unwrap();
+    assert_eq!(family.task, parent);
+    assert_eq!(family.remaining(), 100 - spent);
+    execution::spend_reported_at(
+        &mut desktop::Journal(home),
+        "prior",
+        &format!("{child}/prior"),
+        1,
+        10,
+        1,
+    )
+    .unwrap();
+    let root = execution::limits::budget(&desktop::Journal(home), parent)
+        .unwrap()
+        .unwrap();
+    assert_eq!(root.spent, Some(spent + 10));
 }

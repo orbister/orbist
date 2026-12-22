@@ -1375,11 +1375,13 @@ fn sample_comparison(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) 
             after = savings.after
         );
         if let Some(micros) = sample.saved_micros {
-            delta.push_str(&format!(
+            use std::fmt::Write as _;
+            let _ = write!(
+                delta,
                 " · ${}.{:06}",
                 micros / 1_000_000,
                 micros % 1_000_000
-            ));
+            );
         }
         let changes = if savings.after < savings.before {
             tr!("Pruned unused MCP tool schemas")
