@@ -1008,6 +1008,7 @@ pub struct RuleHistoryEntry {
     pub day: String,
     pub note: String,
     pub failed: bool,
+    pub reason: Option<orbist_engine::desktop::RuleReason>,
 }
 
 impl Rule {
@@ -1198,15 +1199,19 @@ pub trait AutomationSource {
             },
         );
         let mut warnings = Vec::new();
+        let mut warning_codes = Vec::new();
         if !valid_schedule {
             warnings.push("Schedule is invalid — no upcoming runs found.".to_owned());
+            warning_codes.push(orbist_engine::desktop::RuleWarning::InvalidSchedule);
         }
+        let structured_reason = decision.structured_reason();
         let (placement_summary, held_reason) = match decision {
             orbist_engine::desktop::RulePlacementDecision::RunPinned {
                 device, harness, ..
             } => (format!("{}{device} ({harness})", Rule::PIN_PREFIX), None),
             orbist_engine::desktop::RulePlacementDecision::RunAuto { note: Some(n) } => {
                 warnings.push(n.clone());
+                warning_codes.push(orbist_engine::desktop::RuleWarning::FellBackToAuto);
                 (n, None)
             }
             orbist_engine::desktop::RulePlacementDecision::RunAuto { note: None } => {
@@ -1214,6 +1219,7 @@ pub trait AutomationSource {
             }
             orbist_engine::desktop::RulePlacementDecision::FollowProjectPin { note: Some(n) } => {
                 warnings.push(n.clone());
+                warning_codes.push(orbist_engine::desktop::RuleWarning::FellBackToProject);
                 (n, None)
             }
             orbist_engine::desktop::RulePlacementDecision::FollowProjectPin { note: None } => {
@@ -1231,6 +1237,8 @@ pub trait AutomationSource {
             held_reason,
             requires_approval: true,
             warnings,
+            reason: Some(structured_reason),
+            warning_codes,
         }
     }
     fn retry_run(&self, _rule: usize, _occurrence: &str) -> Result<(), String> {
@@ -1251,6 +1259,7 @@ pub trait AutomationSource {
                         || lower.contains("wait")
                         || lower.contains("removed")
                         || lower.contains("held"),
+                    reason: orbist_engine::desktop::RuleReason::parse_legacy(&note),
                     note,
                 }
             })

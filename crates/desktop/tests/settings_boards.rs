@@ -414,6 +414,59 @@ fn changing_rule_placement_clears_approval_and_simulates_without_side_effects(
 }
 
 #[gpui::test]
+fn german_held_pinned_rule_translates_engine_reasons(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Automation);
+    orbist_desktop::locale::choose("Deutsch");
+    common::show_settings(&shell, cx, SettingsTab::Automation);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
+    cx.run_until_parked();
+    let items = common::laid_out(cx);
+    assert!(
+        items
+            .iter()
+            .any(|(label, _)| label.contains("Wartet auf studio-mac: offline")),
+        "expected German held reason in Automation list"
+    );
+    assert!(
+        !items
+            .iter()
+            .any(|(label, _)| label.contains("Waiting for") || label.contains("Fell back")),
+        "found untranslated English engine reason in German Automation list"
+    );
+    shell.update(cx, |shell, cx| {
+        let _ = shell.sources().set_rule_placement(
+            1,
+            &orbist_engine::desktop::RulePlacement::Pinned {
+                device: "missing-box".to_owned(),
+                harness: "codex".to_owned(),
+                account: None,
+                model: None,
+            },
+            false,
+        );
+        cx.notify();
+    });
+    common::show_settings(&shell, cx, SettingsTab::AutomationRule(1));
+    click(cx, "Simulieren");
+    let rule_items = common::laid_out(cx);
+    orbist_desktop::locale::choose("English");
+    assert!(
+        rule_items
+            .iter()
+            .any(|(label, _)| label.contains("Angepinnter Computer entfernt")),
+        "expected German removed-computer reason in simulation panel"
+    );
+    assert!(
+        !rule_items
+            .iter()
+            .any(|(label, _)| label.contains("Pinned computer removed")
+                || label.contains("Waiting for")
+                || label.contains("Fell back")),
+        "found untranslated English reason in German simulation panel"
+    );
+}
+
+#[gpui::test]
 fn changing_schedule_keeps_other_unsaved_rule_fields(cx: &mut TestAppContext) {
     let (shell, cx) = open_settings(
         cx,

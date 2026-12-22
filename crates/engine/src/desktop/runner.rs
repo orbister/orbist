@@ -37,6 +37,8 @@ pub struct RuleRun {
     pub occurrence: String,
     pub task: Option<TaskId>,
     pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<RuleReason>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -168,7 +170,8 @@ fn start(
     Ok(work::submit(home, ACTOR, &command)?.map(|submitted| submitted.task))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PinnedTargetState {
     Ready,
     ExplicitOnly,
@@ -178,6 +181,110 @@ pub enum PinnedTargetState {
     Unavailable,
     OutOfQuota,
     Removed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RuleReason {
+    Auto,
+    FollowsProjectPin,
+    Pinned {
+        device: String,
+        harness: String,
+        explicit_only_override: bool,
+    },
+    PinnedRemoved,
+    Waiting {
+        device: String,
+        cause: PinnedTargetState,
+    },
+    FellBackToAuto {
+        device: String,
+        cause: PinnedTargetState,
+    },
+    FellBackToProject {
+        device: String,
+        cause: PinnedTargetState,
+    },
+    CannotVerifyPlacement,
+}
+
+impl RuleReason {
+    #[must_use]
+    pub fn parse_legacy(text: &str) -> Option<Self> {
+        orbist_trace::skip!("Pure parser for legacy English rule notes from older peers");
+        match text {
+            "Auto (Orbist decides)" => return Some(Self::Auto),
+            "Follows project pin" => return Some(Self::FollowsProjectPin),
+            "Pinned computer removed: choose another or switch to Auto" => {
+                return Some(Self::PinnedRemoved);
+            }
+            "Could not verify placement" => return Some(Self::CannotVerifyPlacement),
+            _ => {}
+        }
+        let parse_cause = |label: &str| match label {
+            "paused" => Some(PinnedTargetState::Paused),
+            "workload limit" => Some(PinnedTargetState::Workload),
+            "offline" => Some(PinnedTargetState::Offline),
+            "out of quota" => Some(PinnedTargetState::OutOfQuota),
+            "agent or account unavailable" => Some(PinnedTargetState::Unavailable),
+            "available" => Some(PinnedTargetState::Ready),
+            _ => None,
+        };
+        if let Some(rest) = text.strip_prefix("Waiting for ")
+            && let Some((device, cause)) = rest.rsplit_once(": ")
+        {
+            return Some(Self::Waiting {
+                device: device.to_owned(),
+                cause: parse_cause(cause)?,
+            });
+        }
+        for (prefix, project) in [
+            ("Fell back to project placement: ", true),
+            ("Fell back to Auto: ", false),
+        ] {
+            if let Some(rest) = text.strip_prefix(prefix) {
+                for label in [
+                    "agent or account unavailable",
+                    "workload limit",
+                    "out of quota",
+                    "paused",
+                    "offline",
+                    "available",
+                ] {
+                    if let Some(device) = rest
+                        .strip_suffix(label)
+                        .and_then(|s| s.strip_suffix(' '))
+                        .filter(|s| !s.is_empty())
+                        && let Some(cause) = parse_cause(label)
+                    {
+                        return Some(if project {
+                            Self::FellBackToProject {
+                                device: device.to_owned(),
+                                cause,
+                            }
+                        } else {
+                            Self::FellBackToAuto {
+                                device: device.to_owned(),
+                                cause,
+                            }
+                        });
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleWarning {
+    InvalidSchedule,
+    UnsupportedActions,
+    SimulationOffline,
+    FellBackToAuto,
+    FellBackToProject,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -206,6 +313,36 @@ pub enum RulePlacementDecision {
     Hold {
         reason: String,
     },
+}
+
+impl RulePlacementDecision {
+    #[must_use]
+    pub fn structured_reason(&self) -> RuleReason {
+        orbist_trace::skip!("Maps placement decision to a structured translatable reason");
+        match self {
+            Self::FollowProjectPin { note: Some(note) } => {
+                RuleReason::parse_legacy(note).unwrap_or(RuleReason::FollowsProjectPin)
+            }
+            Self::FollowProjectPin { note: None } => RuleReason::FollowsProjectPin,
+            Self::RunAuto { note: Some(note) } => {
+                RuleReason::parse_legacy(note).unwrap_or(RuleReason::Auto)
+            }
+            Self::RunAuto { note: None } => RuleReason::Auto,
+            Self::RunPinned {
+                device,
+                harness,
+                explicit_only_override,
+                ..
+            } => RuleReason::Pinned {
+                device: device.clone(),
+                harness: harness.clone(),
+                explicit_only_override: *explicit_only_override,
+            },
+            Self::Hold { reason } => {
+                RuleReason::parse_legacy(reason).unwrap_or(RuleReason::CannotVerifyPlacement)
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -302,6 +439,10 @@ pub struct RuleSimulation {
     pub held_reason: Option<String>,
     pub requires_approval: bool,
     pub warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<RuleReason>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warning_codes: Vec<RuleWarning>,
 }
 
 fn admission(
@@ -356,12 +497,16 @@ pub fn simulate_rule(home: &Coordinator, rule: &Rule, now: u64) -> RuleSimulatio
         )
     });
     let mut warnings = Vec::new();
+    let mut warning_codes = Vec::new();
     if !valid_schedule {
         warnings.push("Schedule is invalid — no upcoming runs found.".to_owned());
+        warning_codes.push(RuleWarning::InvalidSchedule);
     }
+    let structured_reason = decision.structured_reason();
     let (placement_summary, held_reason) = match decision {
         RulePlacementDecision::FollowProjectPin { note: Some(note) } => {
             warnings.push(note.clone());
+            warning_codes.push(RuleWarning::FellBackToProject);
             (note, None)
         }
         RulePlacementDecision::FollowProjectPin { note: None } => {
@@ -369,6 +514,7 @@ pub fn simulate_rule(home: &Coordinator, rule: &Rule, now: u64) -> RuleSimulatio
         }
         RulePlacementDecision::RunAuto { note: Some(note) } => {
             warnings.push(note.clone());
+            warning_codes.push(RuleWarning::FellBackToAuto);
             (note, None)
         }
         RulePlacementDecision::RunAuto { note: None } => ("Auto (Orbist decides)".to_owned(), None),
@@ -389,6 +535,7 @@ pub fn simulate_rule(home: &Coordinator, rule: &Rule, now: u64) -> RuleSimulatio
     };
     if !supported {
         warnings.push("Required actions are not supported on the target.".to_owned());
+        warning_codes.push(RuleWarning::UnsupportedActions);
     }
     let requires_approval = !declaration_matches(home, rule);
     RuleSimulation {
@@ -399,6 +546,8 @@ pub fn simulate_rule(home: &Coordinator, rule: &Rule, now: u64) -> RuleSimulatio
         held_reason,
         requires_approval,
         warnings,
+        reason: Some(structured_reason),
+        warning_codes,
     }
 }
 
@@ -453,6 +602,7 @@ fn run_pending(
             for (occurrence, at) in due {
                 let required = rule.requirements();
                 let (decision, supported) = admission(home, &rule, now)?;
+                let structured_reason = decision.structured_reason();
                 let (effective_placement, note) = match decision {
                     RulePlacementDecision::Hold { reason } => {
                         held_due = true;
@@ -462,6 +612,7 @@ fn run_pending(
                             task: None,
                             note: Some(reason),
                             occurrence,
+                            reason: Some(structured_reason),
                         };
                         let key = run_key(rule.id, &run.occurrence);
                         if journal::get::<RuleRun>(home, &key)?.as_ref() != Some(&run) {
@@ -493,6 +644,7 @@ fn run_pending(
                     task: start(home, &rule, &occurrence)?,
                     note,
                     occurrence,
+                    reason: Some(structured_reason),
                 };
                 if let Some(task) = &run.task
                     && !super::runs(home)?.iter().any(|known| known.task == task.0)

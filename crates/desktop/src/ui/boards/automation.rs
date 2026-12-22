@@ -403,26 +403,121 @@ fn placement_controls(
     content.into_any_element()
 }
 
+fn localize_cause(cause: orbist_engine::desktop::PinnedTargetState) -> String {
+    use orbist_engine::desktop::PinnedTargetState as State;
+    orbist_trace::skip!("Translates structured rule placement target cause");
+    match cause {
+        State::Paused => tr!("paused").to_owned(),
+        State::Workload => tr!("workload limit").to_owned(),
+        State::Offline => tr!("offline").to_owned(),
+        State::OutOfQuota => tr!("out of quota").to_owned(),
+        State::Unavailable => tr!("agent or account unavailable").to_owned(),
+        State::Removed => tr!("removed").to_owned(),
+        State::Ready | State::ExplicitOnly => tr!("available").to_owned(),
+    }
+}
+
+fn localize_reason(reason: &orbist_engine::desktop::RuleReason) -> String {
+    use orbist_engine::desktop::RuleReason as Reason;
+    orbist_trace::skip!("Translates structured rule placement reason");
+    match reason {
+        Reason::Auto => tr!("Auto (let Orbist decide)").to_owned(),
+        Reason::FollowsProjectPin => tr!("Follows project pin").to_owned(),
+        Reason::Pinned {
+            device,
+            harness,
+            explicit_only_override: false,
+        } => tr!(
+            "Pinned to {target}",
+            target = format!("{device} ({harness})")
+        ),
+        Reason::Pinned {
+            device,
+            harness,
+            explicit_only_override: true,
+        } => tr!(
+            "Pinned to {device} ({harness}, explicit-only allowed)",
+            device = device,
+            harness = harness
+        ),
+        Reason::PinnedRemoved => {
+            tr!("Pinned computer removed: choose another or switch to Auto").to_owned()
+        }
+        Reason::Waiting { device, cause } => tr!(
+            "Waiting for {device}: {cause}",
+            device = device,
+            cause = localize_cause(*cause)
+        ),
+        Reason::FellBackToAuto { device, cause } => tr!(
+            "Fell back to Auto: {device} {cause}",
+            device = device,
+            cause = localize_cause(*cause)
+        ),
+        Reason::FellBackToProject { device, cause } => tr!(
+            "Fell back to project placement: {device} {cause}",
+            device = device,
+            cause = localize_cause(*cause)
+        ),
+        Reason::CannotVerifyPlacement => tr!("Could not verify placement").to_owned(),
+    }
+}
+
+fn localize_history_note(entry: &crate::sources::RuleHistoryEntry) -> String {
+    orbist_trace::skip!("Translates structured or legacy automation history notes");
+    if let Some(reason) = &entry.reason {
+        return localize_reason(reason);
+    }
+    orbist_engine::desktop::RuleReason::parse_legacy(&entry.note)
+        .map_or_else(|| entry.note.clone(), |parsed| localize_reason(&parsed))
+}
+
+fn localize_warning(
+    code: orbist_engine::desktop::RuleWarning,
+    sim: &orbist_engine::desktop::RuleSimulation,
+) -> String {
+    use orbist_engine::desktop::RuleWarning as Warning;
+    orbist_trace::skip!("Translates structured rule simulation warning");
+    match code {
+        Warning::InvalidSchedule => tr!("Schedule is invalid — no upcoming runs found.").to_owned(),
+        Warning::UnsupportedActions => {
+            tr!("Required actions are not supported on the target.").to_owned()
+        }
+        Warning::SimulationOffline => tr!("Could not contact the service to simulate.").to_owned(),
+        Warning::FellBackToAuto | Warning::FellBackToProject => sim
+            .reason
+            .as_ref()
+            .map_or_else(|| sim.placement_summary.clone(), localize_reason),
+    }
+}
+
 fn simulation_card(sim: &orbist_engine::desktop::RuleSimulation) -> AnyElement {
     orbist_trace::skip!("Renders dry-run rule simulation without side effects");
     let color = if !sim.valid_schedule || sim.held_reason.is_some() {
         theme::lava()
-    } else if !sim.warnings.is_empty() {
+    } else if !sim.warnings.is_empty() || !sim.warning_codes.is_empty() {
         theme::ember()
     } else {
         theme::accent()
     };
-    let summary = match sim.placement_summary.as_str() {
-        Rule::AUTO_SUMMARY => tr!("Auto (let Orbist decide)").to_owned(),
-        "Follows project pin" => tr!("Follows project pin").to_owned(),
-        "Simulation unavailable" => tr!("Simulation unavailable").to_owned(),
-        "Pinned computer removed: choose another or switch to Auto" => {
-            tr!("Pinned computer removed: choose another or switch to Auto").to_owned()
+    let summary = if let Some(reason) = &sim.reason {
+        localize_reason(reason)
+    } else if let Some(parsed) =
+        orbist_engine::desktop::RuleReason::parse_legacy(&sim.placement_summary)
+    {
+        localize_reason(&parsed)
+    } else {
+        match sim.placement_summary.as_str() {
+            Rule::AUTO_SUMMARY => tr!("Auto (let Orbist decide)").to_owned(),
+            "Follows project pin" => tr!("Follows project pin").to_owned(),
+            "Simulation unavailable" => tr!("Simulation unavailable").to_owned(),
+            "Pinned computer removed: choose another or switch to Auto" => {
+                tr!("Pinned computer removed: choose another or switch to Auto").to_owned()
+            }
+            text => text.strip_prefix(Rule::PIN_PREFIX).map_or_else(
+                || text.to_owned(),
+                |target| tr!("Pinned to {target}", target = target),
+            ),
         }
-        text => text.strip_prefix(Rule::PIN_PREFIX).map_or_else(
-            || text.to_owned(),
-            |target| tr!("Pinned to {target}", target = target),
-        ),
     };
     let mut rows = vec![
         row(format!("{}: {summary}", tr!("Placement")))
@@ -454,7 +549,21 @@ fn simulation_card(sim: &orbist_engine::desktop::RuleSimulation) -> AnyElement {
                 .into_any_element(),
         );
     }
-    for warning in &sim.warnings {
+    let warnings: Vec<String> = if sim.warning_codes.is_empty() {
+        sim.warnings
+            .iter()
+            .map(|text| {
+                orbist_engine::desktop::RuleReason::parse_legacy(text)
+                    .map_or_else(|| text.clone(), |reason| localize_reason(&reason))
+            })
+            .collect()
+    } else {
+        sim.warning_codes
+            .iter()
+            .map(|code| localize_warning(*code, sim))
+            .collect()
+    };
+    for warning in warnings {
         rows.push(
             row(warning.clone())
                 .min_h(px(36.0))
@@ -464,7 +573,7 @@ fn simulation_card(sim: &orbist_engine::desktop::RuleSimulation) -> AnyElement {
                         .flex_1()
                         .text_size(size_of(12.5))
                         .text_color(color)
-                        .child(warning.clone()),
+                        .child(warning),
                 )
                 .into_any_element(),
         );
@@ -767,11 +876,12 @@ pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
     if !failed_items.is_empty() || !upcoming_items.is_empty() {
         let mut rows = Vec::new();
         for (index, name, run) in failed_items {
+            let note = localize_history_note(&run);
             rows.push(
-                row(format!("{name}: {}", run.note))
+                row(format!("{name}: {note}"))
                     .min_h(px(36.0))
                     .child(icon("alert", 15.0, theme::lava()))
-                    .child(titled(name.clone(), run.note))
+                    .child(titled(name.clone(), note))
                     .child(outline(
                         tr!("{name}: Retry", name = name),
                         tr!("Retry"),
@@ -1236,7 +1346,8 @@ fn history(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElement {
             .into_any_element();
     }
     divided(runs.into_iter().map(|run| {
-        let mut line = row(format!("{}: {}", run.day, run.note))
+        let note = localize_history_note(&run);
+        let mut line = row(format!("{}: {note}", run.day))
             .child(mono(run.day, 12.0).w(px(120.0)).text_color(theme::quiet()))
             .child(
                 div()
@@ -1247,7 +1358,7 @@ fn history(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElement {
                     } else {
                         theme::text()
                     })
-                    .child(run.note),
+                    .child(note),
             );
         if run.failed {
             line = line.child(outline(

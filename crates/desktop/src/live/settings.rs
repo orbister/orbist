@@ -3771,6 +3771,8 @@ impl AutomationSource for Home {
             held_reason: None,
             requires_approval: true,
             warnings: vec!["Could not contact the service to simulate.".to_owned()],
+            reason: None,
+            warning_codes: vec![orbist_engine::desktop::RuleWarning::SimulationOffline],
         }
     }
     fn retry_run(&self, rule: usize, occurrence: &str) -> Result<(), String> {
@@ -3803,11 +3805,15 @@ impl AutomationSource for Home {
                     |_| run.occurrence.clone(),
                     |t| t.strftime("%Y-%m-%d %H:%M").to_string(),
                 );
+            let reason = run
+                .reason
+                .or_else(|| orbist_engine::desktop::RuleReason::parse_legacy(&note));
             crate::sources::RuleHistoryEntry {
                 occurrence: run.occurrence,
                 day,
                 note,
                 failed,
+                reason,
             }
         })
         .collect()
