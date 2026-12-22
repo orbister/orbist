@@ -1,9 +1,11 @@
 # settings-appearance-long
 
 Verdict: pass
-Score: 94
+Score: 92
 Majors: 0
-Desktop tree: `df04d64f7eeda905da7510f762c84bcff081bcf4`
+Desktop tree: `ffbb4c4ccbb365641856a9b8360ac73b936fdbe4`
 
-1. German locale translates every visible control including `Eine Einstellung finden`, `Dunkel`, `Hell`, `Üblich`, `Breit`, `Voll`, `Maximiert`, `Wie die App-Schrift`, and `Standards wiederherstellen` with zero English remaining. Severity: none.
-2. Zero clipping, overflow, overlap or ragged wrapping across all sections. Severity: none.
+1. No English remains in the German interface text; theme and font names stay as they are. Severity: none.
+2. Longer German labels fit beside their controls. Severity: none.
+3. The theme tiles stop before the right edge of the cards above and below them. Severity: minor.
+4. The frame ends at Ambient music; that section is not reviewed here. Severity: minor.
