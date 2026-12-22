@@ -310,6 +310,12 @@ async fn start_node(
     restart: Restart,
     open_cloud: crate::OpenCloud,
 ) -> Result<(), RunError> {
+    #[cfg(target_os = "linux")]
+    orbist_engine::execution::supervise_runs(service_prefix);
+    #[cfg(not(target_os = "linux"))]
+    orbist_trace::event!("approval.protection_unavailable", "layer": "per_message_sender");
+    #[cfg(target_os = "macos")]
+    orbist_trace::event!("approval.protection_unavailable", "layer": "subreaper");
     let (role, default_port) = match task {
         Task::Coordinate { .. } => ("coordinator", DEFAULT_PORT),
         Task::Follow { .. } => ("replica", DEFAULT_PORT),

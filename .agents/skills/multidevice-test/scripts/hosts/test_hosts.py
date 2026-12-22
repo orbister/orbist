@@ -584,10 +584,23 @@ class TestEndToEndLocalJsonShapes(unittest.TestCase):
         self.assertIn("started ok", content)
 
     def test_phone_helpers(self) -> None:
+        from unittest import mock
+
         mod = load_script_module("phone")
         self.assertEqual(mod.escape_adb_text("hello world"), "hello%sworld")
-        self.assertTrue(mod._is_offline_error("unable to connect to 100.91.255.106:5555", ""))
-        self.assertFalse(mod._is_offline_error("connected to 100.91.255.106:5555", ""))
+        self.assertTrue(mod._is_offline_error("unable to connect to 192.0.2.10:5555", ""))
+        self.assertFalse(mod._is_offline_error("connected to 192.0.2.10:5555", ""))
+        with tempfile.TemporaryDirectory() as tmp:
+            env_dir = Path(tmp)
+            local_env = env_dir / "local.env"
+            with mock.patch.dict(os.environ, {"ORBIST_MDT_STATE_DIR": str(env_dir)}, clear=False):
+                os.environ.pop("ORBIST_PHONE_ADDR", None)
+                with mock.patch.object(lib, "repo_root", return_value=env_dir):
+                    self.assertIsNone(lib.load_phone_addr())
+                    local_env.write_text("ORBIST_PHONE_ADDR=192.0.2.10:5555\n", encoding="utf-8")
+                    self.assertEqual(lib.load_phone_addr(), "192.0.2.10:5555")
+            with mock.patch.dict(os.environ, {"ORBIST_PHONE_ADDR": "192.0.2.10:5555"}, clear=False):
+                self.assertEqual(lib.load_phone_addr(), "192.0.2.10:5555")
 
 
 class TestSshAndSudoHelpers(unittest.TestCase):

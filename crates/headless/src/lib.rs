@@ -115,6 +115,10 @@ pub fn start_with_cloud(
     } else {
         service_prefix
     };
+    #[cfg(target_os = "linux")]
+    if let Some(code) = orbist_engine::execution::supervised_run(&arguments) {
+        return code;
+    }
     if let Some(code) = dispatch(&arguments, None) {
         return code;
     }
@@ -133,15 +137,18 @@ pub fn start_with_cloud(
         None
     };
     orbist_trace::event!("headless.started", "command": mode, "standalone": standalone);
-    let ran = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .map_err(|error| ("runtime", error.to_string()))
-        .and_then(|runtime| {
-            runtime
-                .block_on(run::run(cli, service_prefix, restart, open_cloud))
-                .map_err(|error| ((&error).into(), error.to_string()))
-        });
+    let run = move || {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| ("runtime", error.to_string()))
+            .and_then(|runtime| {
+                runtime
+                    .block_on(run::run(cli, service_prefix, restart, open_cloud))
+                    .map_err(|error| ((&error).into(), error.to_string()))
+            })
+    };
+    let ran = run();
     match ran {
         Ok(()) => {
             orbist_trace::event!("headless.finished", "command": mode);
