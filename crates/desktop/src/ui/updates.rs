@@ -299,6 +299,83 @@ impl Shell {
         cx.notify();
     }
 
+    fn update_banner_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        orbist_trace::skip!("Renders inline release status and recovery rows in General");
+        match &self.updates.banner {
+            Some(Banner::Available(upgrade, allowed)) => {
+                let title = tr!(
+                    "Orbist v{version} available",
+                    version = upgrade.version.trim_start_matches('v')
+                );
+                let hint = if *allowed {
+                    tr!("Review changes or install now.")
+                } else {
+                    tr!(
+                        "Automatic install is unavailable for this build. Download from the release page."
+                    )
+                };
+                let notes = if *allowed {
+                    tr!("What’s new")
+                } else {
+                    tr!("Open release page")
+                };
+                let mut row = boards::row(format!("{title} · {hint}"))
+                    .child(icon("download", 16., theme::accent()))
+                    .child(boards::titled(title, hint))
+                    .child(boards::outline(notes, notes, Update(Action::Notes), cx));
+                if *allowed && !self.updates.busy {
+                    row = row.child(boards::outline(
+                        tr!("Update now"),
+                        tr!("Update now"),
+                        Update(Action::Install),
+                        cx,
+                    ));
+                }
+                Some(row.into_any_element())
+            }
+            Some(Banner::Installed(_)) => Some(
+                boards::row(tr!("Restart to finish updating"))
+                    .child(icon("refresh", 16., theme::accent()))
+                    .child(boards::titled(
+                        tr!("Restart to finish updating"),
+                        tr!("The new version is ready to launch."),
+                    ))
+                    .child(boards::outline(
+                        tr!("Restart Orbist"),
+                        tr!("Restart Orbist"),
+                        Update(Action::Restart),
+                        cx,
+                    ))
+                    .into_any_element(),
+            ),
+            Some(Banner::Failed(failure)) => {
+                let message = failure_status(*failure);
+                Some(
+                    boards::row(message.clone())
+                        .child(icon("alert", 16., theme::lava()))
+                        .child(boards::titled(
+                            message,
+                            tr!("Check again or dismiss to keep working on this version."),
+                        ))
+                        .child(boards::outline(
+                            tr!("Try again"),
+                            tr!("Try again"),
+                            Update(Action::Check),
+                            cx,
+                        ))
+                        .child(boards::outline(
+                            tr!("Dismiss"),
+                            tr!("Dismiss"),
+                            Update(Action::Later),
+                            cx,
+                        ))
+                        .into_any_element(),
+                )
+            }
+            Some(Banner::Changed(_)) | None => None,
+        }
+    }
+
     pub(super) fn update_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         orbist_trace::skip!("Settings controls reflect the saved release preferences");
         let prefs = &self.updates.prefs;
@@ -340,11 +417,17 @@ impl Shell {
                 .child(icon("refresh", 16., theme::quiet()))
                 .child(boards::titled(
                     tr!("Orbist v{version}", version = env!("CARGO_PKG_VERSION")),
-                    self.updates.status.clone().unwrap_or_default(),
+                    self.updates.status.clone().unwrap_or_else(|| {
+                        tr!("Application updates only. Provider updates live in Accounts.")
+                            .to_owned()
+                    }),
                 ))
                 .child(boards::outline(check, check, Update(Action::Check), cx))
                 .into_any_element(),
         ];
+        if let Some(banner_row) = self.update_banner_row(cx) {
+            rows.push(banner_row);
+        }
         if let Some(upgrade) = &self.updates.history {
             let history = tr!("Update history");
             rows.push(
@@ -522,7 +605,7 @@ mod tests {
             shell.update(cx, |shell, cx| {
                 shell.show_settings(SettingsTab::General, window, cx);
                 shell.updates.history = Some(upgrade.clone());
-                shell.updates.banner = Some(Banner::Changed(upgrade));
+                shell.updates.banner = Some(Banner::Changed(upgrade.clone()));
                 cx.notify();
             });
         });
@@ -558,6 +641,25 @@ mod tests {
                 cx.debug_bounds(crate::locale::intern(&label)).is_some(),
                 "{label}"
             );
+            assert!(
+                cx.debug_bounds(crate::locale::intern(tr!("Try again")))
+                    .is_some(),
+                "{failure:?}"
+            );
         }
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.updates.status = None;
+                shell.updates.banner = Some(Banner::Available(upgrade.clone(), false));
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+        });
+        assert!(
+            cx.debug_bounds(crate::locale::intern(tr!("Open release page")))
+                .is_some(),
+            "{}",
+            tr!("Open release page")
+        );
     }
 }

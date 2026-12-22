@@ -203,9 +203,8 @@ fn typed_error_reasons_render_in_german(cx: &mut TestAppContext) {
                 error: "missing opener".to_owned(),
             }),
         })));
-    choose("Deutsch");
-
     let (shell, cx) = open_settings(cx, workspace, SettingsTab::Runbooks);
+    choose("Deutsch");
     click(cx, "Ordner öffnen");
     assert_seen(
         cx,

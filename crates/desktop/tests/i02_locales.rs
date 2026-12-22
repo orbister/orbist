@@ -9,15 +9,22 @@ fn root(path: &str) -> PathBuf {
 }
 
 fn locale(code: &str) -> BTreeMap<String, String> {
-    fs::read_to_string(root(&format!("locales/{code}.yml")))
+    let mut found = BTreeMap::new();
+    for line in fs::read_to_string(root(&format!("locales/{code}.yml")))
         .expect("locale file")
         .lines()
         .filter(|line| line.starts_with('"'))
-        .flat_map(|line| {
-            serde_json::from_str::<BTreeMap<String, String>>(&format!("{{{line}}}"))
-                .expect("a quoted key and value per line")
-        })
-        .collect()
+    {
+        let entry = serde_json::from_str::<BTreeMap<String, String>>(&format!("{{{line}}}"))
+            .expect("a quoted key and value per line");
+        for (key, value) in entry {
+            assert!(
+                found.insert(key.clone(), value).is_none(),
+                "{code}: duplicate key {key:?}"
+            );
+        }
+    }
+    found
 }
 
 fn placeholders(text: &str) -> Vec<&str> {

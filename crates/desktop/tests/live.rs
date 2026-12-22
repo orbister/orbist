@@ -3283,7 +3283,7 @@ fn general_shows_live_choices_and_restores_them_after_restart(cx: &mut TestAppCo
                 },
                 "Working files",
                 "Keep a closed task's working files, on",
-                "How long to keep working files, Forever",
+                "How long to keep working files: Forever",
                 "Claude Code policy",
                 "Orbist approves",
                 "managed-policy.json · 1",
@@ -3299,13 +3299,20 @@ fn general_shows_live_choices_and_restores_them_after_restart(cx: &mut TestAppCo
                 "Remove the app: Uninstall Orbist…",
             ],
         );
+        assert_eq!(
+            shell.read_with(cx, |shell, _| shell.sources().general().keep_days),
+            0
+        );
         common::tab_to(cx, "Notify me when my first mate needs me, on");
         press(cx, "enter");
         assert_seen(cx, &["Notify me when my first mate needs me, off"]);
         assert!(!shell.read_with(cx, |shell, _| shell.notify_enabled()));
         assert!(cx.update(|_, cx| cx.reduce_motion()));
         click(cx, "How long to keep working files: 7 days");
-        assert_seen(cx, &["How long to keep working files, 7 days"]);
+        assert_eq!(
+            shell.read_with(cx, |shell, _| shell.sources().general().keep_days),
+            7
+        );
         drop(shell);
         cx.update(|window, _| window.remove_window());
         cx.run_until_parked();
@@ -3319,8 +3326,12 @@ fn general_shows_live_choices_and_restores_them_after_restart(cx: &mut TestAppCo
         cx,
         &[
             "Notify me when my first mate needs me, off",
-            "How long to keep working files, 7 days",
+            "How long to keep working files: 7 days",
         ],
+    );
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().general().keep_days),
+        7
     );
     assert!(!shell.read_with(cx, |shell, _| shell.notify_enabled()));
 }
