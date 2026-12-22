@@ -1183,6 +1183,42 @@ impl Shell {
         })
     }
 
+    fn observe_active_card(&mut self) {
+        orbist_trace::skip!(
+            "Reconcile the current card revision and reset stale command measurements"
+        );
+        let active_fp = self
+            .active_card()
+            .as_ref()
+            .map(crate::card_guard::card_fingerprint);
+        let active_fp = if self.session.overlay() == Some(&Overlay::Settings)
+            && self.pages.tab == SettingsTab::Devices
+        {
+            let requests = self.sources().devices().requests;
+            let selected = requests
+                .iter()
+                .map(crate::card_guard::desktop_consent_fingerprint)
+                .find(|fp| self.card_guard.shown() == Some(fp));
+            selected.or_else(|| {
+                requests
+                    .first()
+                    .map(crate::card_guard::desktop_consent_fingerprint)
+            })
+        } else {
+            active_fp
+        };
+        if self
+            .approval_preview
+            .as_ref()
+            .is_some_and(|(fp, _, _)| Some(fp) != active_fp.as_ref())
+        {
+            self.approval_preview = None;
+            self.approval_cmd_scroll = ScrollHandle::new();
+            self.approval_cmd_index = 0;
+        }
+        self.card_guard.observe_shown(active_fp, self.card_now_ms());
+    }
+
     fn active_card(&self) -> Option<Card> {
         orbist_trace::skip!("Read-only lookup of the active card in stack or detail");
         match self.session.overlay() {
@@ -3751,36 +3787,7 @@ impl Render for Shell {
         if cx.reduce_motion() {
             self.changes.clear();
         }
-        let active_fp = self
-            .active_card()
-            .as_ref()
-            .map(crate::card_guard::card_fingerprint);
-        let active_fp = if self.session.overlay() == Some(&Overlay::Settings)
-            && self.pages.tab == SettingsTab::Devices
-        {
-            let requests = self.sources().devices().requests;
-            let selected = requests
-                .iter()
-                .map(crate::card_guard::desktop_consent_fingerprint)
-                .find(|fp| self.card_guard.shown() == Some(fp));
-            selected.or_else(|| {
-                requests
-                    .first()
-                    .map(crate::card_guard::desktop_consent_fingerprint)
-            })
-        } else {
-            active_fp
-        };
-        if self
-            .approval_preview
-            .as_ref()
-            .is_some_and(|(fp, _, _)| Some(fp) != active_fp.as_ref())
-        {
-            self.approval_preview = None;
-            self.approval_cmd_scroll = ScrollHandle::new();
-            self.approval_cmd_index = 0;
-        }
-        self.card_guard.observe_shown(active_fp, self.card_now_ms());
+        self.observe_active_card();
         let body = if let Some(recovery) = self.workspace.store_recovery() {
             views::store_recovery(self, &recovery, cx)
         } else if self.session.in_first_run() {

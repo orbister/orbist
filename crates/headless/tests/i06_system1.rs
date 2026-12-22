@@ -223,16 +223,8 @@ fn fence_proxy_launch() {
     };
     assert!(!run("approved"));
     let view = api.view_after(&LocalRequest::View);
+    let (approval, digest) = support::approval_fields(&view);
     let reviewed = support::reviewed_approval(&view);
-    let LocalRequest::Approve {
-        ref approval,
-        ref digest,
-        ..
-    } = reviewed
-    else {
-        unreachable!()
-    };
-
     write_server("changed");
     for request in [
         LocalRequest::Approve {
@@ -253,7 +245,7 @@ fn fence_proxy_launch() {
     assert!(
         view.cards
             .iter()
-            .any(|c| c.id == *approval && c.lead.contains("revision changed"))
+            .any(|c| c.id == approval && c.lead.contains("revision changed"))
     );
     write_server("v1");
     assert_eq!(api.call(&reviewed), LocalReply::Done);
