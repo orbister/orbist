@@ -67,3 +67,18 @@ fn settings_labels_and_distinct_weekdays_exist_in_every_locale() {
         assert_eq!(days.into_iter().collect::<BTreeSet<_>>().len(), 7, "{code}");
     }
 }
+
+#[test]
+fn locale_strings_avoid_parenthetical_plurals() {
+    for &(_, code) in orbist_desktop::locale::LOCALES {
+        let messages = locale(code);
+        for (key, value) in messages {
+            for pattern in ["(s)", "(e)"] {
+                assert!(
+                    !key.contains(pattern) && !value.contains(pattern),
+                    "{code}: {key:?} => {value:?} uses {pattern}"
+                );
+            }
+        }
+    }
+}

@@ -165,17 +165,42 @@ fn readiness_section(
             "accounts" => "user",
             _ => "hash",
         };
-        let message = if issue.kind == crate::sources::ProjectReadinessIssueKind::ExpiredCredentials
-            && let Some(names) = issue.detail.as_deref()
-        {
-            tr!(
-                "Credentials expired for {names}. Sign in again in Accounts.",
-                names = names
-            )
-        } else {
-            crate::locale::shown(&issue.message).to_owned()
+        let (message, recovery) = match issue.kind {
+            crate::sources::ProjectReadinessIssueKind::MissingFolder => (
+                tr!("Project folder is missing or unreadable").to_owned(),
+                tr!("Fix folder"),
+            ),
+            crate::sources::ProjectReadinessIssueKind::MissingRepository => (
+                tr!("No Git repository configured for delivery").to_owned(),
+                tr!("Add repository"),
+            ),
+            crate::sources::ProjectReadinessIssueKind::NoAccounts => (
+                tr!("No AI account connected for this project").to_owned(),
+                tr!("Open Accounts"),
+            ),
+            crate::sources::ProjectReadinessIssueKind::ExpiredCredentials { accounts } => {
+                let names = accounts.join(", ");
+                (
+                    tr!(
+                        "Credentials expired for {names}. Sign in again in Accounts.",
+                        names = names
+                    ),
+                    tr!("Sign in again"),
+                )
+            }
+            crate::sources::ProjectReadinessIssueKind::UnsetCostCap => (
+                tr!("Own cost limit is selected without a cap amount").to_owned(),
+                tr!("Set cap"),
+            ),
+            crate::sources::ProjectReadinessIssueKind::PinnedWorkerUnavailable => (
+                tr!("Pinned computer is unavailable or not eligible").to_owned(),
+                tr!("Open Devices"),
+            ),
+            crate::sources::ProjectReadinessIssueKind::NoEligibleComputer => (
+                tr!("No eligible computer available for this project").to_owned(),
+                tr!("Open Devices"),
+            ),
         };
-        let recovery = crate::locale::shown(&issue.recovery_label);
         rows.push(
             row(format!("{message}: {recovery}"))
                 .child(icon(glyph, 15.0, theme::lava()))
@@ -205,8 +230,10 @@ fn project_row(
     let readiness = project_readiness(settings, fleet, expired);
     let readiness_label = if readiness.ok {
         tr!("Ready").to_owned()
+    } else if readiness.issues.len() == 1 {
+        tr!("1 issue").to_owned()
     } else {
-        tr!("{count} issue(s)", count = readiness.issues.len())
+        tr!("{count} issues", count = readiness.issues.len())
     };
     let readiness_color = if readiness.ok {
         theme::accent()
@@ -455,7 +482,7 @@ pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
         .map(|(index, settings)| project_row(index, settings, &fleet, &expired, cx))
         .collect();
     let home = shell.sources().projects_home();
-    let lives = card().child(
+    let mut lives_rows = vec![
         row(tr!("New projects go in {home}", home = home))
             .child(icon("folder", 16.0, theme::quiet()))
             .child(titled(tr!("New projects go in"), ""))
@@ -471,8 +498,15 @@ pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
                 tr!("Use default"),
                 Intent::SaveProjectDefaults(true),
                 cx,
-            )),
-    );
+            ))
+            .into_any_element(),
+    ];
+    if let Some(permission_row) =
+        super::super::device_scope::local_projects_permission_row(shell, cx)
+    {
+        lives_rows.push(permission_row);
+    }
+    let lives = divided(lives_rows);
     let mut head = Head::new(
         tr!("Projects"),
         tr!("One line each. Open a project for its settings."),

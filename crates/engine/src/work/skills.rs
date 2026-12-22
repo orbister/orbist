@@ -194,7 +194,7 @@ fn unquote(raw: &str) -> String {
 
 #[must_use]
 pub fn classify_step_risk(step: &str) -> &'static str {
-    orbist_trace::skip!("Pure static risk classifier for skill preview steps");
+    orbist_trace::skip!("Pure allowlist risk classifier for skill preview steps");
     let lower = step.to_ascii_lowercase();
     let secrets = [
         "secret",
@@ -211,29 +211,99 @@ pub fn classify_step_risk(step: &str) -> &'static str {
         return "secrets";
     }
     let network = [
-        "curl ", "http://", "https://", "fetch", "webhook", "deploy", "git push", "open pr",
-        "publish", "upload", "send ",
+        "curl ",
+        "wget ",
+        "ssh ",
+        "scp ",
+        "rsync ",
+        "nc ",
+        "netcat ",
+        "http://",
+        "https://",
+        "fetch",
+        "webhook",
+        "deploy",
+        "git push",
+        "git fetch",
+        "git pull",
+        "git clone",
+        "gh ",
+        "open pr",
+        "publish",
+        "upload",
+        "send ",
     ];
-    if network.iter().any(|word| lower.contains(word)) {
+    if network.iter().any(|word| lower.contains(word)) || lower.trim() == "gh" {
         return "network";
     }
-    let writes = [
-        "write",
-        "edit",
-        "delete",
-        "remove",
-        "rm ",
-        "modify",
-        "commit",
-        "save ",
-        "create ",
-        "overwrite",
-        "install",
-    ];
-    if writes.iter().any(|word| lower.contains(word)) {
-        return "writes";
+    if is_allowlisted_read_only(&lower) {
+        return "read-only";
     }
-    "read-only"
+    "writes"
+}
+
+fn has_shell_composition(lower: &str) -> bool {
+    orbist_trace::skip!("Rejects pipes, redirects, chaining, subshells and substitutions");
+    lower.contains("$(")
+        || lower.contains("${")
+        || lower.chars().any(|ch| {
+            matches!(
+                ch,
+                '|' | '>' | '<' | ';' | '&' | '(' | ')' | '`' | '\n' | '\r'
+            )
+        })
+}
+
+fn is_allowlisted_read_only(lower: &str) -> bool {
+    orbist_trace::skip!("Strict allowlist of known read-only commands without shell composition");
+    if has_shell_composition(lower) {
+        return false;
+    }
+    let mut tokens = lower.split_whitespace();
+    let Some(program) = tokens.next() else {
+        return false;
+    };
+    let args: Vec<&str> = tokens.collect();
+    match program {
+        "ls" | "cat" | "head" | "tail" | "wc" | "grep" | "pwd" | "which" | "stat" | "file"
+        | "echo" | "printf" | "date" | "whoami" | "uname" | "hostname" | "id" | "df" | "du"
+        | "basename" | "dirname" | "realpath" | "readlink" | "tree" | "lsblk" | "diff" | "cmp"
+        | "sha256sum" | "md5sum" => true,
+        "rg" => !args.iter().any(|arg| {
+            *arg == "--pre" || arg.starts_with("--pre=") || arg.starts_with("--pre-glob")
+        }),
+        "find" => !args.iter().any(|arg| {
+            arg.starts_with("-exec")
+                || arg.starts_with("-ok")
+                || arg.starts_with("-fprint")
+                || arg.starts_with("-fls")
+                || *arg == "-delete"
+        }),
+        "git" => match args.first().copied() {
+            Some("branch") => args[1..].iter().all(|arg| {
+                matches!(
+                    *arg,
+                    "-a" | "--all"
+                        | "-r"
+                        | "--remotes"
+                        | "-v"
+                        | "-vv"
+                        | "--list"
+                        | "--show-current"
+                        | "--no-color"
+                        | "--color"
+                )
+            }),
+            Some(
+                "status" | "log" | "diff" | "show" | "rev-parse" | "ls-files" | "ls-tree" | "blame"
+                | "describe" | "shortlog" | "grep" | "cat-file",
+            ) => !args[1..]
+                .iter()
+                .any(|arg| *arg == "-o" || *arg == "--ext-diff" || arg.starts_with("--output")),
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 fn extract_steps(body: &str) -> Vec<String> {
@@ -411,9 +481,11 @@ pub fn preview_skill(
                 steps.len()
             )
         }
+    } else if errors.len() == 1 {
+        "Dry run failed: 1 issue found. No side effects ran.".to_owned()
     } else {
         format!(
-            "Dry run failed: {} issue(s) found. No side effects ran.",
+            "Dry run failed: {} issues found. No side effects ran.",
             errors.len()
         )
     };
@@ -440,7 +512,18 @@ pub fn ensure_personal_skills_dir(data: &Path) -> Result<PathBuf, std::io::Error
 }
 
 fn write_personal_skill_file(data: &Path, record: &SkillRecord) -> Result<(), MemoryError> {
-    orbist_trace::skip!("Writes SKILL.md into the user's personal skills folder");
+    orbist_trace::skip!("Delegates to atomic personal SKILL.md writer");
+    write_personal_skill_file_with(data, record, || Ok(()))
+}
+
+fn write_personal_skill_file_with(
+    data: &Path,
+    record: &SkillRecord,
+    before_rename: impl FnOnce() -> Result<(), MemoryError>,
+) -> Result<(), MemoryError> {
+    use std::io::Write as _;
+
+    orbist_trace::skip!("Atomically writes SKILL.md into the user's personal skills folder");
     if !is_valid_skill_slug(&record.slug) {
         return Err(MemoryError::Invalid(format!(
             "Invalid skill name: {}",
@@ -450,7 +533,27 @@ fn write_personal_skill_file(data: &Path, record: &SkillRecord) -> Result<(), Me
     let dir = personal_skills_dir(data).join(&record.slug);
     fs::create_dir_all(&dir).map_err(|err| MemoryError::Invalid(err.to_string()))?;
     let content = render_skill_md(&record.name, &record.description, &record.body);
-    fs::write(dir.join("SKILL.md"), content).map_err(|err| MemoryError::Invalid(err.to_string()))
+    let tmp = dir.join(".SKILL.md.tmp");
+    let target = dir.join("SKILL.md");
+    let mut file = fs::File::create(&tmp).map_err(|err| MemoryError::Invalid(err.to_string()))?;
+    if let Err(err) = file
+        .write_all(content.as_bytes())
+        .and_then(|()| file.sync_all())
+    {
+        drop(file);
+        drop(fs::remove_file(&tmp));
+        return Err(MemoryError::Invalid(err.to_string()));
+    }
+    drop(file);
+    if let Err(err) = before_rename() {
+        drop(fs::remove_file(&tmp));
+        return Err(err);
+    }
+    if let Err(err) = fs::rename(&tmp, &target) {
+        drop(fs::remove_file(&tmp));
+        return Err(MemoryError::Invalid(err.to_string()));
+    }
+    Ok(())
 }
 
 fn remove_personal_skill_file(data: &Path, slug: &str) {
@@ -480,12 +583,28 @@ pub(crate) fn built_in_skill_enabled(
     Ok(default_enabled)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MigrationStep {
+    BeforeCommit,
+    AfterCommitBeforeWrite,
+    BeforeRename,
+    AfterWrite,
+}
+
 pub fn migrate_runbooks_to_skills(
     home: &mut Coordinator,
     data: &Path,
 ) -> Result<usize, MemoryError> {
-    let mut changes = Vec::new();
+    orbist_trace::skip!("Delegates to crash-safe migration helper");
+    migrate_runbooks_to_skills_with(home, data, |_| Ok(()))
+}
 
+fn migrate_runbooks_to_skills_with(
+    home: &mut Coordinator,
+    data: &Path,
+    mut hook: impl FnMut(MigrationStep) -> Result<(), MemoryError>,
+) -> Result<usize, MemoryError> {
+    let mut changes = Vec::new();
     let mut migrated = 0usize;
     let mut seen_keys = BTreeSet::new();
     for (key, book) in journal::entries::<Runbook>(home, RUNBOOK_PREFIX)? {
@@ -533,41 +652,52 @@ pub fn migrate_runbooks_to_skills(
             }
             let sk = skill_key(ProjectId(project_id), &slug);
             seen_keys.insert(sk.clone());
-            {
-                let record = SkillRecord {
-                    slug: slug.clone(),
-                    name: book.name.clone(),
-                    description: book
-                        .steps
-                        .lines()
-                        .next()
-                        .unwrap_or_default()
-                        .trim()
-                        .to_owned(),
-                    body: book.steps.clone(),
-                    enabled: book.enabled,
-                    project: (project_id != 0).then_some(project_id),
-                    icon: "runbooks".to_owned(),
-                    experimental: false,
-                    origin: SkillOrigin::MigratedRunbook,
-                };
-                changes.push(journal::put(sk, &record)?);
-                changes.push(journal::put(
-                    skill_enabled_key(ProjectId(project_id), &slug),
-                    &book.enabled,
-                )?);
-                if project_id == 0 {
-                    write_personal_skill_file(data, &record)?;
-                }
-                migrated += 1;
-            }
+            let record = SkillRecord {
+                slug: slug.clone(),
+                name: book.name.clone(),
+                description: book
+                    .steps
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned(),
+                body: book.steps.clone(),
+                enabled: book.enabled,
+                project: (project_id != 0).then_some(project_id),
+                icon: "runbooks".to_owned(),
+                experimental: false,
+                origin: SkillOrigin::MigratedRunbook,
+            };
+            changes.push(journal::put(sk, &record)?);
+            changes.push(journal::put(
+                skill_enabled_key(ProjectId(project_id), &slug),
+                &book.enabled,
+            )?);
+            migrated += 1;
         }
     }
-    if changes.is_empty() {
-        return Ok(0);
+    if !changes.is_empty() {
+        hook(MigrationStep::BeforeCommit)?;
+        home.commit_with(None, &changes)?;
     }
-    home.commit_with(None, &changes)?;
-    orbist_trace::event!("skills.runbooks_migrated", "count": migrated);
+    for record in journal::list::<SkillRecord>(home, &skill_prefix(ProjectId(0)))? {
+        if record.origin != SkillOrigin::MigratedRunbook || record.project.is_some() {
+            continue;
+        }
+        let target = personal_skills_dir(data)
+            .join(&record.slug)
+            .join("SKILL.md");
+        if target.exists() {
+            continue;
+        }
+        hook(MigrationStep::AfterCommitBeforeWrite)?;
+        write_personal_skill_file_with(data, &record, || hook(MigrationStep::BeforeRename))?;
+        hook(MigrationStep::AfterWrite)?;
+    }
+    if migrated > 0 {
+        orbist_trace::event!("skills.runbooks_migrated", "count": migrated);
+    }
     Ok(migrated)
 }
 
@@ -779,10 +909,14 @@ pub fn save_skill(
         experimental: false,
         origin,
     };
-    let changes = vec![
+    let mut changes = vec![
         journal::put(skill_key(ProjectId(pid), &record.slug), &record)?,
         journal::put(skill_enabled_key(ProjectId(pid), &record.slug), &enabled)?,
     ];
+    let legacy_key = runbook_key_pub(ProjectId(pid), &record.name);
+    if let Some(legacy) = journal::get::<Runbook>(home, &legacy_key)? {
+        changes.push(journal::put(legacy_key, &Runbook { enabled, ..legacy })?);
+    }
     home.commit_with(None, &changes)?;
     if pid == 0 {
         write_personal_skill_file(data, &record)?;
@@ -897,17 +1031,23 @@ pub fn toggle_skill(
         skill_enabled_key(ProjectId(project), &slug),
         &enabled,
     )?];
+    let mut synced_legacy = false;
     if let Some(existing) =
         journal::get::<SkillRecord>(home, &skill_key(ProjectId(project), &slug))?
     {
         let updated = SkillRecord {
             enabled,
-            ..existing
+            ..existing.clone()
         };
         changes.push(journal::put(
             skill_key(ProjectId(project), &slug),
             &updated,
         )?);
+        let legacy_key = runbook_key_pub(ProjectId(project), &existing.name);
+        if let Some(legacy) = journal::get::<Runbook>(home, &legacy_key)? {
+            changes.push(journal::put(legacy_key, &Runbook { enabled, ..legacy })?);
+            synced_legacy = true;
+        }
     }
     if project == 0
         && let Some(&(name, _, steps, _, _)) = BUILT_IN
@@ -922,6 +1062,13 @@ pub fn toggle_skill(
                 enabled,
             },
         )?);
+        synced_legacy = true;
+    }
+    if !synced_legacy {
+        let legacy_key = runbook_key_pub(ProjectId(project), slug_or_name);
+        if let Some(legacy) = journal::get::<Runbook>(home, &legacy_key)? {
+            changes.push(journal::put(legacy_key, &Runbook { enabled, ..legacy })?);
+        }
     }
     home.commit_with(None, &changes)?;
     orbist_trace::event!("skill.toggled", "project": project, "slug": slug, "enabled": enabled);
@@ -984,11 +1131,11 @@ mod tests {
         let ok = preview_skill(
             "Deploy check",
             "Check release",
-            "1. Read {{input}}\n2. Save notes\n3. Check secret token",
-            "PR #42",
+            "1. cat {{input}}\n2. Save notes\n3. Check secret token",
+            "README.md",
         );
         assert!(ok.ok);
-        assert_eq!(ok.steps[0].rendered, "Read PR #42");
+        assert_eq!(ok.steps[0].rendered, "cat README.md");
         assert_eq!(ok.steps[0].risk, "read-only");
         assert!(!ok.steps[0].requires_approval);
         assert_eq!(ok.steps[1].risk, "writes");
@@ -996,5 +1143,247 @@ mod tests {
         assert_eq!(ok.steps[2].risk, "secrets");
         assert!(ok.steps[2].requires_approval);
         assert!(ok.summary.contains("No side effects ran"));
+    }
+
+    #[test]
+    fn classify_step_risk_uses_strict_read_only_allowlist_and_property_checks() {
+        for safe in [
+            "ls -la",
+            "cat README.md",
+            "head -n 20 src/main.rs",
+            "tail -n 5 app.log",
+            "wc -l Cargo.toml",
+            "grep foo bar.txt",
+            "rg pattern crates/",
+            "find . -name '*.rs'",
+            "pwd",
+            "stat Cargo.toml",
+            "git status",
+            "git log -n 5",
+            "git diff HEAD~1",
+            "git show HEAD",
+            "git branch --show-current",
+            "git rev-parse HEAD",
+        ] {
+            assert_eq!(classify_step_risk(safe), "read-only", "{safe}");
+        }
+
+        for unsafe_step in [
+            "mv a b",
+            "chmod 755 script.sh",
+            "chown root:root file",
+            "git reset --hard HEAD",
+            "kill -9 1234",
+            "rm -rf target",
+            "cp a b",
+            "touch new.txt",
+            "mkdir foo",
+            "find . -name '*.tmp' -delete",
+            "find . -exec sh -c id {} ;",
+            "rg --pre=sh foo .",
+            "git diff --output=out.patch",
+            "git diff --ext-diff",
+            "git branch -D main",
+            "git branch new-branch",
+            "git -c core.pager=sh status",
+            "Read PR #42",
+            "FOO=bar ls",
+            "",
+            "   ",
+            "cat a | head",
+            "echo hi > out.txt",
+            "cat < in.txt",
+            "ls; pwd",
+            "ls && pwd",
+            "ls || pwd",
+            "(ls)",
+            "echo $(id)",
+            "echo `id`",
+            "echo ${HOME}",
+            "ls\npwd",
+            "ls &",
+        ] {
+            assert_ne!(
+                classify_step_risk(unsafe_step),
+                "read-only",
+                "{unsafe_step:?}"
+            );
+        }
+
+        let allowed_prefixes = [
+            "ls",
+            "cat",
+            "head",
+            "tail",
+            "wc",
+            "grep",
+            "rg",
+            "find",
+            "pwd",
+            "which",
+            "stat",
+            "file",
+            "echo",
+            "printf",
+            "date",
+            "whoami",
+            "uname",
+            "hostname",
+            "id",
+            "df",
+            "du",
+            "basename",
+            "dirname",
+            "realpath",
+            "readlink",
+            "tree",
+            "lsblk",
+            "diff",
+            "cmp",
+            "sha256sum",
+            "md5sum",
+            "git status",
+            "git log",
+            "git diff",
+            "git show",
+            "git branch",
+            "git rev-parse",
+            "git ls-files",
+            "git ls-tree",
+            "git blame",
+            "git describe",
+            "git shortlog",
+            "git grep",
+            "git cat-file",
+        ];
+        let hazards = [
+            "|", ">", "<", ";", "&&", "||", "(", ")", "$(", "${", "`", "\n", "\r", "&",
+        ];
+        for base in allowed_prefixes {
+            for hazard in hazards {
+                let cmd = format!("{base} arg {hazard} tail");
+                assert_ne!(classify_step_risk(&cmd), "read-only", "{cmd:?}");
+            }
+        }
+
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let alphabet: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789 _-./|><;&()$`\n";
+        for _ in 0..2000 {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            let len = ((seed >> 32) % 32) as usize + 1;
+            let mut s = String::with_capacity(len);
+            for _ in 0..len {
+                seed = seed
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                let idx = ((seed >> 40) as usize) % alphabet.len();
+                s.push(alphabet[idx] as char);
+            }
+            if classify_step_risk(&s) == "read-only" {
+                assert!(!has_shell_composition(&s.to_ascii_lowercase()), "{s:?}");
+                let lower = s.to_ascii_lowercase();
+                let first = lower.split_whitespace().next().unwrap_or("");
+                assert!(
+                    allowed_prefixes
+                        .iter()
+                        .any(|prefix| prefix.split_whitespace().next() == Some(first)),
+                    "unexpected read-only command: {s:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn migrate_runbooks_is_crash_safe_and_idempotent_after_every_step() {
+        use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
+        use orbist_store::Store;
+
+        fn test_home(dir: &Path) -> Coordinator {
+            let store = Store::open(&dir.join("orbist.redb")).expect("open store");
+            let identity = PeerIdentity {
+                node_key: NodeKey("migration-test".to_owned()),
+                tailnet_id: TailnetId("tailnet".to_owned()),
+                device_name: "home".to_owned(),
+            };
+            Coordinator::restore(identity, ([100, 64, 0, 1], 4100).into(), store)
+                .expect("restore coordinator")
+        }
+
+        for fail_step in [
+            MigrationStep::BeforeCommit,
+            MigrationStep::AfterCommitBeforeWrite,
+            MigrationStep::BeforeRename,
+            MigrationStep::AfterWrite,
+        ] {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let data = temp.path().join("data");
+            let mut home = test_home(temp.path());
+            super::super::memory::save_runbook(&mut home, ProjectId(0), "My Check", "1. ls")
+                .expect("save personal runbook");
+            super::super::memory::enable_runbook(&mut home, ProjectId(0), "My Check", false)
+                .expect("disable personal runbook");
+            super::super::memory::save_runbook(&mut home, ProjectId(7), "Proj Check", "1. pwd")
+                .expect("save project runbook");
+            super::super::memory::enable_runbook(&mut home, ProjectId(7), "Proj Check", false)
+                .expect("disable project runbook");
+
+            let mut failed_once = false;
+            let first = migrate_runbooks_to_skills_with(&mut home, &data, |step| {
+                if step == fail_step && !failed_once {
+                    failed_once = true;
+                    return Err(MemoryError::Invalid(format!("injected {step:?}")));
+                }
+                Ok(())
+            });
+            assert!(failed_once, "expected to reach {fail_step:?}");
+            assert!(first.is_err(), "expected failure at {fail_step:?}");
+
+            migrate_runbooks_to_skills(&mut home, &data).expect("retry migration");
+            assert_eq!(
+                migrate_runbooks_to_skills(&mut home, &data).expect("idempotent rerun"),
+                0
+            );
+
+            let personal_matches: Vec<_> = list_skills(&home, &data, None)
+                .expect("list personal skills")
+                .into_iter()
+                .filter(|s| s.name == "My Check")
+                .collect();
+            assert_eq!(
+                personal_matches.len(),
+                1,
+                "{fail_step:?}: {personal_matches:?}"
+            );
+            assert_eq!(personal_matches[0].slug, "my-check", "{fail_step:?}");
+            assert_eq!(personal_matches[0].project, None, "{fail_step:?}");
+            assert!(!personal_matches[0].enabled, "{fail_step:?}");
+            assert!(
+                personal_skills_dir(&data)
+                    .join("my-check")
+                    .join("SKILL.md")
+                    .is_file(),
+                "{fail_step:?}: SKILL.md should be materialized"
+            );
+            assert!(
+                !personal_skills_dir(&data).join("my-check-2").exists(),
+                "{fail_step:?}: must not create my-check-2"
+            );
+
+            let project_matches: Vec<_> = list_skills(&home, &data, Some(7))
+                .expect("list project skills")
+                .into_iter()
+                .filter(|s| s.name == "Proj Check")
+                .collect();
+            assert_eq!(
+                project_matches.len(),
+                1,
+                "{fail_step:?}: {project_matches:?}"
+            );
+            assert_eq!(project_matches[0].slug, "proj-check", "{fail_step:?}");
+            assert_eq!(project_matches[0].project, Some(7), "{fail_step:?}");
+            assert!(!project_matches[0].enabled, "{fail_step:?}");
+        }
     }
 }

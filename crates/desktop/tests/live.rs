@@ -2980,8 +2980,13 @@ fn signed_out_account_marks_credentials_expired_for_readiness() {
         true, 1, 1, &expired, 0, None, false, 1, false,
     );
     assert!(!readiness.ok);
-    assert!(readiness.issues[0].message.contains(&listed[0].id()));
-    assert!(readiness.issues[0].message.contains("Sign in again"));
+    assert_eq!(
+        readiness.issues[0].kind,
+        orbist_desktop::sources::ProjectReadinessIssueKind::ExpiredCredentials {
+            accounts: vec![listed[0].id()],
+        }
+    );
+    assert_eq!(readiness.issues[0].recovery_target, "accounts");
 }
 
 #[test]

@@ -80,7 +80,7 @@ pub enum ProjectReadinessIssueKind {
     MissingFolder,
     MissingRepository,
     NoAccounts,
-    ExpiredCredentials,
+    ExpiredCredentials { accounts: Vec<String> },
     NoEligibleComputer,
     PinnedWorkerUnavailable,
     UnsetCostCap,
@@ -89,10 +89,21 @@ pub enum ProjectReadinessIssueKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectReadinessIssue {
     pub kind: ProjectReadinessIssueKind,
-    pub message: String,
-    pub detail: Option<String>,
-    pub recovery_label: String,
     pub recovery_target: &'static str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SkillsFolderNote {
+    Ready,
+    OpenerFailed { program: String, error: String },
+    Message(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkillsFolderOutcome {
+    pub path: String,
+    pub opened: bool,
+    pub note: Option<SkillsFolderNote>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,63 +130,43 @@ pub fn evaluate_project_readiness(
     if !folder_exists {
         issues.push(ProjectReadinessIssue {
             kind: ProjectReadinessIssueKind::MissingFolder,
-            message: "Project folder is missing or unreadable".to_owned(),
-            detail: None,
-            recovery_label: "Fix folder".to_owned(),
             recovery_target: "folder",
         });
     }
     if !local_only && repo_count == 0 {
         issues.push(ProjectReadinessIssue {
             kind: ProjectReadinessIssueKind::MissingRepository,
-            message: "No Git repository configured for delivery".to_owned(),
-            detail: None,
-            recovery_label: "Add repository".to_owned(),
             recovery_target: "repository",
         });
     }
     if accounts == 0 {
         issues.push(ProjectReadinessIssue {
             kind: ProjectReadinessIssueKind::NoAccounts,
-            message: "No AI account connected for this project".to_owned(),
-            detail: None,
-            recovery_label: "Open Accounts".to_owned(),
             recovery_target: "accounts",
         });
     }
     if !expired_accounts.is_empty() {
-        let names = expired_accounts.join(", ");
         issues.push(ProjectReadinessIssue {
-            kind: ProjectReadinessIssueKind::ExpiredCredentials,
-            message: format!("Credentials expired for {names}. Sign in again in Accounts."),
-            detail: Some(names),
-            recovery_label: "Sign in again".to_owned(),
+            kind: ProjectReadinessIssueKind::ExpiredCredentials {
+                accounts: expired_accounts.to_vec(),
+            },
             recovery_target: "accounts",
         });
     }
     if cost_limit == 1 && cap.is_none() {
         issues.push(ProjectReadinessIssue {
             kind: ProjectReadinessIssueKind::UnsetCostCap,
-            message: "Own cost limit is selected without a cap amount".to_owned(),
-            detail: None,
-            recovery_label: "Set cap".to_owned(),
             recovery_target: "cap",
         });
     }
     if pinned_unavailable {
         issues.push(ProjectReadinessIssue {
             kind: ProjectReadinessIssueKind::PinnedWorkerUnavailable,
-            message: "Pinned computer is unavailable or not eligible".to_owned(),
-            detail: None,
-            recovery_label: "Open Devices".to_owned(),
             recovery_target: "devices",
         });
     } else if !local_only && eligible_computers == 0 {
         issues.push(ProjectReadinessIssue {
             kind: ProjectReadinessIssueKind::NoEligibleComputer,
-            message: "No eligible computer available for this project".to_owned(),
-            detail: None,
-            recovery_label: "Open Devices".to_owned(),
             recovery_target: "devices",
         });
     }
@@ -1148,9 +1139,13 @@ pub trait RunbookSource {
         orbist_trace::skip!("Default source cannot delete skills");
         Err("Skills cannot be deleted on this source".to_owned())
     }
-    fn open_skills_folder(&self) -> Result<(String, bool, Option<String>), String> {
+    fn open_skills_folder(&self) -> Result<SkillsFolderOutcome, String> {
         orbist_trace::skip!("Default source exposes the folder path without spawning");
-        Ok((self.skills_folder(), false, Some("Folder ready".to_owned())))
+        Ok(SkillsFolderOutcome {
+            path: self.skills_folder(),
+            opened: false,
+            note: Some(SkillsFolderNote::Ready),
+        })
     }
     fn proposal(&self) -> Option<Vec<Fact>>;
     fn approve_proposal(&self, wording: Option<&str>);
@@ -1585,14 +1580,10 @@ mod readiness_tests {
         assert_eq!(expired_check.issues.len(), 1);
         assert_eq!(
             expired_check.issues[0].kind,
-            ProjectReadinessIssueKind::ExpiredCredentials
+            ProjectReadinessIssueKind::ExpiredCredentials {
+                accounts: vec!["Fake · Expired".to_owned()],
+            }
         );
-        assert_eq!(
-            expired_check.issues[0].detail.as_deref(),
-            Some("Fake · Expired")
-        );
-        assert!(expired_check.issues[0].message.contains("Fake · Expired"));
-        assert!(expired_check.issues[0].message.contains("Sign in again"));
         assert_eq!(expired_check.issues[0].recovery_target, "accounts");
 
         let no_workers = evaluate_project_readiness(true, 1, 1, &[], 0, None, false, 0, false);

@@ -3578,7 +3578,7 @@ impl RunbookSource for Home {
         }
     }
 
-    fn open_skills_folder(&self) -> Result<(String, bool, Option<String>), String> {
+    fn open_skills_folder(&self) -> Result<crate::sources::SkillsFolderOutcome, String> {
         orbist_trace::skip!("Folder opening is handled by the local coordinator");
         match self.link.request(LocalRequest::OpenSkillsFolder)? {
             LocalReply::Output(value) => {
@@ -3591,11 +3591,26 @@ impl RunbookSource for Home {
                     .get("opened")
                     .and_then(serde_json::Value::as_bool)
                     .unwrap_or(false);
-                let note = value
-                    .get("note")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_owned);
-                Ok((path, opened, note))
+                let note = match value.get("reason").and_then(serde_json::Value::as_str) {
+                    Some("folder_ready") => Some(crate::sources::SkillsFolderNote::Ready),
+                    Some("opener_failed") => Some(crate::sources::SkillsFolderNote::OpenerFailed {
+                        program: value
+                            .get("program")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                        error: value
+                            .get("error")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                    }),
+                    _ => value
+                        .get("note")
+                        .and_then(serde_json::Value::as_str)
+                        .map(|text| crate::sources::SkillsFolderNote::Message(text.to_owned())),
+                };
+                Ok(crate::sources::SkillsFolderOutcome { path, opened, note })
             }
             LocalReply::Refused { reason } => Err(reason),
             _ => Err("Unexpected reply while opening skills folder".to_owned()),

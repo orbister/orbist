@@ -768,6 +768,19 @@ fn skills_folder_command(platform: work::Platform, absolute_dir: &Path) -> std::
     command
 }
 
+fn spawn_and_reap(
+    command: &mut std::process::Command,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    orbist_trace::skip!("Spawns a file manager child and reaps it on a background thread");
+    let mut child = command.spawn()?;
+    std::thread::Builder::new()
+        .name("orbist-skills-open-wait".into())
+        .stack_size(64 * 1024)
+        .spawn(move || {
+            drop(child.wait());
+        })
+}
+
 fn open_skills_folder_with(
     data: &Path,
     platform: work::Platform,
@@ -779,7 +792,12 @@ fn open_skills_folder_with(
     let path = abs_dir.to_string_lossy().into_owned();
     if disabled {
         orbist_trace::event!("skills.folder_opened", "spawned": false);
-        return Ok(json!({ "path": path, "opened": false, "note": "Folder ready" }));
+        return Ok(json!({
+            "path": path,
+            "opened": false,
+            "reason": "folder_ready",
+            "note": "Folder ready",
+        }));
     }
     let program = skills_folder_program(platform);
     let mut command = skills_folder_command(platform, &abs_dir);
@@ -790,10 +808,14 @@ fn open_skills_folder_with(
         }
         Err(err) => {
             orbist_trace::event!("skills.folder_opened", "spawned": false);
+            let error = err.to_string();
             Ok(json!({
                 "path": path,
                 "opened": false,
-                "note": format!("Could not open file manager ({program}): {err}")
+                "reason": "opener_failed",
+                "program": program,
+                "error": error,
+                "note": format!("Could not open file manager ({program}): {error}"),
             }))
         }
     }
@@ -803,7 +825,7 @@ fn open_skills_folder(data: &Path) -> Result<Value, String> {
     orbist_trace::skip!("Delegates to open_skills_folder_with which traces the open outcome");
     let disabled = cfg!(test) || std::env::var_os("ORBIST_DISABLE_SYSTEM_OPEN").is_some();
     open_skills_folder_with(data, work::Platform::current(), disabled, |command| {
-        command.spawn().map(drop)
+        spawn_and_reap(command).map(drop)
     })
 }
 
@@ -2121,6 +2143,7 @@ mod tests {
             json!({
                 "path": expected_dir.to_string_lossy(),
                 "opened": false,
+                "reason": "folder_ready",
                 "note": "Folder ready",
             })
         );
@@ -2146,10 +2169,91 @@ mod tests {
             assert_eq!(reply["path"], json!(expected_dir.to_string_lossy()));
             assert_eq!(reply["opened"], json!(false));
             let note = reply["note"].as_str().ok_or("missing note")?;
+            assert_eq!(reply["reason"], json!("opener_failed"));
+            assert_eq!(reply["program"], json!(expected_program));
+            assert_eq!(reply["error"], json!("missing opener"));
             assert!(note.contains("Could not open file manager"), "{note}");
             assert!(note.contains(expected_program), "{note}");
             assert!(note.contains("missing opener"), "{note}");
         }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn real_skills_folder_opener_runs_stub_from_path_and_reaps_child()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        if let (Some(data), Some(out)) = (
+            std::env::var_os("ORBIST_REAL_OPENER_DATA"),
+            std::env::var_os("ORBIST_REAL_OPENER_OUT"),
+        ) {
+            let mut reaper = None;
+            let reply = open_skills_folder_with(
+                Path::new(&data),
+                work::Platform::current(),
+                false,
+                |command| {
+                    command.env("ORBIST_STUB_OUT", &out);
+                    reaper = Some(spawn_and_reap(command)?);
+                    Ok(())
+                },
+            )?;
+            assert_eq!(reply["opened"], json!(true));
+            let handle = reaper.ok_or("missing reaper handle")?;
+            handle.join().map_err(|_| "reaper thread panicked")?;
+            return Ok(());
+        }
+
+        let temp = tempfile::tempdir()?;
+        let bin = temp.path().join("bin");
+        std::fs::create_dir_all(&bin)?;
+        let program = skills_folder_program(work::Platform::current());
+        let stub = bin.join(program);
+        std::fs::write(
+            &stub,
+            "#!/bin/sh\nprintf '%s' \"$1\" > \"$ORBIST_STUB_OUT\"\n",
+        )?;
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))?;
+        let data = temp.path().join("-skills with spaces");
+        let expected_dir = std::path::absolute(data.join("skills"))?;
+        let out = temp.path().join("arg.txt");
+
+        let status = std::process::Command::new(std::env::current_exe()?)
+            .arg("--exact")
+            .arg("settings::tests::real_skills_folder_opener_runs_stub_from_path_and_reaps_child")
+            .env("PATH", &bin)
+            .env("ORBIST_REAL_OPENER_DATA", &data)
+            .env("ORBIST_REAL_OPENER_OUT", &out)
+            .env_remove("ORBIST_DISABLE_SYSTEM_OPEN")
+            .status()?;
+        assert!(status.success(), "child opener test failed: {status}");
+        let recorded = std::fs::read_to_string(&out)?;
+        assert_eq!(recorded, expected_dir.to_string_lossy());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn real_skills_folder_opener_reaps_child_on_windows() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let temp = tempfile::tempdir()?;
+        let out = temp.path().join("arg.txt");
+        let data = temp.path().join("-skills with spaces");
+        let expected_dir = std::path::absolute(data.join("skills"))?;
+        std::fs::create_dir_all(&expected_dir)?;
+        let mut command = std::process::Command::new("cmd");
+        command
+            .arg("/C")
+            .arg("echo %~1>%ORBIST_STUB_OUT%")
+            .arg(&expected_dir)
+            .env("ORBIST_STUB_OUT", &out);
+        let handle = spawn_and_reap(&mut command)?;
+        handle.join().map_err(|_| "reaper thread panicked")?;
+        assert!(out.is_file());
+        let command = skills_folder_command(work::Platform::Windows, &expected_dir);
+        assert_eq!(command.get_program(), std::ffi::OsStr::new("explorer"));
         Ok(())
     }
 

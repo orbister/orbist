@@ -472,11 +472,14 @@ fn skills_folder_error_is_visible_on_desktop(cx: &mut TestAppContext) {
     let workspace = FixtureWorkspace::every_state();
     workspace
         .settings_data
-        .set_open_skills_folder_result(Some(Ok((
-            "~/.local/state/orbist/skills".to_owned(),
-            false,
-            Some("Could not open file manager (xdg-open): missing opener".to_owned()),
-        ))));
+        .set_open_skills_folder_result(Some(Ok(orbist_desktop::sources::SkillsFolderOutcome {
+            path: "~/.local/state/orbist/skills".to_owned(),
+            opened: false,
+            note: Some(orbist_desktop::sources::SkillsFolderNote::OpenerFailed {
+                program: "xdg-open".to_owned(),
+                error: "missing opener".to_owned(),
+            }),
+        })));
     let (_shell, cx) = open_settings(cx, workspace, SettingsTab::Runbooks);
     click(cx, "Open folder");
     assert_seen(
@@ -489,7 +492,7 @@ fn skills_folder_error_is_visible_on_desktop(cx: &mut TestAppContext) {
 fn every_skills_control_works_or_explains_itself_without_an_account(cx: &mut TestAppContext) {
     let workspace = FixtureWorkspace::every_state();
     workspace.settings_data.clear_accounts();
-    assert!(workspace.settings_data.intelligence().accounts.is_empty());
+    assert_eq!(workspace.settings_data.intelligence().accounts, Vec::new());
     let (shell, cx) = open_settings(cx, workspace, SettingsTab::Runbooks);
     cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2800.0)));
     assert_eq!(
@@ -664,7 +667,7 @@ fn expired_credentials_show_what_expired_and_how_to_fix_it(cx: &mut TestAppConte
     workspace.settings_data.expire_account("Claude", "Personal");
     let (shell, cx) = open_settings(cx, workspace, SettingsTab::Projects);
     cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
-    assert_seen(cx, &["1 issue(s)"]);
+    assert_seen(cx, &["1 issue"]);
 
     click(cx, "orbist: Open");
     click(cx, "Validate project");

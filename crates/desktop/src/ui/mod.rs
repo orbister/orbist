@@ -2619,10 +2619,26 @@ impl Shell {
             Intent::OpenSkillsFolder => {
                 orbist_trace::event!("desktop.skills_folder_opened");
                 match self.sources().open_skills_folder() {
-                    Ok((path, opened, note)) => {
+                    Ok(outcome) => {
+                        let path = outcome.path;
+                        let opened = outcome.opened;
                         let message = if opened {
                             tr!("Opened {path}", path = path)
-                        } else if let Some(note) = note {
+                        } else if let Some(note) = outcome.note {
+                            let note = match note {
+                                crate::sources::SkillsFolderNote::Ready => {
+                                    tr!("Folder ready").to_owned()
+                                }
+                                crate::sources::SkillsFolderNote::OpenerFailed {
+                                    program,
+                                    error,
+                                } => tr!(
+                                    "Could not open file manager ({program}): {error}",
+                                    program = program,
+                                    error = error
+                                ),
+                                crate::sources::SkillsFolderNote::Message(text) => text,
+                            };
                             tr!("{note}: {path}", note = note, path = path)
                         } else {
                             tr!("Skills folder: {path}", path = path)

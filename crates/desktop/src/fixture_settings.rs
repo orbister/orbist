@@ -18,7 +18,7 @@ use crate::sources::{
     Trace, Turn, UsageBoard, UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
 };
 
-type SkillsFolderOutcome = Result<(String, bool, Option<String>), String>;
+type SkillsFolderResult = Result<crate::sources::SkillsFolderOutcome, String>;
 
 pub struct FixtureSettings {
     pub fleet: RefCell<fleet::View>,
@@ -38,7 +38,7 @@ pub struct FixtureSettings {
     secrets: RefCell<SecretBoard>,
     pub end_access_error: RefCell<Option<String>>,
     pub device_config_supported: std::cell::Cell<bool>,
-    pub open_skills_folder_result: RefCell<Option<SkillsFolderOutcome>>,
+    pub open_skills_folder_result: RefCell<Option<SkillsFolderResult>>,
     integrations: RefCell<Vec<Integration>>,
     panels: RefCell<Vec<PanelEntry>>,
     runbooks: RefCell<Vec<Runbook>>,
@@ -464,7 +464,7 @@ impl FixtureSettings {
         self.intelligence.borrow_mut().accounts.clear();
     }
 
-    pub fn set_open_skills_folder_result(&self, result: Option<SkillsFolderOutcome>) {
+    pub fn set_open_skills_folder_result(&self, result: Option<SkillsFolderResult>) {
         orbist_trace::skip!("Injects fixture skills folder opener outcome for tests");
         *self.open_skills_folder_result.borrow_mut() = result;
     }
@@ -1855,12 +1855,16 @@ impl RunbookSource for FixtureSettings {
         orbist_trace::skip!("Fixture personal skills folder path");
         "~/.local/state/orbist/skills".to_owned()
     }
-    fn open_skills_folder(&self) -> Result<(String, bool, Option<String>), String> {
+    fn open_skills_folder(&self) -> Result<crate::sources::SkillsFolderOutcome, String> {
         orbist_trace::skip!("Returns injected fixture folder outcome or default ready notice");
         if let Some(result) = self.open_skills_folder_result.borrow().clone() {
             return result;
         }
-        Ok((self.skills_folder(), false, Some("Folder ready".to_owned())))
+        Ok(crate::sources::SkillsFolderOutcome {
+            path: self.skills_folder(),
+            opened: false,
+            note: Some(crate::sources::SkillsFolderNote::Ready),
+        })
     }
     fn copy_runbook(&self, name: &str) {
         orbist_trace::skip!("Preview copies are confined to the fixture");
