@@ -4960,7 +4960,7 @@ impl Render for Shell {
                             shell.rendered_once.set(true);
                         });
                     },
-                    |_, _, _, _| {},
+                    |_, (), _, _| {},
                 )
                 .absolute()
                 .w(px(0.0))
