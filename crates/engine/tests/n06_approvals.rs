@@ -214,6 +214,53 @@ mod recovery {
     }
 
     #[test]
+    fn partial_cost_holds_and_one_allowance_cannot_be_replayed() {
+        with_run("partial-charge", |setup, mut coord, task| {
+            budget(&mut coord, None, Some(100));
+            for amount in [60, 110] {
+                desktop::observation(
+                    &mut coord,
+                    task,
+                    &execution::limits::Observation::Spend(5, Some(amount)),
+                )
+                .unwrap();
+                assert_eq!(
+                    desktop::monitor_budget(&mut coord, task).unwrap(),
+                    amount >= 100
+                );
+            }
+            desktop::settle_run(
+                &mut coord,
+                setup,
+                task,
+                Err(execution::DriveError::Io(std::io::Error::other("stopped"))),
+            )
+            .unwrap();
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            let db = &mut Journal(&mut coord);
+            assert!(execution::limits::allow_more(db, task, 100, 110).unwrap());
+            assert!(!execution::limits::allow_more(db, task, 100, 110).unwrap());
+            assert_eq!(
+                execution::limits::budget(db, task)
+                    .unwrap()
+                    .unwrap()
+                    .remaining(),
+                100
+            );
+            assert_eq!(
+                execution::limits::policy(db, "other")
+                    .unwrap()
+                    .ask_above_micros,
+                Some(100)
+            );
+            assert_eq!(
+                desktop::prepare_runs(&mut coord, setup).unwrap()[0].task,
+                task
+            );
+        });
+    }
+
+    #[test]
     fn unrelated_unknown_usage_does_not_block_another_task() {
         with_run("budget-isolation", |setup, mut coord, first| {
             budget(&mut coord, None, Some(100));
