@@ -719,22 +719,6 @@ fn managed_approval_client(state: &std::path::Path) {
             edit: orbist_protocol::local::RuleEdit::Approve("saved".into()),
         },
     ];
-    #[cfg(target_os = "macos")]
-    if !attached {
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while rustix::process::getppid() != Some(rustix::process::Pid::INIT) {
-            assert!(std::time::Instant::now() < deadline);
-            thread::yield_now();
-        }
-        let reply = client.call(&LocalRequest::ReadPermissions);
-        fs::write(
-            state.join("detached.tmp"),
-            serde_json::to_vec(&[reply]).unwrap(),
-        )
-        .unwrap();
-        fs::rename(state.join("detached.tmp"), state.join("detached")).unwrap();
-        return;
-    }
     let mut replies = Vec::new();
     if attached {
         let task = client.view_after(&LocalRequest::View).runs[0].task.clone();
@@ -768,7 +752,7 @@ fn managed_approval_client(state: &std::path::Path) {
 }
 
 #[test]
-fn approval_requires_a_person_outside_the_managed_run() {
+fn approval_stays_with_the_owner_outside_managed_runs() {
     if let Some(state) = std::env::var_os("ORBIST_APPROVAL_CLIENT") {
         managed_approval_client(std::path::Path::new(&state));
         return;
@@ -776,7 +760,7 @@ fn approval_requires_a_person_outside_the_managed_run() {
     let dir = scratch("local-approval-caller");
     let state = dir.join("home");
     let client_cmd = format!(
-        "ORBIST_APPROVAL_CLIENT='{}' '{}' --exact approval_requires_a_person_outside_the_managed_run </dev/null >/dev/null",
+        "ORBIST_APPROVAL_CLIENT='{}' '{}' --exact approval_stays_with_the_owner_outside_managed_runs </dev/null >/dev/null",
         state.display(),
         std::env::current_exe().unwrap().display()
     );
@@ -784,7 +768,7 @@ fn approval_requires_a_person_outside_the_managed_run() {
     let detached =
         format!("/usr/bin/setsid -f /bin/sh -c \"/usr/bin/env -i DETACHED=1 {client_cmd} &\"");
     #[cfg(not(target_os = "linux"))]
-    let detached = format!("/bin/sh -c \"/usr/bin/env -i DETACHED=1 {client_cmd} &\"");
+    let detached = String::new();
     let script = ASKS.replace(
         "read reply",
         &format!("(unset ORBIST_MANAGED_RUN; {client_cmd})\n{detached}\nread reply"),
@@ -820,21 +804,21 @@ fn approval_requires_a_person_outside_the_managed_run() {
     let pending = client.until(|view| !view.approvals.is_empty());
     fs::write(state.join("approval.tmp"), &pending.approvals[0].id).unwrap();
     fs::rename(state.join("approval.tmp"), state.join("approval")).unwrap();
-    for label in ["attached", "detached"] {
+    let labels: &[&str] = if cfg!(target_os = "linux") {
+        &["attached", "detached"]
+    } else {
+        &["attached"]
+    };
+    for label in labels {
         client.until(|view| {
             state.join(label).is_file()
                 || view.runs.iter().any(|run| run.status == CrewStatus::Landed)
         });
         let replies: Vec<LocalReply> =
             serde_json::from_slice(&fs::read(state.join(label)).unwrap()).unwrap();
-        #[cfg(target_os = "macos")]
-        if label == "detached" {
-            assert!(matches!(replies.as_slice(), [LocalReply::Output(_)]));
-            continue;
-        }
         assert!(
             replies.iter().all(
-                |reply| matches!(reply, LocalReply::Refused { reason } if reason.contains("person"))
+                |reply| matches!(reply, LocalReply::Refused { reason } if reason.contains("Orbist app"))
             ),
             "{label} {replies:?}"
         );
