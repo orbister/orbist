@@ -206,6 +206,28 @@ fn refused(reason: &impl ToString) -> LocalReply {
     }
 }
 
+fn agent_evidence(home: &mut Coordinator, request: LocalRequest) -> LocalReply {
+    orbist_trace::skip!("The engine records whether the reported check matches");
+    let LocalRequest::RecordEvidence {
+        task,
+        criterion,
+        check,
+        finish: false,
+    } = request
+    else {
+        return LocalReply::Refused {
+            reason: "A person must do this in the Orbist app.".into(),
+        };
+    };
+    done(work::report_evidence(
+        home,
+        &TaskId(task),
+        criterion.as_deref(),
+        check.as_deref(),
+        true,
+    ))
+}
+
 fn done<E: ToString>(outcome: Result<(), E>) -> LocalReply {
     outcome.map_or_else(|error| refused(&error), |()| LocalReply::Done)
 }
@@ -1005,18 +1027,9 @@ impl Service {
                     refused(&"Unknown browser task")
                 }
             }
-            LocalRequest::RecordEvidence {
-                task,
-                criterion,
-                check,
-                finish: false,
-            } if caller.managed => done(work::report_evidence(
-                home,
-                &TaskId(task),
-                criterion.as_deref(),
-                check.as_deref(),
-                true,
-            )),
+            request @ LocalRequest::RecordEvidence { .. } if caller.managed => {
+                agent_evidence(home, request)
+            }
             LocalRequest::SteerRun { .. } => refused(&"Steering needs a delivery key"),
             LocalRequest::System1Hook { event } if event.harness == "mcp" => self
                 .proxies

@@ -137,15 +137,50 @@ pub fn start_with_cloud(
         None
     };
     orbist_trace::event!("headless.started", "command": mode, "standalone": standalone);
-    let ran = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .map_err(|error| ("runtime", error.to_string()))
-        .and_then(|runtime| {
-            runtime
-                .block_on(run::run(cli, service_prefix, restart, open_cloud))
-                .map_err(|error| ((&error).into(), error.to_string()))
-        });
+    #[cfg(target_os = "linux")]
+    let node = matches!(
+        cli.command,
+        args::Command::Coordinator { .. }
+            | args::Command::Worker { .. }
+            | args::Command::Standby(_)
+            | args::Command::Witness(_)
+    );
+    let run = move || {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| ("runtime", error.to_string()))
+            .and_then(|runtime| {
+                runtime
+                    .block_on(run::run(cli, service_prefix, restart, open_cloud))
+                    .map_err(|error| ((&error).into(), error.to_string()))
+            })
+    };
+    #[cfg(target_os = "linux")]
+    let ran = if node {
+        std::thread::scope(|scope| {
+            let (done, exit) = std::sync::mpsc::channel::<()>();
+            let worker = scope.spawn(move || {
+                let _signal = done;
+                run()
+            });
+            while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                exit.recv_timeout(std::time::Duration::from_secs(1))
+            {
+                if orbist_engine::execution::reap_orphans().is_err() {
+                    orbist_trace::event!("approval.protection_unavailable", "layer": "orphan_reaper");
+                    break;
+                }
+            }
+            worker
+                .join()
+                .unwrap_or_else(|error| std::panic::resume_unwind(error))
+        })
+    } else {
+        run()
+    };
+    #[cfg(not(target_os = "linux"))]
+    let ran = run();
     match ran {
         Ok(()) => {
             orbist_trace::event!("headless.finished", "command": mode);

@@ -46,6 +46,7 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 rustix = { version = "1", features = ["fs", "process", "event"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+nix = { version = "0.31", features = ["signal"] }
 secret-service = "5"
 zbus = "5"
 zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }

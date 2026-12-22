@@ -66,9 +66,9 @@ serde_json = "1"
 tar = "0.4"
 
 [target."cfg(unix)".dependencies]
-rustix = { version = "1", features = ["process", "fs", "pty", "termios", "net"] }
+rustix = { version = "1", features = ["process", "fs", "pty", "termios", "net", "event"] }
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 nix = { version = "0.31", features = ["socket"] }
 
 [target."cfg(windows)".dependencies]

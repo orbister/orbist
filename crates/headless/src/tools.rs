@@ -490,6 +490,14 @@ fn launch_or_plan(
     launch(home, agent, &task, &wanted.criteria)
 }
 
+fn require_scope(home: &Coordinator, agent: &str, task: &str) -> Result<(), String> {
+    if !desktop::fleet::may_direct(home, agent, task).map_err(text)? {
+        orbist_trace::event!("tool.delegation_refused");
+        return Err("Task outside your delegation".into());
+    }
+    Ok(())
+}
+
 fn assign(home: &mut Coordinator, wanted: &Assign) -> Result<Value, String> {
     orbist_trace::event!("tool.assignment_requested");
     known(home, &wanted.task)?;
@@ -640,10 +648,15 @@ pub(crate) fn act(
             let wanted: Status = read(arguments)?;
             known(home, wanted.task.as_deref().unwrap_or(agent)).map(|(_, crew)| crew)
         }
-        "task_assign" => assign(home, &read(arguments)?),
+        "task_assign" => {
+            let wanted: Assign = read(arguments)?;
+            require_scope(home, agent, &wanted.task)?;
+            assign(home, &wanted)
+        }
         "crew_launch" => launch_or_plan(home, agent, read(arguments)?),
         "crew_steer" => {
             let wanted: Steer = read(arguments)?;
+            require_scope(home, agent, &wanted.task)?;
             let captain = home.identity().clone();
             let task = TaskId(wanted.task);
             let generation = match wanted.generation {
@@ -701,6 +714,57 @@ mod tests {
     use orbist_store::Store;
 
     use super::*;
+
+    #[test]
+    fn crew_can_direct_only_their_own_task_and_children() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let folder = tempfile::tempdir()?;
+        let mut home = open_coordinator(&folder.path().join("scope.redb"))?;
+        let mut submit = |id: &str| {
+            work::submit(
+                &mut home,
+                PRINCIPAL,
+                &Command::Ask {
+                    request: RequestId(id.into()),
+                    target: NavigationTarget::Global,
+                    capture: Capture::Typed(id.into()),
+                },
+            )
+            .unwrap()
+            .unwrap()
+            .task
+            .0
+        };
+        let mate = submit("mate");
+        let agent = submit("agent");
+        let other = submit("other");
+        let child = submit("child");
+        desktop::fleet::delegate(&mut home, &mate, &agent, "ready")?;
+        desktop::fleet::delegate(&mut home, &mate, &other, "ready")?;
+        desktop::fleet::delegate(&mut home, &agent, &child, "ready")?;
+        for target in [&other, &mate] {
+            for (name, args) in [
+                ("crew_steer", json!({"task":target,"message":"adjust"})),
+                ("task_assign", json!({"task":target,"worker":"desk"})),
+            ] {
+                assert_eq!(
+                    act(&mut home, &agent, name, args),
+                    Err("Task outside your delegation".into())
+                );
+            }
+            assert!(work::pending(&home, &TaskId(target.clone()))?.is_empty());
+        }
+        for (who, target) in [(&agent, &agent), (&agent, &child), (&mate, &other)] {
+            act(
+                &mut home,
+                who,
+                "crew_steer",
+                json!({"task":target,"message":"adjust"}),
+            )?;
+            assert_eq!(work::pending(&home, &TaskId(target.clone()))?.len(), 1);
+        }
+        Ok(())
+    }
 
     #[test]
     fn the_first_mate_steers_a_live_task_and_a_stale_correction_is_refused() {

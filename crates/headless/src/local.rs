@@ -13,7 +13,7 @@ use windows as platform;
 use std::{io, path::Path};
 
 use crate::service::cloud::Caller;
-use orbist_engine::execution::{LocalPeer, local_instance, local_peer};
+use orbist_engine::execution::{LocalPeer, PeerIssue, local_instance, local_peer};
 use orbist_protocol::local::{LocalAccess, LocalOperation};
 use orbist_protocol::{LocalReply, LocalRequest, LocalView};
 use tokio::{
@@ -146,10 +146,35 @@ pub(crate) async fn dispatch(
 trait LocalStream: AsyncRead + AsyncWrite + Unpin {
     fn pid(&self) -> Option<u32>;
 
+    #[cfg(target_os = "linux")]
+    fn peer_handle(&self) -> io::Result<Option<std::os::fd::OwnedFd>> {
+        orbist_trace::skip!("In-memory test streams are local to the service");
+        Ok(None)
+    }
+
     async fn receive(&mut self, buf: &mut [u8], _peer: Option<u32>) -> io::Result<bool> {
         orbist_trace::skip!("Only Linux can attach writer credentials to each received chunk");
         self.read_exact(buf).await?;
         Ok(true)
+    }
+}
+
+fn refusal(peer: &LocalPeer) -> &'static str {
+    orbist_trace::skip!("Pure recovery guidance without process details");
+    match peer {
+        LocalPeer::Unknown(PeerIssue::Parent) => {
+            "Orbist cannot read a parent process. Open the Orbist app from your desktop and retry in person."
+        }
+        LocalPeer::Unknown(PeerIssue::Sandbox) => {
+            "A sandbox may hide the caller. Retry in person in the installed Orbist app outside the sandbox."
+        }
+        LocalPeer::Unknown(PeerIssue::Session) => {
+            "Orbist cannot confirm this Windows session. For elevated or SSH sessions, retry in person in the Orbist app on your regular desktop."
+        }
+        LocalPeer::Unknown(PeerIssue::Identity) => {
+            "Orbist cannot confirm the caller. Reconnect or retry in person in the Orbist app."
+        }
+        _ => "A person must do this in the Orbist app.",
     }
 }
 
@@ -197,7 +222,7 @@ fn restrict_view(view: &mut LocalView) {
     *view = LocalView {
         runs,
         selected: orbist_domain::projects::NavigationTarget::Global,
-        fleet: Default::default(),
+        fleet: orbist_protocol::fleet::View::default(),
         cloud: None,
         mates: vec![],
         cards: vec![],
@@ -263,18 +288,106 @@ fn restrict_read(operation: LocalOperation, reply: &mut LocalReply) {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn alive(handle: &io::Result<Option<std::os::fd::OwnedFd>>) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    orbist_trace::skip!("Check peer lifetime without reading process information");
+    match handle {
+        Ok(Some(fd)) => matches!(
+            poll(
+                &mut [PollFd::new(fd, PollFlags::IN)],
+                Some(&Timespec::default())
+            ),
+            Ok(0)
+        ),
+        Ok(None) => true,
+        Err(_) => false,
+    }
+}
+
+struct CachedPeer {
+    instance: (u32, u64),
+    at: std::time::Instant,
+    peer: LocalPeer,
+}
+
+impl CachedPeer {
+    fn valid(&self, instance: (u32, u64), access: LocalAccess, now: std::time::Instant) -> bool {
+        orbist_trace::skip!("Only consecutive inspection requests can share a process lookup");
+        access == LocalAccess::Read
+            && self.instance == instance
+            && now.duration_since(self.at) < std::time::Duration::from_millis(200)
+    }
+}
+
 async fn identify(
     stream: &impl LocalStream,
     original: Option<(u32, u64)>,
     bound: bool,
+    access: LocalAccess,
+    cache: &mut Option<CachedPeer>,
 ) -> LocalPeer {
     orbist_trace::skip!("Read caller metadata on a blocking worker without tracing it");
     let Some(peer) = original.filter(|(id, _)| bound && stream.pid() == Some(*id)) else {
-        return LocalPeer::Unknown;
+        *cache = None;
+        #[cfg(windows)]
+        if bound && original.is_none() {
+            return LocalPeer::Unknown(PeerIssue::Session);
+        }
+        return LocalPeer::Unknown(PeerIssue::Identity);
     };
-    tokio::task::spawn_blocking(move || local_peer(peer))
-        .await
-        .unwrap_or(LocalPeer::Unknown)
+    let prior = cache.take();
+    let (result, checked) = tokio::task::spawn_blocking(move || {
+        let now = std::time::Instant::now();
+        if let Some(entry) = prior
+            && entry.valid(peer, access, now)
+            && local_instance(peer.0) == Some(peer)
+        {
+            return (entry.peer, entry.at);
+        }
+        (local_peer(peer), now)
+    })
+    .await
+    .unwrap_or_else(|_| {
+        (
+            LocalPeer::Unknown(PeerIssue::Identity),
+            std::time::Instant::now(),
+        )
+    });
+    if access == LocalAccess::Read {
+        *cache = Some(CachedPeer {
+            instance: peer,
+            at: checked,
+            peer: result.clone(),
+        });
+    }
+    result
+}
+
+async fn watch_views(
+    mut stream: impl LocalStream,
+    calls: &mpsc::Sender<Call>,
+    views: &mut watch::Receiver<LocalView>,
+    peer: LocalPeer,
+) {
+    orbist_trace::skip!("Refresh inspection projection after each confirmed view change");
+    let _present = crate::peers::local();
+    loop {
+        let mut view = views.borrow_and_update().clone();
+        if confirm_output(calls, view.fleet.authority, Caller::owner())
+            .await
+            .is_err()
+        {
+            return;
+        }
+        if peer != LocalPeer::Owner {
+            restrict_view(&mut view);
+        }
+        let sent = write(&mut stream, &LocalReply::View(Box::new(view))).await;
+        if sent.is_err() || views.changed().await.is_err() {
+            return;
+        }
+    }
 }
 
 async fn serve(
@@ -283,6 +396,9 @@ async fn serve(
     mut views: Option<watch::Receiver<LocalView>>,
 ) {
     orbist_trace::skip!("Dispatch traces approved requests and this boundary traces refusals");
+    #[cfg(target_os = "linux")]
+    let handle = stream.peer_handle();
+    let mut cache = None;
     let pid = stream.pid();
     let original = tokio::task::spawn_blocking(move || pid.and_then(local_instance))
         .await
@@ -293,9 +409,15 @@ async fn serve(
         let Ok(mut bound) = stream.receive(&mut length, pid).await else {
             return;
         };
+        #[cfg(target_os = "linux")]
+        {
+            bound &= alive(&handle);
+        }
         let size = u32::from_be_bytes(length);
         if size == trace::HANDSHAKE_SENTINEL {
-            if identify(&stream, original, bound).await == LocalPeer::Owner {
+            if identify(&stream, original, bound, LocalAccess::OwnerOnly, &mut cache).await
+                == LocalPeer::Owner
+            {
                 trace::serve(stream, calls).await;
             } else {
                 orbist_trace::event!("approval.local_refused", "operation": "trace");
@@ -316,12 +438,17 @@ async fn serve(
         let Ok(request) = serde_json::from_slice::<LocalRequest>(&body) else {
             return;
         };
-        let peer = identify(&stream, original, bound).await;
+        #[cfg(target_os = "linux")]
+        {
+            bound &= alive(&handle);
+        }
+        let operation = LocalOperation::from(&request);
+        let peer = identify(&stream, original, bound, operation.access(), &mut cache).await;
         if !permits(&peer, &request) {
             let operation: &'static str = (&request).into();
-            orbist_trace::event!("approval.local_refused", "operation": operation, "unknown": peer == LocalPeer::Unknown);
+            orbist_trace::event!("approval.local_refused", "operation": operation, "unknown": matches!(peer, LocalPeer::Unknown(_)));
             let reply = LocalReply::Refused {
-                reason: "A person must do this in the Orbist app.".into(),
+                reason: refusal(&peer).into(),
             };
             if write(&mut stream, &reply).await.is_err() {
                 return;
@@ -331,23 +458,8 @@ async fn serve(
         if request == LocalRequest::Watch
             && let Some(views) = &mut views
         {
-            let _present = crate::peers::local();
-            loop {
-                let mut view = views.borrow_and_update().clone();
-                if confirm_output(&calls, view.fleet.authority, Caller::owner())
-                    .await
-                    .is_err()
-                {
-                    return;
-                }
-                if peer != LocalPeer::Owner {
-                    restrict_view(&mut view);
-                }
-                let sent = write(&mut stream, &LocalReply::View(Box::new(view))).await;
-                if sent.is_err() || views.changed().await.is_err() {
-                    return;
-                }
-            }
+            watch_views(stream, &calls, views, peer).await;
+            return;
         }
         let (reply, replied) = oneshot::channel();
         let (written, completion) = matches!(
@@ -356,7 +468,6 @@ async fn serve(
         )
         .then(oneshot::channel)
         .unzip();
-        let operation = LocalOperation::from(&request);
         let mut caller = Caller::owner();
         caller.managed = operation == LocalOperation::RecordEvidence && peer != LocalPeer::Owner;
         let call = (request, reply, caller, completion);
@@ -454,7 +565,7 @@ fn only_people_change_policy_and_runs_cannot_claim_other_tasks() {
         agent: "own".into(),
     };
     assert!(permits(&managed, &own));
-    assert!(!permits(&LocalPeer::Unknown, &own));
+    assert!(!permits(&LocalPeer::Unknown(PeerIssue::Identity), &own));
     assert!(!permits(
         &managed,
         &LocalRequest::Tools {
@@ -477,7 +588,10 @@ fn only_people_change_policy_and_runs_cannot_claim_other_tasks() {
         LocalRequest::RemoveRule { rule: 1 },
     ] {
         assert!(!permits(&managed, &operation));
-        assert!(!permits(&LocalPeer::Unknown, &operation));
+        assert!(!permits(
+            &LocalPeer::Unknown(PeerIssue::Identity),
+            &operation
+        ));
         assert!(permits(&LocalPeer::Owner, &operation));
     }
 }
@@ -507,5 +621,40 @@ fn inspection_omits_private_payloads() {
         let mut reply = LocalReply::Output(value);
         restrict_read(operation, &mut reply);
         assert!(!serde_json::to_string(&reply).unwrap().contains(secret));
+    }
+}
+
+#[test]
+fn unknown_peers_receive_a_specific_recovery_action() {
+    for (issue, detail) in [
+        (PeerIssue::Parent, "parent"),
+        (PeerIssue::Sandbox, "sandbox"),
+        (PeerIssue::Session, "SSH"),
+    ] {
+        let reason = refusal(&LocalPeer::Unknown(issue));
+        assert!(reason.contains(detail) && reason.contains("Orbist app"));
+    }
+}
+
+#[test]
+fn only_fresh_reads_reuse_the_same_process_instance() {
+    let at = std::time::Instant::now();
+    let cached = CachedPeer {
+        instance: (7, 9),
+        at,
+        peer: LocalPeer::Owner,
+    };
+    let hit = |instance, access, elapsed| cached.valid(instance, access, at + elapsed);
+    use std::time::Duration;
+    assert!(hit((7, 9), LocalAccess::Read, Duration::ZERO));
+    assert!(!hit((7, 10), LocalAccess::Read, Duration::ZERO));
+    assert!(!hit((6, 9), LocalAccess::Read, Duration::ZERO));
+    assert!(!hit((7, 9), LocalAccess::Read, Duration::from_secs(1)));
+    for access in [
+        LocalAccess::OwnerOnly,
+        LocalAccess::Granted,
+        LocalAccess::OwnRun,
+    ] {
+        assert!(!hit((7, 9), access, Duration::ZERO));
     }
 }

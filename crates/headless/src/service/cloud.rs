@@ -222,7 +222,7 @@ impl Caller {
         {
             Ok(Self {
                 name: name.into(),
-                role: None,
+                ..Self::owner()
             })
         } else {
             Err("Unknown caller")

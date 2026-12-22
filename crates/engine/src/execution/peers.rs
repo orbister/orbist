@@ -5,7 +5,15 @@ use std::sync::Mutex;
 pub enum LocalPeer {
     Owner,
     Managed(Option<String>),
-    Unknown,
+    Unknown(PeerIssue),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PeerIssue {
+    Identity,
+    Parent,
+    Sandbox,
+    Session,
 }
 
 #[derive(Clone, Copy)]
@@ -19,6 +27,35 @@ struct Process {
 const MARKER: &str = "ORBIST_MANAGED_RUN=1";
 type Runs = BTreeMap<u32, (u64, String)>;
 static RUNS: Mutex<Runs> = Mutex::new(BTreeMap::new());
+static OPENERS: Mutex<BTreeMap<u32, u64>> = Mutex::new(BTreeMap::new());
+
+pub(super) struct Opener(u32, u64);
+
+pub(super) fn register_opener(pid: u32) -> Option<Opener> {
+    orbist_trace::skip!("Track the live user program separately from managed runs");
+    let (_, started) = local_instance(pid)?;
+    OPENERS.lock().ok()?.insert(pid, started);
+    Some(Opener(pid, started))
+}
+
+impl Drop for Opener {
+    fn drop(&mut self) {
+        orbist_trace::skip!("Release the opener registration after its waiter finishes");
+        if let Ok(mut entries) = OPENERS.lock()
+            && entries.get(&self.0) == Some(&self.1)
+        {
+            entries.remove(&self.0);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn opener(pid: u32) -> bool {
+    orbist_trace::skip!("The opener waiter owns this process's exit status");
+    OPENERS
+        .lock()
+        .is_ok_and(|entries| entries.contains_key(&pid))
+}
 
 fn classify(
     peer: (u32, u64),
@@ -28,11 +65,11 @@ fn classify(
 ) -> LocalPeer {
     orbist_trace::skip!("Pure classification of kernel-provided local process ancestry");
     let (mut pid, expected) = peer;
-    if snapshot
-        .get(&pid)
-        .is_none_or(|p| p.started != expected || p.marked.is_none())
-    {
-        return LocalPeer::Unknown;
+    if snapshot.get(&pid).is_none_or(|p| p.started != expected) {
+        return LocalPeer::Unknown(PeerIssue::Identity);
+    }
+    if snapshot[&pid].marked.is_none() {
+        return LocalPeer::Unknown(PeerIssue::Sandbox);
     }
     let mut visited = BTreeSet::new();
     let mut child_started = expected;
@@ -40,10 +77,10 @@ fn classify(
     let mut complete = true;
     while pid != 0 && visited.insert(pid) {
         let Some(process) = snapshot.get(&pid) else {
-            return LocalPeer::Unknown;
+            return LocalPeer::Unknown(PeerIssue::Parent);
         };
         if process.started == 0 || process.started > child_started {
-            return LocalPeer::Unknown;
+            return LocalPeer::Unknown(PeerIssue::Identity);
         }
         if let Some((started, task)) = runs.get(&pid)
             && *started == process.started
@@ -61,13 +98,13 @@ fn classify(
             } else if complete {
                 LocalPeer::Owner
             } else {
-                LocalPeer::Unknown
+                LocalPeer::Unknown(PeerIssue::Parent)
             };
         }
         child_started = process.started;
         pid = process.parent;
     }
-    LocalPeer::Unknown
+    LocalPeer::Unknown(PeerIssue::Parent)
 }
 
 #[cfg(target_os = "linux")]
@@ -102,7 +139,16 @@ pub(super) fn delegated() -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn marker(pid: u32) -> Option<bool> {
+fn user_manager(groups: &str, uid: u32, parent: u32) -> bool {
+    orbist_trace::skip!("Verify the systemd user manager by its kernel scope and parent");
+    parent == 1
+        && groups.lines().any(|line| {
+            line == format!("0::/user.slice/user-{uid}.slice/user@{uid}.service/init.scope")
+        })
+}
+
+#[cfg(target_os = "linux")]
+fn marker(pid: u32, parent: u32) -> Option<bool> {
     orbist_trace::skip!("Inspect only managed membership and discard environment contents");
     if pid == 1 {
         return Some(false);
@@ -129,7 +175,8 @@ fn marker(pid: u32) -> Option<bool> {
         .next()?
         .parse()
         .ok()?;
-    (uid != rustix::process::getuid().as_raw()).then_some(false)
+    (uid != rustix::process::getuid().as_raw() || user_manager(&groups, uid, parent))
+        .then_some(false)
 }
 
 #[cfg(target_os = "linux")]
@@ -141,7 +188,7 @@ fn snapshot(pid: u32) -> BTreeMap<u32, Process> {
         let Some((parent, started)) = stat(cursor) else {
             break;
         };
-        let marked = marker(cursor);
+        let marked = marker(cursor, parent);
         rows.insert(
             cursor,
             Process {
@@ -231,7 +278,16 @@ pub fn local_instance(pid: u32) -> Option<(u32, u64)> {
     #[cfg(windows)]
     let started = creation(pid)?;
     #[cfg(not(any(windows, target_os = "linux")))]
-    let started = snapshot(pid).get(&pid)?.started;
+    let started = {
+        use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+        let mut system = System::new();
+        let target = Pid::from_u32(pid);
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[target]),
+            ProcessRefreshKind::new(),
+        );
+        system.process(target)?.start_time()
+    };
     (started != 0).then_some((pid, started))
 }
 
@@ -241,14 +297,29 @@ pub fn local_peer(peer: (u32, u64)) -> LocalPeer {
     if peer.0 == std::process::id() && local_instance(peer.0) == Some(peer) {
         return LocalPeer::Owner;
     }
-    let rows = snapshot(peer.0);
+    let mut rows = snapshot(peer.0);
+    if let Ok(entries) = OPENERS.lock() {
+        for (pid, process) in &mut rows {
+            if process.parent == std::process::id() && entries.get(pid) == Some(&process.started) {
+                process.root = true;
+            }
+        }
+    }
     if local_instance(peer.0) != Some(peer) {
-        return LocalPeer::Unknown;
+        return LocalPeer::Unknown(PeerIssue::Identity);
     }
     let Ok(runs) = RUNS.lock() else {
-        return LocalPeer::Unknown;
+        return LocalPeer::Unknown(PeerIssue::Identity);
     };
-    classify(peer, std::process::id(), &rows, &runs)
+    let result = classify(peer, std::process::id(), &rows, &runs);
+    #[cfg(windows)]
+    if matches!(
+        result,
+        LocalPeer::Unknown(PeerIssue::Parent | PeerIssue::Sandbox)
+    ) {
+        return LocalPeer::Unknown(PeerIssue::Session);
+    }
+    result
 }
 
 pub(super) struct ManagedRun {
@@ -300,6 +371,52 @@ impl Drop for ManagedRun {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn desktop_and_terminal_launch_paths() {
+        let row = |parent, started| Process {
+            parent,
+            started,
+            root: parent == 0,
+            marked: Some(false),
+        };
+        let root = row(0, 1);
+        let launcher = row(1, 10);
+        let manager = Process {
+            marked: user_manager(
+                "0::/user.slice/user-42.slice/user@42.service/init.scope\n",
+                42,
+                1,
+            )
+            .then_some(false),
+            ..launcher
+        };
+        assert!(!user_manager(
+            "0::/user.slice/user-42.slice/user@42.service/init.scope\n",
+            42,
+            3
+        ));
+        for (name, parent, started) in [
+            ("launcher", launcher, 21),
+            ("autostart", launcher, 11),
+            ("systemd user unit", manager, 21),
+            ("existing tmux", launcher, 19),
+            ("SSH", launcher, 22),
+        ] {
+            let rows = BTreeMap::from([
+                (1, root),
+                (2, parent),
+                (3, row(2, started)),
+                (4, row(1, 20)),
+            ]);
+            assert_eq!(
+                classify((3, started), 4, &rows, &Runs::new()),
+                LocalPeer::Owner,
+                "{name}"
+            );
+        }
+    }
+
     #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn launcher_and_service_share_a_local_session() {
@@ -334,15 +451,15 @@ mod tests {
                 ..row(1, 9)
             },
         );
-        assert_eq!(peer(&rows), LocalPeer::Unknown);
+        assert_eq!(peer(&rows), LocalPeer::Unknown(PeerIssue::Parent));
         rows.remove(&2);
-        assert_eq!(peer(&rows), LocalPeer::Unknown);
+        assert_eq!(peer(&rows), LocalPeer::Unknown(PeerIssue::Parent));
         rows.insert(2, row(1, 12));
-        assert_eq!(peer(&rows), LocalPeer::Unknown);
+        assert_eq!(peer(&rows), LocalPeer::Unknown(PeerIssue::Identity));
         rows.insert(3, row(1, 11));
         assert_eq!(peer(&rows), LocalPeer::Owner);
         rows.insert(3, row(1, 12));
-        assert_eq!(peer(&rows), LocalPeer::Unknown);
+        assert_eq!(peer(&rows), LocalPeer::Unknown(PeerIssue::Identity));
         rows.insert(
             3,
             Process {
@@ -350,7 +467,7 @@ mod tests {
                 ..row(1, 11)
             },
         );
-        assert_eq!(peer(&rows), LocalPeer::Unknown);
+        assert_eq!(peer(&rows), LocalPeer::Unknown(PeerIssue::Sandbox));
         rows.insert(
             3,
             Process {
@@ -364,7 +481,7 @@ mod tests {
         assert_eq!(peer(&rows), LocalPeer::Managed(None));
         for parent in [0, 3, 9] {
             rows.insert(3, row(parent, 11));
-            assert_eq!(peer(&rows), LocalPeer::Unknown);
+            assert_eq!(peer(&rows), LocalPeer::Unknown(PeerIssue::Parent));
         }
     }
 }
@@ -400,4 +517,20 @@ fn managed_instances_are_never_owners() {
         classify((2, child), 1, &rows, &Runs::new()),
         LocalPeer::Owner
     );
+}
+
+#[cfg(all(target_os = "linux", test))]
+#[test]
+fn user_opener_is_distinct_from_a_managed_child() -> std::io::Result<()> {
+    let mut child = std::process::Command::new("/bin/cat")
+        .stdin(std::process::Stdio::piped())
+        .spawn()?;
+    let peer = local_instance(child.id()).ok_or_else(|| std::io::Error::other("no child"))?;
+    assert_eq!(local_peer(peer), LocalPeer::Managed(None));
+    let _opener = register_opener(child.id());
+    assert_eq!(local_peer(peer), LocalPeer::Owner);
+    drop(child.stdin.take());
+    assert!(child.wait()?.success());
+    assert_eq!(local_peer(peer), LocalPeer::Unknown(PeerIssue::Identity));
+    Ok(())
 }

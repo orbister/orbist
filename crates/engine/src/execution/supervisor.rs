@@ -34,6 +34,11 @@ pub(super) fn wrap(command: Command) -> io::Result<Command> {
     let Some(prefix) = PREFIX.get() else {
         return Ok(command);
     };
+    wrap_with(&command, prefix)
+}
+
+fn wrap_with(command: &Command, prefix: &[String]) -> io::Result<Command> {
+    orbist_trace::skip!("Copy only the explicit provider environment");
     let mut supervisor = Command::new(std::env::current_exe()?);
     supervisor
         .args(prefix)
@@ -71,14 +76,30 @@ pub(super) fn stop(driver: &mut super::Driver) {
     }
 }
 
+pub fn reap_orphans() -> io::Result<()> {
+    orbist_trace::skip!("The service reserves its thread group leader for adopted children");
+    let children =
+        std::fs::read_to_string(format!("/proc/self/task/{}/children", std::process::id()))?;
+    for pid in child_ids(&children) {
+        if !super::peers::opener(pid.as_raw_pid().cast_unsigned()) {
+            let _status = waitpid(Some(pid), WaitOptions::NOHANG);
+        }
+    }
+    Ok(())
+}
+
+fn child_ids(children: &str) -> impl Iterator<Item = Pid> {
+    orbist_trace::skip!("Parse the kernel child list without logging process IDs");
+    children
+        .split_whitespace()
+        .filter_map(|id| Pid::from_raw(id.parse().ok()?))
+}
+
 fn adopted(leader: Option<Pid>) -> io::Result<bool> {
     orbist_trace::skip!("This single-threaded supervisor waits only for its own adopted children");
     let children = std::fs::read_to_string("/proc/thread-self/children")?;
     let mut found = false;
-    for pid in children
-        .split_whitespace()
-        .filter_map(|id| Pid::from_raw(id.parse().ok()?))
-    {
+    for pid in child_ids(&children) {
         if Some(pid) == leader {
             continue;
         }
@@ -92,6 +113,7 @@ fn adopted(leader: Option<Pid>) -> io::Result<bool> {
 }
 
 fn supervise(program: &OsString, args: &[OsString]) -> io::Result<ExitCode> {
+    use std::os::unix::process::ExitStatusExt;
     orbist_trace::skip!("Forward the provider exit code and keep its input and output private");
     set_child_subreaper(Some(Pid::INIT))?;
     adopted(None)?;
@@ -99,28 +121,46 @@ fn supervise(program: &OsString, args: &[OsString]) -> io::Result<ExitCode> {
         .args(args)
         .stderr(Stdio::null())
         .spawn()?;
-    let pid = Pid::from_child(&child);
+    let status = monitor(&mut child, adopted)?;
+    while adopted(None)? {}
+    if let Some(signal) = status.signal() {
+        use nix::sys::signal;
+        signal::raise(signal::Signal::try_from(signal)?)?;
+        return Ok(ExitCode::from(u8::try_from(128 + signal).unwrap_or(1)));
+    }
+    Ok(status
+        .code()
+        .and_then(|code| u8::try_from(code).ok())
+        .map_or(ExitCode::FAILURE, ExitCode::from))
+}
+
+fn monitor(
+    child: &mut std::process::Child,
+    inspect: impl Fn(Option<Pid>) -> io::Result<bool>,
+) -> io::Result<std::process::ExitStatus> {
+    orbist_trace::skip!("Reap the provider before returning any supervision error");
+    let pid = Pid::from_child(child);
     let control = io::stderr();
     let mut pipe = [PollFd::new(&control, PollFlags::empty())];
     let timeout = Timespec {
         tv_sec: 0,
         tv_nsec: 50_000_000,
     };
-    let status = loop {
+    let result = (|| loop {
         if let Some(status) = child.try_wait()? {
-            break status;
+            return Ok(status);
         }
-        adopted(Some(pid))?;
+        inspect(Some(pid))?;
         if poll(&mut pipe, Some(&timeout))? != 0 {
             child.kill().ok();
-            break child.wait()?;
+            return child.wait();
         }
-    };
-    while adopted(None)? {}
-    Ok(status
-        .code()
-        .and_then(|code| u8::try_from(code).ok())
-        .map_or(ExitCode::FAILURE, ExitCode::from))
+    })();
+    if result.is_err() {
+        child.kill().ok();
+        child.wait().ok();
+    }
+    result
 }
 
 #[must_use]
@@ -133,4 +173,74 @@ pub fn supervised_run(args: &[OsString]) -> Option<ExitCode> {
         return None;
     }
     Some(supervise(program, rest).unwrap_or(ExitCode::FAILURE))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_adopted_children_are_reaped() -> io::Result<()> {
+        if std::env::var_os("ORBIST_REAPER_TEST").is_none() {
+            let status = Command::new(std::env::current_exe()?)
+                .args([
+                    "--exact",
+                    "execution::supervisor::tests::only_adopted_children_are_reaped",
+                ])
+                .env("ORBIST_REAPER_TEST", "1")
+                .status()?;
+            assert!(status.success());
+            return Ok(());
+        }
+        set_child_subreaper(Some(Pid::INIT))?;
+        let mut direct = Command::new("/bin/sh").args(["-c", "exit 19"]).spawn()?;
+        let (read, write) = io::pipe()?;
+        let output = Command::new("/bin/sh")
+            .stdin(read)
+            .args(["-c", "exec 3<&0; /bin/cat <&3 >/dev/null 2>&1 & echo $!"])
+            .output()?;
+        let pid = String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .parse()
+            .map_err(io::Error::other)?;
+        let child = Pid::from_raw(pid).ok_or(io::ErrorKind::InvalidData)?;
+        drop(write);
+        use rustix::process::{WaitId, WaitIdOptions, waitid};
+        let _exit = waitid(
+            WaitId::Pid(child),
+            WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+        )?;
+        reap_orphans()?;
+        assert_eq!(direct.wait()?.code(), Some(19));
+        assert_eq!(
+            rustix::process::test_kill_process(child),
+            Err(rustix::io::Errno::SRCH)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn provider_is_stopped_on_child_list_error() -> io::Result<()> {
+        let mut child = Command::new("/bin/cat").stdin(Stdio::piped()).spawn()?;
+        let error = monitor(&mut child, |_| Err(io::ErrorKind::NotFound.into()))
+            .err()
+            .ok_or(io::ErrorKind::InvalidData)?;
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(child.try_wait()?.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn wrapping_preserves_scoped_path_and_home() -> io::Result<()> {
+        let mut command = Command::new("/bin/sh");
+        command
+            .env_clear()
+            .env("PATH", "/usr/bin")
+            .env("HOME", "/home/scoped");
+        let wrapped = wrap_with(&command, &[])?;
+        for (name, value) in command.get_envs() {
+            assert!(wrapped.get_envs().any(|pair| pair == (name, value)));
+        }
+        Ok(())
+    }
 }

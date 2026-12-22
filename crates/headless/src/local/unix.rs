@@ -32,10 +32,28 @@ impl super::LocalStream for UnixStream {
     }
 
     #[cfg(target_os = "linux")]
+    fn peer_handle(&self) -> io::Result<Option<std::os::fd::OwnedFd>> {
+        use nix::{
+            errno::Errno,
+            sys::socket::{getsockopt, sockopt::PeerPidfd},
+        };
+        orbist_trace::skip!("Pin the connecting process when supported by the running kernel");
+        match getsockopt(self, PeerPidfd) {
+            Ok(handle) => Ok(Some(handle)),
+            Err(Errno::ENOPROTOOPT) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
     async fn receive(&mut self, mut buf: &mut [u8], expected: Option<u32>) -> io::Result<bool> {
         use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, recvmsg};
         use std::mem::MaybeUninit;
         orbist_trace::skip!("Credentials authenticate the frame without recording the sender");
+        if !rustix::net::sockopt::socket_passcred(&*self).unwrap_or(false) {
+            tokio::io::AsyncReadExt::read_exact(self, buf).await?;
+            return Ok(expected.is_some() && self.pid() == expected);
+        }
         let mut bound = true;
         while !buf.is_empty() {
             let (count, sender) = self
@@ -106,6 +124,19 @@ impl Listener {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn connection_identity_remains_available_without_sender_credentials() -> io::Result<()> {
+        use super::super::LocalStream;
+        use tokio::io::AsyncWriteExt;
+        let (mut server, mut client) = UnixStream::pair()?;
+        rustix::net::sockopt::set_socket_passcred(&server, false)?;
+        client.write_all(b"ab").await?;
+        assert!(server.receive(&mut [0], Some(std::process::id())).await?);
+        assert!(!server.receive(&mut [0], Some(0)).await?);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn a_long_data_directory_binds_and_connects() {
         let root = tempfile::tempdir().unwrap();
@@ -128,6 +159,23 @@ mod tests {
     }
     #[cfg(target_os = "linux")]
     #[tokio::test]
+    async fn socket_lifetime_pins_the_live_client() -> io::Result<()> {
+        use super::super::LocalStream;
+        use nix::sys::socket::{getsockopt, sockopt::PeerPidfd};
+        let (stream, _peer) = UnixStream::pair()?;
+        let handle = stream.peer_handle();
+        if getsockopt(&stream, PeerPidfd).is_ok() {
+            assert!(matches!(handle, Ok(Some(_))));
+        }
+        assert!(super::super::alive(&handle));
+        assert!(!super::super::alive(&Err(
+            io::ErrorKind::PermissionDenied.into()
+        )));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
     async fn local_owner_must_still_be_alive_after_writing() -> io::Result<()> {
         use super::super::{serve, write};
         if let Some(dir) = std::env::var_os("EXITING_CLIENT") {
@@ -146,6 +194,10 @@ mod tests {
         assert!(status.success());
         let stream =
             tokio::time::timeout(std::time::Duration::from_secs(10), listener.accept()).await??;
+        use super::super::LocalStream;
+        if let Ok(Some(handle)) = stream.peer_handle() {
+            assert!(!super::super::alive(&Ok(Some(handle))));
+        }
         let (send, mut calls) = tokio::sync::mpsc::channel(1);
         let serving = tokio::spawn(serve(stream, send, None));
         assert!(calls.recv().await.is_none());

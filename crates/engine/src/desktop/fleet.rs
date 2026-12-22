@@ -347,6 +347,39 @@ pub fn delegate(
         .map_err(|_| ReplicaError::Unreplicated)
 }
 
+fn directs(own: bool, child: bool, mate: bool) -> bool {
+    orbist_trace::skip!("Pure task scope decision for steering and assignment");
+    own || child || mate
+}
+
+pub fn may_direct(home: &Coordinator, agent: &str, task: &str) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Resolve roles from durable task origins before tool dispatch");
+    let Some(target) = super::task_of(home, task)? else {
+        return Ok(false);
+    };
+    let child = origin(home, task)?.is_some_and(|link| link.parent == agent);
+    let mate = if let Some(source) = super::task_of(home, agent)? {
+        source.workspace == target.workspace
+            && (source.target == NavigationTarget::Global || source.target == target.target)
+    } else {
+        agent == "global" || agent == target.target.conversation().0
+    };
+    Ok(directs(
+        agent == task,
+        child,
+        !delegated(home, agent)? && mate,
+    ))
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn crew_direct_only_self_and_children() {
+    orbist_trace::skip!("Bounded delegation policy");
+    let own = kani::any();
+    let child = kani::any();
+    assert_eq!(directs(own, child, false), own || child);
+}
+
 pub(super) fn delegated(home: &Coordinator, task: &str) -> Result<bool, ReplicaError> {
     orbist_trace::skip!("Read-only role lookup from durable task delegation");
     Ok(origin(home, task)?.is_some())

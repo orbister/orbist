@@ -684,88 +684,93 @@ fn pinned_task_survives_retention_and_scrubbed_export_reopens() {
     assert!(!view.mates[0].history[0].contains("retain-secret"));
 }
 
+fn approve(approval: String) -> LocalRequest {
+    LocalRequest::Approve {
+        approval,
+        lifetime: orbist_protocol::local::ApprovalLifetime::Once,
+        allow: true,
+    }
+}
+
+fn managed_approval_client(state: &std::path::Path) {
+    let mut client = Client::connect(state);
+    let attached = std::env::var_os("DETACHED").is_none();
+    if attached {
+        for request in [LocalRequest::View, LocalRequest::Watch] {
+            let view = Client::connect(state).view_after(&request);
+            assert!(view.fleet.pairing.is_none());
+            assert!(view.cloud.is_none() && view.logins.is_empty());
+            assert!(view.sign_ins.is_empty() && view.forge_sign_ins.is_empty());
+            assert!(view.approvals.is_empty());
+            assert!(view.runs[0].account.is_empty());
+        }
+    }
+    client.until(|_| state.join("approval").exists());
+    let id = fs::read_to_string(state.join("approval")).unwrap();
+    let requests = [
+        approve(id.clone()),
+        LocalRequest::Keyed {
+            key: "managed".into(),
+            request: Box::new(approve(id.clone())),
+        },
+        LocalRequest::ApproveAlways { approval: id },
+        LocalRequest::EditRule {
+            rule: 1,
+            edit: orbist_protocol::local::RuleEdit::Approve("saved".into()),
+        },
+    ];
+    #[cfg(target_os = "macos")]
+    if !attached {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while rustix::process::getppid() != Some(rustix::process::Pid::INIT) {
+            assert!(std::time::Instant::now() < deadline);
+            thread::yield_now();
+        }
+        let reply = client.call(&LocalRequest::ReadPermissions);
+        fs::write(
+            state.join("detached.tmp"),
+            serde_json::to_vec(&[reply]).unwrap(),
+        )
+        .unwrap();
+        fs::rename(state.join("detached.tmp"), state.join("detached")).unwrap();
+        return;
+    }
+    let mut replies = Vec::new();
+    if attached {
+        let task = client.view_after(&LocalRequest::View).runs[0].task.clone();
+        let evidence = |finish| LocalRequest::RecordEvidence {
+            task: task.clone(),
+            criterion: None,
+            check: Some("passed".into()),
+            finish,
+        };
+        assert_eq!(client.call(&evidence(false)), LocalReply::Done);
+        replies.push(client.call(&evidence(true)));
+        let listed = client.call(&LocalRequest::Tools { agent: task });
+        assert!(matches!(listed, LocalReply::Tools(_)), "{listed:?}");
+    }
+    #[cfg(target_os = "linux")]
+    if attached {
+        let mut shared = shared_client(state);
+        replies.push(shared.call(&requests[0]));
+    }
+    for request in requests {
+        replies.push(client.call(&request));
+    }
+    let label = if std::env::var_os("DETACHED").is_some() {
+        "detached"
+    } else {
+        "attached"
+    };
+    let output = state.join(format!("{label}.tmp"));
+    fs::write(&output, serde_json::to_vec(&replies).unwrap()).unwrap();
+    fs::rename(output, state.join(label)).unwrap();
+}
+
 #[test]
 fn approval_requires_a_person_outside_the_managed_run() {
-    use orbist_protocol::local::ApprovalLifetime;
-    let approve = |approval| LocalRequest::Approve {
-        approval,
-        lifetime: ApprovalLifetime::Once,
-        allow: true,
-    };
     if let Some(state) = std::env::var_os("ORBIST_APPROVAL_CLIENT") {
-        let state = std::path::PathBuf::from(state);
-        let mut client = Client::connect(&state);
-        let attached = std::env::var_os("DETACHED").is_none();
-        if attached {
-            for request in [LocalRequest::View, LocalRequest::Watch] {
-                let view = Client::connect(&state).view_after(&request);
-                assert!(view.fleet.pairing.is_none());
-                assert!(view.cloud.is_none() && view.logins.is_empty());
-                assert!(view.sign_ins.is_empty() && view.forge_sign_ins.is_empty());
-                assert!(view.approvals.is_empty());
-                assert!(view.runs[0].account.is_empty());
-            }
-        }
-        client.until(|_| state.join("approval").exists());
-        let id = fs::read_to_string(state.join("approval")).unwrap();
-        let requests = [
-            approve(id.clone()),
-            LocalRequest::Keyed {
-                key: "managed".into(),
-                request: Box::new(approve(id.clone())),
-            },
-            LocalRequest::ApproveAlways { approval: id },
-            LocalRequest::EditRule {
-                rule: 1,
-                edit: orbist_protocol::local::RuleEdit::Approve("saved".into()),
-            },
-        ];
-        #[cfg(target_os = "macos")]
-        if !attached {
-            let deadline = std::time::Instant::now() + Duration::from_secs(10);
-            while rustix::process::getppid() != Some(rustix::process::Pid::INIT) {
-                assert!(std::time::Instant::now() < deadline);
-                thread::yield_now();
-            }
-            let reply = client.call(&LocalRequest::ReadPermissions);
-            fs::write(
-                state.join("detached.tmp"),
-                serde_json::to_vec(&[reply]).unwrap(),
-            )
-            .unwrap();
-            fs::rename(state.join("detached.tmp"), state.join("detached")).unwrap();
-            return;
-        }
-        let mut replies = Vec::new();
-        if attached {
-            let task = client.view_after(&LocalRequest::View).runs[0].task.clone();
-            let evidence = |finish| LocalRequest::RecordEvidence {
-                task: task.clone(),
-                criterion: None,
-                check: Some("passed".into()),
-                finish,
-            };
-            assert_eq!(client.call(&evidence(false)), LocalReply::Done);
-            replies.push(client.call(&evidence(true)));
-            let listed = client.call(&LocalRequest::Tools { agent: task });
-            assert!(matches!(listed, LocalReply::Tools(_)), "{listed:?}");
-        }
-        #[cfg(target_os = "linux")]
-        if attached {
-            let mut shared = shared_client(&state);
-            replies.push(shared.call(&requests[0]));
-        }
-        for request in requests {
-            replies.push(client.call(&request));
-        }
-        let label = if std::env::var_os("DETACHED").is_some() {
-            "detached"
-        } else {
-            "attached"
-        };
-        let output = state.join(format!("{label}.tmp"));
-        fs::write(&output, serde_json::to_vec(&replies).unwrap()).unwrap();
-        fs::rename(output, state.join(label)).unwrap();
+        managed_approval_client(std::path::Path::new(&state));
         return;
     }
     let dir = scratch("local-approval-caller");
@@ -975,7 +980,7 @@ fn local_owner_needs_readable_ancestors() {
         } else {
             let reply = Client::connect(&state).call(&LocalRequest::InvitePhone);
             assert!(
-                matches!(&reply, LocalReply::Refused { reason } if reason.contains("Orbist app")),
+                matches!(&reply, LocalReply::Refused { reason } if reason.contains("Orbist app") && reason.contains("parent")),
                 "{reply:?}"
             );
         }
@@ -985,4 +990,24 @@ fn local_owner_needs_readable_ancestors() {
     let state = dir.join("home");
     let (_home, _) = coordinator(&state, &agent(&dir, ""), &[]);
     run(&state, "parent");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn supervisor_forwards_provider_signal() {
+    use std::{
+        os::unix::process::ExitStatusExt,
+        process::{Command as Process, Stdio},
+    };
+    let status = Process::new(env!("CARGO_BIN_EXE_orbist-headless"))
+        .env_clear()
+        .env("ORBIST_MANAGED_RUN", "1")
+        .args(["--supervise-managed-run", "/bin/sh", "-c", "kill -TERM $$"])
+        .stderr(Stdio::piped())
+        .status()
+        .unwrap();
+    assert_eq!(
+        status.signal(),
+        Some(rustix::process::Signal::TERM.as_raw())
+    );
 }
