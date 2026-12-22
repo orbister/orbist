@@ -2034,32 +2034,6 @@ pub(crate) mod tests {
     use super::*;
     use crate::staged::Staged;
 
-    #[test]
-    fn unknown_local_callers_cannot_confirm_deletion() {
-        use execution::LocalPeer::{Managed, Owner, Unknown};
-        let request = LocalRequest::Keyed {
-            key: "cleanup".into(),
-            request: Box::new(LocalRequest::CleanSession {
-                task: "t".into(),
-                request_id: None,
-                options: orbist_protocol::SessionCleanupOptions {
-                    delete_history: true,
-                    delete_history_confirmed: true,
-                    ..Default::default()
-                },
-            }),
-        };
-        assert!(approval_refusal(Unknown, &request, |_| false).is_some());
-        assert!(approval_refusal(Managed, &request, |_| false).is_some());
-        assert!(approval_refusal(Owner, &request, |_| false).is_none());
-        let confirmation = LocalRequest::ApproveAlways {
-            approval: "approval".into(),
-        };
-        assert!(approval_refusal(Unknown, &confirmation, |_| true).is_some());
-        assert!(approval_refusal(Unknown, &confirmation, |_| false).is_none());
-        assert!(approval_refusal(Owner, &confirmation, |_| true).is_none());
-    }
-
     pub(crate) fn open(folder: &Path) -> (Coordinator, Service) {
         open_with(folder, cloud::Runtime::default())
     }

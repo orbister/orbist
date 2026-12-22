@@ -2092,7 +2092,7 @@ _version: 1
 "Permanently delete transcript, turns and history on every synced peer": "同期されたすべてのピアからトランスクリプト、ターン、履歴を完全に削除します"
 "Permanent deletion on every synced peer · Records {records} · Turns {turns} · Messages {messages} · Checkpoints {checkpoints}": "すべての同期端末で完全に削除 · レコード {records} · ターン {turns} · メッセージ {messages} · チェックポイント {checkpoints}"
 "Confirm permanent deletion of transcript and history": "トランスクリプトと履歴の完全削除を確認"
-"Task is still running. Stop it before cleaning up its session.": "タスクはまだ実行中です。セッションをクリーンアップする前に停止してください。"
+"Task is still running. Stop it in Settings → Devices before cleaning up its session.": "タスクはまだ実行中です。セッションをクリーンアップする前に、設定 → デバイスで停止してください。"
 "Task is pinned. Unpin it before deleting its transcript and history.": "タスクはピン留めされています。トランスクリプトと履歴を削除する前にピン留めを解除してください。"
 "Other tasks depend on this task. Resolve those dependencies before deleting its history.": "他のタスクがこのタスクに依存しています。履歴を削除する前に依存関係を解決してください。"
 "Remote computer is offline. Process cleanup will be queued and applied once on reconnect.": "リモートコンピューターはオフラインです。プロセスのクリーンアップはキューに入り、再接続時に一度だけ適用されます。"

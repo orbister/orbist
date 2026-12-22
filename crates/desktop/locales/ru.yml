@@ -2092,7 +2092,7 @@ _version: 1
 "Permanently delete transcript, turns and history on every synced peer": "Безвозвратно удалить стенограмму, ходы и историю на всех синхронизированных узлах"
 "Permanent deletion on every synced peer · Records {records} · Turns {turns} · Messages {messages} · Checkpoints {checkpoints}": "Безвозвратное удаление на всех синхронизированных устройствах · Записи {records} · Ходы {turns} · Сообщения {messages} · Контрольные точки {checkpoints}"
 "Confirm permanent deletion of transcript and history": "Подтвердить безвозвратное удаление стенограммы и истории"
-"Task is still running. Stop it before cleaning up its session.": "Задача ещё выполняется. Остановите её перед очисткой сеанса."
+"Task is still running. Stop it in Settings → Devices before cleaning up its session.": "Задача ещё выполняется. Остановите её в разделе «Настройки → Устройства» перед очисткой сеанса."
 "Task is pinned. Unpin it before deleting its transcript and history.": "Задача закреплена. Открепите её перед удалением стенограммы и истории."
 "Other tasks depend on this task. Resolve those dependencies before deleting its history.": "От этой задачи зависят другие задачи. Устраните зависимости перед удалением истории."
 "Remote computer is offline. Process cleanup will be queued and applied once on reconnect.": "Удалённый компьютер не в сети. Очистка процесса поставлена в очередь и выполнится один раз при переподключении."

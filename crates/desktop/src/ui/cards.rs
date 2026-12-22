@@ -1653,7 +1653,7 @@ pub fn cleanup_dialog(dialog: &super::CleanupDialog, cx: &mut Context<Shell>) ->
     if preview.running {
         warnings.push((
             true,
-            tr!("Task is still running. Stop it before cleaning up its session.").to_owned(),
+            tr!("Task is still running. Stop it in Settings → Devices before cleaning up its session.").to_owned(),
         ));
     }
     if preview.remote_offline && opts.stop_process {
@@ -1790,6 +1790,20 @@ pub fn cleanup_dialog(dialog: &super::CleanupDialog, cx: &mut Context<Shell>) ->
             .justify_end()
             .gap(px(8.0))
             .pt(px(6.0))
+            .when(preview.running, |row| {
+                row.child(
+                    button("cleanup-open-devices", tr!("Open Devices"))
+                        .px(px(12.0))
+                        .py(px(6.0))
+                        .border_1()
+                        .border_color(theme::hairline())
+                        .text_size(size_of(13.0))
+                        .child(tr!("Open Devices"))
+                        .on_click(cx.listener(|shell, _, window, cx| {
+                            shell.stop_from_cleanup_dialog(window, cx);
+                        })),
+                )
+            })
             .child(
                 button("cleanup-cancel", tr!("Cancel"))
                     .px(px(12.0))

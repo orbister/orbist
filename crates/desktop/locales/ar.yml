@@ -2143,7 +2143,7 @@ _version: 1
 "Permanently delete transcript, turns and history on every synced peer": "حذف النص والأدوار والسجل نهائياً على كل نظير متزامن"
 "Permanent deletion on every synced peer · Records {records} · Turns {turns} · Messages {messages} · Checkpoints {checkpoints}": "حذف نهائي على كل جهاز متزامن · السجلات {records} · الأدوار {turns} · الرسائل {messages} · نقاط التحقق {checkpoints}"
 "Confirm permanent deletion of transcript and history": "تأكيد الحذف النهائي للنص والسجل"
-"Task is still running. Stop it before cleaning up its session.": "المهمة لا تزال قيد التشغيل. أوقفها قبل تنظيف جلستها."
+"Task is still running. Stop it in Settings → Devices before cleaning up its session.": "المهمة لا تزال قيد التشغيل. أوقفها من الإعدادات ← الأجهزة قبل تنظيف جلستها."
 "Task is pinned. Unpin it before deleting its transcript and history.": "المهمة مثبتة. أزل التثبيت قبل حذف النص والسجل."
 "Other tasks depend on this task. Resolve those dependencies before deleting its history.": "تعتمد مهام أخرى على هذه المهمة. عالج تلك التبعيات قبل حذف سجلها."
 "Remote computer is offline. Process cleanup will be queued and applied once on reconnect.": "الكمبيوتر البعيد غير متصل. ستُوضع عملية التنظيف في الانتظار وتُنفّذ مرة واحدة عند إعادة الاتصال."

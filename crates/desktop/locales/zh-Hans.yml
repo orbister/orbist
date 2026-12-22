@@ -2073,7 +2073,7 @@ _version: 1
 "Permanently delete transcript, turns and history on every synced peer": "在所有同步设备上永久删除记录、轮次和历史"
 "Permanent deletion on every synced peer · Records {records} · Turns {turns} · Messages {messages} · Checkpoints {checkpoints}": "在所有同步设备上永久删除 · 记录 {records} · 轮次 {turns} · 消息 {messages} · 检查点 {checkpoints}"
 "Confirm permanent deletion of transcript and history": "确认永久删除记录和历史"
-"Task is still running. Stop it before cleaning up its session.": "任务仍在运行。请先停止任务再清理其会话。"
+"Task is still running. Stop it in Settings → Devices before cleaning up its session.": "任务仍在运行。请先在“设置 → 设备”中停止任务，再清理其会话。"
 "Task is pinned. Unpin it before deleting its transcript and history.": "任务已固定。请先取消固定再删除其记录和历史。"
 "Other tasks depend on this task. Resolve those dependencies before deleting its history.": "其他任务依赖此任务。请先解决这些依赖再删除其历史。"
 "Remote computer is offline. Process cleanup will be queued and applied once on reconnect.": "远程计算机已离线。进程清理将排队并在重新连接时执行一次。"

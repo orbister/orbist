@@ -2092,7 +2092,7 @@ _version: 1
 "Permanently delete transcript, turns and history on every synced peer": "Supprimer définitivement la transcription, les tours et l'historique sur chaque pair synchronisé"
 "Permanent deletion on every synced peer · Records {records} · Turns {turns} · Messages {messages} · Checkpoints {checkpoints}": "Suppression définitive sur tous les appareils synchronisés · Entrées {records} · Tours {turns} · Messages {messages} · Points de contrôle {checkpoints}"
 "Confirm permanent deletion of transcript and history": "Confirmer la suppression définitive de la transcription et de l'historique"
-"Task is still running. Stop it before cleaning up its session.": "La tâche est encore en cours. Arrêtez-la avant de nettoyer sa session."
+"Task is still running. Stop it in Settings → Devices before cleaning up its session.": "La tâche est encore en cours. Arrêtez-la dans Réglages → Appareils avant de nettoyer sa session."
 "Task is pinned. Unpin it before deleting its transcript and history.": "La tâche est épinglée. Désépinglez-la avant de supprimer sa transcription et son historique."
 "Other tasks depend on this task. Resolve those dependencies before deleting its history.": "D'autres tâches dépendent de celle-ci. Résolvez ces dépendances avant de supprimer son historique."
 "Remote computer is offline. Process cleanup will be queued and applied once on reconnect.": "L'ordinateur distant est hors ligne. Le nettoyage du processus sera mis en file d'attente et appliqué une fois à la reconnexion."

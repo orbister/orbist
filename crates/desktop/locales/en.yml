@@ -2146,7 +2146,7 @@ _version: 1
 "Permanently delete transcript, turns and history on every synced peer": "Permanently delete transcript, turns and history on every synced peer"
 "Permanent deletion on every synced peer · Records {records} · Turns {turns} · Messages {messages} · Checkpoints {checkpoints}": "Permanent deletion on every synced peer · Records {records} · Turns {turns} · Messages {messages} · Checkpoints {checkpoints}"
 "Confirm permanent deletion of transcript and history": "Confirm permanent deletion of transcript and history"
-"Task is still running. Stop it before cleaning up its session.": "Task is still running. Stop it before cleaning up its session."
+"Task is still running. Stop it in Settings → Devices before cleaning up its session.": "Task is still running. Stop it in Settings → Devices before cleaning up its session."
 "Task is pinned. Unpin it before deleting its transcript and history.": "Task is pinned. Unpin it before deleting its transcript and history."
 "Other tasks depend on this task. Resolve those dependencies before deleting its history.": "Other tasks depend on this task. Resolve those dependencies before deleting its history."
 "Remote computer is offline. Process cleanup will be queued and applied once on reconnect.": "Remote computer is offline. Process cleanup will be queued and applied once on reconnect."

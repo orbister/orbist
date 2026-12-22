@@ -1029,6 +1029,8 @@ impl LocalOperation {
             | Self::StopHeavy
             | Self::PinTask
             | Self::CloseTask
+            | Self::PreviewCleanSession
+            | Self::CleanSession
             | Self::RetainTasks
             | Self::ExportHistory
             | Self::SetCopyRetention
@@ -1088,7 +1090,7 @@ fn every_local_operation_has_an_explicit_access_class() {
             LocalAccess::OwnerOnly => counts[3] += 1,
         }
     }
-    assert_eq!(counts, [10, 9, 1, 191]);
+    assert_eq!(counts, [10, 9, 1, 193]);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

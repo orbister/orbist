@@ -2145,7 +2145,7 @@ _version: 1
 "Permanently delete transcript, turns and history on every synced peer": "Transkript, Beiträge und Verlauf auf allen synchronisierten Geräten dauerhaft löschen"
 "Permanent deletion on every synced peer · Records {records} · Turns {turns} · Messages {messages} · Checkpoints {checkpoints}": "Dauerhaftes Löschen auf allen synchronisierten Geräten · Einträge {records} · Beiträge {turns} · Nachrichten {messages} · Prüfpunkte {checkpoints}"
 "Confirm permanent deletion of transcript and history": "Dauerhaftes Löschen von Transkript und Verlauf bestätigen"
-"Task is still running. Stop it before cleaning up its session.": "Die Aufgabe läuft noch. Stoppe sie, bevor du ihre Sitzung bereinigst."
+"Task is still running. Stop it in Settings → Devices before cleaning up its session.": "Die Aufgabe läuft noch. Stoppe sie unter Einstellungen → Geräte, bevor du ihre Sitzung bereinigst."
 "Task is pinned. Unpin it before deleting its transcript and history.": "Die Aufgabe ist angeheftet. Löse sie, bevor du Transkript und Verlauf löschst."
 "Other tasks depend on this task. Resolve those dependencies before deleting its history.": "Andere Aufgaben hängen von dieser Aufgabe ab. Löse diese Abhängigkeiten, bevor du den Verlauf löschst."
 "Remote computer is offline. Process cleanup will be queued and applied once on reconnect.": "Der entfernte Computer ist offline. Die Prozessbereinigung wird eingereiht und beim erneuten Verbinden einmal angewendet."

@@ -239,7 +239,7 @@ fn session_cleanup_blocks_failed_previews_and_ineligible_tasks(cx: &mut TestAppC
     for (reason, message) in [
         (
             "running",
-            "Task is still running. Stop it before cleaning up its session.",
+            "Task is still running. Stop it in Settings → Devices before cleaning up its session.",
         ),
         (
             "pinned",
@@ -261,6 +261,12 @@ fn session_cleanup_blocks_failed_previews_and_ineligible_tasks(cx: &mut TestAppC
         }
         assert_seen(cx, &[message]);
         assert_eq!(workspace.submitted.get(), None);
+        if reason == "running" {
+            click(cx, "Open Devices");
+            assert!(shell.read_with(cx, |shell, _| !shell.cleanup_dialog_open()
+                && shell.settings_tab() == orbist_desktop::pages::SettingsTab::Devices));
+            continue;
+        }
         click(cx, "Cancel");
     }
 }

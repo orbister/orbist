@@ -1094,6 +1094,12 @@ impl Shell {
         }
     }
 
+    pub fn stop_from_cleanup_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.cleanup_dialog_devices");
+        self.cleanup_dialog = None;
+        self.show_settings(SettingsTab::Devices, window, cx);
+    }
+
     pub fn close_cleanup_dialog(&mut self, cx: &mut Context<Self>) {
         orbist_trace::skip!("Closes the session cleanup dialog without applying changes");
         self.cleanup_dialog = None;

@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use orbist_domain::tasks::TaskId;
-use orbist_fleet::{Cleanup, ControlState, Coordinator, Identity, Job, Processes, ReplicaError};
+use orbist_fleet::{Cleanup, ControlState, Coordinator, Processes, ReplicaError};
 use orbist_protocol::{DeviceControl, NodeKey, SessionCleanupOptions};
 use orbist_store::{Change, Scope};
 use serde::{Deserialize, Serialize};
@@ -72,7 +72,7 @@ impl fmt::Display for SessionCleanupRefusal {
         orbist_trace::skip!("Pure display formatting for session cleanup refusal");
         match self {
             Self::TaskRunning => {
-                f.write_str("Task is still running. Stop it before cleaning up its session.")
+                f.write_str("Task is still running. Stop it in Settings → Devices before cleaning up its session.")
             }
             Self::DeleteHistoryUnconfirmed => {
                 f.write_str("Confirm deleting the transcript and history before proceeding.")
@@ -132,32 +132,12 @@ pub fn plan_session_cleanup(
     })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProcessMatch {
-    SkipOutOfScope,
-    SkipInvalidPid,
-    AlreadyExited,
-    UnresolvedIdentityMismatch,
-    Terminate,
-}
-
 #[must_use]
-pub fn decide_registered_job(
-    job: &Job,
-    observed: Option<&Identity>,
-    target_scope: &str,
-) -> ProcessMatch {
-    orbist_trace::skip!("Pure process-identity match decision for registered-job cleanup");
-    if job.scope != target_scope {
-        return ProcessMatch::SkipOutOfScope;
-    }
-    if job.pid == 0 {
-        return ProcessMatch::SkipInvalidPid;
-    }
-    match observed {
-        None => ProcessMatch::AlreadyExited,
-        Some(running) if running == &job.identity => ProcessMatch::Terminate,
-        Some(_) => ProcessMatch::UnresolvedIdentityMismatch,
+pub fn newer_attempt(held: &str, wanted: &str) -> bool {
+    orbist_trace::skip!("Pure order check between two attempt IDs of one task");
+    match (held.parse::<u64>(), wanted.parse::<u64>()) {
+        (Ok(held), Ok(wanted)) => held > wanted,
+        _ => held != wanted,
     }
 }
 
@@ -865,36 +845,13 @@ mod tests {
     }
 
     #[test]
-    fn registered_job_matching_requires_exact_scope_pid_and_identity() {
-        let id = Identity {
-            started: 42,
-            command: "claude".into(),
-        };
-        let job = Job {
-            pid: 9001,
-            identity: id.clone(),
-            scope: "task/t-1".into(),
-        };
-        assert_eq!(
-            decide_registered_job(&job, Some(&id), "task/t-1"),
-            ProcessMatch::Terminate
-        );
-        assert_eq!(
-            decide_registered_job(&job, Some(&id), "task/t-2"),
-            ProcessMatch::SkipOutOfScope
-        );
-        assert_eq!(
-            decide_registered_job(&job, None, "task/t-1"),
-            ProcessMatch::AlreadyExited
-        );
-        let reused = Identity {
-            started: 99,
-            command: "claude".into(),
-        };
-        assert_eq!(
-            decide_registered_job(&job, Some(&reused), "task/t-1"),
-            ProcessMatch::UnresolvedIdentityMismatch
-        );
+    fn a_later_or_unordered_attempt_supersedes_a_queued_cleanup() {
+        assert!(newer_attempt("10", "9"));
+        assert!(!newer_attempt("9", "10"));
+        assert!(!newer_attempt("9", "9"));
+        assert!(!newer_attempt("att-1", "att-1"));
+        assert!(newer_attempt("att-1", "att-2"));
+        assert!(newer_attempt("2", ""));
     }
 
     #[test]
@@ -930,57 +887,118 @@ mod tests {
 }
 
 #[cfg(kani)]
-mod kani_proofs {
+mod proofs {
+    #![allow(non_snake_case)]
     use super::*;
 
-    #[kani::proof]
-    fn verify_plan_session_cleanup_eligibility() {
-        orbist_trace::skip!("Bounded Kani proof harness; never runs in production");
-        let options = SessionCleanupOptions {
-            stop_process: kani::any(),
-            forget_session: kani::any(),
-            close_task: kani::any(),
-            delete_history: kani::any(),
-            delete_history_confirmed: kani::any(),
-        };
-        let input = SessionCleanupInput {
+    fn any_input() -> SessionCleanupInput {
+        SessionCleanupInput {
             running: kani::any(),
             pinned: kani::any(),
             has_dependents: kani::any(),
             remote_assigned: kani::any(),
             remote_offline: kani::any(),
-            options,
-        };
-        let result = plan_session_cleanup(input);
-        let deleted = result.is_ok_and(|plan| plan.delete_history);
-        if input.running {
-            assert!(result.is_err());
+            options: SessionCleanupOptions {
+                stop_process: kani::any(),
+                forget_session: kani::any(),
+                close_task: kani::any(),
+                delete_history: kani::any(),
+                delete_history_confirmed: kani::any(),
+            },
         }
-        if input.pinned || input.has_dependents || !options.delete_history_confirmed {
-            assert!(!deleted);
-        }
-        if deleted {
-            assert!(options.delete_history);
-            assert!(!input.running);
-        }
-        if input.remote_offline || input.remote_assigned {
-            assert!(!result.is_ok_and(|plan| plan.stop_local_process));
-            if !input.running && options.stop_process && !options.delete_history {
-                assert!(result.is_ok_and(|plan| plan.queue_remote_stop));
-            }
-        }
-        if !input.running
-            && !input.pinned
-            && !input.has_dependents
-            && options.delete_history
-            && options.delete_history_confirmed
-        {
-            assert!(deleted);
-        }
-        kani::cover!(deleted, "eligible history deletion succeeds");
-        kani::cover!(
-            input.remote_offline && result.is_ok_and(|plan| plan.queue_remote_stop),
-            "offline worker stop is queued"
+    }
+
+    #[kani::proof]
+    fn plan_session_cleanup__a_running_task_is_never_cleaned() {
+        let mut input = any_input();
+        input.running = true;
+        assert_eq!(
+            plan_session_cleanup(input),
+            Err(SessionCleanupRefusal::TaskRunning)
         );
+    }
+
+    #[kani::proof]
+    fn plan_session_cleanup__history_is_deleted_only_when_asked_and_confirmed() {
+        let input = any_input();
+        if let Ok(plan) = plan_session_cleanup(input)
+            && plan.delete_history
+        {
+            assert!(input.options.delete_history && input.options.delete_history_confirmed);
+        }
+        kani::cover!(plan_session_cleanup(input).is_ok_and(|plan| plan.delete_history));
+    }
+
+    #[kani::proof]
+    fn plan_session_cleanup__pinned_or_depended_on_history_is_kept() {
+        let input = any_input();
+        kani::assume(input.pinned || input.has_dependents);
+        let result = plan_session_cleanup(input);
+        assert!(!result.is_ok_and(|plan| plan.delete_history));
+        kani::cover!(result.is_ok());
+    }
+
+    #[kani::proof]
+    fn plan_session_cleanup__a_remote_worker_is_never_signalled_locally() {
+        let input = any_input();
+        kani::assume(input.remote_assigned || input.remote_offline);
+        let result = plan_session_cleanup(input);
+        if let Ok(plan) = result {
+            assert!(!plan.stop_local_process);
+            assert_eq!(plan.queue_remote_stop, input.options.stop_process);
+        }
+        kani::cover!(result.is_ok_and(|plan| plan.queue_remote_stop));
+    }
+
+    #[kani::proof]
+    fn plan_session_cleanup__an_accepted_plan_changes_something() {
+        let input = any_input();
+        if let Ok(plan) = plan_session_cleanup(input) {
+            assert!(
+                plan.stop_local_process
+                    || plan.queue_remote_stop
+                    || plan.forget_session
+                    || plan.close_task
+                    || plan.delete_history
+            );
+        }
+    }
+
+    const IDS: [(&str, Option<u64>); 5] = [
+        ("1", Some(1)),
+        ("9", Some(9)),
+        ("10", Some(10)),
+        ("att-1", None),
+        ("", None),
+    ];
+
+    #[kani::proof]
+    #[kani::unwind(7)]
+    fn newer_attempt__numbered_attempts_follow_their_number() {
+        let held: usize = kani::any();
+        let wanted: usize = kani::any();
+        kani::assume(held < IDS.len() && wanted < IDS.len());
+        let ((held_id, held_number), (wanted_id, wanted_number)) = (IDS[held], IDS[wanted]);
+        if let (Some(held_number), Some(wanted_number)) = (held_number, wanted_number) {
+            assert_eq!(
+                newer_attempt(held_id, wanted_id),
+                held_number > wanted_number
+            );
+        }
+        kani::cover!(held == 2 && wanted == 1);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(7)]
+    fn newer_attempt__two_different_attempts_never_both_accept_a_cleanup() {
+        let held: usize = kani::any();
+        let wanted: usize = kani::any();
+        kani::assume(held < IDS.len() && wanted < IDS.len());
+        let (held_id, wanted_id) = (IDS[held].0, IDS[wanted].0);
+        assert!(!newer_attempt(held_id, held_id));
+        if held != wanted {
+            assert!(newer_attempt(held_id, wanted_id) || newer_attempt(wanted_id, held_id));
+        }
+        kani::cover!(held == 3 && wanted == 4);
     }
 }

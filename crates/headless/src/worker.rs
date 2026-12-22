@@ -575,7 +575,7 @@ impl Worker {
         if let Some(target_attempt) = attempt
             && self.runs.values().any(|entry| {
                 entry.attempt.task_id.0 == task
-                    && entry.attempt.attempt_id.0.as_str() > target_attempt
+                    && orbist_engine::work::newer_attempt(&entry.attempt.attempt_id.0, target_attempt)
             })
         {
             return Err(io::Error::other(
@@ -1354,6 +1354,20 @@ mod clean_tests {
         let stale = worker.clean_session("t-1", false, true, Some("att-1"), &mut procs);
         assert!(stale.is_err());
         assert_eq!(worker.runs[&key2].session.as_deref(), Some("sess-2"));
+
+        for (held, wanted) in [("10", "9"), ("2", "")] {
+            let newer = entry("t-3", held, Some("sess-new"), Lifecycle::Finished);
+            let key = newer.attempt.clone();
+            worker.runs.insert(key.clone(), newer);
+            assert!(
+                worker
+                    .clean_session("t-3", false, true, Some(wanted), &mut procs)
+                    .is_err(),
+                "{wanted} after {held}"
+            );
+            assert_eq!(worker.runs[&key].session.as_deref(), Some("sess-new"));
+            worker.runs.remove(&key);
+        }
 
         let running = entry("t-2", "att-1", Some("sess-run"), Lifecycle::Running);
         worker.runs.insert(running.attempt.clone(), running);

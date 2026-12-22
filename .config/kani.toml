@@ -312,6 +312,8 @@ orbist-engine = [
     "setup/session.rs:SetupSession::update_state",
     "work/artifacts.rs:Artifact::key",
     "work/artifacts.rs:invalid_segment",
+    "work/cleanup.rs:newer_attempt",
+    "work/cleanup.rs:plan_session_cleanup",
     "work/evidence.rs:Trail::resume",
     "work/evidence.rs:Trail::verified",
     "work/evidence.rs:passes",

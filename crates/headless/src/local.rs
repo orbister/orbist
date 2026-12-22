@@ -694,6 +694,42 @@ fn only_people_change_policy_and_runs_cannot_claim_other_tasks() {
 }
 
 #[test]
+fn only_people_clean_sessions_or_delete_history() {
+    let clean = |delete_history| LocalRequest::CleanSession {
+        task: "own".into(),
+        options: orbist_protocol::SessionCleanupOptions {
+            delete_history,
+            delete_history_confirmed: delete_history,
+            ..Default::default()
+        },
+        request_id: Some("r".into()),
+    };
+    for operation in [
+        LocalRequest::PreviewCleanSession { task: "own".into() },
+        clean(false),
+        clean(true),
+        LocalRequest::Keyed {
+            key: "cleanup".into(),
+            request: Box::new(clean(true)),
+        },
+        LocalRequest::Approve {
+            approval: "a".into(),
+            lifetime: orbist_protocol::local::ApprovalLifetime::Once,
+            allow: true,
+        },
+    ] {
+        for peer in [
+            LocalPeer::Managed(Some("own".into())),
+            LocalPeer::Managed(None),
+            LocalPeer::Unknown(PeerIssue::Identity),
+        ] {
+            assert!(!permits(&peer, &operation), "{operation:?}");
+        }
+        assert!(permits(&LocalPeer::Owner, &operation));
+    }
+}
+
+#[test]
 fn inspection_omits_private_payloads() {
     use serde_json::json;
     let secret = "private-example";
