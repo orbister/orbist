@@ -39,6 +39,7 @@ pub mod settings;
 pub mod snapshot;
 pub mod sources;
 pub mod theme;
+pub mod themes;
 pub mod tray;
 pub mod ui;
 mod updates;
