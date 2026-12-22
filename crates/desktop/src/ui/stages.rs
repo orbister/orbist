@@ -32,6 +32,7 @@ fn close(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     button("close-stage", shell.keymap.label(Command::Dismiss))
         .p(px(4.0))
         .child(icon("close", 14.0, theme::muted()))
+        .child(keycap(shell.keymap.keycap(Command::Dismiss)))
         .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)))
         .into_any_element()
 }

@@ -612,7 +612,7 @@ pub fn status_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
-fn center(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+fn center(shell: &Shell, avail_width: f32, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Window presentation only, shortcut and layout preferences stay local");
     if let Some(stage) = views::stage(shell, cx) {
         return div()
@@ -625,7 +625,7 @@ fn center(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     if shell.quiet() {
         views::greeting(shell, cx)
     } else {
-        stage::view(shell, cx)
+        stage::view_in(shell, avail_width, cx)
     }
 }
 
@@ -698,6 +698,15 @@ pub fn main_view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) ->
     let rem: f32 = window.rem_size().into();
     let wide = width >= rem * 57.0;
     let names = show_names(width, rem, shell.collapsed_sides[0]);
+    let scale = rem / 16.0;
+    let left_w = scale * if names { 152.0 } else { 40.0 };
+    let panel_w = if shell.session.panel().is_some() {
+        (scale * 240.0).min(width * 0.38)
+    } else {
+        0.0
+    };
+    let right_w = scale * 44.0;
+    let center_w = (width - left_w - panel_w - right_w).max(0.0);
     div()
         .size_full()
         .flex()
@@ -716,7 +725,7 @@ pub fn main_view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) ->
                         .panel()
                         .map(|panel| column().border_r_1().child(views::panel(shell, panel, cx))),
                 )
-                .child(center(shell, cx))
+                .child(center(shell, center_w, cx))
                 .child(right_rail(shell, cx)),
         )
         .child(status_bar(shell, cx))

@@ -1779,7 +1779,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     ["Talking", [["Search", "⌘K"], ["Main message", "⌘L"], ["Switch first mate", "Ctrl+Tab"]]],
     ["Cards", [["Open cards", "⌘J"], ["Previous card", "⌘⇧["], ["Next card", "⌘⇧]"], ["Put card aside", "⌘⇧X"], ["Put every card aside", "⌘⌥X"], ["Maximize the card", "⌘⇧E"], ["Open", "Enter"]]],
     ["Tasks", [["Task board", "⌘B"], ["Find a task", "⌘⇧F"], ["Previous crewmate", "Alt+←"], ["Next crewmate", "Alt+→"]]],
-    ["Windows", [["Settings", "⌘,"], ["Zoom in", "⌘="], ["Zoom out", "⌘−"], ["Reset zoom", "⌘0"], ["Close", "Esc"]]]
+    ["Windows", [["Settings", "⌘,"], ["Save", "⌘S"], ["Zoom in", "⌘="], ["Zoom out", "⌘−"], ["Reset zoom", "⌘0"], ["Close", "Esc"]]]
   ];
   function openSwitcher() {
     modal("Switch first mate", `<div class="stack"><p class="muted small">Use <kbd>${keyPrefix}.</kbd> to return to the previous first mate. Keep the modifier held and press period again to continue through recent tabs.</p><div class="list">${state.recent.map(id => {

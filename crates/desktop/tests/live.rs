@@ -3518,7 +3518,8 @@ fn cleaned_saved_keymap_persists_and_shows_notice_once(cx: &mut TestAppContext) 
     let folder = tempfile::tempdir().expect("temporary home");
     let search_default = Command::Search.default_keystroke().to_owned();
     {
-        let store = Store::open(&folder.path().join("desktop.redb")).expect("open desktop store");
+        let store = Store::open(&folder.path().join("home").join("desktop.redb"))
+            .expect("open desktop store");
         let saved = serde_json::json!({
             "first_run_done": true,
             "keymap": {
@@ -3568,7 +3569,8 @@ fn cleaned_saved_keymap_persists_and_shows_notice_once(cx: &mut TestAppContext) 
     cx.run_until_parked();
     drop(first);
 
-    let store = Store::open(&folder.path().join("desktop.redb")).expect("reopen desktop store");
+    let store = Store::open(&folder.path().join("home").join("desktop.redb"))
+        .expect("reopen desktop store");
     let record = store
         .records(Scope::Engine)
         .expect("read records")

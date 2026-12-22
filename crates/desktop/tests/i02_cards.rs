@@ -1027,6 +1027,7 @@ fn remapped_keys_update_browser_knowledge_viewer_and_reply(cx: &mut TestAppConte
     assert_seen(cx, &[&format!("Save, {save_cap}")]);
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
+            shell.show_stage(Stage::Orbit, window, cx);
             shell.open_overlay(Overlay::Cards, window, cx);
         });
     });
