@@ -2099,6 +2099,7 @@ _version: 1
 "{count} issues": "{count} issues"
 "Folder ready": "Folder ready"
 "Could not open file manager ({program}): {error}": "Could not open file manager ({program}): {error}"
+"This skill changed on disk. Reload it before saving.": "This skill changed on disk. Reload it before saving."
 "{note}: {path}": "{note}: {path}"
 "{state} · step {step} · {summary}": "{state} · step {step} · {summary}"
 "Project folder is missing or unreadable": "Project folder is missing or unreadable"

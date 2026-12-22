@@ -3456,6 +3456,8 @@ impl RunbookSource for Home {
                     icon,
                     experimental: record.experimental,
                     origin_label: origin_label.to_owned(),
+                    disk_hash: record.disk_hash,
+                    sync_error: record.sync_error,
                 }
             })
             .collect()
@@ -3527,6 +3529,19 @@ impl RunbookSource for Home {
         body: &str,
         enabled: bool,
     ) -> Result<crate::sources::SkillItem, String> {
+        orbist_trace::skip!("Delegates to save_skill_checked without expected disk hash");
+        self.save_skill_checked(project, name, description, body, enabled, None)
+    }
+
+    fn save_skill_checked(
+        &self,
+        project: u64,
+        name: &str,
+        description: &str,
+        body: &str,
+        enabled: bool,
+        expected_disk_hash: Option<&str>,
+    ) -> Result<crate::sources::SkillItem, String> {
         orbist_trace::skip!("Skill save is recorded by the coordinator");
         match self.link.request(LocalRequest::SaveSkill {
             project,
@@ -3534,6 +3549,7 @@ impl RunbookSource for Home {
             description: description.to_owned(),
             body: body.to_owned(),
             enabled,
+            expected_disk_hash: expected_disk_hash.map(str::to_owned),
         })? {
             LocalReply::Output(value) => {
                 let record: work::SkillRecord = value
@@ -3559,6 +3575,8 @@ impl RunbookSource for Home {
                     } else {
                         "Personal".to_owned()
                     },
+                    disk_hash: record.disk_hash,
+                    sync_error: record.sync_error,
                 })
             }
             LocalReply::Refused { reason } => Err(reason),

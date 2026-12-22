@@ -318,6 +318,8 @@ pub enum LocalRequest {
         description: String,
         body: String,
         enabled: bool,
+        #[serde(default)]
+        expected_disk_hash: Option<String>,
     },
     DeleteSkill {
         project: u64,

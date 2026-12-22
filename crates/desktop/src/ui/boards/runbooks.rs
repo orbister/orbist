@@ -34,7 +34,12 @@ fn risk_color(risk: &str) -> gpui::Hsla {
 }
 
 #[allow(clippy::too_many_lines)]
-fn tile(skill: &SkillItem, highlighted: bool, cx: &mut Context<Shell>) -> AnyElement {
+fn tile(
+    skill: &SkillItem,
+    highlighted: bool,
+    is_viewing: bool,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
     orbist_trace::skip!("Renders available skill controls");
     let on = skill.on;
     let is_built_in = skill.scope == SkillScope::BuiltIn;
@@ -76,7 +81,9 @@ fn tile(skill: &SkillItem, highlighted: bool, cx: &mut Context<Shell>) -> AnyEle
         cx,
     )
     .px(px(0.0));
-    let secondary = if is_built_in && !is_recovery {
+    let secondary = if is_viewing {
+        None
+    } else if is_built_in && !is_recovery {
         Some(
             link(
                 format!("{}: {}", skill.name, tr!("Make your own")),
@@ -143,6 +150,15 @@ fn tile(skill: &SkillItem, highlighted: bool, cx: &mut Context<Shell>) -> AnyEle
                 .text_color(theme::quiet())
                 .child(skill.description.clone()),
         )
+        .when_some(skill.sync_error.clone(), |el, err| {
+            el.child(
+                label(err.clone())
+                    .min_w_0()
+                    .text_size(size_of(11.5))
+                    .text_color(theme::lava())
+                    .child(err),
+            )
+        })
         .child(
             div()
                 .flex()
@@ -180,7 +196,9 @@ fn notice_banner(notice: &SkillNotice, cx: &mut Context<Shell>) -> AnyElement {
         .clone()
         .zip(notice.action_slug.clone())
         .map(|(action_label, slug)| {
-            let intent = if notice.open_editor {
+            let intent = if notice.reload {
+                Intent::ReloadSkill(slug)
+            } else if notice.open_editor {
                 Intent::EditSkill(slug)
             } else {
                 Intent::ViewSkill(slug)
@@ -681,15 +699,30 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
             .into_any_element(),
     ];
     let highlight = shell.pages.skill.highlight.as_deref();
+    let viewing = shell.pages.skill.viewing.as_deref();
     let built_in: Vec<AnyElement> = skills
         .iter()
         .filter(|skill| skill.scope == SkillScope::BuiltIn)
-        .map(|skill| tile(skill, highlight == Some(skill.slug.as_str()), cx))
+        .map(|skill| {
+            tile(
+                skill,
+                highlight == Some(skill.slug.as_str()),
+                viewing == Some(skill.slug.as_str()),
+                cx,
+            )
+        })
         .collect();
     let mut yours: Vec<AnyElement> = skills
         .iter()
         .filter(|skill| skill.scope != SkillScope::BuiltIn)
-        .map(|skill| tile(skill, highlight == Some(skill.slug.as_str()), cx))
+        .map(|skill| {
+            tile(
+                skill,
+                highlight == Some(skill.slug.as_str()),
+                viewing == Some(skill.slug.as_str()),
+                cx,
+            )
+        })
         .collect();
     if let Some(slug) = highlight
         && let Some(index) = skills

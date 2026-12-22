@@ -306,6 +306,7 @@ pub enum Intent {
     CloseSkillView,
     NewSkill,
     EditSkill(String),
+    ReloadSkill(String),
     CancelSkillEdit,
     SaveSkill,
     SkillScope(u64),
@@ -445,6 +446,8 @@ pub struct SkillEditor {
     pub original_slug: Option<String>,
     pub enabled: bool,
     pub confirm_delete: bool,
+    pub disk_hash: Option<String>,
+    pub changed_on_disk: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -454,6 +457,7 @@ pub struct SkillNotice {
     pub action_label: Option<String>,
     pub action_slug: Option<String>,
     pub open_editor: bool,
+    pub reload: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1067,6 +1071,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::CloseSkillView
         | Intent::NewSkill
         | Intent::EditSkill(_)
+        | Intent::ReloadSkill(_)
         | Intent::CancelSkillEdit
         | Intent::SaveSkill
         | Intent::SkillScope(_)

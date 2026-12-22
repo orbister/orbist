@@ -2098,6 +2098,7 @@ _version: 1
 "{count} issues": "{count} Probleme"
 "Folder ready": "Ordner bereit"
 "Could not open file manager ({program}): {error}": "Dateimanager konnte nicht geöffnet werden ({program}): {error}"
+"This skill changed on disk. Reload it before saving.": "Dieser Skill wurde auf der Festplatte geändert. Lade ihn vor dem Speichern neu."
 "{note}: {path}": "{note}: {path}"
 "{state} · step {step} · {summary}": "{state} · Schritt {step} · {summary}"
 "Project folder is missing or unreadable": "Projektordner fehlt oder ist nicht lesbar"

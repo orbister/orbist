@@ -2046,6 +2046,7 @@ _version: 1
 "{count} issues": "{count} problemas"
 "Folder ready": "Pasta pronta"
 "Could not open file manager ({program}): {error}": "Não foi possível abrir o gerenciador de arquivos ({program}): {error}"
+"This skill changed on disk. Reload it before saving.": "Esta habilidade foi alterada no disco. Recarregue antes de salvar."
 "{note}: {path}": "{note}: {path}"
 "{state} · step {step} · {summary}": "{state} · etapa {step} · {summary}"
 "Project folder is missing or unreadable": "Pasta do projeto ausente ou ilegível"

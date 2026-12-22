@@ -2027,6 +2027,7 @@ _version: 1
 "{count} issues": "{count} 个问题"
 "Folder ready": "文件夹已就绪"
 "Could not open file manager ({program}): {error}": "无法打开文件管理器（{program}）：{error}"
+"This skill changed on disk. Reload it before saving.": "此技能已在磁盘上更改。保存前请先重新加载。"
 "{note}: {path}": "{note}: {path}"
 "{state} · step {step} · {summary}": "{state} · 第 {step} 步 · {summary}"
 "Project folder is missing or unreadable": "项目文件夹缺失或不可读"

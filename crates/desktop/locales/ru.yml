@@ -2046,6 +2046,7 @@ _version: 1
 "{count} issues": "Проблем: {count}"
 "Folder ready": "Папка готова"
 "Could not open file manager ({program}): {error}": "Не удалось открыть файловый менеджер ({program}): {error}"
+"This skill changed on disk. Reload it before saving.": "Этот навык изменился на диске. Перезагрузите его перед сохранением."
 "{note}: {path}": "{note}: {path}"
 "{state} · step {step} · {summary}": "{state} · шаг {step} · {summary}"
 "Project folder is missing or unreadable": "Папка проекта отсутствует или недоступна для чтения"

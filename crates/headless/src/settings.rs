@@ -761,6 +761,7 @@ fn skills_folder_program(platform: work::Platform) -> &'static str {
     }
 }
 
+#[cfg(test)]
 fn skills_folder_command(platform: work::Platform, absolute_dir: &Path) -> std::process::Command {
     orbist_trace::skip!("Builds the file manager command for an absolute skills folder");
     let mut command = std::process::Command::new(skills_folder_program(platform));
@@ -781,9 +782,24 @@ fn spawn_and_reap(
         })
 }
 
-fn open_skills_folder_with(
+fn open_skills_folder_with_program(
     data: &Path,
     platform: work::Platform,
+    disabled: bool,
+    program_lookup: impl FnOnce(work::Platform) -> &'static str,
+) -> Result<(Value, Option<std::thread::JoinHandle<()>>), String> {
+    let program = program_lookup(platform);
+    let mut reaper = None;
+    let value = open_skills_folder_with_name(data, program, disabled, |command| {
+        reaper = Some(spawn_and_reap(command)?);
+        Ok(())
+    })?;
+    Ok((value, reaper))
+}
+
+fn open_skills_folder_with_name(
+    data: &Path,
+    program: &str,
     disabled: bool,
     opener: impl FnOnce(&mut std::process::Command) -> std::io::Result<()>,
 ) -> Result<Value, String> {
@@ -799,8 +815,8 @@ fn open_skills_folder_with(
             "note": "Folder ready",
         }));
     }
-    let program = skills_folder_program(platform);
-    let mut command = skills_folder_command(platform, &abs_dir);
+    let mut command = std::process::Command::new(program);
+    command.arg(&abs_dir);
     match opener(&mut command) {
         Ok(()) => {
             orbist_trace::event!("skills.folder_opened", "spawned": true);
@@ -821,12 +837,26 @@ fn open_skills_folder_with(
     }
 }
 
+#[cfg(test)]
+fn open_skills_folder_with(
+    data: &Path,
+    platform: work::Platform,
+    disabled: bool,
+    opener: impl FnOnce(&mut std::process::Command) -> std::io::Result<()>,
+) -> Result<Value, String> {
+    open_skills_folder_with_name(data, skills_folder_program(platform), disabled, opener)
+}
+
 fn open_skills_folder(data: &Path) -> Result<Value, String> {
-    orbist_trace::skip!("Delegates to open_skills_folder_with which traces the open outcome");
+    orbist_trace::skip!("Delegates to open_skills_folder_with_program which traces the outcome");
     let disabled = cfg!(test) || std::env::var_os("ORBIST_DISABLE_SYSTEM_OPEN").is_some();
-    open_skills_folder_with(data, work::Platform::current(), disabled, |command| {
-        spawn_and_reap(command).map(drop)
-    })
+    open_skills_folder_with_program(
+        data,
+        work::Platform::current(),
+        disabled,
+        skills_folder_program,
+    )
+    .map(|(value, _reaper)| value)
 }
 
 #[allow(clippy::too_many_lines)]
@@ -864,17 +894,27 @@ fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> L
             steps,
         } => work::save_runbook(home, ProjectId(project), &name, &steps).map_err(text),
         LocalRequest::ListSkills { project } => {
-            if let Err(error) = work::migrate_runbooks_to_skills(home, data) {
-                return LocalReply::Refused {
-                    reason: text(error),
-                };
-            }
+            let mut repair_errors = match work::migrate_and_repair_skills(home, data) {
+                Ok(report) => report.repair_errors,
+                Err(error) => {
+                    return LocalReply::Refused {
+                        reason: text(error),
+                    };
+                }
+            };
             let folder = work::personal_skills_dir(data)
                 .to_string_lossy()
                 .into_owned();
             return output(
                 work::list_skills(home, data, project)
-                    .map(|skills| json!({ "skills": skills, "folder": folder }))
+                    .map(|mut skills| {
+                        for skill in &mut skills {
+                            if let Some(err) = repair_errors.remove(&skill.slug) {
+                                skill.sync_error = Some(err);
+                            }
+                        }
+                        json!({ "skills": skills, "folder": folder })
+                    })
                     .map_err(text),
             );
         }
@@ -884,9 +924,10 @@ fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> L
             description,
             body,
             enabled,
+            expected_disk_hash,
         } => {
             return output(
-                work::save_skill(
+                work::save_skill_checked(
                     home,
                     data,
                     (project != 0).then_some(project),
@@ -894,9 +935,15 @@ fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> L
                     &description,
                     &body,
                     enabled,
+                    expected_disk_hash.as_deref(),
                 )
                 .map(|skill| json!({ "skill": skill }))
-                .map_err(text),
+                .map_err(|err| match err {
+                    work::MemoryError::ChangedOnDisk(skill_name) => {
+                        format!("changed_on_disk:{skill_name}")
+                    }
+                    other => text(other),
+                }),
             );
         }
         LocalRequest::DeleteSkill { project, slug } => {
@@ -2185,20 +2232,12 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         use std::os::unix::fs::PermissionsExt as _;
 
-        if let (Some(data), Some(out)) = (
-            std::env::var_os("ORBIST_REAL_OPENER_DATA"),
-            std::env::var_os("ORBIST_REAL_OPENER_OUT"),
-        ) {
-            let mut reaper = None;
-            let reply = open_skills_folder_with(
+        if let Some(data) = std::env::var_os("ORBIST_REAL_OPENER_DATA") {
+            let (reply, reaper) = open_skills_folder_with_program(
                 Path::new(&data),
                 work::Platform::current(),
                 false,
-                |command| {
-                    command.env("ORBIST_STUB_OUT", &out);
-                    reaper = Some(spawn_and_reap(command)?);
-                    Ok(())
-                },
+                skills_folder_program,
             )?;
             assert_eq!(reply["opened"], json!(true));
             let handle = reaper.ok_or("missing reaper handle")?;
@@ -2225,12 +2264,32 @@ mod tests {
             .arg("settings::tests::real_skills_folder_opener_runs_stub_from_path_and_reaps_child")
             .env("PATH", &bin)
             .env("ORBIST_REAL_OPENER_DATA", &data)
-            .env("ORBIST_REAL_OPENER_OUT", &out)
+            .env("ORBIST_STUB_OUT", &out)
             .env_remove("ORBIST_DISABLE_SYSTEM_OPEN")
             .status()?;
         assert!(status.success(), "child opener test failed: {status}");
         let recorded = std::fs::read_to_string(&out)?;
         assert_eq!(recorded, expected_dir.to_string_lossy());
+        Ok(())
+    }
+
+    #[test]
+    fn real_skills_folder_opener_reports_spawn_failure() -> Result<(), Box<dyn std::error::Error>> {
+        let temp = tempfile::tempdir()?;
+        let data = temp.path().join("-missing opener dir");
+        let expected_dir = std::path::absolute(data.join("skills"))?;
+        let (reply, reaper) = open_skills_folder_with_program(
+            &data,
+            work::Platform::current(),
+            false,
+            |_| "orbist-nonexistent-opener-xyz",
+        )?;
+        assert!(reaper.is_none());
+        assert_eq!(reply["path"], json!(expected_dir.to_string_lossy()));
+        assert_eq!(reply["opened"], json!(false));
+        assert_eq!(reply["reason"], json!("opener_failed"));
+        assert_eq!(reply["program"], json!("orbist-nonexistent-opener-xyz"));
+        assert_ne!(reply["error"].as_str().unwrap_or(""), "");
         Ok(())
     }
 

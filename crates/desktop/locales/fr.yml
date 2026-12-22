@@ -2046,6 +2046,7 @@ _version: 1
 "{count} issues": "{count} problèmes"
 "Folder ready": "Dossier prêt"
 "Could not open file manager ({program}): {error}": "Impossible d'ouvrir le gestionnaire de fichiers ({program}) : {error}"
+"This skill changed on disk. Reload it before saving.": "Cette compétence a été modifiée sur le disque. Rechargez-la avant d'enregistrer."
 "{note}: {path}": "{note}: {path}"
 "{state} · step {step} · {summary}": "{state} · étape {step} · {summary}"
 "Project folder is missing or unreadable": "Dossier du projet absent ou illisible"

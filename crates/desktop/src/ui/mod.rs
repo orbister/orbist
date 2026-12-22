@@ -2278,6 +2278,7 @@ impl Shell {
             action_label: None,
             action_slug: None,
             open_editor: false,
+            reload: false,
         });
     }
 
@@ -2297,7 +2298,8 @@ impl Shell {
             self.skill_unavailable();
             return true;
         };
-        let (name, description, body) = (skill.name, skill.description, skill.body);
+        let (name, description, body, disk_hash) =
+            (skill.name, skill.description, skill.body, skill.disk_hash);
         self.forms
             .skill_name
             .update(cx, |input, cx| input.set_value(&name, window, cx));
@@ -2316,6 +2318,8 @@ impl Shell {
             original_slug: Some(skill.slug.clone()),
             enabled: skill.on,
             confirm_delete: false,
+            disk_hash,
+            changed_on_disk: false,
         });
         self.pages.skill.highlight = Some(skill.slug);
         true
@@ -2401,11 +2405,18 @@ impl Shell {
                     original_slug: None,
                     enabled: true,
                     confirm_delete: false,
+                    disk_hash: None,
+                    changed_on_disk: false,
                 });
                 true
             }
             Intent::EditSkill(slug) => {
                 orbist_trace::event!("desktop.skill_edit", "slug": slug);
+                self.open_skill_editor(slug, window, cx)
+            }
+            Intent::ReloadSkill(slug) => {
+                orbist_trace::event!("desktop.skill_reloaded", "slug": slug);
+                self.pages.skill.notice = None;
                 self.open_skill_editor(slug, window, cx)
             }
             Intent::CancelSkillEdit => {
@@ -2432,6 +2443,7 @@ impl Shell {
                             action_label: Some(tr!("Edit").to_owned()),
                             action_slug: Some(slug.clone()),
                             open_editor: true,
+                            reload: false,
                         });
                         let _ = self.open_skill_editor(&slug, window, cx);
                     }
@@ -2451,6 +2463,7 @@ impl Shell {
                             action_label: exists.then(|| tr!("Open").to_owned()),
                             action_slug: exists.then_some(slug),
                             open_editor: false,
+                            reload: false,
                         });
                     }
                 }
@@ -2465,6 +2478,7 @@ impl Shell {
                         action_label: None,
                         action_slug: None,
                         open_editor: false,
+                        reload: false,
                     });
                 }
                 true
@@ -2473,12 +2487,19 @@ impl Shell {
                 let name = self.forms.skill_name.read(cx).value().to_string();
                 let description = self.forms.skill_description.read(cx).value().to_string();
                 let body = self.forms.skill_body.read(cx).value().to_string();
-                let (project, enabled) = self
+                let (project, enabled, expected_disk_hash, original_slug) = self
                     .pages
                     .skill
                     .editing
                     .as_ref()
-                    .map_or((0, true), |e| (e.project, e.enabled));
+                    .map_or((0, true, None, None), |e| {
+                        (
+                            e.project,
+                            e.enabled,
+                            e.disk_hash.clone(),
+                            e.original_slug.clone(),
+                        )
+                    });
                 let validation = orbist_engine::work::validate_skill(&name, &description, &body);
                 if !validation.ok {
                     self.pages.skill.last_validation = Some(validation.clone());
@@ -2493,13 +2514,18 @@ impl Shell {
                         action_label: None,
                         action_slug: None,
                         open_editor: false,
+                        reload: false,
                     });
                     return true;
                 }
-                match self
-                    .sources()
-                    .save_skill(project, &name, &description, &body, enabled)
-                {
+                match self.sources().save_skill_checked(
+                    project,
+                    &name,
+                    &description,
+                    &body,
+                    enabled,
+                    expected_disk_hash.as_deref(),
+                ) {
                     Ok(saved) => {
                         orbist_trace::event!("desktop.skill_saved", "slug": saved.slug);
                         self.pages.skill.highlight = Some(saved.slug.clone());
@@ -2509,6 +2535,8 @@ impl Shell {
                             original_slug: Some(saved.slug.clone()),
                             enabled: saved.on,
                             confirm_delete: false,
+                            disk_hash: saved.disk_hash,
+                            changed_on_disk: false,
                         });
                         self.pages.skill.last_validation = Some(validation);
                         self.pages.skill.notice = Some(crate::pages::SkillNotice {
@@ -2517,6 +2545,22 @@ impl Shell {
                             action_label: Some(tr!("View").to_owned()),
                             action_slug: Some(saved.slug),
                             open_editor: false,
+                            reload: false,
+                        });
+                    }
+                    Err(err) if err.starts_with("changed_on_disk:") => {
+                        if let Some(editing) = &mut self.pages.skill.editing {
+                            editing.changed_on_disk = true;
+                        }
+                        let slug = original_slug.unwrap_or(validation.slug);
+                        self.pages.skill.notice = Some(crate::pages::SkillNotice {
+                            message: tr!("This skill changed on disk. Reload it before saving.")
+                                .to_owned(),
+                            is_error: true,
+                            action_label: Some(tr!("Reload").to_owned()),
+                            action_slug: Some(slug),
+                            open_editor: false,
+                            reload: true,
                         });
                     }
                     Err(err) => {
@@ -2526,6 +2570,7 @@ impl Shell {
                             action_label: None,
                             action_slug: None,
                             open_editor: false,
+                            reload: false,
                         });
                     }
                 }
@@ -2602,6 +2647,7 @@ impl Shell {
                             action_label: None,
                             action_slug: None,
                             open_editor: false,
+                            reload: false,
                         });
                     }
                     Err(err) => {
@@ -2611,6 +2657,7 @@ impl Shell {
                             action_label: None,
                             action_slug: None,
                             open_editor: false,
+                            reload: false,
                         });
                     }
                 }
@@ -2649,6 +2696,7 @@ impl Shell {
                             action_label: None,
                             action_slug: None,
                             open_editor: false,
+                            reload: false,
                         });
                     }
                     Err(err) => {
@@ -2658,6 +2706,7 @@ impl Shell {
                             action_label: None,
                             action_slug: None,
                             open_editor: false,
+                            reload: false,
                         });
                     }
                 }

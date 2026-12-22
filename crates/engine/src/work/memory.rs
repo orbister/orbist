@@ -19,6 +19,10 @@ pub enum MemoryError {
     Unknown,
     #[error("{0} already exists")]
     AlreadyExists(String),
+    #[error("{0} changed on disk; reload before saving")]
+    ChangedOnDisk(String),
+    #[error("saved {0} in journal, but writing SKILL.md failed: {1}")]
+    FileSyncFailed(String, String),
     #[error("{0}")]
     Invalid(String),
     #[error(transparent)]

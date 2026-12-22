@@ -2046,6 +2046,7 @@ _version: 1
 "{count} issues": "{count} 件の問題"
 "Folder ready": "フォルダーの準備完了"
 "Could not open file manager ({program}): {error}": "ファイルマネージャーを開けませんでした ({program}): {error}"
+"This skill changed on disk. Reload it before saving.": "このスキルはディスク上で変更されています。保存する前に再読み込みしてください。"
 "{note}: {path}": "{note}: {path}"
 "{state} · step {step} · {summary}": "{state} · ステップ {step} · {summary}"
 "Project folder is missing or unreadable": "プロジェクトフォルダーがないか読み取れません"

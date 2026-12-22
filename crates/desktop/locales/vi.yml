@@ -2046,6 +2046,7 @@ _version: 1
 "{count} issues": "{count} vấn đề"
 "Folder ready": "Thư mục đã sẵn sàng"
 "Could not open file manager ({program}): {error}": "Không thể mở trình quản lý tệp ({program}): {error}"
+"This skill changed on disk. Reload it before saving.": "Kỹ năng này đã thay đổi trên ổ đĩa. Hãy tải lại trước khi lưu."
 "{note}: {path}": "{note}: {path}"
 "{state} · step {step} · {summary}": "{state} · bước {step} · {summary}"
 "Project folder is missing or unreadable": "Thư mục dự án bị thiếu hoặc không đọc được"

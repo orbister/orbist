@@ -148,7 +148,14 @@ fn readiness_section(
                 15.0,
                 status_color,
             ))
-            .child(titled(tr!("Readiness"), status))
+            .child(
+                titled(tr!("Readiness"), "").child(
+                    label(status)
+                        .text_size(size_of(12.5))
+                        .text_color(theme::quiet())
+                        .child(status),
+                ),
+            )
             .child(outline(
                 tr!("Validate project"),
                 tr!("Validate"),
@@ -204,7 +211,7 @@ fn readiness_section(
         rows.push(
             row(format!("{message}: {recovery}"))
                 .child(icon(glyph, 15.0, theme::lava()))
-                .child(titled(message, ""))
+                .child(titled("", "").child(label(message.clone()).child(message)))
                 .child(outline(
                     recovery,
                     recovery,
@@ -285,9 +292,9 @@ fn project_row(
         )
         .child(div().w(px(20.0)).children(delivery))
         .child(
-            mono(readiness_label, 11.5)
+            label(readiness_label.clone())
                 .flex_none()
-                .text_color(readiness_color),
+                .child(mono(readiness_label, 11.5).text_color(readiness_color)),
         )
         .child(counts)
         .child(

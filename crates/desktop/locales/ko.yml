@@ -2046,6 +2046,7 @@ _version: 1
 "{count} issues": "문제 {count}개"
 "Folder ready": "폴더 준비됨"
 "Could not open file manager ({program}): {error}": "파일 관리자를 열 수 없습니다 ({program}): {error}"
+"This skill changed on disk. Reload it before saving.": "이 스킬이 디스크에서 변경되었습니다. 저장하기 전에 다시 불러오세요."
 "{note}: {path}": "{note}: {path}"
 "{state} · step {step} · {summary}": "{state} · {step}단계 · {summary}"
 "Project folder is missing or unreadable": "프로젝트 폴더가 없거나 읽을 수 없습니다"

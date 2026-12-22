@@ -39,6 +39,7 @@ pub struct FixtureSettings {
     pub end_access_error: RefCell<Option<String>>,
     pub device_config_supported: std::cell::Cell<bool>,
     pub open_skills_folder_result: RefCell<Option<SkillsFolderResult>>,
+    pub skill_sync_errors: RefCell<std::collections::BTreeMap<String, String>>,
     integrations: RefCell<Vec<Integration>>,
     panels: RefCell<Vec<PanelEntry>>,
     runbooks: RefCell<Vec<Runbook>>,
@@ -468,6 +469,16 @@ impl FixtureSettings {
         orbist_trace::skip!("Injects fixture skills folder opener outcome for tests");
         *self.open_skills_folder_result.borrow_mut() = result;
     }
+
+    pub fn edit_personal_skill_externally(&self, name: &str, new_hint: &str) {
+        orbist_trace::skip!("Simulates an external SKILL.md edit for conflict testing");
+        let slug = orbist_engine::work::runbook_to_skill_slug(name);
+        for book in self.runbooks.borrow_mut().iter_mut() {
+            if book.yours && orbist_engine::work::runbook_to_skill_slug(&book.name) == slug {
+                book.hint = new_hint.to_owned();
+            }
+        }
+    }
 }
 
 fn fleet_view() -> fleet::View {
@@ -615,6 +626,7 @@ impl Default for FixtureSettings {
             end_access_error: RefCell::new(None),
             device_config_supported: std::cell::Cell::new(true),
             open_skills_folder_result: RefCell::new(None),
+            skill_sync_errors: RefCell::new(std::collections::BTreeMap::new()),
             integrations: RefCell::new(integrations()),
             panels: RefCell::new(default_panels()),
             runbooks: RefCell::new(runbooks()),
@@ -1851,6 +1863,45 @@ impl RunbookSource for FixtureSettings {
     fn runbooks(&self) -> Vec<Runbook> {
         self.runbooks.borrow().clone()
     }
+    fn skill_items(&self) -> Vec<crate::sources::SkillItem> {
+        orbist_trace::skip!(
+            "Projects fixture runbooks into skills with disk hashes and sync errors"
+        );
+        let errors = self.skill_sync_errors.borrow();
+        self.runbooks()
+            .into_iter()
+            .map(|book| {
+                let slug = orbist_engine::work::runbook_to_skill_slug(&book.name);
+                let disk_hash = book
+                    .yours
+                    .then(|| orbist_engine::work::skill_content_hash(&book.hint));
+                let sync_error = errors.get(&slug).cloned();
+                crate::sources::SkillItem {
+                    slug,
+                    description: book.hint.clone(),
+                    body: book.hint,
+                    name: book.name,
+                    on: book.on,
+                    scope: if book.yours {
+                        crate::sources::SkillScope::Personal
+                    } else {
+                        crate::sources::SkillScope::BuiltIn
+                    },
+                    project: 0,
+                    icon: book.icon,
+                    experimental: book.experimental,
+                    origin_label: if book.yours {
+                        "Personal".to_owned()
+                    } else {
+                        "Built in".to_owned()
+                    },
+                    disk_hash,
+                    sync_error,
+                }
+            })
+            .collect()
+    }
+
     fn skills_folder(&self) -> String {
         orbist_trace::skip!("Fixture personal skills folder path");
         "~/.local/state/orbist/skills".to_owned()
@@ -1927,6 +1978,19 @@ impl RunbookSource for FixtureSettings {
         body: &str,
         enabled: bool,
     ) -> Result<crate::sources::SkillItem, String> {
+        orbist_trace::skip!("Delegates fixture skill save to checked save");
+        self.save_skill_checked(project, name, description, body, enabled, None)
+    }
+
+    fn save_skill_checked(
+        &self,
+        project: u64,
+        name: &str,
+        description: &str,
+        body: &str,
+        enabled: bool,
+        expected_disk_hash: Option<&str>,
+    ) -> Result<crate::sources::SkillItem, String> {
         orbist_trace::skip!("Fixture skill save validates and updates in-memory list");
         let validation = orbist_engine::work::validate_skill(name, description, body);
         if !validation.ok {
@@ -1947,6 +2011,12 @@ impl RunbookSource for FixtureSettings {
         if let Some(existing) = books.iter_mut().find(|b| {
             b.yours && orbist_engine::work::runbook_to_skill_slug(&b.name) == validation.slug
         }) {
+            if project == 0
+                && let Some(expected) = expected_disk_hash
+                && orbist_engine::work::skill_content_hash(&existing.hint) != expected
+            {
+                return Err(format!("changed_on_disk:{trimmed}"));
+            }
             existing.name.clone_from(&trimmed);
             existing.hint.clone_from(&hint);
             existing.on = enabled;
@@ -1960,6 +2030,7 @@ impl RunbookSource for FixtureSettings {
                 experimental: false,
             });
         }
+        let disk_hash = (project == 0).then(|| orbist_engine::work::skill_content_hash(&hint));
         Ok(crate::sources::SkillItem {
             slug: validation.slug,
             name: trimmed,
@@ -1979,6 +2050,8 @@ impl RunbookSource for FixtureSettings {
             } else {
                 "Project".to_owned()
             },
+            disk_hash,
+            sync_error: None,
         })
     }
 

@@ -1063,6 +1063,8 @@ pub struct SkillItem {
     pub icon: &'static str,
     pub experimental: bool,
     pub origin_label: String,
+    pub disk_hash: Option<String>,
+    pub sync_error: Option<String>,
 }
 
 pub const RUNBOOK_FOLDER: &str = "~/Orbist/runbooks";
@@ -1092,6 +1094,8 @@ pub trait RunbookSource {
                 } else {
                     "Built in".to_owned()
                 },
+                disk_hash: None,
+                sync_error: None,
             })
             .collect()
     }
@@ -1134,6 +1138,19 @@ pub trait RunbookSource {
     ) -> Result<SkillItem, String> {
         orbist_trace::skip!("Default source cannot persist skills");
         Err("Skills cannot be saved on this source".to_owned())
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn save_skill_checked(
+        &self,
+        project: u64,
+        name: &str,
+        description: &str,
+        body: &str,
+        enabled: bool,
+        _expected_disk_hash: Option<&str>,
+    ) -> Result<SkillItem, String> {
+        orbist_trace::skip!("Default source delegates checked skill save to save_skill");
+        self.save_skill(project, name, description, body, enabled)
     }
     fn delete_skill(&self, _project: u64, _slug: &str) -> Result<(), String> {
         orbist_trace::skip!("Default source cannot delete skills");

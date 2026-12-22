@@ -1,20 +1,24 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
+    io::{self, ErrorKind},
     path::{Path, PathBuf},
 };
 
 use orbist_domain::projects::ProjectId;
 use orbist_fleet::{Coordinator, ReplicaError};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 
 use super::memory::{BUILT_IN, MemoryError, Runbook, runbook_key_pub};
 use crate::journal;
 
 const SKILL_PREFIX: &str = "skill/";
 const SKILL_ENABLED_PREFIX: &str = "skill-enabled/";
+const SKILL_DELETE_PENDING_PREFIX: &str = "skill-delete-pending/";
 pub(super) const MIGRATED_RUNBOOKS_KEY: &str = "skills/migrated-runbooks-v1";
 const RUNBOOK_PREFIX: &str = "runbook/";
+const TEMP_SKILL_FILE: &str = ".SKILL.md.tmp";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -37,6 +41,16 @@ pub struct SkillRecord {
     pub icon: String,
     pub experimental: bool,
     pub origin: SkillOrigin,
+    #[serde(default)]
+    pub disk_hash: Option<String>,
+    #[serde(default)]
+    pub sync_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MigrationReport {
+    pub migrated: usize,
+    pub repair_errors: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +103,17 @@ fn skill_enabled_key(project: ProjectId, slug: &str) -> String {
     format!("{SKILL_ENABLED_PREFIX}{}/{slug}", project.0)
 }
 
+fn skill_delete_pending_key(project: ProjectId, slug: &str) -> String {
+    orbist_trace::skip!("Pure journal key helper for pending skill deletes");
+    format!("{SKILL_DELETE_PENDING_PREFIX}{}/{slug}", project.0)
+}
+
+#[must_use]
+pub fn skill_content_hash(raw: &str) -> String {
+    orbist_trace::skip!("Pure SHA-256 fingerprint for SKILL.md conflict detection");
+    orbist_fleet::hex(&Sha256::digest(raw.as_bytes()))
+}
+
 #[must_use]
 pub fn copy_skill_name(name: &str) -> String {
     orbist_trace::skip!("Pure copy name formatter for built-in skills");
@@ -120,10 +145,45 @@ pub fn runbook_to_skill_slug(name: &str) -> String {
     }
 }
 
+fn is_windows_device_name(slug: &str) -> bool {
+    orbist_trace::skip!("Rejects reserved Windows device names regardless of case or extension");
+    let stem = slug.split('.').next().unwrap_or(slug).to_ascii_lowercase();
+    matches!(
+        stem.as_str(),
+        "con"
+            | "prn"
+            | "aux"
+            | "nul"
+            | "com1"
+            | "com2"
+            | "com3"
+            | "com4"
+            | "com5"
+            | "com6"
+            | "com7"
+            | "com8"
+            | "com9"
+            | "lpt1"
+            | "lpt2"
+            | "lpt3"
+            | "lpt4"
+            | "lpt5"
+            | "lpt6"
+            | "lpt7"
+            | "lpt8"
+            | "lpt9"
+    )
+}
+
 #[must_use]
 pub fn is_valid_skill_slug(slug: &str) -> bool {
     orbist_trace::skip!("Pure skill slug validation against reserved names and traversal");
-    if slug.is_empty() || slug.len() > 100 || slug == "orbist-config" {
+    if slug.is_empty()
+        || slug.len() > 100
+        || slug == "orbist-config"
+        || slug.ends_with('.')
+        || is_windows_device_name(slug)
+    {
         return false;
     }
     if slug.contains("..") || slug.starts_with('.') || slug.starts_with('-') {
@@ -254,8 +314,346 @@ fn has_shell_composition(lower: &str) -> bool {
         })
 }
 
+fn flags_ok(
+    args: &[&str],
+    short: &str,
+    long_exact: &[&str],
+    long_prefix: &[&str],
+    allow_positional: bool,
+    respect_double_dash: bool,
+) -> bool {
+    orbist_trace::skip!("Allowlists only known-safe flags per read-only command");
+    let mut after_dd = false;
+    for arg in args {
+        if respect_double_dash && !after_dd && *arg == "--" {
+            after_dd = true;
+            continue;
+        }
+        if !after_dd && arg.starts_with("--") {
+            let ok = long_exact.contains(arg) || long_prefix.iter().any(|p| arg.starts_with(p));
+            if !ok {
+                return false;
+            }
+        } else if !after_dd && arg.starts_with('-') && *arg != "-" {
+            let chars = &arg[1..];
+            if chars.is_empty() || !chars.chars().all(|ch| short.contains(ch)) {
+                return false;
+            }
+        } else if !allow_positional {
+            return false;
+        }
+    }
+    true
+}
+
+fn head_tail_ok(args: &[&str]) -> bool {
+    orbist_trace::skip!("Allowlists read-only head/tail flags and numeric shorthand");
+    let mut after_dd = false;
+    for arg in args {
+        if !after_dd && *arg == "--" {
+            after_dd = true;
+            continue;
+        }
+        if !after_dd && arg.starts_with("--") {
+            let ok = matches!(
+                *arg,
+                "--lines" | "--bytes" | "--quiet" | "--silent" | "--verbose" | "--zero-terminated"
+            ) || arg.starts_with("--lines=")
+                || arg.starts_with("--bytes=");
+            if !ok {
+                return false;
+            }
+        } else if !after_dd && arg.starts_with('-') && *arg != "-" {
+            let rest = &arg[1..];
+            let numeric = !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit());
+            let flag_chars = matches!(rest, "q" | "v" | "z" | "n" | "c")
+                || ((rest.starts_with('n') || rest.starts_with('c'))
+                    && rest[1..].bytes().all(|b| b.is_ascii_digit()));
+            if !numeric && !flag_chars {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn date_ok(args: &[&str]) -> bool {
+    orbist_trace::skip!("Allowlists read-only date flags and +format arguments only");
+    for arg in args {
+        if arg.starts_with('+') {
+            continue;
+        }
+        let ok = matches!(*arg, "-u" | "--utc" | "--universal" | "-r" | "-i")
+            || matches!(*arg, "--rfc-email" | "--iso-8601")
+            || arg.starts_with("--iso-8601=")
+            || arg.starts_with("--rfc-3339=");
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+fn find_ok(args: &[&str]) -> bool {
+    orbist_trace::skip!("Allowlists only known-safe find predicates");
+    const SAFE: &[&str] = &[
+        "-name",
+        "-iname",
+        "-path",
+        "-ipath",
+        "-regex",
+        "-iregex",
+        "-type",
+        "-maxdepth",
+        "-mindepth",
+        "-size",
+        "-mtime",
+        "-mmin",
+        "-atime",
+        "-amin",
+        "-ctime",
+        "-cmin",
+        "-empty",
+        "-readable",
+        "-writable",
+        "-executable",
+        "-newer",
+        "-perm",
+        "-user",
+        "-group",
+        "-not",
+        "-and",
+        "-or",
+        "-a",
+        "-o",
+        "-print",
+        "-print0",
+        "-ls",
+        "-prune",
+        "-depth",
+        "-follow",
+        "-l",
+        "-h",
+        "-p",
+    ];
+    args.iter()
+        .all(|arg| !arg.starts_with('-') || *arg == "-" || SAFE.contains(arg))
+}
+
+#[allow(clippy::too_many_lines)]
+fn git_ok(args: &[&str]) -> bool {
+    orbist_trace::skip!("Allowlists only known-safe git subcommands and flags");
+    let Some((sub, rest)) = args.split_first() else {
+        return false;
+    };
+    match *sub {
+        "status" => flags_ok(
+            rest,
+            "sbuz",
+            &[
+                "--short",
+                "--branch",
+                "--porcelain",
+                "--untracked-files",
+                "--ignored",
+                "--show-stash",
+                "--ahead-behind",
+                "--no-ahead-behind",
+            ],
+            &["--porcelain=", "--untracked-files="],
+            true,
+            true,
+        ),
+        "log" => flags_ok(
+            rest,
+            "n",
+            &[
+                "--oneline",
+                "--stat",
+                "--shortstat",
+                "--numstat",
+                "--graph",
+                "--decorate",
+                "--all",
+                "--abbrev-commit",
+                "--no-merges",
+                "--merges",
+                "--first-parent",
+                "--reverse",
+            ],
+            &[
+                "--max-count=",
+                "--decorate=",
+                "--author=",
+                "--since=",
+                "--until=",
+                "--grep=",
+                "--pretty=",
+                "--format=",
+            ],
+            true,
+            true,
+        ),
+        "diff" => flags_ok(
+            rest,
+            "uwbp",
+            &[
+                "--stat",
+                "--shortstat",
+                "--numstat",
+                "--name-only",
+                "--name-status",
+                "--cached",
+                "--staged",
+                "--summary",
+                "--check",
+                "--no-color",
+                "--color",
+                "--ignore-all-space",
+                "--ignore-space-change",
+                "--no-index",
+                "--patch",
+            ],
+            &["--color=", "--unified="],
+            true,
+            true,
+        ),
+        "show" => flags_ok(
+            rest,
+            "su",
+            &[
+                "--stat",
+                "--shortstat",
+                "--numstat",
+                "--name-only",
+                "--name-status",
+                "--no-patch",
+                "--oneline",
+                "--no-color",
+                "--color",
+            ],
+            &["--pretty=", "--format=", "--unified=", "--color="],
+            true,
+            true,
+        ),
+        "branch" => flags_ok(
+            rest,
+            "arv",
+            &[
+                "--all",
+                "--remotes",
+                "--list",
+                "--show-current",
+                "--no-color",
+                "--color",
+            ],
+            &[],
+            false,
+            false,
+        ),
+        "rev-parse" => flags_ok(
+            rest,
+            "",
+            &[
+                "--show-toplevel",
+                "--git-dir",
+                "--git-common-dir",
+                "--abbrev-ref",
+                "--short",
+                "--verify",
+                "--is-inside-work-tree",
+                "--symbolic-full-name",
+            ],
+            &[],
+            true,
+            true,
+        ),
+        "ls-files" => flags_ok(
+            rest,
+            "cmdoisz",
+            &[
+                "--cached",
+                "--modified",
+                "--deleted",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "--stage",
+                "--error-unmatch",
+            ],
+            &[],
+            true,
+            true,
+        ),
+        "ls-tree" => flags_ok(
+            rest,
+            "rdtlz",
+            &[
+                "--long",
+                "--name-only",
+                "--name-status",
+                "--full-name",
+                "--full-tree",
+            ],
+            &[],
+            true,
+            true,
+        ),
+        "blame" => flags_ok(
+            rest,
+            "lnsew",
+            &["--line-porcelain", "--porcelain"],
+            &[],
+            true,
+            true,
+        ),
+        "describe" => flags_ok(
+            rest,
+            "",
+            &["--tags", "--always", "--long", "--dirty", "--exact-match"],
+            &["--abbrev=", "--match="],
+            true,
+            true,
+        ),
+        "shortlog" => flags_ok(
+            rest,
+            "sne",
+            &["--summary", "--numbered", "--email", "--all"],
+            &[],
+            true,
+            true,
+        ),
+        "grep" => flags_ok(
+            rest,
+            "nivwlcefhz",
+            &[
+                "--line-number",
+                "--ignore-case",
+                "--invert-match",
+                "--word-regexp",
+                "--files-with-matches",
+                "--files-without-match",
+                "--count",
+                "--extended-regexp",
+                "--fixed-strings",
+                "--cached",
+                "--untracked",
+                "--no-index",
+                "--heading",
+                "--break",
+            ],
+            &[],
+            true,
+            true,
+        ),
+        "cat-file" => flags_ok(rest, "tspe", &[], &[], true, true),
+        _ => false,
+    }
+}
+
+#[allow(clippy::too_many_lines)]
 fn is_allowlisted_read_only(lower: &str) -> bool {
-    orbist_trace::skip!("Strict allowlist of known read-only commands without shell composition");
+    orbist_trace::skip!("Strict per-command and per-flag allowlist without shell composition");
     if has_shell_composition(lower) {
         return false;
     }
@@ -265,43 +663,301 @@ fn is_allowlisted_read_only(lower: &str) -> bool {
     };
     let args: Vec<&str> = tokens.collect();
     match program {
-        "ls" | "cat" | "head" | "tail" | "wc" | "grep" | "pwd" | "which" | "stat" | "file"
-        | "echo" | "printf" | "date" | "whoami" | "uname" | "hostname" | "id" | "df" | "du"
-        | "basename" | "dirname" | "realpath" | "readlink" | "tree" | "lsblk" | "diff" | "cmp"
-        | "sha256sum" | "md5sum" => true,
-        "rg" => !args.iter().any(|arg| {
-            *arg == "--pre" || arg.starts_with("--pre=") || arg.starts_with("--pre-glob")
-        }),
-        "find" => !args.iter().any(|arg| {
-            arg.starts_with("-exec")
-                || arg.starts_with("-ok")
-                || arg.starts_with("-fprint")
-                || arg.starts_with("-fls")
-                || *arg == "-delete"
-        }),
-        "git" => match args.first().copied() {
-            Some("branch") => args[1..].iter().all(|arg| {
-                matches!(
-                    *arg,
-                    "-a" | "--all"
-                        | "-r"
-                        | "--remotes"
-                        | "-v"
-                        | "-vv"
-                        | "--list"
-                        | "--show-current"
-                        | "--no-color"
-                        | "--color"
-                )
-            }),
-            Some(
-                "status" | "log" | "diff" | "show" | "rev-parse" | "ls-files" | "ls-tree" | "blame"
-                | "describe" | "shortlog" | "grep" | "cat-file",
-            ) => !args[1..]
-                .iter()
-                .any(|arg| *arg == "-o" || *arg == "--ext-diff" || arg.starts_with("--output")),
-            _ => false,
-        },
+        "ls" => flags_ok(
+            &args,
+            "lah1rtsdfinpqgkmucx",
+            &[
+                "--all",
+                "--almost-all",
+                "--human-readable",
+                "--reverse",
+                "--recursive",
+                "--directory",
+                "--classify",
+                "--color",
+                "--group-directories-first",
+                "--full-time",
+                "--no-group",
+                "--numeric-uid-gid",
+                "--size",
+            ],
+            &["--color="],
+            true,
+            true,
+        ),
+        "cat" => flags_ok(
+            &args,
+            "nbestvau",
+            &[
+                "--number",
+                "--number-nonblank",
+                "--show-ends",
+                "--squeeze-blank",
+                "--show-tabs",
+                "--show-nonprinting",
+                "--show-all",
+            ],
+            &[],
+            true,
+            true,
+        ),
+        "head" | "tail" => head_tail_ok(&args),
+        "wc" => flags_ok(
+            &args,
+            "lwcm",
+            &[
+                "--lines",
+                "--words",
+                "--bytes",
+                "--chars",
+                "--max-line-length",
+            ],
+            &[],
+            true,
+            true,
+        ),
+        "grep" => flags_ok(
+            &args,
+            "ivnclrefgpwxhqsaizbma",
+            &[
+                "--ignore-case",
+                "--invert-match",
+                "--line-number",
+                "--count",
+                "--files-with-matches",
+                "--files-without-match",
+                "--recursive",
+                "--extended-regexp",
+                "--fixed-strings",
+                "--word-regexp",
+                "--line-regexp",
+                "--only-matching",
+                "--with-filename",
+                "--no-filename",
+                "--quiet",
+                "--silent",
+                "--no-messages",
+                "--color",
+            ],
+            &[
+                "--color=",
+                "--include=",
+                "--exclude=",
+                "--exclude-dir=",
+                "--max-count=",
+                "--after-context=",
+                "--before-context=",
+                "--context=",
+            ],
+            true,
+            true,
+        ),
+        "rg" => flags_ok(
+            &args,
+            "isvnclfwxohquapabcmtgdl",
+            &[
+                "--hidden",
+                "--no-ignore",
+                "--files",
+                "--files-with-matches",
+                "--files-without-match",
+                "--count",
+                "--line-number",
+                "--no-line-number",
+                "--ignore-case",
+                "--smart-case",
+                "--case-sensitive",
+                "--invert-match",
+                "--fixed-strings",
+                "--word-regexp",
+                "--line-regexp",
+                "--only-matching",
+                "--with-filename",
+                "--no-filename",
+                "--quiet",
+                "--json",
+                "--stats",
+            ],
+            &[
+                "--color=",
+                "--glob=",
+                "--iglob=",
+                "--type=",
+                "--type-not=",
+                "--max-depth=",
+                "--max-count=",
+                "--after-context=",
+                "--before-context=",
+                "--context=",
+                "--sort=",
+                "--sortr=",
+            ],
+            true,
+            true,
+        ),
+        "find" => find_ok(&args),
+        "pwd" => flags_ok(&args, "lp", &["--logical", "--physical"], &[], false, false),
+        "which" => flags_ok(&args, "as", &[], &[], true, true),
+        "stat" => flags_ok(
+            &args,
+            "ltfc",
+            &["--dereference", "--terse", "--file-system"],
+            &["--format=", "--printf="],
+            true,
+            true,
+        ),
+        "file" => flags_ok(
+            &args,
+            "bilhznks",
+            &[
+                "--brief",
+                "--mime",
+                "--mime-type",
+                "--mime-encoding",
+                "--dereference",
+                "--no-dereference",
+                "--uncompress",
+                "--no-pad",
+                "--keep-going",
+                "--special-files",
+            ],
+            &[],
+            true,
+            true,
+        ),
+        "tree" => flags_ok(
+            &args,
+            "adfilncpughsdfqrtlp",
+            &["--noreport", "--dirsfirst"],
+            &["--sort=", "--charset="],
+            true,
+            true,
+        ),
+        "date" => date_ok(&args),
+        "whoami" => flags_ok(&args, "", &[], &[], false, false),
+        "hostname" => flags_ok(
+            &args,
+            "sfid",
+            &[
+                "--short",
+                "--fqdn",
+                "--ip-address",
+                "--all-ip-addresses",
+                "--domain",
+            ],
+            &[],
+            false,
+            false,
+        ),
+        "uname" => flags_ok(
+            &args,
+            "asnrvmpo",
+            &[
+                "--all",
+                "--kernel-name",
+                "--nodename",
+                "--kernel-release",
+                "--machine",
+            ],
+            &[],
+            false,
+            false,
+        ),
+        "id" => flags_ok(
+            &args,
+            "ugnr",
+            &["--user", "--group", "--name", "--real"],
+            &[],
+            true,
+            false,
+        ),
+        "df" => flags_ok(
+            &args,
+            "htik",
+            &["--human-readable", "--print-type", "--inodes"],
+            &[],
+            true,
+            true,
+        ),
+        "du" => flags_ok(
+            &args,
+            "shack",
+            &["--summarize", "--human-readable", "--all", "--total"],
+            &["--max-depth="],
+            true,
+            true,
+        ),
+        "basename" => flags_ok(&args, "az", &["--multiple", "--zero"], &[], true, true),
+        "dirname" => flags_ok(&args, "z", &["--zero"], &[], true, true),
+        "realpath" => flags_ok(
+            &args,
+            "emsqz",
+            &[
+                "--canonicalize-existing",
+                "--canonicalize-missing",
+                "--strip",
+                "--quiet",
+                "--zero",
+            ],
+            &[],
+            true,
+            true,
+        ),
+        "readlink" => flags_ok(
+            &args,
+            "femnqz",
+            &[
+                "--canonicalize",
+                "--canonicalize-existing",
+                "--no-newline",
+                "--quiet",
+                "--zero",
+            ],
+            &[],
+            true,
+            true,
+        ),
+        "lsblk" => flags_ok(
+            &args,
+            "afjlno",
+            &["--all", "--fs", "--json", "--list", "--nodeps"],
+            &[],
+            true,
+            true,
+        ),
+        "diff" => flags_ok(
+            &args,
+            "uqrnwb",
+            &[
+                "--unified",
+                "--brief",
+                "--recursive",
+                "--ignore-all-space",
+                "--ignore-space-change",
+            ],
+            &["--unified="],
+            true,
+            true,
+        ),
+        "cmp" => flags_ok(
+            &args,
+            "ls",
+            &["--verbose", "--quiet", "--silent"],
+            &[],
+            true,
+            true,
+        ),
+        "sha256sum" | "md5sum" => flags_ok(
+            &args,
+            "ct",
+            &["--check", "--text", "--binary"],
+            &[],
+            true,
+            true,
+        ),
+        "echo" => flags_ok(&args, "ne", &[], &[], true, false),
+        "printf" => flags_ok(&args, "", &[], &[], true, true),
+        "git" => git_ok(&args),
         _ => false,
     }
 }
@@ -511,7 +1167,23 @@ pub fn ensure_personal_skills_dir(data: &Path) -> Result<PathBuf, std::io::Error
     Ok(dir)
 }
 
-fn write_personal_skill_file(data: &Path, record: &SkillRecord) -> Result<(), MemoryError> {
+fn sync_dir(dir: &Path) -> Result<(), MemoryError> {
+    orbist_trace::skip!("Fsyncs directory metadata after atomic rename or unlink");
+    #[cfg(unix)]
+    {
+        let handle = fs::File::open(dir).map_err(|err| MemoryError::Invalid(err.to_string()))?;
+        if let Err(err) = handle.sync_all()
+            && err.kind() != ErrorKind::InvalidInput
+        {
+            return Err(MemoryError::Invalid(err.to_string()));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
+}
+
+fn write_personal_skill_file(data: &Path, record: &SkillRecord) -> Result<String, MemoryError> {
     orbist_trace::skip!("Delegates to atomic personal SKILL.md writer");
     write_personal_skill_file_with(data, record, || Ok(()))
 }
@@ -520,10 +1192,10 @@ fn write_personal_skill_file_with(
     data: &Path,
     record: &SkillRecord,
     before_rename: impl FnOnce() -> Result<(), MemoryError>,
-) -> Result<(), MemoryError> {
+) -> Result<String, MemoryError> {
     use std::io::Write as _;
 
-    orbist_trace::skip!("Atomically writes SKILL.md into the user's personal skills folder");
+    orbist_trace::skip!("Atomically writes SKILL.md and fsyncs the containing directory");
     if !is_valid_skill_slug(&record.slug) {
         return Err(MemoryError::Invalid(format!(
             "Invalid skill name: {}",
@@ -533,7 +1205,7 @@ fn write_personal_skill_file_with(
     let dir = personal_skills_dir(data).join(&record.slug);
     fs::create_dir_all(&dir).map_err(|err| MemoryError::Invalid(err.to_string()))?;
     let content = render_skill_md(&record.name, &record.description, &record.body);
-    let tmp = dir.join(".SKILL.md.tmp");
+    let tmp = dir.join(TEMP_SKILL_FILE);
     let target = dir.join("SKILL.md");
     let mut file = fs::File::create(&tmp).map_err(|err| MemoryError::Invalid(err.to_string()))?;
     if let Err(err) = file
@@ -553,18 +1225,47 @@ fn write_personal_skill_file_with(
         drop(fs::remove_file(&tmp));
         return Err(MemoryError::Invalid(err.to_string()));
     }
-    Ok(())
+    sync_dir(&dir)?;
+    Ok(skill_content_hash(&content))
 }
 
-fn remove_personal_skill_file(data: &Path, slug: &str) {
-    orbist_trace::skip!("Removes a deleted personal skill folder inside Orbist data/skills");
+fn remove_personal_skill_file(data: &Path, slug: &str) -> Result<(), MemoryError> {
+    orbist_trace::skip!("Removes only SKILL.md (and dir if empty) inside Orbist data/skills");
     if !is_valid_skill_slug(slug) {
-        return;
+        return Err(MemoryError::Invalid(format!("Cannot delete skill: {slug}")));
     }
     let dir = personal_skills_dir(data).join(slug);
-    if dir.is_dir() {
-        drop(fs::remove_dir_all(dir));
+    if !dir.exists() {
+        return Ok(());
     }
+    let skill_file = dir.join("SKILL.md");
+    let mut removed_any = false;
+    match fs::remove_file(&skill_file) {
+        Ok(()) => removed_any = true,
+        Err(err) if err.kind() == ErrorKind::NotFound => {}
+        Err(err) => return Err(MemoryError::Invalid(err.to_string())),
+    }
+    let tmp_file = dir.join(TEMP_SKILL_FILE);
+    match fs::remove_file(&tmp_file) {
+        Ok(()) => removed_any = true,
+        Err(err) if err.kind() == ErrorKind::NotFound => {}
+        Err(err) => return Err(MemoryError::Invalid(err.to_string())),
+    }
+    if removed_any {
+        sync_dir(&dir)?;
+    }
+    match fs::remove_dir(&dir) {
+        Ok(()) => {
+            sync_dir(&personal_skills_dir(data))?;
+        }
+        Err(err)
+            if matches!(
+                err.kind(),
+                ErrorKind::NotFound | ErrorKind::DirectoryNotEmpty | ErrorKind::AlreadyExists
+            ) => {}
+        Err(err) => return Err(MemoryError::Invalid(err.to_string())),
+    }
+    Ok(())
 }
 
 pub(crate) fn built_in_skill_enabled(
@@ -591,21 +1292,88 @@ enum MigrationStep {
     AfterWrite,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeleteStep {
+    BeforeMarkPending,
+    AfterMarkPending,
+    AfterRemoveFile,
+    BeforeCommitDelete,
+}
+
 pub fn migrate_runbooks_to_skills(
     home: &mut Coordinator,
     data: &Path,
 ) -> Result<usize, MemoryError> {
     orbist_trace::skip!("Delegates to crash-safe migration helper");
+    let report = migrate_runbooks_to_skills_with(home, data, |_| Ok(()))?;
+    if let Some((_, err)) = report.repair_errors.into_iter().next() {
+        return Err(MemoryError::Invalid(err));
+    }
+    Ok(report.migrated)
+}
+
+pub fn migrate_and_repair_skills(
+    home: &mut Coordinator,
+    data: &Path,
+) -> Result<MigrationReport, MemoryError> {
+    orbist_trace::skip!("Migrates runbooks and repairs personal skill files without failing list");
     migrate_runbooks_to_skills_with(home, data, |_| Ok(()))
+}
+
+fn pending_delete_keys(home: &Coordinator) -> Result<BTreeSet<(u64, String)>, ReplicaError> {
+    orbist_trace::skip!("Reads pending two-phase delete markers");
+    let mut pending = BTreeSet::new();
+    for (key, flag) in journal::entries::<bool>(home, SKILL_DELETE_PENDING_PREFIX)? {
+        if !flag {
+            continue;
+        }
+        let Some(rest) = key.strip_prefix(SKILL_DELETE_PENDING_PREFIX) else {
+            continue;
+        };
+        let Some((pid_str, slug)) = rest.split_once('/') else {
+            continue;
+        };
+        let Ok(pid) = pid_str.parse::<u64>() else {
+            continue;
+        };
+        pending.insert((pid, slug.to_owned()));
+    }
+    Ok(pending)
+}
+
+fn finish_pending_deletes(
+    home: &mut Coordinator,
+    data: &Path,
+    repair_errors: &mut BTreeMap<String, String>,
+) -> Result<BTreeSet<(u64, String)>, MemoryError> {
+    orbist_trace::skip!("Completes any interrupted two-phase skill deletes");
+    let mut still_pending = BTreeSet::new();
+    for (pid, slug) in pending_delete_keys(home)? {
+        if pid == 0
+            && let Err(err) = remove_personal_skill_file(data, &slug)
+        {
+            repair_errors.insert(slug.clone(), format!("delete failed: {err}"));
+            still_pending.insert((pid, slug));
+            continue;
+        }
+        let changes = vec![
+            journal::delete(skill_key(ProjectId(pid), &slug)),
+            journal::delete(skill_enabled_key(ProjectId(pid), &slug)),
+            journal::delete(skill_delete_pending_key(ProjectId(pid), &slug)),
+        ];
+        home.commit_with(None, &changes)?;
+    }
+    Ok(still_pending)
 }
 
 fn migrate_runbooks_to_skills_with(
     home: &mut Coordinator,
     data: &Path,
     mut hook: impl FnMut(MigrationStep) -> Result<(), MemoryError>,
-) -> Result<usize, MemoryError> {
+) -> Result<MigrationReport, MemoryError> {
+    let mut report = MigrationReport::default();
+    let still_pending = finish_pending_deletes(home, data, &mut report.repair_errors)?;
     let mut changes = Vec::new();
-    let mut migrated = 0usize;
     let mut seen_keys = BTreeSet::new();
     for (key, book) in journal::entries::<Runbook>(home, RUNBOOK_PREFIX)? {
         let marker = format!("{MIGRATED_RUNBOOKS_KEY}/{key}");
@@ -628,7 +1396,7 @@ fn migrate_runbooks_to_skills_with(
             let ek = skill_enabled_key(ProjectId(0), &slug);
             if seen_keys.insert(ek.clone()) && journal::get::<bool>(home, &ek)?.is_none() {
                 changes.push(journal::put(ek, &book.enabled)?);
-                migrated += 1;
+                report.migrated += 1;
             }
         } else {
             let base = slug;
@@ -668,13 +1436,15 @@ fn migrate_runbooks_to_skills_with(
                 icon: "runbooks".to_owned(),
                 experimental: false,
                 origin: SkillOrigin::MigratedRunbook,
+                disk_hash: None,
+                sync_error: None,
             };
             changes.push(journal::put(sk, &record)?);
             changes.push(journal::put(
                 skill_enabled_key(ProjectId(project_id), &slug),
                 &book.enabled,
             )?);
-            migrated += 1;
+            report.migrated += 1;
         }
     }
     if !changes.is_empty() {
@@ -682,7 +1452,13 @@ fn migrate_runbooks_to_skills_with(
         home.commit_with(None, &changes)?;
     }
     for record in journal::list::<SkillRecord>(home, &skill_prefix(ProjectId(0)))? {
-        if record.origin != SkillOrigin::MigratedRunbook || record.project.is_some() {
+        if record.project.is_some()
+            || !matches!(
+                record.origin,
+                SkillOrigin::MigratedRunbook | SkillOrigin::Personal
+            )
+            || still_pending.contains(&(0, record.slug.clone()))
+        {
             continue;
         }
         let target = personal_skills_dir(data)
@@ -692,13 +1468,20 @@ fn migrate_runbooks_to_skills_with(
             continue;
         }
         hook(MigrationStep::AfterCommitBeforeWrite)?;
-        write_personal_skill_file_with(data, &record, || hook(MigrationStep::BeforeRename))?;
+        if let Err(err) =
+            write_personal_skill_file_with(data, &record, || hook(MigrationStep::BeforeRename))
+        {
+            report
+                .repair_errors
+                .insert(record.slug.clone(), format!("SKILL.md missing: {err}"));
+            continue;
+        }
         hook(MigrationStep::AfterWrite)?;
     }
-    if migrated > 0 {
-        orbist_trace::event!("skills.runbooks_migrated", "count": migrated);
+    if report.migrated > 0 {
+        orbist_trace::event!("skills.runbooks_migrated", "count": report.migrated);
     }
-    Ok(migrated)
+    Ok(report)
 }
 
 #[allow(clippy::too_many_lines)]
@@ -710,6 +1493,7 @@ pub fn list_skills(
     orbist_trace::skip!("Read-only listing of built-in, personal, and project skills");
     let mut skills = Vec::new();
     let mut seen = BTreeSet::new();
+    let pending_deletes = pending_delete_keys(home)?;
 
     skills.push(SkillRecord {
         slug: "orbist-config".to_owned(),
@@ -721,6 +1505,8 @@ pub fn list_skills(
         icon: "shield".to_owned(),
         experimental: false,
         origin: SkillOrigin::BuiltIn,
+        disk_hash: None,
+        sync_error: None,
     });
     seen.insert((0u64, "orbist-config".to_owned()));
 
@@ -737,6 +1523,8 @@ pub fn list_skills(
             icon: icon.to_owned(),
             experimental,
             origin: SkillOrigin::BuiltIn,
+            disk_hash: None,
+            sync_error: None,
         });
         seen.insert((0u64, slug));
     }
@@ -744,6 +1532,9 @@ pub fn list_skills(
     let journal_skills: Vec<SkillRecord> = journal::list(home, SKILL_PREFIX)?;
     for mut record in journal_skills {
         let pid = record.project.unwrap_or(0);
+        if pending_deletes.contains(&(pid, record.slug.clone())) {
+            continue;
+        }
         if let Some(target_project) = project
             && pid != 0
             && pid != target_project
@@ -754,6 +1545,28 @@ pub fn list_skills(
             journal::get::<bool>(home, &skill_enabled_key(ProjectId(pid), &record.slug))?
         {
             record.enabled = enabled;
+        }
+        if pid == 0 {
+            let path = personal_skills_dir(data)
+                .join(&record.slug)
+                .join("SKILL.md");
+            match fs::read_to_string(&path) {
+                Ok(raw) => {
+                    let (name, description, body) = parse_skill_md(&raw, &record.name);
+                    record.name = name;
+                    record.description = description;
+                    record.body = body;
+                    record.disk_hash = Some(skill_content_hash(&raw));
+                    record.sync_error = None;
+                }
+                Err(err) if err.kind() == ErrorKind::NotFound => {
+                    record.disk_hash = None;
+                }
+                Err(err) => {
+                    record.disk_hash = None;
+                    record.sync_error = Some(err.to_string());
+                }
+            }
         }
         seen.insert((pid, record.slug.clone()));
         skills.push(record);
@@ -780,7 +1593,7 @@ pub fn list_skills(
             continue;
         }
         let slug = runbook_to_skill_slug(&book.name);
-        if seen.contains(&(pid, slug.clone())) {
+        if seen.contains(&(pid, slug.clone())) || pending_deletes.contains(&(pid, slug.clone())) {
             continue;
         }
         seen.insert((pid, slug.clone()));
@@ -794,6 +1607,8 @@ pub fn list_skills(
             icon: "runbooks".to_owned(),
             experimental: false,
             origin: SkillOrigin::MigratedRunbook,
+            disk_hash: None,
+            sync_error: None,
         });
     }
 
@@ -803,7 +1618,10 @@ pub fn list_skills(
             let Ok(slug) = entry.file_name().into_string() else {
                 continue;
             };
-            if !is_valid_skill_slug(&slug) || seen.contains(&(0, slug.clone())) {
+            if !is_valid_skill_slug(&slug)
+                || seen.contains(&(0, slug.clone()))
+                || pending_deletes.contains(&(0, slug.clone()))
+            {
                 continue;
             }
             let path = entry.path().join("SKILL.md");
@@ -824,6 +1642,8 @@ pub fn list_skills(
                 icon: "runbooks".to_owned(),
                 experimental: false,
                 origin: SkillOrigin::Personal,
+                disk_hash: Some(skill_content_hash(&raw)),
+                sync_error: None,
             });
         }
     }
@@ -882,6 +1702,21 @@ pub fn save_skill(
     body: &str,
     enabled: bool,
 ) -> Result<SkillRecord, MemoryError> {
+    orbist_trace::skip!("Delegates to save_skill_checked without expected disk hash");
+    save_skill_checked(home, data, project, name, description, body, enabled, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn save_skill_checked(
+    home: &mut Coordinator,
+    data: &Path,
+    project: Option<u64>,
+    name: &str,
+    description: &str,
+    body: &str,
+    enabled: bool,
+    expected_disk_hash: Option<&str>,
+) -> Result<SkillRecord, MemoryError> {
     let validation = validate_skill(name, description, body);
     if !validation.ok {
         let msg = validation
@@ -893,12 +1728,27 @@ pub fn save_skill(
         return Err(MemoryError::Invalid(msg));
     }
     let pid = project.unwrap_or(0);
+    if pid == 0
+        && let Some(expected) = expected_disk_hash
+    {
+        let target = personal_skills_dir(data)
+            .join(&validation.slug)
+            .join("SKILL.md");
+        match fs::read_to_string(&target) {
+            Ok(raw) if skill_content_hash(&raw) != expected => {
+                return Err(MemoryError::ChangedOnDisk(name.trim().to_owned()));
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == ErrorKind::NotFound => {}
+            Err(err) => return Err(MemoryError::Invalid(err.to_string())),
+        }
+    }
     let origin = if pid == 0 {
         SkillOrigin::Personal
     } else {
         SkillOrigin::Project
     };
-    let record = SkillRecord {
+    let mut record = SkillRecord {
         slug: validation.slug.clone(),
         name: name.trim().to_owned(),
         description: description.trim().to_owned(),
@@ -908,6 +1758,8 @@ pub fn save_skill(
         icon: "runbooks".to_owned(),
         experimental: false,
         origin,
+        disk_hash: None,
+        sync_error: None,
     };
     let mut changes = vec![
         journal::put(skill_key(ProjectId(pid), &record.slug), &record)?,
@@ -919,7 +1771,12 @@ pub fn save_skill(
     }
     home.commit_with(None, &changes)?;
     if pid == 0 {
-        write_personal_skill_file(data, &record)?;
+        match write_personal_skill_file(data, &record) {
+            Ok(hash) => record.disk_hash = Some(hash),
+            Err(err) => {
+                return Err(MemoryError::FileSyncFailed(record.name, err.to_string()));
+            }
+        }
     }
     orbist_trace::event!("skill.saved", "project": pid, "slug": record.slug, "enabled": enabled);
     Ok(record)
@@ -930,6 +1787,17 @@ pub fn delete_skill(
     data: &Path,
     project: u64,
     slug: &str,
+) -> Result<(), MemoryError> {
+    orbist_trace::skip!("Delegates to two-phase crash-safe skill deletion");
+    delete_skill_with(home, data, project, slug, |_| Ok(()))
+}
+
+fn delete_skill_with(
+    home: &mut Coordinator,
+    data: &Path,
+    project: u64,
+    slug: &str,
+    mut hook: impl FnMut(DeleteStep) -> Result<(), MemoryError>,
 ) -> Result<(), MemoryError> {
     if !is_valid_skill_slug(slug) {
         return Err(MemoryError::Invalid(format!("Cannot delete skill: {slug}")));
@@ -943,14 +1811,24 @@ pub fn delete_skill(
             "Built-in skills cannot be deleted; turn it off instead".to_owned(),
         ));
     }
+    let pending_key = skill_delete_pending_key(ProjectId(project), slug);
+    hook(DeleteStep::BeforeMarkPending)?;
+    home.commit_with(None, &[journal::put(pending_key.clone(), &true)?])?;
+    hook(DeleteStep::AfterMarkPending)?;
+    if project == 0
+        && let Err(err) = remove_personal_skill_file(data, slug)
+    {
+        drop(home.commit_with(None, &[journal::delete(pending_key)]));
+        return Err(err);
+    }
+    hook(DeleteStep::AfterRemoveFile)?;
+    hook(DeleteStep::BeforeCommitDelete)?;
     let changes = vec![
         journal::delete(skill_key(ProjectId(project), slug)),
         journal::delete(skill_enabled_key(ProjectId(project), slug)),
+        journal::delete(pending_key),
     ];
     home.commit_with(None, &changes)?;
-    if project == 0 {
-        remove_personal_skill_file(data, slug);
-    }
     orbist_trace::event!("skill.deleted", "project": project, "slug": slug);
     Ok(())
 }
@@ -985,7 +1863,7 @@ pub fn copy_built_in_skill(
     if exists_journal || exists_legacy || exists_disk {
         return Err(MemoryError::AlreadyExists(copy_name));
     }
-    let record = SkillRecord {
+    let mut record = SkillRecord {
         slug: copy_slug.clone(),
         name: copy_name,
         description: steps.to_owned(),
@@ -999,6 +1877,8 @@ pub fn copy_built_in_skill(
         } else {
             SkillOrigin::Project
         },
+        disk_hash: None,
+        sync_error: None,
     };
     let changes = vec![
         journal::put(skill_key(ProjectId(target_project), &copy_slug), &record)?,
@@ -1009,7 +1889,12 @@ pub fn copy_built_in_skill(
     ];
     home.commit_with(None, &changes)?;
     if target_project == 0 {
-        write_personal_skill_file(data, &record)?;
+        match write_personal_skill_file(data, &record) {
+            Ok(hash) => record.disk_hash = Some(hash),
+            Err(err) => {
+                return Err(MemoryError::FileSyncFailed(record.name, err.to_string()));
+            }
+        }
     }
     orbist_trace::event!("skill.copied", "project": target_project, "slug": copy_slug);
     Ok(record)
@@ -1183,6 +2068,14 @@ mod tests {
             "rg --pre=sh foo .",
             "git diff --output=out.patch",
             "git diff --ext-diff",
+            "git grep -O vim foo",
+            "git grep --open-files-in-pager=less foo",
+            "tree -o out.txt",
+            "rg --hostname-bin=sh foo .",
+            "date -s yesterday",
+            "date 12220000",
+            "file -C",
+            "hostname evil",
             "git branch -D main",
             "git branch new-branch",
             "git -c core.pager=sh status",
@@ -1295,95 +2188,350 @@ mod tests {
         }
     }
 
-    #[test]
-    fn migrate_runbooks_is_crash_safe_and_idempotent_after_every_step() {
+    fn test_home(dir: &Path) -> Coordinator {
         use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
         use orbist_store::Store;
 
-        fn test_home(dir: &Path) -> Coordinator {
-            let store = Store::open(&dir.join("orbist.redb")).expect("open store");
-            let identity = PeerIdentity {
-                node_key: NodeKey("migration-test".to_owned()),
-                tailnet_id: TailnetId("tailnet".to_owned()),
-                device_name: "home".to_owned(),
-            };
-            Coordinator::restore(identity, ([100, 64, 0, 1], 4100).into(), store)
-                .expect("restore coordinator")
-        }
+        let store = Store::open(&dir.join("orbist.redb")).expect("open store");
+        let identity = PeerIdentity {
+            node_key: NodeKey("migration-test".to_owned()),
+            tailnet_id: TailnetId("tailnet".to_owned()),
+            device_name: "home".to_owned(),
+        };
+        Coordinator::restore(identity, ([100, 64, 0, 1], 4100).into(), store)
+            .expect("restore coordinator")
+    }
 
-        for fail_step in [
-            MigrationStep::BeforeCommit,
+    fn seed_runbooks_for_migration(home: &mut Coordinator) {
+        super::super::memory::save_runbook(home, ProjectId(0), "My Check", "1. ls")
+            .expect("save personal runbook");
+        super::super::memory::enable_runbook(home, ProjectId(0), "My Check", false)
+            .expect("disable personal runbook");
+        super::super::memory::save_runbook(home, ProjectId(7), "Proj Check", "1. pwd")
+            .expect("save project runbook");
+        super::super::memory::enable_runbook(home, ProjectId(7), "Proj Check", false)
+            .expect("disable project runbook");
+    }
+
+    fn assert_migrated_once(home: &Coordinator, data: &Path, label: &str) {
+        let personal_matches: Vec<_> = list_skills(home, data, None)
+            .expect("list personal skills")
+            .into_iter()
+            .filter(|s| s.name == "My Check")
+            .collect();
+        assert_eq!(personal_matches.len(), 1, "{label}: {personal_matches:?}");
+        assert_eq!(personal_matches[0].slug, "my-check", "{label}");
+        assert_eq!(personal_matches[0].project, None, "{label}");
+        assert!(!personal_matches[0].enabled, "{label}");
+        let raw = fs::read_to_string(personal_skills_dir(data).join("my-check").join("SKILL.md"))
+            .expect("read migrated SKILL.md");
+        let (name, desc, body) = parse_skill_md(&raw, "fallback");
+        assert_eq!(
+            (name.as_str(), desc.as_str(), body.as_str()),
+            ("My Check", "1. ls", "1. ls"),
+            "{label}"
+        );
+        assert!(
+            !personal_skills_dir(data).join("my-check-2").exists(),
+            "{label}"
+        );
+
+        let project_matches: Vec<_> = list_skills(home, data, Some(7))
+            .expect("list project skills")
+            .into_iter()
+            .filter(|s| s.name == "Proj Check")
+            .collect();
+        assert_eq!(project_matches.len(), 1, "{label}: {project_matches:?}");
+        assert_eq!(project_matches[0].slug, "proj-check", "{label}");
+        assert_eq!(project_matches[0].project, Some(7), "{label}");
+        assert!(!project_matches[0].enabled, "{label}");
+    }
+
+    fn run_crash_step_test(fail_step: MigrationStep, label: &str) {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let data = temp.path().join("data");
+        let mut home = test_home(temp.path());
+        seed_runbooks_for_migration(&mut home);
+        let mut failed_once = false;
+        let first = migrate_runbooks_to_skills_with(&mut home, &data, |step| {
+            if step == fail_step && !failed_once {
+                failed_once = true;
+                return Err(MemoryError::Invalid(format!("injected {step:?}")));
+            }
+            Ok(())
+        });
+        assert!(failed_once, "expected to reach {label}");
+        assert!(first.is_err(), "expected failure at {label}");
+        migrate_runbooks_to_skills(&mut home, &data).expect("retry migration");
+        assert_eq!(
+            migrate_runbooks_to_skills(&mut home, &data).expect("idempotent rerun"),
+            0
+        );
+        assert_migrated_once(&home, &data, label);
+    }
+
+    #[test]
+    fn migrate_recovers_after_failure_before_commit() {
+        run_crash_step_test(MigrationStep::BeforeCommit, "BeforeCommit");
+    }
+
+    #[test]
+    fn migrate_recovers_after_failure_before_write() {
+        run_crash_step_test(
             MigrationStep::AfterCommitBeforeWrite,
-            MigrationStep::BeforeRename,
-            MigrationStep::AfterWrite,
+            "AfterCommitBeforeWrite",
+        );
+    }
+
+    #[test]
+    fn migrate_recovers_after_failure_before_rename() {
+        run_crash_step_test(MigrationStep::BeforeRename, "BeforeRename");
+    }
+
+    #[test]
+    fn migrate_recovers_after_failure_after_write() {
+        run_crash_step_test(MigrationStep::AfterWrite, "AfterWrite");
+    }
+
+    #[test]
+    fn migrate_preserves_existing_same_name_skill_and_user_edit() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let data = temp.path().join("data");
+        let mut home = test_home(temp.path());
+        let existing_dir = personal_skills_dir(&data).join("my-check");
+        fs::create_dir_all(&existing_dir).expect("create existing dir");
+        let existing_md = render_skill_md("My Check", "Existing", "1. pwd");
+        fs::write(existing_dir.join("SKILL.md"), &existing_md).expect("write existing SKILL.md");
+
+        super::super::memory::save_runbook(&mut home, ProjectId(0), "My Check", "1. ls")
+            .expect("save runbook");
+        migrate_runbooks_to_skills(&mut home, &data).expect("migrate");
+        assert_eq!(
+            fs::read_to_string(existing_dir.join("SKILL.md")).expect("existing untouched"),
+            existing_md
+        );
+        let migrated_md = fs::read_to_string(
+            personal_skills_dir(&data)
+                .join("my-check-2")
+                .join("SKILL.md"),
+        )
+        .expect("migrated copy");
+        assert!(migrated_md.contains("1. ls"));
+
+        let edited_md = render_skill_md("My Check", "Edited", "1. stat Cargo.toml");
+        fs::write(
+            personal_skills_dir(&data)
+                .join("my-check-2")
+                .join("SKILL.md"),
+            &edited_md,
+        )
+        .expect("user edit");
+        assert_eq!(
+            migrate_runbooks_to_skills(&mut home, &data).expect("rerun"),
+            0
+        );
+        assert_eq!(
+            fs::read_to_string(
+                personal_skills_dir(&data)
+                    .join("my-check-2")
+                    .join("SKILL.md")
+            )
+            .expect("read user edit"),
+            edited_md
+        );
+    }
+
+    #[test]
+    fn migrate_replaces_leftover_temp_file() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let data = temp.path().join("data");
+        let mut home = test_home(temp.path());
+        seed_runbooks_for_migration(&mut home);
+        let dir = personal_skills_dir(&data).join("my-check");
+        fs::create_dir_all(&dir).expect("create dir");
+        fs::write(dir.join(TEMP_SKILL_FILE), "partial garbage").expect("write leftover temp");
+
+        migrate_runbooks_to_skills(&mut home, &data).expect("migrate");
+        assert!(!dir.join(TEMP_SKILL_FILE).exists());
+        assert_migrated_once(&home, &data, "leftover temp");
+    }
+
+    #[test]
+    fn delete_skill_removes_only_skill_md_and_preserves_sibling_files() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let data = temp.path().join("data");
+        let mut home = test_home(temp.path());
+        let saved = save_skill(&mut home, &data, None, "Notes skill", "d", "1. ls", true)
+            .expect("save skill");
+        let dir = personal_skills_dir(&data).join(&saved.slug);
+        let sibling = dir.join("user-notes.txt");
+        fs::write(&sibling, "keep me").expect("write sibling");
+
+        delete_skill(&mut home, &data, 0, &saved.slug).expect("delete skill");
+        assert!(!dir.join("SKILL.md").exists());
+        assert_eq!(
+            fs::read_to_string(&sibling).expect("sibling kept"),
+            "keep me"
+        );
+        assert!(
+            !list_skills(&home, &data, None)
+                .expect("list")
+                .iter()
+                .any(|s| s.slug == saved.slug)
+        );
+    }
+
+    #[test]
+    fn delete_skill_stays_consistent_after_crash_steps() {
+        for fail_step in [
+            DeleteStep::BeforeMarkPending,
+            DeleteStep::AfterMarkPending,
+            DeleteStep::AfterRemoveFile,
+            DeleteStep::BeforeCommitDelete,
         ] {
             let temp = tempfile::tempdir().expect("tempdir");
             let data = temp.path().join("data");
             let mut home = test_home(temp.path());
-            super::super::memory::save_runbook(&mut home, ProjectId(0), "My Check", "1. ls")
-                .expect("save personal runbook");
-            super::super::memory::enable_runbook(&mut home, ProjectId(0), "My Check", false)
-                .expect("disable personal runbook");
-            super::super::memory::save_runbook(&mut home, ProjectId(7), "Proj Check", "1. pwd")
-                .expect("save project runbook");
-            super::super::memory::enable_runbook(&mut home, ProjectId(7), "Proj Check", false)
-                .expect("disable project runbook");
-
+            let saved = save_skill(&mut home, &data, None, "Crash del", "d", "1. ls", true)
+                .expect("save skill");
             let mut failed_once = false;
-            let first = migrate_runbooks_to_skills_with(&mut home, &data, |step| {
+            let err = delete_skill_with(&mut home, &data, 0, &saved.slug, |step| {
                 if step == fail_step && !failed_once {
                     failed_once = true;
                     return Err(MemoryError::Invalid(format!("injected {step:?}")));
                 }
                 Ok(())
             });
-            assert!(failed_once, "expected to reach {fail_step:?}");
-            assert!(first.is_err(), "expected failure at {fail_step:?}");
-
-            migrate_runbooks_to_skills(&mut home, &data).expect("retry migration");
-            assert_eq!(
-                migrate_runbooks_to_skills(&mut home, &data).expect("idempotent rerun"),
-                0
-            );
-
-            let personal_matches: Vec<_> = list_skills(&home, &data, None)
-                .expect("list personal skills")
-                .into_iter()
-                .filter(|s| s.name == "My Check")
-                .collect();
-            assert_eq!(
-                personal_matches.len(),
-                1,
-                "{fail_step:?}: {personal_matches:?}"
-            );
-            assert_eq!(personal_matches[0].slug, "my-check", "{fail_step:?}");
-            assert_eq!(personal_matches[0].project, None, "{fail_step:?}");
-            assert!(!personal_matches[0].enabled, "{fail_step:?}");
+            assert!(failed_once && err.is_err(), "{fail_step:?}");
+            migrate_and_repair_skills(&mut home, &data).expect("repair after delete crash");
+            if matches!(fail_step, DeleteStep::BeforeMarkPending) {
+                assert!(
+                    list_skills(&home, &data, None)
+                        .expect("list")
+                        .iter()
+                        .any(|s| s.slug == saved.slug),
+                    "{fail_step:?}: should still exist before pending marker"
+                );
+                delete_skill(&mut home, &data, 0, &saved.slug).expect("retry delete");
+            }
             assert!(
-                personal_skills_dir(&data)
-                    .join("my-check")
+                !personal_skills_dir(&data)
+                    .join(&saved.slug)
                     .join("SKILL.md")
-                    .is_file(),
-                "{fail_step:?}: SKILL.md should be materialized"
+                    .exists(),
+                "{fail_step:?}: SKILL.md should be gone"
             );
             assert!(
-                !personal_skills_dir(&data).join("my-check-2").exists(),
-                "{fail_step:?}: must not create my-check-2"
+                !list_skills(&home, &data, None)
+                    .expect("list")
+                    .iter()
+                    .any(|s| s.slug == saved.slug),
+                "{fail_step:?}: deleted skill must not reappear"
             );
+        }
+    }
 
-            let project_matches: Vec<_> = list_skills(&home, &data, Some(7))
-                .expect("list project skills")
-                .into_iter()
-                .filter(|s| s.name == "Proj Check")
-                .collect();
-            assert_eq!(
-                project_matches.len(),
-                1,
-                "{fail_step:?}: {project_matches:?}"
-            );
-            assert_eq!(project_matches[0].slug, "proj-check", "{fail_step:?}");
-            assert_eq!(project_matches[0].project, Some(7), "{fail_step:?}");
-            assert!(!project_matches[0].enabled, "{fail_step:?}");
+    #[test]
+    fn list_skills_shows_disk_edits_and_save_refuses_stale_overwrite() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let data = temp.path().join("data");
+        let mut home = test_home(temp.path());
+        let saved = save_skill(&mut home, &data, None, "Disk edit", "v1", "1. ls", true)
+            .expect("save skill");
+        let old_hash = saved.disk_hash.clone().expect("hash");
+
+        let path = personal_skills_dir(&data)
+            .join(&saved.slug)
+            .join("SKILL.md");
+        let external = render_skill_md("Disk edit", "v2", "1. pwd");
+        fs::write(&path, &external).expect("external edit");
+
+        let listed = list_skills(&home, &data, None).expect("list");
+        let item = listed
+            .iter()
+            .find(|s| s.slug == saved.slug)
+            .expect("listed skill");
+        assert_eq!(item.description, "v2");
+        assert_eq!(item.body, "1. pwd");
+        assert_ne!(item.disk_hash.as_deref(), Some(old_hash.as_str()));
+
+        let conflict = save_skill_checked(
+            &mut home,
+            &data,
+            None,
+            "Disk edit",
+            "stale",
+            "1. stat Cargo.toml",
+            true,
+            Some(&old_hash),
+        );
+        assert!(matches!(conflict, Err(MemoryError::ChangedOnDisk(_))));
+        assert_eq!(fs::read_to_string(&path).expect("preserved"), external);
+    }
+
+    #[test]
+    fn windows_device_names_and_trailing_dot_are_rejected() {
+        for bad in [
+            "con", "CON", "prn", "aux", "nul", "com1", "COM9", "lpt1", "lpt9", "con.md", "foo.",
+        ] {
+            assert!(!is_valid_skill_slug(bad), "{bad:?} must be rejected");
+        }
+    }
+
+    #[test]
+    fn repair_reports_per_skill_error_without_refusing_other_skills() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let data = temp.path().join("data");
+        let mut home = test_home(temp.path());
+        let saved = save_skill(&mut home, &data, None, "Blocked skill", "d", "1. ls", true)
+            .expect("save skill");
+        let skill_dir = personal_skills_dir(&data).join(&saved.slug);
+        fs::remove_file(skill_dir.join("SKILL.md")).expect("remove file");
+        fs::remove_dir(&skill_dir).expect("remove dir");
+        fs::write(&skill_dir, "not a directory").expect("block repair");
+
+        let report = migrate_and_repair_skills(&mut home, &data).expect("repair report");
+        assert!(report.repair_errors.contains_key(&saved.slug), "{report:?}");
+        let skills = list_skills(&home, &data, None).expect("still lists all skills");
+        assert!(skills.iter().any(|s| s.slug == "orbist-config"));
+        assert!(skills.iter().any(|s| s.slug == saved.slug));
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(10)]
+    fn kani_is_valid_skill_slug_rejects_reserved_and_traversal() {
+        let bytes: [u8; 8] = kani::any();
+        let len: usize = kani::any();
+        kani::assume(len <= bytes.len());
+        if let Ok(slug) = std::str::from_utf8(&bytes[..len])
+            && is_valid_skill_slug(slug)
+        {
+            assert!(!slug.is_empty());
+            assert!(slug != "orbist-config");
+            assert!(!slug.starts_with('.'));
+            assert!(!slug.starts_with('-'));
+            assert!(!slug.ends_with('.'));
+            assert!(!slug.contains(".."));
+            assert!(!is_windows_device_name(slug));
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(12)]
+    fn kani_classify_step_risk_rejects_shell_composition() {
+        let bytes: [u8; 10] = kani::any();
+        let len: usize = kani::any();
+        kani::assume(len <= bytes.len());
+        if let Ok(step) = std::str::from_utf8(&bytes[..len])
+            && classify_step_risk(step) == "read-only"
+        {
+            let lower = step.to_ascii_lowercase();
+            assert!(!has_shell_composition(&lower));
         }
     }
 }

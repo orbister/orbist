@@ -587,6 +587,31 @@ fn every_skills_control_works_or_explains_itself_without_an_account(cx: &mut Tes
 }
 
 #[gpui::test]
+fn saving_externally_edited_skill_refuses_overwrite_and_offers_reload(cx: &mut TestAppContext) {
+    let workspace = std::rc::Rc::new(FixtureWorkspace::every_state());
+    let (shell, cx) = common::open_with(cx, workspace.clone());
+    common::show_settings(&shell, cx, SettingsTab::Runbooks);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
+    click(cx, "Weekly tidy: Edit");
+    workspace
+        .settings_data
+        .edit_personal_skill_externally("Weekly tidy", "External update on disk");
+    click(cx, "Save skill");
+    assert_seen(
+        cx,
+        &[
+            "This skill changed on disk. Reload it before saving.",
+            "Reload",
+        ],
+    );
+    click(cx, "Reload");
+    assert!(!seen(
+        cx,
+        "This skill changed on disk. Reload it before saving."
+    ));
+}
+
+#[gpui::test]
 fn projects_show_delivery_and_state_dots(cx: &mut TestAppContext) {
     let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Projects);
     assert_seen(

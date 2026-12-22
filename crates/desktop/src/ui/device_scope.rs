@@ -465,7 +465,7 @@ pub(in crate::ui) fn local_projects_permission_row(
                         .flex_1()
                         .justify_start()
                         .text_color(theme::text())
-                        .child(detail)
+                        .child(super::boards::label(detail.clone()).child(detail))
                         .focusable()
                         .tab_stop(true)
                         .focus(|style| style.border_2().border_color(theme::accent()))
@@ -689,7 +689,7 @@ fn rows(shell: &Shell, device: &Choice, mut body: gpui::Div, cx: &mut Context<Sh
             body = body.child(
                 button(id, label)
                     .p(px(6.))
-                    .child(detail)
+                    .child(super::boards::label(detail.clone()).child(detail))
                     .focusable()
                     .tab_stop(true)
                     .focus(|style| style.border_2().border_color(theme::accent()))

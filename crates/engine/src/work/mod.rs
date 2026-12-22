@@ -148,11 +148,12 @@ pub use retention::{
     close_task, finished_at, history_export, is_pinned, mark_delivered, pin_task, retain_tasks,
 };
 pub use skills::{
-    PreviewStep, SkillIssue, SkillOrigin, SkillPreview, SkillRecord, SkillValidation,
-    classify_step_risk, copy_built_in_skill, copy_skill_name, delete_skill,
-    ensure_personal_skills_dir, is_valid_skill_slug, list_skills, migrate_runbooks_to_skills,
-    parse_skill_md, personal_skills_dir, preview_skill, render_skill_md, runbook_to_skill_slug,
-    save_skill, toggle_skill, validate_skill,
+    MigrationReport, PreviewStep, SkillIssue, SkillOrigin, SkillPreview, SkillRecord,
+    SkillValidation, classify_step_risk, copy_built_in_skill, copy_skill_name, delete_skill,
+    ensure_personal_skills_dir, is_valid_skill_slug, list_skills, migrate_and_repair_skills,
+    migrate_runbooks_to_skills, parse_skill_md, personal_skills_dir, preview_skill,
+    render_skill_md, runbook_to_skill_slug, save_skill, save_skill_checked, skill_content_hash,
+    toggle_skill, validate_skill,
 };
 pub use spec::{
     Layout, Published, SpecError, layout, maintenance, private_instructions, project_layout,

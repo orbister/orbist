@@ -2046,6 +2046,7 @@ _version: 1
 "{count} issues": "{count} problemas"
 "Folder ready": "Carpeta lista"
 "Could not open file manager ({program}): {error}": "No se pudo abrir el gestor de archivos ({program}): {error}"
+"This skill changed on disk. Reload it before saving.": "Esta habilidad cambió en el disco. Recárgala antes de guardar."
 "{note}: {path}": "{note}: {path}"
 "{state} · step {step} · {summary}": "{state} · paso {step} · {summary}"
 "Project folder is missing or unreadable": "Falta la carpeta del proyecto o no se puede leer"

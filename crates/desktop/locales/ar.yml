@@ -2096,6 +2096,7 @@ _version: 1
 "{count} issues": "{count} مشكلات"
 "Folder ready": "المجلد جاهز"
 "Could not open file manager ({program}): {error}": "تعذر فتح مدير الملفات ({program}): {error}"
+"This skill changed on disk. Reload it before saving.": "تغيّرت هذه المهارة على القرص. أعد تحميلها قبل الحفظ."
 "{note}: {path}": "{note}: {path}"
 "{state} · step {step} · {summary}": "{state} · الخطوة {step} · {summary}"
 "Project folder is missing or unreadable": "مجلد المشروع مفقود أو غير قابل للقراءة"
