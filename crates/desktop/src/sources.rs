@@ -15,6 +15,8 @@ pub const SIZES: [u16; 6] = [80, 90, 100, 110, 125, 150];
 #[allow(clippy::struct_excessive_bools)]
 pub struct Appearance {
     pub theme: usize,
+    #[serde(default)]
+    pub custom_theme: Option<String>,
     pub language: String,
     pub scale: u16,
     pub reduced_motion: bool,
@@ -33,6 +35,26 @@ pub struct Appearance {
     pub style: usize,
 }
 
+impl Appearance {
+    pub fn reset_display(&mut self) {
+        orbist_trace::skip!("Pure display-preference reset keeping language and sound");
+        self.theme = 0;
+        self.custom_theme = None;
+        self.scale = 100;
+        self.reduced_motion = false;
+        self.wash = 40;
+        self.crew_model_names = true;
+        self.side_by_side = true;
+        self.keep_maximized = false;
+        self.card_size = 0;
+        self.group_crew = true;
+        self.app_font = 0;
+        self.reading_font = 0;
+        self.code_font = 0;
+        self.style = 0;
+    }
+}
+
 pub const CARD_SIZES: [&str; 4] = ["Usual", "Wide", "Full", "Maximized"];
 pub const APP_FONTS: [&str; 2] = ["Space Grotesk", "System"];
 pub const READING_FONTS: [&str; 3] = ["Same as the app font", "Source Serif", "System"];
@@ -44,6 +66,10 @@ pub trait AppearanceSource {
     fn set_appearance(&self, appearance: Appearance);
     fn voice(&self) -> Voice;
     fn set_voice(&self, voice: Voice);
+    fn themes_dir(&self) -> Option<std::path::PathBuf> {
+        orbist_trace::skip!("Uses the default ~/Orbist/themes directory unless overridden");
+        None
+    }
 }
 
 pub const DELIVERIES: [&str; 3] = ["As a pull request", "Local merge", "Batched pull request"];
@@ -1203,6 +1229,7 @@ pub struct GeneralView {
     pub show_in_dock: GeneralToggle,
     pub keep_files: bool,
     pub keep_days: u32,
+    pub confirm_before_retry: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1212,6 +1239,7 @@ pub enum GeneralChoice {
     ShowInDock(bool),
     KeepFiles(bool),
     KeepDays(u32),
+    ConfirmBeforeRetry(bool),
 }
 
 pub const KEEP_DAYS: [u32; 4] = [1, 7, 30, 0];
@@ -1348,5 +1376,12 @@ pub(crate) fn fleet_time() -> u64 {
     orbist_trace::skip!(
         "fleet_time is a pure decision or conversion and the caller records the outcome"
     );
+    #[cfg(feature = "snapshot")]
+    if let Some(fixed) = std::env::var("ORBIST_SNAPSHOT_TIME_MS")
+        .ok()
+        .and_then(|time| time.parse().ok())
+    {
+        return fixed;
+    }
     jiff::Timestamp::now().as_millisecond().unsigned_abs()
 }
