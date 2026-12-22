@@ -1510,7 +1510,7 @@ async fn automation_replays_once_on_reconnect_and_dispatches_only_the_pinned_pro
     assert!(
         desktop::simulate_rule(&coord, &fallback, 25000)
             .placement_summary
-            .contains("Fell back to Auto")
+            .contains("Fell back to project placement")
     );
     poll_worker(&mut coord, &home, &mut device, &worker, &poll(26000), 26000).await?;
     orbist_engine::execution::reset_allowance(

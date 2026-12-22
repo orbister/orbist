@@ -13,8 +13,8 @@ use orbist_engine::desktop::{
     dismiss_proposal, identity_of, integrations, jobs, members, note_run, pause_runner_rule,
     pending_proposals, projects, propose_runbook, record_decision, record_turn, remove_integration,
     remove_job, remove_rule, remove_secret, retry_rule_run, rule_runs, rules, run_rules, runbooks,
-    save_identity, save_project, save_rule, save_rule_at, save_secret, secrets, simulate_rule, slots, spends,
-    traces, turns, usage_by_day,
+    save_identity, save_project, save_rule, save_rule_at, save_secret, secrets, simulate_rule,
+    slots, spends, traces, turns, usage_by_day,
 };
 use orbist_engine::execution::{
     Authentication, Authority, Harness, Host, Lease, Method, Model, Probe, Request, Scrubber,

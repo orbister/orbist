@@ -812,8 +812,7 @@ struct CurrentRuleWire {
 }
 
 #[test]
-fn new_rule_edit_variants_and_simulate_rule_are_rejected_by_older_peers() -> serde_json::Result<()>
-{
+fn new_rule_requests_are_rejected_by_older_peers() -> serde_json::Result<()> {
     use orbist_protocol::{LocalRequest, RuleEdit};
 
     let create_draft = LocalRequest::EditRule {
@@ -872,6 +871,12 @@ fn new_rule_edit_variants_and_simulate_rule_are_rejected_by_older_peers() -> ser
             "older peer must reject new rule request instead of silently treating it as Auto"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn minimal_rule_requests_default_optional_fields() -> serde_json::Result<()> {
+    use orbist_protocol::{LocalRequest, RuleEdit};
 
     let minimal_draft = json!({
         "type": "edit_rule",

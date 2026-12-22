@@ -597,45 +597,59 @@ fn account_blocker(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TargetLiveness {
+    Missing,
+    Revoked,
+    Offline,
+    Online,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TargetPolicy {
+    Paused,
+    Workload,
+    Automatic,
+    ExplicitOnly,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum WorkerAvailability {
+    Missing,
+    Full,
+    Blocked,
+    Available,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct RuleTargetInput {
-    pub has_status: bool,
-    pub revoked: bool,
-    pub paused: bool,
-    pub destination_blocked: bool,
-    pub rule_blocked: bool,
-    pub offline: bool,
-    pub worker_present: bool,
-    pub has_worker_reason: bool,
-    pub no_free_slots: bool,
+    pub liveness: TargetLiveness,
+    pub policy: TargetPolicy,
+    pub worker: WorkerAvailability,
     pub project_ready: bool,
-    pub explicit_only: bool,
     pub profile_error: Option<PinnedTargetState>,
 }
 
 pub(super) fn classify_rule_target(input: RuleTargetInput) -> PinnedTargetState {
     use PinnedTargetState as State;
     orbist_trace::skip!("Pure worker target classification shared with the bounded proof");
-    if !input.has_status || input.revoked {
+    if matches!(
+        input.liveness,
+        TargetLiveness::Missing | TargetLiveness::Revoked
+    ) {
         return State::Removed;
     }
-    if input.paused || input.destination_blocked {
-        return State::Paused;
+    match input.policy {
+        TargetPolicy::Paused => return State::Paused,
+        TargetPolicy::Workload => return State::Workload,
+        TargetPolicy::Automatic | TargetPolicy::ExplicitOnly => {}
     }
-    if input.rule_blocked {
-        return State::Workload;
-    }
-    if input.offline {
+    if input.liveness == TargetLiveness::Offline {
         return State::Offline;
     }
-    if !input.worker_present {
-        return State::Unavailable;
-    }
-    if input.has_worker_reason {
-        return if input.no_free_slots {
-            State::Workload
-        } else {
-            State::Unavailable
-        };
+    match input.worker {
+        WorkerAvailability::Missing | WorkerAvailability::Blocked => return State::Unavailable,
+        WorkerAvailability::Full => return State::Workload,
+        WorkerAvailability::Available => {}
     }
     if !input.project_ready {
         return State::Unavailable;
@@ -643,7 +657,7 @@ pub(super) fn classify_rule_target(input: RuleTargetInput) -> PinnedTargetState 
     if let Some(reason) = input.profile_error {
         return reason;
     }
-    if input.explicit_only {
+    if input.policy == TargetPolicy::ExplicitOnly {
         State::ExplicitOnly
     } else {
         State::Ready
@@ -660,40 +674,55 @@ pub(super) fn rule_target(
     orbist_trace::skip!("Read-only worker admission shared by simulation and scheduled dispatch");
     let Some(status) = home.status(node, Timestamp(now)) else {
         return Ok(classify_rule_target(RuleTargetInput {
-            has_status: false,
-            revoked: false,
-            paused: false,
-            destination_blocked: false,
-            rule_blocked: false,
-            offline: false,
-            worker_present: false,
-            has_worker_reason: false,
-            no_free_slots: false,
+            liveness: TargetLiveness::Missing,
+            policy: TargetPolicy::Automatic,
+            worker: WorkerAvailability::Missing,
             project_ready: false,
-            explicit_only: false,
             profile_error: None,
         }));
     };
-    let revoked = status.liveness == Liveness::Revoked;
+    let liveness = match status.liveness {
+        Liveness::Revoked => TargetLiveness::Revoked,
+        Liveness::Offline => TargetLiveness::Offline,
+        Liveness::Online => TargetLiveness::Online,
+    };
+    let revoked = liveness == TargetLiveness::Revoked;
     let paused = !revoked && participation(home, node)? == Participation::Paused;
     let destination_blocked = !revoked && execution::check_destination(home, node).is_err();
     let rule_blocked =
         !revoked && !paused && !destination_blocked && super::machine::rule_blocked(home, node)?;
-    let offline = status.liveness == Liveness::Offline;
-    let worker = if !revoked && !paused && !destination_blocked && !rule_blocked && !offline {
+    let worker = if !revoked
+        && !paused
+        && !destination_blocked
+        && !rule_blocked
+        && liveness != TargetLiveness::Offline
+    {
         workers(home, now)?.into_iter().find(|w| w.id == *node)
     } else {
         None
     };
-    let has_worker_reason = worker.as_ref().is_some_and(|w| w.reason.is_some());
-    let no_free_slots = worker.as_ref().is_some_and(|w| w.free_slots == 0);
-    let explicit_only = worker
+    let policy = if paused || destination_blocked {
+        TargetPolicy::Paused
+    } else if rule_blocked {
+        TargetPolicy::Workload
+    } else if worker
         .as_ref()
-        .is_some_and(|w| w.mode == Participation::ExplicitOnly);
+        .is_some_and(|w| w.mode == Participation::ExplicitOnly)
+    {
+        TargetPolicy::ExplicitOnly
+    } else {
+        TargetPolicy::Automatic
+    };
+    let worker_availability = match &worker {
+        None => WorkerAvailability::Missing,
+        Some(w) if w.reason.is_some() && w.free_slots == 0 => WorkerAvailability::Full,
+        Some(w) if w.reason.is_some() => WorkerAvailability::Blocked,
+        Some(_) => WorkerAvailability::Available,
+    };
     let mut project_ready = false;
     let mut profile_error = None;
     if let Some(worker) = &worker
-        && !has_worker_reason
+        && worker_availability == WorkerAvailability::Available
         && let Some(project) = rule.project.map(ProjectId)
         && let Some(folder) = project_folder(home, project)?
         && let Ok(repository) = work::repository_identity(&folder)
@@ -706,17 +735,10 @@ pub(super) fn rule_target(
             .filter(|state| !matches!(state, State::Ready | State::ExplicitOnly));
     }
     Ok(classify_rule_target(RuleTargetInput {
-        has_status: true,
-        revoked,
-        paused,
-        destination_blocked,
-        rule_blocked,
-        offline,
-        worker_present: worker.is_some(),
-        has_worker_reason,
-        no_free_slots,
+        liveness,
+        policy,
+        worker: worker_availability,
         project_ready,
-        explicit_only,
         profile_error,
     }))
 }
@@ -726,8 +748,29 @@ mod rule_target_proof {
     #[cfg(kani)]
     #[kani::proof]
     fn rule_target_never_admits_ineligible_worker() {
-        use super::{PinnedTargetState as State, RuleTargetInput, classify_rule_target};
+        use super::{
+            PinnedTargetState as State, RuleTargetInput, TargetLiveness, TargetPolicy,
+            WorkerAvailability, classify_rule_target,
+        };
         orbist_trace::skip!("Bounded proof of independent worker-target safety invariants");
+        let liveness = match kani::any::<u8>() {
+            0 => TargetLiveness::Missing,
+            1 => TargetLiveness::Revoked,
+            2 => TargetLiveness::Offline,
+            _ => TargetLiveness::Online,
+        };
+        let policy = match kani::any::<u8>() {
+            0 => TargetPolicy::Paused,
+            1 => TargetPolicy::Workload,
+            2 => TargetPolicy::ExplicitOnly,
+            _ => TargetPolicy::Automatic,
+        };
+        let worker = match kani::any::<u8>() {
+            0 => WorkerAvailability::Missing,
+            1 => WorkerAvailability::Full,
+            2 => WorkerAvailability::Blocked,
+            _ => WorkerAvailability::Available,
+        };
         let profile_error = match kani::any::<u8>() {
             0 => None,
             1 => Some(State::OutOfQuota),
@@ -738,55 +781,70 @@ mod rule_target_proof {
             _ => Some(State::Removed),
         };
         let input = RuleTargetInput {
-            has_status: kani::any(),
-            revoked: kani::any(),
-            paused: kani::any(),
-            destination_blocked: kani::any(),
-            rule_blocked: kani::any(),
-            offline: kani::any(),
-            worker_present: kani::any(),
-            has_worker_reason: kani::any(),
-            no_free_slots: kani::any(),
+            liveness,
+            policy,
+            worker,
             project_ready: kani::any(),
-            explicit_only: kani::any(),
             profile_error,
         };
         let result = classify_rule_target(input);
-        let ineligible = !input.has_status
-            || input.revoked
-            || input.paused
-            || input.destination_blocked
-            || input.rule_blocked
-            || input.offline
-            || !input.worker_present
-            || input.has_worker_reason
+        let ineligible = input.liveness != TargetLiveness::Online
+            || matches!(input.policy, TargetPolicy::Paused | TargetPolicy::Workload)
+            || input.worker != WorkerAvailability::Available
             || !input.project_ready
             || input.profile_error.is_some();
         if ineligible {
             assert!(!matches!(result, State::Ready | State::ExplicitOnly));
         }
-        if !input.has_status || input.revoked {
+        if matches!(
+            input.liveness,
+            TargetLiveness::Missing | TargetLiveness::Revoked
+        ) {
             assert!(result == State::Removed);
         }
-        if input.has_status && !input.revoked && (input.paused || input.destination_blocked) {
+        if input.liveness != TargetLiveness::Missing
+            && input.liveness != TargetLiveness::Revoked
+            && input.policy == TargetPolicy::Paused
+        {
             assert!(result == State::Paused);
         }
         if result == State::Ready {
-            assert!(!input.explicit_only);
+            assert!(input.policy == TargetPolicy::Automatic);
         }
         if result == State::ExplicitOnly {
-            assert!(input.explicit_only);
+            assert!(input.policy == TargetPolicy::ExplicitOnly);
         }
     }
 }
 
 #[cfg(test)]
 mod rule_target_tests {
-    use super::{PinnedTargetState as State, RuleTargetInput, classify_rule_target};
+    use super::{
+        PinnedTargetState as State, RuleTargetInput, TargetLiveness, TargetPolicy,
+        WorkerAvailability, classify_rule_target,
+    };
 
     #[test]
     fn classify_rule_target_satisfies_safety_invariants() {
         orbist_trace::skip!("Exhaustive unit check matching the bounded proof invariants");
+        let livenesses = [
+            TargetLiveness::Missing,
+            TargetLiveness::Revoked,
+            TargetLiveness::Offline,
+            TargetLiveness::Online,
+        ];
+        let policies = [
+            TargetPolicy::Paused,
+            TargetPolicy::Workload,
+            TargetPolicy::Automatic,
+            TargetPolicy::ExplicitOnly,
+        ];
+        let workers = [
+            WorkerAvailability::Missing,
+            WorkerAvailability::Full,
+            WorkerAvailability::Blocked,
+            WorkerAvailability::Available,
+        ];
         let errors = [
             None,
             Some(State::OutOfQuota),
@@ -796,49 +854,50 @@ mod rule_target_tests {
             Some(State::Offline),
             Some(State::Removed),
         ];
-        for bits in 0u16..(1 << 11) {
-            let bit = |idx: u16| (bits >> idx) & 1 == 1;
-            for profile_error in errors {
-                let input = RuleTargetInput {
-                    has_status: bit(0),
-                    revoked: bit(1),
-                    paused: bit(2),
-                    destination_blocked: bit(3),
-                    rule_blocked: bit(4),
-                    offline: bit(5),
-                    worker_present: bit(6),
-                    has_worker_reason: bit(7),
-                    no_free_slots: bit(8),
-                    project_ready: bit(9),
-                    explicit_only: bit(10),
-                    profile_error,
-                };
-                let result = classify_rule_target(input);
-                let ineligible = !input.has_status
-                    || input.revoked
-                    || input.paused
-                    || input.destination_blocked
-                    || input.rule_blocked
-                    || input.offline
-                    || !input.worker_present
-                    || input.has_worker_reason
-                    || !input.project_ready
-                    || input.profile_error.is_some();
-                if ineligible {
-                    assert!(!matches!(result, State::Ready | State::ExplicitOnly));
-                }
-                if !input.has_status || input.revoked {
-                    assert_eq!(result, State::Removed);
-                }
-                if input.has_status && !input.revoked && (input.paused || input.destination_blocked)
-                {
-                    assert_eq!(result, State::Paused);
-                }
-                if result == State::Ready {
-                    assert!(!input.explicit_only);
-                }
-                if result == State::ExplicitOnly {
-                    assert!(input.explicit_only);
+        for liveness in livenesses {
+            for policy in policies {
+                for worker in workers {
+                    for project_ready in [false, true] {
+                        for profile_error in errors {
+                            let input = RuleTargetInput {
+                                liveness,
+                                policy,
+                                worker,
+                                project_ready,
+                                profile_error,
+                            };
+                            let result = classify_rule_target(input);
+                            let ineligible = input.liveness != TargetLiveness::Online
+                                || matches!(
+                                    input.policy,
+                                    TargetPolicy::Paused | TargetPolicy::Workload
+                                )
+                                || input.worker != WorkerAvailability::Available
+                                || !input.project_ready
+                                || input.profile_error.is_some();
+                            if ineligible {
+                                assert!(!matches!(result, State::Ready | State::ExplicitOnly));
+                            }
+                            if matches!(
+                                input.liveness,
+                                TargetLiveness::Missing | TargetLiveness::Revoked
+                            ) {
+                                assert_eq!(result, State::Removed);
+                            }
+                            if input.liveness != TargetLiveness::Missing
+                                && input.liveness != TargetLiveness::Revoked
+                                && input.policy == TargetPolicy::Paused
+                            {
+                                assert_eq!(result, State::Paused);
+                            }
+                            if result == State::Ready {
+                                assert_eq!(input.policy, TargetPolicy::Automatic);
+                            }
+                            if result == State::ExplicitOnly {
+                                assert_eq!(input.policy, TargetPolicy::ExplicitOnly);
+                            }
+                        }
+                    }
                 }
             }
         }
