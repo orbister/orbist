@@ -25,6 +25,7 @@ pub struct FixtureSettings {
     pub(crate) reference: bool,
     general: RefCell<GeneralView>,
     appearance: RefCell<Appearance>,
+    themes_dir: RefCell<Option<std::path::PathBuf>>,
     voice: RefCell<Voice>,
     projects: RefCell<Vec<ProjectSettings>>,
     projects_home: RefCell<String>,
@@ -440,6 +441,11 @@ impl FixtureSettings {
         orbist_trace::skip!("Sets example refusal messages");
         self.devices.borrow_mut().refusals = refusal_rows(refusals);
     }
+
+    pub fn clear_accounts(&self) {
+        orbist_trace::skip!("Clears sample accounts for zero-account tests");
+        self.intelligence.borrow_mut().accounts.clear();
+    }
 }
 
 fn fleet_view() -> fleet::View {
@@ -490,6 +496,31 @@ fn preview_general() -> GeneralView {
         },
         keep_files: true,
         keep_days: 0,
+        confirm_before_retry: true,
+    }
+}
+
+fn default_appearance() -> Appearance {
+    orbist_trace::skip!("Default fixture appearance values");
+    Appearance {
+        theme: 0,
+        custom_theme: None,
+        language: "English".to_owned(),
+        scale: 100,
+        reduced_motion: false,
+        wash: 40,
+        volume: 60,
+        crew_model_names: true,
+        side_by_side: true,
+        keep_maximized: false,
+        pause_when_away: true,
+        notice_sound: true,
+        card_size: 0,
+        group_crew: true,
+        app_font: 0,
+        reading_font: 0,
+        code_font: 0,
+        style: 0,
     }
 }
 
@@ -503,25 +534,8 @@ impl Default for FixtureSettings {
         };
         Self {
             general: RefCell::new(preview_general()),
-            appearance: RefCell::new(Appearance {
-                theme: 0,
-                language: "English".to_owned(),
-                scale: 100,
-                reduced_motion: false,
-                wash: 40,
-                volume: 60,
-                crew_model_names: true,
-                side_by_side: true,
-                keep_maximized: false,
-                pause_when_away: true,
-                notice_sound: true,
-                card_size: 0,
-                group_crew: true,
-                app_font: 0,
-                reading_font: 0,
-                code_font: 0,
-                style: 0,
-            }),
+            appearance: RefCell::new(default_appearance()),
+            themes_dir: RefCell::new(None),
             voice: RefCell::new(Voice {
                 download: Download::Ready,
                 muted: false,
@@ -609,6 +623,17 @@ impl AppearanceSource for FixtureSettings {
     }
     fn set_voice(&self, voice: Voice) {
         *self.voice.borrow_mut() = voice;
+    }
+    fn themes_dir(&self) -> Option<std::path::PathBuf> {
+        orbist_trace::skip!("Returns the fixture's isolated themes directory if configured");
+        self.themes_dir.borrow().clone()
+    }
+}
+
+impl FixtureSettings {
+    pub fn set_themes_dir(&self, dir: std::path::PathBuf) {
+        orbist_trace::skip!("Points fixture theme loading at an isolated directory");
+        *self.themes_dir.borrow_mut() = Some(dir);
     }
 }
 
@@ -2232,6 +2257,7 @@ impl crate::sources::GeneralSource for FixtureSettings {
             GeneralChoice::ShowInDock(_) => return Err(tr!("Mac only").to_owned()),
             GeneralChoice::KeepFiles(on) => view.keep_files = on,
             GeneralChoice::KeepDays(days) => view.keep_days = days,
+            GeneralChoice::ConfirmBeforeRetry(on) => view.confirm_before_retry = on,
         }
         Ok(())
     }

@@ -987,7 +987,22 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   const visibility = ["Shown", "Collapsed", "Hidden"];
   let routeMode = "Active";
   let previewTheme = state.previewTheme || "Dark", previousTheme = null;
-  const applyPreviewTheme = () => { document.documentElement.dataset.light = String(previewTheme === "Light" || (previewTheme === "System" && matchMedia("(prefers-color-scheme: light)").matches)); };
+  const themeTokens = {
+    "Dark": { light: false, bg: "#05070d", surface: "#0a0e18", text: "#e9eef8", accent: "#7fdcff" },
+    "Light": { light: true, bg: "#f2f5fb", surface: "#e9eef8", text: "#141b2d", accent: "#1a6f95" },
+    "Tokyo Night": { light: false, bg: "#1a1b26", surface: "#24283b", text: "#c0caf5", accent: "#7aa2f7" },
+    "Dracula": { light: false, bg: "#282a36", surface: "#303341", text: "#f8f8f2", accent: "#bd93f9" },
+    "Catppuccin Mocha": { light: false, bg: "#1e1e2e", surface: "#262637", text: "#cdd6f4", accent: "#89b4fa" }
+  };
+  const applyPreviewTheme = () => {
+    const resolved = previewTheme === "System" ? (matchMedia("(prefers-color-scheme: light)").matches ? "Light" : "Dark") : previewTheme;
+    const t = themeTokens[resolved] || themeTokens["Dark"];
+    document.documentElement.dataset.light = String(t.light);
+    document.documentElement.style.setProperty("--bg-0", t.bg);
+    document.documentElement.style.setProperty("--bg-1", t.surface);
+    document.documentElement.style.setProperty("--fg-1", t.text);
+    document.documentElement.style.setProperty("--accent", t.accent);
+  };
   applyPreviewTheme();
 
   const updateVersion = "v0.2.0";
@@ -998,7 +1013,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       `<select class="select" id="release-channel" aria-label="Release channel">${options(["Stable", "Nightly"], state.releaseChannel)}</select>`) +
       setting("shield", "Install updates automatically", "You choose when to restart.",
         `<input type="checkbox" role="switch" aria-label="Install updates automatically" id="auto-update"${state.autoUpdate ? " checked" : ""}>`) +
-      setting("orbit", "Orbist", updated ? updateVersion : updateFailure || "v0.1.0",
+      setting("orbit", "Orbist", updated ? updateVersion : updateFailure || "v0.1.0 · Application updates only. Provider updates live in Accounts.",
         '<button class="button" type="button" id="check-updates">Check for updates</button>') +
       (updated ? setting("orbit", "Update history", updateVersion + " · " + state.releaseChannel,
         '<a class="button" href="https://orbister.github.io/orbist/docs/whats-new/">Release notes</a>') : "");
@@ -1184,8 +1199,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <div class="list-row"><span class="grow" id="sim-order">Account priority · Personal → Work</span>
         <button type="button" id="sim-up">Move up · Work</button></div>
       <button type="button" id="simulate-route">Simulate task</button><p role="status" id="sim-result">Local example · zero tokens</p>`);
-    if (id === "appearance") html = panel("Preview", `<div class="list-row"><span class="grow"><strong>Review is ready</strong><br><span class="small quiet">Sample task · Your changes appear here as you adjust appearance.</span></span><span class="badge">Ready</span><span class="mono">ORB-123 · 2m</span></div>`) + html;
-    if (id === "appearance") html += panel("Theme preview", `<label class="list-row">Theme <select id="preview-theme" aria-label="Theme">${["Dark", "Light", "Tokyo Night", "Dracula", "Catppuccin Mocha", "System"].map(name => `<option>${name}</option>`).join("")}</select></label><button id="undo-appearance" type="button"${previousTheme === null ? " hidden" : ""}>Undo appearance change</button>`);
+    if (id === "appearance") html = panel("Preview", `<div class="list-row"><span class="grow"><strong>Review is ready</strong><br><span class="small quiet">Sample task · Your changes appear here as you adjust appearance.</span></span><span class="badge">Ready</span><span class="mono">ORB-123 · 2m</span><button id="restore-appearance" type="button">Restore defaults</button></div>`) + html;
+    if (id === "appearance") html += panel("Theme preview", `<label class="list-row">Theme <select id="preview-theme" aria-label="Theme">${["Dark", "Light", "Tokyo Night", "Dracula", "Catppuccin Mocha", "System"].map(name => `<option>${name}</option>`).join("")}</select></label><div class="list-row"><button id="undo-appearance" type="button"${previousTheme === null ? " hidden" : ""}>Undo appearance change</button><button id="make-my-own-theme" type="button">Make my own</button><span id="theme-builder-note" class="small quiet" role="status"></span></div>`);
     if (id === "appearance") html += panel("Motion", `<label class="list-row"><input id="motion-control" type="checkbox"${state.motion ? " checked" : ""}><span class="grow">Reduce motion<br><span class="small quiet">Keep orbit state cues still</span></span></label>`);
     if (id === "panels") {
       const preview = zones.map((zone, index) => {
@@ -1233,10 +1248,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       $("layout-reset").onclick = () => { layoutRows = structuredClone(layoutDefaults); refresh("layout-reset"); };
     }
     if (id === "appearance") {
-      const theme = $("preview-theme"), undo = $("undo-appearance");
+      const theme = $("preview-theme"), undo = $("undo-appearance"), restore = $("restore-appearance"), makeOwn = $("make-my-own-theme");
       theme.value = previewTheme;
       theme.onchange = () => { previousTheme = previewTheme; previewTheme = theme.value; state.previewTheme = previewTheme; save(); undo.hidden = false; applyPreviewTheme(); };
       undo.onclick = () => { previewTheme = previousTheme; previousTheme = null; state.previewTheme = previewTheme; save(); theme.value = previewTheme; undo.hidden = true; applyPreviewTheme(); };
+      restore.onclick = () => { previousTheme = previewTheme; previewTheme = "Dark"; state.previewTheme = previewTheme; save(); theme.value = previewTheme; undo.hidden = false; applyPreviewTheme(); };
+      makeOwn.onclick = () => { $("theme-builder-note").textContent = "Custom themes are saved to ~/Orbist/themes/<name>.toml with live preview and WCAG AA contrast checks in the desktop app."; };
       applyPreviewTheme();
     }
     if (id === "limits") {
