@@ -898,13 +898,16 @@ fn automation_n_ignores_text_fields_and_acts_on_button_focus(cx: &mut TestAppCon
         "typing 'n' inside a text field must not create a rule"
     );
 
+    assert!(!seen(cx, "Save draft"), "typing 'n' must not open a draft");
+
     common::tab_to(cx, "Automation");
     common::press(cx, "n");
     cx.run_until_parked();
+    assert!(seen(cx, "Save draft"), "'n' on a button opens a draft");
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.sources().rules().len()),
-        initial_rules + 1,
-        "pressing 'n' while a button (not a text field) is focused should create a rule"
+        initial_rules,
+        "an unsaved draft is not a rule yet"
     );
 }
 

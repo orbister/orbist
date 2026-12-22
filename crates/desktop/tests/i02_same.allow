@@ -43,6 +43,7 @@ de: Crew
 fr: Danger
 fr: Destination
 *: Docker
+es: Error
 *: Esc
 es,pt-BR: experimental
 es: General
@@ -54,6 +55,7 @@ de: Graph
 de,es,pt-BR,vi: Hook: {failure}
 *: INF
 de,es,pt-BR: Info
+de,fr: Information
 es: Inspector
 fr: Instructions
 fr: Intelligence
@@ -73,6 +75,8 @@ de: Name: {a0}
 fr: Net · {value}
 de,es,pt-BR: Normal
 fr: Notes
+fr: Notification
+fr: Notifications (Alt+T)
 de,pt-BR: Offline
 de,pt-BR: offline
 de,pt-BR: Online
@@ -101,6 +105,7 @@ de: Route
 de: Routing
 fr: Secrets
 fr: secrets
+fr: Service
 fr: Session {a0}
 fr: Sessions
 *: Shift

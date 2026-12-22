@@ -613,6 +613,7 @@ fn merge_card_stays_within_bounds_across_variants_scales_locales_and_sizes(
                     });
                 });
                 bg_cx.run_until_parked();
+                let counter = shown("{a0} cards").replace("{a0}", "1");
                 let bg_labels: std::collections::HashSet<String> = laid_out(bg_cx)
                     .into_iter()
                     .filter(|(label, _)| {
@@ -621,6 +622,7 @@ fn merge_card_stays_within_bounds_across_variants_scales_locales_and_sizes(
                             && !label.contains("view")
                     })
                     .map(|(label, _)| label)
+                    .chain([counter])
                     .collect();
 
                 for (variant, merge) in &variants {

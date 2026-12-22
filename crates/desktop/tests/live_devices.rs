@@ -718,7 +718,7 @@ fn automation_pin_survives_switching_the_settings_device(cx: &mut TestAppContext
     show_settings(&shell, cx, SettingsTab::Intelligence);
     click(cx, "Device");
     click(cx, "Device: studio");
-    assert_seen(cx, &["Editing studio"]);
+    assert_seen(cx, &["On studio"]);
     show_settings(&shell, cx, SettingsTab::AutomationRule(0));
     assert!(!seen(cx, "Device"));
     assert_seen(cx, &["Auto (let Orbist decide), off"]);
@@ -949,12 +949,12 @@ fn offline_worker_applies_queued_mcp_and_refreshes_credential_references(cx: &mu
     show_settings(&shell, cx, SettingsTab::Integrations);
     click(cx, "Device");
     click(cx, "Device: studio · Offline");
-    assert_seen(cx, &["Editing studio", "MCP: Configured servers"]);
+    assert_seen(cx, &["On studio", "MCP: Configured servers"]);
     assert!(!seen(cx, "Connect: MCP server"));
     click(cx, "MCP: Configured servers");
     served.settle();
     show_settings(&shell, cx, SettingsTab::Secrets);
-    assert_seen(cx, &["Editing studio", "Claude: Missing", "Codex: Missing"]);
+    assert_seen(cx, &["On studio", "Claude: Missing", "Codex: Missing"]);
 
     served.seed(move |coordinator| {
         let node = &peer.local_identity().node_key;
@@ -979,10 +979,7 @@ fn offline_worker_applies_queued_mcp_and_refreshes_credential_references(cx: &mu
 
     click(cx, "Device");
     click(cx, "Device: studio");
-    assert_seen(
-        cx,
-        &["Editing studio", "Claude: Available", "Codex: Missing"],
-    );
+    assert_seen(cx, &["On studio", "Claude: Available", "Codex: Missing"]);
     assert!(!seen(cx, "Claude: Missing"));
     click(cx, "Credential reference: Automatic");
     served.settle();
@@ -995,7 +992,7 @@ fn offline_worker_applies_queued_mcp_and_refreshes_credential_references(cx: &mu
         );
     });
     show_settings(&shell, cx, SettingsTab::Integrations);
-    assert_seen(cx, &["Editing studio", "MCP: Disabled"]);
+    assert_seen(cx, &["On studio", "MCP: Disabled"]);
     assert!(!seen(cx, "Connect: MCP server"));
 }
 

@@ -851,14 +851,20 @@ fn setting_row(key: SettingKey, view: &Value, cx: &mut Context<Shell>) -> AnyEle
     }
     let mut line = div().flex().items_center().justify_between().gap(px(8.));
     if next_value(key, current, &view["references"]).is_none() {
-        line = line.child(control(id, Role::Label, label).child(detail));
+        line = line.child(
+            control(id, Role::Label, label)
+                .flex_1()
+                .min_w_0()
+                .child(detail),
+        );
     } else {
         line = line.child(super::settings_scroll::reveal_tab_stop(
             button(id, label)
                 .flex_1()
+                .min_w_0()
                 .justify_start()
                 .p(px(6.))
-                .child(super::boards::label(detail.clone()).child(detail))
+                .child(super::boards::label(detail.clone()).min_w_0().child(detail))
                 .on_action(cx.listener(move |shell, _: &super::Open, _, cx| {
                     shell.toggle_device(key, cx);
                     cx.stop_propagation();
@@ -871,6 +877,7 @@ fn setting_row(key: SettingKey, view: &Value, cx: &mut Context<Shell>) -> AnyEle
     if shared.is_some() {
         line = line.child(super::settings_scroll::reveal_tab_stop(
             button(("reset-shared", key as usize), tr!("Reset to shared"))
+                .flex_none()
                 .p(px(4.))
                 .text_color(theme::muted())
                 .child(tr!("Reset to shared"))
