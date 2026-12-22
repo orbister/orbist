@@ -15,12 +15,12 @@
 
 - Independent reviews wait for an eligible account and recheck project access before sending a patch.
 - Delegated work uses its own project account binding. Shared accounts count each workspace run once across restarts.
-- History exports and task command outputs now scrub runtime secrets registered in the device vault as well as credential patterns.
+- History exports and task command outputs mask registered runtime secrets, values of environment variables with secret names, `--token=` style assignments, home folder paths, and system and provider account names.
 
 #### Features
 
 - **Recover interrupted work** — Review runs that stopped unexpectedly and choose how to continue. Checkpoint restores are protected.
-- **Reach local service features from the CLI** — Added `orbist --headless` subcommands for `lesson`, `command`, `history` (with `--confirm` for retention and scrubbed export), `artifact`, `git` (with `--revision` checks), and `spec`, plus an early `scripts/check_local_requests.py` check in `scripts/check --quick` and `--push`.
+- **Reach local service features from the CLI** — `orbist --headless` adds `lesson`, `command`, `history`, `artifact`, `repositories`, `git` and `spec`. Managed runs may read lessons and run commands and record evidence for their own task; everything else needs the owner. A command grant covers one task with a run directory, and `--limit` sets how many times the same command may fail in a row. `history retain` needs `--confirm`. `artifact share` takes files from the task's project folder and refuses `.env` files and `.git`. `git` accepts ordinary subcommands on the selected repository at the revision `repositories` shows, refuses options before the subcommand and options that run other programs, and needs `--confirm` for commands that discard work.
 
 ### Desktop
 

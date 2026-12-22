@@ -275,6 +275,7 @@ pub(crate) async fn run(
         | Command::TaskCommands { .. }
         | Command::History { .. }
         | Command::Artifact { .. }
+        | Command::Repositories(_)
         | Command::Git(_)
         | Command::Spec { .. }) => return run_feature(command).await,
         Command::Standby(follower) | Command::Witness(follower) => {
@@ -1218,6 +1219,7 @@ async fn run_feature(command: Command) -> Result<(), RunError> {
         Command::TaskCommands { action } => crate::feature_cli::command_request(action),
         Command::History { action } => crate::feature_cli::history_request(action),
         Command::Artifact { action } => crate::feature_cli::artifact_request(action),
+        Command::Repositories(args) => crate::feature_cli::repositories_request(args),
         Command::Git(args) => crate::feature_cli::git_request(args),
         Command::Spec { action } => crate::feature_cli::spec_request(action)?,
         _ => return Ok(()),

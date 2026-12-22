@@ -216,6 +216,15 @@ fn discovered_version(
     None
 }
 
+/// Signed-in provider account names, for masking output that leaves the service.
+pub(super) fn account_names(home: &Coordinator) -> Result<Vec<String>, ReplicaError> {
+    orbist_trace::skip!("Read-only account names; they are never recorded");
+    Ok(journal::list::<SignIn>(home, "sign-in/")?
+        .into_iter()
+        .map(|sign_in| sign_in.identity)
+        .collect())
+}
+
 pub fn accounts(home: &Coordinator) -> Result<Vec<Account>, ReplicaError> {
     orbist_trace::skip!("Read-only projection of connected accounts and fleet placement");
     let computers = fleet_computers(home)?;

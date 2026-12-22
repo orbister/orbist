@@ -373,6 +373,7 @@ fn local_context_request(request: &LocalRequest) -> bool {
             | LocalRequest::MoveRepository { .. }
             | LocalRequest::SelectRepository { .. }
             | LocalRequest::RunGit { .. }
+            | LocalRequest::ListRepositories { .. }
             | LocalRequest::SaveKnowledge { .. }
             | LocalRequest::RemoveKnowledge { .. }
             | LocalRequest::EnableKnowledgeCollection { .. }

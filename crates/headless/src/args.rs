@@ -236,7 +236,7 @@ pub(crate) enum Command {
     },
     #[command(
         name = "command",
-        about = "Manage bounded shell command grants and outputs for a task"
+        about = "Allow, run, withdraw and read shell commands for one task"
     )]
     TaskCommands {
         #[command(subcommand)]
@@ -247,12 +247,14 @@ pub(crate) enum Command {
         #[command(subcommand)]
         action: crate::feature_cli::HistoryAction,
     },
-    #[command(about = "Share or open a task workspace artifact")]
+    #[command(about = "Share a file from a task's project folder or open a shared artifact")]
     Artifact {
         #[command(subcommand)]
         action: crate::feature_cli::ArtifactAction,
     },
-    #[command(about = "Run Git arguments against a project's selected repository")]
+    #[command(about = "List a project's repositories and the selected repository's revision")]
+    Repositories(crate::feature_cli::RepositoriesArgs),
+    #[command(about = "Run a Git subcommand in a project's selected repository")]
     Git(crate::feature_cli::GitArgs),
     #[command(about = "Publish living specs and record evidence, corrections, or failures")]
     Spec {

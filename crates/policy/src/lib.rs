@@ -1,5 +1,7 @@
+mod git;
 mod operation;
 
+pub use git::{GitEffect, GitLoss, GitRefusal, admit_git, classify_git};
 pub use operation::{Grant, Lifetime, Operation, Outdated, Review, decide};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

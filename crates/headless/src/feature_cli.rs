@@ -30,13 +30,16 @@ pub(crate) enum LessonAction {
 
 #[derive(Subcommand)]
 pub(crate) enum CommandAction {
-    #[command(about = "Allow a bounded number of task commands for a task")]
+    #[command(about = "Allow shell commands for one task")]
     Allow {
         #[arg(long, help = STATE_HELP)]
         state: Option<PathBuf>,
         #[arg(long, help = "Task ID")]
         task: String,
-        #[arg(long, help = "Maximum number of commands allowed (clamped by policy)")]
+        #[arg(
+            long,
+            help = "How many times the same command may fail in a row before the task's commands stop"
+        )]
         limit: u32,
     },
     #[command(about = "Withdraw the command grant for a task")]
@@ -52,7 +55,7 @@ pub(crate) enum CommandAction {
         state: Option<PathBuf>,
         #[arg(long, help = "Task ID")]
         task: String,
-        #[arg(long, help = "Shell command to run inside the task workspace")]
+        #[arg(long, help = "Shell command to run in the task's run directory")]
         command: String,
     },
     #[command(about = "Read the recorded command grant and outputs for a task")]
@@ -100,13 +103,16 @@ pub(crate) enum HistoryAction {
 
 #[derive(Subcommand)]
 pub(crate) enum ArtifactAction {
-    #[command(about = "Share a file or image from a task's workspace")]
+    #[command(about = "Share a file or image from the task's project folder")]
     Share {
         #[arg(long, help = STATE_HELP)]
         state: Option<PathBuf>,
         #[arg(long, help = "Task ID")]
         task: String,
-        #[arg(long, help = "Relative path inside the task workspace")]
+        #[arg(
+            long,
+            help = "Relative path inside the project folder; .env files and .git are refused"
+        )]
         name: String,
     },
     #[command(about = "Read a shared artifact and its metadata")]
@@ -121,6 +127,14 @@ pub(crate) enum ArtifactAction {
 }
 
 #[derive(Args)]
+pub(crate) struct RepositoriesArgs {
+    #[arg(long, help = STATE_HELP)]
+    pub state: Option<PathBuf>,
+    #[arg(long, help = "Numeric project ID")]
+    pub project: u64,
+}
+
+#[derive(Args)]
 pub(crate) struct GitArgs {
     #[arg(long, help = STATE_HELP)]
     pub state: Option<PathBuf>,
@@ -131,10 +145,15 @@ pub(crate) struct GitArgs {
     #[arg(long, help = "Expected selection revision for the repository")]
     pub revision: u64,
     #[arg(
+        long,
+        help = "Run a command that discards work, such as reset --hard, clean or a forced push"
+    )]
+    pub confirm: bool,
+    #[arg(
         trailing_var_arg = true,
         allow_hyphen_values = true,
         required = true,
-        help = "Git arguments to run after --"
+        help = "Git subcommand and its arguments, after --"
     )]
     pub arguments: Vec<String>,
 }
@@ -255,6 +274,16 @@ pub(crate) fn artifact_request(action: ArtifactAction) -> (Option<PathBuf>, Loca
     }
 }
 
+pub(crate) fn repositories_request(args: RepositoriesArgs) -> (Option<PathBuf>, LocalRequest) {
+    orbist_trace::skip!("Converts CLI arguments into a local service request");
+    (
+        args.state,
+        LocalRequest::ListRepositories {
+            project: args.project,
+        },
+    )
+}
+
 pub(crate) fn git_request(args: GitArgs) -> (Option<PathBuf>, LocalRequest) {
     orbist_trace::skip!("Converts CLI arguments into a local service request");
     let target = GitTarget {
@@ -267,6 +296,7 @@ pub(crate) fn git_request(args: GitArgs) -> (Option<PathBuf>, LocalRequest) {
         LocalRequest::RunGit {
             target,
             arguments: args.arguments,
+            confirmed: args.confirm,
         },
     )
 }

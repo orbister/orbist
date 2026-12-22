@@ -19,7 +19,13 @@ impl Scrubbed {
 
 pub struct Scrubber {
     matcher: AhoCorasick,
+    names: Vec<String>,
 }
+
+/// Shortest environment value treated as a secret; shorter values are common words.
+const SHORTEST_SECRET_ENV: usize = 8;
+/// Shortest home path or account name that is masked.
+const SHORTEST_PRIVATE: usize = 2;
 
 #[derive(Default)]
 struct Known {
@@ -78,19 +84,55 @@ impl Scrubber {
             .filter(|secret| !secret.expose_secret().is_empty())
             .collect();
         let matcher = AhoCorasick::new(secrets.iter().map(ExposeSecret::expose_secret))?;
-        Ok(Self { matcher })
+        Ok(Self {
+            matcher,
+            names: Vec::new(),
+        })
     }
 
-    pub fn with_known() -> Result<Self, String> {
-        orbist_trace::skip!(
-            "Builds a scrubber from registered runtime secrets without logging them"
-        );
-        let secrets = KNOWN
+    /// A scrubber for output that leaves the service, such as history exports and task
+    /// command output. Besides credential patterns it masks registered runtime secrets,
+    /// values of environment variables with secret-looking names, home directory paths,
+    /// and the system account and `accounts` names as whole words.
+    pub fn private(accounts: impl IntoIterator<Item = String>) -> Result<Self, String> {
+        orbist_trace::skip!("Builds a scrubber from private values without recording them");
+        let mut secrets = KNOWN
             .read()
             .map_err(|_| "secret scrubber state unavailable".to_owned())?
             .values
             .clone();
-        Self::new(secrets).map_err(|error| error.to_string())
+        for (name, value) in std::env::vars_os() {
+            let (Some(name), Some(value)) = (name.to_str(), value.to_str()) else {
+                continue;
+            };
+            if is_secret_name(name) && value.trim().len() >= SHORTEST_SECRET_ENV {
+                secrets.push(SecretString::from(value.trim().to_owned()));
+            }
+        }
+        for home in ["HOME", "USERPROFILE"].iter().filter_map(std::env::var_os) {
+            let home = std::path::PathBuf::from(home);
+            let canonical = std::fs::canonicalize(&home).ok();
+            for path in std::iter::once(home).chain(canonical) {
+                let path = path.to_string_lossy();
+                let path = path.trim_end_matches(['/', '\\']);
+                if path.len() > SHORTEST_PRIVATE {
+                    secrets.push(SecretString::from(path.to_owned()));
+                }
+            }
+        }
+        let mut scrubber = Self::new(secrets).map_err(|error| error.to_string())?;
+        let system = ["USER", "LOGNAME", "USERNAME"]
+            .iter()
+            .filter_map(|name| std::env::var(name).ok());
+        let mut names: Vec<String> = system
+            .chain(accounts)
+            .map(|name| name.trim().to_owned())
+            .filter(|name| name.len() >= SHORTEST_PRIVATE)
+            .collect();
+        names.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        names.dedup();
+        scrubber.names = names;
+        Ok(scrubber)
     }
 
     #[must_use]
@@ -178,8 +220,81 @@ impl Scrubber {
             copied = copied.max(end);
         }
         masked.push_str(&text[copied..]);
+        let masked = scrub_assignments(&self.mask_names(&masked));
         scrub_url_userinfo(&ToolRedaction::default().scrub_text(&masked))
     }
+
+    fn mask_names(&self, text: &str) -> String {
+        orbist_trace::skip!("Pure whole-word masking of account names; the text is not traced");
+        if self.names.is_empty() {
+            return text.to_owned();
+        }
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let mut masked = String::with_capacity(text.len());
+        let mut at = 0;
+        while let Some(c) = text[at..].chars().next() {
+            let starts_word = !text[..at].chars().next_back().is_some_and(word);
+            let found = starts_word
+                .then(|| {
+                    self.names.iter().find(|name| {
+                        text[at..].starts_with(name.as_str())
+                            && !text[at + name.len()..].chars().next().is_some_and(word)
+                    })
+                })
+                .flatten();
+            if let Some(name) = found {
+                masked.push_str(MASK);
+                at += name.len();
+            } else {
+                masked.push(c);
+                at += c.len_utf8();
+            }
+        }
+        masked
+    }
+}
+
+/// Masks values given to secret-named keys in free text: `--token=v`, `API_KEY=v`
+/// and `--token v`.
+fn scrub_assignments(text: &str) -> String {
+    orbist_trace::skip!("Pure masking of secret assignments; the text is not traced");
+    let key = |key: &str| {
+        let bare = key.trim_start_matches('-');
+        !bare.is_empty()
+            && bare
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+            && is_secret_name(bare)
+    };
+    let mut masked = String::with_capacity(text.len());
+    let mut hide_next = false;
+    for piece in text.split_inclusive(char::is_whitespace) {
+        let word = piece.trim_end_matches(char::is_whitespace);
+        let space = &piece[word.len()..];
+        if word.is_empty() {
+            masked.push_str(piece);
+            continue;
+        }
+        if std::mem::take(&mut hide_next) && !word.starts_with('-') {
+            masked.push_str(MASK);
+            masked.push_str(space);
+            continue;
+        }
+        if let Some((name, value)) = word.split_once('=')
+            && !value.is_empty()
+            && value != MASK
+            && key(name)
+        {
+            masked.push_str(name);
+            masked.push('=');
+            masked.push_str(MASK);
+            masked.push_str(space);
+            continue;
+        }
+        hide_next = word.starts_with("--") && !word.contains('=') && is_secret_flag_name(word);
+        masked.push_str(piece);
+    }
+    masked
 }
 
 pub(crate) fn scrub_unregistered(text: &str) -> String {
@@ -280,15 +395,37 @@ mod tests {
     }
 
     #[test]
-    fn with_known_masks_protected_runtime_secrets() -> Result<(), String> {
+    fn private_masks_secrets_home_paths_and_account_names() -> Result<(), String> {
         let sentinel = "orbist-known-secret-value-262";
         Scrubber::protect(&SecretString::from(sentinel.to_owned()));
-        let scrub = Scrubber::with_known()?;
+        let home = std::env::var("HOME").unwrap_or_default();
+        let scrub = Scrubber::private(["alice@example.invalid".to_owned(), "orbiteer".to_owned()])?;
+        let text = format!(
+            "leaked {sentinel} in {home}/repo by alice@example.invalid and orbiteer, not orbiteers"
+        );
+        let masked = scrub.text(&text);
+        let masked = masked.value().as_str().unwrap_or_default();
+        assert!(!masked.contains(sentinel), "{masked}");
+        assert!(home.len() < 2 || !masked.contains(&home), "{masked}");
+        assert!(!masked.contains("alice@example.invalid"), "{masked}");
+        assert!(masked.contains("and [masked], not orbiteers"), "{masked}");
+        let plain = Scrubber::new([]).map_err(|error| error.to_string())?;
+        let plain = plain.text(&text);
+        assert!(plain.value().as_str().unwrap_or_default().contains(sentinel));
+        Ok(())
+    }
+
+    #[test]
+    fn mask_secret_assignments_in_free_text() -> Result<(), BuildError> {
+        let scrub = Scrubber::new([])?;
+        let masked = scrub.text(
+            "keep --token=abc123 API_KEY=def456 --password hunter2 --verbose ok key=value a+b=c",
+        );
         assert_eq!(
-            scrub
-                .value(&json!({ "note": format!("leaked {sentinel}") }))
-                .value(),
-            &json!({ "note": format!("leaked {MASK}") })
+            masked.value(),
+            &json!(
+                "keep --token=[masked] API_KEY=[masked] --password [masked] --verbose ok key=value a+b=c"
+            )
         );
         Ok(())
     }
