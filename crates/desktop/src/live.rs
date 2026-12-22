@@ -2040,7 +2040,7 @@ mod tests {
         ));
         assert_eq!(
             super::stop_request_for_version("ORB-1", Some("ORB-1:2"), false, false, true),
-            Ok(LocalRequest::Stop {
+            Ok(orbist_protocol::LocalRequest::Stop {
                 task: "ORB-1".to_owned()
             })
         );
@@ -2048,7 +2048,7 @@ mod tests {
         assert!(tree_old.is_err());
         assert_eq!(
             super::stop_request_for_version("ORB-1", Some("ORB-1:2"), true, true, false),
-            Ok(LocalRequest::StopAttempt {
+            Ok(orbist_protocol::LocalRequest::StopAttempt {
                 task: "ORB-1".to_owned(),
                 attempt: "ORB-1:2".to_owned(),
                 tree: true,

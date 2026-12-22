@@ -1003,6 +1003,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     #[test]
     fn stopping_waiting_task_removes_approval_and_question_and_refuses_late_replies() {
         let dir = tempfile::tempdir().unwrap();

@@ -196,8 +196,8 @@ fn stale_attempt_stop_never_affects_a_newer_attempt() {
             .any(|run| run.task == task && run.status == CrewStatus::Failed)
     });
 
-    let _ = fs::remove_file(&pid_file);
-    let _ = fs::remove_file(&child_pid_file);
+    drop(fs::remove_file(&pid_file));
+    drop(fs::remove_file(&child_pid_file));
     assert_eq!(
         client.call(&LocalRequest::Retry { task: task.clone() }),
         LocalReply::Done
@@ -296,6 +296,7 @@ fn stop_all_stops_running_local_tasks_and_reports_outcomes() {
     assert_eq!(fs::read_to_string(&work_file).unwrap(), "work in progress");
 }
 
+#[allow(clippy::too_many_lines)]
 #[test]
 fn stale_stop_never_cancels_a_queued_retry_and_hold_survives_restart() {
     let folder = tempfile::tempdir().unwrap();

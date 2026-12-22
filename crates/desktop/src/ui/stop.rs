@@ -806,6 +806,7 @@ fn outcome_summary(report: &StopAllReport) -> String {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn confirm_dialog(confirm: &ConfirmAll, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Pure UI builder for Stop all confirmation dialog");
     let project_list = confirm.projects.join(", ");
@@ -992,6 +993,7 @@ fn hold_banner(remote: bool, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
+#[allow(clippy::too_many_lines)]
 fn report_banner(
     report: &StopAllReport,
     stop_held: bool,
