@@ -1442,8 +1442,7 @@ fn record_evidence_request(
         work::require(home, &id, &criterion).map_err(|refusal| format!("{refusal:?}"))?;
     }
     if let Some(check) = check {
-        work::report_evidence(home, &id, None, Some(&check), false)
-            .map_err(|refusal| format!("{refusal:?}"))?;
+        work::record_check(home, &id, &check).map_err(|refusal| format!("{refusal:?}"))?;
     }
     if finish {
         let spec = desktop::task_of(home, &id.0)

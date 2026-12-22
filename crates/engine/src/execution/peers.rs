@@ -22,6 +22,7 @@ struct Process {
     started: u64,
     marked: Option<bool>,
     root: bool,
+    other: bool,
 }
 
 const MARKER: &str = "ORBIST_MANAGED_RUN=1";
@@ -49,14 +50,6 @@ impl Drop for Opener {
     }
 }
 
-#[cfg(target_os = "linux")]
-pub(super) fn opener(pid: u32) -> bool {
-    orbist_trace::skip!("The opener waiter owns this process's exit status");
-    OPENERS
-        .lock()
-        .is_ok_and(|entries| entries.contains_key(&pid))
-}
-
 fn classify(
     peer: (u32, u64),
     service: u32,
@@ -68,19 +61,23 @@ fn classify(
     if snapshot.get(&pid).is_none_or(|p| p.started != expected) {
         return LocalPeer::Unknown(PeerIssue::Identity);
     }
-    if snapshot[&pid].marked.is_none() {
-        return LocalPeer::Unknown(PeerIssue::Sandbox);
-    }
     let mut visited = BTreeSet::new();
     let mut child_started = expected;
     let mut managed = false;
-    let mut complete = true;
-    while pid != 0 && visited.insert(pid) {
+    let mut gap = None;
+    let verdict = |managed: bool, issue: Option<PeerIssue>| {
+        if managed {
+            LocalPeer::Managed(None)
+        } else {
+            issue.map_or(LocalPeer::Owner, LocalPeer::Unknown)
+        }
+    };
+    while visited.insert(pid) {
         let Some(process) = snapshot.get(&pid) else {
-            return LocalPeer::Unknown(PeerIssue::Parent);
+            return verdict(managed, Some(PeerIssue::Parent));
         };
         if process.started == 0 || process.started > child_started {
-            return LocalPeer::Unknown(PeerIssue::Identity);
+            return verdict(managed, Some(PeerIssue::Identity));
         }
         if let Some((started, task)) = runs.get(&pid)
             && *started == process.started
@@ -91,20 +88,24 @@ fn classify(
             return LocalPeer::Managed(None);
         }
         managed |= process.marked == Some(true);
-        complete &= process.marked.is_some();
-        if process.root {
-            return if managed {
-                LocalPeer::Managed(None)
-            } else if complete {
-                LocalPeer::Owner
+        let boundary = process.parent == 0
+            || snapshot
+                .get(&process.parent)
+                .is_some_and(|parent| parent.other);
+        if process.marked.is_none() && !boundary && gap.is_none() {
+            gap = Some(if pid == peer.0 {
+                PeerIssue::Sandbox
             } else {
-                LocalPeer::Unknown(PeerIssue::Parent)
-            };
+                PeerIssue::Parent
+            });
+        }
+        if process.root || process.parent == 0 {
+            return verdict(managed, gap);
         }
         child_started = process.started;
         pid = process.parent;
     }
-    LocalPeer::Unknown(PeerIssue::Parent)
+    verdict(managed, Some(PeerIssue::Parent))
 }
 
 #[cfg(target_os = "linux")]
@@ -148,35 +149,40 @@ fn user_manager(groups: &str, uid: u32, parent: u32) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn marker(pid: u32, parent: u32) -> Option<bool> {
+fn marker(pid: u32, parent: u32) -> (Option<bool>, bool) {
     orbist_trace::skip!("Inspect only managed membership and discard environment contents");
     if pid == 1 {
-        return Some(false);
+        return (Some(false), false);
     }
-    let groups = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+    let Ok(groups) = std::fs::read_to_string(format!("/proc/{pid}/cgroup")) else {
+        return (None, false);
+    };
     if groups
         .split('/')
         .any(|part| part.starts_with("orbist-run-"))
     {
-        return Some(true);
+        return (Some(true), false);
     }
     if let Ok(bytes) = std::fs::read(format!("/proc/{pid}/environ")) {
-        return Some(
-            bytes
-                .split(|byte| *byte == 0)
-                .any(|field| field == MARKER.as_bytes()),
-        );
+        let marked = bytes
+            .split(|byte| *byte == 0)
+            .any(|field| field == MARKER.as_bytes());
+        return (Some(marked), false);
     }
-    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-    let uid: u32 = status
-        .lines()
-        .find_map(|line| line.strip_prefix("Uid:"))?
-        .split_whitespace()
-        .next()?
-        .parse()
-        .ok()?;
-    (uid != rustix::process::getuid().as_raw() || user_manager(&groups, uid, parent))
-        .then_some(false)
+    let uid = std::fs::read_to_string(format!("/proc/{pid}/status"))
+        .ok()
+        .and_then(|status| {
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix("Uid:"))?
+                .split_whitespace()
+                .next()?
+                .parse::<u32>()
+                .ok()
+        });
+    let other = uid.is_some_and(|uid| uid != rustix::process::getuid().as_raw());
+    let manager = uid.is_some_and(|uid| user_manager(&groups, uid, parent));
+    ((other || manager).then_some(false), other)
 }
 
 #[cfg(target_os = "linux")]
@@ -188,7 +194,7 @@ fn snapshot(pid: u32) -> BTreeMap<u32, Process> {
         let Some((parent, started)) = stat(cursor) else {
             break;
         };
-        let marked = marker(cursor, parent);
+        let (marked, other) = marker(cursor, parent);
         rows.insert(
             cursor,
             Process {
@@ -196,6 +202,7 @@ fn snapshot(pid: u32) -> BTreeMap<u32, Process> {
                 started,
                 marked,
                 root: cursor == 1,
+                other,
             },
         );
         cursor = parent;
@@ -260,6 +267,7 @@ fn snapshot(pid: u32) -> BTreeMap<u32, Process> {
                 root,
                 marked: (cursor != pid || !process.environ().is_empty())
                     .then(|| process.environ().iter().any(|entry| entry == MARKER)),
+                other: false,
             },
         );
         if root {
@@ -415,6 +423,7 @@ mod tests {
             started,
             root: parent == 0,
             marked: Some(false),
+            other: false,
         };
         let mut boundary = BTreeMap::from([(2, row(0, 10)), (3, row(2, 11))]);
         boundary.get_mut(&3).unwrap().marked = None;
@@ -457,6 +466,90 @@ mod tests {
         }
     }
 
+    #[test]
+    fn unreadable_ancestors_end_a_session_only_at_another_user_or_no_parent() {
+        let row = |parent, started| Process {
+            parent,
+            started,
+            marked: Some(false),
+            root: parent == 0 && started == 1,
+            other: false,
+        };
+        let hidden = |parent, started| Process {
+            marked: None,
+            ..row(parent, started)
+        };
+        let peer = |rows: &BTreeMap<u32, Process>| classify((4, 14), 99, rows, &Runs::new());
+        let login = Process {
+            other: true,
+            ..row(1, 5)
+        };
+        let ssh = BTreeMap::from([(1, row(0, 1)), (2, login), (3, hidden(2, 12)), (4, row(3, 14))]);
+        assert_eq!(peer(&ssh), LocalPeer::Owner, "SSH login");
+        let container = BTreeMap::from([(3, hidden(0, 12)), (4, row(3, 14))]);
+        assert_eq!(peer(&container), LocalPeer::Owner, "container entry");
+        let exec = BTreeMap::from([(4, row(0, 14))]);
+        assert_eq!(peer(&exec), LocalPeer::Owner, "no visible parent");
+        let same_user = BTreeMap::from([(1, row(0, 1)), (2, row(1, 5)), (3, hidden(2, 12)), (4, row(3, 14))]);
+        assert_eq!(peer(&same_user), LocalPeer::Unknown(PeerIssue::Parent));
+        let sandboxed = BTreeMap::from([(1, row(0, 1)), (2, row(1, 5)), (4, hidden(2, 14))]);
+        assert_eq!(peer(&sandboxed), LocalPeer::Unknown(PeerIssue::Sandbox));
+        let behind_login = BTreeMap::from([(1, row(0, 1)), (2, login), (4, hidden(2, 14))]);
+        assert_eq!(peer(&behind_login), LocalPeer::Owner);
+        for mut rows in [ssh, container, same_user, sandboxed] {
+            let parent = rows.get(&3).map_or(2, |hidden| hidden.parent);
+            rows.insert(3, Process { marked: Some(true), ..row(parent, 12) });
+            rows.entry(2).and_modify(|login| login.marked = None);
+            rows.insert(4, row(3, 14));
+            assert_eq!(peer(&rows), LocalPeer::Managed(None));
+        }
+        let missing = BTreeMap::from([(3, Process { marked: Some(true), ..row(7, 12) }), (4, hidden(3, 14))]);
+        assert_eq!(peer(&missing), LocalPeer::Managed(None));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_unreadable_login_process_is_a_session_boundary() -> std::io::Result<()> {
+        use std::process::{Command, Stdio};
+        if std::env::var_os("ORBIST_LOGIN_TEST").is_some() {
+            rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)?;
+            let mut terminal = Command::new("/bin/cat").stdin(Stdio::piped()).spawn()?;
+            println!("{}", terminal.id());
+            std::io::Read::read(&mut std::io::stdin(), &mut [0])?;
+            terminal.kill()?;
+            return Ok(());
+        }
+        let mut login = Command::new(std::env::current_exe()?)
+            .args(["--exact", "execution::peers::tests::an_unreadable_login_process_is_a_session_boundary", "--nocapture"])
+            .env("ORBIST_LOGIN_TEST", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let mut line = String::new();
+        let mut out = std::io::BufReader::new(login.stdout.take().unwrap());
+        while line.trim().parse::<u32>().is_err() {
+            line.clear();
+            if std::io::BufRead::read_line(&mut out, &mut line)? == 0 {
+                return Err(std::io::Error::other("no terminal"));
+            }
+        }
+        let peer = local_instance(line.trim().parse().unwrap()).unwrap();
+        let mut rows = snapshot(peer.0);
+        let hidden = rows[&login.id()].marked;
+        let service = u32::MAX;
+        let same_user = classify(peer, service, &rows, &Runs::new());
+        rows.get_mut(&std::process::id()).unwrap().other = true;
+        let other_user = classify(peer, service, &rows, &Runs::new());
+        let own = local_instance(std::process::id()).unwrap();
+        let runner = classify(own, service, &snapshot(own.0), &Runs::new());
+        drop(login.stdin.take());
+        login.wait()?;
+        assert_eq!(hidden, None);
+        assert_eq!(same_user, LocalPeer::Unknown(PeerIssue::Parent));
+        assert_eq!(other_user, runner);
+        Ok(())
+    }
+
     #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn launcher_and_service_share_a_local_session() {
@@ -480,6 +573,7 @@ mod tests {
             started,
             marked: Some(false),
             root: parent == 0 && started == 1,
+            other: false,
         };
         let mut rows = BTreeMap::from([(1, row(0, 1)), (2, row(1, 10)), (3, row(2, 11))]);
         let peer = |rows: &BTreeMap<_, _>| classify((3, 11), 8, rows, &runs);
@@ -519,7 +613,7 @@ mod tests {
         rows.insert(3, row(8, 11));
         rows.insert(8, row(1, 8));
         assert_eq!(peer(&rows), LocalPeer::Managed(None));
-        for parent in [0, 3, 9] {
+        for parent in [3, 9] {
             rows.insert(3, row(parent, 11));
             assert_eq!(peer(&rows), LocalPeer::Unknown(PeerIssue::Parent));
         }
@@ -541,6 +635,7 @@ fn managed_instances_are_never_owners() {
                 started: root,
                 marked: Some(false),
                 root: true,
+                other: false,
             },
         ),
         (
@@ -550,6 +645,7 @@ fn managed_instances_are_never_owners() {
                 started: child,
                 marked: Some(kani::any()),
                 root: false,
+                other: false,
             },
         ),
     ]);

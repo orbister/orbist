@@ -93,8 +93,8 @@ pub use inbox::{
     SteerError, acknowledge, authorize, generation, inbox, pending, receive, steer, switch_model,
 };
 pub use intake::{
-    Receipt, SubmitError, Task, Turn, TurnKind, Unusable, draft, history, receipt_exists, submit,
-    submit_at, tasks, turns_for_targets,
+    Receipt, SubmitError, Task, Turn, TurnKind, Unusable, draft, history, owner_given,
+    owner_given_key, receipt_exists, submit, submit_at, submit_by_owner, tasks, turns_for_targets,
 };
 pub use integrations::{
     Configured, Health, Integration, IntegrationError, Reachable, configure_integration,

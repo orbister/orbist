@@ -980,7 +980,7 @@ fn local_owner_needs_readable_ancestors() {
         } else {
             let reply = Client::connect(&state).call(&LocalRequest::InvitePhone);
             assert!(
-                matches!(&reply, LocalReply::Refused { reason } if reason.contains("Orbist app") && reason.contains("parent")),
+                matches!(&reply, LocalReply::Refused { reason } if reason.contains("Orbist app") && reason.contains("over SSH")),
                 "{reply:?}"
             );
         }

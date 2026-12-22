@@ -208,6 +208,8 @@ pub struct CommandRecord {
     #[serde(default)]
     pub(super) last_success: Option<(u64, usize)>,
     #[serde(default)]
+    pub(super) last_command: Option<Vec<u8>>,
+    #[serde(default)]
     pub limits: CommandLimits,
     #[serde(default)]
     pub notice: Option<String>,
@@ -242,6 +244,11 @@ fn key(task: &TaskId) -> String {
     format!("commands/{}", task.0)
 }
 
+pub(super) fn command_digest(command: &str) -> Vec<u8> {
+    orbist_trace::skip!("Pure digest so the record names a command without storing its text");
+    Sha256::digest(command.trim().as_bytes()).to_vec()
+}
+
 pub fn command_record(home: &Coordinator, task: &TaskId) -> Result<CommandRecord, ReplicaError> {
     Ok(journal::get(home, &key(task))?.unwrap_or_default())
 }
@@ -257,6 +264,7 @@ pub(crate) fn clear_command_success(
 ) -> Result<(), ReplicaError> {
     orbist_trace::skip!("Begin each run with fresh verification while retaining prior outputs");
     let mut record = command_record(home, task)?;
+    record.last_command = None;
     if record.last_success.take().is_some() {
         home.commit_with(None, &[journal::put(key(task), &record)?])
             .map_err(|_| ReplicaError::Unreplicated)?;
@@ -395,6 +403,7 @@ pub fn run_command(
         } else {
             None
         };
+        record.last_command = ran.succeeded.then(|| command_digest(command));
         store(home, &task, &record)?;
     }
     orbist_trace::event!(

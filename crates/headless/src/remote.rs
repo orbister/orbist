@@ -812,7 +812,7 @@ pub(crate) fn can_steer(home: &Coordinator, caller: &Caller) -> bool {
     orbist_trace::skip!(
         "Recheck the authenticated desktop grant at commit time without recording pins"
     );
-    *caller == Caller::owner()
+    caller.origin() == "local"
         || saved(home).into_iter().any(|(pin, role)| {
             role.access() == Access::Work && Caller::remote(&pin, role) == *caller
         })

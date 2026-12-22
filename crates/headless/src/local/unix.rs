@@ -33,14 +33,14 @@ impl super::LocalStream for UnixStream {
 
     #[cfg(target_os = "linux")]
     fn peer_handle(&self) -> io::Result<Option<std::os::fd::OwnedFd>> {
-        use nix::{
-            errno::Errno,
-            sys::socket::{getsockopt, sockopt::PeerPidfd},
-        };
+        use nix::sys::socket::{getsockopt, sockopt::PeerPidfd};
         orbist_trace::skip!("Pin the connecting process when supported by the running kernel");
         match getsockopt(self, PeerPidfd) {
             Ok(handle) => Ok(Some(handle)),
-            Err(Errno::ENOPROTOOPT) => Ok(None),
+            Err(error) if unsupported(error) => {
+                orbist_trace::event!("approval.protection_unavailable", "layer": "pidfd");
+                Ok(None)
+            }
             Err(error) => Err(error.into()),
         }
     }
@@ -80,6 +80,16 @@ impl super::LocalStream for UnixStream {
         }
         Ok(bound)
     }
+}
+
+#[cfg(target_os = "linux")]
+fn unsupported(error: nix::errno::Errno) -> bool {
+    use nix::errno::Errno;
+    orbist_trace::skip!("Pure classification of kernel errors that mean the option is absent");
+    matches!(
+        error,
+        Errno::ENOPROTOOPT | Errno::EOPNOTSUPP | Errno::ENOSYS | Errno::EINVAL
+    )
 }
 
 pub(super) struct Listener {
@@ -123,6 +133,22 @@ impl Listener {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn every_unsupported_peer_handle_error_falls_back() {
+        for error in [
+            nix::errno::Errno::ENOPROTOOPT,
+            nix::errno::Errno::EOPNOTSUPP,
+            nix::errno::Errno::ENOSYS,
+            nix::errno::Errno::EINVAL,
+        ] {
+            assert!(super::unsupported(error), "{error}");
+        }
+        for error in [nix::errno::Errno::EBADF, nix::errno::Errno::ENOTCONN, nix::errno::Errno::ENOMEM, nix::errno::Errno::EPERM] {
+            assert!(!super::unsupported(error), "{error}");
+        }
+    }
 
     #[cfg(target_os = "linux")]
     #[tokio::test]

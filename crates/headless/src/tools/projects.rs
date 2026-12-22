@@ -63,76 +63,25 @@ fn go(
     Ok(json!({"mate":target.conversation().0,"destination":destination}))
 }
 
-fn clone_repo(repo: &str, folder: Option<PathBuf>) -> Result<PathBuf, String> {
-    orbist_trace::skip!("Repository URLs and destination paths are private");
-    let path = repo
-        .strip_prefix("https://")
-        .filter(|s| {
-            s.contains('/')
-                && s.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
-        })
-        .ok_or("Use an HTTPS repository URL without credentials")?;
-    let leaf = path
-        .rsplit('/')
-        .next()
-        .unwrap_or_default()
-        .trim_end_matches(".git");
-    if leaf.is_empty() || leaf == "." || leaf == ".." {
-        return Err("Missing repository name".into());
-    }
-    let dest = match folder {
-        Some(path) => path,
-        None => std::env::home_dir()
-            .ok_or("Missing home folder")?
-            .join(leaf),
-    };
-    if !dest.is_absolute() || dest.exists() {
-        return Err("Choose a new absolute destination".into());
-    }
-    let status = std::process::Command::new("git")
-        .args(["clone", "--quiet", "--", repo])
-        .arg(&dest)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_ALLOW_PROTOCOL", "https")
-        .output()
-        .map_err(text)?
-        .status;
-    if !status.success() {
-        return Err("Could not clone repository".into());
-    }
-    Ok(dest)
-}
+pub(super) const OWNER_ONLY: &str = "Only the owner can add or clone a project. Omit folder and repo to open the folder picker for the owner.";
 
 fn create(
     home: &mut Coordinator,
     name: Option<&str>,
-    folder: Option<PathBuf>,
-    repo: Option<String>,
+    folder: Option<&PathBuf>,
+    repo: Option<&String>,
 ) -> Result<Value, String> {
-    orbist_trace::skip!("add_project and the navigation commit record project creation");
-    let path = match repo {
-        Some(url) => Some(clone_repo(&url, folder)?),
-        None => folder,
-    };
-    let Some(path) = path.filter(|p| p.is_absolute() && p.is_dir()) else {
-        return go(
-            home,
-            NavigationTarget::Global,
-            Destination::Folder,
-            name.map(String::from),
-        );
-    };
-    let id = crate::settings::add_project(
-        home,
-        path.to_str().ok_or("Invalid path")?,
-        name.unwrap_or_default(),
-        name,
-    )?;
-    if !work::project_enabled(home, id).map_err(text)? {
-        return Err("Project unavailable".into());
+    orbist_trace::skip!("The navigation commit records the folder picker request");
+    if folder.is_some() || repo.is_some() {
+        orbist_trace::event!("tool.project_refused");
+        return Err(OWNER_ONLY.into());
     }
-    go(home, NavigationTarget::Project(id), Destination::Home, None)
+    go(
+        home,
+        NavigationTarget::Global,
+        Destination::Folder,
+        name.map(String::from),
+    )
 }
 
 pub(super) fn handle(
@@ -158,7 +107,7 @@ pub(super) fn handle(
         return Err("Invalid project name".into());
     }
     if matches!(action, Action::Create) {
-        return create(home, name, folder, repo);
+        return create(home, name, folder.as_ref(), repo.as_ref());
     }
     let view = view::read(home).map_err(text)?;
     let summary = matches!(action, Action::Progress | Action::Usage);

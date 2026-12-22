@@ -43,7 +43,7 @@ mod steering;
 mod supervisor;
 mod switching;
 #[cfg(target_os = "linux")]
-pub use supervisor::{reap_orphans, supervise_runs, supervised_run};
+pub use supervisor::{supervise_runs, supervised_run};
 mod system;
 mod tools;
 mod units;

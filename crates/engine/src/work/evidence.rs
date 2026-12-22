@@ -101,9 +101,9 @@ pub fn record_check(home: &mut Coordinator, task: &TaskId, result: &str) -> Resu
     })
 }
 
-fn matches_check(success: bool, output: &str, check: &str) -> bool {
-    orbist_trace::skip!("Pure comparison against the latest recorded output");
-    success && !check.trim().is_empty() && output.trim() == check.trim()
+fn passes(succeeded: bool, designated: bool, same_command: bool) -> bool {
+    orbist_trace::skip!("Pure check decision over the latest recorded command");
+    succeeded && designated && same_command
 }
 
 fn success(
@@ -115,13 +115,16 @@ fn success(
     let record = super::command_record(home, task).map_err(|_| Refusal::StorageUnavailable)?;
     let generation = super::generation(home, task).map_err(|_| Refusal::StorageUnavailable)?;
     let latest = record.last_success.filter(|(run, _)| *run == generation);
-    if let Some(text) = check
-        && !record
-            .outputs
-            .last()
-            .is_some_and(|output| matches_check(latest.is_some(), output, text))
-    {
-        return Ok(None);
+    if let Some(text) = check {
+        let criteria = trail(home, task)
+            .map_err(|_| Refusal::StorageUnavailable)?
+            .criteria;
+        let claim = text.trim();
+        let designated = !claim.is_empty() && criteria.iter().any(|named| named.trim() == claim);
+        let same = record.last_command == Some(super::tools::command_digest(claim));
+        if !passes(latest.is_some(), designated, same) {
+            return Ok(None);
+        }
     }
     Ok(latest)
 }
@@ -140,7 +143,6 @@ pub fn report_evidence(
     let matched = command.is_some();
     orbist_trace::event!("task.evidence_reported", "task": task.0, "matched": matched);
     update(home, task, |trail| {
-        trail.verified_check = false;
         trail.command = command;
         for text in criterion.into_iter().chain(check) {
             trail.checks.push(if agent {
@@ -154,14 +156,11 @@ pub fn report_evidence(
 
 #[cfg(kani)]
 #[kani::proof]
-fn only_matching_successes_pass() {
+fn only_designated_successes_pass() {
     orbist_trace::skip!("Bounded command evidence policy");
-    let ok = kani::any();
-    let same = kani::any();
-    assert_eq!(
-        matches_check(ok, "a", if same { "a" } else { "b" }),
-        ok && same
-    );
+    let (ok, designated, same) = (kani::any(), kani::any(), kani::any());
+    assert_eq!(passes(ok, designated, same), ok && designated && same);
+    assert!(!passes(ok, false, same));
 }
 
 pub fn finish_task(
