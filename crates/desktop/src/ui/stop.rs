@@ -13,7 +13,7 @@ use orbist_protocol::{StopAllReport, StopOutcomeKind, StopReasonCode, StopTaskRe
 
 use super::common::{button, control, icon, size_of};
 use super::{Open, Shell, search_panel};
-use crate::model::{CrewState, Crewmate, Workspace};
+use crate::model::{CrewState, Crewmate, StopTaskOutcome, Workspace};
 use crate::theme;
 
 #[derive(Clone, Debug)]
@@ -22,6 +22,7 @@ struct TaskStop {
     phase: StopPhase,
     phase_at: Instant,
     confirm_children: Option<usize>,
+    confirm_checkpoint: bool,
     error: Option<String>,
 }
 
@@ -73,7 +74,9 @@ pub(crate) fn reason_text(item: &StopTaskReport) -> String {
             Some(device) => tr!("Device {device} is unknown", device = device),
             None => tr!("Device is unknown").to_owned(),
         },
-        Some(StopReasonCode::NoProcessHandle) => tr!("No active process handle").to_owned(),
+        Some(StopReasonCode::NoProcessHandle) => {
+            tr!("No active process handle. Restart the service to recover this task.").to_owned()
+        }
         Some(StopReasonCode::AlreadyLanded) => tr!("Task already landed").to_owned(),
         Some(StopReasonCode::AlreadyFailed) => tr!("Task already failed").to_owned(),
         Some(StopReasonCode::StillRunning) => tr!("Still running").to_owned(),
@@ -148,6 +151,7 @@ impl State {
                 if attempt_changed {
                     entry.attempt.clone_from(attempt);
                     entry.confirm_children = None;
+                    entry.confirm_checkpoint = false;
                     entry.error = None;
                 }
                 if next != entry.phase {
@@ -162,6 +166,7 @@ impl State {
                         phase: StopPhase::Stopping,
                         phase_at: now,
                         confirm_children: None,
+                        confirm_checkpoint: false,
                         error: None,
                     },
                 );
@@ -232,6 +237,7 @@ pub(super) fn confirm_stop_all(shell: &mut Shell, window: &mut Window, cx: &mut 
                         phase,
                         phase_at: now,
                         confirm_children: None,
+                        confirm_checkpoint: false,
                         error: (item.outcome == StopOutcomeKind::Failed).then(|| reason_text(item)),
                     },
                 );
@@ -307,6 +313,7 @@ fn press_stop(
     shell: &mut Shell,
     task: &str,
     confirmed_tree: bool,
+    confirmed_checkpoint: bool,
     window: &mut Window,
     cx: &mut Context<Shell>,
 ) {
@@ -320,6 +327,7 @@ fn press_stop(
                 phase: StopPhase::Idle,
                 phase_at: Instant::now(),
                 confirm_children: Some(pending_children),
+                confirm_checkpoint: false,
                 error: None,
             },
         );
@@ -328,32 +336,56 @@ fn press_stop(
     }
     let attempt = shell.workspace.task_attempt(task).map(str::to_owned);
     let tree = confirmed_tree && pending_children > 0;
-    orbist_trace::event!("desktop.stop_clicked", "task": task, "tree": tree);
+    orbist_trace::event!(
+        "desktop.stop_clicked",
+        "task": task,
+        "tree": tree,
+        "confirm_checkpoint": confirmed_checkpoint
+    );
     let now = Instant::now();
-    match shell.workspace.stop_task(task, attempt.as_deref(), tree) {
-        Ok(confirmed_stopped) => {
-            let phase = if confirmed_stopped {
-                StopPhase::StoppedLanded
-            } else {
-                StopPhase::Stopping
-            };
+    match shell
+        .workspace
+        .stop_task_checked(task, attempt.as_deref(), tree, confirmed_checkpoint)
+    {
+        Ok(StopTaskOutcome::Stopped) => {
             shell.stop.tasks.insert(
                 task.to_owned(),
                 TaskStop {
                     attempt,
-                    phase,
+                    phase: StopPhase::StoppedLanded,
                     phase_at: now,
                     confirm_children: None,
+                    confirm_checkpoint: false,
                     error: None,
                 },
             );
-            shell.set_notice(
-                Some(if confirmed_stopped {
-                    tr!("Stopped {task}", task = task)
-                } else {
-                    tr!("Stop requested for {task}", task = task)
-                }),
-                cx,
+            shell.set_notice(Some(tr!("Stopped {task}", task = task)), cx);
+        }
+        Ok(StopTaskOutcome::StopRequested) => {
+            shell.stop.tasks.insert(
+                task.to_owned(),
+                TaskStop {
+                    attempt,
+                    phase: StopPhase::Stopping,
+                    phase_at: now,
+                    confirm_children: None,
+                    confirm_checkpoint: false,
+                    error: None,
+                },
+            );
+            shell.set_notice(Some(tr!("Stop requested for {task}", task = task)), cx);
+        }
+        Ok(StopTaskOutcome::CheckpointConfirmRequired) => {
+            shell.stop.tasks.insert(
+                task.to_owned(),
+                TaskStop {
+                    attempt,
+                    phase: StopPhase::Idle,
+                    phase_at: now,
+                    confirm_children: None,
+                    confirm_checkpoint: true,
+                    error: None,
+                },
             );
         }
         Err(reason) => {
@@ -364,6 +396,7 @@ fn press_stop(
                     phase: StopPhase::Idle,
                     phase_at: now,
                     confirm_children: None,
+                    confirm_checkpoint: false,
                     error: Some(reason.clone()),
                 },
             );
@@ -458,11 +491,11 @@ fn subtask_confirm(
                 None,
             )
             .on_action(cx.listener(move |shell, _: &Open, window, cx| {
-                press_stop(shell, &confirm_action, true, window, cx);
+                press_stop(shell, &confirm_action, true, false, window, cx);
                 cx.stop_propagation();
             }))
             .on_click(cx.listener(move |shell, _, window, cx| {
-                press_stop(shell, &confirm_task, true, window, cx);
+                press_stop(shell, &confirm_task, true, false, window, cx);
             })),
         )
         .child(
@@ -484,6 +517,76 @@ fn subtask_confirm(
             .on_click(cx.listener(move |shell, _, _, cx| {
                 if let Some(entry) = shell.stop.tasks.get_mut(&cancel_task) {
                     entry.confirm_children = None;
+                }
+                cx.notify();
+            })),
+        )
+        .into_any_element()
+}
+
+fn checkpoint_confirm(
+    id_prefix: &'static str,
+    key: &str,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Pure UI builder for inline checkpoint stop confirmation");
+    let confirm_task = key.to_owned();
+    let keep_task = key.to_owned();
+    let confirm_action = confirm_task.clone();
+    let keep_action = keep_task.clone();
+    let prompt = tr!("Stop again to confirm discarding checkpointed work.");
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.0))
+        .child(
+            control(
+                format!("{id_prefix}-stop-checkpoint-ask-{key}"),
+                Role::Label,
+                prompt,
+            )
+            .min_w_0()
+            .text_size(size_of(12.5))
+            .text_color(theme::lava())
+            .child(prompt),
+        )
+        .child(
+            action_button(
+                format!("{id_prefix}-stop-checkpoint-confirm-{key}"),
+                tr!("Stop").to_owned(),
+                tr!("Stop").to_owned(),
+                theme::lava(),
+                theme::lava(),
+                Some("stop"),
+            )
+            .on_action(cx.listener(move |shell, _: &Open, window, cx| {
+                press_stop(shell, &confirm_action, false, true, window, cx);
+                cx.stop_propagation();
+            }))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                press_stop(shell, &confirm_task, false, true, window, cx);
+            })),
+        )
+        .child(
+            action_button(
+                format!("{id_prefix}-stop-checkpoint-keep-{key}"),
+                tr!("Keep running").to_owned(),
+                tr!("Keep running").to_owned(),
+                theme::hairline(),
+                theme::muted(),
+                None,
+            )
+            .on_action(cx.listener(move |shell, _: &Open, _, cx| {
+                if let Some(entry) = shell.stop.tasks.get_mut(&keep_action) {
+                    entry.confirm_checkpoint = false;
+                }
+                cx.notify();
+                cx.stop_propagation();
+            }))
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                if let Some(entry) = shell.stop.tasks.get_mut(&keep_task) {
+                    entry.confirm_checkpoint = false;
                 }
                 cx.notify();
             })),
@@ -536,11 +639,11 @@ fn phase_element(
             Some("stop"),
         )
         .on_action(cx.listener(move |shell, _: &Open, window, cx| {
-            press_stop(shell, &task_action, false, window, cx);
+            press_stop(shell, &task_action, false, false, window, cx);
             cx.stop_propagation();
         }))
         .on_click(cx.listener(move |shell, _, window, cx| {
-            press_stop(shell, &task_click, false, window, cx);
+            press_stop(shell, &task_click, false, false, window, cx);
         }))
         .into_any_element(),
         StopPhase::Stopping => stopping_pill(id_prefix, key, title),
@@ -569,11 +672,11 @@ fn phase_element(
                     None,
                 )
                 .on_action(cx.listener(move |shell, _: &Open, window, cx| {
-                    press_stop(shell, &task_action, false, window, cx);
+                    press_stop(shell, &task_action, false, false, window, cx);
                     cx.stop_propagation();
                 }))
                 .on_click(cx.listener(move |shell, _, window, cx| {
-                    press_stop(shell, &task_click, false, window, cx);
+                    press_stop(shell, &task_click, false, false, window, cx);
                 })),
             )
             .into_any_element(),
@@ -653,6 +756,9 @@ pub(super) fn task_button(
     }
     if let Some(children) = tracked.and_then(|entry| entry.confirm_children) {
         return Some(subtask_confirm(id_prefix, &crew.key, children, cx));
+    }
+    if tracked.is_some_and(|entry| entry.confirm_checkpoint) {
+        return Some(checkpoint_confirm(id_prefix, &crew.key, cx));
     }
     let error = tracked.and_then(|entry| entry.error.as_ref());
     Some(
@@ -766,6 +872,17 @@ fn confirm_dialog(confirm: &ConfirmAll, cx: &mut Context<Shell>) -> AnyElement {
             .child(kept_note),
         )
         .child(
+            control(
+                "stop-all-waits",
+                Role::Label,
+                SharedString::from(tr!("New work waits until you resume.").to_owned()),
+            )
+            .min_w_0()
+            .text_size(size_of(12.5))
+            .text_color(theme::quiet())
+            .child(tr!("New work waits until you resume.")),
+        )
+        .child(
             div()
                 .flex()
                 .flex_wrap()
@@ -812,7 +929,7 @@ fn confirm_dialog(confirm: &ConfirmAll, cx: &mut Context<Shell>) -> AnyElement {
     search_panel::scrim().child(dialog).into_any_element()
 }
 
-fn hold_banner(cx: &mut Context<Shell>) -> AnyElement {
+fn hold_banner(remote: bool, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Pure UI builder for persistent emergency stop hold banner");
     let text = tr!("All work held after Stop all");
     let card = control("stop-hold-banner", Role::Status, SharedString::from(text))
@@ -839,11 +956,22 @@ fn hold_banner(cx: &mut Context<Shell>) -> AnyElement {
                 .text_color(theme::lava())
                 .child(text),
         )
-        .child(
+        .child(if remote {
+            control(
+                "stop-hold-remote-hint",
+                Role::Label,
+                tr!("Resume work on the home computer."),
+            )
+            .min_w_0()
+            .text_size(size_of(12.5))
+            .text_color(theme::muted())
+            .child(tr!("Resume work on the home computer."))
+            .into_any_element()
+        } else {
             action_button(
                 "stop-hold-resume".to_owned(),
-                tr!("Resume").to_owned(),
-                tr!("Resume").to_owned(),
+                tr!("Resume work").to_owned(),
+                tr!("Resume work").to_owned(),
                 theme::accent(),
                 theme::text(),
                 None,
@@ -854,8 +982,9 @@ fn hold_banner(cx: &mut Context<Shell>) -> AnyElement {
             }))
             .on_click(cx.listener(|shell, _, window, cx| {
                 press_resume_all(shell, window, cx);
-            })),
-        );
+            }))
+            .into_any_element()
+        });
     div()
         .absolute()
         .top_0()
@@ -867,7 +996,12 @@ fn hold_banner(cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
-fn report_banner(report: &StopAllReport, stop_held: bool, cx: &mut Context<Shell>) -> AnyElement {
+fn report_banner(
+    report: &StopAllReport,
+    stop_held: bool,
+    remote: bool,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
     orbist_trace::skip!("Pure UI builder for Stop all outcome banner");
     let summary = outcome_summary(report);
     let failures: Vec<_> = report
@@ -911,12 +1045,12 @@ fn report_banner(report: &StopAllReport, stop_held: bool, cx: &mut Context<Shell
                     .font_weight(FontWeight::MEDIUM)
                     .child(summary),
             )
-            .when(stop_held, |row| {
+            .when(stop_held && !remote, |row| {
                 row.child(
                     action_button(
                         "stop-hold-resume".to_owned(),
-                        tr!("Resume").to_owned(),
-                        tr!("Resume").to_owned(),
+                        tr!("Resume work").to_owned(),
+                        tr!("Resume work").to_owned(),
                         theme::accent(),
                         theme::text(),
                         None,
@@ -956,7 +1090,11 @@ fn report_banner(report: &StopAllReport, stop_held: bool, cx: &mut Context<Shell
                 .min_w_0()
                 .text_size(size_of(12.0))
                 .text_color(theme::lava())
-                .child(tr!("All work held after Stop all")),
+                .child(if remote {
+                    tr!("Resume work on the home computer.")
+                } else {
+                    tr!("All work held after Stop all")
+                }),
         )
     })
     .children(failures.into_iter().map(|item| {
@@ -992,8 +1130,9 @@ pub(super) fn overlay(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyEleme
         return Some(confirm_dialog(confirm, cx));
     }
     let stop_held = shell.workspace.stop_held();
+    let remote = shell.workspace.is_remote();
     if let Some(report) = &shell.stop.report {
-        return Some(report_banner(report, stop_held, cx));
+        return Some(report_banner(report, stop_held, remote, cx));
     }
-    stop_held.then(|| hold_banner(cx))
+    stop_held.then(|| hold_banner(remote, cx))
 }

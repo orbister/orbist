@@ -138,6 +138,13 @@ impl CrewState {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopTaskOutcome {
+    Stopped,
+    StopRequested,
+    CheckpointConfirmRequired,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PodSize {
     Small,
     Medium,
@@ -413,6 +420,28 @@ pub trait Workspace {
     fn stop_task(&self, _task: &str, _attempt: Option<&str>, _tree: bool) -> Result<bool, String> {
         orbist_trace::skip!("Fixture workspaces cannot stop tasks");
         Err(tr!("Stopping is unavailable").to_owned())
+    }
+
+    fn stop_task_checked(
+        &self,
+        task: &str,
+        attempt: Option<&str>,
+        tree: bool,
+        _confirm_checkpoint: bool,
+    ) -> Result<StopTaskOutcome, String> {
+        orbist_trace::skip!("Default delegates to stop_task for fixture workspaces");
+        self.stop_task(task, attempt, tree).map(|stopped| {
+            if stopped {
+                StopTaskOutcome::Stopped
+            } else {
+                StopTaskOutcome::StopRequested
+            }
+        })
+    }
+
+    fn is_remote(&self) -> bool {
+        orbist_trace::skip!("Fixture workspaces represent the local home computer");
+        false
     }
 
     fn stop_all(&self) -> Result<orbist_protocol::StopAllReport, String> {

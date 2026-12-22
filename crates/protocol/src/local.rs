@@ -15,6 +15,10 @@ use crate::{Command, Role};
 
 pub const RESTART_DEFERRED: &str = "service restart deferred";
 pub const NOT_DESKTOP_STARTED: &str = "service was not started by the desktop";
+/// Additive local API capability level.
+/// - `0`: legacy services (no `StopAttempt`, `StopAll`, `ResumeAll`, or typed stop reports).
+/// - `1`: supports `StopAttempt`, `StopAll`, `ResumeAll`, `StopReport`, and `local_api_version`.
+pub const LOCAL_API_VERSION: u32 = 1;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BrowserAction {
@@ -952,6 +956,8 @@ pub struct PreferenceView {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalView {
+    #[serde(default)]
+    pub local_api_version: u32,
     #[serde(default, skip_serializing_if = "crate::fleet::View::is_empty")]
     pub fleet: crate::fleet::View,
     #[serde(default, skip_serializing_if = "Option::is_none")]

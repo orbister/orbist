@@ -133,11 +133,19 @@ fn forget(home: &mut Coordinator, id: &str) -> Result<(), ReplicaError> {
     super::records::commit(home, &[journal::delete(key(id))])
 }
 
-pub(super) fn forget_approvals(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
-    let changes: Vec<_> = journal::keys(home, &key(&format!("{task}/")))?
+pub(super) fn forget_approval_keys(
+    home: &Coordinator,
+    task: &str,
+) -> Result<Vec<orbist_store::Change>, ReplicaError> {
+    orbist_trace::skip!("Build delete changes for pending approvals when a task is stopped");
+    Ok(journal::keys(home, &key(&format!("{task}/")))?
         .into_iter()
         .map(journal::delete)
-        .collect();
+        .collect())
+}
+
+pub(super) fn forget_approvals(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
+    let changes = forget_approval_keys(home, task)?;
     super::records::commit(home, &changes)
 }
 

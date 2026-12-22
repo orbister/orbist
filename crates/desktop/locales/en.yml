@@ -2145,3 +2145,7 @@ _version: 1
 "Erases engine state, attempts, requests, approvals, effects and checkpoints. Keeps desktop settings, devices, credentials, history and project folders.": "Erases engine state, attempts, requests, approvals, effects and checkpoints. Keeps desktop settings, devices, credentials, history and project folders."
 "Erases local data, settings, traces, checkout leases, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.": "Erases local data, settings, traces, checkout leases, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins."
 "Erases local data, settings, traces, checkout leases, Orbist credentials, autostart, app, launcher and icons, then quits. Keeps projects, checkouts and provider logins.": "Erases local data, settings, traces, checkout leases, Orbist credentials, autostart, app, launcher and icons, then quits. Keeps projects, checkouts and provider logins."
+"Resume work": "Resume work"
+"Resume work on the home computer.": "Resume work on the home computer."
+"New work waits until you resume.": "New work waits until you resume."
+"No active process handle. Restart the service to recover this task.": "No active process handle. Restart the service to recover this task."

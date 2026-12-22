@@ -2091,3 +2091,7 @@ _version: 1
 "Erases engine state, attempts, requests, approvals, effects and checkpoints. Keeps desktop settings, devices, credentials, history and project folders.": "엔진 상태, 시도, 요청, 승인, 효과 및 체크포인트를 지웁니다. 데스크톱 설정, 기기, 자격 증명, 기록 및 프로젝트 폴더는 유지됩니다."
 "Erases local data, settings, traces, checkout leases, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.": "로컬 데이터, 설정, 추적, 체크아웃 임대, Orbist 자격 증명 및 자동 시작을 지우고 종료합니다. 프로젝트, 체크아웃 및 공급자 로그인은 유지됩니다."
 "Erases local data, settings, traces, checkout leases, Orbist credentials, autostart, app, launcher and icons, then quits. Keeps projects, checkouts and provider logins.": "로컬 데이터, 설정, 추적, 체크아웃 임대, Orbist 자격 증명, 자동 시작, 앱, 실행기 및 아이콘을 지우고 종료합니다. 프로젝트, 체크아웃 및 공급자 로그인은 유지됩니다."
+"Resume work": "작업 재개"
+"Resume work on the home computer.": "홈 컴퓨터에서 작업을 재개하세요."
+"New work waits until you resume.": "재개할 때까지 새 작업은 대기합니다."
+"No active process handle. Restart the service to recover this task.": "활성 프로세스 핸들이 없습니다. 서비스를 다시 시작해 이 작업을 복구하세요."

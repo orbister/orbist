@@ -1865,6 +1865,7 @@ mod tests {
     #[cfg(unix)]
     fn sample_view() -> LocalView {
         LocalView {
+            local_api_version: orbist_protocol::LOCAL_API_VERSION,
             pinned_notes: Vec::new(),
             fleet: orbist_protocol::fleet::View {
                 authority: Some(1),

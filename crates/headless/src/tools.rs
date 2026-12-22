@@ -633,6 +633,12 @@ pub(crate) fn act(
     orbist_trace::skip!(
         "Carries tool call arguments and results, which must stay out of the trace"
     );
+    if matches!(name, "task_create" | "task_assign" | "crew_launch")
+        && desktop::is_stop_requested(home, agent).unwrap_or(false)
+    {
+        orbist_trace::event!("tool.refused_stopping", "agent": agent, "tool": name);
+        return Err("Stop requested for this task; cannot start new work.".to_owned());
+    }
     match name {
         "project" => projects::handle(home, agent, read(arguments)?),
         "task_create" => create(home, agent, read(arguments)?),

@@ -61,6 +61,7 @@ struct StopWorkspace {
     inner: FixtureWorkspace,
     mates: Vec<FirstMate>,
     stop_hold: bool,
+    remote: bool,
     checkpoint_tasks: Vec<String>,
     remote_tasks: Vec<(String, String)>,
 }
@@ -72,6 +73,7 @@ impl StopWorkspace {
             inner,
             mates,
             stop_hold: false,
+            remote: false,
             checkpoint_tasks: Vec::new(),
             remote_tasks: Vec::new(),
         }
@@ -87,6 +89,7 @@ impl StopWorkspace {
             inner,
             mates,
             stop_hold: false,
+            remote: false,
             checkpoint_tasks: Vec::new(),
             remote_tasks: Vec::new(),
         }
@@ -104,9 +107,20 @@ impl StopWorkspace {
             inner,
             mates,
             stop_hold: false,
+            remote: false,
             checkpoint_tasks: Vec::new(),
             remote_tasks: Vec::new(),
         }
+    }
+
+    fn with_hold(mut self) -> Self {
+        self.stop_hold = true;
+        self
+    }
+
+    fn as_remote(mut self) -> Self {
+        self.remote = true;
+        self
     }
 
     fn with_checkpoint(mut self, task: &str) -> Self {
@@ -143,6 +157,10 @@ impl Workspace for StopWorkspace {
 
     fn stop_held(&self) -> bool {
         self.stop_hold
+    }
+
+    fn is_remote(&self) -> bool {
+        self.remote
     }
 
     fn task_has_checkpoint(&self, task: &str) -> bool {
@@ -403,13 +421,20 @@ fn live_stop_all_stops_two_tasks_holds_work_across_restart_until_resume(cx: &mut
 
     press(cx, &primary_key("k"));
     click(cx, "Stop all crewmates");
-    assert_seen(cx, &["Stop all", "Work so far is kept."]);
+    assert_seen(
+        cx,
+        &[
+            "Stop all",
+            "Work so far is kept.",
+            "New work waits until you resume.",
+        ],
+    );
     click(cx, "Stop all");
 
     wait_gone(&provider_pids, Duration::from_secs(10));
     wait_gone(&child_pids, Duration::from_secs(10));
     wait_live(&shell, &home, cx, Workspace::stop_held);
-    assert_seen(cx, &["All work held after Stop all", "Resume"]);
+    assert_seen(cx, &["All work held after Stop all", "Resume work"]);
 
     // Queue a new task while held: it MUST remain queued (never start automatically).
     let ws_held = LiveWorkspace::new(Rc::clone(&home));
@@ -427,7 +452,7 @@ fn live_stop_all_stops_two_tasks_holds_work_across_restart_until_resume(cx: &mut
     let served2 = open_served(folder.path());
     let home2 = Rc::clone(&served2);
     refresh_live(&shell, &home2, cx);
-    assert_seen(cx, &["All work held after Stop all", "Resume"]);
+    assert_seen(cx, &["All work held after Stop all", "Resume work"]);
 
     // Stop the queued task directly from its record button while held.
     let queued = LiveWorkspace::new(Rc::clone(&home2))
@@ -443,8 +468,8 @@ fn live_stop_all_stops_two_tasks_holds_work_across_restart_until_resume(cx: &mut
     click(cx, &queued_stop);
     wait_live(&shell, &home2, cx, |w| w.task_stopped(&queued.key));
 
-    // Press Resume to clear the emergency hold.
-    click(cx, "Resume");
+    // Press Resume work to clear the emergency hold.
+    click(cx, "Resume work");
     wait_live(&shell, &home2, cx, |w| !w.stop_held());
     assert!(!seen(cx, "All work held after Stop all"));
 }
@@ -480,10 +505,12 @@ fn live_stop_parent_with_offline_paired_child_reports_device_and_delivers_on_rec
     let parent_key = parent.key.clone();
 
     // Seed a real paired worker device that receives a child order while online, then goes offline.
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
+    let rt = std::sync::Arc::new(
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap(),
+    );
     let stale_ms = u64::try_from(
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -492,16 +519,23 @@ fn live_stop_parent_with_offline_paired_child_reports_device_and_delivers_on_rec
     )
     .unwrap_or(0)
     .saturating_sub(60_000);
+    let now_ms = stale_ms.saturating_add(60_000);
     let worker_key = NodeKey("node-dark-box".to_owned());
     let child_id = AttemptRef {
         task_id: TaskId("CHILD-REMOTE".to_owned()),
         attempt_id: AttemptId("1".to_owned()),
     };
     let child_id_seed = child_id.clone();
+    let child_id_reconnect = child_id.clone();
     let worker_key_seed = worker_key.clone();
+    let worker_key_reconnect = worker_key.clone();
+    let parent_key_reconnect = parent_key.clone();
     let parent_key_seed = parent_key.clone();
+    let rt_seed = std::sync::Arc::clone(&rt);
+    let peer_slot = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let peer_slot_seed = std::sync::Arc::clone(&peer_slot);
     served.seed(move |coord| {
-        rt.block_on(async move {
+        rt_seed.block_on(async move {
             let network = MemoryNetwork::new();
             let home_net = network.bind(
                 coord.identity().clone(),
@@ -553,7 +587,7 @@ fn live_stop_parent_with_offline_paired_child_reports_device_and_delivers_on_rec
                         attempt: child_id_seed,
                         origin: parent_key_seed,
                         worker: worker_key_seed,
-                        profile,
+                        profile: profile.clone(),
                         prompt: "remote work".to_owned(),
                         instructions: Vec::new(),
                         handoff: None,
@@ -569,6 +603,7 @@ fn live_stop_parent_with_offline_paired_child_reports_device_and_delivers_on_rec
                 let _ = dev.sync_work(&worker_net, Some(&poll)).await.unwrap();
             };
             tokio::join!(serve2, sync2);
+            *peer_slot_seed.lock().unwrap() = Some((home_net, worker_net, dev, profile));
         })
     });
 
@@ -583,16 +618,78 @@ fn live_stop_parent_with_offline_paired_child_reports_device_and_delivers_on_rec
 
     wait_gone(&parent_pids, Duration::from_secs(10));
     assert_seen(cx, &["dark-box"]);
-    // When dark-box reconnects later, its queued stop order is still waiting on the coordinator.
-    let stop_queued = served.seed(move |coord| {
-        coord
-            .assignment(&child_id)
-            .and_then(|a| a.execution.as_ref())
-            .is_some_and(|e| e.stop_requested)
+    // Reconnect dark-box, sync work, verify stop delivered, send Cancelled, and verify final.
+    let (delivered_stops, is_final) = served.seed(move |coord| {
+        rt.block_on(async move {
+            let (home_net, worker_net, mut dev, profile) =
+                peer_slot.lock().unwrap().take().expect("seeded worker");
+            let poll = Poll {
+                generation: 0,
+                profiles: vec![profile.clone()],
+                observed_ms: now_ms,
+                capacity: 2,
+                event: None,
+                transfer: None,
+            };
+            let mut stops = Vec::new();
+            {
+                let serve = async {
+                    let mut conn = home_net.accept().await.unwrap();
+                    drop(orbist_fleet::serve(coord, &mut conn, Timestamp(now_ms)).await);
+                };
+                let sync = async {
+                    if let Some(batch) = dev.sync_work(&worker_net, Some(&poll)).await.unwrap() {
+                        stops = batch.stops;
+                    }
+                };
+                tokio::join!(serve, sync);
+            }
+            let cancel_poll = Poll {
+                generation: 0,
+                profiles: vec![profile],
+                observed_ms: now_ms,
+                capacity: 2,
+                event: Some(orbist_protocol::workload::Event {
+                    report: orbist_protocol::workload::Report {
+                        scope: orbist_protocol::workload::RunScope {
+                            origin: parent_key_reconnect,
+                            task: child_id_reconnect.task_id.0.clone(),
+                            run: child_id_reconnect.attempt_id.0.clone(),
+                            worker: worker_key_reconnect.0,
+                        },
+                        sequence: 1,
+                        status: orbist_protocol::workload::Status::Cancelled,
+                        summary: "cancelled".to_owned(),
+                    },
+                    started: None,
+                    tokens: 0,
+                }),
+                transfer: None,
+            };
+            let serve_cancel = async {
+                let mut conn = home_net.accept().await.unwrap();
+                drop(orbist_fleet::serve(coord, &mut conn, Timestamp(now_ms)).await);
+            };
+            let sync_cancel = async {
+                let _ = dev
+                    .sync_work(&worker_net, Some(&cancel_poll))
+                    .await
+                    .unwrap();
+            };
+            tokio::join!(serve_cancel, sync_cancel);
+            let final_state = coord
+                .assignment(&child_id_reconnect)
+                .is_some_and(|a| a.state.is_final());
+            (stops, final_state)
+        })
     });
     assert!(
-        stop_queued,
-        "stop order must remain queued for offline paired device on reconnect"
+        delivered_stops.contains(&child_id),
+        "reconnected dark-box must receive stop order, got {delivered_stops:?}"
+    );
+    assert!(
+        is_final,
+        "assignment must become final once reconnected worker reports cancellation"
     );
 }
 
@@ -854,7 +951,7 @@ fn hold_banner_and_report_stay_contained_at_100_and_150_in_en_de_ar(cx: &mut Tes
     for language in ["English", "Deutsch", "العربية"] {
         locale::choose(language);
         let dismiss = locale::shown("Dismiss");
-        let resume = locale::shown("Resume");
+        let resume = locale::shown("Resume work");
         for scale in [Scale::Percent(100), Scale::Percent(150)] {
             cx.update(|window, cx| {
                 shell.update(cx, |shell, cx| {
@@ -874,4 +971,97 @@ fn hold_banner_and_report_stay_contained_at_100_and_150_in_en_de_ar(cx: &mut Tes
     }
     locale::choose("English");
     assert!(problems.is_empty(), "{problems:#?}");
+}
+
+#[gpui::test]
+fn paired_desktop_hold_banner_shows_where_to_resume_instead_of_failing_button(
+    cx: &mut TestAppContext,
+) {
+    locale::choose("English");
+    let ws = StopWorkspace::new(FixtureWorkspace::sample())
+        .with_hold()
+        .as_remote();
+    let (_shell, cx) = open_with(cx, Rc::new(ws));
+    assert_seen(
+        cx,
+        &[
+            "All work held after Stop all",
+            "Resume work on the home computer.",
+        ],
+    );
+    assert!(!seen(cx, "Resume work"));
+}
+
+#[gpui::test]
+fn live_checkpoint_confirm_stop_and_keep_running(cx: &mut TestAppContext) {
+    locale::choose("English");
+    let folder = tempfile::tempdir().expect("tempdir");
+    let pids_dir = folder.path().join("pids");
+    write_hanging_agent(folder.path(), &pids_dir);
+    let served = open_served(folder.path());
+    let home = Rc::clone(&served);
+    let (shell, cx) = open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&home))));
+    let ws = LiveWorkspace::new(Rc::clone(&home));
+    assert!(ws.ask("global", "Checkpoint task"));
+    wait_live(&shell, &home, cx, |w| {
+        w.first_mates()
+            .iter()
+            .flat_map(|m| &m.crew)
+            .any(|c| c.state == CrewState::Working)
+    });
+    let task = LiveWorkspace::new(Rc::clone(&home))
+        .first_mates()
+        .iter()
+        .flat_map(|m| &m.crew)
+        .find(|c| c.state == CrewState::Working)
+        .unwrap()
+        .clone();
+    let pids = read_pids(&pids_dir, "pid", 1);
+    let task_key = task.key.clone();
+    let cp_dir = folder.path().join("checkpoint-work-dir");
+    std::fs::create_dir_all(&cp_dir).unwrap();
+    served.seed(move |coord| {
+        let evidence = orbist_fleet::TurnEvidence {
+            attempt: AttemptId(task_key),
+            objective: "checkpoint test".to_owned(),
+            acceptance: Vec::new(),
+            provider_session: None,
+            completed: vec!["step-1".to_owned()],
+            tool_results: Vec::new(),
+            artifacts: Vec::new(),
+        };
+        orbist_fleet::capture(&cp_dir, evidence, &mut desktop::Journal(coord), 42).unwrap();
+    });
+    refresh_live(&shell, &home, cx);
+
+    open_record(&shell, cx, &task.key);
+    let stop_label = format!("Stop {}", task.title);
+    click(cx, &stop_label);
+    assert_seen(
+        cx,
+        &[
+            "Stop again to confirm discarding checkpointed work.",
+            "Keep running",
+        ],
+    );
+    assert!(!seen(cx, "checkpoint-work-dir"));
+
+    // Keep running dismisses the question and leaves the task alive.
+    click(cx, "Keep running");
+    assert_seen(cx, &[stop_label.as_str()]);
+    assert!(!seen(cx, "Stop again to confirm discarding checkpointed work."));
+    assert!(
+        LiveWorkspace::new(Rc::clone(&home))
+            .first_mates()
+            .iter()
+            .flat_map(|m| &m.crew)
+            .any(|c| c.key == task.key && c.state == CrewState::Working)
+    );
+
+    // Press Stop again and confirm discarding checkpointed work.
+    click(cx, &stop_label);
+    assert_seen(cx, &["Stop again to confirm discarding checkpointed work."]);
+    click(cx, "Stop");
+    wait_gone(&pids, Duration::from_secs(10));
+    wait_live(&shell, &home, cx, |w| w.task_stopped(&task.key));
 }

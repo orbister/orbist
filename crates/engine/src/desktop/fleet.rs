@@ -367,7 +367,7 @@ pub fn delegate(
         orbist_trace::event!("task.delegated_stopped_with_parent", "parent": parent, "task": task);
     } else if home.emergency_hold() {
         let mut held = Run::waiting(task);
-        held.detail = "Held after Stop all. Resume to continue.".to_owned();
+        held.detail = host::EMERGENCY_HOLD_DETAIL.to_owned();
         changes.push(journal::timed_put(format!("{}{task}", host::RUNS), &held)?);
         orbist_trace::event!("task.delegated_held_by_emergency_stop", "parent": parent, "task": task);
     }

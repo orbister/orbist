@@ -2,7 +2,8 @@ use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 
 use orbist_domain::stop::{
-    FleetStopDisposition, FleetWorkerState, attempt_matches, classify_fleet_stop,
+    FleetStopDisposition, FleetWorkerState, StopOutcomeCode, TaskStopState, attempt_matches,
+    classify_fleet_stop, report_outcome_for_state,
 };
 use orbist_domain::tasks::AttemptRef;
 use orbist_engine::{
@@ -31,6 +32,31 @@ fn is_final_stopped_assignment(state: &AttemptState) -> bool {
         AttemptState::Failed { reason }
             if reason == Coordinator::STOPPED_BEFORE_START || reason == "cancelled" || reason == STOPPED
     )
+}
+
+fn outcome_kind(code: StopOutcomeCode) -> StopOutcomeKind {
+    orbist_trace::skip!("Pure mapping from domain stop outcome code to protocol enum");
+    match code {
+        StopOutcomeCode::Stopped => StopOutcomeKind::Stopped,
+        StopOutcomeCode::StopRequested => StopOutcomeKind::StopRequested,
+        StopOutcomeCode::Failed => StopOutcomeKind::Failed,
+    }
+}
+
+fn report_outcome(state: TaskStopState, stop_requested: bool) -> StopOutcomeKind {
+    orbist_trace::skip!("Delegate outcome classification to domain report_outcome_for_state");
+    outcome_kind(report_outcome_for_state(state, stop_requested))
+}
+
+fn fleet_stop_state(state: Option<&AttemptState>) -> TaskStopState {
+    orbist_trace::skip!("Map fleet assignment state to canonical domain TaskStopState");
+    match state {
+        Some(AttemptState::Completed { .. }) => TaskStopState::Landed,
+        Some(s) if is_final_stopped_assignment(s) => TaskStopState::StoppedFinal,
+        Some(s) if s.is_final() => TaskStopState::FailedOther,
+        Some(AttemptState::Pending) | None => TaskStopState::Queued,
+        Some(AttemptState::Running) => TaskStopState::Working,
+    }
 }
 
 fn stop_fleet_entry(
@@ -68,47 +94,48 @@ fn stop_fleet_entry(
         .as_ref()
         .is_some_and(is_final_stopped_assignment);
     let disposition = classify_fleet_stop(worker_state, offered, stop_accepted, finalized);
+    let stop_state = fleet_stop_state(assignment_state.as_ref());
     let (outcome, reason_code, reason) = match assignment_state.as_ref() {
         Some(AttemptState::Completed { .. }) => (
-            StopOutcomeKind::Failed,
+            report_outcome(stop_state, false),
             Some(StopReasonCode::AlreadyLanded),
             Some("Task already landed".to_owned()),
         ),
         Some(state) if state.is_final() && !is_final_stopped_assignment(state) => (
-            StopOutcomeKind::Failed,
+            report_outcome(stop_state, false),
             Some(StopReasonCode::AlreadyFailed),
             Some("Task already failed".to_owned()),
         ),
         _ => match disposition {
             FleetStopDisposition::StoppedBeforeStart => (
-                StopOutcomeKind::Stopped,
+                report_outcome(stop_state, true),
                 Some(StopReasonCode::StoppedBeforeStart),
                 None,
             ),
             FleetStopDisposition::StopRequested => (
-                StopOutcomeKind::StopRequested,
+                report_outcome(stop_state, true),
                 Some(StopReasonCode::StopRequested),
                 Some(format!("Stop requested on {device}")),
             ),
             FleetStopDisposition::DeviceUnreachable => (
-                StopOutcomeKind::Failed,
+                report_outcome(stop_state, false),
                 Some(StopReasonCode::DeviceUnreachable),
                 Some(format!(
                     "Device {device} is unreachable; stop queued for reconnect"
                 )),
             ),
             FleetStopDisposition::DeviceRevoked => (
-                StopOutcomeKind::Failed,
+                report_outcome(stop_state, false),
                 Some(StopReasonCode::DeviceRevoked),
                 Some(format!("Device {device} was revoked")),
             ),
             FleetStopDisposition::DeviceUnknown => (
-                StopOutcomeKind::Failed,
+                report_outcome(stop_state, false),
                 Some(StopReasonCode::DeviceUnknown),
                 Some(format!("Device {device} is unknown")),
             ),
             FleetStopDisposition::Refused => (
-                StopOutcomeKind::Failed,
+                report_outcome(stop_state, false),
                 Some(StopReasonCode::Refused),
                 Some(error.unwrap_or_else(|| format!("Could not stop task on {device}"))),
             ),
@@ -142,6 +169,7 @@ fn stop_local_entry(
     reason_detail: &str,
 ) -> StopTaskReport {
     let attempt = view::attempt_id(home, run);
+    let state = run.to_stop_state();
     match run.state {
         RunState::Working => match service.stops.get(&run.task) {
             Some(stop) => match execution::request_stop(&mut desktop::Journal(home), &run.task) {
@@ -153,7 +181,7 @@ fn stop_local_entry(
                         task: run.task.clone(),
                         attempt,
                         device: None,
-                        outcome: StopOutcomeKind::StopRequested,
+                        outcome: report_outcome(state, true),
                         reason_code: Some(StopReasonCode::Stopping),
                         reason: Some("Stopping".to_owned()),
                     }
@@ -162,7 +190,7 @@ fn stop_local_entry(
                     task: run.task.clone(),
                     attempt,
                     device: None,
-                    outcome: StopOutcomeKind::Failed,
+                    outcome: report_outcome(state, false),
                     reason_code: Some(StopReasonCode::Refused),
                     reason: Some(error.to_string()),
                 },
@@ -171,20 +199,24 @@ fn stop_local_entry(
                 task: run.task.clone(),
                 attempt,
                 device: None,
-                outcome: StopOutcomeKind::Failed,
+                outcome: report_outcome(state, false),
                 reason_code: Some(StopReasonCode::NoProcessHandle),
-                reason: Some("No active process handle".to_owned()),
+                reason: Some(
+                    "No active process handle. Restart the service to recover this task."
+                        .to_owned(),
+                ),
             },
         },
         RunState::Waiting | RunState::WaitingOnUser => {
             match desktop::stop_run_now(home, run.clone(), reason_detail) {
                 Ok(()) => {
+                    service.interrupt_approvals(&run.task);
                     orbist_trace::event!("run.stopped_before_start", "task": &run.task, "state": run.state);
                     StopTaskReport {
                         task: run.task.clone(),
                         attempt,
                         device: None,
-                        outcome: StopOutcomeKind::Stopped,
+                        outcome: report_outcome(TaskStopState::StoppedFinal, true),
                         reason_code: Some(StopReasonCode::StoppedBeforeStart),
                         reason: None,
                     }
@@ -193,7 +225,7 @@ fn stop_local_entry(
                     task: run.task.clone(),
                     attempt,
                     device: None,
-                    outcome: StopOutcomeKind::Failed,
+                    outcome: report_outcome(state, false),
                     reason_code: Some(StopReasonCode::Refused),
                     reason: Some(error.to_string()),
                 },
@@ -203,7 +235,7 @@ fn stop_local_entry(
             task: run.task.clone(),
             attempt,
             device: None,
-            outcome: StopOutcomeKind::Failed,
+            outcome: report_outcome(TaskStopState::Landed, false),
             reason_code: Some(StopReasonCode::AlreadyLanded),
             reason: Some("Task already landed".to_owned()),
         },
@@ -211,7 +243,7 @@ fn stop_local_entry(
             task: run.task.clone(),
             attempt,
             device: None,
-            outcome: StopOutcomeKind::Stopped,
+            outcome: report_outcome(TaskStopState::StoppedFinal, true),
             reason_code: Some(StopReasonCode::StoppedBeforeStart),
             reason: None,
         },
@@ -219,7 +251,7 @@ fn stop_local_entry(
             task: run.task.clone(),
             attempt,
             device: None,
-            outcome: StopOutcomeKind::Failed,
+            outcome: report_outcome(TaskStopState::FailedOther, false),
             reason_code: Some(StopReasonCode::AlreadyFailed),
             reason: Some("Task already failed".to_owned()),
         },
@@ -301,7 +333,7 @@ pub(super) fn stop_attempt(
             orbist_trace::event!("run.stop_stale", "task": task, "requested": requested);
             return refused(&"This attempt is no longer running.");
         }
-        if tree && let Err(error) = desktop::mark_stop_tree(home, task) {
+        if let Err(error) = desktop::mark_stop_tree(home, task) {
             return refused(&error);
         }
         let root_report = stop_fleet_entry(home, &id, &worker, offered, now_ms);
@@ -353,13 +385,22 @@ pub(super) fn stop_attempt(
         if let Some(at) = checkpoint
             && !service.confirm_stop(task, run.started, at)
         {
-            return refused(&format!(
-                "Stop {task} again to confirm discarding work from checkpoint {at} in {}",
-                run.directory.display()
-            ));
+            if requested_attempt.is_some() {
+                return LocalReply::StopReport(StopAllReport {
+                    tasks: vec![StopTaskReport {
+                        task: task.to_owned(),
+                        attempt: view::attempt_id(home, &run),
+                        device: None,
+                        outcome: report_outcome(run.to_stop_state(), false),
+                        reason_code: Some(StopReasonCode::CheckpointConfirmRequired),
+                        reason: None,
+                    }],
+                });
+            }
+            return refused(&"Stop again to confirm discarding checkpointed work.");
         }
     }
-    if tree && let Err(error) = desktop::mark_stop_tree(home, task) {
+    if let Err(error) = desktop::mark_stop_tree(home, task) {
         return refused(&error);
     }
     let root_report = stop_local_entry(service, home, &run, STOPPED);
@@ -696,6 +737,81 @@ mod tests {
             LocalReply::Done
         );
         assert!(!desktop::emergency_hold(&home));
+
+        // Reconnect the offline worker, deliver the queued stop, report cancellation,
+        // and confirm the assignment is now final.
+        let offline_attempt = AttemptRef {
+            task_id: TaskId(offline_task.to_owned()),
+            attempt_id: AttemptId("1".to_owned()),
+        };
+        let reconnect_poll = Poll {
+            generation: 0,
+            profiles: vec![profile()],
+            observed_ms: now_ms,
+            capacity: 4,
+            event: None,
+            transfer: None,
+        };
+        let mut received_stops = Vec::new();
+        {
+            let serve_home = async {
+                let mut connection = home_net.accept().await.unwrap();
+                drop(orbist_fleet::serve(&mut home, &mut connection, Timestamp(now_ms)).await);
+            };
+            let sync_dev = async {
+                if let Some(batch) = offline_dev
+                    .sync_work(&offline_net, Some(&reconnect_poll))
+                    .await
+                    .unwrap()
+                {
+                    received_stops = batch.stops;
+                }
+            };
+            tokio::join!(serve_home, sync_dev);
+        }
+        assert!(
+            received_stops.contains(&offline_attempt),
+            "reconnected worker must receive queued stop order, got {received_stops:?}"
+        );
+        let cancel_event = orbist_protocol::workload::Event {
+            report: orbist_protocol::workload::Report {
+                scope: orbist_protocol::workload::RunScope {
+                    origin: "origin-1".to_owned(),
+                    task: offline_attempt.task_id.0.clone(),
+                    run: offline_attempt.attempt_id.0.clone(),
+                    worker: offline_node.0.clone(),
+                },
+                sequence: 1,
+                status: orbist_protocol::workload::Status::Cancelled,
+                summary: "cancelled".to_owned(),
+            },
+            started: None,
+            tokens: 0,
+        };
+        let cancel_poll = Poll {
+            generation: 0,
+            profiles: vec![profile()],
+            observed_ms: now_ms,
+            capacity: 4,
+            event: Some(cancel_event),
+            transfer: None,
+        };
+        let serve_cancel = async {
+            let mut connection = home_net.accept().await.unwrap();
+            drop(orbist_fleet::serve(&mut home, &mut connection, Timestamp(now_ms)).await);
+        };
+        let sync_cancel = async {
+            let _ = offline_dev
+                .sync_work(&offline_net, Some(&cancel_poll))
+                .await
+                .unwrap();
+        };
+        tokio::join!(serve_cancel, sync_cancel);
+        assert!(
+            home.assignment(&offline_attempt)
+                .is_some_and(|a| is_final_stopped_assignment(&a.state)),
+            "assignment must be final after worker reports cancellation on reconnect"
+        );
     }
 
     #[tokio::test]
@@ -808,5 +924,244 @@ mod tests {
             .find(|r| r.task == child_late)
             .expect("late child run must be recorded");
         assert!(desktop::is_stopped(&late_run));
+    }
+
+    #[test]
+    fn single_stop_attempt_refuses_starting_tool_calls() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut home, mut service) = open(dir.path());
+        let LocalReply::Accepted { task } = call(
+            &mut home,
+            &mut service,
+            LocalRequest::Submit(Command::Ask {
+                request: RequestId("single-stop-delegate".into()),
+                target: orbist_domain::projects::NavigationTarget::Global,
+                capture: Capture::Typed("parent".into()),
+            }),
+        ) else {
+            panic!("expected accepted task");
+        };
+        put_run(
+            &mut home,
+            &make_run(dir.path(), &task, desktop::RunState::Working),
+        );
+        let stop_switch = Arc::new(AtomicBool::new(false));
+        service.stops.insert(task.clone(), Arc::clone(&stop_switch));
+        let run = desktop::runs(&home)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.task == task)
+            .unwrap();
+        let attempt = crate::view::attempt_id(&home, &run).unwrap();
+
+        assert_eq!(
+            call(
+                &mut home,
+                &mut service,
+                LocalRequest::StopAttempt {
+                    task: task.clone(),
+                    attempt,
+                    tree: false,
+                    confirm_checkpoint: false,
+                }
+            ),
+            LocalReply::Done
+        );
+        assert!(stop_switch.load(Ordering::SeqCst));
+        assert!(desktop::is_stop_requested(&mut home, &task).unwrap());
+
+        for (tool, args) in [
+            (
+                "task_create",
+                serde_json::json!({"text": "child", "criteria": "No automated check"}),
+            ),
+            (
+                "crew_launch",
+                serde_json::json!({"task": task, "criteria": "No automated check"}),
+            ),
+            (
+                "task_assign",
+                serde_json::json!({"task": task, "worker": "node-1"}),
+            ),
+        ] {
+            let result = crate::tools::act(&mut home, &task, tool, args);
+            assert!(
+                result.is_err(),
+                "{tool} must be refused after single StopAttempt, got {result:?}"
+            );
+            assert!(
+                result.unwrap_err().contains("Stop requested"),
+                "{tool} must explain that stop was requested"
+            );
+        }
+    }
+
+    #[test]
+    fn stopping_waiting_task_removes_approval_and_question_and_refuses_late_replies() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut home, mut service) = open(dir.path());
+        let task = "TASK-APPROVAL";
+        put_run(
+            &mut home,
+            &make_run(dir.path(), task, desktop::RunState::WaitingOnUser),
+        );
+        orbist_engine::work::block(&mut home, task, "Pick an option?").unwrap();
+        let approval_id = format!("{task}/a1");
+        let approval_val = serde_json::json!({
+            "approval": {
+                "id": approval_id,
+                "task": task,
+                "summary": "run command",
+                "risk": "high",
+                "command": "echo ok",
+                "operation": {
+                    "actor": "desk",
+                    "project": "global",
+                    "task": task,
+                    "attempt": "1",
+                    "step": "1",
+                    "pin": "desk",
+                    "selection": "",
+                    "action": "shell",
+                    "command_revision": 1,
+                    "inputs": {},
+                    "data_version": "1",
+                    "scope": "global",
+                    "destination": "local",
+                    "policy_revision": 0,
+                    "config_revision": 0,
+                    "secrets": {}
+                }
+            },
+            "allowed": null
+        });
+        home.commit_with(
+            None,
+            &[Change::Put(Record {
+                scope: Scope::Engine,
+                key: format!("desktop/approval/{approval_id}"),
+                updated_at: 0,
+                value: approval_val,
+            })],
+        )
+        .unwrap();
+        let run = desktop::runs(&home)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.task == task)
+            .unwrap();
+        let attempt = crate::view::attempt_id(&home, &run).unwrap();
+        assert_eq!(desktop::pending_approvals(&home).unwrap().len(), 1);
+        assert_eq!(orbist_engine::work::blocked(&home, task).unwrap().len(), 1);
+
+        assert_eq!(
+            call(
+                &mut home,
+                &mut service,
+                LocalRequest::StopAttempt {
+                    task: task.to_owned(),
+                    attempt,
+                    tree: false,
+                    confirm_checkpoint: false,
+                }
+            ),
+            LocalReply::Done
+        );
+        assert!(desktop::pending_approvals(&home).unwrap().is_empty());
+        assert!(orbist_engine::work::blocked(&home, task).unwrap().is_empty());
+
+        let late_approve = call(
+            &mut home,
+            &mut service,
+            LocalRequest::Approve {
+                approval: approval_id,
+                allow: true,
+                lifetime: orbist_protocol::local::ApprovalLifetime::Once,
+            },
+        );
+        assert!(
+            matches!(late_approve, LocalReply::Refused { .. }),
+            "late approval must be refused, got {late_approve:?}"
+        );
+        let late_answer = call(
+            &mut home,
+            &mut service,
+            LocalRequest::Answer {
+                task: task.to_owned(),
+                question: "Pick an option?".to_owned(),
+                answer: "A".to_owned(),
+            },
+        );
+        assert!(
+            matches!(late_answer, LocalReply::Refused { .. }),
+            "late answer must be refused, got {late_answer:?}"
+        );
+    }
+
+    #[test]
+    fn checkpoint_stop_returns_typed_reason_without_path_and_confirms() {
+        let dir = tempfile::tempdir().unwrap();
+        let work_dir = dir.path().join("secret-folder-name");
+        std::fs::create_dir_all(&work_dir).unwrap();
+        let (mut home, mut service) = open(dir.path());
+        let task = "TASK-CP";
+        put_run(&mut home, &make_run(&work_dir, task, desktop::RunState::Working));
+        let stop_switch = Arc::new(AtomicBool::new(false));
+        service.stops.insert(task.to_owned(), Arc::clone(&stop_switch));
+        let evidence = orbist_fleet::TurnEvidence {
+            attempt: orbist_domain::tasks::AttemptId(task.to_owned()),
+            objective: "checkpoint test".to_owned(),
+            acceptance: Vec::new(),
+            provider_session: None,
+            completed: vec!["step-1".to_owned()],
+            tool_results: Vec::new(),
+            artifacts: Vec::new(),
+        };
+        orbist_fleet::capture(&work_dir, evidence, &mut desktop::Journal(&mut home), 42).unwrap();
+        let run = desktop::runs(&home)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.task == task)
+            .unwrap();
+        let attempt = crate::view::attempt_id(&home, &run).unwrap();
+
+        let first = call(
+            &mut home,
+            &mut service,
+            LocalRequest::StopAttempt {
+                task: task.to_owned(),
+                attempt: attempt.clone(),
+                tree: false,
+                confirm_checkpoint: false,
+            },
+        );
+        let LocalReply::StopReport(report) = first else {
+            panic!("expected typed StopReport for checkpoint prompt, got {first:?}");
+        };
+        let item = report.tasks.first().unwrap();
+        assert_eq!(
+            item.reason_code,
+            Some(StopReasonCode::CheckpointConfirmRequired)
+        );
+        assert_eq!(item.outcome, StopOutcomeKind::Failed);
+        assert!(
+            item.reason.as_deref().is_none_or(|r| !r.contains("secret-folder-name")),
+            "checkpoint prompt must not leak raw folder path: {:?}",
+            item.reason
+        );
+        assert!(!stop_switch.load(Ordering::SeqCst));
+
+        let second = call(
+            &mut home,
+            &mut service,
+            LocalRequest::StopAttempt {
+                task: task.to_owned(),
+                attempt,
+                tree: false,
+                confirm_checkpoint: true,
+            },
+        );
+        assert_eq!(second, LocalReply::Done);
+        assert!(stop_switch.load(Ordering::SeqCst));
     }
 }

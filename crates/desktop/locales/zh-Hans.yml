@@ -2072,3 +2072,7 @@ _version: 1
 "Erases engine state, attempts, requests, approvals, effects and checkpoints. Keeps desktop settings, devices, credentials, history and project folders.": "清除引擎状态、尝试、请求、审批、效果和检查点。保留桌面设置、设备、凭据、历史记录和项目文件夹。"
 "Erases local data, settings, traces, checkout leases, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.": "清除本地数据、设置、跟踪、检出租约、Orbist 凭据和自启动，然后退出。保留项目、检出副本和提供商登录。"
 "Erases local data, settings, traces, checkout leases, Orbist credentials, autostart, app, launcher and icons, then quits. Keeps projects, checkouts and provider logins.": "清除本地数据、设置、跟踪、检出租约、Orbist 凭据、自启动、应用、启动器和图标，然后退出。保留项目、检出副本和提供商登录。"
+"Resume work": "恢复工作"
+"Resume work on the home computer.": "请在主计算机上恢复工作。"
+"New work waits until you resume.": "在你恢复之前，新工作会保持等待。"
+"No active process handle. Restart the service to recover this task.": "没有活动的进程句柄。请重启服务以恢复此任务。"

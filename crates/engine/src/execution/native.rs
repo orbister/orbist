@@ -2034,9 +2034,41 @@ fn collect_descendants(leader_pid: i32) -> Vec<i32> {
 }
 
 #[cfg(all(unix, not(target_os = "linux")))]
-fn collect_descendants(_leader_pid: i32) -> Vec<i32> {
-    orbist_trace::skip!("Non-Linux fallback relies on process-group signals");
-    Vec::new()
+fn collect_descendants(leader_pid: i32) -> Vec<i32> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+    orbist_trace::skip!("Process-table walk via sysinfo to find escaped descendants off Linux");
+    let Ok(leader) = u32::try_from(leader_pid) else {
+        return Vec::new();
+    };
+    let mut system = System::new();
+    system.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::nothing());
+    let mut by_parent: HashMap<i32, Vec<i32>> = HashMap::new();
+    for (pid, process) in system.processes() {
+        let Some(parent) = process.parent() else {
+            continue;
+        };
+        if let (Ok(child_i32), Ok(parent_i32)) =
+            (i32::try_from(pid.as_u32()), i32::try_from(parent.as_u32()))
+        {
+            by_parent.entry(parent_i32).or_default().push(child_i32);
+        }
+    }
+    let Ok(root) = i32::try_from(leader) else {
+        return Vec::new();
+    };
+    let mut seen = Vec::new();
+    let mut stack = vec![root];
+    while let Some(current) = stack.pop() {
+        if let Some(children) = by_parent.get(&current) {
+            for &child in children {
+                if child != root && !seen.contains(&child) {
+                    seen.push(child);
+                    stack.push(child);
+                }
+            }
+        }
+    }
+    seen
 }
 
 #[cfg(all(unix, not(target_os = "linux")))]
@@ -2072,6 +2104,33 @@ fn surviving_pids(leader_pid: i32, tracked: &[i32]) -> Vec<i32> {
         }
     }
     alive
+}
+
+const WINDOWS_STOP_WAIT_LIMIT: Duration = Duration::from_millis(500);
+
+/// Wait on the inner child process (never the job object) up to `limit`.
+/// Returns `true` if the child exited within `limit`, `false` otherwise.
+fn wait_inner_bounded(child: &mut dyn ChildWrapper, limit: Duration) -> bool {
+    orbist_trace::skip!("Bounded inner-child wait avoids Windows job-object hangs");
+    let deadline = Instant::now() + limit;
+    loop {
+        match child.inner_mut().try_wait() {
+            Ok(Some(_)) => return true,
+            Err(_) => return false,
+            Ok(None) if Instant::now() >= deadline => return false,
+            Ok(None) => thread::sleep(Duration::from_millis(10)),
+        }
+    }
+}
+
+/// Kill the child tree without blocking on a Windows job object, then wait on
+/// the inner child with a bounded timeout.
+fn start_kill_and_wait_inner(child: &mut dyn ChildWrapper, limit: Duration) -> bool {
+    orbist_trace::skip!("Non-blocking kill followed by bounded inner-child wait");
+    if child.start_kill().is_err() {
+        drop(child.inner_mut().start_kill());
+    }
+    wait_inner_bounded(child, limit)
 }
 
 impl Driver {
@@ -2174,12 +2233,15 @@ impl Driver {
         }
         #[cfg(not(unix))]
         {
-            let _ = grace;
-            if self.child.kill().is_err() {
-                drop(self.child.inner_mut().kill());
-                drop(self.child.wait());
+            let exited = start_kill_and_wait_inner(
+                &mut *self.child,
+                grace.min(WINDOWS_STOP_WAIT_LIMIT),
+            );
+            if exited {
+                Vec::new()
+            } else {
+                vec![i32::try_from(self.child.id()).unwrap_or(0)]
             }
-            Vec::new()
         }
     }
 }
@@ -2191,10 +2253,10 @@ impl Drop for Driver {
         if self.stopped {
             return;
         }
-        if self.child.start_kill().is_err() {
-            drop(self.child.inner_mut().start_kill());
-        }
-        drop(self.child.inner_mut().wait());
+        drop(start_kill_and_wait_inner(
+            &mut *self.child,
+            WINDOWS_STOP_WAIT_LIMIT,
+        ));
     }
 }
 
@@ -2832,6 +2894,58 @@ mod driver_tests {
         assert!(
             done.recv_timeout(Duration::from_secs(30)).is_ok(),
             "dropping a finished driver hung"
+        );
+    }
+
+    #[test]
+    fn stop_politely_and_drop_complete_within_bound() {
+        let mut command = Command::new(env::current_exe().unwrap());
+        command
+            .args(["--list", "--format", "terse"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut driver = Driver::spawn(command).unwrap();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let _ = driver.stop_politely(Duration::from_millis(200));
+            drop(driver);
+            done_tx.send(()).ok();
+        });
+        assert!(
+            done_rx.recv_timeout(Duration::from_secs(10)).is_ok(),
+            "stop_politely + drop hung"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn collect_descendants_finds_live_child_process() {
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", "sleep 30 & wait"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut driver = Driver::spawn(command).unwrap();
+        let leader = i32::try_from(driver.child.id()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut found = Vec::new();
+        while Instant::now() < deadline {
+            found = collect_descendants(leader);
+            if !found.is_empty() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert!(
+            !found.is_empty(),
+            "expected collect_descendants to discover child sleep process under {leader}"
+        );
+        let survivors = driver.stop_politely(Duration::from_millis(300));
+        assert!(
+            survivors.is_empty(),
+            "expected polite stop to terminate leader and child, survivors: {survivors:?}"
         );
     }
 }

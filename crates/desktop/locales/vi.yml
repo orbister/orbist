@@ -2091,3 +2091,7 @@ _version: 1
 "Erases engine state, attempts, requests, approvals, effects and checkpoints. Keeps desktop settings, devices, credentials, history and project folders.": "Xóa trạng thái engine, các lần thử, yêu cầu, phê duyệt, tác động và điểm lưu. Giữ lại cài đặt ứng dụng, thiết bị, thông tin đăng nhập, lịch sử và thư mục dự án."
 "Erases local data, settings, traces, checkout leases, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.": "Xóa dữ liệu cục bộ, cài đặt, trace, bản thuê checkout, thông tin đăng nhập Orbist và tự khởi động rồi thoát. Giữ lại dự án, bản checkout và đăng nhập nhà cung cấp."
 "Erases local data, settings, traces, checkout leases, Orbist credentials, autostart, app, launcher and icons, then quits. Keeps projects, checkouts and provider logins.": "Xóa dữ liệu cục bộ, cài đặt, trace, bản thuê checkout, thông tin đăng nhập Orbist, tự khởi động, ứng dụng, trình khởi chạy và biểu tượng rồi thoát. Giữ lại dự án, bản checkout và đăng nhập nhà cung cấp."
+"Resume work": "Tiếp tục công việc"
+"Resume work on the home computer.": "Tiếp tục công việc trên máy tính chính."
+"New work waits until you resume.": "Công việc mới sẽ chờ đến khi bạn tiếp tục."
+"No active process handle. Restart the service to recover this task.": "Không có tiến trình đang hoạt động. Khởi động lại dịch vụ để khôi phục tác vụ này."

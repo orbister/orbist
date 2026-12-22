@@ -22,6 +22,17 @@ pub fn blocked(home: &Coordinator, task: &str) -> Result<Vec<String>, ReplicaErr
     journal::list(home, &blocked_prefix(task))
 }
 
+pub fn clear_blocked_keys(
+    home: &Coordinator,
+    task: &str,
+) -> Result<Vec<orbist_store::Change>, ReplicaError> {
+    orbist_trace::skip!("Build delete changes for open questions when a task is stopped");
+    Ok(journal::keys(home, &blocked_prefix(task))?
+        .into_iter()
+        .map(journal::delete)
+        .collect())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ReplyError {
     #[error("stale")]

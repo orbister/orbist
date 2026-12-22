@@ -2756,7 +2756,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       const stoppable = Object.values(team).filter(item => ["queued", "blocked", "waiting", "asking", "working"].includes(item.state));
       stoppable.forEach(item => { item.state = "failed"; item.note = "Stopped"; });
       $("overlay").close();
-      announce(`Stopped ${stoppable.length} · All work held after Stop all — Resume`);
+      announce(`Stopped ${stoppable.length} · All work held after Stop all — Resume work`);
       refresh();
     },
     "service-fallback": () => { $("overlay").close(); showService("fallback"); },

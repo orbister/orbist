@@ -81,6 +81,7 @@ pub(crate) fn read_with(
         finished: work::finished_tasks(home)?,
     };
     let mut view = LocalView {
+        local_api_version: orbist_protocol::LOCAL_API_VERSION,
         fleet: desktop::fleet::view(home, millis())?,
         cloud: cloud.and_then(|c| c.read(home).ok()).map(Box::new),
         selected: work::selected(home, PRINCIPAL)?.unwrap_or(NavigationTarget::Global),

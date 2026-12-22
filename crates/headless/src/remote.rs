@@ -2140,6 +2140,7 @@ mod tests {
 
     pub(super) fn test_view(marker: &str) -> LocalView {
         LocalView {
+            local_api_version: orbist_protocol::LOCAL_API_VERSION,
             fleet: FleetView {
                 authority: Some(0),
                 ..FleetView::default()

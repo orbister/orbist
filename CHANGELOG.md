@@ -26,6 +26,7 @@
 - Keyboard settings name shortcut conflicts and let you reassign a key or test it safely. Panels previews changes on this computer and adapts to narrow windows.
 - Settings search, automation tabs, draft status, conditions and weekday labels follow the selected language.
 - **Show composer placement labels** — The Device, Cloud · Claude and Cloud · Codex placement buttons above the composer now display their visible labels with the selected choice highlighted in the accent colour, wrap cleanly for longer translations and reveal the provider sandbox summary without overlapping crew badges or the composer.
+- **Stop a running task or all crewmates** — Queued, blocked/held, waiting, asking, and working tasks now have a Stop button in the crew summary and task record footer (`Stop <key>`, keyboard reachable). It keeps one attempt number from queued to running, prevents stopping tasks from starting new work, clears open approvals and questions, uses typed checkpoint confirmation without raw folder paths, transitions `Stopping…` → `Stopped · Continue` (or `Still running` with `Retry` after 10 s), and asks once inline when subtasks exist. **Stop all crewmates** confirms once across all projects (noting new work waits until you resume), holds automatic work until **Resume work** (distinct from tray/Settings **Resume all** for automations; paired desktops show where to resume), stops local and paired-device tasks, and reports exact counts plus any task that could not be stopped with its device and reason.
 
 #### Features
 
@@ -34,12 +35,6 @@
 - **Import an existing agent-home** — Preview files, profiles, tools and exclusions in Settings → Projects before copying to a new folder.
 - **Dictate requests on the desktop** — Connect an OpenAI-compatible transcription endpoint and speak your request.
 - **Switch first mates and motion from the toolbar** — Open the first-mate switcher, motion controls and shortcut help by mouse or keyboard. Pause all in the tray pauses automation until you resume it.
-
-#### Fixes
-
-- **Stop a running task or all crewmates** — Working and asking tasks now have a Stop button in the crew summary and task record footer (`Stop <key>`, keyboard reachable). It targets the exact attempt, keeps work so far, transitions `Stopping…` → `Stopped · Continue` (or `Still running` with `Retry` after 10 s), and asks once inline when subtasks exist. **Stop all crewmates** in search confirms once across all projects, stops local and paired-device tasks, and reports exact counts plus any task that could not be stopped with its device and reason.
-
-- **Show composer placement labels** — The Device, Cloud · Claude and Cloud · Codex placement buttons above the composer now display their visible labels with the selected choice highlighted in the accent colour, wrap cleanly for longer translations and reveal the provider sandbox summary without overlapping crew badges or the composer.
 
 ### Devices
 
