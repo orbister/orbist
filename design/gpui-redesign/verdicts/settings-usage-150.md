@@ -1,13 +1,12 @@
 # settings-usage-150
 
 Verdict: pass
-Score: 89
+Score: 91
 Majors: 0
-Desktop tree: `0a50018e6ecf5b72c9700ba649bf986029120dfb`
+Desktop tree: `854ddeee708080b43f50fc1929c94ae66c5167e6`
 
-Judged at 150% UI scale (1280x2300) against design.md Intelligence > Usage & costs (#290).
+Judged at 150% UI scale (1280x4120) against design.md Intelligence > Usage & costs (#290).
 
-1. Header, `Today · UTC`, `Last 7 days · UTC`, controls, totals, provenance row, `Capacity & upcoming resets`, and `System 1 savings` render cleanly with zero clipping or overlap. Severity: none.
-2. `Work` and `Wrapped` wrap cleanly onto a second control line and `Account` / `Model` / `Computer` sit on the third line at 150% scale inside 1280px. Severity: none.
-3. `time unknown` wraps onto two lines inside the 120px reset column at 150% scale; text remains readable and unclipped. Severity: minor.
-4. `Daily usage` continues below the 2300px viewport edge. Severity: minor.
+1. `Today · UTC` (`1.3M tokens · $2.46, estimated`) and `Last 7 days · UTC` (`2.1M tokens · $6.34, estimated`) stay on single lines without awkward wrapping. Severity: none.
+2. `time unknown` stays on a single line in both `Capacity & upcoming resets` and the shortage card. `Orbist + 3 CLIs` stays on a single line inside the `Coverage` cell, which wraps cleanly onto its own row at 150% scale. Severity: none.
+3. Task IDs (`FM3K-112`, `FM3K-108`, `FM3K-097`, `FM3K-121`, `FM3K-104`), model names, totals, provenance, charts, and shortage rows fit cleanly with zero clipping or overlap. Severity: none.

@@ -1,13 +1,13 @@
 # settings-intelligence
 
 Verdict: pass
-Score: 91
+Score: 92
 Majors: 0
-Desktop tree: `0a50018e6ecf5b72c9700ba649bf986029120dfb`
+Desktop tree: `854ddeee708080b43f50fc1929c94ae66c5167e6`
 
-Judged against Set-Intelligence and design.md Intelligence > Accounts. Issues #276, #290, and #291 updated this page to show independent quota windows and separate extra balances.
+Judged against Set-Intelligence and design.md Intelligence > Accounts (#290, #291).
 
-1. Breadcrumb, header, `as of 09:40`, `Refresh`, and sidebar items are present and aligned. Severity: none.
-2. Claude (`5-hour session`, `Weekly`, `Fable weekly`), Codex (`5-hour session`, `Weekly`), Antigravity (`Gemini weekly`, `Claude 5-hour`), and Cursor (`Plan`) show aligned independent meters with pace ticks, explicit `% used` units, and reset durations. Severity: none.
-3. Extra balances (`Extra balance USD 12.40 / 50.00`, `Extra balance 14.50 credits`) render on separate lines below window meters. Severity: none.
-4. Open action row for `Codex · Work` keeps an icon per action and highlights `Disconnect` in lava. The action list wraps cleanly across three lines. Severity: minor.
+1. Breadcrumb, header, `as of 09:40`, `Refresh`, legend, and sidebar items are present and aligned with zero overflow, clipping, or overlap. Severity: none.
+2. Independent quota windows (`5-hour session`, `Weekly`, `Fable weekly`, `Gemini weekly`, `Claude 5-hour`, `Quota plan`) align with pace ticks, `% used` values, reset durations, and `time unknown` fallback. Extra balances (`USD 12.40 / 50.00`, `14.50 credits`) sit on separate lines. Severity: none.
+3. Codex distinguishes `saved` (`Work`) and `native` (`Studio`); Antigravity shows `OAuth personal`; open `Codex · Work` menu shows `Make active`, `Pause`, `Refresh account`, `Reconnect`, `Inspect models`, and `Advanced`. Severity: none.
+4. `Claude usage polling`, provider concurrency rows, `First mate` selectors, and host-grouped `CLI versions` (`Laptop`, `Studio-mac`) render cleanly with active-session protection and manual Homebrew update command. Severity: none.
