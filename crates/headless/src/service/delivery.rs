@@ -580,3 +580,37 @@ fn settle(home: &mut Coordinator, mut r: Release, result: ResultOfStep) -> anyho
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn held_merge_refuses_and_manual_review_keeps_the_hold() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (mut home, _service) = crate::service::tests::open(dir.path());
+        let mut release: Release = serde_json::from_value(serde_json::json!({
+            "task": "held", "project": 1, "mode": 0, "head": "abc", "base": "def",
+            "author": "", "commit_author": "", "repo": "", "login": "", "pr": "",
+            "reviewer": "", "merged": "", "step": Step::Merge, "pending": false,
+            "approved": false, "hold": "PR head changed", "manual_merge": false,
+            "rigor": 0, "version": 0
+        }))?;
+        release.save(&mut home)?;
+        let task = &release.task;
+        let update = release.card().update;
+        let error = answer(&mut home, task, &update, "Merge").unwrap_err();
+        assert_eq!(error.to_string(), "Merge is held: PR head changed");
+        assert_eq!(serde_json::to_value(live::release(&home, task)?)?, serde_json::to_value(&release)?);
+
+        answer(&mut home, task, &update, "Review before merge")?;
+        let manual = live::release(&home, task)?.unwrap();
+        assert!(manual.manual_merge);
+        assert_eq!(manual.hold, release.hold);
+        answer(&mut home, task, &manual.card().update, "Check again")?;
+        let checking = live::release(&home, task)?.unwrap();
+        assert_eq!(checking.step, Step::Check);
+        assert!(checking.hold.is_empty());
+        Ok(())
+    }
+}

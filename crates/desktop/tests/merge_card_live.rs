@@ -428,7 +428,10 @@ fn pr_live_reaches_merge_step_and_demotes_when_head_moves(cx: &mut TestAppContex
 
     decide_latest(&home, &held_card, "Merge").expect("queued merge request");
     home.settle();
-    std::thread::sleep(Duration::from_millis(150));
+    let refusal = LiveWorkspace::new(Rc::clone(&home))
+        .failure()
+        .expect("service refusal for held merge");
+    assert!(refusal.text.ends_with("Merge is held: PR head changed"), "{refusal:?}");
     home.seed(|engine| {
         let release = execution::forge::live::releases(engine)
             .expect("releases")

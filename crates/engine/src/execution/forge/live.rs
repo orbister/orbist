@@ -557,6 +557,9 @@ mod tests {
                 removed: Some(0),
             })
             .collect();
+        assert!(summarize_files_with_total("rev3", hundred.clone(), None).partial);
+        assert!(!summarize_files_with_total("rev3", hundred.clone(), Some(100)).partial);
+        assert!(!summarize_files("local", hundred.clone()).partial);
         let partial = summarize_files_with_total("rev3", hundred, Some(150));
         assert_eq!(partial.items.len(), MAX_MERGE_FILES);
         assert_eq!(partial.total_files, 150);
