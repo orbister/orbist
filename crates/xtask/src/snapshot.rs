@@ -76,12 +76,7 @@ pub(super) fn capture(root: &Path, names: &[OsString]) -> Result<bool, String> {
     let binary = root.join("target/debug/orbist");
     for state in &states {
         let app = output.join(format!("{}.png", state.name));
-        run(Command::new(&binary)
-            .arg("--snapshot")
-            .arg(&state.name)
-            .arg(&app)
-            .arg(state.width.to_string())
-            .arg(state.height.to_string()))?;
+        draw(&binary, state, &app)?;
         println!("{}", app.display());
         for (index, board) in state.board.iter().enumerate() {
             let suffix = if index == 0 {
@@ -95,6 +90,30 @@ pub(super) fn capture(root: &Path, names: &[OsString]) -> Result<bool, String> {
         }
     }
     Ok(true)
+}
+
+pub(super) fn capture_all(root: &Path, output: &Path) -> Result<bool, String> {
+    let manifest = root.join(DESIGN).join("visual-states.toml");
+    let manifest: Manifest = toml::from_str(&super::read_text(&manifest)?)
+        .map_err(|error| format!("visual-states.toml: {error}"))?;
+    fs::create_dir_all(output).map_err(|error| format!("{}: {error}", output.display()))?;
+    build(root)?;
+    let binary = root.join("target/debug/orbist");
+    for state in &manifest.state {
+        let app = output.join(format!("{}.png", state.name));
+        draw(&binary, state, &app)?;
+    }
+    Ok(true)
+}
+
+fn draw(binary: &Path, state: &VisualState, output: &Path) -> Result<(), String> {
+    run(Command::new(binary)
+        .env("ORBIST_SNAPSHOT_TIME_MS", "1768478400000")
+        .arg("--snapshot")
+        .arg(&state.name)
+        .arg(output)
+        .arg(state.width.to_string())
+        .arg(state.height.to_string()))
 }
 
 fn build(root: &Path) -> Result<(), String> {
