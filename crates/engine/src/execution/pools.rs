@@ -756,17 +756,7 @@ pub fn can_switch_held(held: &Assignment, target: &str) -> bool {
         && switch_offer(held) == Some(target)
 }
 
-pub fn switch_held_account(
-    journal: &mut impl Durable,
-    task: &str,
-    target: &str,
-    now: u64,
-) -> Result<bool, ReplicaError> {
-    orbist_trace::skip!("Standalone pool switch without desktop queue records");
-    switch_held_turn(journal, task, target, now, Vec::new())
-}
-
-pub(crate) fn switch_held_turn(
+pub(crate) fn switch_held_account(
     journal: &mut impl Durable,
     task: &str,
     target: &str,

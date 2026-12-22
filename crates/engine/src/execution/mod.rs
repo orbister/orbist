@@ -115,9 +115,9 @@ pub use pools::{
     Assignment, PoolAccount, Window, assignment, available, bind_pool, can_switch_held, cut_off,
     held_assignments, next_turn, pool_account, record_cut_off, record_pushed_limit, record_window,
     register_pool, release_pool, resume_pools, select_account, set_account_metric,
-    switch_held_account, switch_offer,
+    switch_offer,
 };
-pub(crate) use pools::{disarm_switched_pool, fast_failure, resume_pool, switch_held_turn};
+pub(crate) use pools::{disarm_switched_pool, fast_failure, resume_pool, switch_held_account};
 pub use profile::{Profile, payload};
 pub use programs::Programs;
 pub use provision::{Dependency, ProvisionError, provision, provisioned};

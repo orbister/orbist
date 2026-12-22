@@ -348,7 +348,7 @@ pub fn switch_held_account(
         return Ok(false);
     }
     let source = checkpoints::restart_source(home, &run)?;
-    execution::switch_held_turn(
+    execution::switch_held_account(
         &mut Journal(home),
         task,
         target,
