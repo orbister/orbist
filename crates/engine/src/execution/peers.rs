@@ -410,6 +410,8 @@ mod tests {
             && !String::from_utf8_lossy(&output.stderr).contains("Operation not permitted")
         {
             assert!(output.status.success(), "{output:?}");
+        } else {
+            skipped("new user and process namespaces are unavailable")?;
         }
         let dir = tempfile::tempdir()?;
         let socket = dir.path().join("tmux");
@@ -432,8 +434,16 @@ mod tests {
                 .arg("kill-server")
                 .status()?;
             assert_eq!(result, LocalPeer::Owner);
+        } else {
+            skipped("tmux is not installed")?;
         }
         Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    fn skipped(reason: &str) -> std::io::Result<()> {
+        use std::io::Write;
+        writeln!(std::io::stderr(), "skipped: {reason}")
     }
 
     #[cfg(target_os = "linux")]

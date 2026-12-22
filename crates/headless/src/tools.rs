@@ -33,6 +33,7 @@ pub(crate) enum ToolAccess {
     OwnProject,
     Scoped,
     Children,
+    Navigation,
     OwnerOnly,
     Granted,
 }
@@ -108,10 +109,10 @@ pub(crate) const DECLARED: [Declared; 12] = [
     },
     Declared {
         name: "project",
-        description: "Global only. create opens the folder picker so the owner adds the project; only the owner adds or clones projects. Never search disk. Use home, board or settings to navigate, progress or usage for output cards. Supply name or project/id.",
+        description: "Global only. Only the owner adds or clones projects. Never search disk. Use home, board or settings to navigate, progress or usage for output cards. Supply name or project/id.",
         required: &["action"],
-        optional: &["name", "folder", "repo"],
-        access: ToolAccess::OwnerOnly,
+        optional: &["name"],
+        access: ToolAccess::Navigation,
     },
     Declared {
         name: TOOL_DISCOVER,
@@ -306,10 +307,7 @@ pub(crate) fn offered(home: &mut Coordinator, agent: &str) -> Result<Vec<String>
         })
         .cloned()
         .collect();
-    if desktop::task_of(home, agent)
-        .map_err(text)?
-        .is_none_or(|task| task.target != NavigationTarget::Global)
-    {
+    if !global_mate(home, agent)? {
         listed.retain(|tool| tool != "project");
     }
     let has_optional = with_authorized_catalog(home, agent, &toolset, |catalog| {
@@ -418,11 +416,7 @@ fn create(home: &mut Coordinator, agent: &str, wanted: Create) -> Result<Value, 
         .find(|known| known.id == mate)
         .map(|known| known.target)
         .ok_or_else(|| format!("no mate {mate}"))?;
-    let given = work::owner_given(home, &source.id).map_err(text)?;
-    if target != source.target && given != Some(NavigationTarget::Global) {
-        orbist_trace::event!("tool.delegation_refused");
-        return Err("Create tasks only in your own project".into());
-    }
+
     let since = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos());
@@ -481,6 +475,45 @@ fn plan_summary(name: &str, plan: &orbist_domain::plan::Plan) -> Value {
     })
 }
 
+const FOREIGN_PLAN: &str = "This plan belongs to another task";
+
+fn check_plan(home: &Coordinator, agent: &str, name: &str) -> Result<(), String> {
+    orbist_trace::skip!("Pure plan ownership decision; the refusal event records the outcome");
+    let Some(owner) = work::plan_owner(home, name).map_err(text)? else {
+        return Ok(());
+    };
+    let allowed = match owner {
+        Some(owner) if owner == agent => true,
+        Some(owner) => match desktop::task_of(home, &owner).map_err(text)? {
+            Some(task) => desktop::fleet::mate_over(home, agent, &task).map_err(text)?,
+            None => false,
+        },
+        None => false,
+    };
+    if !allowed {
+        orbist_trace::event!("tool.delegation_refused");
+        return Err(FOREIGN_PLAN.into());
+    }
+    Ok(())
+}
+
+fn check_steps(
+    home: &Coordinator,
+    agent: &str,
+    steps: &[orbist_domain::plan::Step],
+) -> Result<(), String> {
+    orbist_trace::skip!("Pure plan step decision; the refusal event records the outcome");
+    for step in steps {
+        if desktop::task_of(home, &step.id.0).map_err(text)?.is_some()
+            && !desktop::fleet::may_relaunch(home, agent, &step.id.0).map_err(text)?
+        {
+            orbist_trace::event!("tool.delegation_refused");
+            return Err("Plan steps must be new tasks or your own children".into());
+        }
+    }
+    Ok(())
+}
+
 fn launch_or_plan(
     home: &mut Coordinator,
     agent: &str,
@@ -491,11 +524,13 @@ fn launch_or_plan(
         if name.trim().is_empty() || name.starts_with("review/") {
             return Err("Invalid plan name".into());
         }
+        check_plan(home, agent, &name)?;
         return match wanted.action.as_deref().unwrap_or("run") {
             "open" => {
                 let raw = wanted.steps.ok_or("Missing steps for plan open")?;
                 let steps = parse_steps(&raw)?;
-                work::open_plan(home, &name, steps).map_err(text)?;
+                check_steps(home, agent, &steps)?;
+                work::open_owned_plan(home, &name, Some(agent), steps).map_err(text)?;
                 let plan = work::plan(home, &name).map_err(text)?;
                 orbist_trace::event!("tool.plan_opened", "plan": name);
                 Ok(plan_summary(&name, &plan))
@@ -503,6 +538,7 @@ fn launch_or_plan(
             "revise" => {
                 let raw = wanted.steps.ok_or("Missing steps for plan revise")?;
                 let steps = parse_steps(&raw)?;
+                check_steps(home, agent, &steps)?;
                 work::revise_plan(home, &name, steps).map_err(text)?;
                 let plan = work::plan(home, &name).map_err(text)?;
                 orbist_trace::event!("tool.plan_revised", "plan": name);
@@ -640,7 +676,7 @@ fn open_review(
         });
         previous = Some(id);
     }
-    work::open_plan(home, &name, steps).map_err(text)?;
+    work::open_owned_plan(home, &name, Some(agent), steps).map_err(text)?;
     orbist_trace::event!("review.opened", "task": agent);
     Ok(json!({"reviewer":agent,"revision":"1"}))
 }
@@ -699,6 +735,25 @@ fn publish(home: &mut Coordinator, agent: &str, wanted: Report) -> Result<Value,
     Ok(json!({"task":agent,"released":released}))
 }
 
+fn access(name: &str, arguments: &Value) -> Option<ToolAccess> {
+    orbist_trace::skip!("Pure lookup of the access class of a tool call");
+    let declared = DECLARED.iter().find(|declared| declared.name == name)?.access;
+    let adds_project =
+        name == "project" && arguments.get("action").and_then(Value::as_str) == Some("create");
+    Some(if adds_project {
+        ToolAccess::OwnerOnly
+    } else {
+        declared
+    })
+}
+
+fn global_mate(home: &Coordinator, agent: &str) -> Result<bool, String> {
+    orbist_trace::skip!("Read-only check that the owner gave the caller Global");
+    Ok(work::owner_given(home, &TaskId(agent.to_owned())).map_err(text)?
+        == Some(NavigationTarget::Global)
+        && !desktop::fleet::delegated(home, agent).map_err(text)?)
+}
+
 fn authorize(
     home: &Coordinator,
     agent: &str,
@@ -706,7 +761,15 @@ fn authorize(
     arguments: &Value,
 ) -> Result<(), String> {
     orbist_trace::skip!("Pure dispatch of the tool access class; refusals record their reason");
+    let refuse = |reason: &str| {
+        orbist_trace::event!("tool.delegation_refused");
+        Err(reason.to_owned())
+    };
     match access {
+        ToolAccess::OwnerOnly => refuse(projects::OWNER_ONLY),
+        ToolAccess::Navigation if !global_mate(home, agent)? => {
+            refuse("Only a Global task the owner gave can open projects")
+        }
         ToolAccess::Scoped => {
             let task = arguments
                 .get("task")
@@ -714,11 +777,21 @@ fn authorize(
                 .ok_or("Missing task")?;
             require_scope(home, agent, task)
         }
-        ToolAccess::OwnProject
-        | ToolAccess::OwnRun
+        ToolAccess::OwnProject => {
+            let Some(source) = desktop::task_of(home, agent).map_err(text)? else {
+                return refuse(OUTSIDE);
+            };
+            let own = source.target.conversation().0;
+            let mate = arguments.get("mate").and_then(Value::as_str).unwrap_or(&own);
+            if mate != own && !global_mate(home, agent)? {
+                return refuse("Create tasks only in your own project");
+            }
+            Ok(())
+        }
+        ToolAccess::OwnRun
         | ToolAccess::Read
         | ToolAccess::Children
-        | ToolAccess::OwnerOnly
+        | ToolAccess::Navigation
         | ToolAccess::Granted => Ok(()),
     }
 }
@@ -732,11 +805,7 @@ pub(crate) fn act(
     orbist_trace::skip!(
         "Carries tool call arguments and results, which must stay out of the trace"
     );
-    let access = DECLARED
-        .iter()
-        .find(|declared| declared.name == name)
-        .map(|declared| declared.access)
-        .ok_or_else(|| format!("no action {name}"))?;
+    let access = access(name, &arguments).ok_or_else(|| format!("no action {name}"))?;
     authorize(home, agent, access, &arguments)?;
     match name {
         "project" => projects::handle(home, agent, read(arguments)?),
@@ -934,7 +1003,7 @@ mod tests {
                 (APPROVAL, ToolAccess::OwnRun),
                 ("runbook_read", ToolAccess::OwnProject),
                 ("report_publish", ToolAccess::OwnRun),
-                ("project", ToolAccess::OwnerOnly),
+                ("project", ToolAccess::Navigation),
                 (TOOL_DISCOVER, ToolAccess::Granted),
                 (TOOL_SCHEMA, ToolAccess::Granted),
             ],
@@ -943,6 +1012,87 @@ mod tests {
         for name in ORBIST_ACTIONS {
             assert!(DECLARED.iter().any(|tool| tool.name == name), "{name}");
         }
+        let create = json!({"action":"create"});
+        assert_eq!(access("project", &create), Some(ToolAccess::OwnerOnly));
+        assert_eq!(access("other", &create), None);
+    }
+
+    #[test]
+    fn plans_belong_to_the_task_that_opened_them() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let mut home = open_coordinator(&folder.path().join("plans.redb"))?;
+        let mate = ask(&mut home, PRINCIPAL, true, NavigationTarget::Global, "mate");
+        let foreign = ask(&mut home, PRINCIPAL, true, NavigationTarget::Global, "foreign");
+        let owner = backlogged_child(&mut home, &mate, "ready");
+        let other = backlogged_child(&mut home, &mate, "ready");
+        let own = backlogged_child(&mut home, &owner, "ready");
+        let plan = |home: &mut Coordinator, who: &str, name: &str, action: &str, steps: &[&str]| {
+            let steps: Vec<_> = steps.iter().map(|id| json!({"id":id,"work":"w"})).collect();
+            act(
+                home,
+                who,
+                "crew_launch",
+                json!({"criteria":"ready","plan":name,"action":action,"steps":Value::from(steps).to_string()}),
+            )
+        };
+        let foreign_step = Err("Plan steps must be new tasks or your own children".to_owned());
+        for step in [&foreign, &other, &mate] {
+            assert_eq!(plan(&mut home, &owner, "shared", "open", &[step]), foreign_step);
+        }
+        plan(&mut home, &owner, "shared", "open", &[&own, "draft"])?;
+        for action in ["open", "revise", "run"] {
+            assert_eq!(
+                plan(&mut home, &other, "shared", action, &["later"]),
+                Err(FOREIGN_PLAN.into()),
+                "{action}"
+            );
+        }
+        assert_eq!(plan(&mut home, &owner, "shared", "revise", &[&other]), foreign_step);
+        plan(&mut home, &owner, "shared", "revise", &[&own, "draft", "later"])?;
+        plan(&mut home, &mate, "shared", "revise", &["draft"])?;
+        let steps = work::plan(&home, "shared")?;
+        assert_eq!(steps.ids().map(|id| id.0.as_str()).collect::<Vec<_>>(), ["draft"]);
+        Ok(())
+    }
+
+    #[test]
+    fn agents_get_each_access_class_answer() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let mut home = open_coordinator(&folder.path().join("classes.redb"))?;
+        let (one, _) = two_projects(&mut home, folder.path())?;
+        let mate = ask(&mut home, PRINCIPAL, true, NavigationTarget::Global, "mate");
+        let foreign = ask(&mut home, PRINCIPAL, true, one, "foreign");
+        let crew = backlogged_child(&mut home, &mate, "ready");
+        let elsewhere = one.conversation().0;
+        let navigation = "Only a Global task the owner gave can open projects";
+        let cases = [
+            ("report_publish", json!({"body":"progress"}), None),
+            ("task_status", json!({}), None),
+            ("task_create", json!({"text":"x","criteria":"ready","mate":elsewhere}), Some("Create tasks only in your own project")),
+            ("task_assign", json!({"task":foreign,"worker":"desk"}), Some(OUTSIDE)),
+            ("crew_steer", json!({"task":foreign,"message":"adjust"}), Some(OUTSIDE)),
+            ("crew_launch", json!({"task":foreign,"criteria":"foreign"}), Some(OUTSIDE)),
+            ("project", json!({"action":"home"}), Some(navigation)),
+            ("project", json!({"action":"create","name":"Atlas"}), Some(projects::OWNER_ONLY)),
+            (TOOL_DISCOVER, json!({}), Some("no run is known")),
+            ("unknown", json!({}), Some("no action unknown")),
+        ];
+        for (tool, args, refused) in cases {
+            let answer = act(&mut home, &crew, tool, args);
+            match refused {
+                None => assert!(answer.is_ok(), "{tool} {answer:?}"),
+                Some(reason) => {
+                    let error = answer.expect_err(tool);
+                    assert!(error.starts_with(reason), "{tool} {error}");
+                }
+            }
+        }
+        assert_eq!(
+            act(&mut home, &mate, "project", json!({"action":"create"})),
+            Err(projects::OWNER_ONLY.into())
+        );
+        assert_eq!(desktop::projects(&home)?.len(), 2);
+        Ok(())
     }
 
     #[test]
@@ -1132,7 +1282,7 @@ mod tests {
         let db = folder.path().join("projects.redb");
         let mut home = open_coordinator(&db)?;
         let submit = |home: &mut Coordinator, target, key: &str| {
-            work::submit(
+            work::submit_by_owner(
                 home,
                 PRINCIPAL,
                 &Command::Ask {
@@ -1140,6 +1290,7 @@ mod tests {
                     target,
                     capture: Capture::Typed(key.into()),
                 },
+                None,
             )
             .unwrap()
             .unwrap()
@@ -1148,13 +1299,8 @@ mod tests {
         };
         let agent = submit(&mut home, NavigationTarget::Global, "create");
         let project = |home: &mut Coordinator, args| act(home, &agent, "project", args);
-        let ask = project(&mut home, json!({"action":"create","name":"Atlas"}))?;
-        assert_eq!(ask["question"].as_str().unwrap().matches('?').count(), 1);
-        assert_eq!(
-            desktop::navigation(&home)?.unwrap().destination,
-            Destination::Folder
-        );
         for args in [
+            json!({"action":"create","name":"Atlas"}),
             json!({"action":"create","name":"Atlas","folder":folder.path()}),
             json!({"action":"create","repo":"https://example.com/team/atlas.git"}),
             json!({"action":"create","repo":"https://example.com/team/atlas.git","folder":folder.path()}),
@@ -1386,7 +1532,7 @@ mod tests {
             target: NavigationTarget::Global,
             capture: Capture::Typed("inspect optional mcp tools".to_owned()),
         };
-        let task = work::submit(&mut home, PRINCIPAL, &ask)?
+        let task = work::submit_by_owner(&mut home, PRINCIPAL, &ask, None)?
             .ok_or("missing receipt")?
             .task
             .0;

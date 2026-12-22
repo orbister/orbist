@@ -88,7 +88,7 @@ fn unsupported(error: nix::errno::Errno) -> bool {
     orbist_trace::skip!("Pure classification of kernel errors that mean the option is absent");
     matches!(
         error,
-        Errno::ENOPROTOOPT | Errno::EOPNOTSUPP | Errno::ENOSYS | Errno::EINVAL
+        Errno::ENOPROTOOPT | Errno::EOPNOTSUPP | Errno::ENOSYS | Errno::EINVAL | Errno::EPERM
     )
 }
 
@@ -142,6 +142,7 @@ mod tests {
             nix::errno::Errno::EOPNOTSUPP,
             nix::errno::Errno::ENOSYS,
             nix::errno::Errno::EINVAL,
+            nix::errno::Errno::EPERM,
         ] {
             assert!(super::unsupported(error), "{error}");
         }
@@ -149,7 +150,6 @@ mod tests {
             nix::errno::Errno::EBADF,
             nix::errno::Errno::ENOTCONN,
             nix::errno::Errno::ENOMEM,
-            nix::errno::Errno::EPERM,
         ] {
             assert!(!super::unsupported(error), "{error}");
         }

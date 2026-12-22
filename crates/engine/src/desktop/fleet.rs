@@ -363,13 +363,17 @@ pub fn may_direct(home: &Coordinator, agent: &str, task: &str) -> Result<bool, R
         return Ok(false);
     };
     let child = may_relaunch(home, agent, task)?;
-    let mate = match super::task_of(home, agent)? {
+    Ok(directs(agent == task, child, mate_over(home, agent, &target)?))
+}
+
+pub fn mate_over(home: &Coordinator, agent: &str, target: &work::Task) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only check that the owner gave the caller the task's target");
+    Ok(match super::task_of(home, agent)? {
         Some(source) if source.workspace == target.workspace && !delegated(home, agent)? => {
             covers(work::owner_given(home, &source.id)?, target.target)
         }
         _ => false,
-    };
-    Ok(directs(agent == task, child, mate))
+    })
 }
 
 pub fn may_relaunch(home: &Coordinator, agent: &str, task: &str) -> Result<bool, ReplicaError> {
@@ -416,7 +420,7 @@ fn crew_direct_only_self_and_children() {
     assert!(covers(Some(NavigationTarget::Global), other));
 }
 
-pub(super) fn delegated(home: &Coordinator, task: &str) -> Result<bool, ReplicaError> {
+pub fn delegated(home: &Coordinator, task: &str) -> Result<bool, ReplicaError> {
     orbist_trace::skip!("Read-only role lookup from durable task delegation");
     Ok(origin(home, task)?.is_some())
 }

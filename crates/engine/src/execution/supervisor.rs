@@ -99,7 +99,12 @@ fn child_ids(children: &str) -> impl Iterator<Item = Pid> {
 
 fn adopted(leader: Option<Pid>) -> io::Result<bool> {
     orbist_trace::skip!("This single-threaded supervisor waits only for its own adopted children");
-    let children = match std::fs::read_to_string(children()) {
+    adopted_in(&children(), leader)
+}
+
+fn adopted_in(list: &str, leader: Option<Pid>) -> io::Result<bool> {
+    orbist_trace::skip!("Read one kernel child list without logging process IDs");
+    let children = match std::fs::read_to_string(list) {
         Ok(children) => children,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
@@ -272,6 +277,16 @@ mod tests {
             .status()?;
         assert!(status.success());
         assert!(!copy.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn runs_finish_when_the_kernel_has_no_child_list() -> io::Result<()> {
+        let missing = format!("/proc/self/task/{}/children", u32::MAX);
+        assert!(!adopted_in(&missing, None)?);
+        let mut child = Command::new("/bin/sh").args(["-c", "exit 7"]).spawn()?;
+        let status = monitor(&mut child, |leader| adopted_in(&missing, leader))?;
+        assert_eq!(status.code(), Some(7));
         Ok(())
     }
 

@@ -12,7 +12,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -32,8 +31,6 @@ enum Action {
 pub(super) struct Request {
     action: Action,
     name: Option<String>,
-    folder: Option<PathBuf>,
-    repo: Option<String>,
 }
 
 fn go(
@@ -43,9 +40,7 @@ fn go(
     name: Option<String>,
 ) -> Result<Value, String> {
     orbist_trace::skip!("Desktop records the typed navigation without folder details");
-    if destination != Destination::Folder {
-        work::select(home, PRINCIPAL, target).map_err(|e| format!("{e:?}"))?;
-    }
+    work::select(home, PRINCIPAL, target).map_err(|e| format!("{e:?}"))?;
     let nonce = getrandom::u64().map_err(|e| e.to_string())?;
     desktop::navigate(
         home,
@@ -57,32 +52,10 @@ fn go(
         },
     )
     .map_err(text)?;
-    if destination == Destination::Folder {
-        return Ok(json!({"question":"Which folder should I use? Choose a folder in the picker."}));
-    }
     Ok(json!({"mate":target.conversation().0,"destination":destination}))
 }
 
-pub(super) const OWNER_ONLY: &str = "Only the owner can add or clone a project. Omit folder and repo to open the folder picker for the owner.";
-
-fn create(
-    home: &mut Coordinator,
-    name: Option<&str>,
-    folder: Option<&PathBuf>,
-    repo: Option<&String>,
-) -> Result<Value, String> {
-    orbist_trace::skip!("The navigation commit records the folder picker request");
-    if folder.is_some() || repo.is_some() {
-        orbist_trace::event!("tool.project_refused");
-        return Err(OWNER_ONLY.into());
-    }
-    go(
-        home,
-        NavigationTarget::Global,
-        Destination::Folder,
-        name.map(String::from),
-    )
-}
+pub(super) const OWNER_ONLY: &str = "Only the owner can add or clone a project.";
 
 pub(super) fn handle(
     home: &mut Coordinator,
@@ -90,24 +63,10 @@ pub(super) fn handle(
     request: Request,
 ) -> Result<Value, String> {
     orbist_trace::skip!("Navigation and summary commits record the action");
-    if desktop::task_of(home, agent)
-        .map_err(text)?
-        .is_none_or(|task| task.target != NavigationTarget::Global)
-    {
-        return Err("Only Global can manage projects".into());
-    }
-    let Request {
-        action,
-        name,
-        folder,
-        repo,
-    } = request;
+    let Request { action, name, .. } = request;
     let name = name.as_deref().map(str::trim).filter(|s| !s.is_empty());
     if name.is_some_and(|s| s.len() > 256 || s.chars().any(char::is_control)) {
         return Err("Invalid project name".into());
-    }
-    if matches!(action, Action::Create) {
-        return create(home, name, folder.as_ref(), repo.as_ref());
     }
     let view = view::read(home).map_err(text)?;
     let summary = matches!(action, Action::Progress | Action::Usage);
@@ -167,7 +126,7 @@ pub(super) fn handle(
             .map_err(text)?;
             return Ok(json!({"card":id,"summary":lead}));
         }
-        Action::Create => return Err("Missing folder".into()),
+        Action::Create => return Err(OWNER_ONLY.into()),
     };
     go(home, selected[0].target, destination, None)
 }
