@@ -79,7 +79,7 @@ impl SettingsTab {
             Self::Routing => Crumb::Named("Routing"),
             Self::Limits => Crumb::Named("Limits & safeguards"),
             Self::Usage => Crumb::Named("Usage & costs"),
-            Self::Runbooks => Crumb::Named("Runbooks"),
+            Self::Runbooks => Crumb::Named("Skills"),
             Self::Automation => Crumb::Named("Automation"),
             Self::Integrations => Crumb::Named("Integrations"),
             Self::Secrets => Crumb::Named("Secrets"),
@@ -328,6 +328,23 @@ pub enum Intent {
     ResetPanels,
     CopyRunbook(String),
     ToggleRunbook(String),
+    ViewSkill(String),
+    CloseSkillView,
+    NewSkill,
+    EditSkill(String),
+    ReloadSkill(String),
+    CancelSkillEdit,
+    SaveSkill,
+    SkillScope(u64),
+    PromptDeleteSkill,
+    ConfirmDeleteSkill(u64, String),
+    CancelDeleteSkill,
+    ToggleSkill(u64, String, bool),
+    ValidateSkill,
+    PreviewSkill,
+    OpenSkillsFolder,
+    ValidateProject(usize),
+    ProjectRecovery(usize, &'static str),
     ApproveProposal,
     ApproveWording(String),
     DismissProposal,
@@ -456,6 +473,52 @@ pub struct PageState {
     pub destructive: Option<DestructivePrompt>,
     pub usage: UsageView,
     pub rule: RuleView,
+    pub skill: SkillView,
+    pub validated_project: Option<usize>,
+    pub draft_project: Option<usize>,
+}
+
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Clone, Debug, Default)]
+pub struct SkillEditor {
+    pub is_new: bool,
+    pub project: u64,
+    pub original_slug: Option<String>,
+    pub loaded_name: String,
+    pub enabled: bool,
+    pub confirm_delete: bool,
+    pub disk_hash: Option<String>,
+    pub changed_on_disk: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct SkillNotice {
+    pub message: String,
+    pub is_error: bool,
+    pub action_label: Option<String>,
+    pub action_slug: Option<String>,
+    pub open_editor: bool,
+    pub reload: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct SkillTestResult {
+    pub slug: String,
+    pub name: String,
+    pub ok: bool,
+    pub summary: String,
+    pub failed_step: Option<usize>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SkillView {
+    pub viewing: Option<String>,
+    pub editing: Option<SkillEditor>,
+    pub notice: Option<SkillNotice>,
+    pub highlight: Option<String>,
+    pub last_preview: Option<orbist_engine::work::SkillPreview>,
+    pub last_validation: Option<orbist_engine::work::SkillValidation>,
+    pub recent_results: Vec<SkillTestResult>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -496,6 +559,10 @@ impl PageState {
         self.confirming_fsevents = false;
         self.media_form = None;
         self.rule = RuleView::default();
+        self.skill.viewing = None;
+        if let Some(editing) = &mut self.skill.editing {
+            editing.confirm_delete = false;
+        }
         self.cloud.open(tab, sources);
     }
 }
@@ -531,6 +598,9 @@ impl Default for PageState {
             destructive: None,
             usage: UsageView::default(),
             rule: RuleView::default(),
+            skill: SkillView::default(),
+            validated_project: None,
+            draft_project: None,
         }
     }
 }
@@ -1123,6 +1193,23 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::EditMcp(..)
         | Intent::SaveMcp
         | Intent::Policy(..)
+        | Intent::ViewSkill(_)
+        | Intent::CloseSkillView
+        | Intent::NewSkill
+        | Intent::EditSkill(_)
+        | Intent::ReloadSkill(_)
+        | Intent::CancelSkillEdit
+        | Intent::SaveSkill
+        | Intent::SkillScope(_)
+        | Intent::PromptDeleteSkill
+        | Intent::ConfirmDeleteSkill(..)
+        | Intent::CancelDeleteSkill
+        | Intent::ToggleSkill(..)
+        | Intent::ValidateSkill
+        | Intent::PreviewSkill
+        | Intent::OpenSkillsFolder
+        | Intent::ValidateProject(_)
+        | Intent::ProjectRecovery(..)
         | Intent::RunMcp(..)
         | Intent::ConfirmMcp
         | Intent::NeedsAccount

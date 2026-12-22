@@ -518,6 +518,78 @@ echo '{"id":2,"result":{"_meta":{"account":"taylor"},"tools":[{"name":"read"}]}}
 }
 
 #[test]
+fn offline_skill_changes_and_legacy_copies_survive_restart() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let first = home(folder.path());
+    first.seed(|engine| {
+        work::copy_runbook(engine, ProjectId(0), "Delivery judgment", ProjectId(0))
+            .expect("legacy personal copy");
+        work::enable_runbook(engine, ProjectId(0), "My Delivery judgment", false)
+            .expect("legacy toggle");
+    });
+    drop(first);
+
+    let upgraded = home(folder.path());
+    assert!(
+        upgraded
+            .skill_items()
+            .iter()
+            .any(|s| s.name == "My Delivery judgment" && !s.on && s.project == 0)
+    );
+    assert_eq!(
+        upgraded
+            .copy_runbook_result("Delivery judgment")
+            .expect_err("duplicate"),
+        "My Delivery judgment already exists"
+    );
+    let saved = upgraded
+        .save_skill(0, "Smoke check", "Verify", "Read notes", true)
+        .expect("new");
+    assert_eq!(
+        upgraded
+            .save_skill(0, "Smoke check", "Verify", "Overwrite without hash", true)
+            .expect_err("missing hash on existing file refused"),
+        "Smoke check already exists"
+    );
+    let edited = upgraded
+        .save_skill_checked(
+            0,
+            Some(&saved.slug),
+            "Smoke check",
+            "Verify",
+            "Read more notes",
+            true,
+            saved.disk_hash.as_deref(),
+        )
+        .expect("edit");
+    drop(upgraded);
+
+    let reopened = home(folder.path());
+    assert!(
+        reopened
+            .skill_items()
+            .iter()
+            .any(|s| s.slug == saved.slug && s.body == "Read more notes")
+    );
+    reopened
+        .delete_skill(0, &saved.slug, edited.disk_hash.as_deref())
+        .expect("delete");
+    drop(reopened);
+    let last = home(folder.path());
+    assert!(!last.skill_items().iter().any(|s| s.slug == saved.slug));
+}
+
+#[test]
+fn skills_folder_failure_reaches_the_desktop() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let first = home(folder.path());
+    let path = Path::new(&first.skills_folder()).to_owned();
+    fs::write(&path, "occupied").expect("block folder creation");
+    assert!(first.open_skills_folder().is_err());
+    assert_eq!(fs::read_to_string(&path).expect("preserved"), "occupied");
+}
+
+#[test]
 fn offline_skills_and_bundled_runbooks_are_live() {
     let folder = tempfile::tempdir().expect("temporary folder");
     let first = home(folder.path());
@@ -3103,6 +3175,45 @@ fn end_saved_desktop_grant_with_listener_off(cx: &mut TestAppContext) {
         home(folder.path()).devices().connections,
         Vec::<(String, String)>::new()
     );
+}
+
+#[test]
+fn signed_out_account_marks_credentials_expired_for_readiness() {
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    signed_in(&first, &[Harness::Claude]);
+    let account = desktop::accounts(&first.coordinator())
+        .expect("accounts")
+        .into_iter()
+        .next()
+        .expect("claude account");
+    let identity = account.sign_in.identity;
+    first
+        .seed(move |engine| {
+            let mut journal = desktop::Journal(engine);
+            orbist_engine::execution::set_account_metric(
+                &mut journal,
+                &identity,
+                "signed_in",
+                "false",
+            )
+        })
+        .expect("mark signed out");
+    let listed = first.intelligence().accounts;
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].credential_expired);
+    let expired = vec![listed[0].id()];
+    let readiness = orbist_desktop::sources::evaluate_project_readiness(
+        true, 1, 1, &expired, 0, None, false, 1, false,
+    );
+    assert!(!readiness.ok);
+    assert_eq!(
+        readiness.issues[0].kind,
+        orbist_desktop::sources::ProjectReadinessIssueKind::ExpiredCredentials {
+            accounts: vec![listed[0].id()],
+        }
+    );
+    assert_eq!(readiness.issues[0].recovery_target, "accounts");
 }
 
 #[test]

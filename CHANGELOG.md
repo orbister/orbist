@@ -10,6 +10,9 @@
 
 #### Fixes
 
+- Orbist blocks managed agents from using owner privileges directly through their processes, children, tools or connections, but does not isolate programs outside its supervision under the same system user. Callers whose session cannot be confirmed are told to use a system terminal, an SSH session or the Orbist app. Local inspection shows only allowed fields. Agent evidence counts only for a designated command that succeeded, and never cancels an owner's confirmed check. Agents create tasks only in their own project, relaunch only their own children and plan only tasks they direct. Only the Global task the owner gave creates tasks in other projects or adds projects.
+- The service recognizes systemd user sessions and offers recovery advice for unverified launches. Crew steering and assignment follow task delegation. Linux preserves provider exit signals, and only run supervisors reap orphaned processes.
+
 - Independent reviews wait for an eligible account and recheck project access before sending a patch.
 - Delegated work uses its own project account binding. Shared accounts count each workspace run once across restarts.
 
@@ -32,6 +35,8 @@
 - **Manage provider accounts in Settings** — Refresh one account, inspect models, reconnect a login, configure Claude polling and review CLI updates by computer.
 - **See independent quota windows on Accounts and Usage** — Claude session, weekly, Fable weekly and other model windows, Codex duration-classified pools and credits, and Antigravity Gemini/Claude buckets now stay separate from parsing through persistence and display, with extra usage and credit balances kept separate from percentages.
 - **Filter Usage & costs and drill into contributing tasks** — Usage & costs now separates subscription usage, reported API charges and estimates, shares capacity windows with Accounts, applies account, model, project and computer filters to every figure and list, and lets you inspect a contributing task and return with filters preserved.
+- **Skills replace Runbooks with safe dry-run previews** — Runbooks migrate once into skills preserving enabled states (keeping legacy records readable for older peers). View, copy (with duplicate notice instead of a role refusal), create, edit, delete, validate, dry-run preview steps without side effects, and open the skills folder without needing a connected account.
+- **Project readiness validation** — Settings → Projects shows readiness inline, validates folder/repository/account/cap/computer health with one-click recovery actions, and isolates unsaved drafts per project.
 - **Preview and restore appearance defaults** — Settings → Appearance expands the live preview and adds a reversible Restore defaults button that keeps language and sound settings intact. (#296)
 - **Clearer app update status and recovery** — Settings → General clarifies that provider updates live in Accounts, surfaces available updates and restart prompts inline, notes manual downloads when automatic install is unavailable and adds inline Try again and Dismiss controls after failure. (#295)
 - **Import an existing agent-home** — Preview files, profiles, tools and exclusions in Settings → Projects before copying to a new folder.

@@ -152,6 +152,7 @@ impl NetworkGate {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Caller {
     pub(crate) name: String,
+    pub(crate) managed: bool,
     role: Option<Role>,
 }
 
@@ -174,14 +175,17 @@ pub(crate) fn permits(role: Role, request: &Request) -> bool {
 impl Caller {
     #[must_use]
     pub(crate) fn owner() -> Self {
+        orbist_trace::skip!("Pure construction of the local service caller");
         Self {
             name: "owner".into(),
+            managed: false,
             role: None,
         }
     }
 
     #[must_use]
     pub(crate) fn remote(fingerprint: &str, role: Role) -> Self {
+        orbist_trace::skip!("Derive a private remote receipt namespace");
         let digest = Sha256::digest(fingerprint.as_bytes());
         let mut name = if role == Role::Phone {
             String::from("phone-")
@@ -191,6 +195,7 @@ impl Caller {
         name.extend(digest[..12].iter().map(|byte| format!("{byte:02x}")));
         Self {
             name,
+            managed: false,
             role: Some(role),
         }
     }
@@ -217,7 +222,7 @@ impl Caller {
         {
             Ok(Self {
                 name: name.into(),
-                role: None,
+                ..Self::owner()
             })
         } else {
             Err("Unknown caller")
