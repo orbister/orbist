@@ -416,16 +416,34 @@ fn switch_held_account_moves_turn_to_sibling_once_across_restart() -> Result {
         assert!(!can_switch_held(&held, "a"));
         assert!(can_switch_held(&held, "b"));
         register_pool(&mut store, "unrelated", "other")?;
-        assert!(!switch_held_account(&mut store, "task", "unrelated", 12, Vec::new())?);
+        assert!(!switch_held_account(
+            &mut store,
+            "task",
+            "unrelated",
+            12,
+            Vec::new()
+        )?);
         set_account_metric(&mut store, "b", "enabled", "false")?;
-        assert!(!switch_held_account(&mut store, "task", "b", 12, Vec::new())?);
+        assert!(!switch_held_account(
+            &mut store,
+            "task",
+            "b",
+            12,
+            Vec::new()
+        )?);
         assert!(
             assignment(&store, "task")?
                 .ok_or("missing after refusal")?
                 .held
         );
         set_account_metric(&mut store, "b", "enabled", "true")?;
-        assert!(switch_held_account(&mut store, "task", "b", 12, Vec::new())?);
+        assert!(switch_held_account(
+            &mut store,
+            "task",
+            "b",
+            12,
+            Vec::new()
+        )?);
         let after = assignment(&store, "task")?.ok_or("missing after switch")?;
         assert_eq!(after.account.as_deref(), Some("b"));
         assert!(!after.held && !after.cut_off);
@@ -434,7 +452,13 @@ fn switch_held_account_moves_turn_to_sibling_once_across_restart() -> Result {
         assert!(after.turns[0].starts_with("b:"));
     }
     let mut reopened = Store::open(&path)?;
-    assert!(!switch_held_account(&mut reopened, "task", "b", 20, Vec::new())?);
+    assert!(!switch_held_account(
+        &mut reopened,
+        "task",
+        "b",
+        20,
+        Vec::new()
+    )?);
     let after_restart = assignment(&reopened, "task")?.ok_or("missing after restart")?;
     assert_eq!(after_restart.turns.len(), 1);
     Ok(())

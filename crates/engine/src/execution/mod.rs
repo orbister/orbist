@@ -114,8 +114,7 @@ pub use placement::{Machine, Need, Placed, Unplaced, place};
 pub use pools::{
     Assignment, PoolAccount, Window, assignment, available, bind_pool, can_switch_held, cut_off,
     held_assignments, next_turn, pool_account, record_cut_off, record_pushed_limit, record_window,
-    register_pool, release_pool, resume_pools, select_account, set_account_metric,
-    switch_offer,
+    register_pool, release_pool, resume_pools, select_account, set_account_metric, switch_offer,
 };
 pub(crate) use pools::{disarm_switched_pool, fast_failure, resume_pool, switch_held_account};
 pub use profile::{Profile, payload};
