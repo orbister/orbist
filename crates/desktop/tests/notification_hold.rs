@@ -59,7 +59,6 @@ fn arrivals_wait_behind_the_count_while_the_pointer_rests_on_a_button(cx: &mut T
     );
     cx.simulate_mouse_move(point(px(4.), px(300.)), None, Modifiers::default());
     cx.run_until_parked();
-    let _ = seen(cx, "");
     assert!(seen(cx, "Close notification: Saved"));
     assert!(seen(cx, "2 more"));
     press(cx, "alt-t");

@@ -2007,7 +2007,9 @@ impl Shell {
     }
 
     pub fn receive(&mut self, event: Event, cx: &mut Context<Self>) {
+        let previous_urgent = self.inbox.urgent.len();
         self.inbox.receive(event);
+        self.sync_inbox(previous_urgent);
         cx.notify();
     }
 

@@ -113,8 +113,9 @@ fn the_stack_closes_after_more_is_clicked_and_the_pointer_leaves(cx: &mut TestAp
     cx.update(|_, cx| shell.update(cx, |shell, cx| shell.set_notice(Some("Saved".into()), cx)));
     assert_seen(cx, &["1 more"]);
     let more = center_of(cx, "1 more");
-    cx.simulate_mouse_move(more, None, Modifiers::default());
     cx.simulate_click(more, Modifiers::default());
+    cx.simulate_mouse_move(more, None, Modifiers::default());
+    assert_seen(cx, &[CLOSE, "Service stopped"]);
     cx.run_until_parked();
     cx.simulate_mouse_move(point(px(4.), px(300.)), None, Modifiers::default());
     wait(cx, 60);
@@ -138,10 +139,18 @@ fn the_stack_closes_after_alt_t_and_a_click_into_the_composer(cx: &mut TestAppCo
 fn the_first_escape_in_the_composer_is_not_swallowed(cx: &mut TestAppContext) {
     let (shell, cx) = open(cx, FixtureWorkspace::sample());
     cx.update(|_, cx| shell.update(cx, |shell, cx| shell.set_notice(Some("Saved".into()), cx)));
-    let over = center_of(cx, CLOSE);
-    cx.simulate_mouse_move(over, None, Modifiers::default());
-    cx.simulate_mouse_move(point(px(4.), px(300.)), None, Modifiers::default());
+    cx.update(|_, cx| {
+        shell.update(cx, |s, cx| {
+            s.toggle_panel(orbist_desktop::session::Panel::Activity, cx)
+        })
+    });
+    assert_seen(cx, &[CLOSE]);
+    press(cx, "alt-t");
+    common::click(cx, "composer");
+    assert!(composer_focused(&shell, cx));
+    assert!(shell.read_with(cx, |s, _| s.session().panel().is_some()));
     press(cx, "escape");
+    assert!(shell.read_with(cx, |s, _| s.session().panel().is_none()));
     assert!(
         seen(cx, CLOSE),
         "escape left the toast alone and reached the composer"

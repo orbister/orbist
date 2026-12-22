@@ -1,6 +1,6 @@
 mod common;
 
-use common::{MINIMUM_WINDOW, bounds_of, click, laid_out, open, show_settings};
+use common::{MINIMUM_WINDOW, bounds_of, laid_out, open, press, show_settings, tab_to};
 use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext, px, size};
 use orbist_desktop::card::{Card, Chip, primary};
 use orbist_desktop::fixture::FixtureWorkspace;
@@ -24,11 +24,7 @@ fn covered_controls(cx: &mut VisualTestContext, what: &str) -> Vec<String> {
         let _ = laid_out(cx);
     }
     let items: Vec<(String, Bounds<Pixels>)> = laid_out(cx);
-    let Some(panel) = items
-        .iter()
-        .find(|(l, _)| l == "notifications")
-        .map(|(_, b)| *b)
-    else {
+    let Some(panel) = cx.debug_bounds("notifications") else {
         return Vec::new();
     };
     items
@@ -56,6 +52,8 @@ fn every_covering_surface_keeps_the_stack_off_its_controls(cx: &mut TestAppConte
     });
     let (shell, cx) = open(cx, workspace);
     cx.simulate_resize(size(px(MINIMUM_WINDOW.0), px(MINIMUM_WINDOW.1)));
+    let _ = laid_out(cx);
+    assert!(cx.debug_bounds("notifications").is_some());
     let mut found = Vec::new();
     for percent in [100, 150] {
         cx.update(|window, cx| {
@@ -74,14 +72,15 @@ fn every_covering_surface_keeps_the_stack_off_its_controls(cx: &mut TestAppConte
             found.extend(covered_controls(cx, &name));
             let items = laid_out(cx);
             if what == "cards" {
-                let _ = bounds_of(&items, "Got it");
+                let _ = bounds_of(&items, "Got it, ⏎");
             }
             cx.update(|window, cx| shell.update(cx, |s, cx| s.dismiss(window, cx)));
             cx.run_until_parked();
         }
         show_settings(&shell, cx, SettingsTab::Devices);
         found.extend(covered_controls(cx, &format!("settings at {percent}%")));
-        click(cx, "Add a phone");
+        tab_to(cx, "Add a phone");
+        press(cx, "enter");
         found.extend(covered_controls(cx, &format!("dialog at {percent}%")));
         let items = laid_out(cx);
         let _ = bounds_of(&items, "Add a phone: Copy link");

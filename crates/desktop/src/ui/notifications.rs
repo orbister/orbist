@@ -206,7 +206,6 @@ pub(super) struct Stack {
     bell: FocusHandle,
     hovered: bool,
     frozen: Option<usize>,
-    held: bool,
     drag: Option<(usize, gpui::Pixels)>,
     pub(super) composer: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     timer: Option<(Instant, gpui::Task<()>)>,
@@ -231,7 +230,6 @@ impl Stack {
             bell: cx.focus_handle().tab_stop(true),
             hovered: false,
             frozen: None,
-            held: false,
             drag: None,
             composer: std::rc::Rc::default(),
             timer: None,
@@ -466,15 +464,16 @@ impl Shell {
         }
     }
 
-    pub(super) fn sync_notifications(&mut self) {
-        orbist_trace::skip!("Reconciles live conditions without logging private payloads");
+    pub(super) fn sync_inbox(&mut self, previous_urgent: usize) {
+        orbist_trace::skip!("Feed records inbox arrivals in order without logging their contents");
         let stack = &mut self.notifications;
-        for t in &mut stack.feed.entries {
-            t.present = t.source == Source::Message;
-        }
-        if !(self.inbox.digest.is_empty()
-            && self.inbox.backlog.is_empty()
-            && self.inbox.urgent.is_empty())
+        if stack.frozen.is_none()
+            || self.inbox.urgent.len() == previous_urgent
+            || stack
+                .feed
+                .entries
+                .iter()
+                .any(|t| t.source == Source::Summary)
         {
             stack.feed.observe(
                 Source::Summary,
@@ -483,12 +482,23 @@ impl Shell {
                 Topic::Inbox,
             );
         }
-        for (i, fact) in self.inbox.urgent.iter().enumerate() {
+        if let Some(fact) = self.inbox.urgent.get(previous_urgent) {
             stack.feed.observe(
-                Source::Urgent(i),
+                Source::Urgent(previous_urgent),
                 fact.spoken(),
                 Severity::Error,
                 Topic::Inbox,
+            );
+        }
+    }
+
+    pub(super) fn sync_notifications(&mut self) {
+        orbist_trace::skip!("Reconciles live conditions without logging private payloads");
+        let stack = &mut self.notifications;
+        for t in &mut stack.feed.entries {
+            t.present = matches!(
+                t.source,
+                Source::Message | Source::Summary | Source::Urgent(_)
             );
         }
         for notice in self.workspace.notices() {
@@ -585,24 +595,38 @@ impl Shell {
             } else {
                 window.focus_prev(cx);
             }
-        } else if !stack.all && stack.focus.is_focused(window) && matches!(key, "enter" | "space") {
-            if stack.held {
-                return true;
-            }
-            if let Some(t) = stack
-                .feed
-                .entries
-                .iter()
-                .rev()
-                .find(|t| !t.remaining.is_zero())
-            {
-                stack.feed.close(t.id);
-            }
         } else {
             return false;
         }
         cx.notify();
         true
+    }
+
+    fn stack_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("Closing records the notification ID without recording keystrokes");
+        let stack = &mut self.notifications;
+        if !stack.focus.is_focused(window)
+            || !matches!(super::spelled(&event.keystroke).as_str(), "enter" | "space")
+        {
+            return;
+        }
+        cx.stop_propagation();
+        if !event.is_held
+            && let Some(t) = stack
+                .feed
+                .entries
+                .iter()
+                .rev()
+                .find(|t| !t.remaining.is_zero() && released(stack.frozen, t.id))
+        {
+            stack.feed.close(t.id);
+            cx.notify();
+        }
     }
 
     fn notifications_covered(&self) -> bool {
@@ -706,9 +730,7 @@ impl Shell {
             .debug_selector(|| "notifications".to_owned())
             .capture_any_mouse_down(|_, window, _| window.prevent_default())
             .track_focus(&stack.focus)
-            .capture_key_down(cx.listener(|shell, e: &gpui::KeyDownEvent, _, _| {
-                shell.notifications.held = e.is_held;
-            }))
+            .capture_key_down(cx.listener(Self::stack_key_down))
             .tab_group()
             .role(Role::Group)
             .aria_label(tr!("Notifications (Alt+T)"))
