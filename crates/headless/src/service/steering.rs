@@ -176,4 +176,58 @@ mod tests {
             Vec::<String>::new()
         );
     }
+
+    #[test]
+    fn only_the_owners_message_confirms_a_task_without_a_record() {
+        use orbist_domain::projects::NavigationTarget;
+        use orbist_protocol::{Capture, Command, RequestId};
+        let folder = tempfile::tempdir().unwrap();
+        let (mut home, mut service) = open(folder.path());
+        let mut legacy = |id: &str| {
+            let ask = Command::Ask {
+                request: RequestId(id.into()),
+                target: NavigationTarget::Global,
+                capture: Capture::Typed(id.into()),
+            };
+            work::submit(&mut home, crate::view::PRINCIPAL, &ask)
+                .unwrap()
+                .unwrap()
+                .task
+        };
+        let (agent, owned) = (legacy("agent"), legacy("owned"));
+        let steer = |task: &TaskId| LocalRequest::Steer {
+            task: task.0.clone(),
+            message: "continue".into(),
+        };
+        let mut agent_caller = Caller::owner();
+        agent_caller.managed = true;
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        service.handle_as(&mut home, steer(&agent), tx, &agent_caller);
+        assert_eq!(rx.try_recv().unwrap(), LocalReply::Done);
+        assert_eq!(work::owner_given(&home, &agent).unwrap(), None);
+        assert_eq!(
+            call(&mut home, &mut service, steer(&owned)),
+            LocalReply::Done
+        );
+        assert_eq!(
+            work::owner_given(&home, &owned).unwrap(),
+            Some(NavigationTarget::Global)
+        );
+        let submitted = call(
+            &mut home,
+            &mut service,
+            LocalRequest::Submit(Command::Ask {
+                request: RequestId("given".into()),
+                target: NavigationTarget::Global,
+                capture: Capture::Typed("given".into()),
+            }),
+        );
+        let LocalReply::Accepted { task } = submitted else {
+            panic!("{submitted:?}");
+        };
+        assert_eq!(
+            work::owner_given(&home, &TaskId(task)).unwrap(),
+            Some(NavigationTarget::Global)
+        );
+    }
 }

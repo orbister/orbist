@@ -23,9 +23,21 @@ def settings_navigation(page):
     page.click("#open-settings")
     expect(page.locator("#settings-pages > button")).to_have_text([
         "Accounts", "Routing", "Token optimization", "Usage & costs", "Limits & safeguards",
-        "General", "Appearance", "Keyboard", "Panels", "Projects", "Runbooks", "Automation",
+        "General", "Appearance", "Keyboard", "Panels", "Projects", "Skills", "Automation",
         "Devices", "Integrations", "Secrets", "Observe",
     ])
+    page.click('[data-settings-page="runbooks"]')
+    copy = page.get_by_role("button", name="Make your own").first
+    copy.click()
+    expect(page.locator("#skill-status")).to_have_text("Copied as My Rigor levels")
+    copy.click()
+    expect(page.locator("#skill-status")).to_contain_text("already exists")
+    page.fill("#skill-body", "Read {{input}}")
+    page.click("#skill-preview")
+    expect(page.locator("#skill-status")).to_contain_text("Retry preview")
+    page.fill("#skill-sample", "notes")
+    page.click("#skill-preview")
+    expect(page.locator("#skill-status")).to_have_text("Read notes · No side effects ran")
     for key, title in (("routing", "Routing"), ("models", "Token optimization"), ("limits", "Limits & safeguards")):
         page.click(f'[data-settings-page="{key}"]')
         expect(page.locator("#settings-title")).to_have_text(title)
