@@ -225,9 +225,21 @@ On first launch offer GitHub and Google for an Orbist account. Explain encrypted
 | Stack, list, conversation | One card shape in three views behind one switch; the card tools in one row. |
 | File and picture viewer | A full-window overlay that decodes real image files (with Fit and Actual size zoom modes and a filmstrip), or shows `Preview not available · Open file`. |
 
+### Notifications
+
+Close or swipe horizontally to dismiss only that toast. Never run its action or discard work. Give each toast eight visible seconds. Pause while queued, hidden, hovered or focused and resume the remaining time. Arrival leaves typing focus in place.
+
+Anchor the newest toast and additional count above the status bar at right. Hover, focus or activate the count to reveal up to three cards without animation. View all opens overflow. Alt+T focuses notifications. Escape collapses and returns focus.
+
+Pair a check, info circle, warning triangle, error circle or progress pulse with accessible severity, source, title and a wrapping impact sentence. For example, **Claude sign-in expired** means new tasks on this computer cannot use that account. Explain account changes for running tasks. Keep safe diagnostics behind Details. Announce each event once, politely except for urgent failures. Exclude keys, private URLs and message bodies from history, announcements and traces.
+
+The title-bar bell shows unread count. Open it with the keyboard or choose View all. Alt+T opens history when the stack is empty. Keep the latest 50 session entries, newest first, with time, severity, source, repeat count and available actions. Filter by read status, toggle individual entries or mark all read. Group repeats by event and target. Update progress in place and retire actions on resolution.
+
+Pin unresolved service problems and unsent messages above recent entries, even after eviction. Reading, dismissal and expiry leave recovery and confirmations intact. In [the preview](orbist.html), search for **Simulate notification burst**, **Simulate tailnet failure** or **Simulate unsent write**. Reload clears the preview session.
+
 ### Service notice
 
-The window reads from the Orbist service on this computer and says when it cannot. The notice sits in the notice strip, above the status bar at the right, in ember, and never blocks the window.
+The window reads from the Orbist service on this computer and says when it cannot. Show failures in the notification stack and keep recovery available from the bell.
 
 | State | Words | Actions |
 | --- | --- | --- |
@@ -235,7 +247,7 @@ The window reads from the Orbist service on this computer and says when it canno
 | Disconnected | The Orbist service stopped. Reconnecting… | none; it reconnects or restarts on its own |
 | Restarting | Restarting the Orbist service… | none |
 | Tailnet fallback | Could not join your tailnet: the reason. Running on this computer only. | Retry |
-| Unsent write | Not sent: the words | Retry, Copy, Discard; one write at a time, kept until retried or discarded |
+| Unsent write | Message not sent · Retry, copy or discard your pending message. | Retry, Copy, Discard; one write at a time, kept until retried or discarded |
 
 **Confirmation.** An action that would interrupt running work asks first, in the place it was pressed: one sentence that names what will pause, the action that goes ahead and the one that keeps things as they are. Retry and Pause and retry carry the Alt+R keycap (⌥R on macOS). With no work running it acts at once. Retry with work running reads "Retrying restarts the service and pauses this work until it is back: …" with Pause and retry and Keep running.
 

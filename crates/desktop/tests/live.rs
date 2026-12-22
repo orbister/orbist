@@ -202,6 +202,23 @@ fn each_first_mate_keeps_its_own_draft_session_and_place(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn closing_the_newest_notice_reveals_the_previous_notice(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.set_notice(Some("First notice".to_owned()), cx);
+            shell.set_notice(Some("Second notice".to_owned()), cx);
+        });
+    });
+    assert_seen(cx, &["Second notice"]);
+    click(cx, "Close notification: Second notice");
+    assert_seen(cx, &["First notice"]);
+}
+
+#[gpui::test]
 fn a_notice_opens_its_card_and_the_answer_records_the_update_seen(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let first = home(folder.path());

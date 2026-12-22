@@ -123,6 +123,7 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .flex_none()
         .items_center()
         .gap(px(4.0))
+        .child(shell.notification_bell(cx))
         .child(shell.toolbar.button(Menu::Motion, cx))
         .child(shell.toolbar.button(Menu::Keys, cx))
         .child(
@@ -366,6 +367,8 @@ fn rail_button(
     Some(item.into_any_element())
 }
 
+pub(super) const RAIL_WIDTH: f32 = 44.0;
+
 fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Pure right rail rendering of crew grouped by state");
     let crew = shell
@@ -380,8 +383,11 @@ fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         (CrewState::Blocked, tr!("Blocked")),
         (CrewState::Landed, tr!("Landed")),
     ];
+    super::probe::note("crew-rail");
     let mut rail = div()
-        .w(size_of(44.0))
+        .id("crew-rail")
+        .debug_selector(|| "crew-rail".to_owned())
+        .w(size_of(RAIL_WIDTH))
         .h_full()
         .flex_none()
         .border_l_1()
@@ -517,6 +523,7 @@ fn account_menu(shell: &Shell, provider: Provider, cx: &mut Context<Shell>) -> O
 }
 
 pub fn status_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Pure status bar rendering of already-recorded state");
     let branch = shell
         .workspace
         .first_mate(shell.session.active())
@@ -585,13 +592,19 @@ pub fn status_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         control(
             "computer",
             Role::Label,
-            tr!("Computer {a0}", a0 = shell.workspace.computer()),
+            tr!(
+                "Computer {a0}",
+                a0 = super::notifications::device_label(shell.workspace.computer())
+            ),
         )
         .flex()
         .items_center()
         .gap(px(6.0))
         .child(dot(theme::accent(), 6.0))
-        .child(mono(shell.workspace.computer().to_owned(), 11.0)),
+        .child(mono(
+            super::notifications::device_label(shell.workspace.computer()),
+            11.0,
+        )),
     );
     let right = div().flex().items_center().gap(px(16.0)).children(
         shell

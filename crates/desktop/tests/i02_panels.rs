@@ -100,7 +100,7 @@ fn independent_rails_follow_window_size_and_keep_the_conversation(cx: &mut TestA
         for (width, height) in [(1440., 900.), (960., 640.)] {
             cx.simulate_resize(size(px(width), px(height)));
             assert!(seen(cx, "Activity"));
-            let composer = cx.debug_bounds("stage-composer").expect("composer");
+            let composer = cx.debug_bounds("composer").expect("composer");
             let input = cx.debug_bounds("composer-input").expect("input");
             assert!(
                 composer.left() >= px(0.)
@@ -316,7 +316,7 @@ fn german_shell_at_150_percent_and_1000px_keeps_composer_and_settings(cx: &mut T
                 .map(|(_, bounds)| *bounds)
         };
         let settings = find(&settings_label);
-        let composer = cx.debug_bounds("stage-composer");
+        let composer = cx.debug_bounds("composer");
         let input = find("composer-input");
         let dictation = find("In der Cloud aufzeichnen");
         if let Some(s) = settings {

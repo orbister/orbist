@@ -2,8 +2,8 @@ use crate::card::{Card, StepState};
 use crate::cases::crew_card;
 use crate::fixture_settings::FixtureSettings;
 use crate::model::{
-    CrewState, Crewmate, Event, FirstMate, PlanStep, PodSize, Provider, Quota, ServiceNotice,
-    Speaker, StoreRecovery, Turn, Workspace,
+    CrewState, Crewmate, Event, FirstMate, Notice, PlanStep, PodSize, Provider, Quota,
+    ServiceNotice, Speaker, StoreRecovery, Turn, Unsent, Workspace,
 };
 use crate::sources::SettingsSources;
 
@@ -12,7 +12,10 @@ pub struct FixtureWorkspace {
     quotas: Vec<Quota>,
     needs_first_run: bool,
     pub(crate) desktop_key: Option<String>,
-    service: Option<ServiceNotice>,
+    service: std::cell::RefCell<Option<ServiceNotice>>,
+    unsent: std::cell::RefCell<Option<Unsent>>,
+    notices: Vec<Notice>,
+    pub log: std::cell::RefCell<Vec<String>>,
     store_recovery: Option<StoreRecovery>,
     pub recovery_opened_folder: std::cell::Cell<bool>,
     pub recovery_restored_backup: std::cell::RefCell<Option<String>>,
@@ -284,7 +287,10 @@ impl FixtureWorkspace {
             ],
             needs_first_run: false,
             desktop_key: None,
-            service: None,
+            service: std::cell::RefCell::new(None),
+            unsent: std::cell::RefCell::new(None),
+            notices: Vec::new(),
+            log: std::cell::RefCell::default(),
             store_recovery: None,
             recovery_opened_folder: std::cell::Cell::new(false),
             recovery_restored_backup: std::cell::RefCell::new(None),
@@ -348,10 +354,26 @@ impl FixtureWorkspace {
 
     #[must_use]
     pub fn with_service(self, service: ServiceNotice) -> Self {
+        orbist_trace::skip!("Fixture builder for a service notice");
         Self {
-            service: Some(service),
+            service: std::cell::RefCell::new(Some(service)),
             ..self
         }
+    }
+
+    #[must_use]
+    pub fn with_unsent(self, unsent: Unsent) -> Self {
+        orbist_trace::skip!("Fixture builder for one unsent message");
+        Self {
+            unsent: std::cell::RefCell::new(Some(unsent)),
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn with_notices(self, notices: Vec<Notice>) -> Self {
+        orbist_trace::skip!("Fixture builder for card notices");
+        Self { notices, ..self }
     }
 
     #[must_use]
@@ -442,7 +464,42 @@ impl Workspace for FixtureWorkspace {
     }
 
     fn service(&self) -> Option<ServiceNotice> {
-        self.service.clone()
+        orbist_trace::skip!("Reads the fixture service notice");
+        self.service.borrow().clone()
+    }
+
+    fn retry_service(&self) {
+        orbist_trace::skip!("Fixture records the retry and the service comes back");
+        self.log.borrow_mut().push("retry".to_owned());
+        self.service.take();
+    }
+
+    fn unsent(&self) -> Option<Unsent> {
+        orbist_trace::skip!("Reads the fixture outbox");
+        self.unsent.borrow().clone()
+    }
+
+    fn resend(&self, key: &str) {
+        orbist_trace::skip!("Fixture records the resend and empties the outbox");
+        self.log.borrow_mut().push(format!("resend {key}"));
+        self.unsent.take();
+    }
+
+    fn discard(&self, key: &str) {
+        orbist_trace::skip!("Fixture records the discard and empties the outbox");
+        self.log.borrow_mut().push(format!("discard {key}"));
+        self.unsent.take();
+    }
+
+    fn notices(&self) -> Vec<Notice> {
+        orbist_trace::skip!("Reads fixture card notices");
+        self.notices.clone()
+    }
+
+    fn follow(&self, notice: &str) -> Option<(String, String)> {
+        orbist_trace::skip!("Fixture records the followed notice");
+        self.log.borrow_mut().push(format!("follow {notice}"));
+        None
     }
 
     fn store_recovery(&self) -> Option<StoreRecovery> {

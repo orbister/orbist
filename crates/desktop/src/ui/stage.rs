@@ -242,6 +242,7 @@ fn needs_you_badge(key: &str, diameter: f32) -> AnyElement {
     .whitespace_nowrap()
     .px(px(6.0))
     .py(px(1.5))
+    .whitespace_nowrap()
     .rounded(px(999.0))
     .bg(theme::raised())
     .border_1()
@@ -604,14 +605,31 @@ fn composer(
         .shadow(glow(theme::accent_glow().opacity(0.12), 10.0))
         .child(mark(provider, false, 14.0, theme::accent()))
     });
+    let room = shell.notifications.composer.clone();
+    let watcher = cx.entity().downgrade();
+    super::probe::note("composer");
     div()
-        .debug_selector(|| "stage-composer".to_owned())
+        .id("composer")
+        .debug_selector(|| "composer".to_owned())
+        .relative()
         .flex_none()
         .w_full()
         .min_h(size_of(42.0))
         .py(px(5.0))
         .flex_wrap()
         .rounded(px(22.0))
+        .child(
+            canvas(
+                move |bounds, _, cx| {
+                    if room.replace(Some(bounds)) != Some(bounds) {
+                        watcher.update(cx, |_, cx| cx.notify()).ok();
+                    }
+                },
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        )
         .border_1()
         .border_color(theme::hairline_strong())
         .bg(theme::composer())

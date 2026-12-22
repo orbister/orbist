@@ -162,6 +162,31 @@ pub fn click(cx: &mut VisualTestContext, label: &str) {
     cx.run_until_parked();
 }
 
+pub fn a11y_tree(cx: &mut VisualTestContext) -> serde_json::Value {
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let tree = cx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("accessibility tree");
+    serde_json::from_str(&tree).expect("valid tree")
+}
+
+pub fn count_labelled(cx: &mut VisualTestContext, label: &str) -> usize {
+    let tree = a11y_tree(cx);
+    tree["nodes"].as_object().map_or(0, |nodes| {
+        nodes
+            .values()
+            .filter(|node| node["aria"]["label"].as_str() == Some(label))
+            .count()
+    })
+}
+
+pub fn focused_node(cx: &mut VisualTestContext) -> Option<(String, String)> {
+    let tree = a11y_tree(cx);
+    let id = tree["gpui_focus"].as_str()?;
+    let label = tree["nodes"][id]["aria"]["label"].as_str()?;
+    Some((id.to_owned(), label.to_owned()))
+}
+
 pub fn tab_to(cx: &mut VisualTestContext, wanted: &str) {
     cx.simulate_accessibility_activation();
     let reached = (0..160).any(|_| {
