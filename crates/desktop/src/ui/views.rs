@@ -529,6 +529,7 @@ fn activity_panel(shell: &Shell, mut card: gpui::Stateful<gpui::Div>) -> gpui::S
 }
 
 fn event_rail(events: Vec<Event>) -> gpui::Div {
+    orbist_trace::skip!("Render activity event rows");
     let rows = events.into_iter().enumerate().map(|(index, event)| {
         let Event {
             key,

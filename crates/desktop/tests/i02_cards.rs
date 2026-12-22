@@ -866,6 +866,82 @@ fn held_shortcuts_are_delayed_exact_and_follow_remaps(cx: &mut TestAppContext) {
     assert_eq!(shell.read_with(cx, Shell::composer_text), "");
 }
 
+#[test]
+fn keycap_and_label_format_both_platforms() {
+    use orbist_desktop::keys::{keycap_for_platform, labelled};
+    assert_eq!(keycap_for_platform("alt-b", false), "Alt+B");
+    assert_eq!(keycap_for_platform("alt-m", false), "Alt+M");
+    assert_eq!(keycap_for_platform("alt-b", true), "⌥B");
+    assert_eq!(keycap_for_platform("alt-m", true), "⌥M");
+    assert_eq!(
+        labelled("Abandon recording", &keycap_for_platform("alt-b", false)),
+        "Abandon recording, Alt+B"
+    );
+    assert_eq!(
+        labelled("Abandon recording", &keycap_for_platform("alt-b", true)),
+        "Abandon recording, ⌥B"
+    );
+    assert_eq!(
+        labelled("Talk", &keycap_for_platform("alt-m", false)),
+        "Talk, Alt+M"
+    );
+    assert_eq!(
+        labelled("Talk", &keycap_for_platform("alt-m", true)),
+        "Talk, ⌥M"
+    );
+}
+
+#[test]
+fn reserved_keys_are_rejected_and_cleaned_on_load() {
+    let mut map = Keymap::default();
+    assert_eq!(map.record(Command::Search, "alt-m"), Err(Command::Talk));
+    assert_eq!(map.record(Command::Search, "alt-b"), Err(Command::Abandon));
+    for digit in 1..=9 {
+        let stroke = format!("alt-{digit}");
+        assert_eq!(map.record(Command::Search, &stroke), Err(Command::Cards));
+    }
+    assert_eq!(map.record(Command::Search, "alt-0"), Ok(()));
+
+    let saved = r#"{
+        "Search": "alt-m",
+        "Board": "alt-b",
+        "Cards": "alt-1",
+        "Settings": "alt-9",
+        "FindTask": "alt-y",
+        "Talk": null,
+        "Abandon": "alt-z"
+    }"#;
+    let loaded: Keymap = serde_json::from_str(saved).expect("valid saved keymap");
+    assert_eq!(
+        loaded.keystroke(Command::Search).as_deref(),
+        Some(Command::Search.default_keystroke())
+    );
+    assert_eq!(
+        loaded.keystroke(Command::Board).as_deref(),
+        Some(Command::Board.default_keystroke())
+    );
+    assert_eq!(
+        loaded.keystroke(Command::Cards).as_deref(),
+        Some(Command::Cards.default_keystroke())
+    );
+    assert_eq!(
+        loaded.keystroke(Command::Settings).as_deref(),
+        Some(Command::Settings.default_keystroke())
+    );
+    assert_eq!(
+        loaded.keystroke(Command::FindTask).as_deref(),
+        Some("alt-y")
+    );
+    assert_eq!(
+        loaded.keystroke(Command::Talk).as_deref(),
+        Some(Command::Talk.default_keystroke())
+    );
+    assert_eq!(
+        loaded.keystroke(Command::Abandon).as_deref(),
+        Some(Command::Abandon.default_keystroke())
+    );
+}
+
 #[gpui::test]
 fn badges_clear_on_early_release_blur_dispatch_and_reject_ctrl_alt(cx: &mut TestAppContext) {
     let (_shell, cx) = open(cx, FixtureWorkspace::every_state());

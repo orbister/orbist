@@ -1157,6 +1157,7 @@ fn conversation(shell: &Shell, cards: &[Card], cx: &mut Context<Shell>) -> gpui:
 }
 
 fn put_every(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> {
+    orbist_trace::skip!("Render put-all-aside button using the current keymap");
     button("put-every", shell.keymap.label(Command::PutAllAside))
         .h(px(26.0))
         .px(px(10.0))

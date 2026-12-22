@@ -35,6 +35,7 @@ const CHOICES: [(&str, &str, &str); 3] = [
 ];
 
 fn choices(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render first-run computer choices using the current Open binding");
     let cards = CHOICES
         .into_iter()
         .enumerate()
@@ -108,6 +109,7 @@ fn choices(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 fn check_again(shell: &Shell) -> gpui::Stateful<gpui::Div> {
+    orbist_trace::skip!("Render sign-in retry hint using the current Open binding");
     let open = shell.keymap.keycap(Command::Open);
     control(
         "check-again",
@@ -265,6 +267,7 @@ fn aside(title: &'static str, card: AnyElement) -> AnyElement {
 }
 
 fn sign_in(shell: &Shell) -> AnyElement {
+    orbist_trace::skip!("Render sign-in aside card using the current keymap");
     let chips = Provider::ALL.map(|provider| {
         control(
             gpui::SharedString::from(format!("agent-{}", provider.name())),
@@ -350,6 +353,7 @@ fn mono_back() -> gpui::Div {
 }
 
 pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render first-run setup screen");
     let mark = control("first-mate", Role::Image, tr!("First mate"))
         .size(px(200.0))
         .rounded_full()

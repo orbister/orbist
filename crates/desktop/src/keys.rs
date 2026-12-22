@@ -134,6 +134,7 @@ pub fn keycap_for_platform(keystroke: &str, mac: bool) -> String {
 
 #[must_use]
 pub fn keycap_for(keystroke: &str) -> String {
+    orbist_trace::skip!("Delegates to platform keycap formatter");
     keycap_for_platform(keystroke, cfg!(target_os = "macos"))
 }
 
@@ -363,87 +364,6 @@ fn key_conflict_blocks_reserved_and_voice_commands() {
             _ => Some(Command::Talk),
         }
     );
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn keycap_and_label_format_both_platforms() {
-        assert_eq!(keycap_for_platform("alt-b", false), "Alt+B");
-        assert_eq!(keycap_for_platform("alt-m", false), "Alt+M");
-        assert_eq!(keycap_for_platform("alt-b", true), "⌥B");
-        assert_eq!(keycap_for_platform("alt-m", true), "⌥M");
-        assert_eq!(
-            labelled("Abandon recording", &keycap_for_platform("alt-b", false)),
-            "Abandon recording, Alt+B"
-        );
-        assert_eq!(
-            labelled("Abandon recording", &keycap_for_platform("alt-b", true)),
-            "Abandon recording, ⌥B"
-        );
-        assert_eq!(
-            labelled("Talk", &keycap_for_platform("alt-m", false)),
-            "Talk, Alt+M"
-        );
-        assert_eq!(
-            labelled("Talk", &keycap_for_platform("alt-m", true)),
-            "Talk, ⌥M"
-        );
-    }
-
-    #[test]
-    fn reserved_keys_are_rejected_and_cleaned_on_load() {
-        let mut map = Keymap::default();
-        assert_eq!(map.record(Command::Search, "alt-m"), Err(Command::Talk));
-        assert_eq!(map.record(Command::Search, "alt-b"), Err(Command::Abandon));
-        for digit in 1..=9 {
-            let stroke = format!("alt-{digit}");
-            assert!(is_reserved_stroke(&stroke), "{stroke}");
-            assert_eq!(map.record(Command::Search, &stroke), Err(Command::Cards));
-        }
-        assert!(!is_reserved_stroke("alt-0"));
-
-        let saved = r#"{
-            "Search": "alt-m",
-            "Board": "alt-b",
-            "Cards": "alt-1",
-            "Settings": "alt-9",
-            "FindTask": "alt-y",
-            "Talk": null,
-            "Abandon": "alt-z"
-        }"#;
-        let loaded: Keymap = serde_json::from_str(saved).expect("valid saved keymap");
-        assert_eq!(
-            loaded.keystroke(Command::Search).as_deref(),
-            Some(Command::Search.default_keystroke())
-        );
-        assert_eq!(
-            loaded.keystroke(Command::Board).as_deref(),
-            Some(Command::Board.default_keystroke())
-        );
-        assert_eq!(
-            loaded.keystroke(Command::Cards).as_deref(),
-            Some(Command::Cards.default_keystroke())
-        );
-        assert_eq!(
-            loaded.keystroke(Command::Settings).as_deref(),
-            Some(Command::Settings.default_keystroke())
-        );
-        assert_eq!(
-            loaded.keystroke(Command::FindTask).as_deref(),
-            Some("alt-y")
-        );
-        assert_eq!(
-            loaded.keystroke(Command::Talk).as_deref(),
-            Some(Command::Talk.default_keystroke())
-        );
-        assert_eq!(
-            loaded.keystroke(Command::Abandon).as_deref(),
-            Some(Command::Abandon.default_keystroke())
-        );
-    }
 }
 
 pub(crate) fn editor_navigation(stroke: &str) -> bool {

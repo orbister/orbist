@@ -28,6 +28,7 @@ const TABS: [&str; 7] = [
 ];
 
 fn close(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render stage close button using the current Dismiss binding");
     button("close-stage", shell.keymap.label(Command::Dismiss))
         .p(px(4.0))
         .child(icon("close", 14.0, theme::muted()))
@@ -317,6 +318,7 @@ fn view_tabs(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -> An
 }
 
 fn board_header(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render task board header without mutating workspace state");
     let total = members.len();
     div()
         .flex()
@@ -2258,6 +2260,7 @@ fn viewer_top(
     from: &str,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    orbist_trace::skip!("Render viewer toolbar using the current keymap");
     let zoom = tr!("Zoom {a0}%", a0 = shell.zoom);
     let zoom_by = |delta: i16| {
         cx.listener(move |shell, _, _, cx| {

@@ -612,7 +612,8 @@ fn composer(
         .into_any_element()
 }
 
-fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
+fn summary(shell: &Shell, crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render crew summary card using the current keymap");
     let color = state_color(crew.state);
     let steps = (0..crew.steps_total).map(|step| {
         let fill = if step < crew.steps_done {
@@ -862,7 +863,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .justify_center()
         .child(stage)
         .children(pinned_notes_layer(&pinned_notes, cx))
-        .children(chosen.map(|crew| summary(&crew, cx)))
+        .children(chosen.map(|crew| summary(shell, &crew, cx)))
         .into_any_element()
 }
 
