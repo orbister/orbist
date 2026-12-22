@@ -1,4 +1,5 @@
 mod operation;
+pub mod pairing;
 
 pub use operation::{Grant, Lifetime, Operation, Outdated, Review, decide};
 

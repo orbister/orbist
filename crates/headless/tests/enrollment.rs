@@ -1143,23 +1143,24 @@ fn live_lan_codes_pair_two_workers_once_without_offer_secrets_in_argv() -> anyho
     home.line_starting("listening ");
     let run = |name: &str, code: &str| -> anyhow::Result<Output> {
         let mut worker = headless();
-        worker.args(["worker", "--join", code]);
+        worker.args(["worker", "--join", "-"]);
         let argv: Vec<_> = worker.get_args().collect();
-        assert_eq!(argv, ["worker", "--join", code]);
+        assert_eq!(argv, ["worker", "--join", "-"]);
         let payload = URL_SAFE_NO_PAD.decode(code.strip_prefix("L.").unwrap())?;
         assert_eq!(payload.len(), 22);
         assert_eq!(payload[18..], [127, 0, 0, 1]);
         assert!(code.parse::<orbist_protocol::PairingOffer>().is_err());
-        Ok(worker
+        worker
             .args(["--once", "--state"])
             .arg(dir.path().join(name))
             .arg("--confine-programs")
-            .arg(dir.path())
-            .output()?)
+            .arg(dir.path());
+        piped(worker, code)
     };
     for name in ["one", "two"] {
         home.line_starting("████");
-        let code = home.line_starting("orbist worker --join ");
+        assert_eq!(home.line_starting("orbist worker --join "), "-");
+        let code = home.line_starting("Pairing code: ");
         let output = run(name, &code)?;
         assert!(output.status.success(), "{output:?}");
         assert!(String::from_utf8_lossy(&output.stdout).contains("enrolled"));
@@ -1169,5 +1170,328 @@ fn live_lan_codes_pair_two_workers_once_without_offer_secrets_in_argv() -> anyho
         assert!(!replay.status.success());
         assert!(String::from_utf8_lossy(&replay.stderr).contains("used pairing code"));
     }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn desktop_invitation(
+    client: &mut support::Client,
+    fingerprint: &str,
+) -> orbist_protocol::fleet::PairingView {
+    use orbist_protocol::{LocalReply, LocalRequest, cloud::Profile};
+    let reply = client.call(&LocalRequest::AuthorizeDevice {
+        name: "builder.local".to_owned(),
+        profile: Profile::Worker,
+        address: Some("127.0.0.1:7777".to_owned()),
+        fingerprint: Some(fingerprint.to_owned()),
+    });
+    let LocalReply::Pairing(view) = reply else {
+        panic!("desktop authorization failed")
+    };
+    *view
+}
+
+#[cfg(unix)]
+fn desktop_join(state: &Path, command: &str, code: &str) -> anyhow::Result<Output> {
+    let args = command.strip_prefix("orbist --headless ").unwrap();
+    assert_eq!(args, "worker --join -");
+    let mut worker = headless();
+    worker
+        .env("ORBIST_TRACE_DIR", state.parent().unwrap().join("traces"))
+        .arg("--debug")
+        .args(args.split_ascii_whitespace())
+        .args(["--once", "--state"])
+        .arg(state)
+        .arg("--confine-programs")
+        .arg(state.parent().unwrap());
+    piped(worker, code)
+}
+
+#[cfg(unix)]
+fn check_pairing_traces(trace: &Path, code: &str) -> anyhow::Result<()> {
+    let traces = fs::read_dir(trace)?.collect::<Result<Vec<_>, _>>()?;
+    assert!(!traces.is_empty());
+    for trace in traces {
+        assert!(
+            !fs::read(trace.path())?
+                .windows(code.len())
+                .any(|w| w == code.as_bytes())
+        );
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+#[allow(clippy::too_many_lines)]
+fn desktop_code_is_ephemeral_and_only_the_selected_worker_enrolls() -> anyhow::Result<()> {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use orbist_protocol::{LocalRequest, fleet::PairingStatus};
+    let dir = tempfile::tempdir()?;
+    let worker = dir.path().join("worker");
+    let pin = orbist_headless::desktop_key(&worker)?;
+    let state = dir.path().join("desk");
+    let mut command = headless();
+    let trace = dir.path().join("traces");
+    let log = dir.path().join("service.log");
+    let mut running = command
+        .env("ORBIST_TRACE_DIR", &trace)
+        .args([
+            "--debug",
+            "coordinator",
+            "--node",
+            "loopback",
+            "--name",
+            "desk",
+        ])
+        .args(["--tailnet", "acme", "--port", "0", "--state"])
+        .arg(&state)
+        .arg("--confine-programs")
+        .arg(dir.path())
+        .stdout(Stdio::piped())
+        .stderr(fs::File::create(&log)?)
+        .spawn()?;
+    let output = running.stdout.take().unwrap();
+    let mut home = monitor(running, output);
+    home.line_starting("listening ");
+    let mut client = support::Client::connect(&state);
+    let offer = desktop_invitation(&mut client, &pin);
+    assert!(offer.join_command.ends_with("--join -"));
+    let data = serde_json::to_value(&offer)?;
+    let code = data["join_code"].as_str().unwrap();
+    assert!(code.starts_with("L."));
+    assert!(!offer.join_command.contains(code));
+    let view = client.view_after(&LocalRequest::View);
+    assert!(!serde_json::to_string(&view)?.contains(code));
+    let payload = URL_SAFE_NO_PAD.decode(code.strip_prefix("L.").unwrap())?;
+    let listener_addr = SocketAddr::from((
+        [127, 0, 0, 1],
+        u16::from_be_bytes([payload[16], payload[17]]),
+    ));
+    let stalled = std::net::TcpStream::connect(listener_addr)?;
+    stalled.set_nonblocking(true)?;
+    let impostor = dir.path().join("impostor");
+    let wrong = desktop_join(&impostor, &offer.join_command, code)?;
+    assert!(!wrong.status.success());
+    assert_eq!(
+        stalled.peek(&mut [0]).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    let grouped = orbist_policy::pairing::group_fingerprint(&pin, 12);
+    let mut worker_cmd = headless();
+    worker_cmd
+        .env("ORBIST_TEST_HEARTBEAT_MS", "500")
+        .env("ORBIST_TRACE_DIR", &trace)
+        .args(["--debug", "worker", "--join", "-", "--state"])
+        .arg(&worker)
+        .arg("--confine-programs")
+        .arg(dir.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut worker_child = worker_cmd.spawn()?;
+    {
+        use std::io::Write as _;
+        worker_child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(format!("{code}\n").as_bytes())?;
+    }
+    let worker_out = worker_child.stdout.take().unwrap();
+    let worker_err = worker_child.stderr.take().unwrap();
+    let mut worker_proc = monitor(worker_child, worker_out);
+    let worker_stderr = Arc::new(std::sync::Mutex::new(String::new()));
+    let worker_stderr_copy = Arc::clone(&worker_stderr);
+    worker_proc.readers.push(std::thread::spawn(move || {
+        for line in BufReader::new(worker_err).lines().map_while(Result::ok) {
+            let mut buf = worker_stderr_copy.lock().unwrap();
+            buf.push_str(&line);
+            buf.push('\n');
+        }
+    }));
+    worker_proc.line_starting("enrolled");
+    assert_eq!(home.line_starting("session builder.local: "), "ok");
+    let worker_err_text = worker_stderr.lock().unwrap().clone();
+    assert!(
+        worker_err_text.contains(&grouped),
+        "expected grouped fingerprint {grouped:?} in {worker_err_text:?}"
+    );
+    assert!(
+        std::net::TcpStream::connect(listener_addr).is_err(),
+        "pairing listener must close after the code is used"
+    );
+    assert!(
+        !desktop_join(&worker, &offer.join_command, code)?
+            .status
+            .success()
+    );
+    let paired = client
+        .view_after(&LocalRequest::View)
+        .fleet
+        .pairing
+        .unwrap();
+    assert_eq!(paired.status, PairingStatus::Paired);
+    assert_eq!(paired.join_command, "");
+    let saved_port: serde_json::Value =
+        serde_json::from_slice(&fs::read(state.join("pairing-worker-port.json"))?)?;
+    let worker_port_addr: SocketAddr = saved_port["address"].as_str().unwrap().parse()?;
+    assert_eq!(
+        client.call(&LocalRequest::Shutdown),
+        orbist_protocol::LocalReply::Done
+    );
+    assert!(home.child.wait()?.success());
+    drop(home);
+
+    let mut restart = coordinator(&state, &[]);
+    restart.line_starting("listening ");
+    assert_eq!(restart.line_starting("session builder.local: "), "ok");
+
+    let mut restarted_client = support::Client::connect(&state);
+    let cloud_view = restarted_client
+        .view_after(&LocalRequest::View)
+        .cloud
+        .unwrap();
+    let offline_reply = restarted_client.call(
+        &LocalRequest::SetNetworkMode(orbist_protocol::cloud::Change::new(
+            &cloud_view,
+            orbist_protocol::cloud::NetworkMode::Offline,
+        ))
+        .keyed("pairing-offline".into()),
+    );
+    let orbist_protocol::LocalReply::Cloud(offline_view) = offline_reply else {
+        panic!("expected cloud view after offline: {offline_reply:?}");
+    };
+    assert!(std::net::TcpStream::connect(worker_port_addr).is_err());
+    assert_eq!(
+        offline_view.network,
+        orbist_protocol::cloud::NetworkMode::Offline
+    );
+    let current = restarted_client
+        .view_after(&LocalRequest::View)
+        .cloud
+        .unwrap();
+    assert_eq!(current.network, offline_view.network);
+    let online_reply = restarted_client.call(
+        &LocalRequest::SetNetworkMode(orbist_protocol::cloud::Change::new(
+            &current,
+            orbist_protocol::cloud::NetworkMode::Online,
+        ))
+        .keyed("pairing-online".into()),
+    );
+    assert!(matches!(
+        online_reply,
+        orbist_protocol::LocalReply::Cloud(_)
+    ));
+    assert_eq!(restart.line_starting("session builder.local: "), "ok");
+
+    assert_eq!(
+        restarted_client.call(&LocalRequest::RevokePairing {
+            target: "builder.local".to_owned(),
+        }),
+        orbist_protocol::LocalReply::Done
+    );
+    let live_revoke_until = Instant::now() + Duration::from_millis(1600);
+    while let Some(remaining) = live_revoke_until.checked_duration_since(Instant::now()) {
+        match restart.lines.as_ref().unwrap().recv_timeout(remaining) {
+            Ok(line) => {
+                assert!(
+                    !line.starts_with("session builder.local: ok"),
+                    "revoked worker must not reconnect before restart: {line}"
+                );
+            }
+            Err(
+                std::sync::mpsc::RecvTimeoutError::Timeout
+                | std::sync::mpsc::RecvTimeoutError::Disconnected,
+            ) => break,
+        }
+    }
+    assert_eq!(
+        restarted_client.call(&LocalRequest::Shutdown),
+        orbist_protocol::LocalReply::Done
+    );
+    assert!(restart.child.wait()?.success());
+    drop(restart);
+
+    let mut after_revoke = coordinator(&state, &[]);
+    after_revoke.line_starting("listening ");
+    let mut after_client = support::Client::connect(&state);
+    let restored = after_client.view_after(&LocalRequest::View);
+    assert!(!serde_json::to_string(&restored)?.contains(code));
+    assert_eq!(
+        restored.fleet.pairing.unwrap().status,
+        PairingStatus::Revoked
+    );
+    assert!(
+        after_revoke.child.try_wait()?.is_none(),
+        "coordinator stays healthy"
+    );
+    let wait_until = Instant::now() + Duration::from_secs(3);
+    while let Some(remaining) = wait_until.checked_duration_since(Instant::now()) {
+        match after_revoke.lines.as_ref().unwrap().recv_timeout(remaining) {
+            Ok(line) => {
+                assert!(
+                    !line.starts_with("session builder.local: ok"),
+                    "revoked worker must not reconnect after restart: {line}"
+                );
+            }
+            Err(
+                std::sync::mpsc::RecvTimeoutError::Timeout
+                | std::sync::mpsc::RecvTimeoutError::Disconnected,
+            ) => break,
+        }
+    }
+    drop(worker_proc);
+    let _ = after_client.call(&LocalRequest::Shutdown);
+    drop(after_revoke);
+
+    check_pairing_traces(&trace, code)?;
+    for bytes in [
+        fs::read(state.join("orbist.redb"))?,
+        fs::read(log)?,
+        worker_err_text.into_bytes(),
+        wrong.stdout,
+        wrong.stderr,
+    ] {
+        assert!(!bytes.windows(code.len()).any(|w| w == code.as_bytes()));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn desktop_cancel_closes_the_listener_even_with_an_unfinished_handshake() -> anyhow::Result<()> {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use orbist_protocol::{LocalReply, LocalRequest};
+    let dir = tempfile::tempdir()?;
+    let state = dir.path().join("desk");
+    let home = coordinator(&state, &[]);
+    home.line_starting("listening ");
+    let mut client = support::Client::connect(&state);
+    let pin = orbist_headless::desktop_key(&dir.path().join("worker"))?;
+    let offer = desktop_invitation(&mut client, &pin);
+    let data = serde_json::to_value(&offer)?;
+    let code = data["join_code"].as_str().unwrap();
+    let payload = URL_SAFE_NO_PAD.decode(code.strip_prefix("L.").unwrap())?;
+    let addr = SocketAddr::from((
+        [127, 0, 0, 1],
+        u16::from_be_bytes([payload[16], payload[17]]),
+    ));
+    let _stalled = std::net::TcpStream::connect(addr)?;
+    let reply = client.call(&LocalRequest::CancelPairing {
+        offer_id: offer.offer_id,
+    });
+    assert!(matches!(reply, LocalReply::Done));
+    assert!(std::net::TcpStream::connect(addr).is_err());
+    Ok(())
+}
+
+#[test]
+fn explicit_lan_code_in_argv_still_warns() -> anyhow::Result<()> {
+    let out = headless()
+        .args(["worker", "--join", "L.invalid"])
+        .output()?;
+    assert_eq!(warnings(&out), 1);
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("L.invalid"));
     Ok(())
 }

@@ -329,6 +329,10 @@ impl Shell {
                 key,
                 field.read(cx).value().trim().to_owned(),
             )),
+            Intent::ManualPairing(address, fingerprint) => Some(Intent::ConfirmManualPairing(
+                address.read(cx).value().trim().to_owned(),
+                fingerprint.read(cx).value().trim().to_owned(),
+            )),
             Intent::RenameDevice(name, field) | Intent::AddressDevice(name, field) => {
                 let value = field.read(cx).value().trim().to_owned();
                 let action = if matches!(intent, Intent::RenameDevice(..)) {

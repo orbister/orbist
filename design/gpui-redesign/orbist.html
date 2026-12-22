@@ -2440,8 +2440,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     save();
     const minutes = Math.ceil((state.hostExpires - Date.now()) / 60000);
     modal("Add computer", `<div class="stack">
-      <p>Compare the code and fingerprint with Cedar’s headless request. It stays pending after the terminal closes.</p>
-      <p class="mono">Fingerprint · 7C8A 18AD 28C3 531C</p>
+      <p>Run <code>orbist --headless worker --join -</code> on Cedar. Confirm the matching fingerprint before you paste the one-use code at the prompt.</p>
+      <label><input type="radio" name="worker-key" value="one"> Cedar · 192.168.1.2 · 8EFWkwRUSVi7</label>
+      <label><input type="radio" name="worker-key" value="two"> Cedar · 192.168.1.3 · O1XcK5_uLQyZ</label>
       <div class="panel">${setting("laptop", "Cedar · Linux", minutes > 0 ? "Pending approval · Expires in " + minutes + " min" : "Request expired", '<span class="mono">mist · dune</span>')}</div>
       <div class="control-grid">
         <div class="field"><label for="template">Setup template</label><select id="template"><option>Rust workspace</option><option>System build tools</option></select></div>
@@ -2462,6 +2463,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       announce("Cedar request denied.", true);
     };
     $("pair").onclick = () => {
+      if (!overlay.querySelector('input[name="worker-key"]:checked')) {
+        $("grant").textContent = "Confirm the fingerprint on the other computer.";
+        return;
+      }
       if (Date.now() >= state.hostExpires) {
         clearRequest();
         $("pair").disabled = true;

@@ -780,7 +780,7 @@ fn approval_stays_with_the_owner_outside_managed_runs() {
         name: "workstation".into(),
         profile: orbist_protocol::cloud::Profile::Worker,
         address: None,
-        fingerprint: None,
+        fingerprint: Some("8EFWkwRUSVi7RgBFS1yFCW4IYc7WecS4kVEHjiuVShA".into()),
     }) {
         panic!("Pairing refused: {reason}");
     }
@@ -994,4 +994,153 @@ fn supervisor_forwards_provider_signal() {
         status.signal(),
         Some(rustix::process::Signal::TERM.as_raw())
     );
+}
+
+fn managed_pairing_client(state: &std::path::Path) {
+    let mut client = Client::connect(state);
+    let offer_id = fs::read_to_string(state.join("offer")).unwrap();
+    let requests = [
+        LocalRequest::DiscoverDevices,
+        LocalRequest::AuthorizeDevice {
+            name: "rogue".into(),
+            profile: orbist_protocol::cloud::Profile::Worker,
+            address: None,
+            fingerprint: Some("8EFWkwRUSVi7RgBFS1yFCW4IYc7WecS4kVEHjiuVShA".into()),
+        },
+        LocalRequest::CancelPairing {
+            offer_id: offer_id.clone(),
+        },
+        LocalRequest::CancelPairing {
+            offer_id: String::new(),
+        },
+        LocalRequest::RevokePairing { target: offer_id },
+    ];
+    let replies: Vec<LocalReply> = requests
+        .iter()
+        .map(|request| client.call(request))
+        .collect();
+    let label = if std::env::var_os("DETACHED").is_some() {
+        "pairing-detached"
+    } else {
+        "pairing-attached"
+    };
+    let output = state.join(format!("{label}.tmp"));
+    fs::write(&output, serde_json::to_vec(&replies).unwrap()).unwrap();
+    fs::rename(output, state.join(label)).unwrap();
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn pairing_requests_stay_with_the_owner() {
+    if let Some(state) = std::env::var_os("ORBIST_PAIRING_CLIENT") {
+        managed_pairing_client(std::path::Path::new(&state));
+        return;
+    }
+    let dir = scratch("local-pairing-caller");
+    let state = dir.join("home");
+    let client_cmd = format!(
+        "ORBIST_PAIRING_CLIENT='{}' '{}' --exact pairing_requests_stay_with_the_owner </dev/null >/dev/null",
+        state.display(),
+        std::env::current_exe().unwrap().display()
+    );
+    #[cfg(target_os = "linux")]
+    let detached =
+        format!("/usr/bin/setsid -f /bin/sh -c \"/usr/bin/env -i DETACHED=1 {client_cmd} &\"");
+    #[cfg(not(target_os = "linux"))]
+    let detached = String::new();
+    let script = ASKS.replace(
+        "read reply",
+        &format!("(unset ORBIST_MANAGED_RUN; {client_cmd})\n{detached}\nread reply"),
+    );
+    let bin = agent(&dir, &script);
+    let (_home, _) = coordinator(&state, &bin, &[]);
+    let mut client = Client::connect(&state);
+
+    let discovered = client.call(&LocalRequest::DiscoverDevices);
+    assert!(
+        matches!(discovered, LocalReply::DiscoveredDevices(_)),
+        "{discovered:?}"
+    );
+    let LocalReply::Pairing(authorized) = client.call(&LocalRequest::AuthorizeDevice {
+        name: "workstation".into(),
+        profile: orbist_protocol::cloud::Profile::Worker,
+        address: None,
+        fingerprint: Some("8EFWkwRUSVi7RgBFS1yFCW4IYc7WecS4kVEHjiuVShA".into()),
+    }) else {
+        panic!("expected pairing view for owner");
+    };
+    let offer_id = authorized.offer_id;
+    fs::write(state.join("offer.tmp"), &offer_id).unwrap();
+    fs::rename(state.join("offer.tmp"), state.join("offer")).unwrap();
+
+    assert!(matches!(
+        client.call(&LocalRequest::Submit(Command::Ask {
+            request: RequestId("pairing-caller".into()),
+            target: NavigationTarget::Global,
+            capture: Capture::Typed("publish".into()),
+        })),
+        LocalReply::Accepted { .. }
+    ));
+    let labels: &[&str] = if cfg!(target_os = "linux") {
+        &["pairing-attached", "pairing-detached"]
+    } else {
+        &["pairing-attached"]
+    };
+    for label in labels {
+        client.until(|view| {
+            state.join(label).is_file()
+                || view.runs.iter().any(|run| run.status == CrewStatus::Landed)
+        });
+        let replies: Vec<LocalReply> =
+            serde_json::from_slice(&fs::read(state.join(label)).unwrap()).unwrap();
+        assert_eq!(replies.len(), 5, "{label} {replies:?}");
+        assert!(
+            replies.iter().all(
+                |reply| matches!(reply, LocalReply::Refused { reason } if reason.contains("Orbist app"))
+            ),
+            "{label} {replies:?}"
+        );
+    }
+
+    let view = client.view_after(&LocalRequest::View);
+    let active = view.fleet.pairing.as_ref().expect("offer still active");
+    assert_eq!(active.offer_id, offer_id);
+    assert_eq!(
+        active.status,
+        orbist_protocol::fleet::PairingStatus::Waiting
+    );
+
+    assert_eq!(
+        client.call(&LocalRequest::CancelPairing {
+            offer_id: offer_id.clone(),
+        }),
+        LocalReply::Done
+    );
+    let LocalReply::Pairing(rearmed) = client.call(&LocalRequest::AuthorizeDevice {
+        name: "workstation-2".into(),
+        profile: orbist_protocol::cloud::Profile::Worker,
+        address: None,
+        fingerprint: Some("8EFWkwRUSVi7RgBFS1yFCW4IYc7WecS4kVEHjiuVShA".into()),
+    }) else {
+        panic!("expected second pairing view for owner");
+    };
+    assert_eq!(
+        client.call(&LocalRequest::CancelPairing {
+            offer_id: String::new(),
+        }),
+        LocalReply::Done
+    );
+    assert_eq!(
+        client.call(&LocalRequest::RevokePairing {
+            target: rearmed.offer_id,
+        }),
+        LocalReply::Done
+    );
+
+    let pending = client.until(|view| !view.approvals.is_empty());
+    assert_eq!(
+        client.call(&approve(pending.approvals[0].id.clone())),
+        LocalReply::Done
+    );
+    client.until(|view| view.runs.iter().any(|run| run.detail == "allowed"));
 }

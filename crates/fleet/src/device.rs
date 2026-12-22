@@ -1,6 +1,7 @@
 use orbist_protocol::workload::{BUSY_CHECKOUT, Batch, EXECUTION, Poll};
 use std::{
     collections::BTreeMap,
+    net::SocketAddr,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -162,6 +163,24 @@ impl Device {
         self.session = None;
         self.credential = Some((offer.offer_id, offer.secret));
         self.home = Some(offer.home);
+    }
+
+    #[must_use]
+    pub fn home(&self) -> Option<&HomePin> {
+        orbist_trace::skip!("Read-only accessor for pinned coordinator endpoint");
+        self.home.as_ref()
+    }
+
+    pub fn update_home_address(&mut self, expected_node: &NodeKey, address: SocketAddr) -> bool {
+        let Some(home) = self.home.as_mut() else {
+            return false;
+        };
+        if home.identity.node_key != *expected_node || home.address == address {
+            return false;
+        }
+        home.address = address;
+        orbist_trace::event!("device.home_address_updated");
+        true
     }
 
     pub fn forget_offer(&mut self) {

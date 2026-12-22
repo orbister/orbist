@@ -1363,6 +1363,22 @@ impl Home {
     }
 }
 
+impl Home {
+    pub fn cancel_open_pairing(&self) {
+        orbist_trace::skip!("Best-effort cancellation of any open pairing offer on app close");
+        let open_id = {
+            let ui = self.fleet_ui.borrow();
+            let fleet = self.fleet();
+            ui.current_pairing(&fleet)
+                .filter(|pair| pair.status == PairingStatus::Waiting)
+                .map(|pair| pair.offer_id.clone())
+        };
+        if let Some(offer_id) = open_id {
+            drop(self.send(&LocalRequest::CancelPairing { offer_id }));
+        }
+    }
+}
+
 impl DeviceSource for Home {
     fn heavy_gate(&self) -> Option<HeavyGate> {
         orbist_trace::skip!("Frequent poll of local load; the service records requests");
@@ -1639,8 +1655,19 @@ impl DeviceSource for Home {
                     .map(|project| project.settings.name),
             )
             .collect();
-        let fleet_ui = self.fleet_ui.borrow();
-        let pairing = fleet_ui.current_pairing(&fleet).cloned();
+        let mut fleet_ui = self.fleet_ui.borrow_mut();
+        if let Some(cached) = &fleet_ui.pairing
+            && (cached.expires_at_ms <= now_millis()
+                || fleet.pairing.as_ref().is_some_and(|pair| {
+                    pair.offer_id != cached.offer_id || pair.status != PairingStatus::Waiting
+                }))
+        {
+            fleet_ui.pairing = None;
+        }
+        let pairing = fleet_ui
+            .pairing
+            .clone()
+            .or_else(|| fleet_ui.current_pairing(&fleet).cloned());
         let discovered = if fleet.discovered.is_empty() {
             fleet_ui.discovered.clone()
         } else {

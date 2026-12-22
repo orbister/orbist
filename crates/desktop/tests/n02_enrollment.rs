@@ -40,28 +40,29 @@ fn guide_discovery(cx: &mut TestAppContext) {
 #[gpui::test]
 fn enroll_a_computer_from_devices(cx: &mut TestAppContext) {
     let (_, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Devices);
-    assert!(!seen(cx, "Worker: Runs crewmates for chosen projects only"));
+    assert!(!seen(cx, "Worker: Runs crewmates for selected projects"));
     click(cx, "Add a computer: Discover");
     assert_seen(
         cx,
         &[
-            "Personal: Your own computer: full access to your projects",
-            "Worker: Runs crewmates for chosen projects only",
-            "Restricted: No secrets and no network beyond the task",
+            "Personal: Full access to your projects",
+            "Worker: Runs crewmates for selected projects",
+            "Restricted: No secrets or network beyond the task",
         ],
     );
     click(cx, "Worker: Choose");
-    assert_seen(
-        cx,
-        &[
-            "Pairing: waiting for the other computer",
-            "Code expires: in 4m 30s",
-        ],
-    );
+    assert_seen(cx, &["Pairing: waiting for the other computer"]);
+    assert!(!seen(cx, "Code expires: in 4m 30s"));
     click(cx, "Pairing: Cancel");
     click(cx, "Restricted: Choose");
     click(cx, "Pairing: Authorize");
-    assert_seen(cx, &["Pairing: paired as Restricted"]);
-    click(cx, "Pairing: Revoke");
-    assert_seen(cx, &["Pairing: access revoked"]);
+    assert_seen(cx, &["Confirm the fingerprint on the other computer."]);
+    click(cx, "Address (for example 192.168.1.20)");
+    common::type_into(cx, "192.168.1.50");
+    click(cx, "Fingerprint from the other computer");
+    common::type_into(cx, "8EFWkwRUSVi7RgBFS1yFCW4IYc7WecS4kVEHjiuVShA");
+    click(cx, "Confirm manual entry");
+    click(cx, "Pairing: Authorize");
+    assert!(!seen(cx, "Pairing: paired as Restricted"));
+    assert_seen(cx, &["Live pairing unavailable in fixture mode"]);
 }

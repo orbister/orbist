@@ -95,6 +95,7 @@ pub struct Coordinator {
     drivers: BTreeMap<NodeKey, (PeerIdentity, Vec<DriverReport>)>,
     profiles: BTreeMap<NodeKey, WorkerProfile>,
     discovered: Vec<DiscoveredDevice>,
+    discovered_seen: BTreeMap<String, u64>,
     pending_health: Vec<(NodeKey, HealthReport)>,
 }
 
@@ -137,6 +138,7 @@ impl Coordinator {
             drivers: BTreeMap::new(),
             profiles: BTreeMap::new(),
             discovered: Vec::new(),
+            discovered_seen: BTreeMap::new(),
             pending_health: Vec::new(),
         }
     }
@@ -747,8 +749,37 @@ impl Coordinator {
             .filter(|address| !address.is_empty())
     }
 
-    pub fn report_discovered(&mut self, candidate: DiscoveredDevice) {
+    pub fn prune_discovered(&mut self, now_ms: u64) {
+        orbist_trace::skip!("Drops expired untrusted discovery candidates");
+        let seen = &mut self.discovered_seen;
+        self.discovered.retain(|entry| {
+            let keep = seen.get(&entry.id).is_some_and(|at| {
+                !orbist_policy::pairing::is_discovery_expired(
+                    *at,
+                    now_ms,
+                    orbist_policy::pairing::DISCOVERED_TTL_MS,
+                )
+            });
+            if !keep {
+                seen.remove(&entry.id);
+            }
+            keep
+        });
+    }
+
+    pub fn report_discovered_at(&mut self, candidate: DiscoveredDevice, now_ms: u64) {
+        orbist_trace::skip!("Delegates to report_discovered_keeping_at which records the event");
+        self.report_discovered_keeping_at(candidate, now_ms, None);
+    }
+
+    pub fn report_discovered_keeping_at(
+        &mut self,
+        candidate: DiscoveredDevice,
+        now_ms: u64,
+        selected_id: Option<&str>,
+    ) {
         orbist_trace::event!("fleet.candidate_discovered", "transport": candidate.transport.clone());
+        self.prune_discovered(now_ms);
         if self.members.values().any(|member| {
             !member.revoked
                 && ((!candidate.fingerprint.is_empty() && member.address == candidate.address)
@@ -756,10 +787,49 @@ impl Coordinator {
         }) {
             return;
         }
-        self.discovered.retain(|existing| {
-            existing.id != candidate.id && existing.address != candidate.address
-        });
-        self.discovered.push(candidate);
+        let existing_pos = self
+            .discovered
+            .iter()
+            .position(|existing| existing.id == candidate.id);
+        match orbist_policy::pairing::decide_discovery_admission(
+            existing_pos.is_some(),
+            self.discovered.len(),
+            orbist_policy::pairing::MAX_DISCOVERED,
+        ) {
+            orbist_policy::pairing::DiscoveryAdmission::Replace => {
+                if let Some(pos) = existing_pos {
+                    self.discovered_seen.insert(candidate.id.clone(), now_ms);
+                    self.discovered[pos] = candidate;
+                }
+            }
+            orbist_policy::pairing::DiscoveryAdmission::Insert => {
+                self.discovered_seen.insert(candidate.id.clone(), now_ms);
+                self.discovered.push(candidate);
+            }
+            orbist_policy::pairing::DiscoveryAdmission::EvictOldest => {
+                if let Some((evict_idx, _)) = self
+                    .discovered
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| Some(entry.id.as_str()) != selected_id)
+                    .min_by_key(|(_, entry)| {
+                        self.discovered_seen.get(&entry.id).copied().unwrap_or(0)
+                    })
+                {
+                    let removed = self.discovered.remove(evict_idx);
+                    self.discovered_seen.remove(&removed.id);
+                    orbist_trace::event!("fleet.discovery_evicted_oldest");
+                }
+                self.discovered_seen.insert(candidate.id.clone(), now_ms);
+                self.discovered.push(candidate);
+            }
+        }
+    }
+
+    pub fn report_discovered(&mut self, candidate: DiscoveredDevice) {
+        orbist_trace::skip!("Delegates to report_discovered_at with coordinator clock");
+        let now_ms = self.clock.0;
+        self.report_discovered_at(candidate, now_ms);
     }
 
     #[must_use]
@@ -771,6 +841,7 @@ impl Coordinator {
     pub fn clear_discovered(&mut self) {
         orbist_trace::skip!("Clears cached untrusted discovery candidates before a fresh scan");
         self.discovered.clear();
+        self.discovered_seen.clear();
     }
 
     #[must_use]
@@ -1343,4 +1414,54 @@ pub enum CoordinatorError {
     Store(#[from] StoreError),
     #[error(transparent)]
     Durability(#[from] ReplicaError),
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+
+    fn candidate(id: &str, address: &str) -> DiscoveredDevice {
+        DiscoveredDevice {
+            id: id.to_owned(),
+            name: "builder".to_owned(),
+            address: address.to_owned(),
+            transport: "LAN".to_owned(),
+            fingerprint: id.to_owned(),
+        }
+    }
+
+    #[test]
+    fn discovery_never_evicts_by_address_caps_and_expires() {
+        let identity = PeerIdentity {
+            node_key: NodeKey("home".to_owned()),
+            tailnet_id: orbist_protocol::TailnetId("local".to_owned()),
+            device_name: "home".to_owned(),
+        };
+        let mut home = Coordinator::new(identity, ([127, 0, 0, 1], 4100).into());
+        home.report_discovered_at(candidate("real-id", "192.168.1.10"), 1_000);
+        home.report_discovered_at(candidate("spoof-id", "192.168.1.10"), 1_001);
+        assert_eq!(home.discovered().len(), 2);
+        assert!(home.discovered().iter().any(|d| d.id == "real-id"));
+
+        for index in 0..orbist_policy::pairing::MAX_DISCOVERED {
+            home.report_discovered_keeping_at(
+                candidate(&format!("fill-{index}"), &format!("192.168.2.{index}")),
+                1_002 + u64::try_from(index).unwrap_or(0),
+                Some("real-id"),
+            );
+        }
+        assert_eq!(
+            home.discovered().len(),
+            orbist_policy::pairing::MAX_DISCOVERED
+        );
+        assert!(home.discovered().iter().any(|d| d.id == "real-id"));
+        assert!(!home.discovered().iter().any(|d| d.id == "spoof-id"));
+        assert!(home.discovered().iter().any(|d| d.id == "fill-63"));
+
+        let last_expiry = 1_002 + 63 + orbist_policy::pairing::DISCOVERED_TTL_MS;
+        home.prune_discovered(last_expiry - 1);
+        assert_eq!(home.discovered(), [candidate("fill-63", "192.168.2.63")]);
+        home.prune_discovered(last_expiry);
+        assert_eq!(home.discovered(), []);
+    }
 }

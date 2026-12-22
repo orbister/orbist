@@ -44,6 +44,7 @@ High
 orbist --headless request-desktop {key}
 orbist --headless config migrate --source CHECKOUT_PATH --repo NEW_FOLDER --json
 orbist --headless config migrate --source HOME_PATH --repo NEW_FOLDER --local --json
+orbist --headless worker --join -
 Version
 Example
 Held by

@@ -462,13 +462,24 @@ impl<R: Route> KeyedTransport<R> {
             .map_err(|_| NetError::TimedOut)?
     }
 
-    pub async fn accept_unverified(&self) -> Result<FramedConnection<Stream>, NetError> {
+    pub async fn accept_raw(&self) -> Result<(Stream, SocketAddr), NetError> {
         orbist_trace::skip!(
-            "KeyedTransport < R >::accept_unverified is a deterministic or low-level step of the keyed transport wrapper and its owning caller records the resulting state change"
+            "Accepts a raw connection without starting the handshake deadline while idle"
         );
         let (stream, address) = self.listener.accept().await?;
+        Ok((Box::new(stream) as Stream, address))
+    }
+
+    pub async fn finish_unverified(
+        &self,
+        stream: Stream,
+        address: SocketAddr,
+    ) -> Result<FramedConnection<Stream>, NetError> {
+        orbist_trace::skip!(
+            "Runs the unverified pairing TLS handshake under the transport timeout"
+        );
         let handshake = async {
-            let stream = self.acceptor.accept(Box::new(stream) as Stream).await?;
+            let stream = self.acceptor.accept(stream).await?;
             let certificate = stream
                 .get_ref()
                 .1
@@ -486,6 +497,14 @@ impl<R: Route> KeyedTransport<R> {
         timeout(self.patience, handshake)
             .await
             .map_err(|_| NetError::TimedOut)?
+    }
+
+    pub async fn accept_unverified(&self) -> Result<FramedConnection<Stream>, NetError> {
+        orbist_trace::skip!(
+            "KeyedTransport < R >::accept_unverified is a deterministic or low-level step of the keyed transport wrapper and its owning caller records the resulting state change"
+        );
+        let (stream, address) = self.accept_raw().await?;
+        self.finish_unverified(stream, address).await
     }
 }
 

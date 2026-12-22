@@ -8,7 +8,7 @@ A headless machine runs without the desktop window. Run `orbist --headless <SUBC
 | Subcommand | What it does |
 | --- | --- |
 | `coordinator` | Run the coordinator that issues pairing offers and assigns work. |
-| `worker` | Run the printed `orbist worker --join <code>` or read a pairing token from `--join-file PATH` or `--join -` (stdin). |
+| `worker` | Run the printed `orbist worker --join -` or read a pairing token from `--join-file PATH` or `--join -` (stdin). |
 | `standby` | Run a standby replica that follows the home coordinator. |
 | `witness` | Run a witness replica that follows the home coordinator. |
 | `service-unit` | Print a service unit that starts a headless command at boot. |
@@ -94,9 +94,9 @@ Start the coordinator on its reachable LAN address, for example
 ```sh
 orbist --headless coordinator --node lan --name desk --bind 192.168.1.10
 ```
-On each worker, run the latest printed `orbist worker --join <code>` line or scan the terminal QR for the same command. No desktop, manual fingerprint exchange, `--offer` or restart is needed. Allow TCP to the coordinator port (default 4100) and the temporary pairing port on the trusted LAN. A fresh code appears after every use or ten minutes. Keep terminal output private. Anyone with a live code can claim its worker slot.
+On each worker, run the latest printed `orbist worker --join -` line and paste the separate code at the prompt. No desktop, manual fingerprint exchange, `--offer` or restart is needed. Allow TCP to the coordinator port (default 4100) and the temporary pairing port on the trusted LAN. A fresh code appears after every use or ten minutes. Keep terminal output private. Anyone with a live code can claim its worker slot.
 
-Both sides automatically authenticate the TLS fingerprints with the code. The worker receives its pinned offer over TLS. Only the short code appears in the command. To keep even that out of history, paste the code at `orbist worker --join -` or use `orbist worker --join-file PATH`.
+Both sides automatically authenticate the TLS fingerprints with the code. The worker receives its pinned offer over TLS. Keep the code out of shell history and process arguments by pasting it only at the prompt.
 
 Look for `enrolled` on the worker and `session worker-…: ok` on the coordinator. Check `orbist --headless status` on the coordinator. For a refused or expired code, use the latest printed line from the intended coordinator.
 

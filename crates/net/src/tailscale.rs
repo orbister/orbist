@@ -6,7 +6,7 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 
-use crate::{Connection, LocalApi, NetError, Transport, frame_length};
+use crate::{Connection, LocalApi, MAX_FRAME_BYTES, NetError, Transport, frame_length};
 
 pub trait TailnetNode: Send + Sync {
     type Stream: AsyncRead + AsyncWrite + Unpin + Send;
@@ -149,14 +149,28 @@ impl<S> FramedConnection<S> {
 }
 
 impl<S: AsyncWrite + Unpin> FramedConnection<S> {
+    pub async fn send_frame_bounded(
+        &mut self,
+        frame: &[u8],
+        max_bytes: usize,
+    ) -> Result<(), NetError> {
+        orbist_trace::skip!(
+            "FramedConnection < S >::send_frame_bounded is a deterministic or low-level step of the framed tailscale connection and its owning caller records the resulting state change"
+        );
+        let length = frame_length(frame.len())?;
+        if frame.len() > max_bytes {
+            return Err(NetError::FrameTooLarge(frame.len()));
+        }
+        self.stream.write_u32(length).await?;
+        self.stream.write_all(frame).await?;
+        Ok(self.stream.flush().await?)
+    }
+
     pub async fn send_frame(&mut self, frame: &[u8]) -> Result<(), NetError> {
         orbist_trace::skip!(
             "FramedConnection < S >::send_frame is a deterministic or low-level step of the framed tailscale connection and its owning caller records the resulting state change"
         );
-        let length = frame_length(frame.len())?;
-        self.stream.write_u32(length).await?;
-        self.stream.write_all(frame).await?;
-        Ok(self.stream.flush().await?)
+        self.send_frame_bounded(frame, MAX_FRAME_BYTES).await
     }
 }
 
@@ -170,14 +184,24 @@ fn body_length(header: [u8; 4]) -> Result<usize, NetError> {
 }
 
 impl<S: AsyncRead + Unpin> FramedConnection<S> {
+    pub async fn receive_frame_bounded(&mut self, max_bytes: usize) -> Result<Vec<u8>, NetError> {
+        orbist_trace::skip!(
+            "FramedConnection < S >::receive_frame_bounded is a deterministic or low-level step of the framed tailscale connection and its owning caller records the resulting state change"
+        );
+        let length = self.receive_length().await?;
+        if length > max_bytes {
+            return Err(NetError::FrameTooLarge(length));
+        }
+        let mut frame = vec![0; length];
+        self.stream.read_exact(&mut frame).await.map_err(closed)?;
+        Ok(frame)
+    }
+
     pub async fn receive_frame(&mut self) -> Result<Vec<u8>, NetError> {
         orbist_trace::skip!(
             "FramedConnection < S >::receive_frame is a deterministic or low-level step of the framed tailscale connection and its owning caller records the resulting state change"
         );
-        let length = self.receive_length().await?;
-        let mut frame = vec![0; length];
-        self.stream.read_exact(&mut frame).await.map_err(closed)?;
-        Ok(frame)
+        self.receive_frame_bounded(MAX_FRAME_BYTES).await
     }
 
     async fn receive_length(&mut self) -> Result<usize, NetError> {
@@ -255,6 +279,24 @@ mod tests {
             let (frame, _) = receive(wire).await;
             assert!(matches!(frame, Err(NetError::Closed)));
         }
+    }
+
+    #[tokio::test]
+    async fn bounded_frame_rejects_large_and_partial_frames() {
+        let (mut client, server) = tokio::io::duplex(256);
+        let mut reader = FramedConnection::new(peer(), server);
+        client.write_u32(16 * 1024 + 1).await.ok();
+        let err = reader.receive_frame_bounded(16 * 1024).await;
+        assert!(matches!(err, Err(NetError::FrameTooLarge(n)) if n == 16 * 1024 + 1));
+
+        let (mut client, server) = tokio::io::duplex(256);
+        let mut reader = FramedConnection::new(peer(), server);
+        client.write_u32(32).await.ok();
+        client.write_all(&[1, 2, 3, 4, 5]).await.ok();
+        client.shutdown().await.ok();
+        drop(client);
+        let err = reader.receive_frame_bounded(16 * 1024).await;
+        assert!(matches!(err, Err(NetError::Closed)));
     }
 
     #[tokio::test]

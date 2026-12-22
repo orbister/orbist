@@ -73,6 +73,13 @@ jobs:
       - name: Run container journeys
         run: .agents/skills/multidevice-test/scripts/ci-journeys
 
+      - name: Verify desktop authorization between isolated hosts
+        if: matrix.coordinator == 'c1'
+        run: |
+          docker image inspect orbist-test-node:latest >/dev/null 2>&1 ||
+            docker build -t orbist-test-node:latest .agents/skills/multidevice-test/docker
+          python3 tests/desktop_pairing.py
+
       - name: Upload round evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

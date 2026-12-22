@@ -157,6 +157,8 @@ pub(crate) struct Service {
     captured: Instant,
     sampled: Instant,
     probes: crate::integrations::Probes,
+    discovery_scan:
+        Option<std::sync::mpsc::Receiver<Vec<orbist_protocol::fleet::DiscoveredDevice>>>,
     swept: Instant,
     quota_polled: Option<Instant>,
     quota_refreshing: bool,
@@ -244,6 +246,7 @@ impl Service {
         orbist_engine::execution::DeviceVault::new(&data)
             .protect_output()
             .map_err(|_| ReplicaError::Unconfirmed)?;
+        desktop::fleet::pairing::scrub_legacy_command(home)?;
         desktop::load_policy(home, &data)?;
         if !matches!(
             orbist_engine::work::migrate_runbooks(home, &data),
@@ -323,6 +326,7 @@ impl Service {
             door: None,
             desktops: None,
             captured: Instant::now(),
+            discovery_scan: None,
             sampled: Instant::now(),
             probes: crate::integrations::Probes::default(),
             swept: Instant::now(),
@@ -530,6 +534,7 @@ impl Service {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn advance(&mut self, home: &mut Coordinator) {
         orbist_trace::skip!("Service loop delegates to traced delivery and run transitions");
         if let Some(freeze) = &mut self.freeze {
@@ -602,12 +607,40 @@ impl Service {
             self.cloud.sample_health(home, self.stops.len());
             self.sampled = Instant::now();
         }
+        if !self.network_gate().allows_network() {
+            self.discovery_scan = None;
+        } else if let Some(rx) = &self.discovery_scan {
+            match rx.try_recv() {
+                Ok(found) => {
+                    let now_ms = view::millis();
+                    home.prune_discovered(now_ms);
+                    for candidate in found {
+                        home.report_discovered_at(candidate, now_ms);
+                    }
+                    self.discovery_scan = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.discovery_scan = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
         if self.swept.elapsed() >= SWEEP_EVERY {
             self.swept = Instant::now();
             self.probes.start(home, &self.data);
             crate::system1::sweep(&self.data);
-            if orbist_net::system_socket().is_some() {
-                settings::probe_discovery(home);
+            if self.discovery_scan.is_none()
+                && self.network_gate().allows_network()
+                && orbist_net::system_socket().is_some()
+            {
+                let local_node = home.identity().node_key.clone();
+                let active_nodes = settings::active_discovery_nodes(home);
+                let (tx, rx) = std::sync::mpsc::channel();
+                self.discovery_scan = Some(rx);
+                std::thread::spawn(move || {
+                    let found = settings::scan_discovery(&local_node, &active_nodes);
+                    drop(tx.send(found));
+                });
             }
         }
         if let Err(reason) = self.cloud.poll_inventory(home, &self.data) {

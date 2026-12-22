@@ -3,7 +3,7 @@ pub(crate) mod diagnostics;
 #[cfg(test)]
 mod fixtures;
 mod listen;
-mod nearby;
+pub(crate) mod nearby;
 pub(crate) mod push;
 mod relay;
 #[cfg(test)]
