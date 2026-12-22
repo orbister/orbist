@@ -1,6 +1,3 @@
-//! #307 and #309: the review list names the local computer in the user's
-//! language and lists "Unresolved" once, as the filter. It owns its test
-//! binary because it switches the process-wide locale.
 mod common;
 
 use common::{assert_seen, count_labelled, open};
@@ -37,7 +34,7 @@ fn review_names_the_local_computer_in_german_and_lists_unresolved_once(cx: &mut 
         "one review row names the computer"
     );
     assert_eq!(
-        count_labelled(cx, &shown("Unresolved")),
+        count_labelled(cx, shown("Unresolved")),
         1,
         "the only Unresolved control is the filter"
     );

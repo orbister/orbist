@@ -112,7 +112,6 @@ fn remaining(budget: Duration, started: Option<Instant>, now: Instant) -> Durati
 
 const STACK_BOTTOM: f32 = 68.;
 const STACK_GAP: f32 = 12.;
-/// The stack ends beside the crew rail, whose buttons mirror every pod.
 const STACK_RIGHT: f32 = super::chrome::RAIL_WIDTH + STACK_GAP;
 
 struct Room {
@@ -1294,7 +1293,7 @@ mod tests {
             for _ in 0..3 {
                 feed.observe(
                     Source::Service(machine.into()),
-                    "tailscale is logged out".into(),
+                    "same-error".into(),
                     Severity::Error,
                     Topic::Service,
                 );
@@ -1309,11 +1308,7 @@ mod tests {
         }
         feed.finish();
         let pinned: Vec<_> = feed.history.iter().map(|h| h.pinned).collect();
-        assert_eq!(
-            pinned,
-            [false, true],
-            "resolving one machine keeps the other"
-        );
+        assert_eq!(pinned, [false, true]);
     }
 
     #[test]

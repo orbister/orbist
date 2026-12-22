@@ -148,7 +148,6 @@ pub fn click(cx: &mut VisualTestContext, label: &str) {
     cx.run_until_parked();
 }
 
-/// The last frame's accessibility tree. Needs `simulate_accessibility_activation` first.
 pub fn a11y_tree(cx: &mut VisualTestContext) -> serde_json::Value {
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let tree = cx
@@ -157,7 +156,6 @@ pub fn a11y_tree(cx: &mut VisualTestContext) -> serde_json::Value {
     serde_json::from_str(&tree).expect("valid tree")
 }
 
-/// How many accessible nodes carry exactly this label, drawn or clipped.
 pub fn count_labelled(cx: &mut VisualTestContext, label: &str) -> usize {
     let tree = a11y_tree(cx);
     tree["nodes"].as_object().map_or(0, |nodes| {
@@ -168,7 +166,6 @@ pub fn count_labelled(cx: &mut VisualTestContext, label: &str) -> usize {
     })
 }
 
-/// The id and label of the keyboard-focused accessible node.
 pub fn focused_node(cx: &mut VisualTestContext) -> Option<(String, String)> {
     let tree = a11y_tree(cx);
     let id = tree["gpui_focus"].as_str()?;

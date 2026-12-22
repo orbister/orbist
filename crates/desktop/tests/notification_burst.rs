@@ -1,6 +1,3 @@
-//! #306: a burst of ten notices in German, in a small window, stays ordered,
-//! closable one by one and fully reachable through the history. It owns its
-//! test binary because it switches the process-wide locale.
 mod common;
 
 use common::{assert_seen, composer_focused, open, press, seen, type_into};
@@ -18,7 +15,7 @@ fn german_notice(number: usize) -> String {
 
 fn close_label(text: &str) -> String {
     orbist_desktop::locale::fill(
-        &shown("Close notification: {message}"),
+        shown("Close notification: {message}"),
         &[("message", &text)],
     )
 }
@@ -38,7 +35,7 @@ fn surface_urgent_events_and_review_a_resized_burst(cx: &mut TestAppContext) {
     let notify = |cx: &mut gpui::VisualTestContext, number: usize| {
         cx.update(|_, cx| {
             shell.update(cx, |shell, cx| {
-                shell.set_notice(Some(german_notice(number)), cx)
+                shell.set_notice(Some(german_notice(number)), cx);
             });
         });
         let _ = seen(cx, "");
@@ -53,14 +50,13 @@ fn surface_urgent_events_and_review_a_resized_burst(cx: &mut TestAppContext) {
     let _ = seen(cx, "");
     (4..9).for_each(|n| notify(cx, n));
     let more =
-        |count: usize| orbist_desktop::locale::fill(&shown("{count} more"), &[("count", &count)]);
-    // Nine messages, one urgent failure and the inbox summary: the newest shows, ten wait.
+        |count: usize| orbist_desktop::locale::fill(shown("{count} more"), &[("count", &count)]);
     assert_seen(cx, &[&close_label(&german_notice(8)), &more(10)]);
     assert!(!seen(cx, &close_label(&german_notice(7))));
     assert!(composer_focused(&shell, cx));
 
     press(cx, "alt-t");
-    assert_seen(cx, &[&shown("View all"), &close_label(&german_notice(6))]);
+    assert_seen(cx, &[shown("View all"), close_label(&german_notice(6)).as_str()]);
     let order: Vec<f32> = (6..9)
         .map(|n| top_of(cx, &close_label(&german_notice(n))))
         .collect();
@@ -68,7 +64,6 @@ fn surface_urgent_events_and_review_a_resized_burst(cx: &mut TestAppContext) {
         order.windows(2).all(|pair| pair[0] < pair[1]),
         "oldest first: {order:?}"
     );
-    // Closing one notice promotes the next older one and touches nothing else.
     common::click(cx, &close_label(&german_notice(8)));
     assert_seen(
         cx,
@@ -79,7 +74,7 @@ fn surface_urgent_events_and_review_a_resized_burst(cx: &mut TestAppContext) {
     );
     assert!(!seen(cx, &close_label(&german_notice(8))));
 
-    common::click(cx, &shown("View all"));
+    common::click(cx, shown("View all"));
     let notification = format!("{} · {}", shown("Information"), shown("Notification"));
     let failure = format!("{} · {}", shown("Error"), shown("Inbox"));
     assert_eq!(
@@ -92,7 +87,7 @@ fn surface_urgent_events_and_review_a_resized_burst(cx: &mut TestAppContext) {
         1,
         "the urgent failure"
     );
-    let rows = common::count_labelled(cx, &shown("Mark read"));
+    let rows = common::count_labelled(cx, shown("Mark read"));
     assert!(rows >= 10, "all ten notices are listed, got {rows}");
     let mut reached = HashSet::new();
     for _ in 0..rows * 6 {
@@ -108,9 +103,9 @@ fn surface_urgent_events_and_review_a_resized_burst(cx: &mut TestAppContext) {
         rows,
         "every history row is reachable by keyboard"
     );
-    common::click(cx, &shown("Mark all read"));
-    assert_seen(cx, &[&shown("Mark unread")]);
-    assert_eq!(common::count_labelled(cx, &shown("Mark read")), 0);
+    common::click(cx, shown("Mark all read"));
+    assert_seen(cx, &[shown("Mark unread")]);
+    assert_eq!(common::count_labelled(cx, shown("Mark read")), 0);
     press(cx, "escape");
     assert!(composer_focused(&shell, cx));
     assert_eq!(

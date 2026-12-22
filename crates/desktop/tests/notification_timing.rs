@@ -1,6 +1,3 @@
-//! #305: a toast keeps its eight visible seconds while the pointer or keyboard
-//! focus is on it, resumes with what is left, never steals typing focus and
-//! can be swiped away without running its action.
 mod common;
 
 use std::time::Duration;

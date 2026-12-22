@@ -29,7 +29,6 @@ fn settled(cx: &mut VisualTestContext) -> Items {
     laid_out(cx)
 }
 
-/// Everything the stack must stay clear of, with the name used in messages.
 fn obstacles(
     items: &Items,
     what: &str,
@@ -41,15 +40,13 @@ fn obstacles(
     for (name, bounds) in [
         ("composer", find(items, "composer")),
         ("right rail", rail),
-        ("layers icon", find(items, &shown("Batches"))),
+        ("layers icon", find(items, shown("Batches"))),
     ] {
         match bounds {
             Some(b) => avoid.push((name.to_owned(), b)),
             None => found.push(format!("{what}: {name} not drawn")),
         }
     }
-    // Every pod is mirrored by a rail button, so a toast may cross the stage at a
-    // minimum window or large type; at the default window and size it must not.
     let pods: Vec<_> = items
         .iter()
         .filter(|_| roomy)
@@ -64,7 +61,6 @@ fn obstacles(
     avoid
 }
 
-/// Returns the problems found and the height of the "Needs you" chip.
 fn problems(
     cx: &mut VisualTestContext,
     what: &str,
