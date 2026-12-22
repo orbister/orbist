@@ -3406,6 +3406,10 @@ mod tests {
             tools_held: false,
             recovery: None,
             directory: None,
+            attempt: None,
+            stop_requested: false,
+            pending_children: 0,
+            device: None,
         });
         view
     }

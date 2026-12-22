@@ -1152,6 +1152,7 @@ pub fn record(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
     parts.push(
         div()
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap(px(12.0))
@@ -1184,6 +1185,7 @@ pub fn record(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
                         a2 = crew.steps_total
                     )),
             )
+            .children(super::stop::task_button(shell, &crew, "record", cx))
             .child(
                 button("record-action", labelled(action, &Command::Open.keycap()))
                     .h(px(30.0))

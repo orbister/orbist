@@ -30,6 +30,8 @@
 
 #### Fixes
 
+- **Stop a running task or all crewmates** — Working and asking tasks now have a Stop button in the crew summary and task record footer (`Stop <key>`, keyboard reachable). It targets the exact attempt, keeps work so far, transitions `Stopping…` → `Stopped · Continue` (or `Still running` with `Retry` after 10 s), and asks once inline when subtasks exist. **Stop all crewmates** in search confirms once across all projects, stops local and paired-device tasks, and reports exact counts plus any task that could not be stopped with its device and reason.
+
 - **Show composer placement labels** — The Device, Cloud · Claude and Cloud · Codex placement buttons above the composer now display their visible labels with the selected choice highlighted in the accent colour, wrap cleanly for longer translations and reveal the provider sandbox summary without overlapping crew badges or the composer.
 
 ### Devices

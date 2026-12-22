@@ -984,12 +984,27 @@ fn compose_prompt(prompt: String, resumed: bool, messages: &[(String, String)]) 
     }
 }
 
+const RUN_ATTEMPTS: &str = "run-attempt/";
+
+pub fn attempt_number(home: &Coordinator, task: &str) -> Result<u64, ReplicaError> {
+    orbist_trace::skip!("Read-only monotonic attempt counter lookup");
+    Ok(journal::get(home, &format!("{RUN_ATTEMPTS}{task}"))?.unwrap_or(0))
+}
+
 fn save_started(
     home: &mut Coordinator,
     working: &Run,
     messages: Vec<(String, String)>,
 ) -> Result<(), ReplicaError> {
     orbist_trace::skip!("Thin save wrapper; begin and save callers record the transition");
+    let next = attempt_number(home, &working.task)?.saturating_add(1);
+    commit(
+        home,
+        &[journal::put(
+            format!("{RUN_ATTEMPTS}{}", working.task),
+            &next,
+        )?],
+    )?;
     if messages.is_empty() {
         save(home, working)
     } else {

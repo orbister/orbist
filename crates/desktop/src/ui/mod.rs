@@ -18,6 +18,7 @@ mod settings_figures;
 mod settings_page;
 mod stage;
 mod stages;
+mod stop;
 pub(crate) mod top_bar;
 mod updates;
 mod views;
@@ -254,6 +255,7 @@ pub struct Shell {
     collision: Option<(Command, String, Option<Command>)>,
     scale: Scale,
     inbox: Inbox,
+    stop: stop::State,
     notice: Option<String>,
     zoom: u16,
     missing: HashSet<String>,
@@ -382,6 +384,7 @@ impl Shell {
             collision: None,
             scale: Scale::Percent(100),
             inbox: Inbox::default(),
+            stop: stop::State::default(),
             notice: None,
             zoom: 100,
             missing: HashSet::new(),
@@ -713,7 +716,9 @@ impl Shell {
                 }
             }
             InputEvent::Focus => {
-                self.session.focus_composer();
+                if !self.stop.keep_summary_on_tab() {
+                    self.session.focus_composer();
+                }
                 cx.notify();
             }
             InputEvent::Blur => {}
@@ -1140,6 +1145,7 @@ impl Shell {
     }
 
     fn run_entry(&mut self, entry: &SearchEntry, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Command search dispatch; downstream actions record their own events");
         if entry.refused.is_some() {
             return;
         }
@@ -1153,6 +1159,8 @@ impl Shell {
             self.session.end_switch();
             self.remember_view();
             self.show_first_mate(window, cx);
+        } else if entry.title == tr!("Stop all crewmates") {
+            stop::request_stop_all(self, window, cx);
         } else if !entry.detail.is_empty() {
             self.open_overlay(Overlay::TaskDetail(entry.detail.clone()), window, cx);
         }
@@ -1675,6 +1683,7 @@ impl Shell {
             .filter(|n| self.resumed && Some(*n) != self.workspace.navigation())
             .cloned();
         self.workspace = workspace;
+        self.stop.sync(self.workspace.as_ref());
         self.session.repair_focus(self.workspace.as_ref());
         if self.session.overlay() == Some(&Overlay::Cards) && previous != reply_target(self) {
             self.load_reply(window, cx);
@@ -3031,7 +3040,11 @@ impl Render for Shell {
             .on_action(cx.listener(|shell, _: &ConversationView, window, cx| {
                 shell.show_cards_as(CardView::Conversation, window, cx);
             }))
-            .capture_key_down(cx.listener(Shell::toolbar_key))
+            .capture_key_down(cx.listener(|shell, event, window, cx| {
+                if !stop::handle_key(shell, event, window, cx) {
+                    shell.toolbar_key(event, window, cx);
+                }
+            }))
             .on_key_down(cx.listener(Shell::key_down))
             .on_modifiers_changed(cx.listener(Shell::modifiers_changed))
             .child(body)
@@ -3041,6 +3054,7 @@ impl Render for Shell {
                 _ => None,
             })
             .children(views::notices(self, cx))
+            .children(stop::overlay(self, cx))
             .children(self.toolbar_popup(cx))
     }
 }

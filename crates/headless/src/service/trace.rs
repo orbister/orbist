@@ -288,6 +288,16 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
             | Request::Follow { task, .. } => {
                 request!("task": task);
             }
+            Request::StopAttempt {
+                task,
+                attempt,
+                tree,
+            } => {
+                request!("task": task, "attempt": attempt, "tree": tree);
+            }
+            Request::StopAll => {
+                request!();
+            }
             Request::Decide { card, answer, .. } => {
                 request!("card": card, "text": answer);
             }
@@ -359,6 +369,7 @@ pub(crate) fn finish(op: Option<Pending>, reply: Option<&Reply>) {
         | Reply::System1(_)
         | Reply::System1Page(_)
         | Reply::Done
+        | Reply::StopReport(_)
         | Reply::View(_)
         | Reply::Status(_)
         | Reply::Tools(_)

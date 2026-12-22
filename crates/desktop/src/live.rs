@@ -1261,6 +1261,61 @@ impl Workspace for LiveWorkspace {
         result
     }
 
+    fn stop_task(&self, task: &str, attempt: Option<&str>, tree: bool) -> Result<bool, String> {
+        let request = match attempt {
+            Some(attempt) => LocalRequest::StopAttempt {
+                task: task.to_owned(),
+                attempt: attempt.to_owned(),
+                tree,
+            },
+            None => LocalRequest::Stop {
+                task: task.to_owned(),
+            },
+        };
+        let result = match self.home.link.request(request) {
+            Ok(orbist_protocol::LocalReply::Done) => Ok(false),
+            Ok(orbist_protocol::LocalReply::Refused { reason }) => Err(reason),
+            Ok(other) => Err(format!("Unexpected reply: {other:?}")),
+            Err(error) => Err(error),
+        };
+        orbist_trace::event!("desktop.stop_task", "task": task, "tree": tree, "ok": result.is_ok());
+        result
+    }
+
+    fn stop_all(&self) -> Result<orbist_protocol::StopAllReport, String> {
+        let result = match self.home.link.request(LocalRequest::StopAll) {
+            Ok(orbist_protocol::LocalReply::StopReport(report)) => Ok(report),
+            Ok(orbist_protocol::LocalReply::Refused { reason }) => Err(reason),
+            Ok(other) => Err(format!("Unexpected reply: {other:?}")),
+            Err(error) => Err(error),
+        };
+        orbist_trace::event!("desktop.stop_all", "ok": result.is_ok());
+        result
+    }
+
+    fn task_attempt(&self, task: &str) -> Option<&str> {
+        orbist_trace::skip!("Read-only attempt token lookup from cached view");
+        self.run(task)?.attempt.as_deref()
+    }
+
+    fn task_stop_requested(&self, task: &str) -> bool {
+        orbist_trace::skip!("Read-only stop-requested flag lookup from cached view");
+        self.run(task).is_some_and(|run| run.stop_requested)
+    }
+
+    fn task_pending_children(&self, task: &str) -> usize {
+        orbist_trace::skip!("Read-only pending subtask count lookup from cached view");
+        self.run(task).map_or(0, |run| run.pending_children)
+    }
+
+    fn continue_task(&self, task: &str) -> Result<(), String> {
+        let result = self.home.send(&LocalRequest::Retry {
+            task: task.to_owned(),
+        });
+        orbist_trace::event!("desktop.continue_task", "task": task, "ok": result.is_ok());
+        result
+    }
+
     fn save_draft(&self, mate: &str, text: &str) {
         orbist_trace::skip!("Draft text is private; storage failures go to the console");
         let Some(target) = target(mate).filter(|_| self.shown.is_some()) else {

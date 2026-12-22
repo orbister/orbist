@@ -391,6 +391,36 @@ pub trait Workspace {
         Err(tr!("Steering unavailable").into())
     }
 
+    fn stop_task(&self, _task: &str, _attempt: Option<&str>, _tree: bool) -> Result<bool, String> {
+        orbist_trace::skip!("Fixture workspaces cannot stop tasks");
+        Err(tr!("Stopping is unavailable").to_owned())
+    }
+
+    fn stop_all(&self) -> Result<orbist_protocol::StopAllReport, String> {
+        orbist_trace::skip!("Fixture workspaces cannot stop all tasks");
+        Err(tr!("Stopping is unavailable").to_owned())
+    }
+
+    fn task_attempt(&self, _task: &str) -> Option<&str> {
+        orbist_trace::skip!("Fixture workspaces have no attempt tokens");
+        None
+    }
+
+    fn task_stop_requested(&self, _task: &str) -> bool {
+        orbist_trace::skip!("Fixture workspaces do not track stop requests");
+        false
+    }
+
+    fn task_pending_children(&self, _task: &str) -> usize {
+        orbist_trace::skip!("Fixture workspaces have no subtasks");
+        0
+    }
+
+    fn continue_task(&self, _task: &str) -> Result<(), String> {
+        orbist_trace::skip!("Fixture workspaces cannot continue tasks");
+        Err(tr!("Continue is unavailable").to_owned())
+    }
+
     fn task_tags(&self, _key: &str) -> Vec<String> {
         Vec::new()
     }

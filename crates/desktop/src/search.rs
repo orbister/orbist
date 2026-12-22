@@ -24,11 +24,12 @@ fn entry(title: &str, detail: &str) -> SearchEntry {
     }
 }
 
-fn commands(workspace: &dyn Workspace, active: &str) -> Vec<SearchEntry> {
-    let working = workspace.first_mate(active).is_some_and(|mate| {
+fn commands(workspace: &dyn Workspace, _active: &str) -> Vec<SearchEntry> {
+    orbist_trace::skip!("Read-only command list over workspace crew state");
+    let working = workspace.first_mates().iter().any(|mate| {
         mate.crew
             .iter()
-            .any(|crew| crew.state == CrewState::Working)
+            .any(|crew| matches!(crew.state, CrewState::Working | CrewState::Asking))
     });
     let mut entries: Vec<_> = [Command::Cards, Command::Settings, Command::SwitchFirstMate]
         .into_iter()

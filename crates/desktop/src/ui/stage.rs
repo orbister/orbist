@@ -607,7 +607,52 @@ fn composer(
         .into_any_element()
 }
 
-fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
+fn summary_head(crew: &Crewmate, color: gpui::Hsla, cx: &mut Context<Shell>) -> gpui::Div {
+    orbist_trace::skip!("Pure UI builder for crew summary header");
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .child(
+            div()
+                .flex_none()
+                .size(px(32.0))
+                .rounded_full()
+                .border_1()
+                .border_color(color)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(mark(crew.provider, false, 17.0, color)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(3.0))
+                .child(
+                    div()
+                        .text_size(size_of(14.0))
+                        .truncate()
+                        .child(crew.title.clone()),
+                )
+                .child(
+                    mono(format!("{} · {}", crew.key, crew.provider.name()), 11.0)
+                        .text_color(theme::quiet()),
+                ),
+        )
+        .child(
+            button("close-summary", Command::Dismiss.accessible_label())
+                .size(px(24.0))
+                .child(icon("close", 12.0, theme::muted()))
+                .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
+        )
+}
+
+fn summary(shell: &Shell, crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Builds the crew summary card from current state");
     let color = state_color(crew.state);
     let steps = (0..crew.steps_total).map(|step| {
         let fill = if step < crew.steps_done {
@@ -641,48 +686,7 @@ fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
         .flex()
         .flex_col()
         .gap(px(14.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .child(
-                    div()
-                        .flex_none()
-                        .size(px(32.0))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(color)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(mark(crew.provider, false, 17.0, color)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(3.0))
-                        .child(
-                            div()
-                                .text_size(size_of(14.0))
-                                .truncate()
-                                .child(crew.title.clone()),
-                        )
-                        .child(
-                            mono(format!("{} · {}", crew.key, crew.provider.name()), 11.0)
-                                .text_color(theme::quiet()),
-                        ),
-                )
-                .child(
-                    button("close-summary", Command::Dismiss.accessible_label())
-                        .size(px(24.0))
-                        .child(icon("close", 12.0, theme::muted()))
-                        .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
-                ),
-        )
+        .child(summary_head(crew, color, cx))
         .child(div().flex().gap(px(3.0)).children(steps))
         .child(
             div()
@@ -707,6 +711,7 @@ fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
                     shell.sync_focus(window, cx);
                 })),
         )
+        .children(super::stop::task_button(shell, crew, "summary", cx))
         .into_any_element()
 }
 
@@ -846,7 +851,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .justify_center()
         .child(stage)
         .children(pinned_notes_layer(&pinned_notes, cx))
-        .children(chosen.map(|crew| summary(&crew, cx)))
+        .children(chosen.map(|crew| summary(shell, &crew, cx)))
         .into_any_element()
 }
 

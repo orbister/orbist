@@ -190,6 +190,13 @@ pub enum LocalRequest {
     Stop {
         task: String,
     },
+    StopAttempt {
+        task: String,
+        attempt: String,
+        #[serde(default)]
+        tree: bool,
+    },
+    StopAll,
     Steer {
         task: String,
         message: String,
@@ -851,6 +858,7 @@ pub enum LocalReply {
     System1Page(Page),
     Done,
     Accepted { task: String },
+    StopReport(StopAllReport),
     View(Box<LocalView>),
     Status(StatusView),
     Tools(Vec<String>),
@@ -1306,6 +1314,39 @@ pub struct RunView {
     pub recovery: Option<RecoveryView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub directory: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stop_requested: bool,
+    #[serde(default)]
+    pub pending_children: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopOutcomeKind {
+    Stopped,
+    StopRequested,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StopTaskReport {
+    pub task: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    pub outcome: StopOutcomeKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StopAllReport {
+    pub tasks: Vec<StopTaskReport>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -912,6 +912,77 @@ fn children(home: &Coordinator, root: &str) -> Result<BTreeSet<String>, ReplicaE
     }
 }
 
+#[must_use]
+pub fn live_attempts(
+    home: &Coordinator,
+) -> Vec<(AttemptRef, orbist_protocol::NodeKey, bool, bool)> {
+    orbist_trace::skip!("Read-only snapshot of live fleet attempts for stop handling");
+    home.assignments()
+        .filter_map(|(id, a)| {
+            let exec = a.execution.as_deref()?;
+            if a.state.is_final() {
+                return None;
+            }
+            Some((
+                id.clone(),
+                exec.order.worker.clone(),
+                a.offered,
+                exec.stop_requested,
+            ))
+        })
+        .collect()
+}
+
+pub fn pending_children_count(home: &Coordinator, root: &str) -> Result<usize, ReplicaError> {
+    orbist_trace::skip!("Read-only count of active or pending subtasks");
+    let descendants = children(home, root)?;
+    let mut count = 0usize;
+    for task in descendants {
+        if task == root {
+            continue;
+        }
+        let fleet_live = live(home).any(|(id, _)| id.task_id.0 == task);
+        let run_active = host::run_of(home, &task)?.is_some_and(|run| {
+            matches!(
+                run.state,
+                RunState::Waiting | RunState::WaitingOnUser | RunState::Working
+            )
+        });
+        if fleet_live || run_active {
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+pub fn child_tasks(home: &Coordinator, root: &str) -> Result<Vec<String>, ReplicaError> {
+    orbist_trace::skip!("Read-only list of descendant task IDs");
+    Ok(children(home, root)?
+        .into_iter()
+        .filter(|task| task != root)
+        .collect())
+}
+
+pub fn stop_local_children(
+    home: &mut Coordinator,
+    root: &str,
+) -> Result<Vec<String>, ReplicaError> {
+    orbist_trace::event!("attempt.subtree_pending_stopped", "task": root);
+    let mut stopped = Vec::new();
+    for task in children(home, root)? {
+        if task == root {
+            continue;
+        }
+        if let Some(run) = host::run_of(home, &task)?
+            && matches!(run.state, RunState::Waiting | RunState::WaitingOnUser)
+        {
+            host::refuse(home, run, "Stopped with its parent task before it started.")?;
+            stopped.push(task);
+        }
+    }
+    Ok(stopped)
+}
+
 pub fn stop(home: &mut Coordinator, id: &AttemptRef, tree: bool) -> Result<(), String> {
     orbist_trace::event!("attempt.stop_requested", "task": id.task_id.0, "attempt": id.attempt_id.0, "tree": tree);
     if !live(home).any(|(held, _)| held == id) {
