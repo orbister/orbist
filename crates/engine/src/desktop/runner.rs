@@ -63,7 +63,9 @@ pub fn pause_runner_rule(
 ) -> Result<(), ReplicaError> {
     let change = journal::put(format!("{PAUSES}{rule}"), &paused)?;
     let mut changes = vec![change];
-    if paused { changes.extend(discard_pending(home, rule)?); }
+    if paused {
+        changes.extend(discard_pending(home, rule)?);
+    }
     commit(home, &changes)?;
     orbist_trace::event!("rule.paused", "rule": rule, "paused": paused);
     Ok(())
@@ -80,10 +82,24 @@ pub fn rule_runs(home: &Coordinator, rule: u64) -> Result<Vec<RuleRun>, ReplicaE
     Ok(runs)
 }
 
-pub(crate) fn discard_pending(home: &Coordinator, rule: u64) -> Result<Vec<orbist_store::Change>, ReplicaError> {
+pub(crate) fn discard_pending(
+    home: &Coordinator,
+    rule: u64,
+) -> Result<Vec<orbist_store::Change>, ReplicaError> {
     orbist_trace::skip!("Caller commits the history changes with the pause or edit");
-    rule_runs(home, rule)?.into_iter().filter(|run| run.task.is_none() && !run.missed)
-        .map(|run| journal::put(run_key(rule, &run.occurrence), &RuleRun { missed: true, ..run })).collect()
+    rule_runs(home, rule)?
+        .into_iter()
+        .filter(|run| run.task.is_none() && !run.missed)
+        .map(|run| {
+            journal::put(
+                run_key(rule, &run.occurrence),
+                &RuleRun {
+                    missed: true,
+                    ..run
+                },
+            )
+        })
+        .collect()
 }
 
 pub fn note_run(
@@ -130,6 +146,11 @@ fn latest_due(rule: &Rule, after: u64, now: u64) -> Option<u64> {
         let at = u64::try_from(at.timestamp().as_millisecond()).ok()?;
         (at > after && at <= now).then_some(at)
     })
+}
+
+fn missed_hold(superseded: bool, approval_lost: bool) -> bool {
+    orbist_trace::skip!("Pure eligibility decision for held occurrences");
+    superseded || approval_lost
 }
 
 fn due(
@@ -235,7 +256,9 @@ impl RuleReason {
                 return Some(Self::PinnedRemoved);
             }
             "Project missing. Choose another project." => return Some(Self::ProjectMissing),
-            "Rule file changed. Restore the approved text." => return Some(Self::DeclarationChanged),
+            "Rule file changed. Restore the approved text." => {
+                return Some(Self::DeclarationChanged);
+            }
             "Edit unsupported actions in Requires" => return Some(Self::UnsupportedActions),
             "Could not verify placement" => return Some(Self::CannotVerifyPlacement),
             _ => {}
@@ -471,7 +494,14 @@ fn admission(
     orbist_trace::skip!(
         "Shared dry-run and runner placement, including effective action capabilities"
     );
-    let blocked = |reason: &str, supported| Ok((RulePlacementDecision::Hold { reason: reason.into() }, supported));
+    let blocked = |reason: &str, supported| {
+        Ok((
+            RulePlacementDecision::Hold {
+                reason: reason.into(),
+            },
+            supported,
+        ))
+    };
     if let Some(id) = rule.project {
         if !super::all_projects(home)?.iter().any(|p| p.id.0 == id) {
             return blocked("Project missing. Choose another project.", true);
@@ -486,9 +516,14 @@ fn admission(
     };
     let target_state = match &rule.placement {
         RulePlacement::Auto => PinnedTargetState::Ready,
-        RulePlacement::Pinned { device, .. } => {
-            super::fleet::rule_target(home, &NodeKey(device.clone()), rule.project.map(ProjectId), &rule.placement, true, now)?
-        }
+        RulePlacement::Pinned { device, .. } => super::fleet::rule_target(
+            home,
+            &NodeKey(device.clone()),
+            rule.project.map(ProjectId),
+            &rule.placement,
+            true,
+            now,
+        )?,
     };
     let decision = decide_rule_placement(&RulePlacementInput {
         rule_placement: &rule.placement,
@@ -499,12 +534,31 @@ fn admission(
     let node = match (&decision, project) {
         (RulePlacementDecision::RunPinned { device, .. }, _) => Some(NodeKey(device.clone())),
         (RulePlacementDecision::FollowProjectPin { .. }, Placement::Worker(node)) => {
-            let target_state = super::fleet::rule_target(home, &node, rule.project.map(ProjectId), &RulePlacement::Auto, true, now)?;
-            let pin = RulePlacement::Pinned { device: node.0.clone(), harness: String::new(), account: None, model: None };
-            let target = decide_rule_placement(&RulePlacementInput { rule_placement: &pin, fallback_to_auto: false, project_pinned: false, target_state });
-            if matches!(target, RulePlacementDecision::Hold { .. }) { return Ok((target,true)); }
+            let target_state = super::fleet::rule_target(
+                home,
+                &node,
+                rule.project.map(ProjectId),
+                &RulePlacement::Auto,
+                true,
+                now,
+            )?;
+            let pin = RulePlacement::Pinned {
+                device: node.0.clone(),
+                harness: String::new(),
+                account: None,
+                model: None,
+            };
+            let target = decide_rule_placement(&RulePlacementInput {
+                rule_placement: &pin,
+                fallback_to_auto: false,
+                project_pinned: false,
+                target_state,
+            });
+            if matches!(target, RulePlacementDecision::Hold { .. }) {
+                return Ok((target, true));
+            }
             Some(node)
-        },
+        }
         _ => None,
     };
     let supported = supported_on(home, &rule.requirements(), node.as_ref());
@@ -596,7 +650,14 @@ pub fn retry_rule_run(
     let Some(run) = journal::get::<RuleRun>(home, &run_key(rule_id, occurrence))? else {
         return Ok(());
     };
-    if run.task.is_none() && !run.missed {
+    if run.task.is_none()
+        && !run.missed
+        && rule_runs(home, rule_id)?
+            .into_iter()
+            .rev()
+            .find(|item| item.task.is_none() && !item.missed)
+            .is_some_and(|item| item.occurrence == occurrence)
+    {
         run_pending(home, super::host::now(), &[], Some(&run))?;
     }
     Ok(())
@@ -638,7 +699,9 @@ fn run_pending(
             let mut pending = due.into_iter().peekable();
             while let Some((occurrence, at)) = pending.next() {
                 let key = run_key(rule.id, &occurrence);
-                if pending.peek().is_some() && let Some(mut previous) = journal::get::<RuleRun>(home, &key)? {
+                if pending.peek().is_some()
+                    && let Some(mut previous) = journal::get::<RuleRun>(home, &key)?
+                {
                     previous.missed = true;
                     changes.push(journal::put(key, &previous)?);
                     continue;
@@ -648,12 +711,17 @@ fn run_pending(
                 let structured_reason = decision.structured_reason();
                 let (effective_placement, note) = match decision {
                     RulePlacementDecision::Hold { reason } => {
-
                         let run = RuleRun {
                             rule: rule.id,
                             at,
                             task: None,
-                            missed: pending.peek().is_some() || matches!(structured_reason, RuleReason::DeclarationChanged | RuleReason::ProjectMissing),
+                            missed: missed_hold(
+                                pending.peek().is_some(),
+                                matches!(
+                                    structured_reason,
+                                    RuleReason::DeclarationChanged | RuleReason::ProjectMissing
+                                ),
+                            ),
                             note: Some(reason),
                             occurrence,
                             reason: Some(structured_reason),
@@ -699,8 +767,13 @@ fn run_pending(
                             &required,
                         )?);
                     }
-                    if rule.fallback_to_auto && matches!(effective_placement, Some(RulePlacement::Pinned { .. })) {
-                        changes.push(journal::put(format!("desktop/rule-fallback/{}", task.0), &(rule.id, &run.occurrence))?);
+                    if rule.fallback_to_auto
+                        && matches!(effective_placement, Some(RulePlacement::Pinned { .. }))
+                    {
+                        changes.push(journal::put(
+                            format!("desktop/rule-fallback/{}", task.0),
+                            &(rule.id, &run.occurrence),
+                        )?);
                     }
                     if let Some(pin) = effective_placement {
                         changes.push(journal::put(
@@ -843,6 +916,21 @@ pub(super) fn supported_on(home: &Coordinator, required: &[&str], node: Option<&
 
 #[allow(unexpected_cfgs)]
 mod proof {
+    #[cfg(kani)]
+    #[kani::proof]
+    fn only_latest_approved_hold_can_wait() {
+        let lost: bool = kani::any();
+        let latest: u8 = kani::any();
+        let first: u8 = kani::any();
+        let second: u8 = kani::any();
+        kani::assume(first < second && second <= latest);
+        assert!(super::missed_hold(first < latest, lost));
+        assert_eq!(
+            !super::missed_hold(second < latest, lost),
+            second == latest && !lost
+        );
+    }
+
     #[cfg(kani)]
     #[kani::proof]
     fn decide_rule_placement_satisfies_safety_invariants() {

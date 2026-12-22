@@ -460,7 +460,9 @@ fn localize_reason(reason: &orbist_engine::desktop::RuleReason) -> String {
             cause = localize_cause(*cause)
         ),
         Reason::ProjectMissing => tr!("Project missing. Choose another project.").to_owned(),
-        Reason::DeclarationChanged => tr!("Rule file changed. Restore the approved text.").to_owned(),
+        Reason::DeclarationChanged => {
+            tr!("Rule file changed. Restore the approved text.").to_owned()
+        }
         Reason::UnsupportedActions => tr!("Edit unsupported actions in Requires").to_owned(),
         Reason::CannotVerifyPlacement => tr!("Could not verify placement").to_owned(),
     }
@@ -468,12 +470,22 @@ fn localize_reason(reason: &orbist_engine::desktop::RuleReason) -> String {
 
 fn localize_history_note(entry: &crate::sources::RuleHistoryEntry) -> String {
     orbist_trace::skip!("Translates structured or legacy automation history notes");
-    let reason = entry.reason.clone().or_else(|| orbist_engine::desktop::RuleReason::parse_legacy(&entry.note));
-    let note = reason.as_ref().map_or_else(|| entry.note.clone(), localize_reason);
-    if entry.missed { format!("{} · {note}", tr!("Missed")) }
-    else if entry.retryable { format!("{} · {note}", tr!("Waiting")) }
-    else if entry.failed { format!("{} · {note}", tr!("Failed")) }
-    else { note }
+    let reason = entry
+        .reason
+        .clone()
+        .or_else(|| orbist_engine::desktop::RuleReason::parse_legacy(&entry.note));
+    let note = reason
+        .as_ref()
+        .map_or_else(|| entry.note.clone(), localize_reason);
+    if entry.missed {
+        format!("{} · {note}", tr!("Missed"))
+    } else if entry.retryable {
+        format!("{} · {note}", tr!("Waiting"))
+    } else if entry.failed {
+        format!("{} · {note}", tr!("Failed"))
+    } else {
+        note
+    }
 }
 
 fn localize_warning(
@@ -887,12 +899,14 @@ pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
                     .min_h(px(36.0))
                     .child(icon("alert", 15.0, theme::lava()))
                     .child(titled(name.clone(), note))
-                    .when(run.retryable, |el| el.child(outline(
-                        tr!("{name}: Retry", name = name),
-                        tr!("Retry"),
-                        Intent::RetryRuleRun(index, run.occurrence),
-                        cx,
-                    )))
+                    .when(run.retryable, |el| {
+                        el.child(outline(
+                            tr!("{name}: Retry", name = name),
+                            tr!("Retry"),
+                            Intent::RetryRuleRun(index, run.occurrence),
+                            cx,
+                        ))
+                    })
                     .into_any_element(),
             );
         }

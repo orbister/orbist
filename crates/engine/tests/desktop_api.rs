@@ -607,7 +607,8 @@ fn approved_rules_run_on_time_and_on_events_once() {
         run_rules(engine, now, events)
             .unwrap()
             .into_iter()
-            .filter(|run| run.task.is_some()).map(|run| (run.rule, run.at))
+            .filter(|run| run.task.is_some())
+            .map(|run| (run.rule, run.at))
             .collect::<Vec<_>>()
     };
 
@@ -639,7 +640,10 @@ fn approved_rules_run_on_time_and_on_events_once() {
     let history = rule_runs(&engine, blocked).unwrap();
     assert_eq!(history.len(), 3);
     assert!(history.iter().all(|run| run.task.is_none()));
-    assert_eq!(history[2].note, simulate_rule(&engine, &unsupported, later).held_reason);
+    assert_eq!(
+        history[2].note,
+        simulate_rule(&engine, &unsupported, later).held_reason
+    );
     note_run(&mut engine, morning, first, "nothing landed").unwrap();
     let history: Vec<_> = rule_runs(&engine, morning)
         .unwrap()
@@ -802,14 +806,25 @@ fn simulate_rule_has_no_side_effects_and_pinned_removed_holds_without_firing() {
     assert_eq!(rule_runs(&engine, id).unwrap(), runs);
     pause_runner_rule(&mut engine, id, true).unwrap();
     pause_runner_rule(&mut engine, id, false).unwrap();
-    assert!(run_rules(&mut engine, due_time + 1, &[]).unwrap().is_empty());
+    assert!(
+        run_rules(&mut engine, due_time + 1, &[])
+            .unwrap()
+            .is_empty()
+    );
     let tomorrow = due_time + 86_400_000;
     assert!(rule_runs(&engine, id).unwrap()[0].missed);
     assert_eq!(run_rules(&mut engine, tomorrow, &[]).unwrap().len(), 1);
-    let edited = Rule { placement: RulePlacement::Auto, ..saved };
+    let edited = Rule {
+        placement: RulePlacement::Auto,
+        ..saved
+    };
     save_rule_at(&mut engine, &edited, Some(tomorrow)).unwrap();
     save_rule_at(&mut engine, &edited, Some(tomorrow)).unwrap();
-    assert!(run_rules(&mut engine, tomorrow + 1, &[]).unwrap().is_empty());
+    assert!(
+        run_rules(&mut engine, tomorrow + 1, &[])
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

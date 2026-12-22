@@ -500,26 +500,26 @@ fn preview_general() -> GeneralView {
 }
 
 fn preview_appearance() -> Appearance {
- orbist_trace::skip!("Static fixture appearance");
-Appearance {
-                theme: 0,
-                language: "English".to_owned(),
-                scale: 100,
-                reduced_motion: false,
-                wash: 40,
-                volume: 60,
-                crew_model_names: true,
-                side_by_side: true,
-                keep_maximized: false,
-                pause_when_away: true,
-                notice_sound: true,
-                card_size: 0,
-                group_crew: true,
-                app_font: 0,
-                reading_font: 0,
-                code_font: 0,
-                style: 0,
-            }
+    orbist_trace::skip!("Static fixture appearance");
+    Appearance {
+        theme: 0,
+        language: "English".to_owned(),
+        scale: 100,
+        reduced_motion: false,
+        wash: 40,
+        volume: 60,
+        crew_model_names: true,
+        side_by_side: true,
+        keep_maximized: false,
+        pause_when_away: true,
+        notice_sound: true,
+        card_size: 0,
+        group_crew: true,
+        app_font: 0,
+        reading_font: 0,
+        code_font: 0,
+        style: 0,
+    }
 }
 impl Default for FixtureSettings {
     fn default() -> Self {

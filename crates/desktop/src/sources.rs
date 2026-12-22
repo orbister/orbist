@@ -1256,7 +1256,9 @@ pub trait AutomationSource {
                 let lower = note.to_ascii_lowercase();
                 RuleHistoryEntry {
                     missed: false,
-                    retryable: lower.contains("wait") || lower.contains("removed") || lower.contains("held"),
+                    retryable: lower.contains("wait")
+                        || lower.contains("removed")
+                        || lower.contains("held"),
                     occurrence: format!("run-{i}"),
                     day,
                     failed: lower.contains("fail")

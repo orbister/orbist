@@ -3827,29 +3827,35 @@ impl AutomationSource for Home {
         let home = self.coordinator();
         let tasks = report(desktop::runs(&home), "load automation task outcomes");
         report(desktop::rule_runs(&home, id), "load rule history")
-        .into_iter()
-        .map(|run| {
-            let note = run.note.unwrap_or_default();
-            let retryable = run.task.is_none() && !run.missed;
-            let failed = retryable || run.task.as_ref().is_some_and(|task| tasks.iter().any(|r| r.task == task.0 && r.state == desktop::RunState::Failed));
-            let day = jiff::Timestamp::from_millisecond(i64::try_from(run.at).unwrap_or(0))
-                .map_or_else(
-                    |_| run.occurrence.clone(),
-                    |t| t.strftime("%Y-%m-%d %H:%M").to_string(),
-                );
-            let reason = run
-                .reason
-                .or_else(|| orbist_engine::desktop::RuleReason::parse_legacy(&note));
-            crate::sources::RuleHistoryEntry {
-                missed: run.missed, retryable,
-                occurrence: run.occurrence,
-                day,
-                note,
-                failed,
-                reason,
-            }
-        })
-        .collect()
+            .into_iter()
+            .map(|run| {
+                let note = run.note.unwrap_or_default();
+                let retryable = run.task.is_none() && !run.missed;
+                let failed = retryable
+                    || run.task.as_ref().is_some_and(|task| {
+                        tasks
+                            .iter()
+                            .any(|r| r.task == task.0 && r.state == desktop::RunState::Failed)
+                    });
+                let day = jiff::Timestamp::from_millisecond(i64::try_from(run.at).unwrap_or(0))
+                    .map_or_else(
+                        |_| run.occurrence.clone(),
+                        |t| t.strftime("%Y-%m-%d %H:%M").to_string(),
+                    );
+                let reason = run
+                    .reason
+                    .or_else(|| orbist_engine::desktop::RuleReason::parse_legacy(&note));
+                crate::sources::RuleHistoryEntry {
+                    missed: run.missed,
+                    retryable,
+                    occurrence: run.occurrence,
+                    day,
+                    note,
+                    failed,
+                    reason,
+                }
+            })
+            .collect()
     }
     fn available_rule_devices(&self, project: &str) -> Vec<crate::sources::RuleDevice> {
         orbist_trace::skip!("Lists advertised worker agents for the rule project");

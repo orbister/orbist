@@ -2628,7 +2628,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         orbist_trace::event!("desktop.setting_action", "action": intent.as_ref());
-        if self.guard_rule_draft(intent, cx) { return; }
+        if self.guard_rule_draft(intent, cx) {
+            return;
+        }
         if matches!(
             intent,
             Intent::Theme(_)

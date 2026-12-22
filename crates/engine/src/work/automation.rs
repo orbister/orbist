@@ -52,13 +52,9 @@ pub fn pause_once(home: &mut Coordinator, receipt: &str) -> Result<(), ReplicaEr
     orbist_trace::event!("automation.pause_requested");
     let key = format!("schedule-pause-receipt/{receipt}");
     if journal::get::<bool>(home, &key)?.is_none() {
-        commit(
-            home,
-            &[
-                journal::put(PAUSED.to_owned(), &true)?,
-                journal::put(key, &true)?,
-            ],
-        )?;
+        let mut changes = pause_changes(home, true)?;
+        changes.push(journal::put(key, &true)?);
+        commit(home, &changes)?;
     }
     Ok(())
 }
@@ -92,7 +88,8 @@ pub fn pause_rule(home: &mut Coordinator, id: &str, paused: bool) -> Result<(), 
     commit(home, &[change])
 }
 
-pub fn pause_all(home: &mut Coordinator, paused: bool) -> Result<(), ReplicaError> {
+fn pause_changes(home: &Coordinator, paused: bool) -> Result<Vec<Change>, ReplicaError> {
+    orbist_trace::skip!("Build atomic pause and cancellation changes");
     let change = journal::put(PAUSED.to_owned(), &paused)?;
     let mut changes = vec![change];
     if paused {
@@ -100,6 +97,11 @@ pub fn pause_all(home: &mut Coordinator, paused: bool) -> Result<(), ReplicaErro
             changes.extend(crate::desktop::runner::discard_pending(home, rule.id)?);
         }
     }
+    Ok(changes)
+}
+
+pub fn pause_all(home: &mut Coordinator, paused: bool) -> Result<(), ReplicaError> {
+    let changes = pause_changes(home, paused)?;
     commit(home, &changes)?;
     orbist_trace::event!("automation.pause_changed", "paused": paused);
     Ok(())
