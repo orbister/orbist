@@ -564,6 +564,7 @@ pub fn interact_hint(shell: &Shell) -> String {
 
 pub fn render(shell: &Shell, card: &Card, inline: bool, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Renders the shared approval body for stack and task detail");
+    super::probe::note("approval-body");
     let heading = title(card);
     let box_id = SharedString::from(if inline {
         format!("approval-command-inline-{}", card.id)
@@ -578,6 +579,7 @@ pub fn render(shell: &Shell, card: &Card, inline: bool, cx: &mut Context<Shell>)
     });
     div()
         .id(body_id)
+        .debug_selector(|| "approval-body".to_owned())
         .w_full()
         .min_w_0()
         .flex()

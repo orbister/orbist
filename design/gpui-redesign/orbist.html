@@ -514,7 +514,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <p id="orbit-idle" class="orbit-idle quiet small" hidden>Crew on standby</p>
       </div>
       <div class="stage-bottom">
-        <button class="signal" type="button" id="open-decision" hidden title="Opens this waiting decision as user-opened (Ctrl+J / ⌘J)">
+        <button class="signal" type="button" id="open-decision" hidden title="Review the waiting decision (Ctrl+J / ⌘J)">
           <span class="signal-icon"><svg class="i" aria-hidden="true"><use href="#i-decision"/></svg></span>
           <span class="signal-copy grow"><span class="eyebrow">1 decision waiting · ORB-24</span><strong>Choose the first-run pairing scope</strong></span>
           <span class="cta">Review decision</span><svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg>
@@ -1893,7 +1893,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   }
 
   const choices = ["Pair later", "Pair during first run"];
+  let answerAfter = 0;
   function openDecision() {
+    answerAfter = performance.now() + 500;
     modal("Choose the first-run pairing scope", `<form class="stack" id="decision-form">
       <p class="muted">Ship a usable local workspace first, or let builders connect a second computer before their first task.</p>
       <div class="row wrap"><span class="badge ok">Recommendation · Pair later</span><span class="mono quiet">2 fewer setup steps</span></div>
@@ -2382,9 +2384,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <div class="panel" id="setup-track"></div>
       <p class="muted small" id="setup-note"></p>
       <div class="row spread wrap"><button class="plain" data-action="close">Close <kbd>Esc</kbd></button>
-        <button class="button primary" id="allow-install" hidden>Allow once <kbd>Enter</kbd></button></div>
+        <button class="button primary" id="allow-install" hidden>Allow once</button></div>
     </div>`, { label: "Orbist → Machine setup", kind: "setup" });
     $("allow-install").onclick = () => {
+      if (performance.now() < answerAfter) return;
       session.blocked = false;
       session.step++;
       save();
@@ -2405,8 +2408,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("setup-note").textContent = held ? "Restore a coordinator in Devices to resume this setup." :
       blocked ? "Builds need a compiler. Only you can approve installing GCC system-wide on Cedar for this setup. Close to leave it on hold." :
       step === 3 ? "Checks passed. Cedar can accept work within its role." : "Setup continues in the background. Reopen this session in Devices or Cards.";
+    if (blocked && !held && $("allow-install").hidden) answerAfter = performance.now() + 500;
     $("allow-install").hidden = !blocked || held;
-    if (blocked && !held && document.activeElement === $("overlay-title")) $("overlay-title").focus();
   }
   function resumeSetup() {
     const session = state.setup;
@@ -2845,6 +2848,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       announce(name + " added.", true);
     }
     if (form.id === "decision-form") {
+      if (performance.now() < answerAfter) return;
       recordDecision(state, choices[Number(values.get("decision"))]);
       renderStage();
       focusAfterClose($("stage-history"));
@@ -2933,6 +2937,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         event.preventDefault();
         $(key === "1" ? "github" : "google").click();
       }
+      if (["decision", "setup"].includes(overlayKind) && event.repeat && ["enter", " ", "1", "2"].includes(key)) {
+        event.preventDefault();
+        return;
+      }
       if (overlayKind === "decision" && ["1", "2"].includes(key) && !event.altKey) {
         event.preventDefault();
         const option = overlay.querySelector(`[name=decision][value="${Number(key) - 1}"]`);
@@ -2983,7 +2991,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       event.preventDefault();
       if (key === "k") openSearch();
       if (key === "b") openBoard();
-      if (key === "j") openCards();
+      if (key === "j" && !event.repeat) $("open-decision").hidden ? openCards() : openDecision();
       if (key === "l") {
         if (inSettings) showStage();
         $("composer").focus();

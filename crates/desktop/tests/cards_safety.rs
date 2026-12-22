@@ -630,7 +630,7 @@ fn approval_200_line_command_scrolls_by_keyboard_with_buttons_visible(cx: &mut T
     let preview = common::bounds_of(&items, "Command to run");
     assert!(last_line.top() >= preview.top() && last_line.bottom() <= preview.bottom());
     assert!(last_line.bottom() <= allow.top());
-    let dialog = common::bounds_of(&items, "Cards, stack view");
+    let dialog = common::bounds_of(&items, "approval-body");
     assert!(
         f32::from(allow.bottom()) <= f32::from(dialog.bottom()) + 1.0
             && f32::from(allow.bottom()) <= 900.0,
@@ -710,6 +710,16 @@ fn approval_bounds_hold_across_scales_locales_and_viewports(cx: &mut TestAppCont
                 cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
                 press(cx, &common::primary_key("j"));
                 let items = common::laid_out(cx);
+                let body = common::bounds_of(&items, "approval-body");
+                let command =
+                    common::bounds_of(&items, "rm -rf target/release && git push origin main");
+                assert!(
+                    command.left() >= body.left()
+                        && command.right() <= body.right()
+                        && command.top() >= body.top()
+                        && command.bottom() <= body.bottom(),
+                    "command escaped approval at {language} {scale}% {width}x{height}"
+                );
                 let dialog = items
                     .iter()
                     .find(|(label, _)| {
@@ -758,19 +768,11 @@ fn card_settle_window_blocks_clicks_and_keys_before_500ms(cx: &mut TestAppContex
         None
     );
 
-    cx.update(|_, cx| {
-        shell.update(cx, |shell, _| {
-            shell.advance_card_clock_for_test(orbist_desktop::card_guard::CARD_SETTLE_MS - 1);
-        });
-    });
-    let elapsed = shell.read_with(cx, |shell, _| shell.card_now_ms());
-    if elapsed < orbist_desktop::card_guard::CARD_SETTLE_MS {
-        common::click(cx, "Allow once, ⏎");
-        assert_eq!(
-            shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
-            None
-        );
-    }
+    common::click(cx, "Allow once, ⏎");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
+        None
+    );
 
     cx.update(|_, cx| {
         shell.update(cx, |shell, _| {
@@ -1149,6 +1151,7 @@ fn card_swap_and_window_reactivation_disarm_and_restart_grace(cx: &mut TestAppCo
     let (shell, cx) = common::open_cards(cx, vec![first_card.clone()]);
     assert!(shell.read_with(cx, |shell, _| shell.is_card_armed(&first_card)));
 
+    let at = common::center_of(cx, "Allow once, ⏎");
     cx.deactivate_window();
     cx.update(|window, cx| {
         window.activate_window();
@@ -1158,6 +1161,12 @@ fn card_swap_and_window_reactivation_disarm_and_restart_grace(cx: &mut TestAppCo
     assert!(
         shell.read_with(cx, |shell, _| !shell.is_card_armed(&first_card)),
         "window reactivation must disarm the card"
+    );
+    cx.simulate_click(at, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
+        None
     );
 }
 
@@ -1217,6 +1226,27 @@ fn ctrl_j_opens_newly_arrived_waiting_card_not_deck_current(cx: &mut TestAppCont
         opened_task.as_deref(),
         Some("t2"),
         "Ctrl+J must open the newly arrived waiting card, not the previous deck current"
+    );
+    let at = common::center_of(cx, "Allow once, ⏎");
+    first.seed(|engine| {
+        let approval = desktop::pending_approvals(engine)
+            .expect("pending")
+            .into_iter()
+            .find(|a| a.task == "t2")
+            .expect("second approval");
+        desktop::decide_approval(engine, &approval, false).expect("deny from another client");
+    });
+    first.settle();
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.tick(window, cx)));
+    cx.run_until_parked();
+    let remaining = shell.read_with(cx, |shell, _| shell.current_card().expect("first card"));
+    assert_eq!(remaining.task.as_deref(), Some("t1"));
+    assert!(!shell.read_with(cx, |shell, _| shell.is_card_armed(&remaining)));
+    cx.simulate_click(at, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer(&remaining.id)),
+        None
     );
 }
 
