@@ -17,6 +17,7 @@ const MARGIN: f32 = 16.0;
 #[derive(Default)]
 struct FocusRegistry {
     page: Option<SettingsTab>,
+    drawing: bool,
     handles: HashMap<(ElementId, usize), FocusHandle>,
     seen: HashMap<ElementId, usize>,
 }
@@ -30,6 +31,7 @@ pub(super) fn begin_page(tab: SettingsTab, cx: &mut App) {
         registry.handles.clear();
         registry.page = Some(tab);
     }
+    registry.drawing = true;
     registry.seen.clear();
 }
 
@@ -39,6 +41,7 @@ pub(super) fn end_page(cx: &mut App) {
     registry
         .handles
         .retain(|(id, index), _| registry.seen.get(id).is_some_and(|count| index < count));
+    registry.drawing = false;
     registry.seen.clear();
 }
 
@@ -46,6 +49,7 @@ pub(super) fn clear_page(cx: &mut App) {
     orbist_trace::skip!("Drops cached settings focus handles when closing settings");
     let registry = cx.default_global::<FocusRegistry>();
     registry.page = None;
+    registry.drawing = false;
     registry.handles.clear();
     registry.seen.clear();
 }
@@ -102,6 +106,9 @@ pub(super) fn reveal_tab_stop(
     cx: &mut App,
 ) -> Stateful<Div> {
     orbist_trace::skip!("Attaches stable tab stop handle and autoscroll probe");
+    if !cx.default_global::<FocusRegistry>().drawing {
+        return el;
+    }
     let handle = tab_stop_handle(&id.into(), cx);
     el.track_focus(&handle)
         .focus(|style| style.border_2().border_color(theme::accent()))
@@ -222,6 +229,22 @@ impl Element for RevealHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn controls_outside_settings_keep_their_own_focus(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            for _frame in 0..3 {
+                let _button = reveal_tab_stop(gpui::div().id("Meter"), "Meter", cx);
+            }
+            let registry = cx.default_global::<FocusRegistry>();
+            assert!(registry.handles.is_empty());
+            assert!(registry.seen.is_empty());
+            begin_page(SettingsTab::Devices, cx);
+            let _button = reveal_tab_stop(gpui::div().id("Meter"), "Meter", cx);
+            end_page(cx);
+            assert_eq!(cx.default_global::<FocusRegistry>().handles.len(), 1);
+        });
+    }
 
     #[gpui::test]
     fn duplicate_labels_get_distinct_handles_and_prune_with_page(cx: &mut gpui::TestAppContext) {

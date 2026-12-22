@@ -829,6 +829,12 @@ fn data(who: &Identity, cx: &mut Context<Shell>) -> AnyElement {
 
 pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     orbist_trace::skip!("Renders the integrations board; sign-in intents record changes");
+    if shell.remote_scope() {
+        return (
+            Head::new(crate::ui::device_scope::title(shell), ""),
+            Vec::new(),
+        );
+    }
     let who = shell.sources().identity();
     let board = shell.sources().forge();
     let mut body = Vec::new();
