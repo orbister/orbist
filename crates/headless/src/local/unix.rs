@@ -145,7 +145,12 @@ mod tests {
         ] {
             assert!(super::unsupported(error), "{error}");
         }
-        for error in [nix::errno::Errno::EBADF, nix::errno::Errno::ENOTCONN, nix::errno::Errno::ENOMEM, nix::errno::Errno::EPERM] {
+        for error in [
+            nix::errno::Errno::EBADF,
+            nix::errno::Errno::ENOTCONN,
+            nix::errno::Errno::ENOMEM,
+            nix::errno::Errno::EPERM,
+        ] {
             assert!(!super::unsupported(error), "{error}");
         }
     }

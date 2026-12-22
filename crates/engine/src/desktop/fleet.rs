@@ -372,13 +372,11 @@ pub fn may_direct(home: &Coordinator, agent: &str, task: &str) -> Result<bool, R
     Ok(directs(agent == task, child, mate))
 }
 
-/// Whether `task` is a child that `agent` delegated, so it may queue it again.
 pub fn may_relaunch(home: &Coordinator, agent: &str, task: &str) -> Result<bool, ReplicaError> {
     orbist_trace::skip!("Read-only lookup of the delegating parent");
     Ok(origin(home, task)?.is_some_and(|link| link.parent == agent))
 }
 
-/// Whether `agent` has no delegating parent and no record that the owner gave it.
 pub fn awaits_owner_message(home: &Coordinator, agent: &str) -> Result<bool, ReplicaError> {
     orbist_trace::skip!("Read-only lookup of a task the owner has not yet confirmed");
     let Some(task) = super::task_of(home, agent)? else {
@@ -387,8 +385,6 @@ pub fn awaits_owner_message(home: &Coordinator, agent: &str) -> Result<bool, Rep
     Ok(!delegated(home, agent)? && work::owner_given(home, &task.id)?.is_none())
 }
 
-/// Records that the owner gave `task` when the owner messages a task that has
-/// no delegating parent and no record yet. Children never gain it.
 pub fn record_owner_message(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
     if !awaits_owner_message(home, task)? {
         return Ok(());

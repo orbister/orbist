@@ -106,8 +106,6 @@ pub fn submit_at(
     submit_with(home, principal, command, received_at_ms, false)
 }
 
-/// Submits an ask the owner gave directly, recording in the same commit that
-/// the owner gave the task for its target. Only owner-only request paths call this.
 pub fn submit_by_owner(
     home: &mut Coordinator,
     principal: &str,
@@ -118,14 +116,12 @@ pub fn submit_by_owner(
     submit_with(home, principal, command, received_at_ms, true)
 }
 
-/// Durable key for the target the owner gave a task for.
 #[must_use]
 pub fn owner_given_key(task: &TaskId) -> String {
     orbist_trace::skip!("Pure key helper for owner-given task targets");
     format!("owner-given/{}", task.0)
 }
 
-/// The target the owner gave a task for, if the owner gave it.
 pub fn owner_given(
     home: &Coordinator,
     task: &TaskId,
@@ -240,17 +236,17 @@ fn accept(
     };
     let conversation = ask.target.conversation().0;
     let mut changes = vec![
-            journal::put(SEQUENCE.to_owned(), &number)?,
-            journal::put(format!("task/{number:020}"), &task)?,
-            journal::put(format!("turn/{conversation}/{number:020}"), &turn)?,
-            super::definition(
-                home,
-                &task.id,
-                text.trim().lines().next().unwrap_or_default(),
-                false,
-            )?,
-            journal::put(receipt_key, &accepted)?,
-            journal::delete(draft_key(ask.target)),
+        journal::put(SEQUENCE.to_owned(), &number)?,
+        journal::put(format!("task/{number:020}"), &task)?,
+        journal::put(format!("turn/{conversation}/{number:020}"), &turn)?,
+        super::definition(
+            home,
+            &task.id,
+            text.trim().lines().next().unwrap_or_default(),
+            false,
+        )?,
+        journal::put(receipt_key, &accepted)?,
+        journal::delete(draft_key(ask.target)),
     ];
     if owner {
         changes.push(journal::put(owner_given_key(&task.id), &ask.target)?);
@@ -396,12 +392,13 @@ mod tests {
         use crate::{desktop, work};
         let (folder, mut home) = test_home();
         let task = TaskId("a".into());
+        let none: Vec<TaskId> = Vec::new();
         work::require(&mut home, &task, "echo next").unwrap();
         let report = |home: &mut Coordinator, text: &str| {
             work::report_evidence(home, &task, None, Some(text), true).unwrap();
             work::finish_verified(home, std::slice::from_ref(&task)).unwrap()
         };
-        assert!(report(&mut home, "passed").is_empty());
+        assert_eq!(report(&mut home, "passed"), none);
         assert_eq!(
             work::evidence(&home, &task).unwrap(),
             ["echo next", "Reported by agent: passed"]
@@ -412,20 +409,20 @@ mod tests {
         };
         let failed = command(&mut home, "echo next && exit 1");
         assert!(!failed.succeeded);
-        assert!(report(&mut home, "echo next").is_empty());
+        assert_eq!(report(&mut home, "echo next"), none);
         let other = command(&mut home, "echo next ; true");
         assert!(other.succeeded);
         for claim in [other.output.as_str(), "echo next ; true", "echo next"] {
-            assert!(report(&mut home, claim).is_empty(), "{claim}");
+            assert_eq!(report(&mut home, claim), none, "{claim}");
         }
         command(&mut home, "echo next");
         work::clear_command_success(&mut home, &task).unwrap();
-        assert!(report(&mut home, "echo next").is_empty());
+        assert_eq!(report(&mut home, "echo next"), none);
         command(&mut home, "echo next");
         work::switch_model(&mut home, &task).unwrap();
-        assert!(report(&mut home, "echo next").is_empty());
+        assert_eq!(report(&mut home, "echo next"), none);
         let next = command(&mut home, "echo next");
-        assert!(report(&mut home, &next.output).is_empty());
+        assert_eq!(report(&mut home, &next.output), none);
         assert_eq!(report(&mut home, "echo next"), std::slice::from_ref(&task));
     }
 

@@ -257,7 +257,12 @@ fn restricted_run(run: &RunView, own: Option<&str>) -> RunView {
 fn restrict_view(view: &mut LocalView, peer: &LocalPeer) {
     orbist_trace::skip!("Pure projection of local run progress for inspection");
     let own = own_run(peer);
-    *view = progress(view.runs.iter().map(|run| restricted_run(run, own)).collect());
+    *view = progress(
+        view.runs
+            .iter()
+            .map(|run| restricted_run(run, own))
+            .collect(),
+    );
 }
 
 fn progress(runs: Vec<RunView>) -> LocalView {
@@ -297,7 +302,9 @@ fn counters(lines: &serde_json::Value) -> serde_json::Value {
         let (large, compactions) = rest.split_once(", compactions ")?;
         let number = |text: &str| text.parse::<u64>().ok();
         let day = day.strip_prefix("context-day/").unwrap_or(day);
-        day.bytes().all(|byte| byte.is_ascii_digit() || byte == b'-').then_some(())?;
+        day.bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'-')
+            .then_some(())?;
         Some(format!(
             "{day}: cold {}, large {}, compactions {}",
             number(cold)?,
@@ -712,7 +719,11 @@ fn inspection_omits_private_payloads() {
         ),
         (
             LocalOperation::ContextUsage,
-            json!([secret, format!("{secret}: cold 1, large 2, compactions 3"), "2026-12-22: cold 1, large 2, compactions 3"]),
+            json!([
+                secret,
+                format!("{secret}: cold 1, large 2, compactions 3"),
+                "2026-12-22: cold 1, large 2, compactions 3"
+            ]),
         ),
     ] {
         let mut reply = LocalReply::Output(value);
@@ -720,8 +731,15 @@ fn inspection_omits_private_payloads() {
         assert!(!serde_json::to_string(&reply).unwrap().contains(secret));
     }
     let mut usage = LocalReply::Output(json!(["2026-12-22: cold 1, large 2, compactions 3"]));
-    restrict_read(LocalOperation::ContextUsage, &LocalPeer::Managed(None), &mut usage);
-    assert_eq!(usage, LocalReply::Output(json!(["2026-12-22: cold 1, large 2, compactions 3"])));
+    restrict_read(
+        LocalOperation::ContextUsage,
+        &LocalPeer::Managed(None),
+        &mut usage,
+    );
+    assert_eq!(
+        usage,
+        LocalReply::Output(json!(["2026-12-22: cold 1, large 2, compactions 3"]))
+    );
 }
 
 #[test]
@@ -758,9 +776,20 @@ fn inspection_rebuilds_replies_from_allowed_fields() {
     };
     let tasks: Vec<_> = seen.runs.iter().map(|run| run.task.as_str()).collect();
     assert_eq!(tasks, ["own", ""]);
-    assert_eq!((seen.runs[0].tools, seen.runs[0].tool_limit, seen.runs[0].status), (2, 9, CrewStatus::Working));
+    assert_eq!(
+        (
+            seen.runs[0].tools,
+            seen.runs[0].tool_limit,
+            seen.runs[0].status
+        ),
+        (2, 9, CrewStatus::Working)
+    );
     let mut anonymous = LocalReply::View(Box::new(view));
-    restrict_read(LocalOperation::View, &LocalPeer::Unknown(PeerIssue::Parent), &mut anonymous);
+    restrict_read(
+        LocalOperation::View,
+        &LocalPeer::Unknown(PeerIssue::Parent),
+        &mut anonymous,
+    );
     let device = Id::new(7).unwrap();
     for mut reply in [
         reply,
@@ -799,7 +828,10 @@ fn inspection_rebuilds_replies_from_allowed_fields() {
     ] {
         restrict_read(LocalOperation::View, &own, &mut reply);
         let text = serde_json::to_string(&reply).unwrap();
-        assert!(!text.contains(secret) && !text.contains("sibling"), "{text}");
+        assert!(
+            !text.contains(secret) && !text.contains("sibling"),
+            "{text}"
+        );
         assert!(!text.contains("\"start_hour\":3"), "{text}");
     }
 }

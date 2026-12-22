@@ -199,7 +199,10 @@ mod tests {
 
     #[test]
     fn the_service_leaves_child_exit_status_to_its_waiter() -> io::Result<()> {
-        if !in_child("the_service_leaves_child_exit_status_to_its_waiter", "ORBIST_WAITER_TEST")? {
+        if !in_child(
+            "the_service_leaves_child_exit_status_to_its_waiter",
+            "ORBIST_WAITER_TEST",
+        )? {
             return Ok(());
         }
         supervise_runs(&[]);
@@ -212,7 +215,11 @@ mod tests {
 
     #[test]
     fn the_run_supervisor_reaps_only_adopted_children() -> io::Result<()> {
-        if !in_child("the_run_supervisor_reaps_only_adopted_children", "ORBIST_REAPER_TEST")? {
+        use rustix::process::{WaitId, WaitIdOptions, waitid};
+        if !in_child(
+            "the_run_supervisor_reaps_only_adopted_children",
+            "ORBIST_REAPER_TEST",
+        )? {
             return Ok(());
         }
         set_child_subreaper(Some(Pid::INIT))?;
@@ -228,7 +235,6 @@ mod tests {
             .map_err(io::Error::other)?;
         let child = Pid::from_raw(pid).ok_or(io::ErrorKind::InvalidData)?;
         drop(write);
-        use rustix::process::{WaitId, WaitIdOptions, waitid};
         let _exit = waitid(
             WaitId::Pid(child),
             WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,

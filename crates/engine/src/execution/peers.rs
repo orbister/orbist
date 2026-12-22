@@ -385,7 +385,9 @@ mod tests {
         use std::process::Command;
         let exe = std::env::current_exe()?;
         if std::env::var_os("ORBIST_SESSION_TEST").is_some() {
-            let mut terminal = Command::new("/bin/cat").stdin(std::process::Stdio::piped()).spawn()?;
+            let mut terminal = Command::new("/bin/cat")
+                .stdin(std::process::Stdio::piped())
+                .spawn()?;
             let peer = local_instance(terminal.id()).unwrap();
             let result = classify(peer, u32::MAX, &snapshot(peer.0), &Runs::new());
             terminal.wait()?;
@@ -394,22 +396,41 @@ mod tests {
         }
         let test = "execution::peers::tests::terminal_processes_have_a_clean_session";
         if let Ok(output) = Command::new("unshare")
-            .args(["--user", "--map-root-user", "--pid", "--fork", "--mount-proc"])
-            .arg(exe).args(["--exact", test]).env("ORBIST_SESSION_TEST", "1").output()
+            .args([
+                "--user",
+                "--map-root-user",
+                "--pid",
+                "--fork",
+                "--mount-proc",
+            ])
+            .arg(exe)
+            .args(["--exact", test])
+            .env("ORBIST_SESSION_TEST", "1")
+            .output()
             && !String::from_utf8_lossy(&output.stderr).contains("Operation not permitted")
         {
             assert!(output.status.success(), "{output:?}");
         }
         let dir = tempfile::tempdir()?;
         let socket = dir.path().join("tmux");
-        if let Ok(output) = Command::new("tmux").arg("-S").arg(&socket)
-            .args(["new-session", "-d", "-P", "-F", "#{pane_pid}", "/bin/cat"]).output()
+        if let Ok(output) = Command::new("tmux")
+            .arg("-S")
+            .arg(&socket)
+            .args(["new-session", "-d", "-P", "-F", "#{pane_pid}", "/bin/cat"])
+            .output()
         {
             assert!(output.status.success(), "{output:?}");
-            let pid = String::from_utf8_lossy(&output.stdout).trim().parse().unwrap();
+            let pid = String::from_utf8_lossy(&output.stdout)
+                .trim()
+                .parse()
+                .unwrap();
             let peer = local_instance(pid).unwrap();
             let result = local_peer(peer);
-            Command::new("tmux").arg("-S").arg(socket).arg("kill-server").status()?;
+            Command::new("tmux")
+                .arg("-S")
+                .arg(socket)
+                .arg("kill-server")
+                .status()?;
             assert_eq!(result, LocalPeer::Owner);
         }
         Ok(())
@@ -428,7 +449,10 @@ mod tests {
         let mut boundary = BTreeMap::from([(2, row(0, 10)), (3, row(2, 11))]);
         boundary.get_mut(&3).unwrap().marked = None;
         boundary.get_mut(&2).unwrap().marked = Some(true);
-        assert_eq!(classify((3, 11), 4, &boundary, &Runs::new()), LocalPeer::Managed(None));
+        assert_eq!(
+            classify((3, 11), 4, &boundary, &Runs::new()),
+            LocalPeer::Managed(None)
+        );
         let root = row(0, 1);
         let launcher = row(1, 10);
         let manager = Process {
@@ -484,13 +508,23 @@ mod tests {
             other: true,
             ..row(1, 5)
         };
-        let ssh = BTreeMap::from([(1, row(0, 1)), (2, login), (3, hidden(2, 12)), (4, row(3, 14))]);
+        let ssh = BTreeMap::from([
+            (1, row(0, 1)),
+            (2, login),
+            (3, hidden(2, 12)),
+            (4, row(3, 14)),
+        ]);
         assert_eq!(peer(&ssh), LocalPeer::Owner, "SSH login");
         let container = BTreeMap::from([(3, hidden(0, 12)), (4, row(3, 14))]);
         assert_eq!(peer(&container), LocalPeer::Owner, "container entry");
         let exec = BTreeMap::from([(4, row(0, 14))]);
         assert_eq!(peer(&exec), LocalPeer::Owner, "no visible parent");
-        let same_user = BTreeMap::from([(1, row(0, 1)), (2, row(1, 5)), (3, hidden(2, 12)), (4, row(3, 14))]);
+        let same_user = BTreeMap::from([
+            (1, row(0, 1)),
+            (2, row(1, 5)),
+            (3, hidden(2, 12)),
+            (4, row(3, 14)),
+        ]);
         assert_eq!(peer(&same_user), LocalPeer::Unknown(PeerIssue::Parent));
         let sandboxed = BTreeMap::from([(1, row(0, 1)), (2, row(1, 5)), (4, hidden(2, 14))]);
         assert_eq!(peer(&sandboxed), LocalPeer::Unknown(PeerIssue::Sandbox));
@@ -498,12 +532,27 @@ mod tests {
         assert_eq!(peer(&behind_login), LocalPeer::Owner);
         for mut rows in [ssh, container, same_user, sandboxed] {
             let parent = rows.get(&3).map_or(2, |hidden| hidden.parent);
-            rows.insert(3, Process { marked: Some(true), ..row(parent, 12) });
+            rows.insert(
+                3,
+                Process {
+                    marked: Some(true),
+                    ..row(parent, 12)
+                },
+            );
             rows.entry(2).and_modify(|login| login.marked = None);
             rows.insert(4, row(3, 14));
             assert_eq!(peer(&rows), LocalPeer::Managed(None));
         }
-        let missing = BTreeMap::from([(3, Process { marked: Some(true), ..row(7, 12) }), (4, hidden(3, 14))]);
+        let missing = BTreeMap::from([
+            (
+                3,
+                Process {
+                    marked: Some(true),
+                    ..row(7, 12)
+                },
+            ),
+            (4, hidden(3, 14)),
+        ]);
         assert_eq!(peer(&missing), LocalPeer::Managed(None));
     }
 
@@ -520,7 +569,11 @@ mod tests {
             return Ok(());
         }
         let mut login = Command::new(std::env::current_exe()?)
-            .args(["--exact", "execution::peers::tests::an_unreadable_login_process_is_a_session_boundary", "--nocapture"])
+            .args([
+                "--exact",
+                "execution::peers::tests::an_unreadable_login_process_is_a_session_boundary",
+                "--nocapture",
+            ])
             .env("ORBIST_LOGIN_TEST", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

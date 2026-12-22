@@ -205,7 +205,10 @@ mod tests {
         service.handle_as(&mut home, steer(&agent), tx, &agent_caller);
         assert_eq!(rx.try_recv().unwrap(), LocalReply::Done);
         assert_eq!(work::owner_given(&home, &agent).unwrap(), None);
-        assert_eq!(call(&mut home, &mut service, steer(&owned)), LocalReply::Done);
+        assert_eq!(
+            call(&mut home, &mut service, steer(&owned)),
+            LocalReply::Done
+        );
         assert_eq!(
             work::owner_given(&home, &owned).unwrap(),
             Some(NavigationTarget::Global)

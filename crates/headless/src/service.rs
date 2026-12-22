@@ -1670,7 +1670,8 @@ fn adopt_selection(home: &mut Coordinator) -> Result<(), String> {
 
 fn submit(home: &mut Coordinator, command: &Command) -> LocalReply {
     orbist_trace::skip!("Service::handle_as traces submit requests through service.request");
-    let receipt = match work::submit_by_owner(home, PRINCIPAL, command, Some(crate::view::millis())) {
+    let receipt = match work::submit_by_owner(home, PRINCIPAL, command, Some(crate::view::millis()))
+    {
         Ok(Some(receipt)) => receipt,
         Ok(None) => return LocalReply::Done,
         Err(error) => return refused(&error),

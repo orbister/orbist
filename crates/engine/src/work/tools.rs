@@ -398,11 +398,8 @@ pub fn run_command(
             .map(|line| line.chars().take(120).collect::<String>())
             .reduce(|a, b| format!("{a}. {b}"));
         record.outputs.push(ran.output.clone());
-        record.last_success = if ran.succeeded {
-            Some((super::generation(home, &task)?, record.outputs.len()))
-        } else {
-            None
-        };
+        let generation = super::generation(home, &task)?;
+        record.last_success = ran.succeeded.then_some((generation, record.outputs.len()));
         record.last_command = ran.succeeded.then(|| command_digest(command));
         store(home, &task, &record)?;
     }

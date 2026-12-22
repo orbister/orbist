@@ -26,22 +26,14 @@ pub(crate) struct Declared {
     pub access: ToolAccess,
 }
 
-/// What a managed agent may reach through a tool. Every tool names one; there is no default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ToolAccess {
-    /// Only the caller's own run and its output.
     OwnRun,
-    /// Task status the caller can already see.
     Read,
-    /// New tasks inside the caller's own project.
     OwnProject,
-    /// The caller's task, its children, or the target the owner gave it.
     Scoped,
-    /// New tasks or the caller's own children, with their criteria unchanged.
     Children,
-    /// Navigation for a Global task; adding or cloning projects stays with the owner.
     OwnerOnly,
-    /// Only optional tools the owner granted.
     Granted,
 }
 
@@ -874,7 +866,13 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let mut home = open_coordinator(&folder.path().join("scope.redb"))?;
         let (one, two) = two_projects(&mut home, folder.path())?;
-        let global = ask(&mut home, PRINCIPAL, true, NavigationTarget::Global, "global");
+        let global = ask(
+            &mut home,
+            PRINCIPAL,
+            true,
+            NavigationTarget::Global,
+            "global",
+        );
         let first = ask(&mut home, PRINCIPAL, true, one, "first");
         let peer = ask(&mut home, PRINCIPAL, true, one, "peer");
         let elsewhere = ask(&mut home, PRINCIPAL, true, two, "elsewhere");
@@ -897,7 +895,12 @@ mod tests {
             assert!(refused.starts_with(OUTSIDE), "{refused}");
             assert!(refused.contains("send it a message"), "{refused}");
             assert_eq!(
-                act(&mut home, agent, "task_assign", json!({"task":peer,"worker":"desk"})),
+                act(
+                    &mut home,
+                    agent,
+                    "task_assign",
+                    json!({"task":peer,"worker":"desk"})
+                ),
                 Err(refused)
             );
         }
@@ -905,14 +908,20 @@ mod tests {
         assert_eq!(steer_from(&mut home, &child, &first), Err(OUTSIDE.into()));
         desktop::fleet::record_owner_message(&mut home, &legacy)?;
         steer_from(&mut home, &legacy, &peer)?;
-        assert_eq!(steer_from(&mut home, &legacy, &elsewhere), Err(OUTSIDE.into()));
+        assert_eq!(
+            steer_from(&mut home, &legacy, &elsewhere),
+            Err(OUTSIDE.into())
+        );
         assert!(work::pending(&home, &TaskId(elsewhere.clone()))?.len() == 1);
         Ok(())
     }
 
     #[test]
     fn every_tool_names_its_access_class() {
-        let listed: Vec<_> = DECLARED.iter().map(|tool| (tool.name, tool.access)).collect();
+        let listed: Vec<_> = DECLARED
+            .iter()
+            .map(|tool| (tool.name, tool.access))
+            .collect();
         assert_eq!(
             listed,
             [
@@ -941,9 +950,19 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let mut home = open_coordinator(&folder.path().join("create.redb"))?;
         let (one, _) = two_projects(&mut home, folder.path())?;
-        let mates: Vec<_> = view::read(&mut home)?.mates.into_iter().map(|mate| mate.id).collect();
+        let mates: Vec<_> = view::read(&mut home)?
+            .mates
+            .into_iter()
+            .map(|mate| mate.id)
+            .collect();
         let project = ask(&mut home, PRINCIPAL, true, one, "project");
-        let global = ask(&mut home, PRINCIPAL, true, NavigationTarget::Global, "global");
+        let global = ask(
+            &mut home,
+            PRINCIPAL,
+            true,
+            NavigationTarget::Global,
+            "global",
+        );
         let crew = backlogged_child(&mut home, &global, "ready");
         let create = |home: &mut Coordinator, who: &str, mate: &str| {
             act(
@@ -957,7 +976,11 @@ mod tests {
         for mate in &mates {
             let own = mate == &one.conversation().0;
             assert_eq!(create(&mut home, &project, mate).is_ok(), own, "{mate}");
-            assert_eq!(create(&mut home, &crew, mate).is_ok(), mate == "global", "{mate}");
+            assert_eq!(
+                create(&mut home, &crew, mate).is_ok(),
+                mate == "global",
+                "{mate}"
+            );
             create(&mut home, &global, mate)?;
         }
         assert_eq!(create(&mut home, &project, "global"), refused);
@@ -970,7 +993,13 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let mut home = open_coordinator(&folder.path().join("launch.redb"))?;
         let mate = ask(&mut home, PRINCIPAL, true, NavigationTarget::Global, "mate");
-        let independent = ask(&mut home, PRINCIPAL, true, NavigationTarget::Global, "other");
+        let independent = ask(
+            &mut home,
+            PRINCIPAL,
+            true,
+            NavigationTarget::Global,
+            "other",
+        );
         let agent = backlogged_child(&mut home, &mate, "ready");
         let sibling = backlogged_child(&mut home, &mate, "ready");
         let own = backlogged_child(&mut home, &agent, "tests pass");
@@ -983,18 +1012,29 @@ mod tests {
             )
         };
 
-        for (who, target) in [(&agent, &independent), (&agent, &sibling), (&agent, &mate), (&mate, &independent)] {
+        for (who, target) in [
+            (&agent, &independent),
+            (&agent, &sibling),
+            (&agent, &mate),
+            (&mate, &independent),
+        ] {
             assert_eq!(launch(&mut home, who, target, "ready"), Err(OUTSIDE.into()));
         }
         assert!(!desktop::fleet::may_relaunch(&home, &agent, &independent)?);
-        assert_eq!(work::criteria(&home, &TaskId(independent.clone()))?, ["other"]);
+        assert_eq!(
+            work::criteria(&home, &TaskId(independent.clone()))?,
+            ["other"]
+        );
         assert_eq!(
             launch(&mut home, &agent, &own, "anything else"),
             Err("Criteria stay as they were when the task was delegated".into())
         );
         assert_eq!(work::criteria(&home, &TaskId(own.clone()))?, ["tests pass"]);
         assert!(desktop::runs(&mut home)?.iter().all(|run| run.task != own));
-        assert_eq!(launch(&mut home, &agent, &own, "tests pass")?, json!({"task": own}));
+        assert_eq!(
+            launch(&mut home, &agent, &own, "tests pass")?,
+            json!({"task": own})
+        );
         assert!(desktop::runs(&mut home)?.iter().any(|run| run.task == own));
         let made = act(
             &mut home,
