@@ -1616,7 +1616,7 @@ impl Service {
                     Err(error) => refused(&error),
                 }
             }
-            _ => refused(&"nothing is running"),
+            RunState::Failed => refused(&"nothing is running"),
         }
     }
 
