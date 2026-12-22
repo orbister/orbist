@@ -74,7 +74,7 @@
   const typing = () => { const e = document.activeElement; return e && (e.nodeName === 'TEXTAREA' || e.nodeName === 'INPUT') && !e.closest('#bar'); };
   const base = r => String(r).split('?')[0];
   const go = (to, o = {}) => {
-    const U = cur; const from = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.k : null; if (!o.replace && U.route !== to) U.stack.push({ route: U.route, k: from }); U.route = to; U.menu = null; U.tab = 'main'; U.errors = {}; U.file = 0; U.claim = null; U.t = 0; if (o.find) U.focus = o.find; else U.focus = null; U.toastKeep = true;
+    const U = cur; const from = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.k : null; if (!o.replace && U.route !== to) U.stack.push({ route: U.route, k: from }); U.route = to; U.menu = null; U.tab = 'main'; U.errors = {}; U.file = 0; U.claim = null; U.t = undefined; if (o.find) U.focus = o.find; else U.focus = null; U.toastKeep = true;
     if (D.enter) D.enter(ctx(U), to); hash(); draw(); if (!o.quiet) land();
   };
   const land = () => { const el = cur === phone ? $('#phone') : $('#desk'); const f = cur.focus ? $(`[data-row="${cur.focus}"]`, el) : $('[data-focus]', el); if (f) { f.focus({ preventScroll: !cur.focus }); if (cur.focus) f.scrollIntoView({ block: 'center' }); } };
@@ -137,8 +137,8 @@
   const hash = () => { const p = [`scene=${M.scene}`]; if (env.size && env.size !== 'desktop') p.push(`size=${env.size}`); if (env.bare) p.push('bare=1'); const r = env.size === 'phone' ? phone.route : desk.route; mine = `#/${r}?${p.join('&')}`; if (location.hash !== mine) location.hash = mine; };
   const open = h => {
     epoch++;
-    const [path, qs] = h.replace(/^#\/?/, '').split('?'); const q = Object.fromEntries(new URLSearchParams(qs || '')); M.load(q.scene || 'busy'); const keep = desk.layout; desk = blank(); phone = blank(); desk.layout = Object.assign({}, D.layoutDefault, keep);
-    env = Object.assign({}, env, { size: q.size || 'desktop', bare: q.bare === '1' || env.bare, still: q.still === '1' || env.still, theme: q.theme || env.theme }); if (q.lang) M.S.settings.lang = q.lang, (M.S.perDevice['lang@studio'] = q.lang); if (q.theme) M.S.perDevice['theme@studio'] = q.theme; if (q.scale) M.S.perDevice['scale@studio'] = q.scale; if (q.motion) M.S.perDevice['motion@studio'] = q.motion;
+    const [path, qs] = h.replace(/^#\/?/, '').split('?'); const q = Object.fromEntries(new URLSearchParams(qs || '')); M.load(q.scene || 'busy'); const keep = desk.layout; desk = blank(); phone = blank(); 
+    env = Object.assign({}, env, { size: q.size || 'desktop', bare: q.bare === '1' || env.bare, still: q.still === '1' || env.still, theme: q.theme || env.theme }); desk.layout = Object.assign({}, D.layoutDefault, env.still ? {} : keep); phone.layout = desk.layout; if (q.lang) M.S.settings.lang = q.lang, (M.S.perDevice['lang@studio'] = q.lang); if (q.theme) M.S.perDevice['theme@studio'] = q.theme; if (q.scale) M.S.perDevice['scale@studio'] = q.scale; if (q.motion) M.S.perDevice['motion@studio'] = q.motion;
     (q.fail || '').split(',').filter(Boolean).forEach(f => M.act('failure', f, true)); document.documentElement.dataset.bare = env.bare ? '1' : '0'; cur = env.size === 'phone' ? phone : desk; cur.route = decodeURIComponent(path || ''); if (D.enter) D.enter(ctx(cur), cur.route); if (q.set) q.set.split(';').forEach(s => { const [k, v] = s.split('='); M.act('set', k, v); }); run.at = null; draw(); if (!q.quiet) land();
     if (q.do) { const list = JSON.parse(q.do); return list.reduce((p, o) => p.then(() => step(o)), Promise.resolve()); } return Promise.resolve();
   };

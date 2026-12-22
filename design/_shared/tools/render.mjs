@@ -8,6 +8,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { launch } from './browser.mjs';
 import { root, DESIGNS } from './check.mjs';
+import { png8 } from './png8.mjs';
 import '../flow.js';
 
 const args = process.argv.slice(2); const want = args.filter(a => !a.startsWith('--')); const dataOnly = args.includes('--data') || args.includes('--check'); const checkOnly = args.includes('--check');
@@ -32,7 +33,7 @@ for (const id of want.length ? want : DESIGNS) {
     for (const k of list) { const n = f.nodes[k]; const ph = n.at.includes('size=phone'); await page.size(ph ? 390 : 1440, ph ? 780 : 900); await show(n.at + (/theme=/.test(n.at) ? '' : '&theme=light'), n.do); const b = await page.shot({ format: 'jpeg', quality: 88 }); const s = sprites[k]; await page.run(`new Promise(r=>{const i=new Image();i.onload=()=>{cx.imageSmoothingQuality='high';if(${ph})cx.drawImage(i,${s.x}+110,${s.y},100,200);else cx.drawImage(i,${s.x},${s.y},${CW},${CH});r(1)};i.src='data:image/jpeg;base64,${b.toString('base64')}'})`); }
     const data = await page.run(`cv.toDataURL('image/webp',.55)`); fs.writeFileSync(path.join(dir, 'flows', `${a.id}.webp`), Buffer.from(data.split(',')[1], 'base64'));
   }
-  const cap = async (name, at, w = 1440, h = 900, steps) => { await page.size(w, h); await show(at, steps); fs.writeFileSync(path.join(dir, 'captures', name + '.png'), await page.shot()); };
+  const cap = async (name, at, w = 1440, h = 900, steps) => { await page.size(w, h); await show(at, steps); fs.writeFileSync(path.join(dir, 'captures', name + '.png'), png8(await page.shot())); };
   for (const [n, at] of CAPS) { await cap(`${n}-light`, at + '&theme=light'); if (DARK.includes(n)) await cap(`${n}-dark`, at + '&theme=dark'); } for (const [n, at, w, h] of EXTRA) await cap(n, at, w, h); for (const [n, at] of PHONE) await cap(n, at, 390, 780);
   if (page.errors.length) { console.log(page.errors.slice(0, 5)); bad++; }
   const kb = ['captures', 'flows'].reduce((s, d) => s + fs.readdirSync(path.join(dir, d)).filter(x => !x.endsWith('.svg')).reduce((q, x) => q + fs.statSync(path.join(dir, d, x)).size, 0), 0); console.log(`${id}: ${Math.round(kb / 1024)} KB of images`);

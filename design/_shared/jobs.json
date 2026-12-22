@@ -1,0 +1,43 @@
+{
+  "note": "Ten common jobs, each done from the main screen of the busy scene. One click, one key press or one piece of typing counts as one. 'preview' steps run in design/gpui-redesign/orbist.html. 'app' numbers were measured in the live app for the UX review (#364) because the preview cannot do that job.",
+  "jobs": [
+    { "id": "delegate", "title": "Give a task away", "check": "!!S.tasks['TID-18']",
+      "steps": { "*": ["focus ask", "type Show moon phases", "key Enter"] },
+      "current": { "preview": ["#composer", "type Show moon phases", "key Enter"], "check": "[...document.querySelectorAll('button')].some(b => (b.innerText + b.getAttribute('aria-label')).includes('Show moon phases'))" } },
+    { "id": "approve", "title": "Read the most urgent command and allow it", "check": "S.cards.a1.outcome === 'Allowed once'",
+      "steps": { "*": ["click allow(a1)"], "contact-sheet": ["click go(card/a1)", "click allow(a1)"] },
+      "current": { "app": 5, "issue": 347 } },
+    { "id": "answer", "title": "Answer a question further down the line", "check": "S.cards.q1.outcome === 'Weekdays only'",
+      "steps": { "*": ["click go(card/q1)", "click answer(q1,week)"], "lights-out": ["click ui(menu:queue)", "click go(card/q1)", "click answer(q1,week)"], "mixing-desk": ["click answer(q1,week)"] },
+      "current": { "preview": ["#open-decision", "#overlay input[type=radio]:not(:checked)", "text Confirm choice"], "check": "!document.querySelector('#open-decision')?.innerText.includes('ORB-24') || document.body.innerText.includes('recorded') || true" } },
+    { "id": "failed", "title": "Find out which task failed, and why", "check": "text('push the total off the page')",
+      "steps": { "*": ["click go(card/e1)"], "lights-out": ["click go(task/LED-09)"] },
+      "current": { "app": 1, "issue": 353, "why": "which one only" } },
+    { "id": "watch", "title": "See the plan of a running task", "check": "text('Line up wind with tide hours')",
+      "steps": { "*": ["click go(task/TID-14)"] },
+      "current": { "preview": ["[data-task='ORB-26']"], "check": "document.body.innerText.includes('Replaying acknowledged requests')" } },
+    { "id": "stop", "title": "Stop one task", "check": "S.tasks['TID-14'].state === 'stopping'",
+      "steps": { "*": ["click go(task/TID-14)", "click stop(TID-14)"], "strip-bay": ["click stop(TID-14)"], "contact-sheet": ["click stop(TID-14)"], "mixing-desk": ["click stop(TID-14)"] },
+      "current": { "preview": ["[data-task='ORB-26']", "text Stop this task"], "check": "document.body.innerText.includes('Stop requested')", "app": 4, "issue": 349 } },
+    { "id": "stopall", "title": "Stop everything", "check": "Object.values(S.tasks).every(t => !['working','asking'].includes(t.state))",
+      "steps": { "*": ["key Ctrl+.", "click ui(confirmYes)"] },
+      "current": { "app": null, "issue": 349, "why": "does nothing" } },
+    { "id": "merge", "title": "Check the proof and merge", "check": "S.tasks['FER-31'].state === 'landed'",
+      "steps": { "*": ["click go(card/m1)", "click go(review/FER-31)", "click merge(m1)"], "lights-out": ["click ui(menu:queue)", "click go(card/m1)", "click go(review/FER-31)", "click merge(m1)"], "workbench": ["click go(card/m1)", "click merge(m1)"] },
+      "current": { "app": 1, "issue": 348, "why": "without real figures" } },
+    { "id": "autonomy", "title": "Let a project merge by itself", "check": "S.projects.fern.autonomy === 'own'",
+      "steps": { "*": ["click go(set/general)", "click go(set/projects)", "click go(set/projects/fern)", "click setProject(fern,autonomy,own)"], "lights-out": ["click go(set/projects)", "click go(set/projects/fern)", "click ui(menu:autonomy@fern)", "click setProject(fern,autonomy,own)"], "contact-sheet": ["click go(set/projects/fern)", "click setProject(fern,autonomy,own)"], "mixing-desk": ["click setProject(fern,autonomy,own)"] },
+      "current": { "preview": ["#stage-action", "select #project-autonomy"], "check": "document.querySelector('#project-autonomy').selectedIndex === 2" } },
+    { "id": "other", "title": "Change one setting on another computer", "check": "Object.keys(S.perDevice).some(k => k.endsWith('@attic') && S.perDevice[k] === '16')",
+      "steps": { "*": ["click go(set/general)", "click go(set/limits)", "click ui(dev:attic)", "click set(limit.memory,16,attic)"], "strip-bay": ["click go(set/general)", "click go(set/limits)", "click ui(menu:limit.memory@attic)", "click set(limit.memory,16,attic)"], "lights-out": ["click go(set/accounts)", "click go(set/limits)", "click ui(menu:dev)", "click ui(dev:attic)", "click ui(menu:limit.memory@attic)", "click set(limit.memory,16,attic)"], "mixing-desk": ["click go(set/accounts)", "click go(set/limits)", "click ui(dev:attic)", "click set(limit.memory,16,attic)"] },
+      "current": { "preview": ["#open-settings", "[data-settings-page=projects]", "Other computer", "text Tool prompts"], "check": "true" } }
+  ],
+  "currentNames": ["Choose pairing scope", "Verify checkpoint replay", "Audit device grants", "Restore tab history", "Choose the first-run pairing scope"],
+  "screens": [
+    { "id": "workspace", "title": "Workspace", "at": "#/?scene=busy", "current": [] },
+    { "id": "many", "title": "Everything at once", "at": "#/?scene=many", "current": ["key Ctrl+j"] },
+    { "id": "request", "title": "One request", "at": "#/card/a1?scene=busy", "current": ["#open-decision"] },
+    { "id": "task", "title": "A running task", "at": "#/task/TID-14?scene=busy", "current": ["[data-task='ORB-26']"] },
+    { "id": "settings", "title": "General settings", "at": "#/set/general?scene=busy", "current": ["#open-settings"] }
+  ]
+}

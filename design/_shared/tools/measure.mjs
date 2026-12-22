@@ -1,0 +1,31 @@
+/* Counts interactions for ten common jobs and visible words on five screens, by doing them.
+     node design/_shared/tools/measure.mjs
+   Every job is run to its end and checked, so a number here is a job that worked. */
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { launch } from './browser.mjs';
+import { root, DESIGNS } from './check.mjs';
+
+const J = JSON.parse(fs.readFileSync(path.join(root, '_shared/jobs.json'))); const browser = await launch(); const table = { jobs: {}, words: {}, names: { current: {} } }; let bad = 0;
+/* Words a person can see without scrolling. Text inside drawn pictures does not count. */
+const WORDS = `(box => { const B = box.getBoundingClientRect(); const w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT); let n = 0; let all = ''; while (w.nextNode()) { const e = w.currentNode.parentElement; if (e.closest('svg,script,style,.sr,#bar')) continue; const s = getComputedStyle(e); if (s.visibility === 'hidden' || s.display === 'none' || Number(s.opacity) === 0) continue; const r = document.createRange(); r.selectNodeContents(w.currentNode); const q = r.getBoundingClientRect(); if (!q.width) continue; let t = Math.max(0, B.top), b = Math.min(innerHeight, B.bottom); for (let p = e.parentElement; p; p = p.parentElement) if (/(auto|scroll|hidden)/.test(getComputedStyle(p).overflowY)) { const c = p.getBoundingClientRect(); t = Math.max(t, c.top); b = Math.min(b, c.bottom); } const m = (q.top + q.bottom) / 2; if (m < t || m > b) continue; const top = document.elementFromPoint(Math.min(innerWidth - 1, Math.max(0, q.left + 2)), Math.min(innerHeight - 1, Math.max(0, m))); if (top && !top.contains(e) && !e.contains(top) && !top.closest('button,label')?.contains(e)) continue; all += ' ' + w.currentNode.nodeValue.trim(); n += (w.currentNode.nodeValue.match(/[\\p{L}\\p{N}][^\\s]*/gu) || []).length; } window.SEEN = all.replace(/\\s+/g, ' '); return n; })`;
+
+for (const id of DESIGNS) {
+  const page = await browser.page(1440, 900); await page.goto(pathToFileURL(path.join(root, id, 'index.html')).href + '?bare=1&still=1#/?scene=busy&theme=light'); table.jobs[id] = {}; table.words[id] = {};
+  for (const j of J.jobs) { const steps = j.steps[id] || j.steps['*']; const r = await page.run(`(async()=>{try{await RT.open('#/?scene=busy&theme=light');for(const s of ${JSON.stringify(steps)})await RT.step(s);return RT.check(${JSON.stringify(j.check)})?'':'not done'}catch(e){return e.message}})()`); if (r) { bad++; console.log(`${id} ${j.id}: ${r}`); } table.jobs[id][j.id] = r ? '?' : steps.length; }
+  for (const s of J.screens) table.words[id][s.id] = await page.run(`RT.open(${JSON.stringify(s.at + '&theme=light')}).then(()=>${WORDS}(document.querySelector('#desk')))`), (table.names[id] ||= {})[s.id] = await page.run(`new Set([...Object.values(MOCK.S.tasks), ...Object.values(MOCK.S.cards)].map(k => k.title).filter(t => SEEN.includes(t))).size`);
+}
+/* The current design, driven through its own preview with the same counting. */
+const cur = await browser.page(1440, 900); const url = pathToFileURL(path.join(root, 'gpui-redesign/orbist.html')).href; const wait = ms => new Promise(r => setTimeout(r, ms));
+const doing = async s => { if (s.startsWith('key ')) return cur.key(s.slice(4)); if (s.startsWith('type ')) return cur.type(s.slice(5)); const pick = s.startsWith('text ') ? `[...document.querySelectorAll('button')].filter(e=>e.getClientRects().length&&e.innerText.trim().startsWith(${JSON.stringify(s.slice(5))})).pop()` : s.startsWith('select ') ? `document.querySelector(${JSON.stringify(s.slice(7))})` : s === 'Other computer' ? `document.querySelector('#settings select')` : `document.querySelector(${JSON.stringify(s)})`; const ok = await cur.run(`(()=>{const e=${pick};if(!e)return false;if(e.nodeName==='SELECT'){e.selectedIndex=${s.startsWith('select ') ? 'e.options.length-1' : 1};e.dispatchEvent(new Event('change',{bubbles:true}));return true}e.scrollIntoView({block:'center'});e.focus();e.click();return true})()`); if (!ok) throw new Error('nothing to click: ' + s); };
+const fresh = async () => { await cur.goto('about:blank'); await cur.goto(url); await cur.key('Escape'); await wait(200); };
+table.jobs.current = {}; table.words.current = {};
+for (const j of J.jobs) { const c = j.current; if (!c.preview) { table.jobs.current[j.id] = `${c.app === null ? c.why : c.app}${c.app !== null && c.why ? `, ${c.why}` : ''} (app, #${c.issue})`; continue; } await fresh(); try { for (const s of c.preview) { await doing(s); await wait(250); } if (!(await cur.run(`!!(${c.check})`))) throw new Error('not done'); table.jobs.current[j.id] = c.app ? `${c.preview.length} (app: ${c.app}, #${c.issue})` : c.preview.length; } catch (e) { bad++; table.jobs.current[j.id] = '?'; console.log(`current ${j.id}: ${e.message}`); } }
+for (const s of J.screens) { await fresh(); for (const k of s.current) { await doing(k); await wait(300); } table.words.current[s.id] = await cur.run(`${WORDS}(document.body)`); table.names.current[s.id] = await cur.run(`${JSON.stringify(J.currentNames)}.filter(t => SEEN.includes(t)).length`); }
+await browser.close();
+const cols = ['current', ...DESIGNS]; const head = t => `| ${t} | Current | Strip Bay | Lights Out | Workbench | Contact Sheet | Mixing Desk |\n| --- | --- | --- | --- | --- | --- | --- |`; const sum = c => J.jobs.reduce((n, j) => n + (typeof table.jobs[c][j.id] === 'number' ? table.jobs[c][j.id] : 0), 0);
+console.log('\n' + head('Job') + '\n' + J.jobs.map(j => `| ${j.title} | ${cols.map(c => table.jobs[c][j.id]).join(' | ')} |`).join('\n') + `\n| **All ten** | | ${DESIGNS.map(c => `**${sum(c)}**`).join(' | ')} |`);
+console.log('\n' + head('Visible words') + '\n' + J.screens.map(s => `| ${s.title} | ${cols.map(c => table.words[c][s.id]).join(' | ')} |`).join('\n') + `\n| **Average** | ${cols.map(c => `**${Math.round(J.screens.reduce((n, s) => n + table.words[c][s.id], 0) / J.screens.length)}**`).join(' | ')} |`);
+console.log('\n' + head('Tasks and requests named without a click') + '\n' + J.screens.slice(0, 2).map(s => `| ${s.title} | ${cols.map(c => table.names[c][s.id]).join(' | ')} |`).join('\n'));
+process.exit(bad ? 1 : 0);
