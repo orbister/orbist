@@ -323,6 +323,6 @@ mod tests {
             right_to_left_chunks(&["\u{5d0}", "1", "2", "\u{5d1}", "3"].join(" ")),
             ["\u{5d0}", "1 2", "\u{5d1}", "3"]
         );
-        assert!(right_to_left_chunks("").is_empty());
+        assert_eq!(right_to_left_chunks(""), Vec::<String>::new());
     }
 }

@@ -14,7 +14,7 @@ use super::top_bar::Menu;
 use super::views;
 use crate::cues::Cue;
 use crate::keys::{Command, labelled};
-use crate::model::{CrewState, Provider, pinned};
+use crate::model::{CrewState, Crewmate, Provider, pinned};
 use crate::pages::Intent;
 use crate::pages::SettingsTab;
 use crate::session::{Overlay, Panel, Stage};
@@ -369,6 +369,57 @@ fn rail_button(
 
 pub(super) const RAIL_WIDTH: f32 = 44.0;
 
+fn rail_group(
+    state: CrewState,
+    label: &str,
+    members: Vec<&Crewmate>,
+    cx: &mut Context<Shell>,
+) -> gpui::Div {
+    orbist_trace::skip!("Pure right rail rendering of one crew state");
+    let color = if state == CrewState::Landed {
+        theme::muted()
+    } else {
+        state_color(state)
+    };
+    let count = members.len();
+    let marks = members.into_iter().map(|member| {
+        let key = member.key.clone();
+        button(
+            gpui::SharedString::from(format!("rail-{}", member.key)),
+            format!("{label}: {}", member.accessible_label()),
+        )
+        .size(px(28.0))
+        .child(
+            gpui::svg()
+                .path(member.provider.mark_path())
+                .size(px(16.0))
+                .text_color(color),
+        )
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            shell.session.focus_crew(&key);
+            shell.sync_focus(window, cx);
+        }))
+    });
+    div()
+        .w(px(36.0))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(7.0))
+        .pb(px(14.0))
+        .border_b_1()
+        .border_color(theme::hairline_faint())
+        .child(
+            control(
+                gpui::SharedString::from(format!("count-{label}")),
+                Role::Label,
+                format!("{label}: {count}"),
+            )
+            .child(mark(Cue::crew(state), color, 8.0)),
+        )
+        .children(marks)
+}
+
 fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Pure right rail rendering of crew grouped by state");
     let crew = shell
@@ -405,50 +456,7 @@ fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         if members.is_empty() {
             continue;
         }
-        let color = if state == CrewState::Landed {
-            theme::muted()
-        } else {
-            state_color(state)
-        };
-        let count = members.len();
-        let marks = members.into_iter().map(|member| {
-            let key = member.key.clone();
-            button(
-                gpui::SharedString::from(format!("rail-{}", member.key)),
-                format!("{label}: {}", member.accessible_label()),
-            )
-            .size(px(28.0))
-            .child(
-                gpui::svg()
-                    .path(member.provider.mark_path())
-                    .size(px(16.0))
-                    .text_color(color),
-            )
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.session.focus_crew(&key);
-                shell.sync_focus(window, cx);
-            }))
-        });
-        rail = rail.child(
-            div()
-                .w(px(36.0))
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(7.0))
-                .pb(px(14.0))
-                .border_b_1()
-                .border_color(theme::hairline_faint())
-                .child(
-                    control(
-                        gpui::SharedString::from(format!("count-{label}")),
-                        Role::Label,
-                        format!("{label}: {count}"),
-                    )
-                    .child(mark(Cue::crew(state), color, 8.0)),
-                )
-                .children(marks),
-        );
+        rail = rail.child(rail_group(state, label, members, cx));
     }
     for entry in shell.sources().panel_entries().iter().filter(|entry| {
         entry.right && entry.visibility != Visibility::Hidden && entry.name != "Crew"
