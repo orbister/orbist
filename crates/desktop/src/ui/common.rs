@@ -320,7 +320,7 @@ mod tests {
     #[test]
     fn right_to_left_sentences_keep_latin_phrases_together() {
         assert_eq!(
-            right_to_left_chunks("\u{5d0} 1 2 \u{5d1} 3"),
+            right_to_left_chunks(&["\u{5d0}", "1 2", "\u{5d1}", "3"].join(" ")),
             ["\u{5d0}", "1 2", "\u{5d1}", "3"]
         );
         assert!(right_to_left_chunks("").is_empty());

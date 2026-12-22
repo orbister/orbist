@@ -8,6 +8,7 @@ orbist-system1 = ["*"]
 
 [persistence]
 orbist-store = [
+    "recovery.rs:decide_recovery",
     "lib.rs:deletions",
     "lib.rs:export_scopes",
     "lib.rs:import_changes",
@@ -219,6 +220,9 @@ orbist-cloud = [
 
 [coordination]
 orbist-fleet = [
+    "machine.rs:decide_receipt",
+    "machine.rs:entry_matches_receipt",
+    "machine.rs:in_step",
     "consensus.rs:append_batch",
     "consensus.rs:Node::accept_handoff",
     "consensus.rs:Node::admit",
@@ -270,6 +274,8 @@ orbist-sim = [
 
 [execution]
 orbist-engine = [
+    "execution/forge/live.rs:all_checks_clear",
+    "execution/forge/live.rs:can_merge_be_primary_for_mode",
     "context.rs:reconstruct",
     "desktop/activity.rs:task_visible_in_workspace",
     "desktop/activity.rs:usage_filter_matches",

@@ -69,6 +69,7 @@ ALLOWLIST: dict[str, Entry] = {
     "RequerySystem1": Entry(
         INTERNAL, "Mirror of the MCP system1_requery tool, which calls the engine directly."
     ),
+    "CliVersions": Entry(MISSING, "CLI version list read. Desktop reads the local projection directly.", 389),
     "CloudStatus": Entry(MISSING, "Personal-cloud status read.", 389),
     "ContextUsage": Entry(MISSING, "Context usage read endpoint.", 389),
     "DecideRoute": Entry(MISSING, "Routing decision endpoint.", 389),

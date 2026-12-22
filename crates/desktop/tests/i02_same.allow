@@ -64,7 +64,6 @@ fr: Intelligence
 *: Jev
 *: Kimi Code
 *: LAN
-de: Limits
 de,pt-BR: Links
 es,fr,pt-BR: Local
 *: MCP
@@ -172,3 +171,4 @@ ar,de,es,ja,ko,pt-BR,vi,zh-Hans,zh-Hant: {used} / {total} GB
 es,fr,pt-BR: {minutes} min
 fr: Silence
 fr: Budget USD
+es,pt-BR: {tokens} tokens

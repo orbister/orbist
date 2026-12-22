@@ -774,11 +774,11 @@ mod tests {
 }
 
 #[cfg(kani)]
-mod kani_proofs {
-    use super::{MergeChecksView, all_checks_clear, can_merge_be_primary_for_mode};
+mod proofs {
+    use super::*;
 
     #[kani::proof]
-    fn kani_check_outcome_safety() {
+    fn all_checks_clear__outcome_safety() {
         orbist_trace::skip!("Bounded Kani proof harness");
         let reported: bool = kani::any();
         let passed: u32 = kani::any();
@@ -810,7 +810,8 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    fn kani_merge_primary_hold_gate() {
+    #[kani::unwind(8)]
+    fn can_merge_be_primary_for_mode__hold_gate() {
         orbist_trace::skip!("Bounded Kani proof harness");
         let local_merge: bool = kani::any();
         let held: bool = kani::any();
