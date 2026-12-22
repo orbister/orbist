@@ -1421,7 +1421,9 @@ fn actions(index: usize, rule: &Rule, all_paused: bool, cx: &mut Context<Shell>)
                 .bg(theme::accent_fill())
                 .text_size(size_of(13.0))
                 .child(tr!("Turn on…"))
-                .child(keycap(crate::keys::keycap_for(&crate::keys::primary_keystroke("enter"))))
+                .child(keycap(crate::keys::keycap_for(
+                    &crate::keys::primary_keystroke("enter"),
+                )))
                 .into_any_element(),
         )
     } else if all_paused {

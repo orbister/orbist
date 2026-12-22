@@ -4,6 +4,7 @@ ar,de,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: %F %TZ
 fr: 2 styles
 fr: Accent
 fr: Actions
+de,fr: Agent
 fr: Agents
 *: Alt
 *: Alt M
@@ -16,7 +17,6 @@ de,pt-BR: Branch
 de,pt-BR: Branch {branch}
 de: Browser
 de: Builds
-ja,ko,pt-BR,vi,zh-Hans,zh-Hant: CPU {cpu}% · {ram} MiB
 *: Clairic
 *: Claude
 *: Clef
@@ -28,12 +28,14 @@ vi: Cloudflare Clef and Clairic · OpenRouter TypeSafe Jev · Google Gemini
 *: Codex · {label}
 fr: Collections
 es: Color
+de: Computer
 de: Computer {a0}
 de: Computer · {machine}
 de: Computer: {name}
 fr: Concepts
 fr: Configuration
 fr: Confirmations
+ja,ko,pt-BR,vi,zh-Hans,zh-Hant: CPU {cpu}% · {ram} MiB
 de: Crew
 *: Ctrl
 *: Ctrl ⏎
@@ -42,6 +44,7 @@ fr: Danger
 fr: Destination
 *: Docker
 *: Esc
+es,pt-BR: experimental
 es: General
 *: GitHub
 de,es,fr,pt-BR: Global
@@ -61,6 +64,9 @@ de: Limits
 de,pt-BR: Links
 es,fr,pt-BR: Local
 *: MCP
+fr,pt-BR: menu {a0}
+fr,pt-BR: menu {id}
+fr,pt-BR: menu {name}
 de: NAME
 de: Name
 de: Name: {a0}
@@ -68,7 +74,9 @@ fr: Net · {value}
 de,es,pt-BR: Normal
 fr: Notes
 de,pt-BR: Offline
+de,pt-BR: offline
 de,pt-BR: Online
+de,pt-BR: online
 *: OpenRouter
 de: Option: {a0}
 *: Orbist
@@ -80,17 +88,19 @@ de: Panels
 fr: Participation
 es: Personal
 *: Pi
-de,es,fr,pt-BR,vi: PR
 fr: Placement
-de,pt-BR: Plugin
 de,es,fr: Plan
+de,pt-BR: Plugin
+de,es,fr,pt-BR,vi: PR
 vi,zh-Hant: Pull request
 de: Relay
+es: rev {applied}/{desired}
 de: Review
 de: Revision
 de: Route
 de: Routing
 fr: Secrets
+fr: secrets
 fr: Session {a0}
 fr: Sessions
 *: Shift
@@ -125,15 +135,7 @@ fr,pt-BR: Volume
 de: Worker
 de,es,fr,pt-BR: Zoom
 pt-BR: Zoom {a0}%
-es,pt-BR: experimental
-fr,pt-BR: menu {a0}
-fr,pt-BR: menu {id}
-fr,pt-BR: menu {name}
-de,pt-BR: offline
-de,pt-BR: online
-es: rev {applied}/{desired}
 fr: {a0} notes
-fr: secrets
 fr: {a0} · {a1} secrets
 es,pt-BR: {a0}: experimental
 es,pt-BR: {a0}: {value} tokens

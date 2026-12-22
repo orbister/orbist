@@ -50,11 +50,19 @@ ALLOWLIST: dict[str, Entry] = {
     ),
     "MachineConfiguration": Entry(
         RETIRED,
-        "Superseded: EditMachineSetting, ResolveSettingConflict and SetStandaloneHomes "
-        "return the configuration.",
+        "Superseded: EditMachineSetting and ResolveSettingConflict return the configuration.",
     ),
     "SaveSecret": Entry(RETIRED, "Superseded by StoreCredential; handler kept for older peers."),
     "ResolveSync": Entry(RETIRED, "Superseded by ResolveConflicts."),
+    "EnableRunbook": Entry(
+        RETIRED, "Runbooks merged into skills (ADR 0020, PR #339); handler kept for older peers."
+    ),
+    "Revoke": Entry(
+        RETIRED, "Superseded by the guided retirement and EmergencyRevoke; kept for older peers."
+    ),
+    "SetStandaloneHomes": Entry(
+        RETIRED, "Standalone homes were removed; the handler refuses and says so."
+    ),
     "QueueMobile": Entry(INTERNAL, "Mobile delivery queue hook (service/cloud/mobile.rs)."),
     "RequerySystem1": Entry(
         INTERNAL, "Mirror of the MCP system1_requery tool, which calls the engine directly."

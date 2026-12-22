@@ -1057,7 +1057,10 @@ impl LocalOperation {
             | Self::DeleteSkill
             | Self::CopySkill
             | Self::ToggleSkill
-            | Self::OpenSkillsFolder => LocalAccess::OwnerOnly,
+            | Self::OpenSkillsFolder
+            | Self::SimulateRule
+            | Self::RetryMachineSettings
+            | Self::ReplaceCredential => LocalAccess::OwnerOnly,
         }
     }
 }
@@ -1075,7 +1078,7 @@ fn every_local_operation_has_an_explicit_access_class() {
             LocalAccess::OwnerOnly => counts[3] += 1,
         }
     }
-    assert_eq!(counts, [10, 9, 1, 188]);
+    assert_eq!(counts, [10, 9, 1, 191]);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
