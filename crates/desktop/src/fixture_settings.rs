@@ -38,6 +38,7 @@ pub struct FixtureSettings {
     pub end_access_error: RefCell<Option<String>>,
     pub create_rule_calls: std::rc::Rc<std::cell::Cell<usize>>,
     pub create_rule_error: std::rc::Rc<RefCell<Option<String>>>,
+    pub system_zone: RefCell<Option<Option<String>>>,
     integrations: RefCell<Vec<Integration>>,
     panels: RefCell<Vec<PanelEntry>>,
     runbooks: RefCell<Vec<Runbook>>,
@@ -608,6 +609,7 @@ impl Default for FixtureSettings {
             end_access_error: RefCell::new(None),
             create_rule_calls: std::rc::Rc::new(std::cell::Cell::new(0)),
             create_rule_error: std::rc::Rc::new(RefCell::new(None)),
+            system_zone: RefCell::new(None),
             integrations: RefCell::new(integrations()),
             panels: RefCell::new(default_panels()),
             runbooks: RefCell::new(runbooks()),
@@ -1850,6 +1852,13 @@ impl RunbookSource for FixtureSettings {
 }
 
 impl AutomationSource for FixtureSettings {
+    fn system_time_zone(&self) -> (String, bool) {
+        orbist_trace::skip!("Fixture supplies raw system zone data to engine resolver");
+        match self.system_zone.borrow().as_ref() {
+            Some(raw) => orbist_engine::desktop::resolve_default_time_zone(raw.as_deref()),
+            None => orbist_engine::desktop::system_time_zone(),
+        }
+    }
     fn rules(&self) -> Vec<Rule> {
         self.rules.borrow().clone()
     }

@@ -473,9 +473,11 @@ pub struct RuleDraftState {
     pub dirty: bool,
     pub pending_exit: Option<DraftExit>,
     pub error: Option<String>,
+    pub what_error: Option<String>,
     pub project: String,
     pub frequency: String,
     pub zone: String,
+    pub zone_fallback: bool,
     pub placement: orbist_engine::desktop::RulePlacement,
     pub fallback_to_auto: bool,
 }

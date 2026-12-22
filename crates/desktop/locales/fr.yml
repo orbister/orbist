@@ -2110,3 +2110,7 @@ _version: 1
 "Erases engine state, attempts, requests, approvals, effects and checkpoints. Keeps desktop settings, devices, credentials, history and project folders.": "Efface l'état du moteur, les tentatives, requêtes, approbations, effets et points de contrôle. Conserve les réglages du bureau, appareils, identifiants, l'historique et les dossiers de projets."
 "Erases local data, settings, traces, checkout leases, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.": "Efface les données locales, réglages, traces, baux de checkout, identifiants Orbist et démarrage automatique, puis quitte. Conserve les projets, checkouts et connexions aux fournisseurs."
 "Erases local data, settings, traces, checkout leases, Orbist credentials, autostart, app, launcher and icons, then quits. Keeps projects, checkouts and provider logins.": "Efface les données locales, réglages, traces, baux de checkout, identifiants Orbist, démarrage automatique, l'application, le lanceur et les icônes, puis quitte. Conserve les projets, checkouts et connexions aux fournisseurs."
+"Could not determine this computer's time zone; using UTC.": "Impossible de déterminer le fuseau horaire de cet ordinateur ; UTC est utilisé."
+"Describe what should happen before simulating.": "Décrivez ce qui doit se passer avant de simuler."
+"No matching time zones": "Aucun fuseau horaire correspondant"
+"Search time zones": "Rechercher un fuseau horaire"

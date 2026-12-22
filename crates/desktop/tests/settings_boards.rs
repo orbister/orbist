@@ -309,6 +309,8 @@ fn new_automation_opens_unsaved_draft_and_confirms_discard(cx: &mut TestAppConte
     assert_seen(cx, &["Discard draft?", "Keep editing", "Discard draft"]);
     click(cx, "Keep editing");
     assert_seen(cx, &["Save draft"]);
+    click(cx, "What happens");
+    type_into(cx, "Check open pull requests");
     click(cx, "Simulate");
     assert_seen(cx, &["Simulation (no side effects)"]);
     assert_eq!(
@@ -508,6 +510,189 @@ fn german_held_pinned_rule_translates_engine_reasons(cx: &mut TestAppContext) {
                 || label.contains("Waiting for")
                 || label.contains("Fell back")),
         "found untranslated English reason in German simulation panel"
+    );
+}
+
+#[test]
+fn localize_history_note_never_doubles_prefix_in_any_locale() {
+    use orbist_desktop::sources::RuleHistoryEntry;
+    use orbist_desktop::ui::localize_history_note;
+    use orbist_engine::desktop::{PinnedTargetState, RuleReason};
+    let reasons = [
+        RuleReason::Auto,
+        RuleReason::FollowsProjectPin,
+        RuleReason::Pinned {
+            device: "studio-mac".into(),
+            harness: "codex".into(),
+            explicit_only_override: false,
+        },
+        RuleReason::Pinned {
+            device: "studio-mac".into(),
+            harness: "codex".into(),
+            explicit_only_override: true,
+        },
+        RuleReason::PinnedRemoved,
+        RuleReason::Waiting {
+            device: "studio-mac".into(),
+            cause: PinnedTargetState::Offline,
+        },
+        RuleReason::FellBackToAuto {
+            device: "studio-mac".into(),
+            cause: PinnedTargetState::Offline,
+        },
+        RuleReason::FellBackToProject {
+            device: "studio-mac".into(),
+            cause: PinnedTargetState::OutOfQuota,
+        },
+        RuleReason::ProjectMissing,
+        RuleReason::DeclarationChanged,
+        RuleReason::UnsupportedActions,
+        RuleReason::CannotVerifyPlacement,
+    ];
+    for (language, code) in orbist_desktop::locale::LOCALES {
+        orbist_desktop::locale::choose(language);
+        let waiting = orbist_desktop::locale::shown("Waiting").to_owned();
+        let missed = orbist_desktop::locale::shown("Missed").to_owned();
+        let failed = orbist_desktop::locale::shown("Failed").to_owned();
+        for reason in &reasons {
+            for (is_missed, is_retryable, is_failed) in [
+                (false, true, false),
+                (true, false, false),
+                (false, false, true),
+                (false, false, false),
+            ] {
+                let entry = RuleHistoryEntry {
+                    missed: is_missed,
+                    retryable: is_retryable,
+                    occurrence: "occ".into(),
+                    day: "Dec 14".into(),
+                    note: String::new(),
+                    failed: is_failed,
+                    reason: Some(reason.clone()),
+                };
+                let shown = localize_history_note(&entry);
+                for prefix in [&waiting, &missed, &failed] {
+                    let doubled = format!("{prefix} · {prefix}");
+                    assert!(
+                        !shown.contains(&doubled),
+                        "{code}: doubled prefix {doubled:?} in {shown:?} for {reason:?}"
+                    );
+                }
+                if matches!(reason, RuleReason::Waiting { .. }) && is_retryable && !is_missed {
+                    assert!(
+                        !shown.contains(" · "),
+                        "{code}: waiting reason should not prepend another status label: {shown:?}"
+                    );
+                }
+            }
+        }
+    }
+    orbist_desktop::locale::choose("English");
+}
+
+#[gpui::test]
+fn waiting_history_shows_reason_once_and_is_not_failed(cx: &mut TestAppContext) {
+    use orbist_desktop::sources::AutomationSource;
+    let workspace = FixtureWorkspace::every_state();
+    let entries = workspace.settings_data.rule_history_entries(1);
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].retryable, "waiting run should be retryable");
+    assert!(
+        !entries[0].failed,
+        "waiting run must not be flagged as failed"
+    );
+
+    let (_shell, cx) = open_settings(cx, workspace, SettingsTab::Automation);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
+    cx.run_until_parked();
+    let items = common::laid_out(cx);
+    assert!(
+        items
+            .iter()
+            .any(|(label, _)| label.contains("Waiting for studio-mac: offline")),
+        "expected waiting reason in Automation list"
+    );
+    assert!(
+        !items
+            .iter()
+            .any(|(label, _)| label.contains("Waiting · Waiting")),
+        "waiting reason must not say waiting twice: {items:?}"
+    );
+}
+
+#[gpui::test]
+fn simulate_draft_without_what_shows_field_error_and_simulates_nothing(cx: &mut TestAppContext) {
+    let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Automation);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
+    click(cx, "New automation");
+    click(cx, "Simulate");
+    assert!(
+        !seen(cx, "Simulation (no side effects)"),
+        "draft without What happens must not simulate"
+    );
+    assert!(
+        common::laid_out(cx)
+            .iter()
+            .any(|(label, _)| label.contains("Describe what should happen")),
+        "expected inline error for missing What happens"
+    );
+}
+
+#[gpui::test]
+fn new_draft_uses_system_time_zone_and_saved_rule_keeps_its_zone(cx: &mut TestAppContext) {
+    let workspace = FixtureWorkspace::every_state();
+    *workspace.settings_data.system_zone.borrow_mut() = Some(Some("Asia/Tokyo".to_owned()));
+    let (shell, cx) = open_settings(cx, workspace, SettingsTab::Automation);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
+    click(cx, "New automation");
+    assert_seen(cx, &["Time zone: Asia/Tokyo"]);
+    click(cx, "Time zone: Asia/Tokyo");
+    assert_seen(
+        cx,
+        &["Time zone option: Asia/Tokyo", "Time zone option: UTC"],
+    );
+    let items = common::laid_out(cx);
+    let tokyo_y = items
+        .iter()
+        .find(|(label, _)| label == "Time zone option: Asia/Tokyo")
+        .map(|(_, bounds)| f32::from(bounds.origin.y))
+        .expect("Asia/Tokyo option");
+    let utc_y = items
+        .iter()
+        .find(|(label, _)| label == "Time zone option: UTC")
+        .map(|(_, bounds)| f32::from(bounds.origin.y))
+        .expect("UTC option");
+    assert!(tokyo_y < utc_y, "system zone must appear before UTC");
+    assert!(
+        items
+            .iter()
+            .any(|(label, _)| label.contains("Asia/Tokyo (UTC+09:00)")),
+        "picker must display current UTC offset"
+    );
+    click(cx, "Search time zones");
+    type_into(cx, "sydney");
+    assert_seen(cx, &["Time zone option: Australia/Sydney"]);
+    assert!(!seen(cx, "Time zone option: Asia/Tokyo"));
+    click(cx, "Time zone option: Australia/Sydney");
+    assert_seen(cx, &["Time zone: Australia/Sydney"]);
+
+    common::show_settings(&shell, cx, SettingsTab::AutomationRule(0));
+    assert_seen(cx, &["Time zone: Europe/Berlin"]);
+}
+
+#[gpui::test]
+fn new_draft_with_unknown_system_zone_falls_back_to_utc_with_notice(cx: &mut TestAppContext) {
+    let workspace = FixtureWorkspace::every_state();
+    *workspace.settings_data.system_zone.borrow_mut() = Some(Some("Mars/Olympus".to_owned()));
+    let (_shell, cx) = open_settings(cx, workspace, SettingsTab::Automation);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
+    click(cx, "New automation");
+    assert_seen(
+        cx,
+        &[
+            "Time zone: UTC",
+            "Could not determine this computer's time zone; using UTC.",
+        ],
     );
 }
 

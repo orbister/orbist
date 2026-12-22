@@ -16,7 +16,6 @@ de: Board
 de,pt-BR: Branch
 de,pt-BR: Branch {branch}
 de: Browser
-fr: Budget USD
 de: Builds
 ja,ko,pt-BR,vi,zh-Hans,zh-Hant: CPU {cpu}% · {ram} MiB
 *: Clairic
@@ -44,7 +43,6 @@ de: Crew
 fr: Danger
 fr: Destination
 *: Docker
-es: Error
 *: Esc
 es: General
 *: GitHub
@@ -55,7 +53,6 @@ de: Graph
 de,es,pt-BR,vi: Hook: {failure}
 *: INF
 de,es,pt-BR: Info
-de,fr: Information
 es: Inspector
 fr: Instructions
 fr: Intelligence
@@ -72,8 +69,6 @@ de: Name: {a0}
 fr: Net · {value}
 de,es,pt-BR: Normal
 fr: Notes
-fr: Notification
-fr: Notifications (Alt+T)
 de,pt-BR: Offline
 de,pt-BR: Online
 *: OpenRouter
@@ -89,14 +84,12 @@ es: Personal
 *: Pi
 fr: Placement
 de,es,fr: Plan
-de,pt-BR: Plugin
 vi,zh-Hant: Pull request
 de: Relay
 de: Review
 de: Route
 de: Routing
 fr: Secrets
-fr: Service
 fr: Session {a0}
 fr: Sessions
 *: Shift
@@ -138,7 +131,6 @@ fr,pt-BR: menu {name}
 de,pt-BR: offline
 de,pt-BR: online
 es: rev {applied}/{desired}
-fr: secrets
 fr: {a0} notes
 fr: {a0} · {a1} secrets
 es,pt-BR: {a0}: experimental
@@ -149,7 +141,5 @@ de,es,fr,ja,ko,pt-BR,vi,zh-Hans,zh-Hant: {ms} ms
 de,pt-BR: {name} · Offline
 pt-BR: {name} · {a0} links
 pt-BR: {name} · {share}% · {tokens} tokens
-de,pt-BR: {online} online · {offline} offline
 pt-BR: {site}: {logins} logins
-es,pt-BR: {tokens} tokens
 ar,de,es,ja,ko,pt-BR,vi,zh-Hans,zh-Hant: {used} / {total} GB

@@ -152,9 +152,13 @@ fn latest_due(rule: &Rule, after: u64, now: u64) -> Option<u64> {
     })
 }
 
-fn missed_hold(superseded: bool, approval_lost: bool) -> bool {
+pub(crate) fn held_occurrence_is_missed(has_newer_due: bool, reason: &RuleReason) -> bool {
     orbist_trace::skip!("Pure eligibility decision for held occurrences");
-    superseded || approval_lost
+    has_newer_due
+        || matches!(
+            reason,
+            RuleReason::DeclarationChanged | RuleReason::ProjectMissing
+        )
 }
 
 fn due(
@@ -807,12 +811,9 @@ fn run_pending(
                             rule: rule.id,
                             at,
                             task: None,
-                            missed: missed_hold(
+                            missed: held_occurrence_is_missed(
                                 pending.peek().is_some(),
-                                matches!(
-                                    structured_reason,
-                                    RuleReason::DeclarationChanged | RuleReason::ProjectMissing
-                                ),
+                                &structured_reason,
                             ),
                             note: Some(reason),
                             occurrence,
@@ -927,6 +928,95 @@ pub fn next_runs(rule: &Rule, now: u64, count: usize) -> Vec<String> {
 }
 
 #[must_use]
+pub fn resolve_default_time_zone(system_iana: Option<&str>) -> (String, bool) {
+    orbist_trace::skip!("Pure fallback for unknown or unreadable system time zones");
+    if let Some(name) = system_iana
+        && !name.is_empty()
+        && name != "Etc/Unknown"
+        && jiff::tz::TimeZone::get(name).is_ok()
+    {
+        return (name.to_owned(), true);
+    }
+    ("UTC".to_owned(), false)
+}
+
+#[must_use]
+pub fn system_time_zone() -> (String, bool) {
+    orbist_trace::skip!("Read computer IANA time zone via jiff, falling back to UTC");
+    if let Ok(tz) = std::env::var("TZ") {
+        let trimmed = tz.trim();
+        if !trimmed.is_empty() {
+            let stripped = trimmed.strip_prefix(':').unwrap_or(trimmed);
+            if !stripped.starts_with('/') {
+                return resolve_default_time_zone(Some(stripped));
+            }
+        }
+    }
+    let system = jiff::tz::TimeZone::system();
+    resolve_default_time_zone(system.iana_name())
+}
+
+#[must_use]
+pub fn time_zone_offset_label(zone: &str, now_ms: u64) -> Option<String> {
+    orbist_trace::skip!("Format current UTC offset for an IANA time zone");
+    let tz = jiff::tz::TimeZone::get(zone).ok()?;
+    let ts = Timestamp::from_millisecond(i64::try_from(now_ms).ok()?).ok()?;
+    let secs = tz.to_offset(ts).seconds();
+    let sign = if secs < 0 { '-' } else { '+' };
+    let abs = secs.unsigned_abs();
+    let hours = abs / 3600;
+    let minutes = (abs % 3600) / 60;
+    Some(format!("UTC{sign}{hours:02}:{minutes:02}"))
+}
+
+#[must_use]
+pub fn time_zone_options(system_zone: &str, now_ms: u64, query: &str) -> Vec<(String, String)> {
+    orbist_trace::skip!("List system zone, UTC, and all engine-accepted IANA zones");
+    let needle = query.trim().to_ascii_lowercase();
+    let needle_underscore = needle.replace(' ', "_");
+    let mut ordered = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut push = |name: &str| {
+        if name != "Etc/Unknown"
+            && jiff::tz::TimeZone::get(name).is_ok()
+            && seen.insert(name.to_owned())
+        {
+            ordered.push(name.to_owned());
+        }
+    };
+    if !system_zone.is_empty() {
+        push(system_zone);
+    }
+    push("UTC");
+    let mut rest: Vec<String> = jiff::tz::db()
+        .available()
+        .map(|name| name.as_str().to_owned())
+        .collect();
+    rest.sort_unstable();
+    for name in &rest {
+        push(name);
+    }
+    ordered
+        .into_iter()
+        .filter_map(|name| {
+            let offset = time_zone_offset_label(&name, now_ms)?;
+            let label = format!("{name} ({offset})");
+            if !needle.is_empty() {
+                let lower_name = name.to_ascii_lowercase();
+                let lower_label = label.to_ascii_lowercase();
+                if !lower_name.contains(&needle)
+                    && !lower_name.contains(&needle_underscore)
+                    && !lower_label.contains(&needle)
+                {
+                    return None;
+                }
+            }
+            Some((name, label))
+        })
+        .collect()
+}
+
+#[must_use]
 pub fn next_run(rule: &Rule, now: u64) -> Option<String> {
     orbist_trace::skip!("Read-only calendar preview");
     next_runs(rule, now, 1).into_iter().next()
@@ -1032,17 +1122,41 @@ mod proof {
     #[cfg(kani)]
     #[kani::proof]
     fn only_latest_approved_hold_can_wait() {
-        orbist_trace::skip!("Bounded proof of pending occurrence eligibility");
-        let lost: bool = kani::any();
-        let latest: u8 = kani::any();
-        let first: u8 = kani::any();
-        let second: u8 = kani::any();
-        kani::assume(first < second && second <= latest);
-        assert!(super::missed_hold(first < latest, lost));
-        assert_eq!(
-            !super::missed_hold(second < latest, lost),
-            second == latest && !lost
+        use super::{PinnedTargetState as State, RuleReason};
+        orbist_trace::skip!("Bounded proof of production held-occurrence miss decision");
+        let has_newer_due: bool = kani::any();
+        let reason = match kani::any::<u8>() {
+            0 => RuleReason::Auto,
+            1 => RuleReason::FollowsProjectPin,
+            2 => RuleReason::Pinned {
+                device: "w".into(),
+                harness: "h".into(),
+                explicit_only_override: false,
+            },
+            3 => RuleReason::PinnedRemoved,
+            4 => RuleReason::Waiting {
+                device: "w".into(),
+                cause: State::Offline,
+            },
+            5 => RuleReason::FellBackToAuto {
+                device: "w".into(),
+                cause: State::Offline,
+            },
+            6 => RuleReason::FellBackToProject {
+                device: "w".into(),
+                cause: State::Offline,
+            },
+            7 => RuleReason::ProjectMissing,
+            8 => RuleReason::DeclarationChanged,
+            9 => RuleReason::UnsupportedActions,
+            _ => RuleReason::CannotVerifyPlacement,
+        };
+        let approval_lost = matches!(
+            reason,
+            RuleReason::DeclarationChanged | RuleReason::ProjectMissing
         );
+        let missed = super::held_occurrence_is_missed(has_newer_due, &reason);
+        assert_eq!(missed, has_newer_due || approval_lost);
     }
 
     #[cfg(kani)]
@@ -1335,5 +1449,125 @@ mod calendar_preview_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn held_occurrence_is_missed_covers_all_reasons() {
+        orbist_trace::skip!("Exercise production held-occurrence decision for every reason");
+        let reasons = [
+            (RuleReason::Auto, false),
+            (RuleReason::FollowsProjectPin, false),
+            (
+                RuleReason::Pinned {
+                    device: "w".into(),
+                    harness: "h".into(),
+                    explicit_only_override: false,
+                },
+                false,
+            ),
+            (RuleReason::PinnedRemoved, false),
+            (
+                RuleReason::Waiting {
+                    device: "w".into(),
+                    cause: PinnedTargetState::Offline,
+                },
+                false,
+            ),
+            (
+                RuleReason::FellBackToAuto {
+                    device: "w".into(),
+                    cause: PinnedTargetState::Offline,
+                },
+                false,
+            ),
+            (
+                RuleReason::FellBackToProject {
+                    device: "w".into(),
+                    cause: PinnedTargetState::Offline,
+                },
+                false,
+            ),
+            (RuleReason::ProjectMissing, true),
+            (RuleReason::DeclarationChanged, true),
+            (RuleReason::UnsupportedActions, false),
+            (RuleReason::CannotVerifyPlacement, false),
+        ];
+        for (reason, expected_when_latest) in reasons {
+            assert_eq!(
+                held_occurrence_is_missed(false, &reason),
+                expected_when_latest,
+                "{reason:?}"
+            );
+            assert!(held_occurrence_is_missed(true, &reason), "{reason:?}");
+        }
+    }
+
+    #[test]
+    fn time_zones_resolve_system_fallback_search_and_dst_outside_old_three() {
+        orbist_trace::skip!("Exercise IANA time zone resolution, search, offsets and DST");
+        let now_ms = 1_759_492_800_000;
+        assert_eq!(
+            resolve_default_time_zone(Some("Asia/Tokyo")),
+            ("Asia/Tokyo".to_owned(), true)
+        );
+        assert_eq!(
+            resolve_default_time_zone(Some("Mars/Olympus")),
+            ("UTC".to_owned(), false)
+        );
+        assert_eq!(
+            resolve_default_time_zone(Some("Etc/Unknown")),
+            ("UTC".to_owned(), false)
+        );
+        assert_eq!(resolve_default_time_zone(None), ("UTC".to_owned(), false));
+
+        let all = time_zone_options("Asia/Tokyo", now_ms, "");
+        assert_eq!(
+            all[0],
+            ("Asia/Tokyo".to_owned(), "Asia/Tokyo (UTC+09:00)".to_owned())
+        );
+        assert_eq!(all[1], ("UTC".to_owned(), "UTC (UTC+00:00)".to_owned()));
+        assert!(all.len() > 100);
+        let unique: std::collections::HashSet<&str> =
+            all.iter().map(|(zone, _)| zone.as_str()).collect();
+        assert_eq!(
+            unique.len(),
+            all.len(),
+            "time zone list must have no duplicates"
+        );
+        assert!(unique.contains("Australia/Sydney"));
+        assert!(unique.contains("America/New_York"));
+        assert!(unique.contains("Europe/Berlin"));
+
+        let sydney = time_zone_options("Asia/Tokyo", now_ms, "sydney");
+        assert!(
+            sydney
+                .iter()
+                .any(|(zone, label)| { zone == "Australia/Sydney" && label.contains("UTC+10:00") })
+        );
+        let new_york = time_zone_options("Asia/Tokyo", now_ms, "new york");
+        assert!(new_york.iter().any(|(zone, _)| zone == "America/New_York"));
+        assert!(!new_york.iter().any(|(zone, _)| zone == "Asia/Tokyo"));
+
+        let dst_rule = Rule {
+            id: 1,
+            name: "Sydney".into(),
+            project: None,
+            when: "every day at 08:30".into(),
+            what: "Check".into(),
+            only_if: String::new(),
+            minutes: 30,
+            zone: "Australia/Sydney".into(),
+            approved: None,
+            placement: RulePlacement::Auto,
+            fallback_to_auto: false,
+        };
+        assert_eq!(
+            next_runs(&dst_rule, now_ms, 3),
+            [
+                "2025-10-04 08:30 AEST",
+                "2025-10-05 08:30 AEDT",
+                "2025-10-06 08:30 AEDT",
+            ]
+        );
     }
 }

@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
-    Styled, div, prelude::FluentBuilder, px,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use orbist_engine::desktop::RulePlacement;
 
@@ -8,12 +8,109 @@ use super::super::Shell;
 use super::super::common::mark;
 use super::super::common::{control, dot, heading, icon, keycap, mono, size_of};
 use super::{
-    Head, act, card, divided, dropdown, field, label, outline, row, section, switch, tile, titled,
+    Head, act, card, divided, dropdown, field, item, label, outline, row, section, switch, tile,
+    titled,
 };
 use crate::cues::{Cue, RuleState};
 use crate::pages::{Intent, PageState, RuleDraftState, SettingsTab};
-use crate::sources::{FREQUENCIES, Rule, ZONES};
+use crate::sources::{FREQUENCIES, Rule};
 use crate::theme;
+
+fn time_zone_picker(
+    shell: &Shell,
+    index: usize,
+    current: &str,
+    state: &PageState,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Renders searchable IANA time zone picker with current UTC offsets");
+    let name = tr!("Time zone");
+    let open = state.menu.as_deref() == Some(name);
+    let popup = open.then(|| {
+        let query = shell.forms.zone_search.read(cx).value().to_string();
+        let (system_zone, _) = shell.sources().system_time_zone();
+        let options = orbist_engine::desktop::time_zone_options(
+            &system_zone,
+            crate::sources::fleet_time(),
+            &query,
+        );
+        let list: Vec<AnyElement> = if options.is_empty() {
+            vec![
+                div()
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .text_size(size_of(12.5))
+                    .text_color(theme::quiet())
+                    .child(tr!("No matching time zones"))
+                    .into_any_element(),
+            ]
+        } else {
+            options
+                .into_iter()
+                .map(|(zone, display)| {
+                    let glyph = if zone == current { "check" } else { "dots" };
+                    item(
+                        tr!("{name} option: {option}", name = name, option = zone),
+                        glyph,
+                        display,
+                        Intent::SetRule(index, crate::sources::RuleChoice::Zone(zone)),
+                        cx,
+                    )
+                    .into_any_element()
+                })
+                .collect()
+        };
+        gpui::deferred(
+            card()
+                .absolute()
+                .top_full()
+                .mt(px(4.0))
+                .right_0()
+                .w(px(360.0))
+                .p(px(6.0))
+                .gap(px(6.0))
+                .bg(theme::raised())
+                .border_color(theme::hairline_strong())
+                .occlude()
+                .child(field(tr!("Search time zones"), &shell.forms.zone_search))
+                .child(
+                    div()
+                        .id("automation-time-zone-list")
+                        .flex()
+                        .flex_col()
+                        .max_h(px(260.0))
+                        .overflow_y_scroll()
+                        .children(list),
+                ),
+        )
+        .into_any_element()
+    });
+    div()
+        .relative()
+        .min_w_0()
+        .max_w_full()
+        .child(
+            act(
+                format!("{name}: {current}"),
+                Intent::Menu(name.to_owned()),
+                cx,
+            )
+            .min_h(px(30.0))
+            .min_w_0()
+            .max_w_full()
+            .px(px(12.0))
+            .gap(px(8.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(theme::hairline_strong())
+            .font_family(theme::mono())
+            .text_size(size_of(12.5))
+            .child(div().min_w_0().child(current.to_owned()))
+            .child(icon("down", 12.0, theme::quiet())),
+        )
+        .children(popup)
+        .into_any_element()
+}
 
 fn state_dot(rule: &Rule) -> AnyElement {
     let (state, color) = match rule.state() {
@@ -486,7 +583,7 @@ fn localize_reason(reason: &orbist_engine::desktop::RuleReason) -> String {
     }
 }
 
-fn localize_history_note(entry: &crate::sources::RuleHistoryEntry) -> String {
+pub fn localize_history_note(entry: &crate::sources::RuleHistoryEntry) -> String {
     orbist_trace::skip!("Translates structured or legacy automation history notes");
     let reason = entry
         .reason
@@ -498,7 +595,14 @@ fn localize_history_note(entry: &crate::sources::RuleHistoryEntry) -> String {
     if entry.missed {
         format!("{} · {note}", tr!("Missed"))
     } else if entry.retryable {
-        format!("{} · {note}", tr!("Waiting"))
+        if matches!(
+            reason,
+            Some(orbist_engine::desktop::RuleReason::Waiting { .. })
+        ) {
+            note
+        } else {
+            format!("{} · {note}", tr!("Waiting"))
+        }
     } else if entry.failed {
         format!("{} · {note}", tr!("Failed"))
     } else {
@@ -641,18 +745,6 @@ fn draft_editor(
             )
         })
         .collect();
-    let zone_options: Vec<(String, Intent)> = ZONES
-        .iter()
-        .map(|name| {
-            (
-                (*name).to_owned(),
-                Intent::SetRule(
-                    usize::MAX,
-                    crate::sources::RuleChoice::Zone((*name).to_owned()),
-                ),
-            )
-        })
-        .collect();
     let when = div()
         .flex()
         .flex_wrap()
@@ -667,13 +759,7 @@ fn draft_editor(
         ))
         .child(div().text_color(theme::quiet()).child(tr!("at")))
         .child(field(tr!("Time"), &shell.forms.time).w(px(110.0)))
-        .child(dropdown(
-            tr!("Time zone"),
-            &draft.zone,
-            zone_options,
-            state,
-            cx,
-        ))
+        .child(time_zone_picker(shell, usize::MAX, &draft.zone, state, cx))
         .into_any_element();
     let form_card = card()
         .p(px(16.0))
@@ -685,10 +771,32 @@ fn draft_editor(
                 .into_any_element(),
         ))
         .child(formed(tr!("When"), when))
+        .when(draft.zone_fallback, |el| {
+            let notice = tr!("Could not determine this computer's time zone; using UTC.");
+            el.child(
+                label(notice)
+                    .text_size(size_of(12.0))
+                    .text_color(theme::ember())
+                    .child(notice),
+            )
+        })
         .child(formed(
             tr!("What happens"),
-            field(tr!("What happens"), &shell.forms.what)
+            div()
                 .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(field(tr!("What happens"), &shell.forms.what))
+                .when_some(draft.what_error.clone(), |el, err| {
+                    el.child(
+                        label(err.clone())
+                            .text_size(size_of(12.0))
+                            .text_color(theme::lava())
+                            .child(err),
+                    )
+                })
                 .into_any_element(),
         ))
         .child(formed(
@@ -861,7 +969,7 @@ pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
     let mut upcoming_items = Vec::new();
     for (index, rule) in rules.iter().enumerate() {
         for run in shell.sources().rule_history_entries(index) {
-            if run.failed {
+            if run.failed || run.retryable {
                 failed_items.push((index, rule.name.clone(), run));
             }
         }
@@ -895,10 +1003,15 @@ pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
         let mut rows = Vec::new();
         for (index, name, run) in failed_items {
             let note = localize_history_note(&run);
+            let marker = if run.failed {
+                icon("alert", 15.0, theme::lava())
+            } else {
+                icon("clock", 15.0, theme::ember())
+            };
             rows.push(
                 row(format!("{name}: {note}"))
                     .min_h(px(36.0))
-                    .child(icon("alert", 15.0, theme::lava()))
+                    .child(marker)
                     .child(titled(name.clone(), note))
                     .when(run.retryable, |el| {
                         el.child(outline(
@@ -1062,17 +1175,6 @@ fn form(
 ) -> AnyElement {
     orbist_trace::skip!("Render automation editor");
     let (frequency, _) = rule.schedule();
-    let choose = |names: &[&str], make: fn(String) -> crate::sources::RuleChoice| {
-        names
-            .iter()
-            .map(|name| {
-                (
-                    (*name).to_owned(),
-                    Intent::SetRule(index, make((*name).to_owned())),
-                )
-            })
-            .collect::<Vec<_>>()
-    };
     let every = dropdown(
         tr!("Frequency"),
         crate::locale::shown(frequency),
@@ -1091,13 +1193,7 @@ fn form(
         state,
         cx,
     );
-    let zone = dropdown(
-        tr!("Time zone"),
-        &rule.zone,
-        choose(&ZONES, crate::sources::RuleChoice::Zone),
-        state,
-        cx,
-    );
+    let zone = time_zone_picker(shell, index, &rule.zone, state, cx);
     let project = dropdown(
         tr!("Project"),
         &rule.project,
@@ -1136,8 +1232,15 @@ fn form(
                 .child(pill(&shell.sources().branch(index))),
         )
         .child(div().flex_1())
-        .child(heading(tr!("Minutes between runs")))
-        .child(field(tr!("Minutes between runs"), &shell.forms.minutes).w(px(80.0)))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .flex_none()
+                .child(heading(tr!("Minutes between runs")))
+                .child(field(tr!("Minutes between runs"), &shell.forms.minutes).w(px(80.0))),
+        )
         .into_any_element();
     let invalid = is_invalid_schedule(rule);
     card()
@@ -1369,14 +1472,24 @@ fn history(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElement {
     }
     divided(runs.into_iter().map(|run| {
         let note = localize_history_note(&run);
+        let marker = if run.failed {
+            Some(icon("alert", 14.0, theme::lava()))
+        } else if run.retryable {
+            Some(icon("clock", 14.0, theme::ember()))
+        } else {
+            None
+        };
         let mut line = row(format!("{}: {note}", run.day))
             .child(mono(run.day, 12.0).w(px(120.0)).text_color(theme::quiet()))
+            .children(marker)
             .child(
                 div()
                     .flex_1()
                     .text_size(size_of(13.0))
                     .text_color(if run.failed {
                         theme::lava()
+                    } else if run.retryable {
+                        theme::ember()
                     } else {
                         theme::text()
                     })

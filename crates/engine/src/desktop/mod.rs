@@ -59,8 +59,9 @@ pub use restore::restore_checkpoint;
 pub use runner::{
     PinnedTargetState, RuleEvent, RulePlacementDecision, RulePlacementInput, RuleReason, RuleRun,
     RuleSimulation, RuleWarning, RunnerError, decide_rule_placement, declaration_matches,
-    default_branch, next_run, next_runs, note_run, pause_runner_rule, retry_rule_run, rule_paused,
-    rule_runs, rule_simulation, run_rules, simulate_rule,
+    default_branch, next_run, next_runs, note_run, pause_runner_rule, resolve_default_time_zone,
+    retry_rule_run, rule_paused, rule_runs, rule_simulation, run_rules, simulate_rule,
+    system_time_zone, time_zone_offset_label, time_zone_options,
 };
 
 pub fn install_revision(

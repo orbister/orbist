@@ -2110,3 +2110,7 @@ _version: 1
 "Erases engine state, attempts, requests, approvals, effects and checkpoints. Keeps desktop settings, devices, credentials, history and project folders.": "Xóa trạng thái engine, các lần thử, yêu cầu, phê duyệt, tác động và điểm lưu. Giữ lại cài đặt ứng dụng, thiết bị, thông tin đăng nhập, lịch sử và thư mục dự án."
 "Erases local data, settings, traces, checkout leases, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.": "Xóa dữ liệu cục bộ, cài đặt, trace, bản thuê checkout, thông tin đăng nhập Orbist và tự khởi động rồi thoát. Giữ lại dự án, bản checkout và đăng nhập nhà cung cấp."
 "Erases local data, settings, traces, checkout leases, Orbist credentials, autostart, app, launcher and icons, then quits. Keeps projects, checkouts and provider logins.": "Xóa dữ liệu cục bộ, cài đặt, trace, bản thuê checkout, thông tin đăng nhập Orbist, tự khởi động, ứng dụng, trình khởi chạy và biểu tượng rồi thoát. Giữ lại dự án, bản checkout và đăng nhập nhà cung cấp."
+"Could not determine this computer's time zone; using UTC.": "Không thể xác định múi giờ của máy tính này; đang dùng UTC."
+"Describe what should happen before simulating.": "Hãy mô tả việc cần làm trước khi mô phỏng."
+"No matching time zones": "Không có múi giờ phù hợp"
+"Search time zones": "Tìm múi giờ"

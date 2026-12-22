@@ -2161,3 +2161,7 @@ _version: 1
 "Erases engine state, attempts, requests, approvals, effects and checkpoints. Keeps desktop settings, devices, credentials, history and project folders.": "يمسح حالة المحرك والمحاولات والطلبات والموافقات والآثار ونقاط الاستعادة. يحتفظ بإعدادات سطح المكتب والأجهزة وبيانات الاعتماد والسجل ومجلدات المشاريع."
 "Erases local data, settings, traces, checkout leases, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.": "يمسح البيانات المحلية والإعدادات والتتبعات وحجوزات النسخ وبيانات اعتماد Orbist والتشغيل التلقائي ثم يخرج. يحتفظ بالمشاريع والنسخ المستخرجة وتسجيلات دخول الموفّرين."
 "Erases local data, settings, traces, checkout leases, Orbist credentials, autostart, app, launcher and icons, then quits. Keeps projects, checkouts and provider logins.": "يمسح البيانات المحلية والإعدادات والتتبعات وحجوزات النسخ وبيانات اعتماد Orbist والتشغيل التلقائي والتطبيق والمشغل والأيقونات ثم يخرج. يحتفظ بالمشاريع والنسخ المستخرجة وتسجيلات دخول الموفّرين."
+"Could not determine this computer's time zone; using UTC.": "تعذّر تحديد المنطقة الزمنية لهذا الحاسوب؛ يتم استخدام UTC."
+"Describe what should happen before simulating.": "صف ما يجب أن يحدث قبل المحاكاة."
+"No matching time zones": "لا توجد مناطق زمنية مطابقة"
+"Search time zones": "ابحث عن المناطق الزمنية"

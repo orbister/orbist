@@ -1,4 +1,5 @@
 pub(crate) mod boards;
+pub use boards::localize_history_note;
 mod card_figures;
 mod card_parts;
 mod cards;
@@ -2657,6 +2658,7 @@ impl Shell {
                     (&self.forms.what, ""),
                     (&self.forms.only_if, ""),
                     (&self.forms.time, "09:00"),
+                    (&self.forms.zone_search, ""),
                     (&self.forms.minutes, "30"),
                 ] {
                     field.update(cx, |input, cx| input.set_value(val, window, cx));
@@ -2666,11 +2668,13 @@ impl Shell {
                     .update(cx, |input, cx| input.focus(window, cx));
                 self.pages.rule.simulation = None;
                 self.pages.rule.notice = None;
+                let (zone, zone_known) = self.sources().system_time_zone();
                 self.pages.rule.draft = Some(crate::pages::RuleDraftState {
                     phase: pages::DraftPhase::Editing,
                     dirty: false,
                     pending_exit: None,
                     error: None,
+                    what_error: None,
                     request_id: format!(
                         "rule-{}-{}",
                         std::process::id(),
@@ -2682,7 +2686,8 @@ impl Shell {
                     project_id: project.0,
                     project: project.1,
                     frequency: "every day".to_owned(),
-                    zone: "UTC".to_owned(),
+                    zone,
+                    zone_fallback: !zone_known,
                     placement: orbist_engine::desktop::RulePlacement::Auto,
                     fallback_to_auto: false,
                 });
@@ -2737,7 +2742,13 @@ impl Shell {
                     draft.dirty = true;
                     match choice {
                         crate::sources::RuleChoice::Frequency(f) => draft.frequency.clone_from(f),
-                        crate::sources::RuleChoice::Zone(z) => draft.zone.clone_from(z),
+                        crate::sources::RuleChoice::Zone(z) => {
+                            draft.zone.clone_from(z);
+                            draft.zone_fallback = false;
+                            self.forms
+                                .zone_search
+                                .update(cx, |input, cx| input.set_value("", window, cx));
+                        }
                         crate::sources::RuleChoice::Project(id, p) => {
                             draft.project_id = Some(*id);
                             draft.project.clone_from(p);
@@ -2756,6 +2767,12 @@ impl Shell {
                     self.pages.menu = None;
                 }
                 true
+            }
+            Intent::SetRule(_, crate::sources::RuleChoice::Zone(_)) => {
+                self.forms
+                    .zone_search
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                false
             }
             Intent::SetRule(index, crate::sources::RuleChoice::Project(id, _)) => {
                 self.pages.rule.simulation = None;
@@ -2892,31 +2909,52 @@ impl Shell {
                 true
             }
             Intent::SimulateRule(index) => {
-                orbist_trace::event!("desktop.rule_simulated");
                 let what = self.forms.what.read(cx).value().to_string();
                 let only_if = self.forms.only_if.read(cx).value().to_string();
                 let time = self.forms.time.read(cx).value().trim().to_owned();
                 if *index == usize::MAX {
-                    if let Some(draft) = &self.pages.rule.draft {
-                        let when = if matches!(draft.frequency.as_str(), "issue" | "pull_request") {
-                            draft.frequency.clone()
+                    if what.trim().is_empty() {
+                        self.pages.rule.simulation = None;
+                        if let Some(draft) = &mut self.pages.rule.draft {
+                            draft.what_error = Some(
+                                tr!("Describe what should happen before simulating.").to_owned(),
+                            );
+                        }
+                        return true;
+                    }
+                    orbist_trace::event!("desktop.rule_simulated");
+                    let draft_snapshot = self.pages.rule.draft.as_mut().map(|draft| {
+                        draft.what_error = None;
+                        (
+                            draft.frequency.clone(),
+                            draft.zone.clone(),
+                            draft.project_id,
+                            draft.placement.clone(),
+                            draft.fallback_to_auto,
+                        )
+                    });
+                    if let Some((frequency, zone, project, placement, fallback_to_auto)) =
+                        draft_snapshot
+                    {
+                        let when = if matches!(frequency.as_str(), "issue" | "pull_request") {
+                            frequency
                         } else {
-                            crate::sources::format_schedule(&draft.frequency, &time)
+                            crate::sources::format_schedule(&frequency, &time)
                         };
-                        let project = draft.project_id;
                         let sim = self.sources().simulate_rule(
                             None,
                             &when,
                             &what,
                             &only_if,
-                            &draft.zone,
+                            &zone,
                             project,
-                            &draft.placement,
-                            draft.fallback_to_auto,
+                            &placement,
+                            fallback_to_auto,
                         );
                         self.pages.rule.simulation = Some(sim);
                     }
                 } else if let Some(rule) = self.sources().rules().into_iter().nth(*index) {
+                    orbist_trace::event!("desktop.rule_simulated");
                     let (freq, _) = rule.schedule();
                     let when = if matches!(freq, "issue" | "pull_request") {
                         freq.to_owned()

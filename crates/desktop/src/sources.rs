@@ -1142,9 +1142,12 @@ pub const FREQUENCIES: [&str; 5] = [
     "issue",
     "pull_request",
 ];
-pub const ZONES: [&str; 3] = ["Europe/Berlin", "UTC", "America/New_York"];
 
 pub trait AutomationSource: DeviceSource {
+    fn system_time_zone(&self) -> (String, bool) {
+        orbist_trace::skip!("Read this computer's IANA time zone via the engine");
+        orbist_engine::desktop::system_time_zone()
+    }
     fn create_rule(&self);
     #[allow(clippy::too_many_arguments)]
     fn create_rule_draft(
@@ -1248,10 +1251,7 @@ pub trait AutomationSource: DeviceSource {
                         || lower.contains("held"),
                     occurrence: format!("run-{i}"),
                     day,
-                    failed: lower.contains("fail")
-                        || lower.contains("wait")
-                        || lower.contains("removed")
-                        || lower.contains("held"),
+                    failed: lower.contains("fail"),
                     reason: orbist_engine::desktop::RuleReason::parse_legacy(&note),
                     note,
                 }

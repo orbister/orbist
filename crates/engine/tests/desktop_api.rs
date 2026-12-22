@@ -746,6 +746,7 @@ fn save_rule_at_clears_approval_when_placement_or_fallback_changes() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn simulate_rule_has_no_side_effects_and_pinned_removed_holds_without_firing() {
     let path = scratch("desktop-rule-placement");
     let mut engine = home(&path);
@@ -826,14 +827,48 @@ fn simulate_rule_has_no_side_effects_and_pinned_removed_holds_without_firing() {
         ..saved
     };
     save_rule_at(&mut engine, &edited, Some(tomorrow)).unwrap();
+    let after_edit = rules(&engine)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == id)
+        .unwrap();
+    assert!(
+        after_edit.approved.is_none(),
+        "editing placement must clear approval"
+    );
     assert!(
         retry_rule_run(&mut engine, id, &held.occurrence)
             .unwrap_err()
             .to_string()
             .contains("approval")
     );
-    save_rule_at(&mut engine, &edited, Some(tomorrow)).unwrap();
+    let approved = Rule {
+        approved: Some(after_edit.declared()),
+        ..after_edit
+    };
+    save_rule_at(&mut engine, &approved, Some(tomorrow)).unwrap();
+    let reloaded = rules(&engine)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == id)
+        .unwrap();
+    assert_eq!(reloaded.approved, Some(approved.declared()));
     assert_eq!(run_rules(&mut engine, tomorrow + 1, &[]).unwrap(), []);
+    retry_rule_run(&mut engine, id, &held.occurrence).unwrap();
+    assert!(
+        rule_runs(&engine, id)
+            .unwrap()
+            .iter()
+            .all(|run| run.task.is_none()),
+        "retrying a discarded occurrence after re-approval must not start it"
+    );
+    let day_after = tomorrow + 86_400_000;
+    let started = run_rules(&mut engine, day_after, &[]).unwrap();
+    assert_eq!(started.len(), 1);
+    assert!(
+        started[0].task.is_some(),
+        "next scheduled run after re-approval must start"
+    );
 }
 
 #[test]

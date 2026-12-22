@@ -2091,3 +2091,7 @@ _version: 1
 "Erases engine state, attempts, requests, approvals, effects and checkpoints. Keeps desktop settings, devices, credentials, history and project folders.": "清除引擎狀態、嘗試、請求、核准、效果和檢查點。保留桌面設定、裝置、認證、歷史記錄和專案資料夾。"
 "Erases local data, settings, traces, checkout leases, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.": "清除本機資料、設定、追蹤、簽出租約、Orbist 認證和自動啟動，然後退出。保留專案、簽出副本和供應商登入。"
 "Erases local data, settings, traces, checkout leases, Orbist credentials, autostart, app, launcher and icons, then quits. Keeps projects, checkouts and provider logins.": "清除本機資料、設定、追蹤、簽出租約、Orbist 認證、自動啟動、應用程式、啟動器和圖示，然後退出。保留專案、簽出副本和供應商登入。"
+"Could not determine this computer's time zone; using UTC.": "無法判斷此電腦的時區；改用 UTC。"
+"Describe what should happen before simulating.": "模擬前請先描述要執行的動作。"
+"No matching time zones": "沒有相符的時區"
+"Search time zones": "搜尋時區"

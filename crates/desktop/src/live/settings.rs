@@ -3832,12 +3832,11 @@ impl AutomationSource for Home {
             .map(|run| {
                 let note = run.note.unwrap_or_default();
                 let retryable = run.task.is_none() && !run.missed;
-                let failed = retryable
-                    || run.task.as_ref().is_some_and(|task| {
-                        tasks
-                            .iter()
-                            .any(|r| r.task == task.0 && r.state == desktop::RunState::Failed)
-                    });
+                let failed = run.task.as_ref().is_some_and(|task| {
+                    tasks
+                        .iter()
+                        .any(|r| r.task == task.0 && r.state == desktop::RunState::Failed)
+                });
                 let day = jiff::Timestamp::from_millisecond(i64::try_from(run.at).unwrap_or(0))
                     .map_or_else(
                         |_| run.occurrence.clone(),
