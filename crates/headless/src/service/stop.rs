@@ -52,8 +52,13 @@ fn fleet_stop_state(state: Option<&AttemptState>) -> TaskStopState {
     orbist_trace::skip!("Map fleet assignment state to canonical domain TaskStopState");
     match state {
         Some(AttemptState::Completed { .. }) => TaskStopState::Landed,
-        Some(s) if is_final_stopped_assignment(s) => TaskStopState::StoppedFinal,
-        Some(s) if s.is_final() => TaskStopState::FailedOther,
+        Some(s @ AttemptState::Failed { .. }) => {
+            if is_final_stopped_assignment(s) {
+                TaskStopState::StoppedFinal
+            } else {
+                TaskStopState::FailedOther
+            }
+        }
         Some(AttemptState::Pending) | None => TaskStopState::Queued,
         Some(AttemptState::Running) => TaskStopState::Working,
     }
@@ -502,7 +507,11 @@ mod tests {
     };
     use orbist_store::{Change, Record, Scope};
 
-    use crate::service::tests::{call, open};
+    use super::is_final_stopped_assignment;
+    use crate::{
+        service::tests::{call, open},
+        view,
+    };
 
     fn addr(port: u16) -> SocketAddr {
         SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)
@@ -771,15 +780,15 @@ mod tests {
             "reconnected worker must receive queued stop order, got {received_stops:?}"
         );
         let cancel_event = orbist_protocol::workload::Event {
-            report: orbist_protocol::workload::Report {
-                scope: orbist_protocol::workload::RunScope {
+            report: orbist_remote::control::Report {
+                scope: orbist_remote::control::RunScope {
                     origin: "origin-1".to_owned(),
                     task: offline_attempt.task_id.0.clone(),
                     run: offline_attempt.attempt_id.0.clone(),
                     worker: offline_node.0.clone(),
                 },
                 sequence: 1,
-                status: orbist_protocol::workload::Status::Cancelled,
+                status: orbist_remote::control::Status::Cancelled,
                 summary: "cancelled".to_owned(),
             },
             started: None,

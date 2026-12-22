@@ -641,15 +641,15 @@ fn live_stop_parent_with_offline_paired_child_reports_device_and_delivers_on_rec
                 observed_ms: now_ms,
                 capacity: 2,
                 event: Some(orbist_protocol::workload::Event {
-                    report: orbist_protocol::workload::Report {
-                        scope: orbist_protocol::workload::RunScope {
+                    report: orbist_remote::control::Report {
+                        scope: orbist_remote::control::RunScope {
                             origin: parent_key_reconnect,
                             task: child_id_reconnect.task_id.0.clone(),
                             run: child_id_reconnect.attempt_id.0.clone(),
                             worker: worker_key_reconnect.0,
                         },
                         sequence: 1,
-                        status: orbist_protocol::workload::Status::Cancelled,
+                        status: orbist_remote::control::Status::Cancelled,
                         summary: "cancelled".to_owned(),
                     },
                     started: None,
