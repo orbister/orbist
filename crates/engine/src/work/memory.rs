@@ -21,8 +21,6 @@ pub enum MemoryError {
     AlreadyExists(String),
     #[error("{0} changed on disk; reload before saving")]
     ChangedOnDisk(String),
-    #[error("saved {0} in journal, but writing SKILL.md failed: {1}")]
-    FileSyncFailed(String, String),
     #[error("{0}")]
     Invalid(String),
     #[error(transparent)]
@@ -286,7 +284,7 @@ pub fn applicable(home: &Coordinator, project: ProjectId) -> Result<Vec<String>,
     let mut known: Vec<String> = journal::get(home, &lessons_key(project))?.unwrap_or_default();
     for (key, book) in journal::entries::<Runbook>(home, &runbook_prefix(project))? {
         let marker = format!("{}/{key}", super::skills::MIGRATED_RUNBOOKS_KEY);
-        if book.enabled && !journal::get::<bool>(home, &marker)?.unwrap_or(false) {
+        if book.enabled && journal::get::<String>(home, &marker)?.is_none() {
             known.push(format!("{}: {}", book.name, book.steps));
         }
     }

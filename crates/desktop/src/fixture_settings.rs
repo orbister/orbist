@@ -475,7 +475,7 @@ impl FixtureSettings {
         let slug = orbist_engine::work::runbook_to_skill_slug(name);
         for book in self.runbooks.borrow_mut().iter_mut() {
             if book.yours && orbist_engine::work::runbook_to_skill_slug(&book.name) == slug {
-                book.hint = new_hint.to_owned();
+                new_hint.clone_into(&mut book.hint);
             }
         }
     }
@@ -2011,11 +2011,16 @@ impl RunbookSource for FixtureSettings {
         if let Some(existing) = books.iter_mut().find(|b| {
             b.yours && orbist_engine::work::runbook_to_skill_slug(&b.name) == validation.slug
         }) {
-            if project == 0
-                && let Some(expected) = expected_disk_hash
-                && orbist_engine::work::skill_content_hash(&existing.hint) != expected
-            {
-                return Err(format!("changed_on_disk:{trimmed}"));
+            if project == 0 {
+                match expected_disk_hash {
+                    None => return Err(format!("{trimmed} already exists")),
+                    Some(expected)
+                        if orbist_engine::work::skill_content_hash(&existing.hint) != expected =>
+                    {
+                        return Err(format!("changed_on_disk:{trimmed}"));
+                    }
+                    Some(_) => {}
+                }
             }
             existing.name.clone_from(&trimmed);
             existing.hint.clone_from(&hint);
@@ -2055,11 +2060,24 @@ impl RunbookSource for FixtureSettings {
         })
     }
 
-    fn delete_skill(&self, _project: u64, slug: &str) -> Result<(), String> {
-        orbist_trace::skip!("Fixture skill delete removes from in-memory list");
-        self.runbooks
-            .borrow_mut()
-            .retain(|b| !b.yours || orbist_engine::work::runbook_to_skill_slug(&b.name) != slug);
+    fn delete_skill(
+        &self,
+        project: u64,
+        slug: &str,
+        expected_disk_hash: Option<&str>,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("Fixture skill delete checks hash and removes from in-memory list");
+        let mut books = self.runbooks.borrow_mut();
+        if project == 0
+            && let Some(existing) = books
+                .iter()
+                .find(|b| b.yours && orbist_engine::work::runbook_to_skill_slug(&b.name) == slug)
+            && expected_disk_hash
+                != Some(orbist_engine::work::skill_content_hash(&existing.hint).as_str())
+        {
+            return Err(format!("changed_on_disk:{slug}"));
+        }
+        books.retain(|b| !b.yours || orbist_engine::work::runbook_to_skill_slug(&b.name) != slug);
         Ok(())
     }
     fn proposal(&self) -> Option<Vec<Fact>> {

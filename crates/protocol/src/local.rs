@@ -324,6 +324,8 @@ pub enum LocalRequest {
     DeleteSkill {
         project: u64,
         slug: String,
+        #[serde(default)]
+        expected_disk_hash: Option<String>,
     },
     CopySkill {
         name: String,

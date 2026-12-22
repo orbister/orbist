@@ -336,7 +336,7 @@ fn migrated_skills_survive_restart_without_reviving_disabled_or_deleted_guidance
     work::enable_runbook(&mut first, project, "First-check", false).unwrap();
     work::copy_runbook(&mut first, ProjectId(0), "Delivery judgment", ProjectId(0)).unwrap();
     assert_eq!(
-        work::migrate_runbooks_to_skills(&mut first, &data).unwrap(),
+        work::migrate_runbooks(&mut first, &data).unwrap().migrated,
         3
     );
     drop(first);
@@ -362,11 +362,24 @@ fn migrated_skills_survive_restart_without_reviving_disabled_or_deleted_guidance
         work::applicable(&second, project).unwrap(),
         Vec::<String>::new()
     );
-    work::delete_skill(&mut second, &data, 0, "my-delivery-judgment").unwrap();
+    let my_delivery_hash = work::list_skills(&second, &data, None)
+        .unwrap()
+        .into_iter()
+        .find(|s| s.slug == "my-delivery-judgment")
+        .and_then(|s| s.disk_hash)
+        .expect("personal skill disk hash");
+    work::delete_skill(
+        &mut second,
+        &data,
+        0,
+        "my-delivery-judgment",
+        Some(&my_delivery_hash),
+    )
+    .unwrap();
     drop(second);
     let mut third = home(&path);
     assert_eq!(
-        work::migrate_runbooks_to_skills(&mut third, &data).unwrap(),
+        work::migrate_runbooks(&mut third, &data).unwrap().migrated,
         0
     );
     assert!(
@@ -394,10 +407,10 @@ fn runbooks_migrate_once_into_skills_and_duplicate_copy_returns_already_exists()
     ));
     work::save_runbook(&mut home, alpha, "Release notes", "1. Draft changelog").unwrap();
 
-    let migrated = work::migrate_runbooks_to_skills(&mut home, &data).unwrap();
+    let migrated = work::migrate_runbooks(&mut home, &data).unwrap().migrated;
     assert!(migrated >= 3);
     assert_eq!(
-        work::migrate_runbooks_to_skills(&mut home, &data).unwrap(),
+        work::migrate_runbooks(&mut home, &data).unwrap().migrated,
         0
     );
 
@@ -460,7 +473,7 @@ fn runbooks_migrate_once_into_skills_and_duplicate_copy_returns_already_exists()
     )
     .unwrap();
     assert!(!disabled_bank.iter().any(|s| s.name == "quick-triage"));
-    work::delete_skill(&mut home, &data, 0, &saved.slug).unwrap();
+    work::delete_skill(&mut home, &data, 0, &saved.slug, saved.disk_hash.as_deref()).unwrap();
     assert!(
         !work::personal_skills_dir(&data)
             .join(&saved.slug)

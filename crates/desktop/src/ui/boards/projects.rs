@@ -113,6 +113,7 @@ fn project_readiness(
     )
 }
 
+#[allow(clippy::too_many_lines)]
 fn readiness_section(
     index: usize,
     settings: &ProjectSettings,

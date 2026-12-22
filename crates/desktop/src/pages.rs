@@ -439,6 +439,7 @@ pub struct PageState {
     pub draft_project: Option<usize>,
 }
 
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug, Default)]
 pub struct SkillEditor {
     pub is_new: bool,

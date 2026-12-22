@@ -196,7 +196,7 @@ fn disabling_a_skill_updates_the_legacy_runbook_enabled_field() -> Result<()> {
     work::save_runbook(&mut home, ProjectId(0), "Personal check", "1. ls")?;
     work::save_runbook(&mut home, project, "First check", "1. pwd")?;
     work::save_runbook(&mut home, project, "First-check", "1. stat Cargo.toml")?;
-    work::migrate_runbooks_to_skills(&mut home, &data)?;
+    work::migrate_runbooks(&mut home, &data)?;
 
     let personal_skills = work::list_skills(&home, &data, None)?;
     let personal = personal_skills

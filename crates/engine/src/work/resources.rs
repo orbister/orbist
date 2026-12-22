@@ -59,17 +59,11 @@ pub fn skill_bank(
             }
         }
     };
-    for skill in super::skills::enabled_journal_skills(home, orbist_domain::projects::ProjectId(0))?
-    {
-        offered.push(Skill {
-            name: skill.slug,
-            source: Source::Personal,
-        });
-    }
     discover_dir(
         &mut offered,
         &super::skills::personal_skills_dir(data),
         &Source::Personal,
+        true,
     );
     if let Some(folder) = std::env::home_dir() {
         discover(&mut offered, &folder, &Source::Personal);
@@ -90,7 +84,7 @@ pub fn skill_bank(
     Ok(resolve_skills(&offered, &disabled))
 }
 
-fn discover_dir(offered: &mut Vec<Skill>, dir: &Path, source: &Source) {
+fn discover_dir(offered: &mut Vec<Skill>, dir: &Path, source: &Source, allow_legacy: bool) {
     orbist_trace::skip!("Directory names are private skill metadata");
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -99,7 +93,12 @@ fn discover_dir(offered: &mut Vec<Skill>, dir: &Path, source: &Source) {
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
-        if super::skills::is_valid_skill_slug(&name) && entry.path().join("SKILL.md").is_file() {
+        let name_ok = if allow_legacy {
+            super::skills::is_safe_existing_skill_name(&name)
+        } else {
+            super::skills::is_valid_skill_slug(&name)
+        };
+        if name_ok && entry.path().join("SKILL.md").is_file() {
             offered.push(Skill {
                 name,
                 source: source.clone(),
@@ -111,7 +110,7 @@ fn discover_dir(offered: &mut Vec<Skill>, dir: &Path, source: &Source) {
 fn discover(offered: &mut Vec<Skill>, folder: &Path, source: &Source) {
     orbist_trace::skip!("Directory names are private skill metadata");
     for root in [".agents/skills", ".claude/skills", ".codex/skills"] {
-        discover_dir(offered, &folder.join(root), source);
+        discover_dir(offered, &folder.join(root), source, false);
     }
 }
 

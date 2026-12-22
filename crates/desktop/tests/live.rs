@@ -545,8 +545,21 @@ fn offline_skill_changes_and_legacy_copies_survive_restart() {
     let saved = upgraded
         .save_skill(0, "Smoke check", "Verify", "Read notes", true)
         .expect("new");
-    upgraded
-        .save_skill(0, "Smoke check", "Verify", "Read more notes", true)
+    assert_eq!(
+        upgraded
+            .save_skill(0, "Smoke check", "Verify", "Overwrite without hash", true)
+            .expect_err("missing hash on existing file refused"),
+        "Smoke check already exists"
+    );
+    let edited = upgraded
+        .save_skill_checked(
+            0,
+            "Smoke check",
+            "Verify",
+            "Read more notes",
+            true,
+            saved.disk_hash.as_deref(),
+        )
         .expect("edit");
     drop(upgraded);
 
@@ -557,7 +570,9 @@ fn offline_skill_changes_and_legacy_copies_survive_restart() {
             .iter()
             .any(|s| s.slug == saved.slug && s.body == "Read more notes")
     );
-    reopened.delete_skill(0, &saved.slug).expect("delete");
+    reopened
+        .delete_skill(0, &saved.slug, edited.disk_hash.as_deref())
+        .expect("delete");
     drop(reopened);
     let last = home(folder.path());
     assert!(!last.skill_items().iter().any(|s| s.slug == saved.slug));

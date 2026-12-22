@@ -761,7 +761,7 @@ fn skills_folder_program(platform: work::Platform) -> &'static str {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 fn skills_folder_command(platform: work::Platform, absolute_dir: &Path) -> std::process::Command {
     orbist_trace::skip!("Builds the file manager command for an absolute skills folder");
     let mut command = std::process::Command::new(skills_folder_program(platform));
@@ -788,6 +788,7 @@ fn open_skills_folder_with_program(
     disabled: bool,
     program_lookup: impl FnOnce(work::Platform) -> &'static str,
 ) -> Result<(Value, Option<std::thread::JoinHandle<()>>), String> {
+    orbist_trace::skip!("Delegates to open_skills_folder_with_name which traces the outcome");
     let program = program_lookup(platform);
     let mut reaper = None;
     let value = open_skills_folder_with_name(data, program, disabled, |command| {
@@ -894,8 +895,8 @@ fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> L
             steps,
         } => work::save_runbook(home, ProjectId(project), &name, &steps).map_err(text),
         LocalRequest::ListSkills { project } => {
-            let mut repair_errors = match work::migrate_and_repair_skills(home, data) {
-                Ok(report) => report.repair_errors,
+            let mut migration_errors = match work::migrate_runbooks(home, data) {
+                Ok(report) => report.errors,
                 Err(error) => {
                     return LocalReply::Refused {
                         reason: text(error),
@@ -909,7 +910,7 @@ fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> L
                 work::list_skills(home, data, project)
                     .map(|mut skills| {
                         for skill in &mut skills {
-                            if let Some(err) = repair_errors.remove(&skill.slug) {
+                            if let Some(err) = migration_errors.remove(&skill.name) {
                                 skill.sync_error = Some(err);
                             }
                         }
@@ -946,9 +947,18 @@ fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> L
                 }),
             );
         }
-        LocalRequest::DeleteSkill { project, slug } => {
-            work::delete_skill(home, data, project, &slug).map_err(text)
-        }
+        LocalRequest::DeleteSkill {
+            project,
+            slug,
+            expected_disk_hash,
+        } => work::delete_skill(home, data, project, &slug, expected_disk_hash.as_deref()).map_err(
+            |err| match err {
+                work::MemoryError::ChangedOnDisk(skill_name) => {
+                    format!("changed_on_disk:{skill_name}")
+                }
+                other => text(other),
+            },
+        ),
         LocalRequest::CopySkill { name, project } => {
             return output(
                 work::copy_built_in_skill(home, data, &name, project)

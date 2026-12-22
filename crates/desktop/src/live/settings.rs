@@ -3584,11 +3584,17 @@ impl RunbookSource for Home {
         }
     }
 
-    fn delete_skill(&self, project: u64, slug: &str) -> Result<(), String> {
+    fn delete_skill(
+        &self,
+        project: u64,
+        slug: &str,
+        expected_disk_hash: Option<&str>,
+    ) -> Result<(), String> {
         orbist_trace::skip!("Skill delete is recorded by the coordinator");
         match self.link.request(LocalRequest::DeleteSkill {
             project,
             slug: slug.to_owned(),
+            expected_disk_hash: expected_disk_hash.map(str::to_owned),
         })? {
             LocalReply::Done => Ok(()),
             LocalReply::Refused { reason } => Err(reason),

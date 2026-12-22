@@ -1152,7 +1152,12 @@ pub trait RunbookSource {
         orbist_trace::skip!("Default source delegates checked skill save to save_skill");
         self.save_skill(project, name, description, body, enabled)
     }
-    fn delete_skill(&self, _project: u64, _slug: &str) -> Result<(), String> {
+    fn delete_skill(
+        &self,
+        _project: u64,
+        _slug: &str,
+        _expected_disk_hash: Option<&str>,
+    ) -> Result<(), String> {
         orbist_trace::skip!("Default source cannot delete skills");
         Err("Skills cannot be deleted on this source".to_owned())
     }

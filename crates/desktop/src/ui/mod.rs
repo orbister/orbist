@@ -2636,7 +2636,16 @@ impl Shell {
             }
             Intent::ConfirmDeleteSkill(project, slug) => {
                 orbist_trace::event!("desktop.skill_deleted", "slug": slug);
-                match self.sources().delete_skill(*project, slug) {
+                let expected_disk_hash = self
+                    .pages
+                    .skill
+                    .editing
+                    .as_ref()
+                    .and_then(|e| e.disk_hash.as_deref());
+                match self
+                    .sources()
+                    .delete_skill(*project, slug, expected_disk_hash)
+                {
                     Ok(()) => {
                         self.pages.skill.editing = None;
                         self.pages.skill.viewing = None;
@@ -2648,6 +2657,20 @@ impl Shell {
                             action_slug: None,
                             open_editor: false,
                             reload: false,
+                        });
+                    }
+                    Err(err) if err.starts_with("changed_on_disk:") => {
+                        if let Some(editing) = &mut self.pages.skill.editing {
+                            editing.changed_on_disk = true;
+                        }
+                        self.pages.skill.notice = Some(crate::pages::SkillNotice {
+                            message: tr!("This skill changed on disk. Reload it before saving.")
+                                .to_owned(),
+                            is_error: true,
+                            action_label: Some(tr!("Reload").to_owned()),
+                            action_slug: Some(slug.clone()),
+                            open_editor: false,
+                            reload: true,
                         });
                     }
                     Err(err) => {
