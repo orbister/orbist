@@ -29,6 +29,11 @@ def init_deterministic_repo(repo_dir: Path) -> None:
         shutil.rmtree(repo_dir)
     repo_dir.mkdir(parents=True, exist_ok=True)
     (repo_dir / "README.md").write_text("orbist j07 delegation repo\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-b", "main"], cwd=repo_dir, check=True, capture_output=True)
+    git_commit(repo_dir, "README.md", "init")
+
+
+def git_commit(repo_dir: Path, filename: str, message: str) -> None:
     env = {
         **os.environ,
         "GIT_TERMINAL_PROMPT": "0",
@@ -40,9 +45,8 @@ def init_deterministic_repo(repo_dir: Path) -> None:
         "GIT_COMMITTER_DATE": "1700000000 +0000",
     }
     for cmd in (
-        ["git", "init"],
-        ["git", "add", "README.md"],
-        ["git", "commit", "-m", "init"],
+        ["git", "add", filename],
+        ["git", "commit", "-m", message],
     ):
         subprocess.run(cmd, cwd=str(repo_dir), env=env, check=True, capture_output=True, text=True)
 
@@ -314,6 +318,61 @@ def cmd_delegate_interrupt_resume(
     return 0
 
 
+RULE_ACTION = "Run the scheduled J07 check"
+
+
+def declare_rule(repo_dir: str, clock: str) -> str:
+    repo = Path(repo_dir)
+    path = repo / ".orbist/rules/1.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    declaration = f"When every day at {clock}, {RULE_ACTION}"
+    path.write_text(declaration, encoding="utf-8")
+    git_commit(repo, ".orbist/rules/1.txt", "Approve J07 automation")
+    return declaration
+
+
+def run_pinned_rule(state: str, repo: str, project_id: str, worker_name: str, clock: str) -> int:
+    project = int(project_id)
+    declaration = declare_rule(repo, clock)
+    fleet = wire_call(state, {"type": "view"})["body"]["fleet"]
+    worker = next(w for w in fleet["workers"] if w["name"] == worker_name)
+    account = next(a for p, d, a in worker["rule_agents"] if p == project and d == "claude")
+    previous = {a["id"]["task_id"] for a in fleet["attempts"]}
+    here = wire_call(state, {"type": "fleet", "body": {
+        "action": "place", "project": project, "placement": "here",
+    }})
+    if here["type"] != "done":
+        raise RuntimeError(f"project pin refused: {here}")
+
+    def edit(rule: int, action: str, body: Any) -> dict[str, Any]:
+        return wire_call(state, {"type": "edit_rule", "body": {
+            "rule": rule, "edit": {"type": action, "body": body},
+        }})
+
+    created = edit(0, "create_draft", {
+        "name": "J07 scheduled", "project": project, "when": f"every day at {clock}",
+        "what": RULE_ACTION, "only_if": "", "minutes": 30, "zone": "UTC",
+        "device": worker["id"], "harness": "claude", "account": account,
+    })
+    if created.get("type") != "output" or created["body"]["id"] != 1:
+        raise RuntimeError(f"expected first rule in the fresh coordinator: {created}")
+    approved = edit(1, "approve", declaration)
+    if approved["type"] != "done":
+        raise RuntimeError(f"rule approval refused: {approved}")
+
+    def completed(view: dict[str, Any]) -> bool:
+        return any(
+            a["id"]["task_id"] not in previous and a["project"] == project
+            and a["worker"] == worker["id"] and a["state"] == "Completed"
+            and (a.get("started") or {}).get("driver") == "claude"
+            for a in view["fleet"]["attempts"]
+        )
+
+    _poll_view(state, completed, timeout=120, description="scheduled task on pinned Claude worker")
+    print(f"RULE_COMPLETED={worker_name}/claude")
+    return 0
+
+
 def cmd_verify_marker(marker_path: str) -> int:
     path = Path(marker_path)
     if not path.is_file() or not path.read_text(encoding="utf-8").strip():
@@ -335,6 +394,13 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_add_project(rest[0], rest[1])
     if cmd == "delegate-interrupt-resume" and len(rest) == 3:
         return cmd_delegate_interrupt_resume(rest[0], rest[1], rest[2])
+    if cmd == "declare-rule" and len(rest) == 1:
+        clock = time.strftime("%H:%M", time.gmtime(time.time() + 90))
+        declare_rule(rest[0], clock)
+        print(f"RULE_CLOCK={clock}")
+        return 0
+    if cmd == "run-rule" and len(rest) == 5:
+        return run_pinned_rule(*rest)
     if cmd == "verify-marker" and len(rest) == 1:
         return cmd_verify_marker(rest[0])
     raise SystemExit(f"invalid arguments for j07 probe: {args!r}")

@@ -913,3 +913,289 @@ fn unknown_check_outcome_and_wire_caps() -> Result<(), Box<dyn std::error::Error
     );
     Ok(())
 }
+
+#[test]
+fn legacy_rule_create_and_done_still_round_trip() -> serde_json::Result<()> {
+    use orbist_protocol::{LocalReply, LocalRequest, RuleEdit};
+
+    let create = json!({"type":"edit_rule","body":{"rule":0,"edit":{"type":"create"}}});
+    assert_eq!(
+        serde_json::from_value::<LocalRequest>(create)?,
+        LocalRequest::EditRule {
+            rule: 0,
+            edit: RuleEdit::Create
+        }
+    );
+    assert_eq!(
+        serde_json::to_value(LocalReply::Done)?,
+        json!({"type":"done"})
+    );
+    Ok(())
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(tag = "type", content = "body", rename_all = "snake_case")]
+#[allow(dead_code)]
+enum V010RuleEdit {
+    Create,
+    Pause(bool),
+    PauseAll(bool),
+    Approve(String),
+    What(String),
+    Draft {
+        when: String,
+        what: String,
+        only_if: String,
+        minutes: u16,
+    },
+    Frequency(String),
+    Zone(String),
+    Project(Option<u64>),
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(tag = "type", content = "body", rename_all = "snake_case")]
+#[allow(dead_code)]
+enum V010LocalRequest {
+    EditRule { rule: u64, edit: V010RuleEdit },
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+struct V010RuleWire {
+    id: u64,
+    name: String,
+    project: Option<u64>,
+    when: String,
+    what: String,
+    only_if: String,
+    minutes: u16,
+    zone: String,
+    approved: Option<String>,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Default)]
+enum RulePlacementWire {
+    #[default]
+    Auto,
+    Pinned {
+        device: String,
+        harness: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+struct CurrentRuleWire {
+    id: u64,
+    name: String,
+    project: Option<u64>,
+    when: String,
+    what: String,
+    only_if: String,
+    minutes: u16,
+    zone: String,
+    approved: Option<String>,
+    #[serde(default)]
+    placement: RulePlacementWire,
+    #[serde(default)]
+    fallback_to_auto: bool,
+}
+
+#[test]
+fn new_rule_requests_are_rejected_by_older_peers() -> serde_json::Result<()> {
+    use orbist_protocol::{LocalRequest, RuleEdit};
+
+    let create_draft = LocalRequest::EditRule {
+        rule: 0,
+        edit: RuleEdit::CreateDraft {
+            name: "Nightly".into(),
+            project: Some(7),
+            when: "every day at 09:00".into(),
+            what: "Audit".into(),
+            only_if: String::new(),
+            minutes: 30,
+            zone: "UTC".into(),
+            device: Some("worker-b".into()),
+            harness: Some("codex".into()),
+            account: Some("acct".into()),
+            model: None,
+            fallback_to_auto: false,
+        },
+    };
+    let placement = LocalRequest::EditRule {
+        rule: 7,
+        edit: RuleEdit::Placement {
+            device: Some("worker-b".into()),
+            harness: Some("codex".into()),
+            account: None,
+            model: None,
+            fallback_to_auto: true,
+        },
+    };
+    let retry_run = LocalRequest::EditRule {
+        rule: 7,
+        edit: RuleEdit::RetryRun("occ-1".into()),
+    };
+    let simulate = LocalRequest::SimulateRule {
+        rule: 7,
+        when: Some("every day at 09:00".into()),
+        what: Some("Audit".into()),
+        only_if: None,
+        zone: Some("UTC".into()),
+        project: Some(7),
+        device: Some("worker-b".into()),
+        harness: Some("codex".into()),
+        account: None,
+        model: None,
+        fallback_to_auto: false,
+    };
+
+    for request in [create_draft, placement, retry_run, simulate] {
+        let wire = serde_json::to_value(&request)?;
+        assert_eq!(
+            serde_json::from_value::<LocalRequest>(wire.clone())?,
+            request
+        );
+        assert!(
+            serde_json::from_value::<V010LocalRequest>(wire).is_err(),
+            "older peer must reject new rule request instead of silently treating it as Auto"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn minimal_rule_requests_default_optional_fields() -> serde_json::Result<()> {
+    use orbist_protocol::{LocalRequest, RuleEdit};
+
+    let minimal_draft = json!({
+        "type": "edit_rule",
+        "body": {
+            "rule": 0,
+            "edit": {
+                "type": "create_draft",
+                "body": {
+                    "name": "Min",
+                    "project": null,
+                    "when": "every day at 09:00",
+                    "what": "Check",
+                    "only_if": "",
+                    "minutes": 10,
+                    "zone": "UTC"
+                }
+            }
+        }
+    });
+    assert!(matches!(
+        serde_json::from_value::<LocalRequest>(minimal_draft)?,
+        LocalRequest::EditRule {
+            rule: 0,
+            edit: RuleEdit::CreateDraft {
+                device: None,
+                harness: None,
+                account: None,
+                model: None,
+                fallback_to_auto: false,
+                ..
+            }
+        }
+    ));
+
+    let minimal_placement = json!({
+        "type": "edit_rule",
+        "body": {
+            "rule": 3,
+            "edit": {
+                "type": "placement",
+                "body": {}
+            }
+        }
+    });
+    assert_eq!(
+        serde_json::from_value::<LocalRequest>(minimal_placement)?,
+        LocalRequest::EditRule {
+            rule: 3,
+            edit: RuleEdit::Placement {
+                device: None,
+                harness: None,
+                account: None,
+                model: None,
+                fallback_to_auto: false,
+            }
+        }
+    );
+
+    let minimal_simulate = json!({"type": "simulate_rule", "body": {"rule": 3}});
+    assert_eq!(
+        serde_json::from_value::<LocalRequest>(minimal_simulate)?,
+        LocalRequest::SimulateRule {
+            rule: 3,
+            when: None,
+            what: None,
+            only_if: None,
+            zone: None,
+            project: None,
+            device: None,
+            harness: None,
+            account: None,
+            model: None,
+            fallback_to_auto: false,
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn rule_with_new_placement_fields_round_trips_and_defaults_old_data() -> serde_json::Result<()> {
+    let old = V010RuleWire {
+        id: 1,
+        name: "Daily".into(),
+        project: Some(2),
+        when: "every day at 09:00".into(),
+        what: "Audit".into(),
+        only_if: String::new(),
+        minutes: 30,
+        zone: "UTC".into(),
+        approved: None,
+    };
+    let decoded_old: CurrentRuleWire = serde_json::from_value(serde_json::to_value(&old)?)?;
+    assert_eq!(decoded_old.placement, RulePlacementWire::Auto);
+    assert!(!decoded_old.fallback_to_auto);
+
+    let pinned = CurrentRuleWire {
+        id: 1,
+        name: "Daily".into(),
+        project: Some(2),
+        when: "every day at 09:00".into(),
+        what: "Audit".into(),
+        only_if: String::new(),
+        minutes: 30,
+        zone: "UTC".into(),
+        approved: Some("When every day at 09:00, Audit".into()),
+        placement: RulePlacementWire::Pinned {
+            device: "worker-b".into(),
+            harness: "codex".into(),
+            account: Some("acct".into()),
+            model: None,
+        },
+        fallback_to_auto: true,
+    };
+    let pinned_json = serde_json::to_value(&pinned)?;
+    assert_eq!(
+        serde_json::from_value::<CurrentRuleWire>(pinned_json.clone())?,
+        pinned
+    );
+    assert_eq!(
+        serde_json::from_value::<V010RuleWire>(pinned_json)?,
+        V010RuleWire {
+            approved: Some("When every day at 09:00, Audit".into()),
+            ..old
+        }
+    );
+    Ok(())
+}

@@ -310,6 +310,29 @@ pub enum LocalRequest {
     RemoveRule {
         rule: u64,
     },
+    SimulateRule {
+        rule: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        when: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        what: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only_if: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        zone: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        harness: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default)]
+        fallback_to_auto: bool,
+    },
     CopyRunbook {
         name: String,
         project: u64,
@@ -1092,6 +1115,25 @@ pub enum ProjectEdit {
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
 pub enum RuleEdit {
     Create,
+    CreateDraft {
+        name: String,
+        project: Option<u64>,
+        when: String,
+        what: String,
+        only_if: String,
+        minutes: u16,
+        zone: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        harness: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default)]
+        fallback_to_auto: bool,
+    },
     Pause(bool),
     PauseAll(bool),
     Approve(String),
@@ -1105,6 +1147,19 @@ pub enum RuleEdit {
     Frequency(String),
     Zone(String),
     Project(Option<u64>),
+    Placement {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        harness: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default)]
+        fallback_to_auto: bool,
+    },
+    RetryRun(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

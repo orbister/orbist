@@ -1402,3 +1402,412 @@ fn a_new_process_is_identified_by_its_full_command_line() {
         &wrong[..wrong.len().min(6)]
     );
 }
+
+fn approved_automation(project: ProjectId, worker: &NodeKey) -> desktop::Rule {
+    desktop::Rule {
+        id: 1,
+        name: "Review".into(),
+        project: Some(project.0),
+        when: "ready".into(),
+        what: "Review changes".into(),
+        only_if: String::new(),
+        minutes: 10,
+        zone: "UTC".into(),
+        approved: Some("When ready, Review changes".into()),
+        placement: desktop::RulePlacement::Pinned {
+            device: worker.0.clone(),
+            harness: "codex".into(),
+            account: Some("system-codex".into()),
+            model: None,
+        },
+        fallback_to_auto: false,
+    }
+}
+
+fn commit_rule(folder: &Path, rule: &desktop::Rule) -> TestResult {
+    fs::create_dir_all(folder.join(".orbist/rules"))?;
+    let path = format!(".orbist/rules/{}.txt", rule.id);
+    fs::write(folder.join(&path), rule.declared())?;
+    for args in [
+        vec!["branch", "-M", "main"],
+        vec!["add", "-f", &path],
+        vec![
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            "rule",
+        ],
+    ] {
+        assert!(
+            Command::new("git")
+                .args(args)
+                .current_dir(folder)
+                .status()?
+                .success()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn changed_file_and_missing_project_explain_the_same_hold_in_preview_and_history() -> TestResult {
+    use orbist_store::Change;
+    let dir = tempfile::tempdir()?;
+    let repo = dir.path().join("project");
+    let mut coord = Coordinator::restore(
+        identity("home"),
+        address(1),
+        Store::open(&dir.path().join("home.redb"))?,
+    )?;
+    let (project, _) = register_git_project(&mut coord, &repo)?;
+    let rule = approved_automation(project, &NodeKey("worker".into()));
+    commit_rule(&repo, &rule)?;
+    desktop::save_rule(&mut coord, &rule)?;
+    fs::write(repo.join(".orbist/rules/1.txt"), "changed")?;
+    for (at, expected) in [
+        (1, desktop::RuleReason::DeclarationChanged),
+        (2, desktop::RuleReason::ProjectMissing),
+    ] {
+        if at == 2 {
+            coord
+                .commit_with(
+                    None,
+                    &[Change::Delete {
+                        scope: Scope::Engine,
+                        key: format!("registration/{:020}", project.0),
+                    }],
+                )
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        let preview = desktop::simulate_rule(&coord, &rule, at);
+        assert_eq!(preview.reason, Some(expected));
+        assert!(!preview.requires_approval);
+        let event = desktop::RuleEvent {
+            name: rule.when.clone(),
+            id: at.to_string(),
+        };
+        let runs = desktop::run_rules(&mut coord, at, &[event])?;
+        assert_eq!(runs[0].reason, preview.reason);
+        assert!(runs[0].missed && runs[0].task.is_none());
+    }
+    Ok(())
+}
+
+fn hold_three_occurrences(
+    coord: &mut Coordinator,
+    project: ProjectId,
+    node: &NodeKey,
+    chosen: &Profile,
+    rule: &desktop::Rule,
+) -> Result<desktop::RuleEvent, Box<dyn Error>> {
+    let agents = desktop::fleet::rule_agents(coord, project.0)?;
+    assert!(agents.contains(&(
+        node.0.clone(),
+        "worker-b".into(),
+        chosen.driver.clone(),
+        chosen.account.clone()
+    )));
+    desktop::fleet::set_participation(coord, node, Participation::Paused)?;
+    let fallback = desktop::Rule {
+        fallback_to_auto: true,
+        ..rule.clone()
+    };
+    assert!(
+        desktop::simulate_rule(coord, &fallback, 5000)
+            .held_reason
+            .ok_or("missing hold reason")?
+            .contains("paused")
+    );
+    desktop::fleet::set_participation(coord, node, Participation::ExplicitOnly)?;
+    let event = desktop::RuleEvent {
+        name: rule.when.clone(),
+        id: "one".into(),
+    };
+    let held = desktop::run_rules(coord, 25000, &[event.clone(), event.clone()])?;
+    assert_eq!(held.len(), 1);
+    assert!(held[0].task.is_none());
+    assert!(
+        held[0]
+            .note
+            .as_ref()
+            .ok_or("missing hold reason")?
+            .contains("offline")
+    );
+    assert!(
+        desktop::simulate_rule(coord, &fallback, 25000)
+            .placement_summary
+            .contains("Fell back to project placement")
+    );
+    for at in [25001, 25002] {
+        let next = desktop::RuleEvent {
+            id: at.to_string(),
+            ..event.clone()
+        };
+        assert!(desktop::run_rules(coord, at, &[next])?[0].task.is_none());
+    }
+    Ok(event)
+}
+
+#[tokio::test]
+async fn automation_replays_once_on_reconnect_and_dispatches_only_the_pinned_profile() -> TestResult
+{
+    let dir = tempfile::tempdir()?;
+    let repo = dir.path().join("project");
+    let network = MemoryNetwork::new();
+    let home = network.bind(identity("home"), address(1));
+    let worker = network.bind(identity("worker-b"), address(2));
+    let node = worker.local_identity().node_key.clone();
+    let mut device = Device::new(DeviceKey::generate()?, Role::Worker);
+    let mut coord = Coordinator::restore(
+        home.local_identity().clone(),
+        home.local_address(),
+        Store::open(&dir.path().join("home.redb"))?,
+    )?;
+    let (project, repository) = register_git_project(&mut coord, &repo)?;
+    let rule = approved_automation(project, &node);
+    commit_rule(&repo, &rule)?;
+    desktop::save_rule(&mut coord, &rule)?;
+    desktop::fleet::set_placement(&mut coord, project, &Placement::Here, 5000)?;
+    device.accept_offer(coord.issue_offer("worker-b", Role::Worker, LATER)?);
+    let first = profile_for(project.0, &repository);
+    let chosen = Profile {
+        driver: "codex".into(),
+        account: "system-codex".into(),
+        ..first.clone()
+    };
+    let poll = |now| poll_with(vec![first.clone(), chosen.clone()], 2, now, None);
+    poll_worker(&mut coord, &home, &mut device, &worker, &poll(5000), 5000).await?;
+    let event = hold_three_occurrences(&mut coord, project, &node, &chosen, &rule)?;
+    poll_worker(&mut coord, &home, &mut device, &worker, &poll(26000), 26000).await?;
+    orbist_engine::execution::reset_allowance(
+        &mut desktop::Journal(&mut coord),
+        &chosen.account,
+        0,
+    )?;
+    assert!(
+        desktop::simulate_rule(&coord, &rule, 26000)
+            .held_reason
+            .unwrap()
+            .contains("quota")
+    );
+    orbist_engine::execution::reset_allowance(
+        &mut desktop::Journal(&mut coord),
+        &chosen.account,
+        100,
+    )?;
+    let second = desktop::Rule {
+        id: 2,
+        ..rule.clone()
+    };
+    commit_rule(&repo, &second)?;
+    desktop::save_rule(&mut coord, &second)?;
+    orbist_engine::execution::reset_allowance(
+        &mut desktop::Journal(&mut coord),
+        &chosen.account,
+        1,
+    )?;
+    let fired = desktop::run_rules(&mut coord, 26000, std::slice::from_ref(&event))?;
+    assert_eq!(fired.len(), 2);
+    assert!(fired[1].task.is_none());
+    desktop::pause_runner_rule(&mut coord, second.id, true)?;
+    let fired = &fired[..1];
+    assert_eq!(fired[0].at, 25002);
+    assert_eq!(desktop::run_rules(&mut coord, 26001, &[event])?, []);
+    desktop::retry_rule_run(&mut coord, rule.id, &fired[0].occurrence)?;
+    desktop::retry_rule_run(&mut coord, rule.id, "event-one")?;
+    let history = desktop::rule_runs(&coord, rule.id)?;
+    assert_eq!(history.len(), 3);
+    assert!(history[..2].iter().all(|run| run.missed));
+    assert_eq!(history.iter().filter(|run| run.task.is_some()).count(), 1);
+    let setup = Programs::none();
+    assert!(desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &setup))?.is_empty());
+    let batch = poll_worker(&mut coord, &home, &mut device, &worker, &poll(27000), 27000).await?;
+    let order = batch.order.ok_or("missing order")?;
+    assert_eq!(order.worker, node);
+    assert_eq!(order.profile.driver, chosen.driver);
+    assert_eq!(order.profile.account, chosen.account);
+    assert_eq!(Some(&order.attempt.task_id), fired[0].task.as_ref());
+    Ok(())
+}
+
+#[tokio::test]
+async fn automation_fallback_respects_project_pin_and_excludes_exhausted_account() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let repo = dir.path().join("project");
+    let network = MemoryNetwork::new();
+    let home = network.bind(identity("home"), address(1));
+    let worker = network.bind(identity("worker-b"), address(2));
+    let node = worker.local_identity().node_key.clone();
+    let mut device = Device::new(DeviceKey::generate()?, Role::Worker);
+    let mut coord = Coordinator::restore(
+        home.local_identity().clone(),
+        home.local_address(),
+        Store::open(&dir.path().join("home.redb"))?,
+    )?;
+    let (project, repository) = register_git_project(&mut coord, &repo)?;
+    let rule = desktop::Rule {
+        fallback_to_auto: true,
+        ..approved_automation(project, &node)
+    };
+    commit_rule(&repo, &rule)?;
+    desktop::save_rule(&mut coord, &rule)?;
+    desktop::fleet::set_placement(&mut coord, project, &Placement::Here, 5000)?;
+    device.accept_offer(coord.issue_offer("worker-b", Role::Worker, LATER)?);
+    let available = profile_for(project.0, &repository);
+    let exhausted = Profile {
+        driver: "codex".into(),
+        account: "system-codex".into(),
+        ..available.clone()
+    };
+    let poll = |now| poll_with(vec![exhausted.clone(), available.clone()], 2, now, None);
+    poll_worker(&mut coord, &home, &mut device, &worker, &poll(5000), 5000).await?;
+    orbist_engine::execution::reset_allowance(
+        &mut desktop::Journal(&mut coord),
+        &exhausted.account,
+        0,
+    )?;
+    let event = desktop::RuleEvent {
+        name: rule.when.clone(),
+        id: "two".into(),
+    };
+    let fired = desktop::run_rules(&mut coord, 5000, &[event])?;
+    assert_eq!(fired.len(), 1);
+    assert!(fired[0].note.as_deref().unwrap().contains("Fell back"));
+    assert!(
+        desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &Programs::none()))?.is_empty()
+    );
+    let batch = poll_worker(&mut coord, &home, &mut device, &worker, &poll(6000), 6000).await?;
+    assert!(
+        batch.order.is_none(),
+        "remote worker must not receive a task whose project is pinned to Here"
+    );
+    assert_eq!(desktop::fleet::view(&coord, 6000)?.attempts, []);
+
+    let here_task = fired[0].task.as_ref().ok_or("missing Here task")?;
+    orbist_engine::work::close_task(&mut coord, here_task, 6100)
+        .map_err(|err| format!("{err:?}"))?;
+
+    desktop::fleet::set_placement(&mut coord, project, &Placement::Auto, 6500)?;
+    let auto_event = desktop::RuleEvent {
+        name: rule.when,
+        id: "three".into(),
+    };
+    let fired_auto = desktop::run_rules(&mut coord, 7000, &[auto_event])?;
+    assert_eq!(fired_auto.len(), 1);
+    assert!(
+        fired_auto[0]
+            .note
+            .as_deref()
+            .unwrap()
+            .contains("Fell back to Auto")
+    );
+    assert!(
+        desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &Programs::none()))?.is_empty()
+    );
+    let batch = poll_worker(&mut coord, &home, &mut device, &worker, &poll(7000), 7000).await?;
+    let order = batch.order.ok_or("missing fallback order")?;
+    assert_eq!(order.profile.account, available.account);
+    assert_eq!(Some(&order.attempt.task_id), fired_auto[0].task.as_ref());
+    Ok(())
+}
+
+#[tokio::test]
+async fn automation_fallback_holds_when_project_pinned_worker_is_unavailable() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let repo = dir.path().join("project");
+    let network = MemoryNetwork::new();
+    let home = network.bind(identity("home"), address(1));
+    let worker_b = network.bind(identity("worker-b"), address(2));
+    let node_b = worker_b.local_identity().node_key.clone();
+    let worker_c = network.bind(identity("worker-c"), address(3));
+    let node_c = worker_c.local_identity().node_key.clone();
+    let mut device_b = Device::new(DeviceKey::generate()?, Role::Worker);
+    let mut device_c = Device::new(DeviceKey::generate()?, Role::Worker);
+    let mut coord = Coordinator::restore(
+        home.local_identity().clone(),
+        home.local_address(),
+        Store::open(&dir.path().join("home.redb"))?,
+    )?;
+    let (project, repository) = register_git_project(&mut coord, &repo)?;
+    let rule = desktop::Rule {
+        fallback_to_auto: true,
+        ..approved_automation(project, &node_b)
+    };
+    commit_rule(&repo, &rule)?;
+    desktop::save_rule(&mut coord, &rule)?;
+    device_b.accept_offer(coord.issue_offer("worker-b", Role::Worker, LATER)?);
+    device_c.accept_offer(coord.issue_offer("worker-c", Role::Worker, LATER)?);
+    let available = profile_for(project.0, &repository);
+    let exhausted = Profile {
+        driver: "codex".into(),
+        account: "system-codex".into(),
+        ..available.clone()
+    };
+    let poll_b = |now| poll_with(vec![exhausted.clone(), available.clone()], 2, now, None);
+    let poll_c = |now| poll_with(vec![available.clone()], 1, now, None);
+    poll_worker(
+        &mut coord,
+        &home,
+        &mut device_b,
+        &worker_b,
+        &poll_b(5000),
+        5000,
+    )
+    .await?;
+    poll_worker(
+        &mut coord,
+        &home,
+        &mut device_c,
+        &worker_c,
+        &poll_c(5000),
+        5000,
+    )
+    .await?;
+    orbist_engine::execution::reset_allowance(
+        &mut desktop::Journal(&mut coord),
+        &exhausted.account,
+        0,
+    )?;
+    desktop::fleet::set_placement(
+        &mut coord,
+        project,
+        &Placement::Worker(node_c.clone()),
+        5100,
+    )?;
+    desktop::fleet::set_participation(&mut coord, &node_c, Participation::Paused)?;
+    let event = desktop::RuleEvent {
+        name: rule.when,
+        id: "four".into(),
+    };
+    let fired = desktop::run_rules(&mut coord, 6000, &[event])?;
+    assert_eq!(fired.len(), 1);
+    assert!(fired[0].task.is_none());
+    assert!(fired[0].note.as_deref().unwrap().contains("paused"));
+    orbist_engine::execution::reset_allowance(
+        &mut desktop::Journal(&mut coord),
+        &exhausted.account,
+        100,
+    )?;
+    let released = desktop::run_rules(&mut coord, 6001, &[])?;
+    assert_eq!(released.len(), 1);
+    assert!(released[0].task.is_some());
+    orbist_engine::execution::reset_allowance(
+        &mut desktop::Journal(&mut coord),
+        &exhausted.account,
+        0,
+    )?;
+    desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &Programs::none()))?;
+    let history = desktop::rule_runs(&coord, rule.id)?;
+    assert!(
+        history[0]
+            .note
+            .as_deref()
+            .unwrap()
+            .contains("Fell back to project")
+    );
+    assert_eq!(desktop::fleet::view(&coord, 6002)?.attempts, []);
+    Ok(())
+}

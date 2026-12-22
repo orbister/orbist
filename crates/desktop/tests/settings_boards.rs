@@ -282,11 +282,13 @@ fn projects_validate_readiness_and_isolate_drafts_across_switch(cx: &mut TestApp
 #[gpui::test]
 fn automation_lists_rules_and_kept_processes(cx: &mut TestAppContext) {
     let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Automation);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
     assert_seen(
         cx,
         &[
             "Pause all, off",
             "Search automations",
+            "Dependency sweep: Retry",
             "New automation",
             "Release day check: mobile-app, Fri 16:00, Paused",
             "Build watcher: checked 14m ago, studio-mac",
@@ -349,6 +351,509 @@ fn automation_rule_is_an_editable_form(cx: &mut TestAppContext) {
     click(cx, "Tab: History");
     click(cx, "Back: Automation");
     assert_seen(cx, &["Morning review: Open"]);
+}
+
+#[gpui::test]
+fn automation_offers_only_the_transition_for_its_state(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(
+        cx,
+        FixtureWorkspace::every_state(),
+        SettingsTab::AutomationRule(0),
+    );
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
+    let check = |cx: &mut gpui::VisualTestContext, state: &str, action: Option<&str>| {
+        assert_seen(cx, &[&format!("State: {state}")]);
+        for label in ["Turn on", "Pause", "Resume"] {
+            assert_eq!(seen(cx, label), action == Some(label), "{state}: {label}");
+        }
+    };
+    check(cx, "Draft", Some("Turn on"));
+    click(cx, "Turn on");
+    check(cx, "On", Some("Pause"));
+    click(cx, "Pause");
+    check(cx, "Paused", Some("Resume"));
+    click(cx, "Resume");
+    check(cx, "On", Some("Pause"));
+    shell.update(cx, |shell, cx| {
+        shell.sources().pause_all();
+        cx.notify();
+    });
+    check(cx, "Paused", None);
+    shell.update(cx, |shell, cx| {
+        shell.sources().resume_all();
+        shell.sources().edit_rule(0, "Review the release");
+        cx.notify();
+    });
+    check(cx, "Changed, approve again", Some("Turn on"));
+}
+
+#[gpui::test]
+fn new_automation_opens_unsaved_draft_and_confirms_discard(cx: &mut TestAppContext) {
+    let workspace = FixtureWorkspace::every_state();
+    let create_calls = workspace.settings_data.create_rule_calls.clone();
+    let (shell, cx) = open_settings(cx, workspace, SettingsTab::Automation);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
+    let initial = shell.read_with(cx, |shell, _| shell.sources().rules().len());
+    click(cx, "New automation");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().rules().len()),
+        initial
+    );
+    assert_eq!(create_calls.get(), 0);
+    assert_seen(
+        cx,
+        &[
+            "Automation name",
+            "Save draft",
+            "Auto (let Orbist decide), on",
+        ],
+    );
+    click(cx, "Back");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().rules().len()),
+        initial
+    );
+    cx.simulate_keystrokes("n");
+    cx.run_until_parked();
+    type_into(cx, "Nightly audit");
+    click(cx, "Back");
+    assert_seen(cx, &["Discard draft?", "Keep editing", "Discard draft"]);
+    click(cx, "Keep editing");
+    assert_seen(cx, &["Save draft"]);
+    click(cx, "What happens");
+    type_into(cx, "Check open pull requests");
+    click(cx, "Simulate");
+    assert_seen(cx, &["Simulation (no side effects)"]);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().rules().len()),
+        initial
+    );
+    assert_eq!(create_calls.get(), 0);
+    click(cx, "Auto (let Orbist decide), on");
+    assert_seen(cx, &["Use project placement if unavailable, off"]);
+    let save = common::center_of(cx, "Save draft");
+    cx.simulate_click(save, gpui::Modifiers::default());
+    cx.simulate_click(save, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(
+        create_calls.get(),
+        1,
+        "double-clicking Save draft must send exactly one create request from the draft"
+    );
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().rules().len()),
+        initial + 1
+    );
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().rules()[initial].name.clone()),
+        "Nightly audit"
+    );
+    assert_seen(cx, &["Saved automation draft", "Tab: Setup"]);
+}
+
+#[gpui::test]
+fn automation_failed_save_preserves_the_draft_and_escape_requests_confirmation(
+    cx: &mut TestAppContext,
+) {
+    let workspace = FixtureWorkspace::every_state();
+    let create_error = workspace.settings_data.create_rule_error.clone();
+    let create_calls = workspace.settings_data.create_rule_calls.clone();
+    let (shell, cx) = open_settings(cx, workspace, SettingsTab::Automation);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
+    let initial = shell.read_with(cx, |shell, _| shell.sources().rules().len());
+    click(cx, "New automation");
+    click(cx, "What happens");
+    type_into(cx, "Remember this");
+    click(cx, "Save draft");
+    assert_seen(cx, &["Name is required", "Save draft"]);
+    assert_eq!(create_calls.get(), 1);
+    *create_error.borrow_mut() = Some("Service refused: rule limit reached".to_owned());
+    click(cx, "Automation name");
+    type_into(cx, "Nightly audit");
+    click(cx, "Save draft");
+    assert_seen(cx, &["Service refused: rule limit reached", "Save draft"]);
+    assert_eq!(create_calls.get(), 2);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().rules().len()),
+        initial
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_seen(cx, &["Discard draft?"]);
+    click(cx, "Keep editing");
+    click(cx, "Save draft");
+    assert_eq!(create_calls.get(), 3);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().rules().len()),
+        initial + 1
+    );
+    let saved = shell.read_with(cx, |shell, _| shell.sources().rules()[initial].clone());
+    assert_eq!(saved.name, "Nightly audit");
+    assert_eq!(saved.what, "Remember this");
+}
+
+#[gpui::test]
+fn changing_rule_placement_clears_approval_and_simulates_without_side_effects(
+    cx: &mut TestAppContext,
+) {
+    let (shell, cx) = open_settings(
+        cx,
+        FixtureWorkspace::every_state(),
+        SettingsTab::AutomationRule(1),
+    );
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
+    let before = shell.read_with(cx, |shell, _| shell.sources().rules()[1].approved.clone());
+    assert!(
+        before.is_some(),
+        "test must start from an already approved rule"
+    );
+    assert_seen(cx, &["Auto (let Orbist decide), on"]);
+    click(cx, "Auto (let Orbist decide), on");
+    assert_seen(cx, &["Use project placement if unavailable, off"]);
+    let approved = shell.read_with(cx, |shell, _| shell.sources().rules()[1].approved.clone());
+    assert!(approved.is_none(), "changing placement must clear approval");
+    let count = shell.read_with(cx, |shell, _| shell.sources().rules().len());
+    click(cx, "Simulate");
+    assert_seen(cx, &["Simulation (no side effects)"]);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().rules().len()),
+        count
+    );
+    assert!(
+        shell
+            .read_with(cx, |shell, _| shell.sources().rules()[1].approved.clone())
+            .is_none()
+    );
+}
+
+#[test]
+fn fixture_automation_respects_quota_offline_and_project_pins() {
+    use orbist_desktop::sources::AutomationSource;
+    use orbist_engine::desktop::{PinnedTargetState, RulePlacement, RuleReason};
+    let settings = FixtureWorkspace::every_state().settings_data;
+    let pin = RulePlacement::Pinned {
+        device: "studio-mac".into(),
+        harness: "codex".into(),
+        account: None,
+        model: None,
+    };
+    assert!(settings.rule_pin_fits(Some(2), &pin));
+    assert!(!settings.rule_pin_fits(Some(3), &pin));
+    settings.set_rule_placement(1, &pin, true).expect("pin");
+    settings.choose_rule(
+        1,
+        &orbist_desktop::sources::RuleChoice::Project(3, "orbist".into()),
+    );
+    let updated = settings.rules().remove(1);
+    assert_eq!(updated.placement, RulePlacement::Auto);
+    assert!(!updated.fallback_to_auto);
+    for (reason, cause) in [
+        ("offline", PinnedTargetState::Offline),
+        ("quota", PinnedTargetState::OutOfQuota),
+    ] {
+        settings.fleet.borrow_mut().workers[0].reason = Some(reason.to_owned());
+        for fallback in [false, true] {
+            let sim =
+                settings.simulate_rule(None, "issue", "Check", "", "UTC", Some(1), &pin, fallback);
+            let device = "studio-mac".to_owned();
+            assert_eq!(
+                sim.reason,
+                Some(if fallback {
+                    RuleReason::FellBackToProject { device, cause }
+                } else {
+                    RuleReason::Waiting { device, cause }
+                })
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn german_held_pinned_rule_translates_engine_reasons(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Automation);
+    orbist_desktop::locale::choose("Deutsch");
+    common::show_settings(&shell, cx, SettingsTab::Automation);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
+    cx.run_until_parked();
+    let items = common::laid_out(cx);
+    assert!(
+        items
+            .iter()
+            .any(|(label, _)| label.contains("Wartet auf studio-mac: offline")),
+        "expected German held reason in Automation list"
+    );
+    assert!(
+        !items
+            .iter()
+            .any(|(label, _)| label.contains("Waiting for") || label.contains("Fell back")),
+        "found untranslated English engine reason in German Automation list"
+    );
+    shell.update(cx, |shell, cx| {
+        shell
+            .sources()
+            .set_rule_placement(
+                1,
+                &orbist_engine::desktop::RulePlacement::Pinned {
+                    device: "missing-box".to_owned(),
+                    harness: "codex".to_owned(),
+                    account: None,
+                    model: None,
+                },
+                false,
+            )
+            .expect("set pin");
+        cx.notify();
+    });
+    common::show_settings(&shell, cx, SettingsTab::AutomationRule(1));
+    click(cx, "Simulieren");
+    let rule_items = common::laid_out(cx);
+    orbist_desktop::locale::choose("English");
+    assert!(
+        rule_items
+            .iter()
+            .any(|(label, _)| label.contains("Angepinnter Computer entfernt")),
+        "expected German removed-computer reason in simulation panel"
+    );
+    assert!(
+        !rule_items
+            .iter()
+            .any(|(label, _)| label.contains("Pinned computer removed")
+                || label.contains("Waiting for")
+                || label.contains("Fell back")),
+        "found untranslated English reason in German simulation panel"
+    );
+}
+
+#[test]
+fn localize_history_note_never_doubles_prefix_in_any_locale() {
+    use orbist_desktop::sources::RuleHistoryEntry;
+    use orbist_desktop::ui::localize_history_note;
+    use orbist_engine::desktop::{PinnedTargetState, RuleReason};
+    let reasons = [
+        RuleReason::Auto,
+        RuleReason::FollowsProjectPin,
+        RuleReason::Pinned {
+            device: "studio-mac".into(),
+            harness: "codex".into(),
+            explicit_only_override: false,
+        },
+        RuleReason::Pinned {
+            device: "studio-mac".into(),
+            harness: "codex".into(),
+            explicit_only_override: true,
+        },
+        RuleReason::PinnedRemoved,
+        RuleReason::Waiting {
+            device: "studio-mac".into(),
+            cause: PinnedTargetState::Offline,
+        },
+        RuleReason::FellBackToAuto {
+            device: "studio-mac".into(),
+            cause: PinnedTargetState::Offline,
+        },
+        RuleReason::FellBackToProject {
+            device: "studio-mac".into(),
+            cause: PinnedTargetState::OutOfQuota,
+        },
+        RuleReason::ProjectMissing,
+        RuleReason::DeclarationChanged,
+        RuleReason::UnsupportedActions,
+        RuleReason::CannotVerifyPlacement,
+    ];
+    for (language, code) in orbist_desktop::locale::LOCALES {
+        orbist_desktop::locale::choose(language);
+        let waiting = orbist_desktop::locale::shown("Waiting").to_owned();
+        let missed = orbist_desktop::locale::shown("Missed").to_owned();
+        let failed = orbist_desktop::locale::shown("Failed").to_owned();
+        for reason in &reasons {
+            for (is_missed, is_retryable, is_failed) in [
+                (false, true, false),
+                (true, false, false),
+                (false, false, true),
+                (false, false, false),
+            ] {
+                let entry = RuleHistoryEntry {
+                    missed: is_missed,
+                    retryable: is_retryable,
+                    occurrence: "occ".into(),
+                    day: "Dec 14".into(),
+                    note: String::new(),
+                    failed: is_failed,
+                    reason: Some(reason.clone()),
+                };
+                let shown = localize_history_note(&entry);
+                for prefix in [&waiting, &missed, &failed] {
+                    let doubled = format!("{prefix} · {prefix}");
+                    assert!(
+                        !shown.contains(&doubled),
+                        "{code}: doubled prefix {doubled:?} in {shown:?} for {reason:?}"
+                    );
+                }
+                if matches!(reason, RuleReason::Waiting { .. }) && is_retryable && !is_missed {
+                    assert!(
+                        !shown.contains(" · "),
+                        "{code}: waiting reason should not prepend another status label: {shown:?}"
+                    );
+                }
+            }
+        }
+    }
+    orbist_desktop::locale::choose("English");
+}
+
+#[gpui::test]
+fn waiting_history_shows_reason_once_and_is_not_failed(cx: &mut TestAppContext) {
+    use orbist_desktop::sources::AutomationSource;
+    let workspace = FixtureWorkspace::every_state();
+    let entries = workspace.settings_data.rule_history_entries(1);
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].retryable, "waiting run should be retryable");
+    assert!(
+        !entries[0].failed,
+        "waiting run must not be flagged as failed"
+    );
+
+    let (_shell, cx) = open_settings(cx, workspace, SettingsTab::Automation);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
+    cx.run_until_parked();
+    let items = common::laid_out(cx);
+    assert!(
+        items
+            .iter()
+            .any(|(label, _)| label.contains("Waiting for studio-mac: offline")),
+        "expected waiting reason in Automation list"
+    );
+    assert!(
+        !items
+            .iter()
+            .any(|(label, _)| label.contains("Waiting · Waiting")),
+        "waiting reason must not say waiting twice: {items:?}"
+    );
+}
+
+#[gpui::test]
+fn simulate_draft_without_what_shows_field_error_and_simulates_nothing(cx: &mut TestAppContext) {
+    let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Automation);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
+    click(cx, "New automation");
+    click(cx, "Simulate");
+    assert!(
+        !seen(cx, "Simulation (no side effects)"),
+        "draft without What happens must not simulate"
+    );
+    assert!(
+        common::laid_out(cx)
+            .iter()
+            .any(|(label, _)| label.contains("Describe what should happen")),
+        "expected inline error for missing What happens"
+    );
+}
+
+#[gpui::test]
+fn new_draft_uses_system_time_zone_and_saved_rule_keeps_its_zone(cx: &mut TestAppContext) {
+    let workspace = FixtureWorkspace::every_state();
+    *workspace.settings_data.system_zone.borrow_mut() = Some(Some("Asia/Tokyo".to_owned()));
+    let (shell, cx) = open_settings(cx, workspace, SettingsTab::Automation);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
+    click(cx, "New automation");
+    assert_seen(cx, &["Time zone: Asia/Tokyo"]);
+    click(cx, "Time zone: Asia/Tokyo");
+    assert_seen(
+        cx,
+        &["Time zone option: Asia/Tokyo", "Time zone option: UTC"],
+    );
+    let items = common::laid_out(cx);
+    let bounds = |name: &str| {
+        items
+            .iter()
+            .find(|(label, _)| label == name)
+            .map(|(_, bounds)| *bounds)
+            .unwrap_or_else(|| panic!("missing picker element {name}"))
+    };
+    let tokyo = bounds("Time zone option: Asia/Tokyo");
+    let utc = bounds("Time zone option: UTC");
+    assert!(
+        tokyo.origin.y < utc.origin.y,
+        "system zone must appear before UTC"
+    );
+    for (option, text) in [
+        (tokyo, "text:Asia/Tokyo (UTC+09:00)"),
+        (utc, "text:UTC (UTC+00:00)"),
+    ] {
+        assert!(
+            option.contains(&bounds(text).center()),
+            "{text} outside its option"
+        );
+    }
+    click(cx, "Search time zones");
+    type_into(cx, "sydney");
+    assert_seen(cx, &["Time zone option: Australia/Sydney"]);
+    assert!(!seen(cx, "Time zone option: Asia/Tokyo"));
+    click(cx, "Time zone option: Australia/Sydney");
+    assert_seen(cx, &["Time zone: Australia/Sydney"]);
+
+    common::show_settings(&shell, cx, SettingsTab::AutomationRule(0));
+    assert_seen(cx, &["Time zone: Europe/Berlin"]);
+}
+
+#[gpui::test]
+fn new_draft_with_unknown_system_zone_falls_back_to_utc_with_notice(cx: &mut TestAppContext) {
+    let workspace = FixtureWorkspace::every_state();
+    *workspace.settings_data.system_zone.borrow_mut() = Some(Some("Mars/Olympus".to_owned()));
+    let (_shell, cx) = open_settings(cx, workspace, SettingsTab::Automation);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
+    click(cx, "New automation");
+    assert_seen(
+        cx,
+        &[
+            "Time zone: UTC",
+            "Could not determine this computer's time zone; using UTC.",
+        ],
+    );
+}
+
+#[gpui::test]
+fn switching_settings_page_guards_unsaved_automation_draft(cx: &mut TestAppContext) {
+    let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Automation);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
+    click(cx, "New automation");
+    click(cx, "Appearance");
+    assert!(!seen(cx, "Discard draft?"));
+    assert_seen(cx, &["Language: English"]);
+    click(cx, "Automation");
+    click(cx, "New automation");
+    type_into(cx, "Unsaved draft");
+    click(cx, "Appearance");
+    assert_seen(cx, &["Discard draft?", "Keep editing", "Discard draft"]);
+    click(cx, "Keep editing");
+    assert_seen(cx, &["Save draft"]);
+    assert!(!seen(cx, "Language: English"));
+    click(cx, "Appearance");
+    assert_seen(cx, &["Discard draft?"]);
+    click(cx, "Discard draft");
+    assert_seen(cx, &["Language: English"]);
+    click(cx, "Automation");
+    assert_seen(cx, &["New automation"]);
+    assert!(!seen(cx, "Save draft"));
+}
+
+#[gpui::test]
+fn quitting_with_unsaved_automation_draft_prompts_before_exit(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Automation);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
+    click(cx, "New automation");
+    let allow_untouched =
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.request_quit(window, cx)));
+    assert!(allow_untouched);
+    click(cx, "New automation");
+    type_into(cx, "Unsaved draft");
+    let allow_dirty =
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.request_quit(window, cx)));
+    assert!(!allow_dirty);
+    cx.run_until_parked();
+    assert_seen(cx, &["Discard draft?", "Keep editing", "Discard draft"]);
+    click(cx, "Keep editing");
+    assert_seen(cx, &["Save draft"]);
 }
 
 #[gpui::test]

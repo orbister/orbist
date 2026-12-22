@@ -1154,7 +1154,88 @@ fn automation_pause_and_exact_approval_survive_reopening_the_home() {
     home.settle();
     assert_eq!(home.history(0).len(), 1);
     assert_eq!(home.notes(0), "Scheduled by approved automation");
+    home.seed(|engine| {
+        use orbist_store::{Change, Record, Scope};
+        let rule = desktop::rules(engine).unwrap().remove(0);
+        let task = desktop::rule_runs(engine, rule.id)
+            .unwrap()
+            .remove(0)
+            .task
+            .unwrap();
+        let mut run = desktop::runs(engine)
+            .unwrap()
+            .into_iter()
+            .find(|run| run.task == task.0)
+            .unwrap();
+        run.state = desktop::RunState::Failed;
+        engine
+            .commit_with(
+                None,
+                &[Change::Put(Record {
+                    scope: Scope::Engine,
+                    key: format!("desktop/run/{}", task.0),
+                    value: serde_json::to_value(run).unwrap(),
+                    updated_at: 0,
+                })],
+            )
+            .unwrap();
+    });
+    home.settle();
+    let entry = home.rule_history_entries(0).remove(0);
+    assert!(entry.failed && !entry.retryable);
     home.edit_rule(0, "new wording");
     home.settle();
     assert_eq!(home.rules()[0].state(), "Draft");
+}
+
+#[test]
+fn automation_create_returns_the_saved_editor_and_refusals_leave_the_list_unchanged() {
+    use orbist_desktop::sources::{AutomationSource, RuleDraft};
+    let folder = tempfile::tempdir().expect("temporary home");
+    let home = open(folder.path());
+    let fields = RuleDraft {
+        when: "every Monday at 08:30".into(),
+        what: "summarize the build".into(),
+        only_if: "green".into(),
+        minutes: 30,
+    };
+    let create = |name| {
+        home.create_rule_draft(
+            "test-draft",
+            name,
+            None,
+            &fields,
+            "UTC",
+            &desktop::RulePlacement::Auto,
+            false,
+        )
+    };
+    assert!(create(" ").is_err());
+    assert_eq!(home.rules().len(), 0);
+    let index = create("Weekly").expect("create one unsaved draft");
+    assert_eq!(create("Weekly").unwrap(), index);
+    let rules = home.rules();
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[index].name, "Weekly");
+    assert_eq!(rules[index].what, fields.what);
+    assert_eq!(rules[index].when, fields.when);
+    assert_eq!(rules[index].only_if, fields.only_if);
+    assert_eq!(rules[index].state(), "Draft");
+    assert_eq!(rules[index].placement, desktop::RulePlacement::Auto);
+    assert!(!rules[index].fallback_to_auto);
+    assert!(home.approve(index, &rules[index].declared()));
+    home.settle();
+    let pin = desktop::RulePlacement::Pinned {
+        device: "removed".into(),
+        harness: "codex".into(),
+        account: None,
+        model: None,
+    };
+    home.set_rule_placement(index, &pin, true)
+        .expect("pin saved");
+    let saved = &home.rules()[index];
+    assert_eq!(saved.placement, pin);
+    assert!(saved.fallback_to_auto);
+    assert_eq!(saved.state(), "Draft");
+    assert_eq!(home.rules().len(), 1);
 }

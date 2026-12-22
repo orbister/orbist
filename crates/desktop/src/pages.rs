@@ -334,6 +334,15 @@ pub enum Intent {
     ApproveWording(String),
     DismissProposal,
     CreateRule,
+    NewRuleDraft,
+    BackFromRuleDraft,
+    DiscardRuleDraft,
+    KeepRuleDraft,
+    SaveRuleDraft,
+    SetRuleAuto(usize, bool),
+    SetRulePlacement(usize, orbist_engine::desktop::RulePlacement, bool),
+    SimulateRule(usize),
+    RetryRuleRun(usize, String),
     PauseRule(usize, bool),
     PauseAll,
     ResumeAll,
@@ -504,10 +513,45 @@ pub struct SkillView {
     pub recent_results: Vec<SkillTestResult>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DraftPhase {
+    #[default]
+    Editing,
+    ConfirmDiscard,
+    Saving,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DraftExit {
+    Open(SettingsTab),
+    CloseSettings,
+    Quit,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RuleDraftState {
+    pub request_id: String,
+    pub project_id: Option<u64>,
+    pub phase: DraftPhase,
+    pub dirty: bool,
+    pub pending_exit: Option<DraftExit>,
+    pub error: Option<String>,
+    pub what_error: Option<String>,
+    pub project: String,
+    pub frequency: String,
+    pub zone: String,
+    pub zone_fallback: bool,
+    pub placement: orbist_engine::desktop::RulePlacement,
+    pub fallback_to_auto: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct RuleView {
     pub tab: usize,
     pub preview: Option<String>,
+    pub simulation: Option<orbist_engine::desktop::RuleSimulation>,
+    pub draft: Option<RuleDraftState>,
+    pub notice: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -1124,6 +1168,15 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::PreviewRule(_)
         | Intent::SaveRule(_)
         | Intent::TurnOn(_)
+        | Intent::NewRuleDraft
+        | Intent::BackFromRuleDraft
+        | Intent::DiscardRuleDraft
+        | Intent::KeepRuleDraft
+        | Intent::SaveRuleDraft
+        | Intent::SetRuleAuto(..)
+        | Intent::SetRulePlacement(..)
+        | Intent::SimulateRule(_)
+        | Intent::RetryRuleRun(..)
         | Intent::SaveAccount
         | Intent::ConnectEndpoint
         | Intent::CopySecret(_)

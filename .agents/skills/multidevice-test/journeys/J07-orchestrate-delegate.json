@@ -1,7 +1,7 @@
 {
   "id": "J07",
   "title": "Orchestrate: ask, delegate to remote worker, interrupt, and resume",
-  "spec_cases": ["I01", "N04"],
+  "spec_cases": ["I01", "I04", "N04"],
   "tiers": ["containers", "real"],
   "required_commands": [
     "{headless} coordinator",
@@ -240,6 +240,33 @@
         "stdout_contains": ["MARKER_VERIFIED="]
       },
       "timeout_seconds": 30
+    },
+    {
+      "id": "declare-worker-rule",
+      "action": "exec",
+      "host": "worker",
+      "description": "Commit the scheduled automation declaration on the worker.",
+      "command": ["probe:j07", "declare-rule", "/tmp/orbist-j07-{coordinator}-repo"],
+      "capture": {"rule_clock": "^RULE_CLOCK=(?P<rule_clock>[0-9]+:[0-9]+)$"},
+      "expect": {"exit_code": 0, "stdout_contains": ["RULE_CLOCK="]},
+      "timeout_seconds": 20
+    },
+    {
+      "id": "pinned-automation",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Approve the same declaration and verify the scheduled worker and agent override local project placement.",
+      "command": [
+        "probe:j07",
+        "run-rule",
+        "/tmp/orbist-j07-{coordinator}-coord",
+        "/tmp/orbist-j07-{coordinator}-repo",
+        "{project_id}",
+        "{worker}",
+        "{rule_clock}"
+      ],
+      "expect": {"exit_code": 0, "stdout_contains": ["RULE_COMPLETED={worker}/claude"]},
+      "timeout_seconds": 140
     },
     {
       "id": "collect-logs",

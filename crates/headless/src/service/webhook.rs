@@ -267,6 +267,8 @@ mod tests {
             minutes: 0,
             zone: "UTC".into(),
             approved: Some(text.into()),
+            placement: desktop::RulePlacement::Auto,
+            fallback_to_auto: false,
         };
         desktop::save_rule(&mut home, &rule).unwrap();
         drop((service, home));

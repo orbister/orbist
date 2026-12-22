@@ -515,6 +515,134 @@ fn the_schedule_preview_stays_inside_its_card(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn automation_draft_and_simulation_fit_scaled_and_translated_cards(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::crowded(), SettingsTab::Appearance);
+    click(cx, "Size: 150%");
+    let mut problems = Vec::new();
+    for (language, create, pin, simulate) in [
+        (
+            "English",
+            "New automation",
+            "Auto (let Orbist decide), on",
+            "Simulate",
+        ),
+        (
+            "Deutsch",
+            "Neue Automatisierung",
+            "Automatisch (Orbist entscheidet), ein",
+            "Simulieren",
+        ),
+    ] {
+        orbist_desktop::locale::choose(language);
+        common::show_settings(&shell, cx, SettingsTab::Automation);
+        cx.simulate_resize(size(px(1440.0), px(9000.0)));
+        click(cx, create);
+        click(cx, pin);
+        click(cx, simulate);
+        for width in [1440.0, MINIMUM_WINDOW.0] {
+            cx.simulate_resize(size(px(width), px(9000.0)));
+            problems.extend(common::containment_problems(
+                cx,
+                &format!("Automation draft, {language} at {width}, 150%"),
+            ));
+        }
+    }
+    orbist_desktop::locale::choose("English");
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+#[gpui::test]
+fn automation_default_branch_stays_inline_and_contained(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(
+        cx,
+        FixtureWorkspace::every_state(),
+        SettingsTab::AutomationRule(4),
+    );
+    let mut problems = Vec::new();
+    for (scale_label, scaled) in [("100%", false), ("150%", true)] {
+        if scaled {
+            common::show_settings(&shell, cx, SettingsTab::Appearance);
+            click(cx, "Size: 150%");
+            common::show_settings(&shell, cx, SettingsTab::AutomationRule(4));
+        }
+        cx.simulate_resize(size(px(1280.0), px(2200.0)));
+        cx.run_until_parked();
+        problems.extend(common::containment_problems(
+            cx,
+            &format!("Automation rule default branch at {scale_label}"),
+        ));
+        let items = laid_out(cx);
+        let branch_label = cx
+            .debug_bounds("automation-default-branch")
+            .expect("Default branch label");
+        let branch_value = items
+            .iter()
+            .find(|(label, _)| label == "text:main")
+            .map(|(_, bounds)| *bounds)
+            .expect("main branch value");
+        let label_cy = f32::from(branch_label.origin.y + branch_label.size.height / 2.0);
+        let value_cy = f32::from(branch_value.origin.y + branch_value.size.height / 2.0);
+        assert!(
+            (label_cy - value_cy).abs() <= 6.0,
+            "Default branch and main wrapped onto different lines at {scale_label}: label={branch_label:?}, value={branch_value:?}"
+        );
+        assert!(
+            branch_value.origin.x >= branch_label.origin.x + branch_label.size.width,
+            "main overlaps Default branch at {scale_label}: label={branch_label:?}, value={branch_value:?}"
+        );
+    }
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+#[gpui::test]
+fn automation_minutes_between_runs_stays_inline_and_contained(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(
+        cx,
+        FixtureWorkspace::every_state(),
+        SettingsTab::AutomationRule(4),
+    );
+    common::show_settings(&shell, cx, SettingsTab::Appearance);
+    click(cx, "Size: 150%");
+    let mut problems = Vec::new();
+    for (label_text, lang) in [("150% English", "English"), ("150% Deutsch", "Deutsch")] {
+        orbist_desktop::locale::choose(lang);
+        common::show_settings(&shell, cx, SettingsTab::AutomationRule(4));
+        cx.simulate_resize(size(px(1280.0), px(2200.0)));
+        cx.run_until_parked();
+        problems.extend(common::containment_problems(
+            cx,
+            &format!("Automation rule minutes between runs at {label_text}"),
+        ));
+        let items = laid_out(cx);
+        let expected_label = if lang == "Deutsch" {
+            "Minuten zwischen den Läufen"
+        } else {
+            "Minutes between runs"
+        };
+        let minutes_label = cx
+            .debug_bounds("automation-minutes-between-runs")
+            .expect("minutes between runs label");
+        let minutes_field = items
+            .iter()
+            .find(|(label, _)| label == expected_label)
+            .map(|(_, bounds)| *bounds)
+            .expect("minutes between runs field");
+        let label_cy = f32::from(minutes_label.origin.y + minutes_label.size.height / 2.0);
+        let field_cy = f32::from(minutes_field.origin.y + minutes_field.size.height / 2.0);
+        assert!(
+            (label_cy - field_cy).abs() <= 6.0,
+            "Minutes between runs label and field wrapped onto different lines ({label_text}): label={minutes_label:?}, field={minutes_field:?}"
+        );
+        assert!(
+            minutes_field.origin.x >= minutes_label.origin.x + minutes_label.size.width,
+            "Minutes between runs field overlaps label ({label_text}): label={minutes_label:?}, field={minutes_field:?}"
+        );
+    }
+    orbist_desktop::locale::choose("English");
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+#[gpui::test]
 fn german_keyboard_help_and_search_fit_at_large_scale(cx: &mut TestAppContext) {
     let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Appearance);
     click(cx, "Size: 150%");

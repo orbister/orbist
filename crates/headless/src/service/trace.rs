@@ -99,6 +99,7 @@ macro_rules! operation_only {
             | Request::SelectModel { .. }
             | Request::EditRule { .. }
             | Request::RemoveRule { .. }
+            | Request::SimulateRule { .. }
             | Request::CopyRunbook { .. }
             | Request::EnableRunbook { .. }
             | Request::ListSkills { .. }

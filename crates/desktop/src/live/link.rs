@@ -608,7 +608,7 @@ enum Job {
     Retry,
     Rejoin(PathBuf),
     SignIn(SignIn),
-    Request(LocalRequest, Sender<Result<LocalReply, String>>),
+    Request(Box<LocalRequest>, Sender<Result<LocalReply, String>>),
     Settle(Sender<()>),
     Stop(Sender<()>),
 }
@@ -1578,17 +1578,18 @@ impl Link {
     ) -> Option<crate::sources::DeviceReply> {
         orbist_trace::skip!("Queue one settings request without replay or credential logging");
         let (done, reply) = channel();
-        self.jobs.send(Job::Request(request, done)).ok()?;
+        self.jobs.send(Job::Request(Box::new(request), done)).ok()?;
         Some(reply)
     }
 
     pub(super) fn request(&self, request: LocalRequest) -> Result<LocalReply, String> {
+        orbist_trace::skip!("The service traces each command without its private request payload");
         if self.mirror().state != State::Connected {
             return Err(tr!("The Orbist service is not connected").to_owned());
         }
         let (done, reply) = channel();
         self.jobs
-            .send(Job::Request(request, done))
+            .send(Job::Request(Box::new(request), done))
             .map_err(|error| error.to_string())?;
         reply.recv().map_err(|error| error.to_string())?
     }

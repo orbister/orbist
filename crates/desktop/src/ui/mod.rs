@@ -1,4 +1,5 @@
 pub(crate) mod boards;
+pub use boards::localize_history_note;
 mod card_figures;
 mod card_parts;
 mod cards;
@@ -1001,6 +1002,10 @@ impl Shell {
                 self.sync_focus(window, cx);
                 return;
             }
+            if self.pages.tab == SettingsTab::Automation && self.pages.rule.draft.is_some() {
+                self.run_setting(&Intent::BackFromRuleDraft, window, cx);
+                return;
+            }
             let back = match self.pages.tab {
                 SettingsTab::PersonalCloud
                     if self.pages.cloud.selected.is_some()
@@ -1177,6 +1182,27 @@ impl Shell {
         cx.notify();
     }
 
+    pub fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        orbist_trace::skip!("Guards app quit when an unsaved automation draft has edits");
+        if self.pages.rule.draft.is_some() {
+            if self.draft_is_dirty(cx) {
+                if self.session.overlay() != Some(&Overlay::Settings) {
+                    self.open_overlay(Overlay::Settings, window, cx);
+                }
+                self.pages.tab = SettingsTab::Automation;
+                if let Some(draft) = &mut self.pages.rule.draft {
+                    draft.phase = pages::DraftPhase::ConfirmDiscard;
+                    draft.pending_exit = Some(pages::DraftExit::Quit);
+                }
+                cx.notify();
+                return false;
+            }
+            self.pages.rule.draft = None;
+            self.pages.rule.simulation = None;
+        }
+        true
+    }
+
     pub fn tray(&mut self, action: TrayAction, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::event!("desktop.tray_action", "action": action.id());
         match action {
@@ -1186,7 +1212,11 @@ impl Shell {
             }
             TrayAction::PauseAll => self.run_setting(&Intent::PauseAll, window, cx),
             TrayAction::ResumeAll => self.run_setting(&Intent::ResumeAll, window, cx),
-            TrayAction::Quit => cx.quit(),
+            TrayAction::Quit => {
+                if self.request_quit(window, cx) {
+                    cx.quit();
+                }
+            }
         }
     }
 
@@ -2655,6 +2685,374 @@ impl Shell {
         true
     }
 
+    fn draft_is_dirty(&self, cx: &Context<Self>) -> bool {
+        orbist_trace::skip!("Pure check for unsaved edits in automation draft editor");
+        let name = self.forms.rule_name.read(cx).value();
+        let what = self.forms.what.read(cx).value();
+        let only_if = self.forms.only_if.read(cx).value();
+        let time = self.forms.time.read(cx).value();
+        let minutes = self.forms.minutes.read(cx).value();
+        self.pages.rule.draft.as_ref().is_some_and(|d| d.dirty)
+            || !name.trim().is_empty()
+            || !what.trim().is_empty()
+            || !only_if.trim().is_empty()
+            || (!time.trim().is_empty() && time.trim() != "09:00")
+            || (!minutes.trim().is_empty() && minutes.trim() != "30")
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn handle_automation_intent(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match intent {
+            Intent::NewRuleDraft => {
+                if self.pages.rule.draft.is_some() {
+                    return true;
+                }
+                orbist_trace::event!("desktop.rule_draft_opened");
+                let project = self
+                    .sources()
+                    .projects()
+                    .into_iter()
+                    .next()
+                    .map_or_default(|p| (Some(p.id), p.project.name));
+                for (field, val) in [
+                    (&self.forms.rule_name, ""),
+                    (&self.forms.what, ""),
+                    (&self.forms.only_if, ""),
+                    (&self.forms.time, "09:00"),
+                    (&self.forms.zone_search, ""),
+                    (&self.forms.minutes, "30"),
+                ] {
+                    field.update(cx, |input, cx| input.set_value(val, window, cx));
+                }
+                self.forms
+                    .rule_name
+                    .update(cx, |input, cx| input.focus(window, cx));
+                self.pages.rule.simulation = None;
+                self.pages.rule.notice = None;
+                let (zone, zone_known) = self.sources().system_time_zone();
+                self.pages.rule.draft = Some(crate::pages::RuleDraftState {
+                    phase: pages::DraftPhase::Editing,
+                    dirty: false,
+                    pending_exit: None,
+                    error: None,
+                    what_error: None,
+                    request_id: format!(
+                        "rule-{}-{}",
+                        std::process::id(),
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_nanos()
+                    ),
+                    project_id: project.0,
+                    project: project.1,
+                    frequency: "every day".to_owned(),
+                    zone,
+                    zone_fallback: !zone_known,
+                    placement: orbist_engine::desktop::RulePlacement::Auto,
+                    fallback_to_auto: false,
+                });
+                true
+            }
+            Intent::BackFromRuleDraft => {
+                if self.draft_is_dirty(cx) {
+                    if let Some(draft) = &mut self.pages.rule.draft {
+                        draft.phase = pages::DraftPhase::ConfirmDiscard;
+                        draft.pending_exit = None;
+                    }
+                } else {
+                    self.pages.rule.draft = None;
+                    self.pages.rule.simulation = None;
+                    self.root_focus.focus(window, cx);
+                }
+                true
+            }
+            Intent::KeepRuleDraft => {
+                if let Some(draft) = &mut self.pages.rule.draft {
+                    draft.phase = pages::DraftPhase::Editing;
+                    draft.pending_exit = None;
+                }
+                true
+            }
+            Intent::DiscardRuleDraft => {
+                orbist_trace::event!("desktop.rule_draft_discarded");
+                let exit = self
+                    .pages
+                    .rule
+                    .draft
+                    .as_mut()
+                    .and_then(|draft| draft.pending_exit.take());
+                self.pages.rule.draft = None;
+                self.pages.rule.simulation = None;
+                match exit {
+                    Some(pages::DraftExit::Open(tab)) => {
+                        self.pages.open(tab, self.workspace.sources());
+                        self.refresh_device(cx);
+                        self.fill_forms(window, cx);
+                        self.refresh(window, cx);
+                    }
+                    Some(pages::DraftExit::CloseSettings) => self.dismiss(window, cx),
+                    Some(pages::DraftExit::Quit) => cx.quit(),
+                    None => self.root_focus.focus(window, cx),
+                }
+                true
+            }
+            Intent::SetRule(idx, choice) if *idx == usize::MAX => {
+                let reset = matches!(choice, crate::sources::RuleChoice::Project(id, _) if self.pages.rule.draft.as_ref().is_some_and(|draft| draft.project_id != Some(*id) && !self.sources().rule_pin_fits(Some(*id), &draft.placement)));
+                if let Some(draft) = &mut self.pages.rule.draft {
+                    draft.dirty = true;
+                    match choice {
+                        crate::sources::RuleChoice::Frequency(f) => draft.frequency.clone_from(f),
+                        crate::sources::RuleChoice::Zone(z) => {
+                            draft.zone.clone_from(z);
+                            draft.zone_fallback = false;
+                            self.forms
+                                .zone_search
+                                .update(cx, |input, cx| input.set_value("", window, cx));
+                        }
+                        crate::sources::RuleChoice::Project(id, p) => {
+                            draft.project_id = Some(*id);
+                            draft.project.clone_from(p);
+                            self.pages.rule.simulation = None;
+                            if reset {
+                                draft.placement = orbist_engine::desktop::RulePlacement::Auto;
+                                draft.fallback_to_auto = false;
+                                draft.error = Some(format!(
+                                    "{} · {}",
+                                    tr!("No eligible agent for this project"),
+                                    tr!("Auto (let Orbist decide)")
+                                ));
+                            }
+                        }
+                    }
+                    self.pages.menu = None;
+                }
+                true
+            }
+            Intent::SetRule(_, crate::sources::RuleChoice::Zone(_)) => {
+                self.forms
+                    .zone_search
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                false
+            }
+            Intent::SetRule(index, crate::sources::RuleChoice::Project(id, _)) => {
+                self.pages.rule.simulation = None;
+                if self.sources().rules().get(*index).is_some_and(|r| {
+                    r.project_id != Some(*id)
+                        && !self.sources().rule_pin_fits(Some(*id), &r.placement)
+                }) {
+                    self.pages.rule.notice = Some(format!(
+                        "{} · {}",
+                        tr!("No eligible agent for this project"),
+                        tr!("Auto (let Orbist decide)")
+                    ));
+                }
+                false
+            }
+            Intent::SaveRuleDraft => {
+                let Some(mut state) = self.pages.rule.draft.clone() else {
+                    return true;
+                };
+                if state.phase == pages::DraftPhase::Saving {
+                    return true;
+                }
+                state.phase = pages::DraftPhase::Saving;
+                state.error = None;
+                self.pages.rule.draft = Some(state.clone());
+
+                let name = self.forms.rule_name.read(cx).value().trim().to_owned();
+                let what = self.forms.what.read(cx).value().to_string();
+                let only_if = self.forms.only_if.read(cx).value().to_string();
+                let time = self.forms.time.read(cx).value().trim().to_owned();
+                let minutes = self
+                    .forms
+                    .minutes
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .parse::<u16>()
+                    .unwrap_or(30);
+                let when = if matches!(state.frequency.as_str(), "issue" | "pull_request") {
+                    state.frequency.clone()
+                } else {
+                    crate::sources::format_schedule(&state.frequency, &time)
+                };
+                let draft = crate::sources::RuleDraft {
+                    when,
+                    what,
+                    only_if,
+                    minutes,
+                };
+                match self.sources().create_rule_draft(
+                    &state.request_id,
+                    &name,
+                    state.project_id,
+                    &draft,
+                    &state.zone,
+                    &state.placement,
+                    state.fallback_to_auto,
+                ) {
+                    Ok(index) => {
+                        orbist_trace::event!("desktop.rule_draft_saved", "index": index);
+                        self.pages
+                            .open(SettingsTab::AutomationRule(index), self.workspace.sources());
+                        self.pages.rule.notice = Some(tr!("Saved automation draft").to_owned());
+                        self.fill_forms(window, cx);
+                    }
+                    Err(err) => {
+                        state.phase = pages::DraftPhase::Editing;
+                        state.error = Some(err);
+                        self.pages.rule.draft = Some(state);
+                    }
+                }
+                true
+            }
+            Intent::SetRuleAuto(index, auto) => {
+                let project = if *index == usize::MAX {
+                    self.pages.rule.draft.as_ref().and_then(|d| d.project_id)
+                } else {
+                    self.sources()
+                        .rules()
+                        .into_iter()
+                        .nth(*index)
+                        .and_then(|r| r.project_id)
+                };
+                let placement = if *auto {
+                    orbist_engine::desktop::RulePlacement::Auto
+                } else {
+                    let devices = self.sources().available_rule_devices(project);
+                    let Some((device, harness, account)) =
+                        devices.into_iter().find_map(|(id, _, agents)| {
+                            agents
+                                .into_iter()
+                                .next()
+                                .map(|(driver, account)| (id, driver, account))
+                        })
+                    else {
+                        let message = tr!("No eligible agent for this project").to_owned();
+                        if let Some(draft) = &mut self.pages.rule.draft {
+                            draft.error = Some(message);
+                        } else {
+                            self.pages.rule.notice = Some(message);
+                        }
+                        return true;
+                    };
+                    orbist_engine::desktop::RulePlacement::Pinned {
+                        device,
+                        harness,
+                        account,
+                        model: None,
+                    }
+                };
+                self.run_setting(
+                    &Intent::SetRulePlacement(*index, placement, false),
+                    window,
+                    cx,
+                );
+                true
+            }
+            Intent::SetRulePlacement(index, placement, fallback) => {
+                self.pages.rule.simulation = None;
+                if *index == usize::MAX {
+                    if let Some(draft) = &mut self.pages.rule.draft {
+                        draft.dirty = true;
+                        draft.placement = placement.clone();
+                        draft.fallback_to_auto = *fallback;
+                        draft.error = None;
+                    }
+                } else {
+                    self.pages.rule.notice = self
+                        .sources()
+                        .set_rule_placement(*index, placement, *fallback)
+                        .err();
+                }
+                self.pages.menu = None;
+                true
+            }
+            Intent::SimulateRule(index) => {
+                let what = self.forms.what.read(cx).value().to_string();
+                let only_if = self.forms.only_if.read(cx).value().to_string();
+                let time = self.forms.time.read(cx).value().trim().to_owned();
+                if *index == usize::MAX {
+                    if what.trim().is_empty() {
+                        self.pages.rule.simulation = None;
+                        if let Some(draft) = &mut self.pages.rule.draft {
+                            draft.what_error = Some(
+                                tr!("Describe what should happen before simulating.").to_owned(),
+                            );
+                        }
+                        return true;
+                    }
+                    orbist_trace::event!("desktop.rule_simulated");
+                    let draft_snapshot = self.pages.rule.draft.as_mut().map(|draft| {
+                        draft.what_error = None;
+                        (
+                            draft.frequency.clone(),
+                            draft.zone.clone(),
+                            draft.project_id,
+                            draft.placement.clone(),
+                            draft.fallback_to_auto,
+                        )
+                    });
+                    if let Some((frequency, zone, project, placement, fallback_to_auto)) =
+                        draft_snapshot
+                    {
+                        let when = if matches!(frequency.as_str(), "issue" | "pull_request") {
+                            frequency
+                        } else {
+                            crate::sources::format_schedule(&frequency, &time)
+                        };
+                        let sim = self.sources().simulate_rule(
+                            None,
+                            &when,
+                            &what,
+                            &only_if,
+                            &zone,
+                            project,
+                            &placement,
+                            fallback_to_auto,
+                        );
+                        self.pages.rule.simulation = Some(sim);
+                    }
+                } else if let Some(rule) = self.sources().rules().into_iter().nth(*index) {
+                    orbist_trace::event!("desktop.rule_simulated");
+                    let (freq, _) = rule.schedule();
+                    let when = if matches!(freq, "issue" | "pull_request") {
+                        freq.to_owned()
+                    } else {
+                        crate::sources::format_schedule(freq, &time)
+                    };
+                    let sim = self.sources().simulate_rule(
+                        Some(*index),
+                        &when,
+                        &what,
+                        &only_if,
+                        &rule.zone,
+                        rule.project_id,
+                        &rule.placement,
+                        rule.fallback_to_auto,
+                    );
+                    self.pages.rule.simulation = Some(sim);
+                }
+                true
+            }
+            Intent::RetryRuleRun(index, occurrence) => {
+                orbist_trace::event!("desktop.rule_run_retried", "rule": *index);
+                self.pages.rule.notice = match self.sources().retry_run(*index, occurrence) {
+                    Ok(()) => Some(tr!("Retry requested").to_owned()),
+                    Err(err) => Some(err),
+                };
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn clear_project_drafts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::skip!("Clears per-project drafts on scope switch so edits never leak");
         for field in [
@@ -3210,6 +3608,41 @@ impl Shell {
         *intent == Intent::AddProject && !self.submit_project(window, cx)
     }
 
+    fn guard_rule_draft(&mut self, intent: &Intent, cx: &mut Context<Self>) -> bool {
+        orbist_trace::skip!("Setting action recorded before draft navigation");
+        if self.pages.rule.draft.is_some() {
+            match intent {
+                Intent::Open(tab) if *tab == self.pages.tab => return true,
+                Intent::Open(tab) => {
+                    if self.draft_is_dirty(cx) {
+                        if let Some(draft) = &mut self.pages.rule.draft {
+                            draft.phase = pages::DraftPhase::ConfirmDiscard;
+                            draft.pending_exit = Some(pages::DraftExit::Open(*tab));
+                        }
+                        cx.notify();
+                        return true;
+                    }
+                    self.pages.rule.draft = None;
+                    self.pages.rule.simulation = None;
+                }
+                Intent::Close => {
+                    if self.draft_is_dirty(cx) {
+                        if let Some(draft) = &mut self.pages.rule.draft {
+                            draft.phase = pages::DraftPhase::ConfirmDiscard;
+                            draft.pending_exit = Some(pages::DraftExit::CloseSettings);
+                        }
+                        cx.notify();
+                        return true;
+                    }
+                    self.pages.rule.draft = None;
+                    self.pages.rule.simulation = None;
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
     pub(crate) fn run_setting(
         &mut self,
         intent: &Intent,
@@ -3217,6 +3650,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         orbist_trace::event!("desktop.setting_action", "action": intent.as_ref());
+        if self.guard_rule_draft(intent, cx) {
+            return;
+        }
         if matches!(
             intent,
             Intent::Theme(_)
@@ -3262,6 +3698,10 @@ impl Shell {
             self.forms.media_draft_kind = *kind;
         }
         if self.mcp_setting(intent, window, cx) {
+            cx.notify();
+            return;
+        }
+        if self.handle_automation_intent(intent, window, cx) {
             cx.notify();
             return;
         }

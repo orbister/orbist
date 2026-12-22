@@ -38,6 +38,9 @@ pub struct FixtureSettings {
     forge: RefCell<crate::sources::ForgeBoard>,
     secrets: RefCell<SecretBoard>,
     pub end_access_error: RefCell<Option<String>>,
+    pub create_rule_calls: std::rc::Rc<std::cell::Cell<usize>>,
+    pub create_rule_error: std::rc::Rc<RefCell<Option<String>>>,
+    pub system_zone: RefCell<Option<Option<String>>>,
     pub device_config_supported: std::cell::Cell<bool>,
     pub open_skills_folder_result: RefCell<Option<SkillsFolderResult>>,
     pub skill_sync_errors: RefCell<std::collections::BTreeMap<String, String>>,
@@ -351,7 +354,9 @@ struct Entry {
 }
 
 fn rule(entry: &Entry, approved: bool) -> Rule {
+    orbist_trace::skip!("Builds an in-memory fixture automation rule");
     let mut rule = Rule {
+        project_id: (entry.project == "orbist").then_some(2),
         name: entry.name.to_owned(),
         project: entry.project.to_owned(),
         when: entry.when.to_owned(),
@@ -363,6 +368,8 @@ fn rule(entry: &Entry, approved: bool) -> Rule {
         icon: entry.icon,
         minutes: 30,
         zone: "Europe/Berlin".to_owned(),
+        placement: orbist_engine::desktop::RulePlacement::Auto,
+        fallback_to_auto: false,
     };
     if approved {
         rule.approved = Some(rule.declared());
@@ -504,6 +511,12 @@ fn fleet_view() -> fleet::View {
             name: "studio-mac".into(),
             mode: fleet::Participation::Automatic,
             projects: vec![2],
+            rule_agents: vec![
+                (1, "claude".into(), "work".into()),
+                (1, "codex".into(), "work".into()),
+                (2, "claude".into(), "work".into()),
+                (2, "codex".into(), "work".into()),
+            ],
             last_contact_ms: crate::sources::fleet_time(),
             observed_ms: crate::sources::fleet_time(),
             free_slots: 2,
@@ -633,6 +646,9 @@ impl Default for FixtureSettings {
             forge: RefCell::default(),
             secrets: RefCell::new(default_secrets()),
             end_access_error: RefCell::new(None),
+            create_rule_calls: std::rc::Rc::new(std::cell::Cell::new(0)),
+            create_rule_error: std::rc::Rc::new(RefCell::new(None)),
+            system_zone: RefCell::new(None),
             device_config_supported: std::cell::Cell::new(true),
             open_skills_folder_result: RefCell::new(None),
             skill_sync_errors: RefCell::new(std::collections::BTreeMap::new()),
@@ -2136,6 +2152,13 @@ impl RunbookSource for FixtureSettings {
 }
 
 impl AutomationSource for FixtureSettings {
+    fn system_time_zone(&self) -> (String, bool) {
+        orbist_trace::skip!("Fixture supplies raw system zone data to engine resolver");
+        match self.system_zone.borrow().as_ref() {
+            Some(raw) => orbist_engine::desktop::resolve_default_time_zone(raw.as_deref()),
+            None => orbist_engine::desktop::system_time_zone(),
+        }
+    }
     fn rules(&self) -> Vec<Rule> {
         self.rules.borrow().clone()
     }
@@ -2148,6 +2171,68 @@ impl AutomationSource for FixtureSettings {
             draft.what.clear();
             rules.push(draft);
         }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn create_rule_draft(
+        &self,
+        _request_id: &str,
+        name: &str,
+        project: Option<u64>,
+        draft: &RuleDraft,
+        zone: &str,
+        placement: &orbist_engine::desktop::RulePlacement,
+        fallback_to_auto: bool,
+    ) -> Result<usize, String> {
+        orbist_trace::skip!("In-memory automation draft creation");
+        self.create_rule_calls.set(self.create_rule_calls.get() + 1);
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err("Name is required".to_owned());
+        }
+        if let Some(error) = self.create_rule_error.borrow_mut().take() {
+            return Err(error);
+        }
+        let mut rules = self.rules.borrow_mut();
+        rules.push(Rule {
+            name: trimmed.to_owned(),
+            project_id: project,
+            project: self
+                .projects
+                .borrow()
+                .iter()
+                .find(|p| Some(p.id) == project)
+                .map_or_default(|p| p.project.name.clone()),
+            when: draft.when.clone(),
+            what: draft.what.clone(),
+            only_if: draft.only_if.clone(),
+            next_run: draft.when.clone(),
+            approved: None,
+            paused: false,
+            icon: "clock",
+            minutes: draft.minutes,
+            zone: zone.to_owned(),
+            placement: placement.clone(),
+            fallback_to_auto,
+        });
+        Ok(rules.len() - 1)
+    }
+    fn set_rule_placement(
+        &self,
+        index: usize,
+        placement: &orbist_engine::desktop::RulePlacement,
+        fallback_to_auto: bool,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("In-memory rule placement update clears approval");
+        let mut rules = self.rules.borrow_mut();
+        let Some(rule) = rules.get_mut(index) else {
+            return Err("No such rule".to_owned());
+        };
+        if rule.placement != *placement || rule.fallback_to_auto != fallback_to_auto {
+            rule.placement = placement.clone();
+            rule.fallback_to_auto = fallback_to_auto;
+            rule.approved = None;
+        }
+        Ok(())
     }
     fn pause_rule(&self, index: usize, paused: bool) {
         orbist_trace::skip!("In-memory pause sample");
@@ -2191,6 +2276,7 @@ impl AutomationSource for FixtureSettings {
         }
     }
     fn choose_rule(&self, index: usize, choice: &RuleChoice) {
+        orbist_trace::skip!("Fixture form edits are in memory only");
         if let Some(rule) = self.rules.borrow_mut().get_mut(index) {
             match choice {
                 RuleChoice::Frequency(frequency) => {
@@ -2198,7 +2284,15 @@ impl AutomationSource for FixtureSettings {
                     rule.when = format!("{frequency} at {time}");
                 }
                 RuleChoice::Zone(zone) => zone.clone_into(&mut rule.zone),
-                RuleChoice::Project(project) => project.clone_into(&mut rule.project),
+                RuleChoice::Project(id, project) => {
+                    rule.project_id = Some(*id);
+                    project.clone_into(&mut rule.project);
+                    rule.approved = None;
+                    if !self.rule_pin_fits(Some(*id), &rule.placement) {
+                        rule.placement = orbist_engine::desktop::RulePlacement::Auto;
+                        rule.fallback_to_auto = false;
+                    }
+                }
             }
         }
     }
@@ -2209,7 +2303,12 @@ impl AutomationSource for FixtureSettings {
         }
     }
     fn history(&self, index: usize) -> Vec<(String, String)> {
+        orbist_trace::skip!("Fixture history includes a held occurrence for retry");
         match self.rules.borrow().get(index) {
+            Some(rule) if rule.name == "Dependency sweep" => vec![(
+                "Dec 14".to_owned(),
+                "Waiting for studio-mac: offline".to_owned(),
+            )],
             Some(rule) if rule.approved.is_some() => vec![
                 ("Dec 14".to_owned(), "Ran, opened one card".to_owned()),
                 ("Dec 13".to_owned(), "Skipped, nothing new".to_owned()),

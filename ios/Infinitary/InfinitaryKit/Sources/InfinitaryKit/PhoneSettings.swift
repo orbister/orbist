@@ -162,6 +162,13 @@ import Observation
         answers[.automations]?["rules"].list.first { $0["id"].text == id }
     }
 
+    public func automationPlacement(_ id: String) -> String? {
+        guard let target = savedRule(id)?["placement"] else { return nil }
+        if target["kind"].text == "auto" { return PhoneMessages.settingsReasoningAuto() }
+        guard target["kind"].text == "pinned" else { return nil }
+        return ["device", "harness", "account", "model"].compactMap { target[$0].text }.joined(separator: " · ")
+    }
+
     private func buildRule() {
         guard let ruleID else { return }
         // A rule deleted on the computer leaves its page.

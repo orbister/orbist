@@ -688,6 +688,35 @@ fn picker_edits_only_the_selected_worker(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn automation_pin_survives_switching_the_settings_device(cx: &mut TestAppContext) {
+    use orbist_desktop::sources::AutomationSource;
+    use orbist_engine::desktop::RulePlacement;
+
+    let folder = tempfile::tempdir().unwrap();
+    let served = Served::new(folder.path(), Programs::none());
+    let _fleet = enroll(&served);
+    served.create_rule();
+    served.settle();
+    let pin = RulePlacement::Pinned {
+        device: "retired".into(),
+        harness: "codex".into(),
+        account: None,
+        model: None,
+    };
+    served.set_rule_placement(0, &pin, false).unwrap();
+    let (shell, cx) = window(cx, &served);
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::Intelligence);
+    click(cx, "Device");
+    click(cx, "Device: studio");
+    assert_seen(cx, &["Editing studio"]);
+    show_settings(&shell, cx, SettingsTab::AutomationRule(0));
+    assert!(!seen(cx, "Device"));
+    assert_seen(cx, &["Auto (let Orbist decide), off"]);
+    assert_eq!(served.rules()[0].placement, pin);
+}
+
+#[gpui::test]
 fn panels_keep_local_controls_while_a_worker_is_selected(cx: &mut TestAppContext) {
     orbist_trace::skip!("Verify panel layout stays on this desktop");
     let folder = tempfile::tempdir().unwrap();

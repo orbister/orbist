@@ -1,6 +1,7 @@
 mod appearance;
 pub(super) use appearance::ThemeBuilder;
 mod automation;
+pub use automation::localize_history_note;
 pub(super) mod cloud;
 mod devices;
 mod fleet;
@@ -388,6 +389,7 @@ pub fn item(
     intent: Intent,
     cx: &mut Context<Shell>,
 ) -> Stateful<Div> {
+    let text = text.into();
     act(label, intent, cx)
         .justify_start()
         .h(px(30.0))
@@ -395,7 +397,14 @@ pub fn item(
         .gap(px(10.0))
         .text_size(size_of(13.0))
         .child(icon(glyph, 14.0, theme::muted()))
-        .child(div().flex_1().child(text.into()))
+        .child(
+            div()
+                .flex_1()
+                .when_some(super::probe::text(&text), |el, name| {
+                    el.debug_selector(move || name)
+                })
+                .child(text),
+        )
 }
 
 pub fn dropdown(

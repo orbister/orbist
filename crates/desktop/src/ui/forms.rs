@@ -16,9 +16,11 @@ pub struct Forms {
     pub search: Entity<InputState>,
     pub key_search: Entity<InputState>,
     pub settings_search: Entity<InputState>,
+    pub rule_name: Entity<InputState>,
     pub what: Entity<InputState>,
     pub only_if: Entity<InputState>,
     pub time: Entity<InputState>,
+    pub zone_search: Entity<InputState>,
     pub minutes: Entity<InputState>,
     pub base: Entity<InputState>,
     pub account_value: Entity<InputState>,
@@ -71,9 +73,11 @@ impl Forms {
             search: input(tr!("Search automations"), false),
             key_search: input(tr!("Search keys"), false),
             settings_search: input(tr!("Find a setting"), false),
+            rule_name: input(tr!("Automation name"), false),
             what: input(tr!("What should happen"), false),
             only_if: input(tr!("Optional condition"), false),
             time: input("08:30", false),
+            zone_search: input(tr!("Search time zones"), false),
             minutes: input("30", false),
             base: input("https://example.com/v1", false),
             account_value: input("", false),
@@ -170,6 +174,24 @@ impl Forms {
                 }
             },
         ));
+        subscriptions.push(
+            cx.subscribe_in(&self.zone_search, window, |_, _, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
+        );
+        subscriptions.push(
+            cx.subscribe_in(&self.what, window, |shell, input, event, _, cx| {
+                if matches!(event, InputEvent::Change)
+                    && !input.read(cx).value().trim().is_empty()
+                    && let Some(draft) = &mut shell.pages.rule.draft
+                    && draft.what_error.take().is_some()
+                {
+                    cx.notify();
+                }
+            }),
+        );
         subscriptions.extend(
             [&self.what, &self.only_if, &self.time, &self.minutes].map(|field| {
                 cx.subscribe_in(field, window, |shell, _, event, window, cx| {
@@ -236,6 +258,8 @@ fn rule_preview(draft: &RuleDraft, zone: &str, now: u64) -> String {
             minutes: draft.minutes,
             zone: zone.to_owned(),
             approved: None,
+            placement: orbist_engine::desktop::RulePlacement::Auto,
+            fallback_to_auto: false,
         };
         let runs = orbist_engine::desktop::next_runs(&rule, now, 3);
         if runs.is_empty() {
@@ -380,11 +404,14 @@ impl Shell {
                 Some(Intent::Store(*index, draft))
             }
             Intent::TurnOn(index) => {
+                let rule = self.sources().rules().into_iter().nth(*index)?;
+                if !rule.can_turn_on() {
+                    return None;
+                }
                 let (draft, dirty) = self.rule_draft(*index, cx)?;
                 if dirty {
                     return Some(Intent::Store(*index, draft));
                 }
-                let rule = self.sources().rules().into_iter().nth(*index)?;
                 Some(Intent::Approve(*index, rule.declared()))
             }
             _ => None,
@@ -510,7 +537,7 @@ impl Shell {
             return;
         }
         match (self.pages.tab, key) {
-            (SettingsTab::Automation, "n") => self.run_setting(&Intent::CreateRule, window, cx),
+            (SettingsTab::Automation, "n") => self.run_setting(&Intent::NewRuleDraft, window, cx),
             (SettingsTab::Automation, "/") => {
                 self.forms
                     .search

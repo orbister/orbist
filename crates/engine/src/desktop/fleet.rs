@@ -27,7 +27,9 @@ use orbist_routing::{
 use orbist_store::Change;
 use serde::{Deserialize, Serialize};
 
-use super::{Journal, Run, RunState, Turn, host, projects, records};
+use super::{
+    Journal, PinnedTargetState, RulePlacement, Run, RunState, Turn, host, projects, records,
+};
 use crate::{
     execution, journal,
     personal_cloud::{
@@ -250,7 +252,7 @@ pub(super) fn routing_mode(mode: Participation, settings: &DeviceSettings) -> Pa
     }
 }
 
-fn workers(home: &Coordinator, now: u64) -> Result<Vec<fleet::Worker>, ReplicaError> {
+pub(super) fn workers(home: &Coordinator, now: u64) -> Result<Vec<fleet::Worker>, ReplicaError> {
     orbist_trace::skip!("Read-only assembly of worker view rows from the coordinator");
     let mut workers = Vec::new();
     for (node, profiles, observed, capacity) in home.worker_profiles() {
@@ -296,6 +298,10 @@ fn workers(home: &Coordinator, now: u64) -> Result<Vec<fleet::Worker>, ReplicaEr
                 .map(|p| p.project)
                 .collect::<BTreeSet<_>>()
                 .into_iter()
+                .collect(),
+            rule_agents: profiles
+                .iter()
+                .map(|p| (p.project, p.driver.clone(), p.account.clone()))
                 .collect(),
             last_contact_ms: status.last_seen.0,
             observed_ms: observed,
@@ -574,23 +580,498 @@ pub(super) fn parent_hold(
     Ok(None)
 }
 
+pub type RuleAgent = (String, String, String, String);
+
+pub fn rule_agents(home: &Coordinator, project: u64) -> Result<Vec<RuleAgent>, ReplicaError> {
+    orbist_trace::skip!("Read-only list of paired profiles for the rule editor");
+    let id = ProjectId(project);
+    let Some(folder) = project_folder(home, id)? else {
+        return Ok(Vec::new());
+    };
+    let Ok(repo) = work::repository_identity(&folder) else {
+        return Ok(Vec::new());
+    };
+    if work::local_folder(home, id)? || !work::project_enabled(home, id)? {
+        return Ok(Vec::new());
+    }
+    let mut agents = Vec::new();
+    for (node, profiles, _, _) in home.worker_profiles() {
+        for profile in profiles {
+            if profile.project == project && profile.repository == repo {
+                agents.push((
+                    node.0.clone(),
+                    home.member_name(node).unwrap_or(&node.0).to_owned(),
+                    profile.driver.clone(),
+                    profile.account.clone(),
+                ));
+            }
+        }
+    }
+    Ok(agents)
+}
+
+fn rule_profile<'a>(
+    home: &'a Coordinator,
+    worker: &fleet::Worker,
+    project: ProjectId,
+    repository: &str,
+    pin: &RulePlacement,
+    now: u64,
+) -> Result<Result<&'a Profile, PinnedTargetState>, ReplicaError> {
+    orbist_trace::skip!("Read only the worker's approved profiles, leases, scope and quota");
+    let RulePlacement::Pinned {
+        harness,
+        account,
+        model,
+        ..
+    } = pin
+    else {
+        return Ok(Err(PinnedTargetState::Unavailable));
+    };
+    let mut reason = PinnedTargetState::Unavailable;
+    let profiles = home
+        .worker_profiles()
+        .filter(|(node, _, _, _)| *node == &worker.id)
+        .flat_map(|(_, profiles, _, _)| profiles);
+    for profile in profiles {
+        if profile.project != project.0
+            || profile.repository != repository
+            || profile.driver != *harness
+            || account.as_ref().is_some_and(|id| *id != profile.account)
+            || model.is_some()
+        {
+            continue;
+        }
+        match account_blocker(home, worker, profile, now)? {
+            None => return Ok(Ok(profile)),
+            Some(blocker) => reason = blocker,
+        }
+    }
+    Ok(Err(reason))
+}
+
+fn account_blocker(
+    home: &Coordinator,
+    worker: &fleet::Worker,
+    profile: &Profile,
+    now: u64,
+) -> Result<Option<PinnedTargetState>, ReplicaError> {
+    orbist_trace::skip!("Inspect leases, scope and quota without charging the selected account");
+    let id = &profile.account;
+    let preview = execution::account_preview(home, id)?;
+    if execution::lease(&preview, id)?
+        .is_some_and(|lease| lease.holder != worker.id.0 && lease.holder != worker.name)
+        || journal::get::<Vec<String>>(home, &format!("use-on/{id}"))?
+            .is_some_and(|allowed| !allowed.contains(&profile.project.to_string()))
+    {
+        return Ok(Some(PinnedTargetState::Unavailable));
+    }
+    if !execution::available(&preview, id, &profile.driver, now / 1000)?
+        || matches!(
+            execution::allowance(&preview, id)?,
+            execution::Allowance::Fresh(0) | execution::Allowance::Stale(_)
+        )
+    {
+        return Ok(Some(PinnedTargetState::OutOfQuota));
+    }
+    Ok(None)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TargetLiveness {
+    Missing,
+    Revoked,
+    Offline,
+    Online,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TargetPolicy {
+    Paused,
+    Workload,
+    Automatic,
+    ExplicitOnly,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum WorkerAvailability {
+    Missing,
+    Full,
+    Blocked,
+    Available,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct RuleTargetInput {
+    pub liveness: TargetLiveness,
+    pub policy: TargetPolicy,
+    pub worker: WorkerAvailability,
+    pub project_ready: bool,
+    pub profile_error: Option<PinnedTargetState>,
+}
+
+pub(super) fn classify_rule_target(input: RuleTargetInput) -> PinnedTargetState {
+    use PinnedTargetState as State;
+    orbist_trace::skip!("Pure worker target classification shared with the bounded proof");
+    if matches!(
+        input.liveness,
+        TargetLiveness::Missing | TargetLiveness::Revoked
+    ) {
+        return State::Removed;
+    }
+    match input.policy {
+        TargetPolicy::Paused => return State::Paused,
+        TargetPolicy::Workload => return State::Workload,
+        TargetPolicy::Automatic | TargetPolicy::ExplicitOnly => {}
+    }
+    if input.liveness == TargetLiveness::Offline {
+        return State::Offline;
+    }
+    match input.worker {
+        WorkerAvailability::Missing | WorkerAvailability::Blocked => return State::Unavailable,
+        WorkerAvailability::Full => return State::Workload,
+        WorkerAvailability::Available => {}
+    }
+    if !input.project_ready {
+        return State::Unavailable;
+    }
+    if let Some(reason) = input.profile_error {
+        return reason;
+    }
+    if input.policy == TargetPolicy::ExplicitOnly {
+        State::ExplicitOnly
+    } else {
+        State::Ready
+    }
+}
+
+fn queued_blocker(
+    home: &Coordinator,
+    worker: &fleet::Worker,
+    account: &str,
+) -> Result<Option<PinnedTargetState>, ReplicaError> {
+    orbist_trace::skip!("Read pending rule reservations before admitting another task");
+    let mut slots = 0;
+    let mut quota = 0;
+    for run in super::runs(home)?
+        .into_iter()
+        .filter(|run| run.state == RunState::Waiting)
+    {
+        if let Some(RulePlacement::Pinned {
+            device,
+            account: reserved,
+            ..
+        }) = journal::get(home, &format!("desktop/rule-placement/{}", run.task))?
+            && device == worker.id.0
+        {
+            slots += 1;
+            if reserved.as_deref().is_none_or(|id| id == account) {
+                quota += 1;
+            }
+        }
+    }
+    if slots >= worker.free_slots {
+        return Ok(Some(PinnedTargetState::Workload));
+    }
+    let preview = execution::account_preview(home, account)?;
+    Ok(matches!(execution::allowance(&preview, account)?, execution::Allowance::Fresh(left) if left <= quota).then_some(PinnedTargetState::OutOfQuota))
+}
+
+pub(super) fn rule_target(
+    home: &Coordinator,
+    node: &NodeKey,
+    project: Option<ProjectId>,
+    placement: &RulePlacement,
+    admitting: bool,
+    now: u64,
+) -> Result<PinnedTargetState, ReplicaError> {
+    use PinnedTargetState as State;
+    orbist_trace::skip!("Read-only worker admission shared by simulation and scheduled dispatch");
+    let Some(status) = home.status(node, Timestamp(now)) else {
+        return Ok(classify_rule_target(RuleTargetInput {
+            liveness: TargetLiveness::Missing,
+            policy: TargetPolicy::Automatic,
+            worker: WorkerAvailability::Missing,
+            project_ready: false,
+            profile_error: None,
+        }));
+    };
+    let liveness = match status.liveness {
+        Liveness::Revoked => TargetLiveness::Revoked,
+        Liveness::Offline => TargetLiveness::Offline,
+        Liveness::Online => TargetLiveness::Online,
+    };
+    let revoked = liveness == TargetLiveness::Revoked;
+    let paused = !revoked && participation(home, node)? == Participation::Paused;
+    let destination_blocked = !revoked && execution::check_destination(home, node).is_err();
+    let rule_blocked =
+        !revoked && !paused && !destination_blocked && super::machine::rule_blocked(home, node)?;
+    let worker = if !revoked
+        && !paused
+        && !destination_blocked
+        && !rule_blocked
+        && liveness != TargetLiveness::Offline
+    {
+        workers(home, now)?.into_iter().find(|w| w.id == *node)
+    } else {
+        None
+    };
+    let policy = if paused || destination_blocked {
+        TargetPolicy::Paused
+    } else if rule_blocked {
+        TargetPolicy::Workload
+    } else if worker
+        .as_ref()
+        .is_some_and(|w| w.mode == Participation::ExplicitOnly)
+    {
+        TargetPolicy::ExplicitOnly
+    } else {
+        TargetPolicy::Automatic
+    };
+    let worker_availability = match &worker {
+        None => WorkerAvailability::Missing,
+        Some(w) if w.reason.is_some() && w.free_slots == 0 => WorkerAvailability::Full,
+        Some(w) if w.reason.is_some() => WorkerAvailability::Blocked,
+        Some(_) => WorkerAvailability::Available,
+    };
+    let mut project_ready = false;
+    let mut profile_error = None;
+    if let Some(worker) = &worker
+        && worker_availability == WorkerAvailability::Available
+        && let Some(project) = project
+        && let Some(folder) = project_folder(home, project)?
+        && let Ok(repository) = work::repository_identity(&folder)
+        && work::project_enabled(home, project)?
+        && !work::local_folder(home, project)?
+    {
+        project_ready = true;
+        profile_error = if matches!(placement, RulePlacement::Auto) {
+            let mut unavailable = Some(State::Unavailable);
+            for profile in home
+                .worker_profiles()
+                .filter(|(id, ..)| *id == node)
+                .flat_map(|(_, profiles, ..)| profiles)
+                .filter(|p| p.project == project.0 && p.repository == repository)
+            {
+                unavailable = account_blocker(home, worker, profile, now)?;
+                if unavailable.is_none() {
+                    break;
+                }
+            }
+            unavailable
+        } else {
+            match rule_profile(home, worker, project, &repository, placement, now)? {
+                Ok(profile) if admitting => queued_blocker(home, worker, &profile.account)?,
+                Ok(_) => None,
+                Err(state) => Some(state),
+            }
+        };
+    }
+    Ok(classify_rule_target(RuleTargetInput {
+        liveness,
+        policy,
+        worker: worker_availability,
+        project_ready,
+        profile_error,
+    }))
+}
+
+#[allow(unexpected_cfgs)]
+mod rule_target_proof {
+    #[cfg(kani)]
+    #[kani::proof]
+    fn rule_target_never_admits_ineligible_worker() {
+        use super::{
+            PinnedTargetState as State, RuleTargetInput, TargetLiveness, TargetPolicy,
+            WorkerAvailability, classify_rule_target,
+        };
+        orbist_trace::skip!("Bounded proof of independent worker-target safety invariants");
+        let liveness = match kani::any::<u8>() {
+            0 => TargetLiveness::Missing,
+            1 => TargetLiveness::Revoked,
+            2 => TargetLiveness::Offline,
+            _ => TargetLiveness::Online,
+        };
+        let policy = match kani::any::<u8>() {
+            0 => TargetPolicy::Paused,
+            1 => TargetPolicy::Workload,
+            2 => TargetPolicy::ExplicitOnly,
+            _ => TargetPolicy::Automatic,
+        };
+        let worker = match kani::any::<u8>() {
+            0 => WorkerAvailability::Missing,
+            1 => WorkerAvailability::Full,
+            2 => WorkerAvailability::Blocked,
+            _ => WorkerAvailability::Available,
+        };
+        let profile_error = match kani::any::<u8>() {
+            0 => None,
+            1 => Some(State::OutOfQuota),
+            2 => Some(State::Unavailable),
+            3 => Some(State::Paused),
+            4 => Some(State::Workload),
+            5 => Some(State::Offline),
+            _ => Some(State::Removed),
+        };
+        let input = RuleTargetInput {
+            liveness,
+            policy,
+            worker,
+            project_ready: kani::any(),
+            profile_error,
+        };
+        let result = classify_rule_target(input);
+        let ineligible = input.liveness != TargetLiveness::Online
+            || matches!(input.policy, TargetPolicy::Paused | TargetPolicy::Workload)
+            || input.worker != WorkerAvailability::Available
+            || !input.project_ready
+            || input.profile_error.is_some();
+        if ineligible {
+            assert!(!matches!(result, State::Ready | State::ExplicitOnly));
+        }
+        if matches!(
+            input.liveness,
+            TargetLiveness::Missing | TargetLiveness::Revoked
+        ) {
+            assert!(result == State::Removed);
+        }
+        if input.liveness != TargetLiveness::Missing
+            && input.liveness != TargetLiveness::Revoked
+            && input.policy == TargetPolicy::Paused
+        {
+            assert!(result == State::Paused);
+        }
+        if result == State::Ready {
+            assert!(input.policy == TargetPolicy::Automatic);
+        }
+        if result == State::ExplicitOnly {
+            assert!(input.policy == TargetPolicy::ExplicitOnly);
+        }
+    }
+}
+
+#[cfg(test)]
+mod rule_target_tests {
+    use super::{
+        PinnedTargetState as State, RuleTargetInput, TargetLiveness, TargetPolicy,
+        WorkerAvailability, classify_rule_target,
+    };
+
+    #[test]
+    fn classify_rule_target_satisfies_safety_invariants() {
+        orbist_trace::skip!("Exhaustive unit check matching the bounded proof invariants");
+        let livenesses = [
+            TargetLiveness::Missing,
+            TargetLiveness::Revoked,
+            TargetLiveness::Offline,
+            TargetLiveness::Online,
+        ];
+        let policies = [
+            TargetPolicy::Paused,
+            TargetPolicy::Workload,
+            TargetPolicy::Automatic,
+            TargetPolicy::ExplicitOnly,
+        ];
+        let workers = [
+            WorkerAvailability::Missing,
+            WorkerAvailability::Full,
+            WorkerAvailability::Blocked,
+            WorkerAvailability::Available,
+        ];
+        let errors = [
+            None,
+            Some(State::OutOfQuota),
+            Some(State::Unavailable),
+            Some(State::Paused),
+            Some(State::Workload),
+            Some(State::Offline),
+            Some(State::Removed),
+        ];
+        for liveness in livenesses {
+            for policy in policies {
+                for worker in workers {
+                    for project_ready in [false, true] {
+                        for profile_error in errors {
+                            let input = RuleTargetInput {
+                                liveness,
+                                policy,
+                                worker,
+                                project_ready,
+                                profile_error,
+                            };
+                            let result = classify_rule_target(input);
+                            let ineligible = input.liveness != TargetLiveness::Online
+                                || matches!(
+                                    input.policy,
+                                    TargetPolicy::Paused | TargetPolicy::Workload
+                                )
+                                || input.worker != WorkerAvailability::Available
+                                || !input.project_ready
+                                || input.profile_error.is_some();
+                            if ineligible {
+                                assert!(!matches!(result, State::Ready | State::ExplicitOnly));
+                            }
+                            if matches!(
+                                input.liveness,
+                                TargetLiveness::Missing | TargetLiveness::Revoked
+                            ) {
+                                assert_eq!(result, State::Removed);
+                            }
+                            if input.liveness != TargetLiveness::Missing
+                                && input.liveness != TargetLiveness::Revoked
+                                && input.policy == TargetPolicy::Paused
+                            {
+                                assert_eq!(result, State::Paused);
+                            }
+                            if result == State::Ready {
+                                assert_eq!(input.policy, TargetPolicy::Automatic);
+                            }
+                            if result == State::ExplicitOnly {
+                                assert_eq!(input.policy, TargetPolicy::ExplicitOnly);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn worker_candidate<'a>(
     home: &'a Coordinator,
     worker: &fleet::Worker,
     project: ProjectId,
     repo: &str,
     mode: &str,
+    fallback_at: Option<u64>,
 ) -> Result<Option<&'a Profile>, ReplicaError> {
-    orbist_trace::skip!("Read the worker's acknowledged account preference");
+    orbist_trace::skip!(
+        "Read the worker's acknowledged account preference and recheck fallback quota"
+    );
     let settings = home.device_settings(&worker.id)?;
-    Ok(home
+    let Some((_, profiles, _, _)) = home
         .worker_profiles()
         .find(|(node, _, _, _)| *node == &worker.id)
-        .and_then(|(_, profiles, _, _)| candidate(profiles, &settings, project, repo, mode)))
+    else {
+        return Ok(None);
+    };
+    if let Some(now) = fallback_at {
+        let mut eligible = Vec::new();
+        for profile in profiles {
+            if profile.project == project.0
+                && profile.repository == repo
+                && account_blocker(home, worker, profile, now)?.is_none()
+            {
+                eligible.push(profile);
+            }
+        }
+        return Ok(candidate(eligible, &settings, project, repo, mode));
+    }
+    Ok(candidate(profiles, &settings, project, repo, mode))
 }
 
 fn candidate<'a>(
-    profiles: &'a [Profile],
+    profiles: impl IntoIterator<Item = &'a Profile>,
     settings: &DeviceSettings,
     project: ProjectId,
     repo: &str,
@@ -603,7 +1084,7 @@ fn candidate<'a>(
         .get(&SettingKey::Reference)
         .and_then(|value| value.reference());
     profiles
-        .iter()
+        .into_iter()
         .filter(|p| {
             p.project == project.0
                 && p.repository == repo
@@ -714,7 +1195,7 @@ fn missing_candidate_reason(
     )
 }
 
-fn candidates(
+pub(super) fn candidates(
     home: &mut Coordinator,
     now: u64,
     task: &str,
@@ -769,6 +1250,7 @@ fn leased_elsewhere(
         .is_some_and(|holder| *holder != worker.id.0 && *holder != worker.name)
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn place(
     home: &mut Coordinator,
     run: &Run,
@@ -782,24 +1264,85 @@ pub(super) fn place(
     let Some(task) = super::task_of(home, &run.task)? else {
         return Ok(false);
     };
+    let mut rule_pin = journal::get::<super::RulePlacement>(
+        home,
+        &format!("desktop/rule-placement/{}", run.task),
+    )?;
+    if let (Some(pin @ RulePlacement::Pinned { device, .. }), NavigationTarget::Project(project)) =
+        (&rule_pin, &task.target)
+        && let Some((id, occurrence)) =
+            journal::get::<(u64, String)>(home, &format!("desktop/rule-fallback/{}", run.task))?
+    {
+        let target_state = rule_target(
+            home,
+            &NodeKey(device.clone()),
+            Some(*project),
+            pin,
+            false,
+            now,
+        )?;
+        let decision = super::decide_rule_placement(&super::RulePlacementInput {
+            rule_placement: pin,
+            fallback_to_auto: true,
+            project_pinned: placement(home, *project)? != Placement::Auto,
+            target_state,
+        });
+        match &decision {
+            super::RulePlacementDecision::Hold { reason } => return hold(home, run, reason),
+            super::RulePlacementDecision::FollowProjectPin { note }
+            | super::RulePlacementDecision::RunAuto { note } => {
+                let key = super::runner::run_key(id, &occurrence);
+                let mut history: super::RuleRun =
+                    journal::get(home, &key)?.ok_or(ReplicaError::Contested)?;
+                history.note.clone_from(note);
+                history.reason = Some(decision.structured_reason());
+                rule_pin = Some(RulePlacement::Auto);
+                home.commit_with(
+                    None,
+                    &[
+                        journal::put(key, &history)?,
+                        journal::put(
+                            format!("desktop/rule-placement/{}", run.task),
+                            &RulePlacement::Auto,
+                        )?,
+                    ],
+                )
+                .map_err(|_| ReplicaError::Unreplicated)?;
+            }
+            super::RulePlacementDecision::RunPinned { .. } => {}
+        }
+    }
+    let pinned_rule = rule_pin
+        .as_ref()
+        .filter(|pin| matches!(pin, RulePlacement::Pinned { .. }));
     let NavigationTarget::Project(project) = task.target else {
-        return Ok(false);
+        return if pinned_rule.is_some() {
+            hold(home, run, "A pinned worker requires a Git project.")
+        } else {
+            Ok(false)
+        };
     };
-    let choice = placement(home, project)?;
-    let required =
-        journal::get::<Vec<String>>(home, &format!("desktop/rule-actions/{}", run.task))?
-            .unwrap_or_default();
-    let actions = required.iter().map(String::as_str).collect::<Vec<_>>();
-    if !super::runner::supported(home, Some(project.0), &actions)? {
-        return hold(home, run, "This automation requires an unavailable action.");
-    }
-    if matches!(choice, Placement::Here) || work::local_folder(home, project)? {
-        return Ok(false);
-    }
+    let choice = match &rule_pin {
+        Some(RulePlacement::Pinned { device, .. }) => Placement::Worker(NodeKey(device.clone())),
+        Some(RulePlacement::Auto) | None => placement(home, project)?,
+    };
     let pin = match &choice {
         Placement::Worker(node) => Some(node),
         _ => None,
     };
+    let required =
+        journal::get::<Vec<String>>(home, &format!("desktop/rule-actions/{}", run.task))?
+            .unwrap_or_default();
+    let actions = required.iter().map(String::as_str).collect::<Vec<_>>();
+    if !super::runner::supported_on(home, &actions, pin) {
+        return hold(home, run, "This automation requires an unavailable action.");
+    }
+    if matches!(choice, Placement::Here) || work::local_folder(home, project)? {
+        if pinned_rule.is_some() {
+            return hold(home, run, "A pinned worker requires a Git project.");
+        }
+        return Ok(false);
+    }
     if pin.is_none() && (local_ready || home.worker_profiles().next().is_none()) {
         return Ok(false);
     }
@@ -841,7 +1384,22 @@ pub(super) fn place(
             ));
             continue;
         }
-        if let Some(profile) = worker_candidate(home, worker, project, &repository, &mode)? {
+        let candidate = if let Some(rule) = pinned_rule {
+            let Ok(profile) = rule_profile(home, worker, project, &repository, rule, now)? else {
+                return hold(home, run, "Waiting for the pinned agent or account.");
+            };
+            Some(profile)
+        } else {
+            worker_candidate(
+                home,
+                worker,
+                project,
+                &repository,
+                &mode,
+                rule_pin.as_ref().map(|_| now),
+            )?
+        };
+        if let Some(profile) = candidate {
             if leased_elsewhere(&holders, profile, worker) {
                 if pin.is_some() {
                     return hold(home, run, LEASE_HELD_ELSEWHERE);
