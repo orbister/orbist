@@ -174,3 +174,70 @@ fn refuse_untrusted_package() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn disabling_a_skill_updates_the_legacy_runbook_enabled_field() -> Result<()> {
+    use orbist_domain::projects::ProjectId;
+    use orbist_engine::work;
+    use orbist_fleet::Coordinator;
+    use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
+
+    let dir = tempfile::tempdir()?;
+    let data = dir.path().join("data");
+    let store = Store::open(&dir.path().join("orbist.redb"))?;
+    let identity = PeerIdentity {
+        node_key: NodeKey("compat-runbook".to_owned()),
+        tailnet_id: TailnetId("tailnet".to_owned()),
+        device_name: "home".to_owned(),
+    };
+    let mut home = Coordinator::restore(identity, ([100, 64, 0, 1], 4100).into(), store)?;
+    let project = ProjectId(7);
+
+    work::save_runbook(&mut home, ProjectId(0), "Personal check", "1. ls")?;
+    work::save_runbook(&mut home, project, "First check", "1. pwd")?;
+    work::save_runbook(&mut home, project, "First-check", "1. stat Cargo.toml")?;
+    work::migrate_runbooks(&mut home, &data)?;
+
+    let personal_skills = work::list_skills(&home, &data, None)?;
+    let personal = personal_skills
+        .iter()
+        .find(|s| s.name == "Personal check")
+        .ok_or("missing migrated personal skill")?;
+    work::toggle_skill(&mut home, 0, &personal.slug, false)?;
+
+    let project_skills = work::list_skills(&home, &data, Some(project.0))?;
+    let first = project_skills
+        .iter()
+        .find(|s| s.name == "First check")
+        .ok_or("missing First check")?;
+    let second = project_skills
+        .iter()
+        .find(|s| s.name == "First-check")
+        .ok_or("missing First-check")?;
+    work::toggle_skill(&mut home, project.0, &first.slug, false)?;
+    work::toggle_skill(&mut home, 0, "Rigor levels", false)?;
+
+    let read_legacy = |home: &Coordinator, key: &str| -> Result<work::Runbook> {
+        let record = home
+            .lookup(orbist_store::Scope::Engine, key)?
+            .ok_or_else(|| format!("missing legacy record {key}"))?;
+        Ok(serde_json::from_value(record.value)?)
+    };
+
+    let legacy_personal = read_legacy(&home, "runbook/0/Personal check")?;
+    assert!(!legacy_personal.enabled);
+
+    let legacy_first = read_legacy(&home, "runbook/7/First check")?;
+    let legacy_second = read_legacy(&home, "runbook/7/First-check")?;
+    assert!(!legacy_first.enabled);
+    assert!(legacy_second.enabled, "collision sibling must stay enabled");
+
+    let legacy_built_in = read_legacy(&home, "runbook/0/Rigor levels")?;
+    assert!(!legacy_built_in.enabled);
+
+    work::toggle_skill(&mut home, project.0, &second.slug, false)?;
+    work::toggle_skill(&mut home, project.0, &first.slug, true)?;
+    let reenabled = read_legacy(&home, "runbook/7/First check")?;
+    assert!(reenabled.enabled);
+    Ok(())
+}
