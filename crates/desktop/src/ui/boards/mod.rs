@@ -240,6 +240,17 @@ pub fn segmented(
         .into_any_element()
 }
 
+fn captioned(caption: &'static str, control: AnyElement) -> gpui::Div {
+    orbist_trace::skip!("Keep a visible caption with the control when rows wrap");
+    div()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(quiet(caption))
+        .child(control)
+}
+
 pub fn field(label: &'static str, state: &Entity<InputState>) -> Stateful<Div> {
     orbist_trace::skip!("Builds a labelled input group with scroll reveal");
     control(label, Role::Group, label)

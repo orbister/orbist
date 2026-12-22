@@ -6,8 +6,8 @@ use gpui::{
 use super::super::Shell;
 use super::super::common::{control, heading, icon, keycap, mono, size_of};
 use super::{
-    Head, act, divided, dropdown, field, item, label, link, outline, quiet, row, section,
-    segmented, switch, titled,
+    Head, act, captioned, divided, dropdown, field, item, label, link, outline, quiet, row,
+    section, segmented, switch, titled,
 };
 use crate::model::Provider;
 use crate::pages::{Intent, PageState, SettingsTab};
@@ -851,7 +851,8 @@ fn account_row(
                         ),
                         12.5,
                     )
-                    .w(px(100.0))
+                    .min_w(size_of(100.0))
+                    .whitespace_nowrap()
                     .flex_none()
                     .into_any_element()
                 }))
@@ -2411,17 +2412,6 @@ fn route(board: &ModelBoard) -> AnyElement {
             .into_any_element()
     }))
     .into_any_element()
-}
-
-fn captioned(caption: &'static str, control: AnyElement) -> gpui::Div {
-    orbist_trace::skip!("Keep a visible caption with the control when rows wrap");
-    div()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .child(quiet(caption))
-        .child(control)
 }
 
 fn simulator(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {

@@ -1036,16 +1036,14 @@ fn pairing(
             SharedString::from("manual-pairing-address"),
             cx,
             |window, cx| {
-                gpui_component::input::InputState::new(window, cx)
-                    .placeholder(tr!("Address (for example 192.168.1.20)"))
+                gpui_component::input::InputState::new(window, cx).placeholder("192.168.1.20")
             },
         );
         let manual_fp = window.use_keyed_state(
             SharedString::from("manual-pairing-fingerprint"),
             cx,
             |window, cx| {
-                gpui_component::input::InputState::new(window, cx)
-                    .placeholder(tr!("Fingerprint from the other computer"))
+                gpui_component::input::InputState::new(window, cx).placeholder("8EFWkwRU…")
             },
         );
         let manual_label = if let Some((_, fp)) = &state.manual_pairing {
@@ -1068,21 +1066,15 @@ fn pairing(
             .px(px(16.0))
             .py(px(12.0))
             .child(div().text_size(size_of(13.0)).child(manual_label))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(8.0))
-                    .child(
-                        super::field(tr!("Address (for example 192.168.1.20)"), &manual_addr)
-                            .flex_1()
-                            .min_w(px(180.0)),
-                    )
-                    .child(
-                        super::field(tr!("Fingerprint from the other computer"), &manual_fp)
-                            .flex_1()
-                            .min_w(px(220.0)),
-                    ),
+            .children(
+                [
+                    (tr!("Address (for example 192.168.1.20)"), &manual_addr),
+                    (tr!("Fingerprint from the other computer"), &manual_fp),
+                ]
+                .into_iter()
+                .map(|(name, input)| {
+                    super::captioned(name, super::field(name, input).into_any_element())
+                }),
             )
             .child(div().flex().flex_wrap().gap(px(8.0)).child(outline(
                 tr!("Confirm manual entry"),
