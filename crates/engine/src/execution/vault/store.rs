@@ -257,7 +257,7 @@ impl Store {
         temp.write_all(bytes).map_err(unavailable)?;
         temp.as_file().sync_all().map_err(unavailable)?;
         temp.persist(self.dir.join(name)).map_err(unavailable)?;
-        Ok(true)
+        Ok(self.synced())
     }
 
     pub(super) fn remove(&self, name: &str) -> Result<(), VaultError> {

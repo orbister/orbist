@@ -413,6 +413,7 @@ fn bring(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
 }
 
 fn locked_notice(unlocked: bool) -> AnyElement {
+    orbist_trace::skip!("Explain locked storage state without exposing credential metadata");
     if unlocked {
         return div().into_any_element();
     }

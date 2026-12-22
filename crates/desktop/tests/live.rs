@@ -3329,7 +3329,7 @@ fn credential_fields_never_become_recovered_composer_drafts(cx: &mut TestAppCont
     let resumed = LiveWorkspace::new(Rc::clone(&first))
         .resume()
         .expect("saved view");
-    assert!(resumed.drafts == [(notes, "resume this thought".to_owned())]);
+    assert_eq!(resumed.drafts, [(notes, "resume this thought".to_owned())]);
     let records = first
         .export_data(&["engine".into()])
         .expect("engine journal")

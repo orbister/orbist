@@ -380,7 +380,9 @@ impl Record {
     }
 
     fn headless(&self, error: &VaultError) -> bool {
-        error.0 == OFFLINE && !matches!(self.authority, Authority::Native) && self.legacy.is_none()
+        error.0 == OFFLINE
+            && !matches!(self.authority, Authority::Native | Authority::Removing)
+            && self.legacy.is_none()
     }
 
     fn mark_native(&self) -> Result<(), VaultError> {
