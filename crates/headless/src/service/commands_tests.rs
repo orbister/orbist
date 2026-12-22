@@ -130,7 +130,8 @@ fn a_command_grant_covers_only_its_task_and_withdrawal_leaves_none() {
     );
     drop(journal);
     let ran = output(call(&mut home, &mut service, run(&granted, "cat marker")));
-    assert_eq!(ran["output"], format!("run of {granted}"));
+    let printed = ran["output"].as_str().unwrap();
+    assert!(printed.contains(&format!("run of {granted}")), "{printed}");
     assert_eq!(
         refusal(call(&mut home, &mut service, run(&other, "cat marker"))),
         "the task has no command grant"

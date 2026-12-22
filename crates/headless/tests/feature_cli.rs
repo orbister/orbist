@@ -195,7 +195,10 @@ fn lessons_commands_history_and_scrubbed_export_work_through_cli() {
         "drop this expired task",
     );
     let other = submit(&mut client, "other", NavigationTarget::Global, "other task");
-    landed(&mut client, &[&pinned, &expired, &other]);
+    landed(
+        &mut client,
+        &[pinned.as_str(), expired.as_str(), other.as_str()],
+    );
 
     let lesson = "check exports before push";
     cli_ok(
@@ -237,6 +240,8 @@ fn check_git_cli(state: &Path, repo: &Path) -> Value {
     let outside = repo.parent().unwrap().join("outside-262");
     let output = format!("--output={}", outside.display());
     let touch = format!("touch {}", planted.display());
+    let upload = format!("--upload-pack={touch}");
+    let (output, touch, upload) = (output.as_str(), touch.as_str(), upload.as_str());
     for (arguments, reason) in [
         (vec!["-c", "core.pager=touch planted", "status"], "is a Git option"),
         (vec!["-C", "/", "status"], "is a Git option"),
@@ -246,11 +251,11 @@ fn check_git_cli(state: &Path, repo: &Path) -> Value {
         (vec!["--config-env=core.pager=HOME", "log"], "is a Git option"),
         (vec!["config", "core.sshCommand", "sh"], "not an allowed subcommand"),
         (vec!["submodule", "foreach", "sh"], "not an allowed subcommand"),
-        (vec!["fetch", &format!("--upload-pack={touch}"), "."], "runs another program"),
-        (vec!["push", "--receive-pack", &touch, "."], "runs another program"),
-        (vec!["push", "--exec", &touch, "."], "runs another program"),
-        (vec!["rebase", "-x", &touch, "HEAD"], "runs another program"),
-        (vec!["log", &output], "writes outside the repository"),
+        (vec!["fetch", upload, "."], "runs another program"),
+        (vec!["push", "--receive-pack", touch, "."], "runs another program"),
+        (vec!["push", "--exec", touch, "."], "runs another program"),
+        (vec!["rebase", "-x", touch, "HEAD"], "runs another program"),
+        (vec!["log", output], "writes outside the repository"),
     ] {
         refused(&git_cli(state, &target, &[], &arguments), reason);
     }
@@ -413,7 +418,7 @@ fn git_artifacts_and_spec_actions_work_through_cli() {
         NavigationTarget::Project(ProjectId(1)),
         "share an artifact and record evidence",
     );
-    landed(&mut client, &[&task]);
+    landed(&mut client, &[task.as_str()]);
 
     check_artifacts(&state, &repo, &task);
     check_spec(&state, &mut client, &repo, &task);
@@ -448,7 +453,7 @@ fn managed_agent(state: &Path, out: &Path) -> String {
             quote(CLI)
         ));
     };
-    for (name, args) in MANAGED {
+    for &(name, args) in MANAGED {
         let args: Vec<String> = args.iter().map(|arg| quote(arg)).collect();
         call(name, format!("{} --state {state}", args.join(" ")));
     }
@@ -473,7 +478,7 @@ fn managed_runs_are_refused_owner_requests_that_the_owner_can_make() {
 
     let task = submit(&mut client, "managed", NavigationTarget::Global, "try owner requests");
     assert_eq!(task, "t1");
-    landed(&mut client, &[&task]);
+    landed(&mut client, &[task.as_str()]);
     assert!(out.join("done").exists());
     for name in MANAGED.iter().map(|(name, _)| *name).chain(["git"]) {
         let code = fs::read_to_string(out.join(format!("{name}.code"))).unwrap();
