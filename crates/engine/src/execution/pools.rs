@@ -28,6 +28,7 @@ pub struct PoolAccount {
 }
 
 impl PoolAccount {
+    #[must_use]
     pub fn sample_cost(&self, model: &str, tokens: u64) -> Option<u64> {
         orbist_trace::skip!("Local estimate only for the model selected when the price was set");
         if model.is_empty() || self.metrics.get("price_model")? != model {
