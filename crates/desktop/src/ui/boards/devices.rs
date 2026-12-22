@@ -948,33 +948,162 @@ fn pairing_countdown(expires_at_ms: u64) -> String {
     tr!("In {m}m {s}s", m = minutes, s = seconds)
 }
 
+fn wrap_line(spoken: String, title: String, text: String) -> Stateful<Div> {
+    orbist_trace::skip!("Pure UI layout helper; callers record state changes");
+    row(spoken).flex_wrap().child(
+        div()
+            .flex_1()
+            .min_w(px(180.0))
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(div().text_size(size_of(13.5)).child(title))
+            .children((!text.is_empty()).then(|| {
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .text_size(size_of(12.0))
+                    .text_color(theme::quiet())
+                    .child(text)
+            })),
+    )
+}
+
 #[allow(clippy::too_many_lines)]
-fn pairing(board: &DeviceBoard, cx: &mut Context<Shell>) -> Option<AnyElement> {
+fn pairing(
+    board: &DeviceBoard,
+    state: &PageState,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> Option<AnyElement> {
     orbist_trace::skip!("Renders device discovery and pairing section");
     let enrollment = board.enrollment?;
     let chosen = enrollment.chosen.map(|profile| profile.explain().0);
-    let line = |spoken: String, title: String, text: String| row(spoken).child(titled(title, text));
+    let line = wrap_line;
     let mut rows: Vec<AnyElement> = Vec::new();
-    for candidate in &board.discovered {
-        let subtitle = format!(
-            "{} · {} · {}",
-            candidate.address,
-            candidate.transport,
-            tr!("Untrusted until authorized")
+    if board.pairing.is_none() {
+        if board.discovered.is_empty() {
+            rows.push(
+                line(
+                    tr!("No computer was found").to_owned(),
+                    tr!("No computer was found").to_owned(),
+                    format!(
+                        "{} {}",
+                        tr!("The network may block discovery, or the other computer may not be started."),
+                        tr!("Run orbist --headless worker --join - on the other computer, or enter its address and fingerprint below.")
+                    ),
+                )
+                .into_any_element(),
+            );
+        } else {
+            let hint = tr!("Confirm the fingerprint on the other computer.");
+            rows.push(
+                line(
+                    hint.to_owned(),
+                    hint.to_owned(),
+                    "orbist --headless worker --join -".into(),
+                )
+                .into_any_element(),
+            );
+            for candidate in &board.discovered {
+                let key = &candidate.fingerprint;
+                let Some(_) = key.get(..12) else { continue };
+                let short = orbist_policy::pairing::group_fingerprint(key, 12);
+                let selected = state.selected_discovered.as_ref() == Some(key);
+                let label = if selected {
+                    tr!("Confirmed {key}", key = short)
+                } else {
+                    tr!("Confirm {key}", key = short)
+                };
+                let subtitle = format!("{} · {}", candidate.address, candidate.transport);
+                rows.push(
+                    line(
+                        format!("{}: {subtitle}", candidate.name),
+                        candidate.name.clone(),
+                        subtitle,
+                    )
+                    .child(outline(
+                        label.clone(),
+                        label,
+                        Intent::SelectDiscovered(key.clone()),
+                        cx,
+                    ))
+                    .into_any_element(),
+                );
+            }
+        }
+        let manual_addr = window.use_keyed_state(
+            SharedString::from("manual-pairing-address"),
+            cx,
+            |window, cx| {
+                gpui_component::input::InputState::new(window, cx)
+                    .placeholder(tr!("Address (for example 192.168.1.20)"))
+            },
         );
-        rows.push(
-            line(
-                format!("{}: {subtitle}", candidate.name),
-                candidate.name.clone(),
-                subtitle,
+        let manual_fp = window.use_keyed_state(
+            SharedString::from("manual-pairing-fingerprint"),
+            cx,
+            |window, cx| {
+                gpui_component::input::InputState::new(window, cx)
+                    .placeholder(tr!("Fingerprint from the other computer"))
+            },
+        );
+        let manual_label = if let Some((_, fp)) = &state.manual_pairing {
+            tr!(
+                "Manual entry confirmed: {key}",
+                key = orbist_policy::pairing::group_fingerprint(fp, 12)
             )
+        } else {
+            tr!("Enter address and fingerprint manually").to_owned()
+        };
+        rows.push(
+            control(
+                SharedString::from("manual-pairing-form"),
+                Role::Group,
+                manual_label.clone(),
+            )
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .px(px(16.0))
+            .py(px(12.0))
+            .child(div().text_size(size_of(13.0)).child(manual_label))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.0))
+                    .child(
+                        super::field(tr!("Address (for example 192.168.1.20)"), &manual_addr)
+                            .flex_1()
+                            .min_w(px(180.0)),
+                    )
+                    .child(
+                        super::field(tr!("Fingerprint from the other computer"), &manual_fp)
+                            .flex_1()
+                            .min_w(px(220.0)),
+                    ),
+            )
+            .child(div().flex().flex_wrap().gap(px(8.0)).child(outline(
+                tr!("Confirm manual entry"),
+                tr!("Confirm manual entry"),
+                Intent::ManualPairing(manual_addr, manual_fp),
+                cx,
+            )))
             .into_any_element(),
         );
     }
     match enrollment.state {
         Pairing::Discovered => {
             rows.extend(Profile::ALL.into_iter().map(|profile| {
-                let (name, text) = profile.explain();
+                let (name, text) = match profile {
+                    Profile::Personal => (tr!("Personal"), tr!("Full access to your projects")),
+                    Profile::Worker => (tr!("Worker"), tr!("Runs crewmates for selected projects")),
+                    Profile::Restricted => (
+                        tr!("Restricted"),
+                        tr!("No secrets or network beyond the task"),
+                    ),
+                };
                 line(format!("{name}: {text}"), name.to_owned(), text.to_owned())
                     .child(outline(
                         tr!("{name}: Choose", name = name),
@@ -986,13 +1115,51 @@ fn pairing(board: &DeviceBoard, cx: &mut Context<Shell>) -> Option<AnyElement> {
             }));
         }
         Pairing::Waiting => {
+            let ended_too_many = board.pairing.as_ref().is_some_and(|pair| {
+                pair.last_error.as_deref() == Some("pairing_too_many_attempts")
+            });
+            let expired = board
+                .pairing
+                .as_ref()
+                .is_some_and(|pair| pair.status == orbist_protocol::fleet::PairingStatus::Expired);
+            if ended_too_many {
+                rows.push(
+                    line(
+                        tr!("Ended after too many attempts. Create a new code.").to_owned(),
+                        tr!("Pairing").to_owned(),
+                        tr!("Ended after too many attempts. Create a new code.").to_owned(),
+                    )
+                    .child(outline(
+                        tr!("New code"),
+                        tr!("New code"),
+                        Intent::Discover,
+                        cx,
+                    ))
+                    .into_any_element(),
+                );
+                return Some(divided(rows).into_any_element());
+            }
+            if expired {
+                rows.push(
+                    line(
+                        tr!("This code has expired").to_owned(),
+                        tr!("Pairing").to_owned(),
+                        tr!("This code has expired").to_owned(),
+                    )
+                    .child(outline(
+                        tr!("New code"),
+                        tr!("New code"),
+                        Intent::Discover,
+                        cx,
+                    ))
+                    .into_any_element(),
+                );
+                return Some(divided(rows).into_any_element());
+            }
             let mut waiting = line(
                 tr!("Pairing: waiting for the other computer").to_owned(),
                 tr!("Pairing").to_owned(),
-                board.pairing.as_ref().map_or_else(
-                    || tr!("Waiting for the other computer").to_owned(),
-                    |pair| pair.progress.clone(),
-                ),
+                tr!("Waiting for the other computer").to_owned(),
             );
             if board.pairing.is_none() {
                 waiting = waiting.child(outline(
@@ -1013,6 +1180,15 @@ fn pairing(board: &DeviceBoard, cx: &mut Context<Shell>) -> Option<AnyElement> {
                     .into_any_element(),
             );
             if let Some(pair) = &board.pairing {
+                if pair.last_error.as_deref() == Some("pairing_fingerprint_mismatch") {
+                    let msg = tr!(
+                        "The other computer's fingerprint did not match; compare both screens and create a new code."
+                    );
+                    rows.push(
+                        line(msg.to_owned(), tr!("Pairing").to_owned(), msg.to_owned())
+                            .into_any_element(),
+                    );
+                }
                 let countdown = pairing_countdown(pair.expires_at_ms);
                 rows.push(
                     line(
@@ -1022,9 +1198,6 @@ fn pairing(board: &DeviceBoard, cx: &mut Context<Shell>) -> Option<AnyElement> {
                     )
                     .into_any_element(),
                 );
-                if !pair.compare_phrase.is_empty() {
-                    rows.push(fact(tr!("Compare phrase"), &pair.compare_phrase));
-                }
                 if !pair.join_command.is_empty() {
                     rows.push(
                         line(
@@ -1041,15 +1214,23 @@ fn pairing(board: &DeviceBoard, cx: &mut Context<Shell>) -> Option<AnyElement> {
                         .into_any_element(),
                     );
                 }
-            } else {
-                rows.push(
-                    line(
-                        tr!("Code expires: in 4m 30s").to_owned(),
-                        tr!("Code expires").to_owned(),
-                        tr!("In 4m 30s").to_owned(),
-                    )
-                    .into_any_element(),
-                );
+                if let Some(code) = &pair.join_code {
+                    let shown = orbist_policy::pairing::display_join_code(&code.0);
+                    rows.push(
+                        line(
+                            tr!("Paste this code at the prompt").to_owned(),
+                            tr!("Paste this code at the prompt").to_owned(),
+                            shown,
+                        )
+                        .child(outline(
+                            tr!("Copy code"),
+                            tr!("Copy"),
+                            Intent::CopyInvite(code.0.clone()),
+                            cx,
+                        ))
+                        .into_any_element(),
+                    );
+                }
             }
         }
         Pairing::Paired => {
@@ -1522,6 +1703,7 @@ pub fn view(
         });
         body.push(section(tr!("Desktops asking to connect"), divided(rows)));
     }
+    body.extend(pairing(&board, state, window, cx));
     let fleet = shell.sources().fleet();
     body.push(section(
         tr!("Your devices"),
@@ -1561,7 +1743,6 @@ pub fn view(
     }
     body.extend(super::fleet::devices(&fleet, cx));
     body.push(adders(shell, cx));
-    body.extend(pairing(&board, cx));
     if !board.connections.is_empty() {
         body.push(section(
             tr!("Connections from other devices"),

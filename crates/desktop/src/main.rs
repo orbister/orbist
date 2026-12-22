@@ -89,7 +89,7 @@ Options:
   --help       Print this help
 
 LAN pairing: orbist --headless coordinator --node lan --name desk --bind <LAN_IP>
-Run the printed orbist worker --join <code> on the worker or scan the terminal QR.
+Run the printed orbist worker --join - on the worker and paste the code when prompted.
 Codes expire in 10 minutes and work once. Use --join - or --join-file PATH for tokens.";
 
 fn run_window(home: Rc<Home>) {
@@ -114,6 +114,7 @@ fn run_window(home: Rc<Home>) {
         let automation =
             MenuItem::with_id(TrayAction::PauseAll.id(), displayed.label(), true, None);
         let next_action = chosen(home.clone(), automation.clone(), displayed);
+        let close_home = home.clone();
         let opened = cx.open_window(options, |window, cx| {
             let shell = cx.new(|cx| {
                 Shell::new(
@@ -156,8 +157,15 @@ fn run_window(home: Rc<Home>) {
             }
         })
         .detach();
-        cx.on_window_closed(|cx, _| {
+        let quit_home = close_home.clone();
+        cx.on_app_quit(move |_| {
+            quit_home.cancel_open_pairing();
+            async {}
+        })
+        .detach();
+        cx.on_window_closed(move |cx, _| {
             orbist_trace::event!("desktop.window_closed");
+            close_home.cancel_open_pairing();
             cx.quit();
         })
         .detach();

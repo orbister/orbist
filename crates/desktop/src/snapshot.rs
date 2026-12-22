@@ -178,8 +178,10 @@ fn as_drawn(tab: SettingsTab) -> Option<Intent> {
     })
 }
 
+#[allow(clippy::too_many_lines)]
 fn desktop_state(name: &str) -> Option<State> {
     const KEY: &str = "8EFWkwRUSVi7RgBFS1yFCW4IYc7WecS4kVEHjiuVShA";
+    orbist_trace::skip!("Static pairing fixtures have no live credentials");
     if name == "connect-desktop" {
         let mut workspace = FixtureWorkspace::first_run();
         workspace.desktop_key = Some(KEY.to_owned());
@@ -187,6 +189,77 @@ fn desktop_state(name: &str) -> Option<State> {
             workspace,
             prepare: Some(|shell, window, cx| shell.move_item(1, window, cx)),
             ..main_state()
+        });
+    }
+    if name == "settings-pairing-empty-de" {
+        let state = open(Overlay::Settings);
+        state
+            .workspace
+            .settings_data
+            .devices
+            .borrow_mut()
+            .enrollment = Some(crate::flows::Enrollment::default());
+        return Some(State {
+            prepare: Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Devices, window, cx);
+                shell.run_setting(&Intent::Size(150), window, cx);
+            }),
+            ..state
+        });
+    }
+    if name == "settings-pairing-waiting-de" {
+        let state = open(Overlay::Settings);
+        let mut board = state.workspace.settings_data.devices.borrow_mut();
+        board.enrollment = Some(crate::flows::Enrollment {
+            state: crate::flows::Pairing::Waiting,
+            chosen: Some(crate::flows::Profile::Worker),
+        });
+        board.pairing = Some(orbist_protocol::fleet::PairingView {
+            offer_id: "sample-offer".to_owned(),
+            device_name: "Studio".to_owned(),
+            profile: orbist_protocol::cloud::Profile::Worker,
+            status: orbist_protocol::fleet::PairingStatus::Waiting,
+            expires_at_ms: u64::MAX,
+            join_command: "orbist --headless worker --join -".to_owned(),
+            join_code: Some(orbist_protocol::Credential(
+                "L.8EFWkwRUSVi7RgBFS1yFCW4IYc7Wec".to_owned(),
+            )),
+            compare_phrase: "amber harbor".to_owned(),
+            progress: "Waiting for Studio".to_owned(),
+            last_error: None,
+        });
+        drop(board);
+        return Some(State {
+            prepare: Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Devices, window, cx);
+                shell.run_setting(&Intent::Size(150), window, cx);
+            }),
+            ..state
+        });
+    }
+    if name.starts_with("settings-pairing-") {
+        let state = open(Overlay::Settings);
+        let mut board = state.workspace.settings_data.devices.borrow_mut();
+        board.enrollment = Some(crate::flows::Enrollment::default());
+        for (key, last) in [(KEY, 2), ("O1XcK5_uLQyZHJXpuA1FrudxRXxUvD9jX-AmxNDMdrQ", 3)] {
+            board
+                .discovered
+                .push(orbist_protocol::fleet::DiscoveredDevice {
+                    id: key.to_owned(),
+                    name: "Studio".to_owned(),
+                    address: format!("192.168.1.{last}"),
+                    transport: "LAN".to_owned(),
+                    fingerprint: key.to_owned(),
+                });
+        }
+        drop(board);
+        return Some(State {
+            prepare: Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Devices, window, cx);
+                shell.run_setting(&Intent::SelectDiscovered(KEY.to_owned()), window, cx);
+                shell.run_setting(&Intent::Size(150), window, cx);
+            }),
+            ..state
         });
     }
     if name == "allow-desktop" {
@@ -1120,7 +1193,7 @@ pub fn capture(name: &str, output: &Path, width: f32, height: f32) -> anyhow::Re
         anyhow::Ok(())
     })?;
     let language = match name {
-        "settings-schedule-preview-long"
+        "settings-pairing-de" | "settings-pairing-empty-de" | "settings-pairing-waiting-de" | "settings-schedule-preview-long"
         | "settings-keyboard-de"
         | "settings-panels-de"
         | "store-recovery-damaged-de"

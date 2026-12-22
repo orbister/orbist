@@ -226,6 +226,12 @@ pub enum Intent {
     InvitePhone,
     RevokeInvites,
     CopyInvite(String),
+    SelectDiscovered(String),
+    ManualPairing(
+        gpui::Entity<gpui_component::input::InputState>,
+        gpui::Entity<gpui_component::input::InputState>,
+    ),
+    ConfirmManualPairing(String, String),
     Choose(Profile),
     Authorize,
     CancelPairing,
@@ -524,6 +530,8 @@ pub struct PageState {
     pub rule: RuleView,
     pub showing_device_details: bool,
     pub confirming_remove_device: Option<String>,
+    pub selected_discovered: Option<String>,
+    pub manual_pairing: Option<(String, String)>,
     pub skill: SkillView,
     pub validated_project: Option<usize>,
     pub draft_project: Option<usize>,
@@ -704,6 +712,8 @@ impl Default for PageState {
             rule: RuleView::default(),
             showing_device_details: false,
             confirming_remove_device: None,
+            selected_discovered: None,
+            manual_pairing: None,
             skill: SkillView::default(),
             validated_project: None,
             draft_project: None,
@@ -1150,36 +1160,75 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
                 }
             }
         }
+        Intent::SelectDiscovered(id) => {
+            state.selected_discovered = Some(id.clone());
+            state.manual_pairing = None;
+            state.settings_error = None;
+        }
+        Intent::ConfirmManualPairing(address, fingerprint) => {
+            let addr = address.trim();
+            let fp = fingerprint.trim();
+            if addr.is_empty() || !orbist_policy::pairing::is_valid_node_key(fp) {
+                state.manual_pairing = None;
+                state.settings_error =
+                    Some(tr!("Enter both an address and a valid fingerprint.").to_owned());
+                return Effect::None;
+            }
+            state.selected_discovered = None;
+            state.manual_pairing = Some((addr.to_owned(), fp.to_owned()));
+            state.settings_error = None;
+        }
         Intent::Choose(profile) => pairing(sources, |enrollment| enrollment.request(*profile)),
         Intent::Authorize => {
             let board = sources.devices();
-            if let Some(profile) = board.enrollment.and_then(|item| item.chosen) {
-                let candidate = board.discovered.into_iter().next();
-                let name = candidate
-                    .as_ref()
-                    .map_or("worker", |item| item.name.as_str());
-                let addr = candidate.as_ref().map(|item| item.address.as_str());
-                let fp = candidate.as_ref().map(|item| item.fingerprint.as_str());
-                if let Err(err) = sources.authorize_pairing(name, profile.into(), addr, fp) {
-                    state.settings_error = Some(err);
+            let Some(profile) = board.enrollment.and_then(|item| item.chosen) else {
+                return Effect::None;
+            };
+            let target = if let Some((addr, fp)) = &state.manual_pairing {
+                Ok((addr.as_str(), Some(addr.as_str()), fp.as_str()))
+            } else {
+                match choose_discovered(&board.discovered, state.selected_discovered.as_deref()) {
+                    Ok(Some(candidate)) => Ok((
+                        candidate.name.as_str(),
+                        Some(candidate.address.as_str()),
+                        candidate.fingerprint.as_str(),
+                    )),
+                    Ok(None) | Err(_) => Err(tr!("Confirm the fingerprint on the other computer.")),
+                }
+            };
+            match target {
+                Ok((name, addr, fp)) => {
+                    if let Err(err) =
+                        sources.authorize_pairing(name, profile.into(), addr, Some(fp))
+                    {
+                        state.settings_error = Some(pairing_reason_text(&err));
+                        return Effect::None;
+                    }
+                    state.settings_error = None;
+                }
+                Err(reason) => {
+                    state.settings_error = Some(reason.to_owned());
                 }
             }
-            pairing(sources, Enrollment::authorize);
         }
         Intent::CancelPairing => {
             if let Some(pair) = sources.devices().pairing
                 && let Err(err) = sources.cancel_pairing(&pair.offer_id)
             {
-                state.settings_error = Some(err);
+                state.settings_error = Some(pairing_reason_text(&err).clone());
             }
+            state.selected_discovered = None;
+            state.manual_pairing = None;
             pairing(sources, Enrollment::cancel);
         }
         Intent::Revoke => {
             if let Some(pair) = sources.devices().pairing
                 && let Err(err) = sources.revoke_pairing(&pair.device_name)
             {
-                state.settings_error = Some(err);
+                state.settings_error = Some(pairing_reason_text(&err).clone());
             }
+            state.selected_discovered = None;
+            state.manual_pairing = None;
             pairing(sources, Enrollment::revoke);
         }
         Intent::RetryMachineSettings(node) => {
@@ -1512,6 +1561,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::EditLimit(..)
         | Intent::RenameDevice(..)
         | Intent::AddressDevice(..)
+        | Intent::ManualPairing(..)
         | Intent::RunHeavy(..)
         | Intent::OpenSignInUrl(_)
         | Intent::CopySignIn(_)
@@ -1544,4 +1594,75 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::AskEditTheme => {}
     }
     Effect::None
+}
+
+pub(crate) fn pairing_reason_text(reason: &str) -> String {
+    orbist_trace::skip!("Maps service pairing reason codes to localized UI copy");
+    match reason {
+        "pairing_fingerprint_required" => tr!("Confirm the fingerprint on the other computer."),
+        "pairing_invalid_fingerprint" => tr!("That fingerprint is not a valid node key."),
+        "pairing_name_required" => tr!("Choose a computer name before authorizing."),
+        "pairing_coordinator_required" => tr!("Start a local coordinator to pair a computer."),
+        "pairing_already_paired" => tr!("This computer is already paired."),
+        "pairing_offer_inactive" => tr!("Pairing offer no longer active."),
+        "pairing_too_many_attempts" => {
+            tr!("Ended after too many attempts. Create a new code.")
+        }
+        "pairing_fingerprint_mismatch" => tr!(
+            "The other computer's fingerprint did not match; compare both screens and create a new code."
+        ),
+        _ => return reason.to_owned(),
+    }
+    .to_owned()
+}
+
+pub(crate) fn choose_discovered<'a>(
+    discovered: &'a [orbist_protocol::fleet::DiscoveredDevice],
+    selected: Option<&str>,
+) -> Result<Option<&'a orbist_protocol::fleet::DiscoveredDevice>, &'static str> {
+    orbist_trace::skip!("Pure target selection for pairing authorization across list reorders");
+    let fingerprints: Vec<&str> = discovered.iter().map(|d| d.fingerprint.as_str()).collect();
+    orbist_policy::pairing::choose_discovered_index(&fingerprints, selected)
+        .map(|index| index.map(|idx| &discovered[idx]))
+        .map_err(|_| tr!("Confirm the fingerprint on the other computer."))
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::choose_discovered;
+    use orbist_protocol::fleet::DiscoveredDevice;
+
+    fn dev(id: &str, name: &str) -> DiscoveredDevice {
+        DiscoveredDevice {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            address: "192.168.1.10:47624".to_owned(),
+            transport: "LAN".to_owned(),
+            fingerprint: id.to_owned(),
+        }
+    }
+
+    #[test]
+    fn requires_explicit_target_when_multiple_discovered_and_survives_reorder() {
+        let a = dev("key-aaaaaaaa", "builder");
+        let b = dev("key-bbbbbbbb", "builder");
+        assert!(choose_discovered(std::slice::from_ref(&a), None).is_err());
+        assert!(choose_discovered(&[], Some("key-bbbbbbbb")).is_err());
+        assert!(choose_discovered(&[a.clone(), b.clone()], None).is_err());
+        assert_eq!(
+            choose_discovered(&[a.clone(), b.clone()], Some("key-bbbbbbbb"))
+                .ok()
+                .flatten()
+                .map(|d| d.id.as_str()),
+            Some("key-bbbbbbbb")
+        );
+        assert_eq!(
+            choose_discovered(&[b, a], Some("key-bbbbbbbb"))
+                .ok()
+                .flatten()
+                .map(|d| d.id.as_str()),
+            Some("key-bbbbbbbb")
+        );
+        assert!(choose_discovered(&[dev("key-cccccccc", "gamma")], Some("key-bbbbbbbb")).is_err());
+    }
 }

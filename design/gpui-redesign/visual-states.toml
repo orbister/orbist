@@ -681,6 +681,50 @@ width = 1280
 height = 1700
 
 [[state]]
+name = "settings-pairing-de"
+width = 1540
+height = 965
+design = "Settings"
+
+[[state.board]]
+file = "Set-Devices-Discover.dc.html"
+width = 1280
+height = 1580
+
+[[state]]
+name = "settings-pairing-scale-150"
+width = 1480
+height = 950
+design = "Settings"
+
+[[state.board]]
+file = "Set-Devices-Discover.dc.html"
+width = 1280
+height = 1580
+
+[[state]]
+name = "settings-pairing-waiting-de"
+width = 1540
+height = 965
+design = "Settings"
+
+[[state.board]]
+file = "Set-Devices-Discover.dc.html"
+width = 1280
+height = 1580
+
+[[state]]
+name = "settings-pairing-empty-de"
+width = 1540
+height = 965
+design = "Settings"
+
+[[state.board]]
+file = "Set-Devices-Discover.dc.html"
+width = 1280
+height = 1580
+
+[[state]]
 name = "settings-devices-invite"
 width = 1280
 height = 1580
