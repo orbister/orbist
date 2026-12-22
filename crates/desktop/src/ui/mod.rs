@@ -344,15 +344,9 @@ impl Shell {
         let reply = hinted(tr!("Reply to your first mate…"), window, cx);
         let forms = Forms::new(window, cx);
         let mut subscriptions = forms.watch(window, cx);
-        let id = window.window_handle();
-        let shortcut = cx.listener(Self::shortcut);
         subscriptions.extend([
             cx.subscribe_in(&steering, window, Self::steer_event),
-            cx.intercept_keystrokes(move |event, window, cx| {
-                if window.window_handle() == id {
-                    shortcut(event, window, cx);
-                }
-            }),
+            Self::watch_shortcuts(window, cx),
             cx.observe_window_appearance(window, Shell::apply_theme),
             cx.observe_window_activation(window, Shell::on_window_activation),
             cx.subscribe_in(&reply, window, Self::reply_event),
@@ -441,6 +435,17 @@ impl Shell {
         shell.apply_appearance(window, cx);
         shell.start_theme_watcher(cx);
         shell
+    }
+
+    fn watch_shortcuts(window: &Window, cx: &mut Context<Self>) -> Subscription {
+        orbist_trace::skip!("Only dispatch shortcuts belonging to this window");
+        let id = window.window_handle();
+        let shortcut = cx.listener(Self::shortcut);
+        cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() == id {
+                shortcut(event, window, cx);
+            }
+        })
     }
 
     fn reply_event(
