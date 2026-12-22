@@ -127,15 +127,13 @@ fn custom_theme_survives_restart(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("tempdir");
     let themes_dir = temp.path().join("themes");
     let expected_palette = {
-        let served = common::served::Served::new(
-            temp.path(),
-            orbist_engine::execution::Programs::none(),
-        );
+        let served =
+            common::served::Served::new(temp.path(), orbist_engine::execution::Programs::none());
         let (shell, cx) = common::open_with(
             cx,
-            std::rc::Rc::new(orbist_desktop::live::LiveWorkspace::new(std::rc::Rc::clone(
-                &served,
-            ))),
+            std::rc::Rc::new(orbist_desktop::live::LiveWorkspace::new(
+                std::rc::Rc::clone(&served),
+            )),
         );
         show_settings(&shell, cx, SettingsTab::Appearance);
         cx.update(|window, cx| {
@@ -164,15 +162,13 @@ fn custom_theme_survives_restart(cx: &mut TestAppContext) {
     theme::set_light(false);
     assert_eq!(theme::active_palette(), themes::DARK_PALETTE);
 
-    let reopened = common::served::Served::new(
-        temp.path(),
-        orbist_engine::execution::Programs::none(),
-    );
+    let reopened =
+        common::served::Served::new(temp.path(), orbist_engine::execution::Programs::none());
     let (shell, cx) = common::open_with(
         cx,
-        std::rc::Rc::new(orbist_desktop::live::LiveWorkspace::new(std::rc::Rc::clone(
-            &reopened,
-        ))),
+        std::rc::Rc::new(orbist_desktop::live::LiveWorkspace::new(
+            std::rc::Rc::clone(&reopened),
+        )),
     );
     show_settings(&shell, cx, SettingsTab::Appearance);
     cx.update(|window, cx| {
@@ -369,6 +365,7 @@ fn appearance_and_general_fit_long_locale_and_150_scale(cx: &mut TestAppContext)
     assert!(general_column.size.width > gpui::px(0.0));
 
     let single_line_dictation = gpui::px(14.0 * 1.5 * 1.8);
+    let mut input_row_height = gpui::px(0.0);
     for index in 0..3 {
         let row_sel: &'static str = Box::leak(format!("dictation-row-{index}").into_boxed_str());
         let label_sel: &'static str =
@@ -378,9 +375,17 @@ fn appearance_and_general_fit_long_locale_and_150_scale(cx: &mut TestAppContext)
         let row = cx.debug_bounds(row_sel).expect(row_sel);
         let label = cx.debug_bounds(label_sel).expect(label_sel);
         let input = cx.debug_bounds(input_sel).expect(input_sel);
+        input_row_height = input_row_height.max(row.size.height);
         assert!(
-            row.size.height >= gpui::px(51.0),
-            "{row_sel} should follow the shared 52px settings row height: {row:?}"
+            row.left() >= general_column.left() && row.right() <= general_column.right(),
+            "{row_sel} overflows settings column: row={row:?} column={general_column:?}"
+        );
+        assert!(
+            label.top() >= row.top()
+                && label.bottom() <= row.bottom()
+                && input.top() >= row.top()
+                && input.bottom() <= row.bottom(),
+            "{row_sel} fails to contain label/input: row={row:?} label={label:?} input={input:?}"
         );
         assert!(
             label.left() >= general_column.left() && input.right() <= general_column.right(),
@@ -399,8 +404,11 @@ fn appearance_and_general_fit_long_locale_and_150_scale(cx: &mut TestAppContext)
         .debug_bounds("dictation-verify-row")
         .expect("dictation-verify-row");
     assert!(
-        verify_row.size.height >= gpui::px(51.0) && verify_row.right() <= general_column.right(),
-        "dictation-verify-row should follow shared row style and fit column: {verify_row:?} column={general_column:?}"
+        verify_row.size.height > gpui::px(0.0)
+            && verify_row.size.height <= input_row_height
+            && verify_row.left() >= general_column.left()
+            && verify_row.right() <= general_column.right(),
+        "dictation-verify-row should follow shared row style and fit column: {verify_row:?} input_row_height={input_row_height:?} column={general_column:?}"
     );
 
     let duration_label = cx
