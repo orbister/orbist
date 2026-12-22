@@ -341,6 +341,7 @@ fn switches_on_kani(line: &str) -> bool {
     (attribute || inline)
         && line.contains("kani")
         && line != "#[cfg_attr(kani, derive(kani::Arbitrary))]"
+        && !line.starts_with("#[cfg(kani)] mod proofs {")
 }
 
 fn proof_name(line: &str) -> Option<&str> {
@@ -990,7 +991,7 @@ mod tests {
         write(
             root,
             "crates/core/src/lib.rs",
-            "#[cfg_attr(kani, derive(kani::Arbitrary))]\nstruct A;\n#[cfg(kani)]\nmod proofs {\n}\n#[cfg(kani)]\n#[kani::proof]\nfn case() {}\n",
+            "#[cfg_attr(kani, derive(kani::Arbitrary))]\nstruct A;\n#[cfg(kani)]\nmod proofs {\n}\n#[cfg(kani)] mod proofs {}\n#[cfg(kani)]\n#[kani::proof]\nfn case() {}\n",
         )?;
         write(
             root,

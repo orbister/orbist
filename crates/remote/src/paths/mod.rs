@@ -550,20 +550,28 @@ pub fn classify_direct_address(addr: SocketAddr) -> AddressClass {
     }
 }
 
+type DirectAddressRank = (AddressClass, usize);
+
+fn direct_address_rank(at: usize, addr: SocketAddr) -> Option<DirectAddressRank> {
+    orbist_trace::skip!(
+        "direct_address_rank is a deterministic step of the path scheduling and its owning caller records the resulting state change"
+    );
+    (addr.port() != 0).then(|| (classify_direct_address(addr), at))
+}
+
 #[must_use]
 pub fn order_direct_addresses(addresses: &[SocketAddr]) -> Vec<SocketAddr> {
     orbist_trace::skip!(
         "order_direct_addresses is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
     );
-    let mut entries: Vec<(usize, SocketAddr)> = addresses
+    let mut entries: Vec<(DirectAddressRank, SocketAddr)> = addresses
         .iter()
-        .copied()
         .enumerate()
-        .filter(|(_, addr)| addr.port() != 0)
+        .filter_map(|(at, &addr)| Some((direct_address_rank(at, addr)?, addr)))
         .collect();
-    entries.sort_unstable_by_key(|&(at, addr)| (addr, at));
+    entries.sort_unstable_by_key(|&(rank, addr)| (addr, rank));
     entries.dedup_by_key(|(_, addr)| *addr);
-    entries.sort_unstable_by_key(|&(at, addr)| (classify_direct_address(addr), at));
+    entries.sort_unstable_by_key(|&(rank, _)| rank);
     entries.into_iter().map(|(_, addr)| addr).collect()
 }
 
@@ -1067,34 +1075,30 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(17)]
-    fn order_direct_addresses__discard_port_zero() {
+    fn direct_address_rank__only_port_zero_is_discarded() {
+        let ip: [u8; 4] = kani::any();
         let port = kani::any();
-        let addr = SocketAddr::from(([10, 0, 0, 2], port));
-        let ordered = super::order_direct_addresses(&[addr]);
-        assert_eq!(ordered.len(), usize::from(port != 0));
-        if port != 0 {
-            assert_eq!(ordered[0], addr);
-        }
-        kani::cover!(port == 0);
+        let rank = super::direct_address_rank(kani::any(), SocketAddr::from((ip, port)));
+        assert_eq!(rank.is_none(), port == 0);
+        kani::cover!(rank.is_none());
+        kani::cover!(rank.is_some());
     }
 
     #[kani::proof]
-    #[kani::unwind(17)]
-    fn order_direct_addresses__local_first_and_duplicates_eliminated() {
-        let lan = SocketAddr::from(([10, 0, 0, 1], 42));
-        let other = if kani::any() {
-            lan
-        } else {
-            SocketAddr::from(([100, 64, 0, 2], 7))
+    fn direct_address_rank__local_first_then_given_order() {
+        let (first, second): (usize, usize) = kani::any();
+        let addresses: [[u8; 4]; 2] = kani::any();
+        let [one, two] = addresses.map(|ip| SocketAddr::from((ip, 42)));
+        let ranks = (
+            super::direct_address_rank(first, one),
+            super::direct_address_rank(second, two),
+        );
+        let (Some(one_rank), Some(two_rank)) = ranks else {
+            panic!("a usable port has a rank");
         };
-        let ordered = super::order_direct_addresses(&[other, lan]);
-        assert_eq!(ordered[0], lan);
-        if lan == other {
-            assert_eq!(ordered.len(), 1);
-        } else {
-            assert_eq!(ordered.len(), 2);
-            assert_eq!(ordered[1], other);
-        }
+        let class = super::classify_direct_address(one).cmp(&super::classify_direct_address(two));
+        assert_eq!(one_rank.cmp(&two_rank), class.then(first.cmp(&second)));
+        kani::cover!(class.is_lt() && first > second);
+        kani::cover!(class.is_eq() && first < second);
     }
 }

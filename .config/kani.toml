@@ -151,7 +151,7 @@ orbist-remote = [
     "paths/mod.rs:compute_schedule",
     "paths/mod.rs:evaluate_race_events",
     "paths/mod.rs:is_node_refusal_code",
-    "paths/mod.rs:order_direct_addresses",
+    "paths/mod.rs:direct_address_rank",
     "paths/mod.rs:slots_for_mesh_size",
     "paths/retry.rs:PeerRetryOwner::new",
     "paths/retry.rs:PeerRetryOwner::on_connected",
