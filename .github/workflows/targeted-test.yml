@@ -1,0 +1,72 @@
+name: Targeted test
+
+# Runs one test selection for a branch without a pull request:
+#   gh workflow run targeted-test.yml --ref wip/NAME -f package=orbist-engine -f test=desktop_api
+# The job uses only the machine named by ORBIST_RUNNER_TARGETED, so it never takes a hosted runner
+# from pull requests. Without that variable the job is skipped.
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Workspace package
+        required: true
+        type: choice
+        options:
+          - orbist-desktop
+          - orbist-domain
+          - orbist-engine
+          - orbist-fleet
+          - orbist-headless
+          - orbist-net
+          - orbist-policy
+          - orbist-protocol
+          - orbist-remote
+          - orbist-routing
+          - orbist-store
+          - orbist-system1
+          - orbist-trace
+          - xtask
+      test:
+        description: Integration test file, or lib for unit tests
+        required: true
+        type: string
+      filter:
+        description: Optional test name or module path
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+run-name: Test ${{ inputs.package }} ${{ inputs.test }} ${{ inputs.filter }}
+
+concurrency:
+  group: targeted-${{ github.ref }}-${{ inputs.package }}-${{ inputs.test }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    if: vars.ORBIST_RUNNER_TARGETED == 'dat-home' && github.repository == 'orbister/orbist'
+    runs-on: dat-home
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          clean: true
+          persist-credentials: false
+
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          persistent: 'true'
+
+      - name: Run the test
+        env:
+          PACKAGE: ${{ inputs.package }}
+          TEST: ${{ inputs.test }}
+          FILTER: ${{ inputs.filter }}
+        run: scripts/ci-targeted-test

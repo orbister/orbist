@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Run one Cargo test selection from PACKAGE, TEST and FILTER. Used by targeted-test.yml.
+set -euo pipefail
+
+fail() { printf '::error::%s\n' "$1" >&2; exit 2; }
+
+[[ ${PACKAGE:-} =~ ^(orbist-[a-z0-9]+|xtask)$ ]] || fail 'package must be a workspace package'
+[[ ${TEST:-} =~ ^[a-z][a-z0-9_]{0,63}$ ]] || fail 'test must be an integration test file name or lib'
+[[ -z ${FILTER:-} || $FILTER =~ ^[A-Za-z_][A-Za-z0-9_:]{0,159}$ ]] || fail 'filter must be a test name or module path'
+
+arguments=(test --locked --package "$PACKAGE")
+if [[ $TEST == lib ]]; then arguments+=(--lib); else arguments+=(--test "$TEST"); fi
+[[ -z ${FILTER:-} ]] || arguments+=(-- "$FILTER")
+
+# Compiled dependencies stay on the machine between jobs. Start again when they grow too large.
+target=$HOME/.cache/orbist/targeted
+mkdir -p "$target"
+if (( $(du -sm "$target" | cut -f1) > ${TARGET_LIMIT_MB:-20000} )); then rm -rf "$target"; fi
+export CARGO_TARGET_DIR=$target
+
+# Leave half of the machine to its owner.
+cores=$(( ($(nproc) + 1) / 2 ))
+printf 'cargo %s\n' "${arguments[*]}"
+exec nice -n 10 cargo --config "build.jobs=$cores" "${arguments[@]}"
