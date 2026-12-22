@@ -278,11 +278,24 @@ impl CardFingerprint {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct CardGuardState {
     shown: Option<CardFingerprint>,
     shown_at_ms: u64,
     armed: Option<CardFingerprint>,
+    open_source: OpenSource,
+}
+
+impl Default for CardGuardState {
+    fn default() -> Self {
+        orbist_trace::skip!("Default guard state starts unarmed with no card shown");
+        Self {
+            shown: None,
+            shown_at_ms: 0,
+            armed: None,
+            open_source: OpenSource::UserOpened,
+        }
+    }
 }
 
 impl CardGuardState {
@@ -292,11 +305,18 @@ impl CardGuardState {
         self.shown.as_ref()
     }
 
+    #[must_use]
+    pub fn open_source(&self) -> OpenSource {
+        orbist_trace::skip!("Single source of truth for how the current card was opened");
+        self.open_source
+    }
+
     pub fn open_automatic(&mut self, card: Option<CardFingerprint>, now_ms: u64) {
         orbist_trace::skip!("Tracks an automatically opened card without arming it");
         self.shown = card;
         self.shown_at_ms = now_ms;
         self.armed = None;
+        self.open_source = OpenSource::Automatic;
     }
 
     pub fn open_by_user(&mut self, card: Option<CardFingerprint>, now_ms: u64) {
@@ -304,11 +324,17 @@ impl CardGuardState {
         self.armed.clone_from(&card);
         self.shown = card;
         self.shown_at_ms = now_ms;
+        self.open_source = OpenSource::UserOpened;
     }
 
     pub fn observe_shown(&mut self, card: Option<CardFingerprint>, now_ms: u64) {
         orbist_trace::skip!("Resets settle timer and disarms whenever shown card content changes");
         if self.shown != card {
+            self.open_source = if card.is_some() {
+                OpenSource::Automatic
+            } else {
+                OpenSource::UserOpened
+            };
             self.shown = card;
             self.shown_at_ms = now_ms;
             self.armed = None;
@@ -319,18 +345,25 @@ impl CardGuardState {
         orbist_trace::skip!("Arms only the exact currently shown card revision");
         if self.shown.as_ref() == Some(card) {
             self.armed = Some(card.clone());
+            self.open_source = OpenSource::UserFocusedAction;
         }
     }
 
     pub fn disarm(&mut self) {
         orbist_trace::skip!("Clears armed card state on dismissal, change, or window reactivation");
         self.armed = None;
+        if self.shown.is_some() {
+            self.open_source = OpenSource::Automatic;
+        }
     }
 
     pub fn reset_for_reactivation(&mut self, now_ms: u64) {
         orbist_trace::skip!("Disarms and restarts settle window when window regains focus");
         self.armed = None;
         self.shown_at_ms = now_ms;
+        if self.shown.is_some() {
+            self.open_source = OpenSource::Automatic;
+        }
     }
 
     #[must_use]
@@ -448,11 +481,36 @@ fn split_segments(command: &str) -> Vec<&str> {
         .collect()
 }
 
+fn git_subcommand_index(words: &[&str]) -> Option<usize> {
+    orbist_trace::skip!("Skips leading git global options to locate the subcommand");
+    if words.first() != Some(&"git") {
+        return None;
+    }
+    let mut i = 1;
+    while let Some(word) = words.get(i).copied() {
+        if word == "--" {
+            return None;
+        }
+        if matches!(word, "-C" | "-c" | "--git-dir" | "--work-tree") {
+            i += 2;
+            continue;
+        }
+        if word.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        return Some(i);
+    }
+    None
+}
+
 fn classify_segment(segment: &str) -> Option<CommandRisk> {
     orbist_trace::skip!("Pure per-segment risk classifier");
     let lower = segment.to_ascii_lowercase();
     let words: Vec<&str> = lower.split_whitespace().collect();
     let first = *words.first()?;
+    let git_idx = git_subcommand_index(&words);
+    let git_sub = git_idx.and_then(|idx| words.get(idx).copied());
     if lower.contains(".env")
         || lower.contains("id_rsa")
         || lower.contains("id_ed25519")
@@ -470,16 +528,14 @@ fn classify_segment(segment: &str) -> Option<CommandRisk> {
         && words
             .iter()
             .any(|w| w.starts_with('-') && (w.contains('r') || w.contains('f'))))
-        || (first == "git" && words.get(1) == Some(&"reset") && words.contains(&"--hard"))
-        || (first == "git"
-            && words.get(1) == Some(&"clean")
-            && words.iter().any(|w| w.contains('f')))
+        || (git_sub == Some("reset") && words.contains(&"--hard"))
+        || (git_sub == Some("clean") && words.iter().any(|w| w.starts_with('-') && w.contains('f')))
         || matches!(first, "mkfs" | "dd" | "shred" | "truncate")
         || (first == "chmod" && words.contains(&"777"))
     {
         return Some(CommandRisk::Destructive);
     }
-    if (first == "git" && matches!(words.get(1), Some(&"push" | &"fetch" | &"pull" | &"clone")))
+    if matches!(git_sub, Some("push" | "fetch" | "pull" | "clone"))
         || matches!(first, "curl" | "wget" | "ssh" | "scp" | "rsync")
         || lower.contains("http://")
         || lower.contains("https://")
@@ -491,11 +547,10 @@ fn classify_segment(segment: &str) -> Option<CommandRisk> {
     if segment.contains('>')
         || matches!(first, "tee" | "mv" | "cp" | "mkdir" | "touch" | "rm" | "ln")
         || (first == "sed" && words.iter().any(|w| w.starts_with("-i")))
-        || (first == "git"
-            && matches!(
-                words.get(1),
-                Some(&"commit" | &"checkout" | &"merge" | &"rebase" | &"add" | &"stash")
-            ))
+        || matches!(
+            git_sub,
+            Some("commit" | "checkout" | "merge" | "rebase" | "add" | "stash")
+        )
         || (first == "cargo"
             && matches!(words.get(1), Some(&"build" | &"test" | &"fmt" | &"clippy")))
     {
@@ -504,7 +559,7 @@ fn classify_segment(segment: &str) -> Option<CommandRisk> {
     if matches!(
         first,
         "ls" | "cat" | "pwd" | "whoami" | "echo" | "head" | "tail" | "grep" | "rg" | "wc" | "date"
-    ) || (first == "git" && matches!(words.get(1), Some(&"status" | &"diff" | &"log" | &"show")))
+    ) || matches!(git_sub, Some("status" | "diff" | "log" | "show"))
         || (first == "find"
             && !words
                 .iter()
@@ -592,14 +647,12 @@ pub fn push_title_kind(command: &str) -> PushTitleKind {
     let mut saw_push = false;
     for segment in split_segments(command) {
         let words: Vec<&str> = segment.split_whitespace().collect();
-        let Some(pos) = words
-            .windows(2)
-            .position(|pair| pair[0] == "git" && pair[1] == "push")
+        let Some(pos) = git_subcommand_index(&words).filter(|&idx| words.get(idx) == Some(&"push"))
         else {
             continue;
         };
         saw_push = true;
-        let args = &words[pos + 2..];
+        let args = &words[pos + 1..];
         if args.iter().any(|word| {
             let clean = word.trim_matches(['"', '\'']);
             clean == "main"
@@ -795,13 +848,16 @@ mod tests {
 
         let mut state = CardGuardState::default();
         state.open_automatic(Some(f1.clone()), 1000);
+        assert_eq!(state.open_source(), OpenSource::Automatic);
         assert_eq!(state.arm_state(&f1), ArmState::Unarmed);
         assert_eq!(state.age_ms(1200), 200);
 
         state.arm_current(&f1);
+        assert_eq!(state.open_source(), OpenSource::UserFocusedAction);
         assert_eq!(state.arm_state(&f1), ArmState::Armed);
 
         state.observe_shown(Some(f2.clone()), 2000);
+        assert_eq!(state.open_source(), OpenSource::Automatic);
         assert_eq!(state.arm_state(&f1), ArmState::Unarmed);
         assert_eq!(state.arm_state(&f2), ArmState::Unarmed);
         assert_eq!(state.age_ms(2100), 100);
@@ -809,6 +865,7 @@ mod tests {
         state.arm_current(&f2);
         assert_eq!(state.arm_state(&f2), ArmState::Armed);
         state.reset_for_reactivation(3000);
+        assert_eq!(state.open_source(), OpenSource::Automatic);
         assert_eq!(state.arm_state(&f2), ArmState::Unarmed);
         assert_eq!(state.age_ms(3200), 200);
     }
@@ -853,12 +910,28 @@ mod tests {
             push_title_kind("git push origin 'HEAD:main'"),
             PushTitleKind::PushToMain
         );
+        assert_eq!(
+            push_title_kind("git -C repo push origin \"main\""),
+            PushTitleKind::PushToMain
+        );
+        assert_eq!(push_title_kind("git -C repo push"), PushTitleKind::MayPush);
         assert_eq!(push_title_kind("git push"), PushTitleKind::MayPush);
         assert_eq!(
             push_title_kind("git push origin feature-branch"),
             PushTitleKind::MayPush
         );
         assert_eq!(push_title_kind("ls -la"), PushTitleKind::RunCommand);
+    }
+
+    #[test]
+    fn text_input_context_matches_framework_inputs_only() {
+        assert!(super::is_text_input_context("Input"));
+        assert!(super::is_text_input_context("Input mode=editor"));
+        assert!(super::is_text_input_context("NumberInput"));
+        assert!(super::is_text_input_context("TimeField"));
+        assert!(!super::is_text_input_context("Orbist"));
+        assert!(!super::is_text_input_context("List"));
+        assert!(!super::is_text_input_context("InputHint"));
     }
 
     #[test]
@@ -975,6 +1048,15 @@ mod proofs {
         orbist_trace::skip!("Kani formal verification harness");
         let mut input = any_action_input();
         input.field_state = FieldState::Composing;
+        assert_ne!(decide_card_action(input), CardActionDecision::Allow);
+    }
+
+    #[kani::proof]
+    fn focused_field_blocks_keyboard_entry() {
+        orbist_trace::skip!("Kani formal verification harness");
+        let mut input = any_action_input();
+        input.field_state = FieldState::Focused;
+        kani::assume(input.route.is_keyboard_entry());
         assert_ne!(decide_card_action(input), CardActionDecision::Allow);
     }
 

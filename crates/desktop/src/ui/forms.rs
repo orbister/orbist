@@ -84,6 +84,46 @@ impl Forms {
         }
     }
 
+    pub fn is_composing(&self, cx: &gpui::App) -> bool {
+        orbist_trace::skip!("Checks IME composition across every settings form input");
+        [
+            &self.mcp_name,
+            &self.endpoint,
+            &self.arguments,
+            &self.import_source,
+            &self.import_destination,
+            &self.destination,
+            &self.recovery_kit,
+            &self.search,
+            &self.key_search,
+            &self.settings_search,
+            &self.what,
+            &self.only_if,
+            &self.time,
+            &self.minutes,
+            &self.base,
+            &self.account_value,
+            &self.api_key,
+            &self.secret_name,
+            &self.secret_value,
+            &self.search_provider,
+            &self.search_endpoint,
+            &self.search_api_key,
+            &self.cap,
+            &self.rename,
+            &self.tag,
+            &self.task_key,
+            &self.workspace,
+            &self.repo,
+            &self.move_repo,
+            &self.spec_path,
+            &self.shared_instructions,
+            &self.private_instructions,
+        ]
+        .into_iter()
+        .any(|field| field.read(cx).is_composing())
+    }
+
     pub(super) fn translate_placeholders(&self, window: &mut Window, cx: &mut Context<Shell>) {
         orbist_trace::skip!("Update field hints without replacing draft text or subscriptions");
         for (field, hint) in [

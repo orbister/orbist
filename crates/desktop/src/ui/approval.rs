@@ -79,9 +79,8 @@ fn isolate_ltr(text: &str) -> String {
     format!("\u{2066}{text}\u{2069}")
 }
 
-#[must_use]
-pub fn meta_line(card: &Card) -> String {
-    orbist_trace::skip!("Pure approval metadata line listing every risk most serious first");
+fn meta_parts(card: &Card) -> Vec<String> {
+    orbist_trace::skip!("Collects localized risk labels, computer, and folder in display order");
     let risks = card_guard::analyze_command_risks(card.command.as_deref(), card.risk.as_deref());
     let mut parts: Vec<String> = if risks.is_empty() {
         vec![tr!("Risk unknown").to_owned()]
@@ -91,18 +90,13 @@ pub fn meta_line(card: &Card) -> String {
             .map(|r| risk_label(r).to_owned())
             .collect()
     };
-    let rtl = &*rust_i18n::locale() == "ar";
     if let Some(computer) = card
         .computer
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        parts.push(if rtl {
-            isolate_ltr(computer)
-        } else {
-            computer.to_owned()
-        });
+        parts.push(computer.to_owned());
     }
     if let Some(folder) = card
         .folder
@@ -110,13 +104,36 @@ pub fn meta_line(card: &Card) -> String {
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        parts.push(if rtl {
-            isolate_ltr(folder)
-        } else {
-            folder.to_owned()
-        });
+        parts.push(folder.to_owned());
     }
-    parts.join(" · ")
+    parts
+}
+
+#[must_use]
+pub fn meta_line(card: &Card) -> String {
+    orbist_trace::skip!("Pure approval metadata line listing every risk most serious first");
+    let rtl = &*rust_i18n::locale() == "ar";
+    let parts = meta_parts(card);
+    if rtl {
+        let risks_len =
+            card_guard::analyze_command_risks(card.command.as_deref(), card.risk.as_deref())
+                .len()
+                .max(1);
+        parts
+            .into_iter()
+            .enumerate()
+            .map(|(i, part)| {
+                if i >= risks_len {
+                    isolate_ltr(&part)
+                } else {
+                    part
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" · ")
+    } else {
+        parts.join(" · ")
+    }
 }
 
 #[must_use]
@@ -264,7 +281,8 @@ fn meta_row(card: &Card, inline: bool) -> AnyElement {
         theme::muted()
     };
     let meta = meta_line(card);
-    control(
+    let rtl = &*rust_i18n::locale() == "ar";
+    let row = control(
         SharedString::from(if inline {
             "approval-meta-inline"
         } else {
@@ -281,9 +299,19 @@ fn meta_row(card: &Card, inline: bool) -> AnyElement {
     .gap(px(6.0))
     .text_size(size_of(12.0))
     .text_color(risk_color)
-    .child(icon(risk.icon, 13.0, risk_color))
-    .child(div().min_w_0().child(meta))
-    .into_any_element()
+    .child(icon(risk.icon, 13.0, risk_color));
+    if rtl {
+        let mut children = Vec::new();
+        for (idx, part) in meta_parts(card).into_iter().enumerate() {
+            if idx > 0 {
+                children.push(div().flex_none().child("·").into_any_element());
+            }
+            children.push(div().min_w_0().child(part).into_any_element());
+        }
+        row.children(children).into_any_element()
+    } else {
+        row.child(div().min_w_0().child(meta)).into_any_element()
+    }
 }
 
 fn reply_row(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> AnyElement {
@@ -316,6 +344,7 @@ fn reply_row(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> AnyElement 
                     if shell.expanded_replies.remove(&reply_card_id) {
                         shell.card_focus.focus(window, cx);
                     } else {
+                        shell.arm_active_card(window, cx);
                         shell.expanded_replies.insert(reply_card_id.clone());
                         shell.focus_reply(window, cx);
                     }

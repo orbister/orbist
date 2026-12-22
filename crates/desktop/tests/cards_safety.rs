@@ -954,6 +954,8 @@ fn no_route_calls_act_or_choose_bypassing_single_gate() {
             if rel.ends_with("src/ui/mod.rs") {
                 let choose_calls = text.matches("deck.choose(").count();
                 let act_calls = text.matches("deck.act(").count();
+                let reply_calls = text.matches("deck.reply(").count();
+                let gate_calls = text.matches("decide_card_action(").count();
                 let apply_calls = text.matches("apply_card_action(").count();
                 if choose_calls != 1 {
                     offenders.push(format!(
@@ -963,6 +965,16 @@ fn no_route_calls_act_or_choose_bypassing_single_gate() {
                 if act_calls != 1 {
                     offenders.push(format!("{rel}: expected 1 deck.act( call, got {act_calls}"));
                 }
+                if reply_calls != 2 {
+                    offenders.push(format!(
+                        "{rel}: expected 2 deck.reply( calls (reply and action), got {reply_calls}"
+                    ));
+                }
+                if gate_calls != 1 {
+                    offenders.push(format!(
+                        "{rel}: expected 1 decide_card_action( call in evaluate_card_gate, got {gate_calls}"
+                    ));
+                }
                 if apply_calls != 2 {
                     offenders.push(format!("{rel}: expected 2 apply_card_action( occurrences (1 def, 1 call), got {apply_calls}"));
                 }
@@ -971,12 +983,16 @@ fn no_route_calls_act_or_choose_bypassing_single_gate() {
                 let forbidden_ui = line.contains("shell.act(")
                     || line.contains("self.act(")
                     || line.contains("shell.choose(")
-                    || line.contains("self.choose(");
+                    || line.contains("self.choose(")
+                    || line.contains("open_selected_detail(");
                 let forbidden_direct = (line.contains("apply_card_action(")
                     || line.contains("deck.act(")
-                    || line.contains("deck.choose("))
+                    || line.contains("deck.choose(")
+                    || line.contains("deck.reply(")
+                    || line.contains("decide_card_action("))
                     && !rel.ends_with("src/ui/mod.rs")
-                    && !rel.ends_with("src/deck.rs");
+                    && !rel.ends_with("src/deck.rs")
+                    && !rel.ends_with("src/card_guard.rs");
                 if forbidden_ui || forbidden_direct {
                     offenders.push(format!("{rel}:{}: {}", line_no + 1, line.trim()));
                 }

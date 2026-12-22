@@ -599,7 +599,8 @@ fn composer(
             div()
                 .flex_none()
                 .w(px(COMPOSER_WIDTH))
-                .h(px(COMPOSER_HEIGHT))
+                .min_h(px(COMPOSER_HEIGHT))
+                .py(px(4.0))
                 .rounded_full()
                 .border_1()
                 .border_color(theme::hairline_strong())
@@ -615,6 +616,50 @@ fn composer(
                 .child(shell.dictation.control(cx)),
         )
         .into_any_element()
+}
+
+fn summary_header(crew: &Crewmate, color: gpui::Hsla, cx: &mut Context<Shell>) -> gpui::Div {
+    orbist_trace::skip!("Renders the crewmate summary header row");
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .child(
+            div()
+                .flex_none()
+                .size(px(32.0))
+                .rounded_full()
+                .border_1()
+                .border_color(color)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(mark(crew.provider, false, 17.0, color)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(3.0))
+                .child(
+                    div()
+                        .text_size(size_of(14.0))
+                        .truncate()
+                        .child(crew.title.clone()),
+                )
+                .child(
+                    mono(format!("{} · {}", crew.key, crew.provider.name()), 11.0)
+                        .text_color(theme::quiet()),
+                ),
+        )
+        .child(
+            button("close-summary", Command::Dismiss.accessible_label())
+                .size(px(24.0))
+                .child(icon("close", 12.0, theme::muted()))
+                .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
+        )
 }
 
 fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
@@ -652,48 +697,7 @@ fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
         .flex()
         .flex_col()
         .gap(px(14.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .child(
-                    div()
-                        .flex_none()
-                        .size(px(32.0))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(color)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(mark(crew.provider, false, 17.0, color)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(3.0))
-                        .child(
-                            div()
-                                .text_size(size_of(14.0))
-                                .truncate()
-                                .child(crew.title.clone()),
-                        )
-                        .child(
-                            mono(format!("{} · {}", crew.key, crew.provider.name()), 11.0)
-                                .text_color(theme::quiet()),
-                        ),
-                )
-                .child(
-                    button("close-summary", Command::Dismiss.accessible_label())
-                        .size(px(24.0))
-                        .child(icon("close", 12.0, theme::muted()))
-                        .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
-                ),
-        )
+        .child(summary_header(crew, color, cx))
         .child(div().flex().gap(px(3.0)).children(steps))
         .child(
             div()

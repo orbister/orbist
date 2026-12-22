@@ -234,7 +234,6 @@ pub struct Shell {
     toolbar: top_bar::Toolbar,
     selected_result: usize,
     results_scroll: ScrollHandle,
-    card_open_source: crate::card_guard::OpenSource,
     card_guard: crate::card_guard::CardGuardState,
     card_clock_start: std::time::Instant,
     card_clock_override: Option<u64>,
@@ -376,7 +375,6 @@ impl Shell {
             toolbar: top_bar::Toolbar::new(cx),
             selected_result: 0,
             results_scroll: ScrollHandle::new(),
-            card_open_source: crate::card_guard::OpenSource::UserOpened,
             card_guard: crate::card_guard::CardGuardState::default(),
             card_clock_start: std::time::Instant::now(),
             card_clock_override: None,
@@ -439,13 +437,7 @@ impl Shell {
                 }
             }
             InputEvent::PressEnter { .. } => {
-                if let Some(card) = self.current_card()
-                    && self.deck.reply(&card)
-                {
-                    self.record(&card);
-                    self.root_focus.focus(window, cx);
-                }
-                cx.notify();
+                self.run_card_reply(window, cx);
             }
             InputEvent::Focus | InputEvent::Blur => {}
         }
@@ -582,8 +574,8 @@ impl Shell {
 
     #[must_use]
     pub fn card_open_source(&self) -> crate::card_guard::OpenSource {
-        orbist_trace::skip!("Reads how the active card overlay was opened");
-        self.card_open_source
+        orbist_trace::skip!("Reads how the active card overlay was opened from CardGuardState");
+        self.card_guard.open_source()
     }
 
     #[must_use]
@@ -625,6 +617,12 @@ impl Shell {
         self.card_clock_override = Some(now_ms);
     }
 
+    pub fn focus_root_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Moves focus to the window root for card auto-open tests");
+        self.root_focus.focus(window, cx);
+        cx.notify();
+    }
+
     pub fn set_composer_composing_for_test(
         &mut self,
         text: &str,
@@ -654,7 +652,6 @@ impl Shell {
             self.card_guard.observe_shown(Some(fp.clone()), now);
             if self.card_guard.age_ms(now) >= crate::card_guard::CARD_SETTLE_MS {
                 self.card_guard.arm_current(&fp);
-                self.card_open_source = crate::card_guard::OpenSource::UserFocusedAction;
                 self.card_focus.focus(window, cx);
             }
         }
@@ -666,9 +663,6 @@ impl Shell {
         if window.is_window_active() {
             let now = self.card_now_ms();
             self.card_guard.reset_for_reactivation(now);
-            if self.session.overlay() == Some(&Overlay::Cards) {
-                self.card_open_source = crate::card_guard::OpenSource::Automatic;
-            }
             cx.notify();
         }
     }
@@ -693,6 +687,8 @@ impl Shell {
             || self.new_folder.read(cx).is_composing()
             || self.new_goal.read(cx).is_composing()
             || self.wording.read(cx).is_composing()
+            || self.forms.is_composing(cx)
+            || self.dictation.is_composing(cx)
     }
 
     fn field_state(&self, window: &Window, cx: &App) -> crate::card_guard::FieldState {
@@ -763,7 +759,6 @@ impl Shell {
                     .update(cx, |query, cx| query.set_value("", window, cx));
             }
             Overlay::Cards => {
-                self.card_open_source = open_source;
                 self.approval_cmd_index = 0;
                 self.waiting_announcement = None;
                 let cards = self.cards();
@@ -785,7 +780,6 @@ impl Shell {
                 self.pages.tab = SettingsTab::General;
             }
             Overlay::TaskDetail(key) => {
-                self.card_open_source = open_source;
                 self.approval_cmd_index = 0;
                 let fp = self
                     .detail_card(key)
@@ -881,14 +875,10 @@ impl Shell {
             }
         } else {
             match (self.session.focus(), self.session.overlay()) {
-                (Focus::Composer, _) => self.composer.focus_handle(cx).focus(window, cx),
                 (_, Some(Overlay::Search)) => self.query.focus_handle(cx).focus(window, cx),
                 (_, Some(Overlay::Connect)) => self.joining.link.focus_handle(cx).focus(window, cx),
-                (_, Some(Overlay::Cards))
-                    if self.card_open_source == crate::card_guard::OpenSource::Automatic =>
-                {
-                    self.card_focus.focus(window, cx);
-                }
+                (_, Some(Overlay::Cards)) => self.card_focus.focus(window, cx),
+                (Focus::Composer, _) => self.composer.focus_handle(cx).focus(window, cx),
                 _ => self.root_focus.focus(window, cx),
             }
         }
@@ -1224,6 +1214,73 @@ impl Shell {
         self.refresh(window, cx);
     }
 
+    fn handle_fresh_notice(
+        &mut self,
+        notice: &Notice,
+        active_mate: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("Routes a newly arrived notice through the single open policy");
+        if let Some(task) = notice.id.strip_prefix("done/") {
+            self.left_canvas.insert(task.to_owned());
+        }
+        if self.workspace.notice_mate(&notice.id).as_deref() != Some(active_mate) {
+            return;
+        }
+        let cards = self.cards();
+        let wanted = notice.id.strip_prefix("done/").unwrap_or(&notice.id);
+        let index = cards
+            .iter()
+            .position(|known| known.id == wanted)
+            .or_else(|| {
+                cards
+                    .iter()
+                    .position(|known| known.task.as_deref() == Some(wanted))
+            });
+        let target_card = index.and_then(|i| cards.get(i));
+        let decision = self.open_decision(
+            crate::card_guard::OpenSource::Automatic,
+            target_card,
+            window,
+            cx,
+        );
+        match decision.open {
+            crate::card_guard::OpenPolicy::DeferWithCount => {
+                if self.announced_waiting.insert(notice.id.clone()) {
+                    let count = self.waiting_count().max(1);
+                    let text = if count == 1 {
+                        tr!("1 decision waiting").to_owned()
+                    } else {
+                        tr!("{a0} decisions waiting", a0 = count).to_owned()
+                    };
+                    self.waiting_announcement_seq = self.waiting_announcement_seq.wrapping_add(1);
+                    self.waiting_announcement = Some((self.waiting_announcement_seq, text));
+                }
+                cx.notify();
+            }
+            crate::card_guard::OpenPolicy::OpenCardFocused => {
+                self.open_overlay_from(
+                    Overlay::Cards,
+                    crate::card_guard::OpenSource::Automatic,
+                    window,
+                    cx,
+                );
+                if let Some(index) = index {
+                    self.select_card(index, window, cx);
+                    let selected_fp = self
+                        .current_card()
+                        .as_ref()
+                        .map(crate::card_guard::CardFingerprint::of);
+                    self.card_guard
+                        .open_automatic(selected_fp, self.card_now_ms());
+                }
+                self.card_focus.focus(window, cx);
+            }
+            crate::card_guard::OpenPolicy::OpenInteractive => {}
+        }
+    }
+
     pub fn watch_notices(
         &self,
         play: impl Fn(u8) + 'static,
@@ -1243,6 +1300,9 @@ impl Shell {
                         .workspace
                         .refreshed()
                         .map_or_else(|| shell.workspace.notices(), |next| next.notices());
+                    let active_ids: HashSet<String> =
+                        latest.iter().map(|notice| notice.id.clone()).collect();
+                    shell.announced_waiting.retain(|id| active_ids.contains(id));
                     let fresh = fresh_notices(latest, &mut announced);
                     if !fresh.is_empty() {
                         shell.refresh(window, cx);
@@ -1255,60 +1315,7 @@ impl Shell {
                         }
                         let active_mate = shell.session.active().to_owned();
                         for notice in &fresh {
-                            if let Some(task) = notice.id.strip_prefix("done/") {
-                                shell.left_canvas.insert(task.to_owned());
-                            }
-                            if shell.workspace.notice_mate(&notice.id).as_deref()
-                                == Some(active_mate.as_str())
-                            {
-                                let cards = shell.cards();
-                                let wanted = notice.id.strip_prefix("done/").unwrap_or(&notice.id);
-                                let index = cards
-                                    .iter()
-                                    .position(|known| known.id == wanted)
-                                    .or_else(|| {
-                                        cards
-                                            .iter()
-                                            .position(|known| known.task.as_deref() == Some(wanted))
-                                    });
-                                let target_card = index.and_then(|i| cards.get(i));
-                                let decision = shell.open_decision(
-                                    crate::card_guard::OpenSource::Automatic,
-                                    target_card,
-                                    window,
-                                    cx,
-                                );
-                                match decision.open {
-                                    crate::card_guard::OpenPolicy::DeferWithCount => {
-                                        if shell.announced_waiting.insert(notice.id.clone()) {
-                                            let count = shell.waiting_count().max(1);
-                                            let text = if count == 1 {
-                                                tr!("1 decision waiting").to_owned()
-                                            } else {
-                                                tr!("{a0} decisions waiting", a0 = count).to_owned()
-                                            };
-                                            shell.waiting_announcement_seq =
-                                                shell.waiting_announcement_seq.wrapping_add(1);
-                                            shell.waiting_announcement =
-                                                Some((shell.waiting_announcement_seq, text));
-                                        }
-                                        cx.notify();
-                                    }
-                                    crate::card_guard::OpenPolicy::OpenCardFocused => {
-                                        shell.open_overlay_from(
-                                            Overlay::Cards,
-                                            crate::card_guard::OpenSource::Automatic,
-                                            window,
-                                            cx,
-                                        );
-                                        if let Some(index) = index {
-                                            shell.select_card(index, window, cx);
-                                        }
-                                        shell.card_focus.focus(window, cx);
-                                    }
-                                    crate::card_guard::OpenPolicy::OpenInteractive => {}
-                                }
-                            }
+                            shell.handle_fresh_notice(notice, &active_mate, window, cx);
                         }
                     }
                     while let Some(id) = clicked() {
@@ -1347,6 +1354,12 @@ impl Shell {
             })
         {
             self.select_card(index, window, cx);
+            let selected_fp = self
+                .current_card()
+                .as_ref()
+                .map(crate::card_guard::CardFingerprint::of);
+            self.card_guard
+                .open_by_user(selected_fp, self.card_now_ms());
         }
         self.refresh(window, cx);
     }
@@ -1609,9 +1622,6 @@ impl Shell {
         if self.session.overlay() != Some(&Overlay::Cards) {
             return;
         }
-        if self.card_open_source == crate::card_guard::OpenSource::Automatic {
-            self.card_open_source = crate::card_guard::OpenSource::UserFocusedAction;
-        }
         let cards = self.cards();
         let typing = self.reply.focus_handle(cx).is_focused(window);
         self.deck.turn(&cards, delta);
@@ -1667,14 +1677,85 @@ impl Shell {
         if self.session.overlay() != Some(&Overlay::Cards) {
             return;
         }
-        if self.card_open_source == crate::card_guard::OpenSource::Automatic {
-            self.card_open_source = crate::card_guard::OpenSource::UserFocusedAction;
-        }
         let cards = self.cards();
         orbist_trace::event!("desktop.cards_all_aside", "count": cards.len());
         self.deck.put_all_aside(&cards);
+        let next_fp = self
+            .deck
+            .current(&cards)
+            .map(crate::card_guard::CardFingerprint::of);
+        self.card_guard.observe_shown(next_fp, self.card_now_ms());
         self.load_reply(window, cx);
         self.root_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_card_gate(
+        &mut self,
+        card: &Card,
+        route: crate::card_guard::ActionRoute,
+        action_kind: crate::card_guard::CardActionKind,
+        is_held: bool,
+        command_state: crate::card_guard::CommandState,
+        risk_state: crate::card_guard::RiskState,
+        field_state: crate::card_guard::FieldState,
+    ) -> (
+        crate::card_guard::CardFingerprint,
+        u64,
+        crate::card_guard::CardActionDecision,
+    ) {
+        orbist_trace::skip!("Single runtime entry point calling card_guard::decide_card_action");
+        let now = self.card_now_ms();
+        let fp = crate::card_guard::CardFingerprint::of(card);
+        self.card_guard.observe_shown(Some(fp.clone()), now);
+        let decision = crate::card_guard::decide_card_action(crate::card_guard::CardActionInput {
+            route,
+            card_kind: crate::card_guard::card_kind_of(card),
+            action_kind,
+            armed: self.card_guard.arm_state(&fp),
+            age_ms: self.card_guard.age_ms(now),
+            repeat: if is_held {
+                crate::card_guard::RepeatState::Held
+            } else {
+                crate::card_guard::RepeatState::Fresh
+            },
+            field_state,
+            command_state,
+            risk_state,
+        });
+        (fp, now, decision)
+    }
+
+    fn run_card_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Single guarded gate for free-text card reply submission");
+        let Some(card) = self.current_card() else {
+            return;
+        };
+        let field_state = if self.is_ime_composing(cx) {
+            crate::card_guard::FieldState::Composing
+        } else {
+            crate::card_guard::FieldState::Clear
+        };
+        let (_, _, decision) = self.evaluate_card_gate(
+            &card,
+            crate::card_guard::ActionRoute::Enter,
+            crate::card_guard::CardActionKind::Other,
+            false,
+            crate::card_guard::CommandState::Present,
+            crate::card_guard::RiskState::Declared,
+            field_state,
+        );
+        if decision == crate::card_guard::CardActionDecision::Allow && self.deck.reply(&card) {
+            self.card_guard.disarm();
+            self.record(&card);
+            let next_fp = self
+                .active_card()
+                .as_ref()
+                .map(crate::card_guard::CardFingerprint::of);
+            self.card_guard.observe_shown(next_fp, self.card_now_ms());
+            self.root_focus.focus(window, cx);
+        }
         cx.notify();
     }
 
@@ -1690,29 +1771,27 @@ impl Shell {
         let Some(card) = self.current_card() else {
             return;
         };
-        let now = self.card_now_ms();
-        let fp = crate::card_guard::CardFingerprint::of(&card);
-        self.card_guard.observe_shown(Some(fp.clone()), now);
-        let decision = crate::card_guard::decide_card_action(crate::card_guard::CardActionInput {
+        let field_state = self.field_state(window, cx);
+        let (fp, now, decision) = self.evaluate_card_gate(
+            &card,
             route,
-            card_kind: crate::card_guard::card_kind_of(&card),
-            action_kind: crate::card_guard::CardActionKind::Other,
-            armed: self.card_guard.arm_state(&fp),
-            age_ms: self.card_guard.age_ms(now),
-            repeat: if is_held {
-                crate::card_guard::RepeatState::Held
-            } else {
-                crate::card_guard::RepeatState::Fresh
-            },
-            field_state: self.field_state(window, cx),
-            command_state: crate::card_guard::CommandState::Present,
-            risk_state: crate::card_guard::RiskState::Declared,
-        });
+            crate::card_guard::CardActionKind::Other,
+            is_held,
+            crate::card_guard::CommandState::Present,
+            crate::card_guard::RiskState::Declared,
+            field_state,
+        );
         match decision {
             crate::card_guard::CardActionDecision::Allow => {
+                self.card_guard.disarm();
                 if self.deck.choose(&card, choice) {
                     self.record(&card);
                 }
+                let next_fp = self
+                    .active_card()
+                    .as_ref()
+                    .map(crate::card_guard::CardFingerprint::of);
+                self.card_guard.observe_shown(next_fp, self.card_now_ms());
             }
             crate::card_guard::CardActionDecision::Block(
                 crate::card_guard::CardActionBlock::Unarmed,
@@ -1741,9 +1820,6 @@ impl Shell {
         let Some(chosen) = card.actions.get(action) else {
             return;
         };
-        let now = self.card_now_ms();
-        let fp = crate::card_guard::CardFingerprint::of(&card);
-        self.card_guard.observe_shown(Some(fp.clone()), now);
         let command_state = if card
             .command
             .as_deref()
@@ -1753,24 +1829,18 @@ impl Shell {
         } else {
             crate::card_guard::CommandState::Missing
         };
-        let decision = crate::card_guard::decide_card_action(crate::card_guard::CardActionInput {
+        let risk_state =
+            crate::card_guard::risk_state_of(card.command.as_deref(), card.risk.as_deref());
+        let field_state = self.field_state(window, cx);
+        let (fp, now, decision) = self.evaluate_card_gate(
+            &card,
             route,
-            card_kind: crate::card_guard::card_kind_of(&card),
-            action_kind: crate::card_guard::action_kind_of(&chosen.label),
-            armed: self.card_guard.arm_state(&fp),
-            age_ms: self.card_guard.age_ms(now),
-            repeat: if is_held {
-                crate::card_guard::RepeatState::Held
-            } else {
-                crate::card_guard::RepeatState::Fresh
-            },
-            field_state: self.field_state(window, cx),
+            crate::card_guard::action_kind_of(&chosen.label),
+            is_held,
             command_state,
-            risk_state: crate::card_guard::risk_state_of(
-                card.command.as_deref(),
-                card.risk.as_deref(),
-            ),
-        });
+            risk_state,
+            field_state,
+        );
         match decision {
             crate::card_guard::CardActionDecision::Allow => {
                 self.apply_card_action(&card, action, window, cx);
@@ -1868,6 +1938,11 @@ impl Shell {
             orbist_trace::event!("desktop.card_aside", "card": &card.id);
             self.deck.put_aside(&card.id);
         }
+        let next_fp = self
+            .active_card()
+            .as_ref()
+            .map(crate::card_guard::CardFingerprint::of);
+        self.card_guard.observe_shown(next_fp, self.card_now_ms());
         self.load_reply(window, cx);
         cx.notify();
     }
@@ -1875,6 +1950,11 @@ impl Shell {
     pub fn restore_card(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::event!("desktop.card_restored", "card": id);
         self.deck.restore(id);
+        let next_fp = self
+            .active_card()
+            .as_ref()
+            .map(crate::card_guard::CardFingerprint::of);
+        self.card_guard.observe_shown(next_fp, self.card_now_ms());
         self.load_reply(window, cx);
         cx.notify();
     }
@@ -3103,7 +3183,7 @@ impl Shell {
     ) {
         orbist_trace::skip!("Routes every card keyboard input through the single armed gate");
         if matches!(stroke, "tab" | "shift-tab")
-            && self.card_open_source == crate::card_guard::OpenSource::Automatic
+            && self.card_open_source() == crate::card_guard::OpenSource::Automatic
         {
             self.arm_active_card(window, cx);
             return;
@@ -3131,23 +3211,16 @@ impl Shell {
             }
             "space" => {
                 if let Some(card) = self.active_card() {
-                    let fp = crate::card_guard::CardFingerprint::of(&card);
-                    let decision =
-                        crate::card_guard::decide_card_action(crate::card_guard::CardActionInput {
-                            route: crate::card_guard::ActionRoute::Space,
-                            card_kind: crate::card_guard::card_kind_of(&card),
-                            action_kind: crate::card_guard::CardActionKind::Other,
-                            armed: self.card_guard.arm_state(&fp),
-                            age_ms: self.card_guard.age_ms(self.card_now_ms()),
-                            repeat: if event.is_held {
-                                crate::card_guard::RepeatState::Held
-                            } else {
-                                crate::card_guard::RepeatState::Fresh
-                            },
-                            field_state: self.field_state(window, cx),
-                            command_state: crate::card_guard::CommandState::Present,
-                            risk_state: crate::card_guard::RiskState::Declared,
-                        });
+                    let field_state = self.field_state(window, cx);
+                    let (_, _, decision) = self.evaluate_card_gate(
+                        &card,
+                        crate::card_guard::ActionRoute::Space,
+                        crate::card_guard::CardActionKind::Other,
+                        event.is_held,
+                        crate::card_guard::CommandState::Present,
+                        crate::card_guard::RiskState::Declared,
+                        field_state,
+                    );
                     if decision != crate::card_guard::CardActionDecision::Allow {
                         cx.stop_propagation();
                     }
@@ -3180,6 +3253,39 @@ impl Shell {
         lost
     }
 
+    fn handle_key_test(&mut self, stroke: &str, is_modifier: bool, cx: &mut Context<Self>) -> bool {
+        orbist_trace::skip!("Handles shortcut test mode without executing commands");
+        if !self.key_test_mode {
+            return false;
+        }
+        self.key_test_mode = false;
+        if self.session.overlay() != Some(&Overlay::Settings)
+            || self.pages.tab != SettingsTab::Keyboard
+        {
+            return false;
+        }
+        cx.stop_propagation();
+        if is_modifier {
+            self.key_test_mode = true;
+            return true;
+        }
+        let action = reserved_action(stroke)
+            .map(crate::locale::shown)
+            .or_else(|| {
+                Command::ALL
+                    .into_iter()
+                    .find(|&command| self.keymap.matches(command, stroke))
+                    .map(Command::name)
+            });
+        orbist_trace::event!("desktop.shortcut_test", "matched": action.is_some());
+        self.key_test_result = Some(action.map_or_else(
+            || tr!("No action assigned").to_owned(),
+            |name| tr!("Would run: {name}", name = name),
+        ));
+        cx.notify();
+        true
+    }
+
     fn shortcut(
         &mut self,
         event: &gpui::KeystrokeEvent,
@@ -3196,32 +3302,8 @@ impl Shell {
             return;
         }
         let stroke = spelled(&event.keystroke);
-        if self.key_test_mode {
-            self.key_test_mode = false;
-            if self.session.overlay() == Some(&Overlay::Settings)
-                && self.pages.tab == SettingsTab::Keyboard
-            {
-                cx.stop_propagation();
-                if event.keystroke.is_modifier_key() {
-                    self.key_test_mode = true;
-                } else {
-                    let action = reserved_action(&stroke)
-                        .map(crate::locale::shown)
-                        .or_else(|| {
-                            Command::ALL
-                                .into_iter()
-                                .find(|&command| self.keymap.matches(command, &stroke))
-                                .map(Command::name)
-                        });
-                    orbist_trace::event!("desktop.shortcut_test", "matched": action.is_some());
-                    self.key_test_result = Some(action.map_or_else(
-                        || tr!("No action assigned").to_owned(),
-                        |name| tr!("Would run: {name}", name = name),
-                    ));
-                    cx.notify();
-                }
-                return;
-            }
+        if self.handle_key_test(&stroke, event.keystroke.is_modifier_key(), cx) {
+            return;
         }
         if let Some(command) = self.recording {
             cx.stop_propagation();
@@ -3269,7 +3351,7 @@ impl Shell {
         if event
             .context_stack
             .iter()
-            .any(|context| context.contains("Input"))
+            .any(|context| crate::card_guard::is_text_input_context(&format!("{context:?}")))
             && !keymap.while_typing(command)
         {
             return;

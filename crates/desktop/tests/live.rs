@@ -2480,10 +2480,28 @@ fn completion_card_opens_automatically_and_notification_focuses_it(cx: &mut Test
     assert_eq!(announced, ["done/t1"]);
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.session().overlay().cloned()),
-        Some(Overlay::Cards)
+        None,
+        "focused empty composer must defer arriving card instead of opening it"
+    );
+    assert!(
+        shell.read_with(cx, |shell, _| shell.waiting_announcement_seq() >= 1),
+        "deferred completion card must announce politely once"
     );
     assert!(shell.read_with(cx, |shell, _| shell.landed_left("t1")));
 
+    press(cx, &common::primary_key("j"));
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.session().overlay().cloned()),
+        Some(Overlay::Cards)
+    );
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.current_card().map(|c| c.id)),
+        Some("t1".to_owned())
+    );
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.card_open_source()),
+        orbist_desktop::card_guard::OpenSource::UserOpened
+    );
     press(cx, "escape");
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.session().overlay().cloned()),
@@ -2501,6 +2519,16 @@ fn completion_card_opens_automatically_and_notification_focuses_it(cx: &mut Test
         shell.read_with(cx, |shell, _| shell.current_card().map(|c| c.id)),
         Some("t1".to_owned())
     );
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.card_open_source()),
+        orbist_desktop::card_guard::OpenSource::UserOpened
+    );
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            let now = shell.card_now_ms();
+            shell.set_card_clock_for_test(now + orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
+        });
+    });
     click(cx, "Pin to canvas, ⏎");
     first.settle();
     cx.update(|window, cx| {
@@ -2510,6 +2538,54 @@ fn completion_card_opens_automatically_and_notification_focuses_it(cx: &mut Test
     assert_seen(cx, &["Unpin"]);
     let notes = first.seed(|engine| desktop::pinned_notes(engine).expect("saved notes"));
     assert_eq!(notes[0].links, ["https://example.com/notes"]);
+
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.focus_root_for_test(window, cx);
+        });
+    });
+    first.seed(|engine| {
+        let run = desktop::Run {
+            task: "t2".into(),
+            state: desktop::RunState::Done,
+            detail: "Auto card ready".into(),
+            account: "acct".into(),
+            provider: "claude".into(),
+            directory: Path::new("").into(),
+            started: 3,
+            ended: 4,
+        };
+        engine
+            .commit_with(
+                None,
+                &[Change::Put(Record {
+                    scope: Scope::Engine,
+                    key: "desktop/run/t2".into(),
+                    value: serde_json::to_value(run).expect("run"),
+                    updated_at: 0,
+                })],
+            )
+            .expect("seed second done run");
+    });
+    for _ in 0..3 {
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.session().overlay().cloned()),
+        Some(Overlay::Cards),
+        "with no field focused, arriving card may open automatically"
+    );
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.card_open_source()),
+        orbist_desktop::card_guard::OpenSource::Automatic
+    );
+    assert!(
+        shell.read_with(cx, |shell, _| shell
+            .current_card()
+            .is_some_and(|c| !shell.is_card_armed(&c))),
+        "automatically opened card must stay unarmed"
+    );
 }
 
 #[gpui::test]

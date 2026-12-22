@@ -49,6 +49,13 @@ impl Dictation {
         }
     }
 
+    pub fn is_composing(&self, cx: &gpui::App) -> bool {
+        orbist_trace::skip!("Checks IME composition across dictation settings inputs");
+        self.base.read(cx).is_composing()
+            || self.model.read(cx).is_composing()
+            || self.key.read(cx).is_composing()
+    }
+
     pub fn settings(&self, cx: &mut Context<Shell>) -> AnyElement {
         orbist_trace::skip!("Settings display excludes stored keys");
         let rows = [

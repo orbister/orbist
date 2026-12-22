@@ -142,6 +142,7 @@ fn pill(chip: Chip) -> gpui::Div {
 }
 
 fn head(card: &Card) -> gpui::Div {
+    orbist_trace::skip!("Renders the localized card heading");
     div()
         .flex()
         .items_center()
@@ -151,7 +152,7 @@ fn head(card: &Card) -> gpui::Div {
             control(
                 "card-head",
                 Role::Heading,
-                format!("{}, {}", card.chip.label(), card.title),
+                format!("{}, {}", card.chip.display_label(), card.title),
             )
             .flex_1()
             .min_w_0()
@@ -749,7 +750,7 @@ fn switcher(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Div {
         let current = shell.deck.view == view;
         segment(
             view.name(),
-            tr!("{a0} view", a0 = view.name()),
+            tr!("{a0} view", a0 = view.label()),
             view.label(),
             current,
         )
@@ -1250,6 +1251,17 @@ pub fn stack(shell: &Shell, viewport: Size<Pixels>, cx: &mut Context<Shell>) -> 
         Some(card) => match view {
             CardView::Stack => sheet(width)
                 .child(top_row)
+                .children(
+                    (!shell.is_card_armed(card) && !super::approval::is_approval(card)).then(
+                        || {
+                            let hint = tr!("Press Ctrl+J or Tab to interact");
+                            control("card-unarmed-hint", Role::Label, hint)
+                                .text_size(size_of(11.5))
+                                .text_color(theme::accent())
+                                .child(hint)
+                        },
+                    ),
+                )
                 .child(body(shell, card, height, cx))
                 .child(tools(shell, cx))
                 .child(pager(shell, &cards, cx)),
@@ -1283,6 +1295,7 @@ pub fn stack(shell: &Shell, viewport: Size<Pixels>, cx: &mut Context<Shell>) -> 
     )
 }
 
+#[derive(Clone, Copy)]
 struct StackFrame {
     view: CardView,
     top: f32,
@@ -1317,7 +1330,7 @@ fn stack_container(
     let dialog = control(
         "card-stack",
         Role::Dialog,
-        tr!("Cards, {a0} view", a0 = view.name().to_lowercase()),
+        tr!("Cards, {a0} view", a0 = view.label().to_lowercase()),
     )
     .track_focus(&shell.card_focus)
     .when(auto_opened || unarmed, |el| {
