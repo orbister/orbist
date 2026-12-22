@@ -23,6 +23,16 @@ impl CardView {
             Self::Conversation => "Conversation",
         }
     }
+
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        orbist_trace::skip!("Localized display label for card view tabs");
+        match self {
+            Self::List => tr!("List"),
+            Self::Stack => tr!("Stack"),
+            Self::Conversation => tr!("Conversation"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

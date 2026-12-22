@@ -554,20 +554,22 @@ fn composer(
         } else {
             tr!("{a0} decisions waiting", a0 = waiting).to_owned()
         };
-        button("composer-waiting", label.clone())
-            .flex_none()
-            .h(px(26.0))
-            .px(px(9.0))
-            .rounded(px(999.0))
-            .border_1()
-            .border_color(theme::accent())
-            .bg(theme::raised())
-            .text_size(size_of(11.0))
-            .text_color(theme::accent())
-            .child(label)
-            .on_click(cx.listener(|shell, _, window, cx| {
-                shell.open_overlay(Overlay::Cards, window, cx);
-            }))
+        div().flex_none().flex().justify_center().child(
+            button("composer-waiting", label.clone())
+                .flex_none()
+                .h(px(26.0))
+                .px(px(10.0))
+                .rounded(px(999.0))
+                .border_1()
+                .border_color(theme::accent())
+                .bg(theme::raised())
+                .text_size(size_of(11.0))
+                .text_color(theme::accent())
+                .child(label)
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.open_overlay(Overlay::Cards, window, cx);
+                })),
+        )
     });
     let replying = asking.map(|provider| {
         control(
@@ -588,26 +590,35 @@ fn composer(
     });
     div()
         .flex_none()
-        .w(px(COMPOSER_WIDTH))
-        .h(px(COMPOSER_HEIGHT))
-        .rounded_full()
-        .border_1()
-        .border_color(theme::hairline_strong())
-        .bg(theme::composer())
         .flex()
+        .flex_col()
         .items_center()
-        .gap(px(10.0))
-        .pl(px(12.0))
-        .pr(px(8.0))
-        .children(replying)
+        .gap(px(6.0))
         .children(waiting_pill)
-        .child(shell.composer_input(cx))
-        .child(shell.talk_control(cx))
-        .child(shell.dictation.control(cx))
+        .child(
+            div()
+                .flex_none()
+                .w(px(COMPOSER_WIDTH))
+                .h(px(COMPOSER_HEIGHT))
+                .rounded_full()
+                .border_1()
+                .border_color(theme::hairline_strong())
+                .bg(theme::composer())
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .pl(px(12.0))
+                .pr(px(8.0))
+                .children(replying)
+                .child(shell.composer_input(cx))
+                .child(shell.talk_control(cx))
+                .child(shell.dictation.control(cx)),
+        )
         .into_any_element()
 }
 
 fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders crewmate summary popover; open_overlay_from traces detail open");
     let color = state_color(crew.state);
     let steps = (0..crew.steps_total).map(|step| {
         let fill = if step < crew.steps_done {
@@ -703,8 +714,14 @@ fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
                 .child(action)
                 .child(keycap(Command::Open.keycap()))
                 .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.session.open_selected_detail();
-                    shell.sync_focus(window, cx);
+                    if let Focus::Crew(key) = shell.session.focus.clone() {
+                        shell.open_overlay_from(
+                            Overlay::TaskDetail(key),
+                            crate::card_guard::OpenSource::UserOpened,
+                            window,
+                            cx,
+                        );
+                    }
                 })),
         )
         .into_any_element()

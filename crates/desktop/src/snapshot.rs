@@ -67,6 +67,7 @@ fn light(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
 }
 
 fn card_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Pure snapshot state lookup for card views");
     Some(match name {
         "stack-open" => open(Overlay::Cards),
         "cards-list" => State {
@@ -78,7 +79,14 @@ fn card_state(name: &str) -> Option<State> {
         },
         "cards-conversation" => State {
             prepare: Some(|shell, window, cx| {
-                shell.choose(0, cx);
+                shell.set_card_clock_for_test(crate::card_guard::CARD_SETTLE_MS + 1);
+                shell.run_card_choice(
+                    crate::card_guard::ActionRoute::MouseClick,
+                    0,
+                    false,
+                    window,
+                    cx,
+                );
                 shell.show_cards_as(CardView::Conversation, window, cx);
             }),
             ..open(Overlay::Cards)
@@ -93,8 +101,91 @@ fn card_state(name: &str) -> Option<State> {
         "card-tradeoff" => cards(vec![cases::tradeoff()], None),
         "card-preview" => cards(vec![cases::prototype()], None),
         "card-note" => cards(cases::notes(), None),
+        "approval-card" | "approval-card-de" | "approval-card-150" | "approval-card-ar" => {
+            approval_state(name)
+        }
+        "approval-card-auto" => approval_auto_state(),
+        "approval-waiting-typing" => approval_waiting_state(),
         _ => return None,
     })
+}
+
+fn approval_sample(id: &str, risk: &str, command: &str) -> Card {
+    orbist_trace::skip!("Pure snapshot fixture builder for approval cards");
+    Card::new(
+        id,
+        crate::card::Chip::RequiredAction,
+        "Bash",
+        "ORB-42 · codex · Studio",
+    )
+    .task("t1")
+    .risk(Some(risk))
+    .command(Some(command))
+    .computer(Some("Studio"))
+    .folder(Some("~/work/orbist"))
+    .action(crate::card::primary("Allow once"))
+    .action(crate::card::secondary(
+        "Always for this project",
+        crate::card::Hotkey::Primary("2"),
+    ))
+    .action(crate::card::secondary(
+        "Deny",
+        crate::card::Hotkey::Primary("shift-d"),
+    ))
+}
+
+fn approval_state(name: &str) -> State {
+    orbist_trace::skip!("Pure snapshot state builder for approval card captures");
+    let sample = approval_sample(
+        "approval-sample",
+        "network",
+        "rm -rf target/release && git push origin main",
+    );
+    let state = cards(vec![sample], None);
+    let mut appearance = state.workspace.settings_data.appearance();
+    match name {
+        "approval-card-de" => "Deutsch".clone_into(&mut appearance.language),
+        "approval-card-ar" => "العربية".clone_into(&mut appearance.language),
+        "approval-card-150" => appearance.scale = 150,
+        _ => {}
+    }
+    state.workspace.settings_data.set_appearance(appearance);
+    state
+}
+
+fn approval_auto_state() -> State {
+    orbist_trace::skip!("Pure snapshot state builder for automatically opened approval card");
+    let sample = approval_sample(
+        "approval-auto",
+        "writes",
+        "cargo test -p orbist-desktop --test cards_safety",
+    );
+    State {
+        workspace: FixtureWorkspace::with_cards(vec![sample]),
+        overlay: None,
+        prepare: Some(|shell, window, cx| {
+            shell.open_overlay_from(
+                Overlay::Cards,
+                crate::card_guard::OpenSource::Automatic,
+                window,
+                cx,
+            );
+        }),
+        ..main_state()
+    }
+}
+
+fn approval_waiting_state() -> State {
+    orbist_trace::skip!("Pure snapshot state builder for deferred approval while typing");
+    let sample = approval_sample("approval-wait", "secrets", "cat .env.local");
+    State {
+        workspace: FixtureWorkspace::with_cards(vec![sample]),
+        overlay: None,
+        prepare: Some(|shell, window, cx| {
+            shell.start_with("and then upda", window, cx);
+        }),
+        ..main_state()
+    }
 }
 
 fn settings_tab(name: &str) -> Option<SettingsTab> {
@@ -334,99 +425,6 @@ fn state(name: &str) -> anyhow::Result<State> {
             "Tiếng Việt".clone_into(&mut appearance.language);
             state.workspace.settings_data.set_appearance(appearance);
             state
-        }
-        "approval-card" | "approval-card-de" | "approval-card-150" | "approval-card-ar" => {
-            let sample = crate::card::Card::new(
-                "approval-sample",
-                crate::card::Chip::RequiredAction,
-                "Bash",
-                "ORB-42 · codex · Studio",
-            )
-            .task("t1")
-            .risk(Some("network"))
-            .command(Some("rm -rf target/release && git push origin main"))
-            .computer(Some("Studio"))
-            .folder(Some("~/work/orbist"))
-            .action(crate::card::primary("Allow once"))
-            .action(crate::card::secondary(
-                "Always for this project",
-                crate::card::Hotkey::Primary("2"),
-            ))
-            .action(crate::card::secondary(
-                "Deny",
-                crate::card::Hotkey::Primary("shift-d"),
-            ));
-            let state = cards(vec![sample], None);
-            let mut appearance = state.workspace.settings_data.appearance();
-            match name {
-                "approval-card-de" => "Deutsch".clone_into(&mut appearance.language),
-                "approval-card-ar" => "العربية".clone_into(&mut appearance.language),
-                "approval-card-150" => appearance.scale = 150,
-                _ => {}
-            }
-            state.workspace.settings_data.set_appearance(appearance);
-            state
-        }
-        "approval-card-auto" => {
-            let sample = crate::card::Card::new(
-                "approval-auto",
-                crate::card::Chip::RequiredAction,
-                "Bash",
-                "ORB-42 · codex · Studio",
-            )
-            .task("t1")
-            .risk(Some("writes"))
-            .command(Some("cargo test -p orbist-desktop --test cards_safety"))
-            .computer(Some("Studio"))
-            .folder(Some("~/work/orbist"))
-            .action(crate::card::primary("Allow once"))
-            .action(crate::card::secondary(
-                "Always for this project",
-                crate::card::Hotkey::Primary("2"),
-            ))
-            .action(crate::card::secondary(
-                "Deny",
-                crate::card::Hotkey::Primary("shift-d"),
-            ));
-            State {
-                workspace: FixtureWorkspace::with_cards(vec![sample]),
-                overlay: None,
-                prepare: Some(|shell, window, cx| {
-                    shell.open_overlay_from(
-                        Overlay::Cards,
-                        crate::card_guard::OpenSource::Automatic,
-                        window,
-                        cx,
-                    );
-                }),
-                ..main_state()
-            }
-        }
-        "approval-waiting-typing" => {
-            let sample = crate::card::Card::new(
-                "approval-wait",
-                crate::card::Chip::RequiredAction,
-                "Bash",
-                "ORB-42 · codex · Studio",
-            )
-            .task("t1")
-            .risk(Some("secrets"))
-            .command(Some("cat .env.local"))
-            .computer(Some("Studio"))
-            .folder(Some("~/work/orbist"))
-            .action(crate::card::primary("Allow once"))
-            .action(crate::card::secondary(
-                "Deny",
-                crate::card::Hotkey::Primary("shift-d"),
-            ));
-            State {
-                workspace: FixtureWorkspace::with_cards(vec![sample]),
-                overlay: None,
-                prepare: Some(|shell, window, cx| {
-                    shell.start_with("and then upda", window, cx);
-                }),
-                ..main_state()
-            }
         }
         _ => bail!("unknown fixture state {name}"),
     })

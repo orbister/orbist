@@ -377,6 +377,8 @@ fn no_field_focused_auto_card_focuses_card_and_ignores_enter_until_ctrl_j(cx: &m
         cx.update(|window, cx| shell.read(cx).card_is_focused(window)),
         "automatically opened card must focus the card container itself"
     );
+    assert!(!common::seen(cx, "Allow once, ⏎"));
+    common::assert_seen(cx, &["Press Ctrl+J or Tab to interact"]);
     press(cx, "enter");
     first.settle();
     assert_eq!(
@@ -388,13 +390,20 @@ fn no_field_focused_auto_card_focuses_card_and_ignores_enter_until_ctrl_j(cx: &m
     );
 
     press(cx, &common::primary_key("j"));
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            let now = shell.card_now_ms();
+            shell.set_card_clock_for_test(now + orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
+        });
+    });
+    common::assert_seen(cx, &["Allow once, ⏎"]);
     press(cx, "enter");
     first.settle();
     assert!(
         first
             .seed(|engine| desktop::pending_approvals(engine).expect("approvals"))
             .is_empty(),
-        "Enter after explicit Ctrl+J must answer the approval"
+        "Enter after explicit Ctrl+J and settle delay must answer the approval"
     );
 }
 
@@ -477,7 +486,7 @@ fn approval_with_command_renders_command_risk_computer_and_folder_in_both_places
         &[
             "Push to main?",
             command,
-            "Uses the network · Studio · ~/work/orbist",
+            "Deletes or overwrites files · Uses the network · Studio · ~/work/orbist",
             &deny,
             &always,
             "Allow once, ⏎",
@@ -646,6 +655,7 @@ fn missing_command_and_risk_render_explicit_fallbacks(cx: &mut TestAppContext) {
         cx,
         &[
             "Command not provided",
+            "Cannot allow without a command.",
             "Risk unknown · Studio · ~/work/orbist",
         ],
     );
@@ -700,4 +710,282 @@ fn approval_bounds_hold_across_scales_locales_and_viewports(cx: &mut TestAppCont
         }
     }
     orbist_desktop::locale::choose("English");
+}
+
+#[gpui::test]
+fn card_settle_window_blocks_clicks_and_keys_before_500ms(cx: &mut TestAppContext) {
+    let _locale = lock_locale();
+    orbist_desktop::locale::choose("English");
+    let card = approval_card(Some("echo settle"), Some("writes"));
+    let (shell, cx) = open_with(
+        cx,
+        Rc::new(orbist_desktop::fixture::FixtureWorkspace::with_cards(vec![
+            card,
+        ])),
+    );
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.set_card_clock_for_test(1_000);
+            shell.open_overlay(orbist_desktop::session::Overlay::Cards, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    press(cx, "enter");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
+        None
+    );
+
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, _| shell.set_card_clock_for_test(1_499));
+    });
+    common::click(cx, "Allow once, ⏎");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
+        None
+    );
+
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, _| shell.set_card_clock_for_test(1_500));
+    });
+    common::click(cx, "Allow once, ⏎");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
+        Some(orbist_desktop::deck::Answer::Action(0))
+    );
+}
+
+#[gpui::test]
+fn settings_form_input_defers_arriving_card(cx: &mut TestAppContext) {
+    let _locale = lock_locale();
+    orbist_desktop::locale::choose("English");
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    type_into(cx, "Check local setup");
+    press(cx, "enter");
+    first.settle();
+    let workdir = folder.path().join("work");
+    std::fs::create_dir_all(&workdir).expect("work directory");
+    seed_run(&first, "t1", &workdir);
+    let _posted = watch(&shell, cx);
+
+    press(cx, &common::primary_key(","));
+    press(cx, "/");
+    cx.run_until_parked();
+
+    first.seed(|engine| {
+        let ask = Ask {
+            tool: "Bash".into(),
+            detail: "echo settings-safe".into(),
+        };
+        let _ = desktop::request_approval(engine, "t1", &ask).expect("approval");
+    });
+    first.settle();
+    for _ in 0..3 {
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        overlay(&shell, cx),
+        Some(orbist_desktop::session::Overlay::Settings),
+        "arriving card must not open over a focused Settings input"
+    );
+    assert_eq!(
+        first
+            .seed(|engine| desktop::pending_approvals(engine).expect("approvals"))
+            .len(),
+        1
+    );
+}
+
+#[gpui::test]
+fn ime_composing_enter_never_reaches_card(cx: &mut TestAppContext) {
+    let _locale = lock_locale();
+    orbist_desktop::locale::choose("English");
+    let card = approval_card(Some("echo ime"), Some("writes"));
+    let (shell, cx) = common::open_cards(cx, vec![card]);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.set_composer_composing_for_test("nihao", window, cx);
+        });
+    });
+    cx.run_until_parked();
+    press(cx, "enter");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
+        None,
+        "Enter while an IME is composing must never answer a card"
+    );
+}
+
+#[gpui::test]
+fn missing_command_disables_allow_and_always_but_allows_deny(cx: &mut TestAppContext) {
+    let _locale = lock_locale();
+    orbist_desktop::locale::choose("English");
+    let card = approval_card(None, Some("writes"));
+    let (shell, cx) = common::open_cards(cx, vec![card]);
+    common::assert_seen(
+        cx,
+        &["Command not provided", "Cannot allow without a command."],
+    );
+    common::click(cx, "Allow once, ⏎");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
+        None
+    );
+    let always = format!("Always for this project, {}", common::keycap("2"));
+    common::click(cx, &always);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
+        None
+    );
+    let deny = format!("Deny, {}", common::keycap("shift-d"));
+    common::click(cx, &deny);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
+        Some(orbist_desktop::deck::Answer::Action(2))
+    );
+}
+
+#[gpui::test]
+fn unknown_risk_disables_always_allow(cx: &mut TestAppContext) {
+    let _locale = lock_locale();
+    orbist_desktop::locale::choose("English");
+    let card = approval_card(Some("./mystery.sh"), None);
+    let (shell, cx) = common::open_cards(cx, vec![card]);
+    common::assert_seen(
+        cx,
+        &[
+            "Can change files and run programs",
+            "Always allow is disabled while risk is unknown.",
+        ],
+    );
+    let always = format!("Always for this project, {}", common::keycap("2"));
+    common::click(cx, &always);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
+        None
+    );
+}
+
+#[gpui::test]
+fn copy_masks_secret_in_command(cx: &mut TestAppContext) {
+    let _locale = lock_locale();
+    orbist_desktop::locale::choose("English");
+    let card = approval_card(Some("OPENAI_API_KEY=sk-secret999 echo ok"), Some("secrets"));
+    let (_shell, cx) = common::open_cards(cx, vec![card]);
+    common::click(cx, "Copy command");
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    let text = copied.expect("copied command");
+    assert!(!text.contains("sk-secret999"), "secret leaked: {text}");
+    assert!(text.contains(orbist_desktop::card::MASK));
+}
+
+#[gpui::test]
+fn sequential_deferred_notices_each_announce_freshly(cx: &mut TestAppContext) {
+    let _locale = lock_locale();
+    orbist_desktop::locale::choose("English");
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    type_into(cx, "Check local setup");
+    press(cx, "enter");
+    first.settle();
+    let workdir = folder.path().join("work");
+    std::fs::create_dir_all(&workdir).expect("work directory");
+    seed_run(&first, "t1", &workdir);
+    let _posted = watch(&shell, cx);
+
+    type_into(cx, "drafting ");
+    first.seed(|engine| {
+        let ask = Ask {
+            tool: "Bash".into(),
+            detail: "echo first".into(),
+        };
+        let _ = desktop::request_approval(engine, "t1", &ask).expect("first approval");
+    });
+    first.settle();
+    for _ in 0..3 {
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    let first_seq = shell.read_with(cx, |shell, _| shell.waiting_announcement_seq());
+    assert!(first_seq >= 1);
+
+    first
+        .seed(|engine| work::block(engine, "t1", "Second question?"))
+        .expect("second notice");
+    first.settle();
+    for _ in 0..3 {
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    let second_seq = shell.read_with(cx, |shell, _| shell.waiting_announcement_seq());
+    assert!(
+        second_seq > first_seq,
+        "expected a fresh announcement sequence for the second notice ({first_seq} -> {second_seq})"
+    );
+}
+
+#[test]
+fn no_route_calls_act_or_choose_bypassing_single_gate() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut stack = vec![root];
+    let mut offenders = Vec::new();
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).expect("read src dir") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if path.extension().and_then(|s| s.to_str()) != Some("rs") {
+                continue;
+            }
+            let rel = path
+                .strip_prefix(env!("CARGO_MANIFEST_DIR"))
+                .expect("relative")
+                .display()
+                .to_string();
+            let text = std::fs::read_to_string(&path).expect("read source");
+            if rel.ends_with("src/ui/mod.rs") {
+                let choose_calls = text.matches("deck.choose(").count();
+                let act_calls = text.matches("deck.act(").count();
+                let apply_calls = text.matches("apply_card_action(").count();
+                if choose_calls != 1 {
+                    offenders.push(format!(
+                        "{rel}: expected 1 deck.choose( call, got {choose_calls}"
+                    ));
+                }
+                if act_calls != 1 {
+                    offenders.push(format!("{rel}: expected 1 deck.act( call, got {act_calls}"));
+                }
+                if apply_calls != 2 {
+                    offenders.push(format!("{rel}: expected 2 apply_card_action( occurrences (1 def, 1 call), got {apply_calls}"));
+                }
+            }
+            for (line_no, line) in text.lines().enumerate() {
+                let forbidden_ui = line.contains("shell.act(")
+                    || line.contains("self.act(")
+                    || line.contains("shell.choose(")
+                    || line.contains("self.choose(");
+                let forbidden_direct = (line.contains("apply_card_action(")
+                    || line.contains("deck.act(")
+                    || line.contains("deck.choose("))
+                    && !rel.ends_with("src/ui/mod.rs")
+                    && !rel.ends_with("src/deck.rs");
+                if forbidden_ui || forbidden_direct {
+                    offenders.push(format!("{rel}:{}: {}", line_no + 1, line.trim()));
+                }
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "found routes bypassing the single card action gate:\n{}",
+        offenders.join("\n")
+    );
 }

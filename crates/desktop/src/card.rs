@@ -29,6 +29,23 @@ impl Chip {
             Self::Merge => "Merge",
         }
     }
+
+    #[must_use]
+    pub fn display_label(self) -> &'static str {
+        orbist_trace::skip!("Localized display label for card chips");
+        match self {
+            Self::Decision | Self::Guide => tr!("Decision"),
+            Self::QuickAnswer => tr!("Quick answer"),
+            Self::Note => tr!("Note"),
+            Self::Ended => tr!("Ended"),
+            Self::Past => tr!("Past"),
+            Self::RequiredAction => tr!("Required action"),
+            Self::Secrets => tr!("Secrets"),
+            Self::Setup => tr!("Setup"),
+            Self::Attention => tr!("Attention"),
+            Self::Merge => tr!("Merge"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
