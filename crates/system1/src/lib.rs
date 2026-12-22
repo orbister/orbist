@@ -207,6 +207,13 @@ pub struct Savings {
     pub after: u64,
     pub saved: u64,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskSample {
+    pub tokens: Savings,
+    pub saved_micros: Option<u64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Copy, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum ConfigError {

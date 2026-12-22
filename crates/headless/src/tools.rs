@@ -646,7 +646,27 @@ pub(crate) fn sample(
     let limit = execution::system1::active(&Journal(home), &scope, data)
         .filter(|s| s.effective.prune)
         .map(|s| s.effective.limits.schema_bytes);
-    serde_json::to_value(sample_tokens(home, task, limit)?).map_err(text)
+    let Some(tokens) = sample_tokens(home, task, limit)? else {
+        return Ok(Value::Null);
+    };
+    let saved_micros = if let Some(stamp) =
+        execution::attempt_stamp(&Journal(home), task).map_err(text)?
+        && let Some(run) = desktop::runs(home)
+            .map_err(text)?
+            .into_iter()
+            .find(|r| r.task == task && !r.account.is_empty())
+    {
+        execution::pool_account(&Journal(home), &run.account)
+            .map_err(text)?
+            .sample_cost(&stamp.applied().model, tokens.saved)
+    } else {
+        None
+    };
+    serde_json::to_value(orbist_system1::TaskSample {
+        tokens,
+        saved_micros,
+    })
+    .map_err(text)
 }
 
 fn sample_tokens(

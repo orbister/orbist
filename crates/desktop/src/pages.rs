@@ -446,7 +446,7 @@ pub struct PageState {
     pub custom_endpoint: bool,
     pub pi_provider: Option<&'static str>,
     pub vault_notice: Option<String>,
-    pub sample_task: Option<(String, Option<orbist_system1::Savings>)>,
+    pub sample_task: Option<(String, Option<orbist_system1::TaskSample>)>,
     pub budget_editing: bool,
     pub budget_error: Option<String>,
     pub system1_setup: Option<System1Setup>,

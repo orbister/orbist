@@ -1947,7 +1947,7 @@ async fn old_worker_is_held_before_receiving_an_unreadable_limit() -> TestResult
 
 #[cfg(unix)]
 fn assert_incompatible_limits() -> TestResult {
-    #[derive(serde::Deserialize, serde::Serialize)]
+    #[derive(Debug, serde::Deserialize, PartialEq)]
     #[serde(deny_unknown_fields)]
     struct Previous {
         silence: u64,
@@ -1955,14 +1955,25 @@ fn assert_incompatible_limits() -> TestResult {
         wall_clock: Option<u64>,
         context: Option<u64>,
     }
-    let mut wire = serde_json::to_value(Previous {
+    let mut limits = orbist_protocol::workload::RunLimits {
+        remaining_micros: None,
         silence: 600,
         no_progress: 1800,
         wall_clock: None,
         context: None,
-    })?;
-    wire["remaining_micros"] = serde_json::json!(20);
-    assert!(serde_json::from_value::<Previous>(wire).is_err());
+    };
+    let wire = serde_json::to_value(&limits)?;
+    assert_eq!(
+        serde_json::from_value::<Previous>(wire)?,
+        Previous {
+            silence: 600,
+            no_progress: 1800,
+            wall_clock: None,
+            context: None,
+        }
+    );
+    limits.remaining_micros = Some(20);
+    assert!(serde_json::from_value::<Previous>(serde_json::to_value(limits)?).is_err());
     Ok(())
 }
 
@@ -2024,8 +2035,11 @@ async fn dispatch_with_budget(old: bool) -> TestResult {
     set(home, 100);
     if old {
         assert_incompatible_limits()?;
-        home.withdraw_capability(&TestFleet::worker_node(), "task-spending-v1")
-            .map_err(|_| "withdraw")?;
+        home.withdraw_capability(
+            &TestFleet::worker_node(),
+            orbist_protocol::workload::TASK_SPENDING,
+        )
+        .map_err(|_| "withdraw")?;
         assert!(desktop::prepare_runs(home, setup)?.is_empty());
         assert!(home.assignments().next().is_none());
         assert!(

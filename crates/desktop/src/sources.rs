@@ -804,7 +804,7 @@ pub trait UsageSource {
         orbist_trace::skip!("No task samples without live history");
         Vec::new()
     }
-    fn sample_tokens(&self, _task: &str) -> Option<orbist_system1::Savings> {
+    fn sample_tokens(&self, _task: &str) -> Option<orbist_system1::TaskSample> {
         orbist_trace::skip!("No estimates without authorized schemas");
         None
     }

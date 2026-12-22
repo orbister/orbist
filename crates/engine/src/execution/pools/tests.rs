@@ -5,6 +5,19 @@ use orbist_store::Store;
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 
 #[test]
+fn sample_price_only_applies_to_the_model_priced_by_the_owner() -> Result {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(&dir.path().join("sample.redb"))?;
+    set_account_metric(&mut store, "a", "model", "one")?;
+    assert_eq!(pool_account(&store, "a")?.sample_cost("one", 100), None);
+    set_account_metric(&mut store, "a", "price", "500000")?;
+    assert_eq!(pool_account(&store, "a")?.sample_cost("one", 100), Some(50));
+    set_account_metric(&mut store, "a", "model", "two")?;
+    assert_eq!(pool_account(&store, "a")?.sample_cost("two", 100), None);
+    Ok(())
+}
+
+#[test]
 fn require_future_reset_and_strict_hold() {
     let mut held = Assignment {
         account: Some("a".into()),

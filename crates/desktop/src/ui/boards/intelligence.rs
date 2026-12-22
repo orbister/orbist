@@ -1367,12 +1367,20 @@ fn sample_comparison(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) 
         cx,
     );
     let mut rows = vec![row(tr!("Sample task")).child(picker).into_any_element()];
-    if let Some((_, Some(savings))) = selected {
-        let delta = tr!(
+    if let Some((_, Some(sample))) = selected {
+        let savings = sample.tokens;
+        let mut delta = tr!(
             "{before} → {after} tokens (est. net saved, no paid call made)",
             before = savings.before,
             after = savings.after
         );
+        if let Some(micros) = sample.saved_micros {
+            delta.push_str(&format!(
+                " · ${}.{:06}",
+                micros / 1_000_000,
+                micros % 1_000_000
+            ));
+        }
         let changes = if savings.after < savings.before {
             tr!("Pruned unused MCP tool schemas")
         } else {

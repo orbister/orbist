@@ -27,6 +27,18 @@ pub struct PoolAccount {
     pub pools: BTreeMap<String, Vec<Window>>,
 }
 
+impl PoolAccount {
+    pub fn sample_cost(&self, model: &str, tokens: u64) -> Option<u64> {
+        orbist_trace::skip!("Local estimate only for the model selected when the price was set");
+        if model.is_empty() || self.metrics.get("price_model")? != model {
+            return None;
+        }
+        let price = self.metrics.get("price")?.parse::<u64>().ok()?;
+        let micros = (u128::from(price) * u128::from(tokens)).div_ceil(1_000_000);
+        u64::try_from(micros).ok()
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Assignment {
     pub account: Option<String>,
@@ -176,6 +188,12 @@ pub fn set_account_metric(
 ) -> Result<(), ReplicaError> {
     orbist_trace::skip!("Account settings record the field without exposing its value");
     let mut known = pool_account(journal, account)?;
+    if key == "price" {
+        known.metrics.remove("price_model");
+        if let Some(model) = known.metrics.get("model").cloned() {
+            known.metrics.insert("price_model".into(), model);
+        }
+    }
     if matches!(key, "cooldown" | "cap") && value == "off" {
         known.metrics.remove(key);
     } else {

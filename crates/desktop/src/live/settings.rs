@@ -3040,7 +3040,7 @@ impl UsageSource for Home {
             })
             .collect()
     }
-    fn sample_tokens(&self, task: &str) -> Option<orbist_system1::Savings> {
+    fn sample_tokens(&self, task: &str) -> Option<orbist_system1::TaskSample> {
         orbist_trace::skip!("Read only token totals from a local task sample");
         let orbist_protocol::LocalReply::Output(value) = self
             .link
