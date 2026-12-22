@@ -798,13 +798,16 @@ pub(super) fn supported_on(home: &Coordinator, required: &[&str], node: Option<&
 mod proof {
     #[cfg(kani)]
     #[kani::proof]
-    fn rule_placement_respects_policy_and_precedence() {
-        use super::{PinnedTargetState as State, Route, route};
-        orbist_trace::skip!("Bounded proof of the pure route selector");
-        let pinned = kani::any();
-        let project = kani::any();
-        let fallback = kani::any();
-        let state = match kani::any::<u8>() {
+    fn decide_rule_placement_satisfies_safety_invariants() {
+        use super::{
+            PinnedTargetState as State, RulePlacement, RulePlacementDecision as Decision,
+            RulePlacementInput, RuleReason, decide_rule_placement,
+        };
+        orbist_trace::skip!("Bounded proof of independent placement safety invariants");
+        let pinned: bool = kani::any();
+        let project_pinned: bool = kani::any();
+        let fallback_to_auto: bool = kani::any();
+        let target_state = match kani::any::<u8>() {
             0 => State::Ready,
             1 => State::ExplicitOnly,
             2 => State::Removed,
@@ -814,25 +817,49 @@ mod proof {
             6 => State::Unavailable,
             _ => State::OutOfQuota,
         };
-        let result = route(pinned, project, fallback, state);
-        let unavailable = matches!(
-            state,
-            State::Offline | State::Unavailable | State::OutOfQuota
-        );
-        assert!(
-            (result == Route::Project)
-                == ((!pinned && project) || (pinned && unavailable && fallback && project))
-        );
-        assert!(
-            (result == Route::Pinned)
-                == (pinned && matches!(state, State::Ready | State::ExplicitOnly))
-        );
-        assert!(
-            (result == Route::Auto)
-                == ((!pinned && !project) || (pinned && unavailable && fallback && !project))
-        );
-        if pinned && matches!(state, State::Removed | State::Paused | State::Workload) {
-            assert!(result == Route::Hold);
+        let rule_placement = if pinned {
+            RulePlacement::Pinned {
+                device: "w".into(),
+                harness: "h".into(),
+                account: None,
+                model: None,
+            }
+        } else {
+            RulePlacement::Auto
+        };
+        let decision = decide_rule_placement(&RulePlacementInput {
+            rule_placement: &rule_placement,
+            fallback_to_auto,
+            project_pinned,
+            target_state,
+        });
+        if pinned
+            && matches!(
+                target_state,
+                State::Removed | State::Paused | State::Workload
+            )
+        {
+            assert!(matches!(decision, Decision::Hold { .. }));
+        }
+        if pinned && !fallback_to_auto {
+            assert!(!matches!(
+                decision,
+                Decision::RunAuto { .. } | Decision::FollowProjectPin { .. }
+            ));
+        }
+        if project_pinned {
+            assert!(!matches!(decision, Decision::RunAuto { .. }));
+        }
+        if pinned && target_state == State::Removed {
+            assert!(matches!(decision, Decision::Hold { .. }));
+            assert!(decision.structured_reason() == RuleReason::PinnedRemoved);
+        }
+        if let Decision::RunPinned {
+            explicit_only_override,
+            ..
+        } = decision
+        {
+            assert!(explicit_only_override == (target_state == State::ExplicitOnly));
         }
     }
 }
