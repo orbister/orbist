@@ -87,9 +87,10 @@ pub use effects::{
 pub use endpoints::{Endpoint, EndpointError, EndpointProfile, Reviewed, open_reviewed};
 pub use explain::{
     Decision, RouteJob, RouteOption, add_route_option, decide_route, decide_route_at,
-    decide_route_with, keep_route_candidates, keep_route_job, record_route_usage, route_candidates,
-    route_job, route_options, routing_mode, set_routing_mode, usage_report,
+    keep_route_candidates, keep_route_job, promote_route, record_route_usage, route_candidates,
+    route_job, route_options, routing_mode, set_routing_mode, tier_explanation, usage_report,
 };
+pub(crate) use explain::{choose_route, displayed_route, record_dispatch};
 pub use forge::{
     ForgeError, ForgeHost, ForgeMethod, connect_forge, forge_identity, publish, revoke_forge,
 };
@@ -104,7 +105,7 @@ pub use lease::{
     Lease, LeaseError, RefreshAttempt, authorize_epoch, bar_device, begin_refresh, finish_refresh,
     import_login, lease, store_lease, transfer_lease,
 };
-pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
+pub use models::{Model, SlotError, launch_model, listed_models, refresh_models, select_model};
 pub use native::{
     Ask, AskSummary, Cause, Client, CutOff, DriveError, NativeLaunch, Opening, Process, RiskClass,
     SYSTEM1_SESSION_ENV, ToolServer, Turn, Wire, acp_ask, classify_risk, claude_ask,
@@ -116,23 +117,23 @@ pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
 pub use pi::{pi_launch, pi_reference, prepare_pi_home};
 pub use placement::{Machine, Need, Placed, Unplaced, place};
 pub use pools::{
-    Assignment, PoolAccount, Window, assignment, available, bind_pool, cut_off, held_assignments,
-    next_turn, pool_account, record_cut_off, record_pushed_limit, record_window, register_pool,
-    release_pool, resume_pools, select_account, set_account_metric,
+    Assignment, PoolAccount, Window, assignment, available, bind_pool, can_switch_held, cut_off,
+    held_assignments, next_turn, pool_account, record_cut_off, record_pushed_limit, record_window,
+    register_pool, release_pool, resume_pools, select_account, set_account_metric, switch_offer,
 };
-pub(crate) use pools::{disarm_switched_pool, fast_failure, resume_pool};
+pub(crate) use pools::{disarm_switched_pool, fast_failure, resume_pool, switch_held_account};
 pub use profile::{Profile, payload};
 pub use programs::Programs;
 pub use provision::{Dependency, ProvisionError, provision, provisioned};
-pub(crate) use quota::Stamp;
 pub(crate) use quota::shared_run_charged;
 pub use quota::{
     Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing,
     account_token_totals, admit_shared_run, allowance, apply_reading, charges, mark_stale,
-    quota_as_of, quota_ttl_ms, record_system1, record_token_usage, record_usage, refresh_quota,
-    report_quota, reset_allowance, set_price, spend, spend_at, spend_reported_at, standing,
-    take_reading, token_breakdown, unresolved_usage,
+    observe_spend, quota_as_of, quota_ttl_ms, record_system1, record_token_usage, record_usage,
+    refresh_quota, report_quota, reset_allowance, set_price, spend, spend_at, spend_reported_at,
+    standing, take_reading, token_breakdown, unresolved_usage,
 };
+pub(crate) use quota::{Stamp, account_spend, project_spend};
 pub use quota_readers::{
     HarnessQuotaReader, HarnessQuotaTransport, HarnessSnapshot, QuotaTransport,
 };
@@ -143,6 +144,7 @@ pub use recovery::{
 pub(crate) use recovery::{
     finish_change, recovery_change, reset_attempt, tracked as tracked_attempt,
 };
+pub(crate) use routing::withdrawn;
 pub use routing::{
     AGED_AFTER_SECS, Blocked, Capacity, Context, Demand, Doubt, Gauge, Launch, PlacementReview,
     Routed, Selection, Station, TELEMETRY_FRESH_SECS, TELEMETRY_PROTOCOL, Telemetry,
@@ -154,6 +156,7 @@ pub use routing::{
     withdraw_account,
 };
 pub(crate) use routing::{capacity_key, check_destination, held, telemetry_key};
+pub(crate) use scope::allows_project;
 pub use scope::{
     RoleBinding, account_models, bind_role, in_scope, list_account_models, role_binding,
     set_task_project, set_use_on,

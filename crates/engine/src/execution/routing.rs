@@ -482,7 +482,7 @@ pub fn withdraw_account(
     store(journal, withdrawal_key(account), &withdrawal)
 }
 
-pub(super) fn withdrawn(
+pub(crate) fn withdrawn(
     journal: &impl Durable,
     account: &str,
 ) -> Result<Option<Withdrawal>, ReplicaError> {

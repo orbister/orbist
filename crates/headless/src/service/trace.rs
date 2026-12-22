@@ -42,6 +42,9 @@ macro_rules! quiet_reads {
             | Request::HeavyStatus
             | Request::DiscoverDevices
             | Request::MachineConfiguration { .. }
+            | Request::System1Providers
+            | Request::SampleTaskTokens { .. }
+            | Request::SimulateRoute { .. }
     };
 }
 
@@ -131,6 +134,9 @@ macro_rules! operation_only {
             | Request::CorrectInventory { .. }
             | Request::SetInventoryPush { .. }
             | Request::StoreCredential { .. }
+            | Request::SaveSystem1Token { .. }
+            | Request::AllowTaskSpend { .. }
+            | Request::SwitchHeldAccount { .. }
             | Request::PiKey { .. }
             | Request::CustomEndpoint { .. }
             | Request::CheckSecret { .. }
@@ -139,6 +145,7 @@ macro_rules! operation_only {
             | Request::MachinePolicy { .. }
             | Request::SetRunLimits { .. }
             | Request::ContextUsage
+            | Request::PromoteRoute { .. }
             | Request::SetRoutingMode { .. }
             | Request::SetProviderMode { .. }
             | Request::DecideRoute { .. }

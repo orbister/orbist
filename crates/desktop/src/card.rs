@@ -334,6 +334,7 @@ pub struct Detail {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Card {
+    pub(crate) switch_account: Option<String>,
     pub id: String,
     pub title: String,
     pub byline: String,
@@ -358,6 +359,7 @@ impl Card {
     pub fn new(id: &str, chip: Chip, title: &str, byline: &str) -> Self {
         orbist_trace::skip!("Pure in-memory card constructor");
         Self {
+            switch_account: None,
             id: id.to_owned(),
             title: title.to_owned(),
             byline: byline.to_owned(),

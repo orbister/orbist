@@ -19,6 +19,7 @@ use orbist_protocol::workload::Order;
 use super::config::ensure_private_dir;
 
 pub(super) enum RunUpdate {
+    Spend(AttemptRef, u64, Option<u64>),
     Session {
         attempt: AttemptRef,
         session: String,
@@ -31,6 +32,7 @@ pub(super) enum RunUpdate {
 }
 
 pub(super) struct ActiveRun {
+    pub budget_hold: Option<&'static str>,
     pub stop: Arc<AtomicBool>,
     pub handle: Option<JoinHandle<()>>,
 }
@@ -51,6 +53,17 @@ impl Client for WorkerClient {
             attempt: self.attempt.clone(),
             session: session.to_owned(),
         }));
+    }
+
+    fn observer(&self) -> Box<dyn Fn(orbist_engine::execution::limits::Observation) + Send> {
+        orbist_trace::skip!("Forward cumulative cost reports without provider payloads");
+        let updates = self.updates.clone();
+        let attempt = self.attempt.clone();
+        Box::new(move |event| {
+            if let orbist_engine::execution::limits::Observation::Spend(tokens, billed) = event {
+                drop(updates.send(RunUpdate::Spend(attempt.clone(), tokens, billed)));
+            }
+        })
     }
 
     fn allow(&self, ask: &Ask) -> bool {
@@ -178,6 +191,7 @@ pub(super) fn spawn_native(
     Ok((
         pid,
         ActiveRun {
+            budget_hold: None,
             stop,
             handle: Some(handle),
         },

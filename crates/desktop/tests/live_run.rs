@@ -1158,3 +1158,177 @@ fn automation_pause_and_exact_approval_survive_reopening_the_home() {
     home.settle();
     assert_eq!(home.rules()[0].state(), "Draft");
 }
+
+#[gpui::test]
+fn settings_budget_holds_a_real_task_and_clearing_it_releases_the_turn(cx: &mut TestAppContext) {
+    use common::{assert_seen, click, open_with, press, show_settings};
+    use orbist_desktop::pages::SettingsTab;
+
+    let folder = tempfile::tempdir().expect("folder");
+    agent(folder.path(), ANSWERS);
+    let home = open(folder.path());
+    home.seed(|engine| {
+        orbist_engine::execution::spend_reported_at(
+            &mut desktop::Journal(engine),
+            "system-claude",
+            "t1/prior",
+            40,
+            5_000_000,
+            1,
+        )
+        .expect("prior receipt");
+    });
+    let workspace = Rc::new(LiveWorkspace::new(Rc::clone(&home)));
+    let (shell, cx) = open_with(cx, workspace.clone());
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::Limits);
+    click(
+        cx,
+        "Ask before spending more than: Not configured · per task",
+    );
+    click(cx, "Budget USD");
+    cx.simulate_input("5");
+    click(cx, "Save");
+    home.settle();
+    assert_seen(cx, &["Ask before spending more than $5.00 · per task"]);
+    assert!(workspace.ask("global", "write the notes"));
+    home.settle();
+    let runs = desktop::runs(&home.coordinator()).expect("read runs");
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].state, desktop::RunState::Waiting, "{runs:?}");
+    assert!(runs[0].detail.contains("Budget reached"), "{runs:?}");
+    assert!(
+        LiveWorkspace::new(Rc::clone(&home))
+            .deck("global")
+            .iter()
+            .any(|c| c.lead.contains("Budget reached") && c.lead.contains("Limits"))
+    );
+    assert!(!folder.path().join("home/copies/t1/notes.txt").exists());
+    click(cx, "Ask before spending more than $5.00 · per task");
+    click(cx, "Clear");
+    home.settle();
+    assert_eq!(crew(&settled(&home)).state, CrewState::Landed);
+}
+
+fn seed_pool_cutoff(folder: &Path) {
+    use orbist_domain::projects::NavigationTarget;
+    use orbist_engine::{execution, work};
+    use orbist_protocol::{Capture, Command, RequestId};
+    let home = open(folder);
+    let root = folder.to_owned();
+    home.seed(move |engine| {
+        let programs = Programs::confined(root.join("bin").as_os_str(), &root);
+        let data = root.join("home");
+        let setup = desktop::Setup {
+            data: &data,
+            programs: &programs,
+        };
+        let db = &mut desktop::Journal(engine);
+        connect(
+            db,
+            &mut SignedIn,
+            &Scrubber::new(Vec::new()).expect("scrubber"),
+            Harness::Claude,
+            Method::Subscription,
+        )
+        .expect("login");
+        execution::reset_allowance(db, "team", 100).expect("allowance");
+        execution::set_account_metric(db, "team", "label", "Design team").expect("label");
+        desktop::choose_login(engine, setup, "global", "Pinned:system-claude").expect("pin");
+        let task = work::submit(
+            engine,
+            "local",
+            &Command::Ask {
+                request: RequestId("pinned".into()),
+                target: NavigationTarget::Global,
+                capture: Capture::Typed("write the notes".into()),
+            },
+        )
+        .expect("submit")
+        .expect("receipt")
+        .task;
+        desktop::queue_run(engine, &task.0).expect("queued");
+        let orders = desktop::prepare_runs(engine, setup).expect("prepared");
+        assert_eq!(orders.len(), 1);
+        desktop::settle_run(
+            engine,
+            setup,
+            &task.0,
+            Err(execution::DriveError::CutOff(execution::CutOff {
+                cause: execution::Cause::RateLimit,
+                pool: "claude".into(),
+                resets_at: Some(u64::MAX - 1),
+            })),
+        )
+        .expect("cut off");
+    });
+}
+
+#[test]
+fn pool_switch_action_after_restart_launches_the_offered_login_once() {
+    use orbist_engine::execution;
+    let folder = tempfile::tempdir().expect("folder");
+    agent(folder.path(), ANSWERS);
+    seed_pool_cutoff(folder.path());
+    let home = open(folder.path());
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let allowance = home.seed(|engine| {
+            execution::allowance(&desktop::Journal(engine), "team").expect("team quota")
+        });
+        if matches!(allowance, execution::Allowance::Stale(_)) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "startup quota probe did not finish: {allowance:?}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let stale = LiveWorkspace::new(Rc::clone(&home));
+    let held = stale
+        .deck("global")
+        .into_iter()
+        .find(|c| c.id == "pool/t1")
+        .expect("hold after restart");
+    assert!(
+        held.actions
+            .iter()
+            .all(|a| a.label != "Switch to Design team"),
+        "stale quota must not offer a switch"
+    );
+    home.seed(|engine| execution::reset_allowance(&mut desktop::Journal(engine), "team", 100))
+        .expect("fresh quota after restart");
+    let workspace = LiveWorkspace::new(Rc::clone(&home));
+    let card = workspace
+        .deck("global")
+        .into_iter()
+        .find(|c| c.id == "pool/t1")
+        .expect("hold");
+    let action = card.actions.first().expect("switch");
+    assert_eq!(action.label, "Switch to Design team");
+    workspace
+        .decide(&card, &action.label, false)
+        .expect("switch request");
+    loop {
+        home.settle();
+        let current = LiveWorkspace::new(Rc::clone(&home));
+        current.pump();
+        let member = crew(&current);
+        if member.state == CrewState::Landed {
+            assert_eq!(member.note, "done from [team]");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline && member.state != CrewState::Failed,
+            "offered team login did not finish after restart: {member:?}, runs {:?}, cards {:?}",
+            desktop::runs(&home.coordinator()),
+            current.deck("global")
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        fs::read_to_string(folder.path().join("home/copies/t1/notes.txt")).expect("notes"),
+        "worked\n"
+    );
+}

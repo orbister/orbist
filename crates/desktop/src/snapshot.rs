@@ -67,6 +67,7 @@ fn light(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
 }
 
 fn card_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Selects a static card snapshot state");
     Some(match name {
         "stack-open" => open(Overlay::Cards),
         "cards-list" => State {
@@ -87,6 +88,7 @@ fn card_state(name: &str) -> Option<State> {
         "card-attention-sign-in" => cards(vec![cases::sign_in()], None),
         "card-attention-error" => cards(vec![cases::turn_failed()], None),
         "card-attention-stalled" => cards(vec![cases::stalled()], None),
+        "card-attention-held" => cards(vec![cases::held_account()], None),
         "card-action" => cards(vec![cases::required_action(), cases::consent()], None),
         "card-merge" => cards(vec![cases::merge()], None),
         "card-guide" => cards(vec![cases::questions()], None),
@@ -180,6 +182,101 @@ fn record_state(name: &str) -> State {
         });
     }
     state
+}
+
+fn limits_or_routing_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Builds static Limits, Token optimization, or Routing snapshot states");
+    if name == "settings-limits-unset" {
+        let workspace = FixtureWorkspace::every_state();
+        workspace.settings_data.models.borrow_mut().ask_above = None;
+        return Some(State {
+            workspace,
+            tab: Some(SettingsTab::Limits),
+            ..open(Overlay::Settings)
+        });
+    }
+    if name == "settings-limits-unset-de" {
+        let workspace = FixtureWorkspace::every_state();
+        workspace.settings_data.models.borrow_mut().ask_above = None;
+        return Some(State {
+            workspace,
+            prepare: Some(|shell, window, cx| {
+                crate::locale::choose("Deutsch");
+                shell.show_settings(SettingsTab::Limits, window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    if name == "settings-limits-scale" {
+        let workspace = FixtureWorkspace::every_state();
+        workspace.settings_data.models.borrow_mut().ask_above = Some("1234567.89".to_owned());
+        return Some(State {
+            workspace,
+            prepare: Some(|shell, window, cx| {
+                shell.run_setting(&Intent::Size(150), window, cx);
+                shell.show_settings(SettingsTab::Limits, window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    if name == "settings-token-setup" {
+        let workspace = FixtureWorkspace::every_state();
+        {
+            let mut models = workspace.settings_data.models.borrow_mut();
+            for provider in &mut models.system1_providers {
+                provider.token_present = false;
+            }
+        }
+        return Some(State {
+            workspace,
+            prepare: Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Models, window, cx);
+                let config =
+                    shell
+                        .sources()
+                        .models()
+                        .system1
+                        .map(|s| crate::sources::System1Config {
+                            enabled: true,
+                            ..s.effective
+                        });
+                if let Some(config) = config {
+                    shell.run_setting(&Intent::System1(config), window, cx);
+                }
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    if matches!(name, "settings-routing-sim" | "settings-routing-configured") {
+        let workspace = FixtureWorkspace::every_state();
+        if name == "settings-routing-sim" {
+            let mut models = workspace.settings_data.models.borrow_mut();
+            models.levels = crate::sources::LEVELS
+                .iter()
+                .map(|level| crate::sources::Level {
+                    name: (*level).to_owned(),
+                    preferred: "Unassigned".to_owned(),
+                    fallback: "Not configured".to_owned(),
+                    reasoning: "Default".to_owned(),
+                })
+                .collect();
+            models.available_models.clear();
+            models.route_order.clear();
+            for task in &mut models.tasks {
+                task.model = tr!("Unassigned").into();
+                task.reasoning = tr!("Default").into();
+            }
+        }
+        return Some(State {
+            workspace,
+            prepare: Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Routing, window, cx);
+                shell.run_setting(&Intent::RunSimulation, window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    None
 }
 
 fn preview_skill(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>, german: bool) {
@@ -294,6 +391,9 @@ fn settings_state(name: &str) -> Option<State> {
             prepare: Some(|shell, window, cx| shell.run_setting(&Intent::Size(150), window, cx)),
             ..open(Overlay::Settings)
         });
+    }
+    if let Some(state) = limits_or_routing_state(name) {
+        return Some(state);
     }
     if name == "settings-devices-invite" {
         return Some(State {

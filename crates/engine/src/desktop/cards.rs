@@ -119,15 +119,85 @@ fn hold_cards(
             format!("Operation held. Consent {reason}."),
         );
     }
-    if execution::assignment(journal, &task.0)?.is_some_and(|assignment| assignment.held) {
-        add(CardKind::Attention, "pool", "Account pool on hold.".into());
-    }
-    if let Some(run) = run.filter(|r| {
-        r.detail.starts_with("Parent unavailable") || r.detail.starts_with("Allowance ")
+    let review = execution::forge::live::release(journal.0, task)?;
+    let review_hold = review
+        .as_ref()
+        .filter(|release| !release.pending && super::host::budget_detail(&release.hold));
+    if let Some(detail) = review_hold.map(|release| &release.hold).or_else(|| {
+        run.filter(|r| {
+            r.detail.starts_with("Parent unavailable")
+                || r.detail.starts_with("Allowance ")
+                || (r.state == RunState::Waiting && super::host::budget_detail(&r.detail))
+        })
+        .map(|r| &r.detail)
     }) {
-        add(CardKind::Attention, "held", run.detail.clone());
+        if detail.starts_with("Budget ")
+            && let Some(budget) = execution::limits::budget(journal, &task.0)?
+            && budget.remaining() == 0
+        {
+            let spent = if let Some(receipt) = budget.receipt {
+                format!("unknown-{}-{receipt}", budget.unknown)
+            } else {
+                budget.spent.ok_or(ReplicaError::Contested)?.to_string()
+            };
+            let key = format!("budget/{}/{spent}/{}", budget.limit, budget.task);
+            add(
+                CardKind::Attention,
+                &key,
+                if budget.unknown > 0 {
+                    format!(
+                        "{} · Budget usage unknown. The cost of {} turns is unknown. Raising the limit alone does not accept them.",
+                        budget.task, budget.unknown
+                    )
+                } else {
+                    format!("{} · {detail}", budget.task)
+                },
+            );
+        } else {
+            add(CardKind::Attention, "held", detail.clone());
+        }
     }
     Ok(())
+}
+
+fn pool_card(journal: &Journal<'_>, task: &TaskId) -> Result<Option<CardView>, ReplicaError> {
+    orbist_trace::skip!("Read the offered account ID separately from its editable label");
+    let Some(held) = execution::assignment(journal, &task.0)?.filter(|a| a.held) else {
+        return Ok(None);
+    };
+    let offered = execution::switch_offer(&held);
+    let mut reason = "pool_hold";
+    let pool_switch = if let Some(id) = offered
+        && !execution::in_scope(journal, id, &task.0)?
+    {
+        reason = "project_scope";
+        None
+    } else if let Some(id) = offered
+        && execution::available(journal, id, &held.pool, super::host::now())?
+    {
+        let label = execution::pool_account(journal, id)?
+            .metrics
+            .remove("label")
+            .unwrap_or_else(|| id.to_owned());
+        Some(orbist_protocol::local::PoolSwitch {
+            account: id.to_owned(),
+            label,
+        })
+    } else {
+        None
+    };
+    let lead = "Account pool on hold.".to_owned();
+    Ok(Some(CardView {
+        id: format!("pool/{}", task.0),
+        task: task.0.clone(),
+        kind: CardKind::Attention,
+        update: lead.clone(),
+        lead,
+        reason_code: Some(reason.into()),
+        pool_switch,
+        risk: None,
+        command: None,
+    }))
 }
 
 pub fn task_cards(
@@ -141,6 +211,13 @@ pub fn task_cards(
     let mut cards = Vec::new();
     let mut add = |kind, key: &str, lead: String| {
         cards.push(CardView {
+            reason_code: match lead.as_str() {
+                super::host::ACCOUNT_HOLD => Some("account_limit".into()),
+                super::host::PROJECT_HOLD => Some("project_limit".into()),
+                reason if reason.starts_with("Budget reserved") => Some("reserved".into()),
+                _ => None,
+            },
+            pool_switch: None,
             id: format!("{key}/{}", task.0),
             task: task.0.clone(),
             kind,
@@ -207,6 +284,7 @@ pub fn task_cards(
     if checks.len() > work::criteria(home, task)?.len() {
         add(CardKind::Evidence, "evidence", checks.join("\n"));
     }
+    cards.extend(pool_card(&Journal(home), task)?);
     if let Some(delivery) = execution::forge::live::release(home, task)? {
         cards.push(delivery.card());
     }
@@ -227,6 +305,8 @@ pub fn project_cards(
             .collect::<Vec<_>>()
             .join(" ");
         cards.push(CardView {
+            reason_code: None,
+            pool_switch: None,
             id: format!("drift/{}/{}", project.0, drift.setting),
             task: format!("project/{}", project.0),
             kind: CardKind::Drift,
@@ -243,6 +323,8 @@ pub fn project_cards(
 pub fn upgrade_card(upgrade: &Upgrade) -> CardView {
     orbist_trace::skip!("Pure projection of the installed release notice");
     CardView {
+        reason_code: None,
+        pool_switch: None,
         id: format!("upgrade/{}", upgrade.version),
         task: "global".into(),
         kind: CardKind::WhatsNew,

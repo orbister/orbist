@@ -13,6 +13,7 @@ use orbist_remote::context::{
     Catalog, CatalogEntry, DEFAULT_DISCOVER_LIMIT, MAX_DISCOVER_BYTES, MAX_SCHEMA_BYTES, Tool,
 };
 use orbist_store::Scope;
+use orbist_system1::Scope as SampleScope;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -746,6 +747,91 @@ fn publish(home: &mut Coordinator, agent: &str, wanted: Report) -> Result<Value,
         .any(|report| report.step.0 == agent);
     orbist_trace::event!("review.reported", "task": agent, "released": released);
     Ok(json!({"task":agent,"released":released}))
+}
+
+pub(crate) fn sample(
+    home: &mut Coordinator,
+    task: &str,
+    data: &std::path::Path,
+) -> Result<Value, String> {
+    orbist_trace::skip!("Estimate locally without sending task text or schemas to a provider");
+    let machine = home.identity().device_name.clone();
+    let target = desktop::task_of(home, task)
+        .map_err(text)?
+        .ok_or("Missing task")?
+        .target;
+    let scope = match target {
+        NavigationTarget::Global => SampleScope::Computer { machine },
+        NavigationTarget::Project(id) => SampleScope::Project {
+            machine,
+            project: id.0.to_string(),
+        },
+    };
+    let limit = execution::system1::active(&Journal(home), &scope, data)
+        .filter(|s| s.effective.prune)
+        .map(|s| s.effective.limits.schema_bytes);
+    let Some(tokens) = sample_tokens(home, task, limit)? else {
+        return Ok(Value::Null);
+    };
+    let saved_micros = if let Some(stamp) =
+        execution::attempt_stamp(&Journal(home), task).map_err(text)?
+        && let Some(run) = desktop::runs(home)
+            .map_err(text)?
+            .into_iter()
+            .find(|r| r.task == task && !r.account.is_empty())
+    {
+        execution::pool_account(&Journal(home), &run.account)
+            .map_err(text)?
+            .sample_cost(&stamp.applied().model, tokens.saved)
+    } else {
+        None
+    };
+    serde_json::to_value(orbist_system1::TaskSample {
+        tokens,
+        saved_micros,
+    })
+    .map_err(text)
+}
+
+fn sample_tokens(
+    home: &mut Coordinator,
+    task: &str,
+    limit: Option<u32>,
+) -> Result<Option<orbist_system1::Savings>, String> {
+    orbist_trace::skip!("Apply the proxy policy to one page of the task's authorized tool schemas");
+    let toolset = validated_toolset(home, task)?;
+    let context = desktop::task_of(home, task)
+        .map_err(text)?
+        .ok_or("Missing task")?
+        .input;
+    with_authorized_catalog(home, task, &toolset, |catalog| {
+        let (page, _) = catalog.discover_bounded("", DEFAULT_DISCOVER_LIMIT, MAX_DISCOVER_BYTES);
+        let mut tools = Vec::new();
+        for info in page {
+            if let Ok(Some(schema)) = catalog.bounded_schema(info.path, MAX_SCHEMA_BYTES) {
+                tools.push(
+                    json!({"name":info.path,"description":info.summary,"inputSchema":schema}),
+                );
+            }
+        }
+        if tools.is_empty() {
+            return Ok(None);
+        }
+        let msg = json!({"result":{"tools":tools}});
+        let line = serde_json::to_string(&msg).map_err(text)?;
+        let reduced = limit.and_then(|max| {
+            crate::proxy::reduce(
+                &line,
+                &msg,
+                &crate::proxy_service::prune_policy(max),
+                &context,
+            )
+        });
+        Ok(Some(orbist_system1::savings(
+            &line,
+            reduced.as_deref().unwrap_or(&line),
+        )))
+    })
 }
 
 fn access(name: &str) -> Option<ToolAccess> {
@@ -1704,6 +1790,12 @@ mod tests {
         assert_eq!(default_offered, ORBIST_ACTIONS);
 
         let entries = setup_progressive_catalog(&mut home, &task)?;
+        let sample = sample_tokens(&mut home, &task, Some(512))?.ok_or("missing catalog")?;
+        assert!(sample.before > sample.after);
+        let unchanged = sample_tokens(&mut home, &task, None)?.ok_or("missing catalog")?;
+        assert_eq!(unchanged.before, sample.before);
+        assert_eq!(unchanged.before, unchanged.after);
+        assert!(sample_tokens(&mut home, "missing", Some(512)).is_err());
 
         let progressive_offered = offered(&mut home, &task)?;
         for mandatory in ORBIST_ACTIONS {

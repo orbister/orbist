@@ -474,7 +474,7 @@ fn lease_holders(home: &mut Coordinator) -> Result<BTreeMap<String, String>, Rep
 }
 
 fn task_order(
-    home: &Coordinator,
+    home: &mut Coordinator,
     policy: &execution::limits::Limits,
     task: &work::Task,
     node: &NodeKey,
@@ -487,15 +487,17 @@ fn task_order(
     applied.grants.retain(|g| allowed.contains(g));
     let origin =
         origin(home, &task.id.0)?.map_or_else(|| task.target.conversation().0, |o| o.parent);
+    let remaining_micros =
+        execution::limits::budget(&Journal(home), &task.id.0)?.map(|budget| budget.remaining());
     Ok(Order {
-        limits: (*policy != execution::limits::Limits::default()).then_some(
-            orbist_protocol::workload::RunLimits {
+        limits: (remaining_micros.is_some() || *policy != execution::limits::Limits::default())
+            .then_some(orbist_protocol::workload::RunLimits {
+                remaining_micros,
                 silence: policy.silence,
                 no_progress: policy.no_progress,
                 wall_clock: policy.wall_clock,
                 context: policy.context,
-            },
-        ),
+            }),
         attempt,
         worker: node.clone(),
         origin,
@@ -721,8 +723,15 @@ fn candidates(
 ) -> Result<Vec<fleet::Worker>, ReplicaError> {
     orbist_trace::skip!("Apply machine holds before ranking the remaining candidates");
     let mut workers = workers(home, now)?;
+    let limited = execution::limits::budget(&Journal(home), task)?.is_some();
     for worker in &mut workers {
-        if worker.reason.is_none() {
+        if limited
+            && !home
+                .capabilities(&worker.id)
+                .contains(orbist_protocol::workload::TASK_SPENDING)
+        {
+            worker.reason = Some(format!("Update Orbist on {}", worker.name));
+        } else if worker.reason.is_none() {
             worker.reason = super::machine::worker_blocked(home, worker, task)?.map(str::to_owned);
         }
     }
@@ -863,8 +872,8 @@ pub(super) fn place(
         return hold(home, run, &no_worker_message(best_blocker, pin.is_some()));
     };
     let attempt = next_attempt(home, &task.id).ok_or(ReplicaError::Contested)?;
-    let profile = choices[node.0.as_str()];
-    let order = task_order(home, &policy, &task, node, profile, attempt)?;
+    let profile = choices[node.0.as_str()].clone();
+    let order = task_order(home, &policy, &task, node, &profile, attempt)?;
     if !admit_order(home, &task, &order)? {
         return hold(
             home,
@@ -897,6 +906,13 @@ fn dispatch(home: &mut Coordinator, run: &Run, order: Order) -> Result<bool, Rep
         detail: "Assigned. Waiting for the provider to start.".into(),
         ..run.clone()
     };
+    match host::account_capacity(home, &order.profile.account, None)? {
+        host::Capacity::Spent => return hold(home, run, host::ACCOUNT_HOLD),
+        host::Capacity::Busy => {
+            return hold(home, run, "Account capacity reserved by another turn.");
+        }
+        host::Capacity::Ready => {}
+    }
     let change = journal::put(format!("{}{}", host::RUNS, run.task), &assigned)?;
     match home.dispatch_order(order, &[change]) {
         Ok(()) => Ok(true),
@@ -955,6 +971,16 @@ fn presentation(home: &Coordinator, execution: &Execution, at_ms: u64) -> Run {
             0
         },
     }
+}
+
+pub(super) fn assigned(home: &Coordinator, task: &str) -> bool {
+    orbist_trace::skip!("Include remote reservations before the first provider event");
+    live(home).any(|(id, _)| id.task_id.0 == task)
+}
+
+pub(super) fn account_busy(home: &Coordinator, account: &str) -> bool {
+    orbist_trace::skip!("Count the signed account identity, never a masked display label");
+    live(home).any(|(_, run)| run.order.profile.account == account)
 }
 
 fn live(home: &Coordinator) -> impl Iterator<Item = (&AttemptRef, &Execution)> {
@@ -1493,6 +1519,26 @@ fn turn_key(task: &str, id: &AttemptRef) -> String {
     )
 }
 
+fn record_worker_receipt(home: &mut Coordinator, id: &AttemptRef) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Reconcile each started worker attempt before releasing its reservation");
+    let Some(execution) = home.assignment(id).and_then(|a| a.execution.as_deref()) else {
+        return Ok(());
+    };
+    let task = &id.task_id.0;
+    if execution.events.iter().any(|ev| ev.started.is_some()) {
+        let account = execution.order.profile.account.clone();
+        let tokens = execution.events.last().map_or(0, |ev| ev.tokens);
+        let charge = format!("{task}/worker/{}", id.attempt_id.0);
+        let billed = execution.events.last().and_then(|ev| ev.billed_micros);
+        if tokens == 0 && billed.is_none() {
+            execution::record_usage(&mut Journal(home), &account, &charge, None)?;
+        } else {
+            execution::observe_spend(&mut Journal(home), &account, &charge, tokens, billed)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), ReplicaError> {
     moves::activate(home, now_ms)?;
     let ended: Vec<_> = home
@@ -1504,11 +1550,21 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
         .collect();
     let mut changed = false;
     for id in ended {
+        record_worker_receipt(home, &id)?;
+        let task = &id.task_id.0;
+        let hold = execution::limits::budget_status(&Journal(home), task)?.hold_reason();
         let Some(execution) = home.assignment(&id).and_then(|a| a.execution.as_deref()) else {
             continue;
         };
-        let task = &id.task_id.0;
         let mut run = presentation(home, execution, now_ms);
+        if let Some(event) = execution.events.last()
+            && event.report.status == Status::Blocked
+            && event.report.summary.starts_with("Budget ")
+            && let Some(reason) = hold
+        {
+            run.state = RunState::Waiting;
+            run.detail = reason.into();
+        }
         match home.check_caller(task) {
             Err(Refusal::Revoked) => {
                 run.state = RunState::Failed;
@@ -1631,7 +1687,18 @@ pub(super) fn begin(
     messages: Vec<(String, String)>,
 ) -> Result<(), ReplicaError> {
     orbist_trace::event!("run.begun", "task": run.task, "messages": messages.len());
-    let mut changes = vec![journal::put(format!("{}{}", host::RUNS, run.task), run)?];
+    let counter = format!("spending/turn/{}", run.task);
+    let next = match journal::get::<u64>(home, &counter)? {
+        Some(previous) => previous.checked_add(1).ok_or(ReplicaError::Contested)?,
+        None => 0,
+    };
+    let mut changes = vec![
+        journal::put(format!("{}{}", host::RUNS, run.task), run)?,
+        journal::put(counter, &next)?,
+    ];
+    if messages.is_empty() {
+        return records::commit(home, &changes);
+    }
     let key = pending_prompt(&run.task);
     let mut pending: Vec<String> = journal::get(home, &key)?.unwrap_or_default();
     for (message, body) in messages {

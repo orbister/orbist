@@ -1,4 +1,3 @@
-use super::judgment::{Judge, provider::TierPlan};
 use orbist_fleet::{Durable, ReplicaError};
 use orbist_routing::routes::{self, Job, Kind, Level, Mode, Rotation, Route, Rule, Stage, Table};
 use orbist_system1::{Candidate, Tier};
@@ -23,7 +22,7 @@ pub struct RouteJob {
     pub estimate: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Decision {
     pub account: String,
     pub model: String,
@@ -32,6 +31,33 @@ pub struct Decision {
     pub cache: Option<String>,
     pub certainty: String,
     pub waiting_for_quota: bool,
+    pub tier: Option<String>,
+    pub tier_reason: Option<String>,
+}
+
+#[must_use]
+pub fn tier_explanation(level: &str, system1: bool, family: Option<&str>) -> (String, String) {
+    orbist_trace::skip!("Pure formatting of routing tier and selection reason");
+    describe_tier(complexity(level), level, system1, family)
+}
+
+fn describe_tier(tier: Tier, level: &str, system1: bool, family: Option<&str>) -> (String, String) {
+    orbist_trace::skip!("Format executed tier separately from requested complexity");
+    let name = match tier {
+        Tier::Low => "low",
+        Tier::Medium => "medium",
+        Tier::High => "high",
+        Tier::Premium => "premium",
+    }
+    .to_owned();
+    let reason = match (system1, family) {
+        (true, Some(family)) => {
+            format!("complexity {level} and task family {family} via System 1")
+        }
+        (true, None) => format!("complexity {level} via System 1 tier routing"),
+        (false, _) => format!("task level {level} (System 1 tiers off)"),
+    };
+    (name, reason)
 }
 
 impl Decision {
@@ -46,6 +72,12 @@ impl Decision {
             self.certainty.clone(),
         ];
         orbist_trace::skip!("Read-only routing explanation");
+        if let Some(tier) = &self.tier {
+            fields.push(format!("tier:{tier}"));
+        }
+        if let Some(reason) = &self.tier_reason {
+            fields.push(format!("tier_reason:{reason}"));
+        }
         fields.extend(self.cache.clone());
         fields.extend(
             self.skipped
@@ -78,6 +110,22 @@ pub fn add_route_option(
     known.retain(|held| held.account != option.account);
     known.push(option);
     journal.record(&[journal::put(OPTIONS.to_owned(), &known)?])
+}
+
+pub fn promote_route(journal: &mut impl Durable, account: &str) -> Result<(), ReplicaError> {
+    orbist_trace::skip!(
+        "Reorder saved options by stable account ID without exposing account labels"
+    );
+    let mut options = route_options(journal)?;
+    if let Some(at) = options.iter().position(|o| o.account == account)
+        && let Some(before) = options[..at]
+            .iter()
+            .rposition(|o| o.local == options[at].local)
+    {
+        options.swap(before, at);
+        journal.record(&[journal::put(OPTIONS.into(), &options)?])?;
+    }
+    Ok(())
 }
 
 pub fn route_candidates(
@@ -122,7 +170,11 @@ pub fn keep_route_job(
     task: &str,
     job: &RouteJob,
 ) -> Result<(), ReplicaError> {
-    journal.record(&[journal::put(format!("route-job/{task}"), job)?])
+    orbist_trace::skip!("Saving a replacement route job invalidates its previous plan");
+    journal.record(&[
+        journal::put(format!("route-job/{task}"), job)?,
+        journal::delete(format!("route-plan/{task}")),
+    ])
 }
 
 fn level(name: &str) -> Level {
@@ -209,19 +261,48 @@ pub fn decide_route_at(
     let Some(job) = route_job(journal, task)? else {
         return Ok(None);
     };
-    let options: Vec<RouteOption> = journal::read(journal, OPTIONS)?.unwrap_or_default();
-    let mut skipped = Vec::new();
+    choose_route(
+        journal,
+        task,
+        now,
+        &job,
+        Kind::Implementation,
+        &route_options(journal)?,
+    )
+}
+
+fn usable_options<'a>(
+    journal: &impl Durable,
+    options: &'a [RouteOption],
+    skipped: &mut Vec<String>,
+) -> Result<Vec<&'a RouteOption>, ReplicaError> {
+    orbist_trace::skip!("Both route selectors reject disabled and unassigned options");
     let mut usable = Vec::new();
-    for option in &options {
+    for option in options {
         match withdrawn(journal, &option.account)? {
             Some(withdrawal) => skipped.push(withdrawal.reason().to_owned()),
+            None if option.model.trim().is_empty() => skipped.push("Unassigned".to_owned()),
             None => usable.push(option),
         }
     }
+    Ok(usable)
+}
+
+pub(crate) fn choose_route(
+    journal: &impl Durable,
+    task: &str,
+    now: u64,
+    job: &RouteJob,
+    kind: Kind,
+    options: &[RouteOption],
+) -> Result<Option<Decision>, ReplicaError> {
+    orbist_trace::skip!("Shared read-only route selection for dispatch and simulation");
+    let mut skipped = Vec::new();
+    let mut usable = usable_options(journal, options, &mut skipped)?;
     let cache = prefer_resume(journal, task, now, &mut usable)?;
     let table = Table {
         rules: vec![Rule {
-            kind: Kind::Implementation,
+            kind,
             level: None,
             stage: None,
             pool: usable
@@ -239,7 +320,7 @@ pub fn decide_route_at(
         return Ok(None);
     };
     let request = Job {
-        kind: Kind::Implementation,
+        kind,
         level: level(&job.level),
         stage: stage(&job.stage),
         author: None,
@@ -254,6 +335,11 @@ pub fn decide_route_at(
         return Ok(None);
     };
     let (certainty, waiting_for_quota) = certainty(journal, outcome.executes.account)?;
+    let tier = route_candidates(journal, outcome.executes.account)?
+        .into_iter()
+        .find(|c| c.id == outcome.executes.model)
+        .map_or_else(|| complexity(&job.level), |c| c.tier);
+    let (tier, tier_reason) = describe_tier(tier, &job.level, false, None);
     Ok(Some(Decision {
         cache,
         account: outcome.executes.account.to_owned(),
@@ -264,6 +350,8 @@ pub fn decide_route_at(
         skipped,
         certainty,
         waiting_for_quota,
+        tier: Some(tier),
+        tier_reason: Some(tier_reason),
     }))
 }
 
@@ -294,64 +382,32 @@ fn complexity(level: &str) -> Tier {
     }
 }
 
-pub fn decide_route_with(
+pub(crate) fn record_dispatch(
     journal: &mut impl Durable,
     task: &str,
-    small: &mut dyn Judge,
+    decision: &Decision,
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Store only the selected native route for the latest route card");
+    if let Some(job) = route_job(journal, task)? {
+        journal.record(&[journal::put(
+            format!("route-plan/{task}"),
+            &(job, decision),
+        )?])?;
+    }
+    Ok(())
+}
+
+pub(crate) fn displayed_route(
+    journal: &impl Durable,
+    task: &str,
+    job: Option<&RouteJob>,
 ) -> Result<Option<Decision>, ReplicaError> {
-    if !small.tiers_enabled() {
-        return decide_route(journal, task);
+    orbist_trace::skip!("Display the executed tier plan without calling a paid judge again");
+    let plan: Option<(RouteJob, Decision)> = journal::read(journal, &format!("route-plan/{task}"))?;
+    if let Some((saved, decision)) = plan
+        && Some(&saved) == job
+    {
+        return Ok(Some(decision));
     }
-    let Some(job) = route_job(journal, task)? else {
-        return Ok(None);
-    };
-    let options: Vec<RouteOption> = journal::read(journal, OPTIONS)?.unwrap_or_default();
-    let mut skipped = Vec::new();
-    let mut usable = Vec::new();
-    for option in &options {
-        match withdrawn(journal, &option.account)? {
-            Some(withdrawal) => skipped.push(withdrawal.reason().to_owned()),
-            None => usable.push(option),
-        }
-    }
-    orbist_trace::skip!("Route selection uses the same cache age as the default path");
-    let cache = prefer_resume(journal, task, quota::wall_clock() / 1000, &mut usable)?;
-    let Some(upstream) = usable.iter().find(|option| !option.local).copied() else {
-        return Ok(None);
-    };
-    let mut candidates = route_candidates(journal, &upstream.account)?;
-    if !candidates.iter().any(|c| c.id == upstream.model) {
-        candidates.push(Candidate {
-            id: upstream.model.clone(),
-            tier: Tier::Premium,
-            family: None,
-        });
-    }
-    let plan = TierPlan {
-        mode: mode(&job.mode),
-        upstream: route(upstream),
-        pin: None,
-        subject: task,
-        complexity: Some(complexity(&job.level)),
-        family: None,
-        policy_revision: super::policy_revision(journal, "route")?,
-    };
-    let Some(outcome) = plan.route(journal, small, &candidates, |candidate| {
-        usable.iter().any(|o| o.account == candidate.account)
-    })?
-    else {
-        return Ok(None);
-    };
-    let (certainty, waiting_for_quota) = certainty(journal, outcome.executes.account)?;
-    Ok(Some(Decision {
-        cache,
-        account: outcome.executes.account.to_owned(),
-        model: outcome.executes.model.to_owned(),
-        comparison: outcome
-            .comparison
-            .map(|route| (route.account.to_owned(), route.model.to_owned())),
-        skipped,
-        certainty,
-        waiting_for_quota,
-    }))
+    decide_route(journal, task)
 }

@@ -889,6 +889,90 @@ fn shared_client(state: &std::path::Path) -> Client {
     Client::from_stream(UnixStream::from(fd))
 }
 
+#[test]
+fn spend_limits_stay_with_the_owner() {
+    if let Some(state) = std::env::var_os("ORBIST_SPEND_CLIENT") {
+        let state = std::path::Path::new(&state);
+        let mut client = Client::connect(state);
+        let task = client.view_after(&LocalRequest::View).runs[0].task.clone();
+        let replies = [
+            client.call(&LocalRequest::AllowTaskSpend {
+                task: task.clone(),
+                expected: 0,
+                spent: 0,
+                receipt: None,
+            }),
+            client.call(&LocalRequest::SetRunLimits {
+                task: None,
+                limits: serde_json::json!({"ask_above_micros": 1_000_000}),
+            }),
+        ];
+        fs::write(state.join("task"), task).unwrap();
+        let output = state.join("spend.tmp");
+        fs::write(&output, serde_json::to_vec(&replies).unwrap()).unwrap();
+        fs::rename(output, state.join("spend")).unwrap();
+        return;
+    }
+    let dir = scratch("local-spend-caller");
+    let state = dir.join("home");
+    let client_cmd = format!(
+        "ORBIST_SPEND_CLIENT='{}' '{}' --exact spend_limits_stay_with_the_owner </dev/null >/dev/null",
+        state.display(),
+        std::env::current_exe().unwrap().display()
+    );
+    let script = ASKS.replace(
+        "read reply",
+        &format!("(unset ORBIST_MANAGED_RUN; {client_cmd})\nread reply"),
+    );
+    let bin = agent(&dir, &script);
+    let (_home, _) = coordinator(&state, &bin, &[]);
+    let mut client = Client::connect(&state);
+    assert!(matches!(
+        client.call(&LocalRequest::Submit(Command::Ask {
+            request: RequestId("spend-caller".into()),
+            target: NavigationTarget::Global,
+            capture: Capture::Typed("spend check".into()),
+        })),
+        LocalReply::Accepted { .. }
+    ));
+    client.until(|view| {
+        state.join("spend").is_file()
+            || view.runs.iter().any(|run| run.status == CrewStatus::Landed)
+    });
+    let replies: Vec<LocalReply> =
+        serde_json::from_slice(&fs::read(state.join("spend")).unwrap()).unwrap();
+    assert!(
+        replies.iter().all(
+            |reply| matches!(reply, LocalReply::Refused { reason } if reason.contains("Orbist app"))
+        ),
+        "{replies:?}"
+    );
+    let task = fs::read_to_string(state.join("task")).unwrap();
+    assert_eq!(
+        client.call(&LocalRequest::SetRunLimits {
+            task: None,
+            limits: serde_json::json!({"ask_above_micros": 1_000_000}),
+        }),
+        LocalReply::Done
+    );
+    assert_eq!(
+        client.call(&LocalRequest::AllowTaskSpend {
+            task,
+            expected: 0,
+            spent: 0,
+            receipt: None,
+        }),
+        LocalReply::Refused {
+            reason: "Budget changed. Refresh the task.".into(),
+        }
+    );
+    let approval = client.until(|view| !view.approvals.is_empty()).approvals[0]
+        .id
+        .clone();
+    assert_eq!(client.call(&approve(approval)), LocalReply::Done);
+    client.until(|view| view.runs.iter().any(|run| run.detail == "allowed"));
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn supervisor_reaps_adopted_children_and_preserves_run_status() {

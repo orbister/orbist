@@ -248,15 +248,6 @@ impl Project {
                 .into_iter()
                 .map(|task| task.id.0)
                 .collect();
-        let total = super::spends(home)?
-            .into_iter()
-            .filter(|s| {
-                s.charge
-                    .split_once('/')
-                    .is_some_and(|(task, _)| tasks.contains(task))
-            })
-            .filter_map(|s| s.money)
-            .fold(0u64, u64::saturating_add);
-        Ok(total >= cap)
+        Ok(crate::execution::project_spend(home, &tasks)?.is_none_or(|spent| spent >= cap))
     }
 }

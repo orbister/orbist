@@ -194,6 +194,8 @@ impl Release {
         }
         let active = !self.pending && !matches!(self.step, Step::Complete | Step::Cancelled);
         CardView {
+            reason_code: None,
+            pool_switch: None,
             id: format!("delivery/{}", self.task.0),
             task: self.task.0.clone(),
             kind: if active {

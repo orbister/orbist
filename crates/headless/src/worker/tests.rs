@@ -837,6 +837,13 @@ impl CrashLoop {
     async fn launched_with(
         script: fn(&Path) -> String,
     ) -> Result<(Self, Worker, Device), Box<dyn Error>> {
+        Self::launched_with_limit(script, None).await
+    }
+
+    async fn launched_with_limit(
+        script: fn(&Path) -> String,
+        limits: Option<orbist_protocol::workload::RunLimits>,
+    ) -> Result<(Self, Worker, Device), Box<dyn Error>> {
         let temp = tempfile::tempdir()?;
         let repo = temp.path().join("repo");
         let repo_id = init_git_repo(&repo)?;
@@ -865,7 +872,7 @@ impl CrashLoop {
             profile,
             prompt: "interrupted".to_owned(),
             instructions: Vec::new(),
-            limits: None,
+            limits,
             handoff: None,
         };
         receive_batch(&mut worker, &mut device, Some(order.clone()), Vec::new())?;
@@ -1923,5 +1930,189 @@ fn verified_diagnostics_controls_worker_health_trace() -> TestResult {
         }
         assert_eq!(found, expected);
     }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn settings_budget_holds_before_worker_dispatch_and_signs_only_the_remainder() -> TestResult {
+    dispatch_with_budget(false).await
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn old_worker_is_held_before_receiving_an_unreadable_limit() -> TestResult {
+    dispatch_with_budget(true).await
+}
+
+#[cfg(unix)]
+fn assert_incompatible_limits() -> TestResult {
+    #[derive(Debug, serde::Deserialize, PartialEq)]
+    #[serde(deny_unknown_fields)]
+    struct Previous {
+        silence: u64,
+        no_progress: u64,
+        wall_clock: Option<u64>,
+        context: Option<u64>,
+    }
+    let mut limits = orbist_protocol::workload::RunLimits {
+        remaining_micros: None,
+        silence: 600,
+        no_progress: 1800,
+        wall_clock: None,
+        context: None,
+    };
+    let wire = serde_json::to_value(&limits)?;
+    assert_eq!(
+        serde_json::from_value::<Previous>(wire)?,
+        Previous {
+            silence: 600,
+            no_progress: 1800,
+            wall_clock: None,
+            context: None,
+        }
+    );
+    limits.remaining_micros = Some(20);
+    assert!(serde_json::from_value::<Previous>(serde_json::to_value(limits)?).is_err());
+    Ok(())
+}
+
+#[cfg(unix)]
+async fn dispatch_with_budget(old: bool) -> TestResult {
+    use orbist_engine::work;
+    use orbist_protocol::{Capture, Command as WorkCommand, LocalReply, LocalRequest, RequestId};
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let (mut fleet, mut device, mut worker, _) = offered_order(root).await?;
+    let home = &mut fleet.coordinator;
+    let repo = root.join("repo");
+    let id = work::register(home, &repo, std::slice::from_ref(&repo))?;
+    work::create_project(home, id, "app")?;
+    let task = work::submit(
+        home,
+        "captain",
+        &WorkCommand::Ask {
+            request: RequestId("task".into()),
+            target: orbist_domain::projects::NavigationTarget::Project(id),
+            capture: Capture::Typed("build".into()),
+        },
+    )?
+    .ok_or("missing task")?
+    .task;
+    let set = |home: &mut Coordinator, limit: u64| {
+        let reply = crate::settings::answer(
+            home,
+            root,
+            LocalRequest::SetRunLimits {
+                task: None,
+                limits: serde_json::json!({"ask_above_micros":limit}),
+            },
+        );
+        assert!(matches!(reply, LocalReply::Done));
+    };
+    let programs = Programs::none();
+    let setup = Setup {
+        data: root,
+        programs: &programs,
+    };
+    execution::spend_reported_at(
+        &mut desktop::Journal(home),
+        "prior",
+        &format!("{}/prior", task.0),
+        10,
+        80,
+        1,
+    )?;
+    set(home, 80);
+    desktop::queue_run(home, &task.0)?;
+    assert!(desktop::prepare_runs(home, setup)?.is_empty());
+    assert!(home.assignments().next().is_none());
+    assert!(
+        desktop::runs(home)?
+            .iter()
+            .any(|run| run.detail.contains("Budget reached"))
+    );
+    set(home, 100);
+    if old {
+        assert_incompatible_limits()?;
+        home.withdraw_capability(
+            &TestFleet::worker_node(),
+            orbist_protocol::workload::TASK_SPENDING,
+        )
+        .map_err(|_| "withdraw")?;
+        assert!(desktop::prepare_runs(home, setup)?.is_empty());
+        assert!(home.assignments().next().is_none());
+        assert!(
+            desktop::runs(home)?
+                .iter()
+                .any(|run| run.detail.contains("Update Orbist on "))
+        );
+        return Ok(());
+    }
+    for _ in 0..2 {
+        assert!(desktop::prepare_runs(home, setup)?.is_empty());
+    }
+    assert_eq!(home.assignments().count(), 1);
+    sync_once(&mut fleet, &mut device, &mut worker, 1050).await?;
+    let entry = worker.runs.values().next().ok_or("missing signed order")?;
+    assert_eq!(
+        entry.limits.as_ref().and_then(|l| l.remaining_micros),
+        Some(20)
+    );
+    assert_eq!(device.executions(), 0);
+    sync_once(&mut fleet, &mut device, &mut worker, 1060).await?;
+    assert_eq!(device.executions(), 1);
+    let attempt = worker.runs.keys().next().ok_or("missing attempt")?.clone();
+    worker
+        .updates_tx
+        .send(super::RunUpdate::Spend(attempt.clone(), 3, Some(21)))?;
+    worker.poll(&mut device, 1070)?;
+    assert_eq!(
+        worker.budget_hold(&attempt)?,
+        execution::limits::BudgetStatus::Hold.hold_reason()
+    );
+    if let Some(active) = worker.active.get(&attempt) {
+        assert!(active.stop.load(std::sync::atomic::Ordering::SeqCst));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn resumed_worker_charges_each_leg_once_across_order_replay() -> TestResult {
+    let limits = orbist_protocol::workload::RunLimits {
+        remaining_micros: Some(100),
+        silence: 600,
+        no_progress: 1800,
+        wall_clock: None,
+        context: None,
+    };
+    let (mut crash, mut worker, mut device) =
+        CrashLoop::launched_with_limit(counting_blocking_claude_script, Some(limits)).await?;
+    crash.await_session(&mut worker, &mut device)?;
+    let id = crash.order.attempt.clone();
+    worker
+        .updates_tx
+        .send(super::RunUpdate::Spend(id.clone(), 1, Some(70)))?;
+    worker.poll(&mut device, 1550)?;
+    drop(worker);
+    drop(device);
+    let (mut device, mut worker) = crash.restart().await?;
+    crash.launched(2)?;
+    receive_batch(
+        &mut worker,
+        &mut device,
+        Some(crash.order.clone()),
+        Vec::new(),
+    )?;
+    for amount in [29, 29, 30] {
+        worker
+            .updates_tx
+            .send(super::RunUpdate::Spend(id.clone(), 1, Some(amount)))?;
+        worker.poll(&mut device, 2100 + amount)?;
+        assert_eq!(worker.budget_hold(&id)?.is_some(), amount == 30);
+    }
+    assert_eq!(worker.runs[&id].billed, Some(100));
+    crash.launched(2)?;
     Ok(())
 }

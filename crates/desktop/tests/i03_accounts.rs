@@ -32,7 +32,7 @@ fn models_and_usage_explain_routes_and_cost(cx: &mut TestAppContext) {
             "Allowance: about 40% left, estimated",
         ],
     );
-    assert_seen(cx, &["low: gpt-5.5-mini first, then claude-haiku-5-5"]);
+    assert_seen(cx, &["low: claude-haiku-5-5 first, then gpt-5.5-mini"]);
     click(cx, "Routing mode: Preview");
     let mode = shell.read_with(cx, |shell, _| shell.sources().models().routing_mode);
     assert_eq!(mode, 1);

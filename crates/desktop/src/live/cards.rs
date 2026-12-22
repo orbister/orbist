@@ -4,8 +4,76 @@ use orbist_remote::cards::{CardChange, MachineCards, Unservable};
 
 use crate::card::{Card, Chip, Hotkey, primary, secondary};
 
+pub(super) struct BudgetCard<'a> {
+    pub limit: u64,
+    pub spent: u64,
+    pub receipt: Option<&'a str>,
+    count: usize,
+    owner: &'a str,
+}
+
+pub(super) fn budget_card(id: &str) -> Option<BudgetCard<'_>> {
+    orbist_trace::skip!("Read the receipt snapshot from the Attention card");
+    let mut parts = id.strip_prefix("budget/")?.splitn(4, '/');
+    let limit = parts.next()?.parse().ok()?;
+    let value = parts.next()?;
+    let (spent, count, receipt) = if let Some(unknown) = value.strip_prefix("unknown-") {
+        let (count, receipt) = unknown.split_once('-')?;
+        (0, count.parse().ok()?, Some(receipt))
+    } else {
+        (value.parse().ok()?, 0, None)
+    };
+    let owner = parts.next()?;
+    parts.next()?;
+    Some(BudgetCard {
+        limit,
+        spent,
+        receipt,
+        count,
+        owner,
+    })
+}
+
+fn spending_card(card: Card, id: &str) -> Card {
+    orbist_trace::skip!("Render only explicit grants against the receipt shown");
+    let Some(info) = budget_card(id) else {
+        return card;
+    };
+    let amount = orbist_engine::execution::limits::format_budget_usd(info.limit);
+    let lead = if info.receipt.is_some() {
+        tr!(
+            "The cost of {count} turns is unknown for {task}. Allow more excludes these turns and grants ${limit} from now. Raising the limit alone keeps this hold. Worker changes apply from the next turn.",
+            count = info.count,
+            task = info.owner,
+            limit = amount
+        )
+    } else {
+        let used = orbist_engine::execution::limits::format_budget_usd(info.spent);
+        tr!(
+            "Budget reached for {task} · ${spent} of ${limit} · Limits. Worker changes apply from the next turn.",
+            task = info.owner,
+            spent = used,
+            limit = amount
+        )
+    };
+    card.lead(&lead)
+        .action(primary(&tr!("Allow ${amount} more", amount = amount)))
+        .action(secondary(tr!("Change limit"), Hotkey::None))
+        .action(secondary(tr!("Stop"), Hotkey::None))
+}
+
 fn localized_lead(row: &CardView) -> Option<String> {
     orbist_trace::skip!("Formats known engine card messages without changing the wire data");
+    if let Some(code) = row.reason_code.as_deref() {
+        return match code {
+            "account_limit" => Some(tr!("Account spending budget reached or usage unknown. Review usage or raise the budget in Accounts.").into()),
+            "project_limit" => Some(tr!("Project cost limit reached or usage unknown. Review usage or raise the project cap.").into()),
+            "reserved" => Some(tr!("Waiting for usage from another task sharing this limit.").into()),
+            "project_scope" => Some(tr!("Account not allowed for this project").into()),
+            "pool_hold" => Some(tr!("Account pool on hold.").into()),
+            _ => None,
+        };
+    }
     if row.kind == CardKind::Attention
         && row.id.starts_with("rewind/")
         && let Some(runs) = row
@@ -84,8 +152,21 @@ pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
         CardKind::Attention if row.id.starts_with("checkpoint/") => {
             card(Chip::Attention).action(primary("Retry"))
         }
+        CardKind::Attention if row.id.starts_with("budget/") => {
+            spending_card(card(Chip::Attention), &row.id)
+        }
+        CardKind::Attention if row.id.starts_with("pool/") => {
+            let mut rendered = card(Chip::Attention);
+            if let Some(offer) = &row.pool_switch {
+                rendered.switch_account = Some(offer.account.clone());
+                return rendered
+                    .action(primary(&tr!("Switch to {account}", account = offer.label)))
+                    .action(secondary(tr!("Acknowledge"), Hotkey::Primary("shift-m")));
+            }
+            rendered.action(primary(tr!("Acknowledge")))
+        }
         CardKind::Attention | CardKind::Drift => {
-            card(Chip::Attention).action(primary("Acknowledge"))
+            card(Chip::Attention).action(primary(tr!("Acknowledge")))
         }
         CardKind::Consent => card(Chip::Secrets).action(primary("Acknowledge")),
         CardKind::Evidence | CardKind::WhatsNew => card(Chip::Note).action(primary("Dismiss")),
@@ -260,6 +341,8 @@ mod tests {
 
     fn card(id: &str, task: &str, kind: CardKind, lead: &str) -> CardView {
         CardView {
+            reason_code: None,
+            pool_switch: None,
             id: id.to_owned(),
             task: task.to_owned(),
             kind,
@@ -458,5 +541,71 @@ mod tests {
         );
         assert_eq!(projection.cards(), vec![(1, second)]);
         Ok(())
+    }
+
+    #[test]
+    fn unknown_budget_requires_explicit_acceptance() {
+        let row = card(
+            "budget/2000000/unknown-2-snapshot/t1/t1",
+            "t1",
+            CardKind::Attention,
+            "fallback",
+        );
+        let rendered = super::render(&row, "Task", "Byline");
+        assert!(rendered.lead.contains("cost of 2 turns"));
+        assert!(rendered.lead.contains("Raising the limit alone"));
+        assert_eq!(rendered.actions[0].label, "Allow $2.00 more");
+        assert_eq!(
+            super::budget_card(&row.id).unwrap().receipt,
+            Some("snapshot")
+        );
+    }
+
+    #[test]
+    fn german_budget_hold_keeps_task_and_amounts() {
+        let row = card(
+            "budget/2000000/3000000/task1/task1",
+            "task1",
+            CardKind::Attention,
+            "Budget reached",
+        );
+        crate::locale::choose("Deutsch");
+        let view = super::render(&row, "Task", "Byline");
+        let mut blocked = card("pool/task1", "task1", CardKind::Attention, "fallback");
+        blocked.reason_code = Some("project_scope".into());
+        let rendered = super::render(&blocked, "Task", "Byline");
+        crate::locale::choose("English");
+        assert_eq!(rendered.lead, "Konto für dieses Projekt nicht zugelassen");
+        assert!(view.lead.contains("Budget für task1 erreicht"));
+        assert!(view.lead.contains("$3") && view.lead.contains("von $2"));
+    }
+
+    #[test]
+    fn pool_hold_card_offers_switch_to_sibling_action() {
+        let mut row = card(
+            "pool/t1",
+            "t1",
+            CardKind::Attention,
+            "Account pool on hold. Switch to stale-label",
+        );
+        assert_eq!(super::render(&row, "Task", "Byline").actions.len(), 1);
+        row.pool_switch = Some(orbist_protocol::local::PoolSwitch {
+            account: "provider-id".into(),
+            label: "work-b".into(),
+        });
+        let rendered = super::render(&row, "Task", "Byline");
+        assert_eq!(rendered.switch_account.as_deref(), Some("provider-id"));
+        let labels: Vec<&str> = rendered
+            .actions
+            .iter()
+            .map(|action| action.label.as_str())
+            .collect();
+        assert_eq!(labels, ["Switch to work-b", "Acknowledge"]);
+        assert!(matches!(
+            super::super::pool_request(&rendered, "Switch to work-b"),
+            Some(orbist_protocol::LocalRequest::SwitchHeldAccount { task, account })
+                if task == "t1" && account == "provider-id"
+        ));
+        assert!(super::super::pool_request(&rendered, "Acknowledge").is_none());
     }
 }

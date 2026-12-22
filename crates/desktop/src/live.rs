@@ -743,6 +743,18 @@ fn project_steps(steps: &[orbist_protocol::PlanStepView]) -> (Vec<crate::model::
     (projected, done, total)
 }
 
+fn pool_request(card: &Card, answer: &str) -> Option<LocalRequest> {
+    orbist_trace::skip!("Only the named primary switch action carries the offered account ID");
+    let task = card.id.strip_prefix("pool/")?;
+    if card.chip != Chip::Attention || card.primary_action()?.label != answer {
+        return None;
+    }
+    Some(LocalRequest::SwitchHeldAccount {
+        task: task.to_owned(),
+        account: card.switch_account.clone()?,
+    })
+}
+
 pub struct LiveWorkspace {
     navigation: Option<desktop::Navigation>,
     home: Rc<Home>,
@@ -947,6 +959,49 @@ impl LiveWorkspace {
             files: Vec::new(),
             pr: None,
         })
+    }
+
+    fn pool_or_delivery_request(
+        &self,
+        card: &Card,
+        id: &str,
+        answer: &str,
+    ) -> Option<(&'static str, LocalRequest)> {
+        orbist_trace::skip!("Maps pool switch and delivery card answers to local requests");
+        if let Some(info) = cards::budget_card(id) {
+            let task = card.task.clone()?;
+            if answer == tr!("Stop") {
+                return Some(("stop", LocalRequest::Stop { task }));
+            }
+            if card.primary_action()?.label == answer {
+                return Some((
+                    "allow_task_spend",
+                    LocalRequest::AllowTaskSpend {
+                        task,
+                        expected: info.limit,
+                        spent: info.spent,
+                        receipt: info.receipt.map(str::to_owned),
+                    },
+                ));
+            }
+            return None;
+        }
+        if let Some(request) = pool_request(card, answer) {
+            return Some(("switch_account", request));
+        }
+        if card.chip == Chip::Merge
+            && let Some(task) = id.strip_prefix("delivery/")
+        {
+            return Some((
+                "deliver",
+                LocalRequest::Deliver {
+                    task: task.to_owned(),
+                    update: self.updates.get(id).cloned().unwrap_or_default(),
+                    action: answer.to_owned(),
+                },
+            ));
+        }
+        None
     }
 
     fn approval_request(id: String, answer: &str) -> (&'static str, LocalRequest) {
@@ -1503,17 +1558,8 @@ impl Workspace for LiveWorkspace {
             } else if card.chip == Chip::Attention && answer == "Retry" {
                 let task = id.strip_prefix("checkpoint/").unwrap_or(&id).to_owned();
                 ("retry", LocalRequest::Retry { task })
-            } else if card.chip == Chip::Merge
-                && let Some(task) = id.strip_prefix("delivery/")
-            {
-                (
-                    "deliver",
-                    LocalRequest::Deliver {
-                        task: task.to_owned(),
-                        update: self.updates.get(&id).cloned().unwrap_or_default(),
-                        action: answer.to_owned(),
-                    },
-                )
+            } else if let Some(pair) = self.pool_or_delivery_request(card, &id, answer) {
+                pair
             } else if card.chip == Chip::RequiredAction {
                 Self::approval_request(id, answer)
             } else if card.chip == Chip::Note && answer == "Pin to canvas" {
@@ -1810,6 +1856,8 @@ mod tests {
 
     fn card_view(id: &str, task: &str, kind: CardKind, lead: &str, update: &str) -> CardView {
         CardView {
+            reason_code: None,
+            pool_switch: None,
             id: id.to_owned(),
             task: task.to_owned(),
             kind,

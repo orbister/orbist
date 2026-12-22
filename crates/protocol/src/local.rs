@@ -150,6 +150,30 @@ pub enum LocalRequest {
         computer_revision: u64,
         overrides: Overrides,
     },
+    System1Providers,
+    SaveSystem1Token {
+        key_name: String,
+        value: Credential,
+    },
+    AllowTaskSpend {
+        task: String,
+        expected: u64,
+        spent: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        receipt: Option<String>,
+    },
+    SwitchHeldAccount {
+        task: String,
+        account: String,
+    },
+    SampleTaskTokens {
+        task: String,
+    },
+    SimulateRoute {
+        task_kind: String,
+        level: String,
+        stage: String,
+    },
     System1Hook {
         event: HookEvent,
     },
@@ -288,6 +312,9 @@ pub enum LocalRequest {
         limits: Value,
     },
     ContextUsage,
+    PromoteRoute {
+        account: String,
+    },
     SetRoutingMode {
         mode: String,
     },
@@ -898,7 +925,14 @@ impl LocalOperation {
             | Self::AddProject
             | Self::RemoveProject
             | Self::EditProject
+            | Self::System1Providers
+            | Self::SaveSystem1Token
+            | Self::AllowTaskSpend
+            | Self::SwitchHeldAccount
+            | Self::SampleTaskTokens
+            | Self::SimulateRoute
             | Self::SetRunLimits
+            | Self::PromoteRoute
             | Self::SetRoutingMode
             | Self::SetProviderMode
             | Self::DecideRoute
@@ -1036,7 +1070,7 @@ fn every_local_operation_has_an_explicit_access_class() {
             LocalAccess::OwnerOnly => counts[3] += 1,
         }
     }
-    assert_eq!(counts, [10, 9, 1, 187]);
+    assert_eq!(counts, [10, 9, 1, 194]);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1546,7 +1580,17 @@ mod card_kind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PoolSwitch {
+    pub account: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CardView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool_switch: Option<PoolSwitch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<String>,
     pub id: String,
     pub task: String,
     #[serde(flatten, with = "card_kind")]

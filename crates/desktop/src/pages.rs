@@ -259,6 +259,20 @@ pub enum Intent {
     Reasoning(ModelSlot, usize),
     Summarize(usize),
     System1(System1Config),
+    System1SetupProvider(crate::sources::System1ProviderOption),
+    System1SaveAndEnable,
+    System1CancelSetup,
+    System1TestConnection,
+    SampleTask(String),
+    EditBudget,
+    CancelBudget,
+    SaveBudget,
+    ClearBudget,
+    SimKind(usize),
+    SimLevel(usize),
+    SimStage(usize),
+    RunSimulation,
+    PromoteRoute(String),
     Fleet(orbist_protocol::fleet::Action),
     Reporting(bool),
     ApproveReporting,
@@ -429,6 +443,16 @@ impl HomeImport {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct System1Setup {
+    pub machine: String,
+    pub project: Option<String>,
+    pub revision: u64,
+    pub provider: crate::sources::System1ProviderOption,
+    pub pending_config: System1Config,
+    pub error: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct PageState {
@@ -439,6 +463,16 @@ pub struct PageState {
     pub custom_endpoint: bool,
     pub pi_provider: Option<&'static str>,
     pub vault_notice: Option<String>,
+    pub sample_task: Option<(String, Option<orbist_system1::TaskSample>)>,
+    pub budget_editing: bool,
+    pub budget_error: Option<String>,
+    pub system1_setup: Option<System1Setup>,
+    pub system1_test: Option<String>,
+    pub route_sim: Option<crate::sources::RouteSimulationView>,
+    pub route_sim_kind: usize,
+    pub route_sim_level: usize,
+    pub route_sim_stage: usize,
+    pub route_sim_error: Option<String>,
     pub tab: SettingsTab,
     pub cloud: crate::cloud::State,
     pub period: u16,
@@ -526,6 +560,12 @@ impl PageState {
         self.account_edit = None;
         self.custom_endpoint = false;
         self.vault_notice = None;
+        self.budget_editing = false;
+        self.budget_error = None;
+        self.system1_setup = None;
+        self.system1_test = None;
+        self.route_sim = None;
+        self.route_sim_error = None;
         orbist_trace::skip!(
             "PageState::open is a storage helper and its caller records the resulting transition"
         );
@@ -557,6 +597,16 @@ impl Default for PageState {
             custom_endpoint: false,
             pi_provider: None,
             vault_notice: None,
+            sample_task: None,
+            budget_editing: false,
+            budget_error: None,
+            system1_setup: None,
+            system1_test: None,
+            route_sim: None,
+            route_sim_kind: 0,
+            route_sim_level: 1,
+            route_sim_stage: 1,
+            route_sim_error: None,
             cloud: crate::cloud::State::default(),
             period: 30,
             pending_mcp: None,
@@ -792,9 +842,129 @@ fn change_project(
 pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageState) -> Effect {
     orbist_trace::skip!("Pure page-state reducer for view navigation");
     toggle_menu(intent, state);
+    if matches!(
+        intent,
+        Intent::Model(..)
+            | Intent::Reasoning(..)
+            | Intent::RoutingMode(_)
+            | Intent::SimKind(_)
+            | Intent::SimStage(_)
+            | Intent::SimLevel(_)
+            | Intent::RunSimulation
+            | Intent::PromoteRoute(_)
+    ) {
+        state.route_sim = None;
+        state.route_sim_error = None;
+    }
     match intent {
         Intent::Fleet(action) => state.settings_error = sources.fleet_action(action).err(),
-        Intent::System1(config) => state.settings_error = sources.edit_system1(config).err(),
+        Intent::System1(config) => {
+            state.system1_test = None;
+            if config.enabled {
+                let board = sources.models();
+                if let Some(snapshot) = &board.system1
+                    && !snapshot
+                        .pending
+                        .as_ref()
+                        .unwrap_or(&snapshot.effective)
+                        .enabled
+                    && !board.eligible_providers().any(|p| p.token_present)
+                {
+                    let Some(provider) = board.eligible_providers().next() else {
+                        state.settings_error = Some(tr!("Configure a provider in system1-providers.json on this computer first.").to_owned());
+                        return Effect::None;
+                    };
+                    state.system1_setup = Some(System1Setup {
+                        machine: snapshot.machine.clone(),
+                        project: snapshot.project.clone(),
+                        revision: snapshot.revision,
+                        provider: provider.clone(),
+                        pending_config: config.clone(),
+                        error: None,
+                    });
+                    state.settings_error = None;
+                    return Effect::None;
+                }
+            }
+            if !config.enabled && state.system1_setup.is_some() {
+                state.system1_setup = None;
+                state.settings_error = None;
+                return Effect::None;
+            }
+            state.settings_error = sources.edit_system1(config).err();
+            if state.settings_error.is_none() {
+                state.system1_setup = None;
+            }
+        }
+        Intent::System1SetupProvider(provider) => {
+            if let Some(setup) = &mut state.system1_setup {
+                setup.provider.clone_from(provider);
+                setup.error = None;
+            }
+        }
+        Intent::System1CancelSetup => {
+            state.system1_setup = None;
+            state.settings_error = None;
+        }
+        Intent::System1TestConnection => {
+            state.system1_test = Some(sources.test_system1_local().unwrap_or_else(|error| error));
+        }
+        Intent::SimKind(index) => {
+            state.route_sim_kind = *index;
+            state.route_sim_error = None;
+        }
+        Intent::SimLevel(index) => {
+            state.route_sim_level = *index;
+            state.route_sim_error = None;
+        }
+        Intent::SimStage(index) => {
+            state.route_sim_stage = *index;
+            state.route_sim_error = None;
+        }
+        Intent::PromoteRoute(account) => {
+            state.settings_error = sources.promote_route(account).err();
+        }
+        Intent::RunSimulation => {
+            let kind = crate::sources::SIM_KINDS
+                .get(state.route_sim_kind)
+                .copied()
+                .unwrap_or("Build");
+            let level = crate::sources::LEVELS
+                .get(state.route_sim_level)
+                .copied()
+                .unwrap_or("Medium");
+            let sim_stage = crate::sources::SIM_STAGES
+                .get(state.route_sim_stage)
+                .copied()
+                .unwrap_or("Build");
+            match sources.simulate_route(kind, level, sim_stage) {
+                Ok(sim) => {
+                    state.route_sim = Some(sim);
+                    state.route_sim_error = None;
+                }
+                Err(error) => {
+                    state.route_sim_error = Some(error);
+                }
+            }
+        }
+        Intent::SampleTask(task) => {
+            state.sample_task = Some((task.clone(), sources.sample_tokens(task)));
+        }
+        Intent::EditBudget => {
+            state.budget_editing = true;
+            state.budget_error = None;
+        }
+        Intent::CancelBudget => {
+            state.budget_editing = false;
+            state.budget_error = None;
+        }
+        Intent::ClearBudget => match sources.set_budget("") {
+            Ok(()) => {
+                state.budget_editing = false;
+                state.budget_error = None;
+            }
+            Err(error) => state.budget_error = Some(error),
+        },
         Intent::Cloud(action) => state.cloud.apply(action, sources),
         Intent::Open(tab) => state.open(*tab, sources),
         Intent::Theme(..)
@@ -1148,6 +1318,8 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::PromptRemoval(_)
         | Intent::ConfirmRemoval(_)
         | Intent::CancelDestructive
+        | Intent::SaveBudget
+        | Intent::System1SaveAndEnable
         | Intent::ToggleRecoveryGuide
         | Intent::OpenThemeBuilder(_)
         | Intent::CloseThemeBuilder
