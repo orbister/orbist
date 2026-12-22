@@ -720,7 +720,7 @@ pub(crate) fn project_spend(
     ))
 }
 
-fn receipts(
+fn visit_receipts(
     ledger: &Ledger,
     includes: impl Fn(&str) -> bool,
     mut visit: impl FnMut(&str, Option<u64>),
@@ -757,8 +757,8 @@ fn total_spend(
     orbist_trace::skip!("Account and project limits never accept unpriced receipts");
     let mut total = Some(0);
     for ledger in ledgers {
-        receipts(&ledger, &includes, |_, money| {
-            total = orbist_policy::spending::add(total, money)
+        visit_receipts(&ledger, &includes, |_, money| {
+            total = orbist_policy::spending::add(total, money);
         });
     }
     total
@@ -774,7 +774,7 @@ pub(super) fn family_receipts(
     let mut known = 0u64;
     let mut missing = BTreeSet::new();
     for (account, ledger) in journal::entries_in::<Ledger>(journal, "quota/")? {
-        receipts(
+        visit_receipts(
             &ledger,
             |task| tasks.contains(task),
             |id, money| match money {

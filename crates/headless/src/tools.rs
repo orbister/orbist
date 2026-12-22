@@ -13,6 +13,7 @@ use orbist_remote::context::{
     Catalog, CatalogEntry, DEFAULT_DISCOVER_LIMIT, MAX_DISCOVER_BYTES, MAX_SCHEMA_BYTES, Tool,
 };
 use orbist_store::Scope;
+use orbist_system1::Scope as SampleScope;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -630,15 +631,14 @@ pub(crate) fn sample(
     data: &std::path::Path,
 ) -> Result<Value, String> {
     orbist_trace::skip!("Estimate locally without sending task text or schemas to a provider");
-    use orbist_system1::Scope;
     let machine = home.identity().device_name.clone();
     let target = desktop::task_of(home, task)
         .map_err(text)?
         .ok_or("Missing task")?
         .target;
     let scope = match target {
-        NavigationTarget::Global => Scope::Computer { machine },
-        NavigationTarget::Project(id) => Scope::Project {
+        NavigationTarget::Global => SampleScope::Computer { machine },
+        NavigationTarget::Project(id) => SampleScope::Project {
             machine,
             project: id.0.to_string(),
         },

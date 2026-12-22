@@ -1946,6 +1946,27 @@ async fn old_worker_is_held_before_receiving_an_unreadable_limit() -> TestResult
 }
 
 #[cfg(unix)]
+fn assert_incompatible_limits() -> TestResult {
+    #[derive(serde::Deserialize, serde::Serialize)]
+    #[serde(deny_unknown_fields)]
+    struct Previous {
+        silence: u64,
+        no_progress: u64,
+        wall_clock: Option<u64>,
+        context: Option<u64>,
+    }
+    let mut wire = serde_json::to_value(Previous {
+        silence: 600,
+        no_progress: 1800,
+        wall_clock: None,
+        context: None,
+    })?;
+    wire["remaining_micros"] = serde_json::json!(20);
+    assert!(serde_json::from_value::<Previous>(wire).is_err());
+    Ok(())
+}
+
+#[cfg(unix)]
 async fn dispatch_with_budget(old: bool) -> TestResult {
     use orbist_engine::work;
     use orbist_protocol::{Capture, Command as WorkCommand, LocalReply, LocalRequest, RequestId};
@@ -2002,22 +2023,7 @@ async fn dispatch_with_budget(old: bool) -> TestResult {
     );
     set(home, 100);
     if old {
-        #[derive(serde::Deserialize, serde::Serialize)]
-        #[serde(deny_unknown_fields)]
-        struct Previous {
-            silence: u64,
-            no_progress: u64,
-            wall_clock: Option<u64>,
-            context: Option<u64>,
-        }
-        let mut wire = serde_json::to_value(Previous {
-            silence: 600,
-            no_progress: 1800,
-            wall_clock: None,
-            context: None,
-        })?;
-        wire["remaining_micros"] = serde_json::json!(20);
-        assert!(serde_json::from_value::<Previous>(wire).is_err());
+        assert_incompatible_limits()?;
         home.withdraw_capability(&TestFleet::worker_node(), "task-spending-v1")
             .map_err(|_| "withdraw")?;
         assert!(desktop::prepare_runs(home, setup)?.is_empty());

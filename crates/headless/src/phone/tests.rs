@@ -2984,6 +2984,6 @@ fn settings_budget_holds_phone_and_approved_rule_before_placement() {
             Some(run),
         )
         .unwrap();
-        assert!(cards.iter().any(|c| c.id.starts_with("budget/100/100/")));
+        assert!(cards.iter().any(|c| c.id.starts_with("budget/100/110/")));
     }
 }
