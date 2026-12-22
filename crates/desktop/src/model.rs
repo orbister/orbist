@@ -454,6 +454,10 @@ pub trait Workspace {
         Err(tr!("This file is not on this computer").to_owned())
     }
 
+    fn artifact_path(&self, _mate: &str, _name: &str) -> Option<std::path::PathBuf> {
+        None
+    }
+
     fn picture_details(&self, _name: &str) -> Option<String> {
         None
     }

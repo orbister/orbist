@@ -1,8 +1,9 @@
 use std::f32::consts::TAU;
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
-    StatefulInteractiveElement, Styled, canvas, div, prelude::FluentBuilder, px, relative,
+    AnyElement, Context, InteractiveElement, IntoElement, ObjectFit, ParentElement, Role,
+    SharedString, StatefulInteractiveElement, Styled, canvas, div, img, prelude::FluentBuilder, px,
+    relative,
 };
 
 use super::boards::popup;
@@ -2090,138 +2091,71 @@ pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     frame(vec![header, body])
 }
 
-fn wire_bar(width: f32, height: f32) -> gpui::Div {
+fn preview_fallback(
+    path: Option<std::path::PathBuf>,
+    cx: &mut Context<Shell>,
+) -> gpui::Div {
+    orbist_trace::skip!("Shows explicit unavailable fallback when an image cannot be decoded");
+    let open = path.map(|path| {
+        button("viewer-open-file", tr!("Open file"))
+            .h(px(30.0))
+            .px(px(12.0))
+            .border_1()
+            .border_color(theme::hairline_strong())
+            .text_size(size_of(12.5))
+            .child(tr!("Open file"))
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                if let Err(error) = crate::picture_viewer::open_file(&path) {
+                    shell.set_notice(Some(error), cx);
+                }
+            }))
+    });
     div()
-        .w(px(width))
-        .h(px(height))
-        .rounded_full()
-        .bg(theme::hairline())
-}
-
-fn wire_button(width: f32, edge: gpui::Hsla) -> gpui::Div {
-    div()
-        .w(px(width))
-        .h(px(30.0))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(edge)
-}
-
-fn wire_window() -> gpui::Div {
-    orbist_trace::skip!("Static preview illustration");
-    let rows = [
-        (tr!("Contract version matches"), tr!("ok"), theme::accent()),
-        (tr!("Notes list every change"), tr!("ok"), theme::accent()),
-        (
-            tr!("Signing material untouched"),
-            tr!("ok"),
-            theme::accent(),
-        ),
-        (tr!("Docs page named"), tr!("1 left"), theme::ember()),
-    ];
-    let header = div()
+        .size_full()
         .flex()
+        .flex_col()
         .items_center()
+        .justify_center()
         .gap(px(10.0))
-        .h(px(36.0))
-        .px(px(14.0))
-        .border_b_1()
-        .border_color(theme::hairline())
         .child(
-            div()
-                .size(px(11.0))
-                .rounded(px(3.0))
-                .border_1()
-                .border_color(theme::accent()),
+            control("preview-unavailable", Role::Label, tr!("Preview not available"))
+                .text_size(size_of(13.5))
+                .text_color(theme::muted())
+                .child(tr!("Preview not available")),
         )
-        .child(wire_bar(70.0, 7.0))
-        .child(div().flex_1())
-        .child(wire_bar(40.0, 7.0));
-    let card = div()
-        .w(relative(0.68))
-        .flex()
-        .flex_col()
-        .gap(px(12.0))
-        .p(px(24.0))
-        .rounded(px(14.0))
-        .border_1()
-        .border_color(theme::hairline_strong())
-        .bg(theme::raised())
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(14.0))
-                .child(
-                    div()
-                        .size(px(40.0))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(theme::accent())
-                        .bg(theme::accent().opacity(0.14)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.0))
-                        .child(wire_bar(260.0, 12.0))
-                        .child(wire_bar(140.0, 7.0)),
-                ),
-        )
-        .children(rows.into_iter().map(|(row, value, color)| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .px(px(12.0))
-                .py(px(8.0))
-                .rounded(px(8.0))
-                .bg(theme::surface())
-                .child(div().size(px(9.0)).rounded_full().bg(color))
-                .child(mono(row, 12.0).flex_1().text_color(theme::muted()))
-                .child(mono(value, 11.0).text_color(theme::quiet()))
-        }))
-        .child(
-            div()
-                .flex()
-                .justify_end()
-                .gap(px(8.0))
-                .child(wire_button(90.0, theme::hairline_strong()))
-                .child(wire_button(110.0, theme::accent()).bg(theme::accent().opacity(0.14))),
-        );
-    div()
-        .w(relative(0.78))
-        .rounded(px(10.0))
-        .border_1()
-        .border_color(theme::hairline_strong())
-        .bg(theme::void())
-        .flex()
-        .flex_col()
-        .child(header)
-        .child(div().flex().justify_center().py(px(40.0)).child(card))
+        .children(open)
 }
 
-fn picture(name: &str) -> gpui::Div {
-    let body = if std::path::Path::new(name)
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
-    {
-        wire_window()
+fn picture(
+    decoded: Option<&crate::picture_viewer::DecodedImage>,
+    path: Option<std::path::PathBuf>,
+    zoom: u16,
+    cx: &mut Context<Shell>,
+) -> gpui::Div {
+    orbist_trace::skip!("Renders decoded image pixels or an explicit fallback");
+    let Some(decoded) = decoded else {
+        return preview_fallback(path, cx);
+    };
+    let element = if zoom == 0 {
+        img(decoded.render.clone())
+            .size_full()
+            .object_fit(ObjectFit::Contain)
     } else {
-        div()
-            .w(relative(0.6))
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .children([0.9, 0.7, 0.8, 0.4, 0.6].map(skeleton))
+        let factor = f32::from(zoom) / 100.0;
+        let width = f32::from(u16::try_from(decoded.width).unwrap_or(u16::MAX)) * factor;
+        let height = f32::from(u16::try_from(decoded.height).unwrap_or(u16::MAX)) * factor;
+        img(decoded.render.clone())
+            .w(px(width))
+            .h(px(height))
+            .flex_none()
     };
     div()
         .size_full()
         .flex()
         .items_center()
         .justify_center()
-        .child(body)
+        .overflow_hidden()
+        .child(element)
 }
 
 fn viewer_button(
@@ -2247,16 +2181,29 @@ fn viewer_top(
     total: usize,
     name: &str,
     from: &str,
+    dimensions: Option<(u32, u32)>,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
-    let zoom = tr!("Zoom {a0}%", a0 = shell.zoom);
+    let zoom_label = if shell.zoom == 0 {
+        tr!("Fit").to_owned()
+    } else {
+        format!("{}%", shell.zoom)
+    };
+    let zoom_spoken = if shell.zoom == 0 {
+        tr!("Zoom fit").to_owned()
+    } else {
+        tr!("Zoom {a0}%", a0 = shell.zoom)
+    };
     let zoom_by = |delta: i16| {
         cx.listener(move |shell, _, _, cx| {
-            shell.zoom = if delta == 0 {
-                100
-            } else {
-                shell.zoom.saturating_add_signed(delta).clamp(25, 400)
-            };
+            let current = if shell.zoom == 0 { 100 } else { shell.zoom };
+            shell.zoom = current.saturating_add_signed(delta).clamp(25, 400);
+            cx.notify();
+        })
+    };
+    let set_zoom = |target: u16| {
+        cx.listener(move |shell, _, _, cx| {
+            shell.zoom = target;
             cx.notify();
         })
     };
@@ -2270,19 +2217,22 @@ fn viewer_top(
         Some("max"),
         Some("0"),
     )
-    .on_click(zoom_by(0));
+    .on_click(set_zoom(0));
     let actual = viewer_button(
         labelled(tr!("Actual size"), "1"),
         tr!("Actual size"),
         Some("actual"),
         Some("1"),
     )
-    .on_click(zoom_by(0));
+    .on_click(set_zoom(100));
     let zoom_toggle = viewer_button(tr!("Zoom").to_owned(), tr!("Zoom"), Some("zoom"), None)
         .on_click(cx.listener(|shell, _, _, cx| {
             shell.zoom = if shell.zoom > 100 { 100 } else { 200 };
             cx.notify();
         }));
+    let details = dimensions
+        .map(|(w, h)| format!("{w} × {h}"))
+        .or_else(|| shell.workspace.picture_details(name));
     div()
         .flex()
         .items_center()
@@ -2296,12 +2246,7 @@ fn viewer_top(
                 .text_size(size_of(14.0))
                 .child(name.to_owned()),
         )
-        .children(
-            shell
-                .workspace
-                .picture_details(name)
-                .map(|details| mono(details, 11.0).text_color(theme::quiet())),
-        )
+        .children(details.map(|details| mono(details, 11.0).text_color(theme::quiet())))
         .child(
             mono(format!("{} / {}", index + 1, total), 11.0)
                 .px(px(8.0))
@@ -2321,7 +2266,7 @@ fn viewer_top(
             .child(tr!("From card {from}", from = from)),
         )
         .child(div().flex_1())
-        .child(control("zoom", Role::Label, zoom).child(mono(format!("{}%", shell.zoom), 12.0)))
+        .child(control("zoom", Role::Label, zoom_spoken).child(mono(zoom_label, 12.0)))
         .child(zoom_out)
         .child(zoom_in)
         .child(zoom_toggle)
@@ -2358,15 +2303,7 @@ fn strip_item(
         } else {
             theme::hairline()
         })
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .child(skeleton(0.5))
-                .child(skeleton(0.9)),
-        )
+        .child(icon("doc", 16.0, theme::quiet()))
         .child(mono(file.to_owned(), 10.0).text_color(theme::quiet()))
         .on_click(cx.listener(move |shell, _, window, cx| {
             shell.show_stage(Stage::Viewer(position), window, cx);
@@ -2421,7 +2358,14 @@ pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElemen
             a1 = files.len()
         )
     };
-    let top = viewer_top(shell, index, files.len(), &name, &from, cx);
+    let path = (!missing && !name.is_empty())
+        .then(|| shell.workspace.artifact_path(shell.session.active(), &name))
+        .flatten();
+    let decoded = path
+        .as_deref()
+        .and_then(|file| crate::picture_viewer::decode_image_file(file).ok());
+    let dimensions = decoded.as_ref().map(|image| (image.width, image.height));
+    let top = viewer_top(shell, index, files.len(), &name, &from, dimensions, cx);
     let previous = viewer_arrow("previous-picture", tr!("Previous picture"), "prev", -1, cx);
     let next = viewer_arrow("next-picture", tr!("Next picture"), "next", 1, cx);
     let shown = if missing {
@@ -2433,7 +2377,7 @@ pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElemen
             .text_color(theme::muted())
             .child(label.clone())
     } else {
-        picture(&name)
+        picture(decoded.as_ref(), path, shell.zoom, cx)
     };
     let stage = div()
         .flex_1()

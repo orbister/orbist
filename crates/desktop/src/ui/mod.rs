@@ -1282,6 +1282,11 @@ impl Shell {
     }
 
     #[must_use]
+    pub fn zoom(&self) -> u16 {
+        self.zoom
+    }
+
+    #[must_use]
     pub fn notice(&self) -> Option<&str> {
         self.notice.as_deref()
     }
@@ -2603,9 +2608,16 @@ impl Shell {
                 return;
             }
             match keystroke.key.as_str() {
-                "+" | "=" => self.zoom = (self.zoom + 25).min(400),
-                "-" => self.zoom = self.zoom.saturating_sub(25).max(25),
-                "0" | "1" => self.zoom = 100,
+                "+" | "=" => {
+                    let current = if self.zoom == 0 { 100 } else { self.zoom };
+                    self.zoom = (current + 25).min(400);
+                }
+                "-" => {
+                    let current = if self.zoom == 0 { 100 } else { self.zoom };
+                    self.zoom = current.saturating_sub(25).max(25);
+                }
+                "0" => self.zoom = 0,
+                "1" => self.zoom = 100,
                 _ => return,
             }
             cx.notify();

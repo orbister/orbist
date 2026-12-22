@@ -67,14 +67,42 @@ pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
             approval.action(secondary("Deny", Hotkey::Primary("shift-m")))
         }
         CardKind::Merge if row.id.starts_with("delivery/") => {
+            let merge = crate::merge_card::MergeData::from_protocol(row.merge.as_ref());
+            let title = merge.title_for(title);
+            let facts = merge.stats_facts();
+            let rows = merge.file_rows();
             let action = row.update.rsplit(':').next().unwrap_or_default();
-            let mut result = card(Chip::Merge).action(primary(action));
+            let mut result = Card::new(&row.id, Chip::Merge, &title, byline)
+                .lead(localized_lead(row).as_deref().unwrap_or(&row.lead))
+                .task(&row.task)
+                .risk(row.risk.as_deref())
+                .command(row.command.as_deref())
+                .facts(facts);
+            if !rows.is_empty() {
+                result = result.rows("What changed", rows);
+            }
+            result = result.merge_data(merge).action(primary(action));
             if !matches!(action, "Deploy" | "Merge") {
                 result = result.action(secondary("Review before merge", Hotkey::None));
             }
             result.action(secondary("Cancel delivery", Hotkey::None))
         }
-        CardKind::Merge => card(Chip::Merge).action(primary("Acknowledge")),
+        CardKind::Merge => {
+            let merge = crate::merge_card::MergeData::from_protocol(row.merge.as_ref());
+            let title = merge.title_for(title);
+            let facts = merge.stats_facts();
+            let rows = merge.file_rows();
+            let mut result = Card::new(&row.id, Chip::Merge, &title, byline)
+                .lead(localized_lead(row).as_deref().unwrap_or(&row.lead))
+                .task(&row.task)
+                .risk(row.risk.as_deref())
+                .command(row.command.as_deref())
+                .facts(facts);
+            if !rows.is_empty() {
+                result = result.rows("What changed", rows);
+            }
+            result.merge_data(merge).action(primary("Acknowledge"))
+        }
         CardKind::Attention if row.id.starts_with("rewind/") => {
             card(Chip::Attention).action(primary("Rewind conversation only"))
         }
@@ -267,6 +295,7 @@ mod tests {
             update: lead.to_owned(),
             risk: None,
             command: None,
+            merge: None,
         }
     }
 

@@ -65,16 +65,24 @@ pub(super) fn stage(home: &mut Coordinator, task: &str) -> Result<(), ReplicaErr
         return Ok(());
     }
     let repo = github::repository(&project.folder).unwrap_or_default();
+    let target_branch = git(&project.folder, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default();
+    let files = git(
+        &run.directory,
+        &["diff", "--numstat", &format!("{base}...{head}")],
+    )
+    .map(|out| live::parse_numstat(&out));
     let author =
         git(&run.directory, &["show", "-s", "--format=%an <%ae>", &head]).unwrap_or_default();
-    Release::stage(
+    Release::stage_with_diff(
         home,
         &project,
         &run,
         head,
         base,
+        target_branch,
         repo,
         desktop::scrubbed(&author),
+        files,
     )
 }
 
@@ -185,11 +193,11 @@ struct Job {
 
 enum ResultOfStep {
     Open(String),
-    Checked,
+    Checked(u32, u32),
     Reviewed(String, bool, u64),
-    Merged(String),
+    Merged(String, u32, u32),
     Deployed,
-    Held(&'static str),
+    Held(&'static str, Option<(u32, u32)>),
     Uncertain,
 }
 
@@ -225,7 +233,7 @@ impl Job {
             },
         );
         if denied {
-            return Some(ResultOfStep::Held(WAITING));
+            return Some(ResultOfStep::Held(WAITING, None));
         }
         let mut process = process.ok()?;
         let prompt = format!(
@@ -252,39 +260,53 @@ impl Job {
             && (git(&self.copy, &["rev-parse", "HEAD"]).as_ref() != Some(&r.head)
                 || git(&self.copy, &["status", "--porcelain"]).as_deref() != Some(""))
         {
-            return Held("Commit changes and verify the new revision");
+            return Held("Commit changes and verify the new revision", None);
         }
         if (r.mode != 1 || r.step == Step::Deploy) && !self.authenticated(r) {
-            return Held("Connect GitHub for this repository");
+            return Held("Connect GitHub for this repository", None);
         }
         match r.step {
             Step::Open => self.open(r).map_or(Uncertain, ResultOfStep::Open),
             Step::Check | Step::Merge => {
-                if git(
+                let diff_ok = git(
                     &self.copy,
                     &["diff", "--check", &format!("{}...{}", r.base, r.head)],
                 )
-                .is_none()
-                    || (r.mode != 1 && !self.green(r))
-                {
-                    return Held("Checks failed, pending, or PR head changed");
+                .is_some();
+                let (pr_ok, passed, total) = if r.mode == 1 {
+                    (true, u32::from(diff_ok), 1)
+                } else {
+                    match self.check_rollup(r) {
+                        Some((ok, pr_passed, pr_total)) => {
+                            let base_passed = u32::from(diff_ok);
+                            (ok, pr_passed.saturating_add(base_passed), pr_total.saturating_add(1))
+                        }
+                        None => (false, u32::from(diff_ok), 1),
+                    }
+                };
+                if !diff_ok || !pr_ok {
+                    return Held(
+                        "Checks failed, pending, or PR head changed",
+                        Some((passed, total)),
+                    );
                 }
                 if r.step == Step::Check {
-                    return ResultOfStep::Checked;
+                    return ResultOfStep::Checked(passed, total);
                 }
-                self.merge(r).map_or(Uncertain, ResultOfStep::Merged)
+                self.merge(r)
+                    .map_or(Uncertain, |sha| ResultOfStep::Merged(sha, passed, total))
             }
             Step::Review => self
                 .review(r)
-                .unwrap_or(Held("Independent reviewer unavailable")),
+                .unwrap_or(Held("Independent reviewer unavailable", None)),
             Step::Deploy => {
                 if !self.workflow(r) {
-                    return Held("Configure orbist-deploy.yml at the merged revision");
+                    return Held("Configure orbist-deploy.yml at the merged revision", None);
                 }
                 self.deploy(r)
                     .map_or(Uncertain, |()| ResultOfStep::Deployed)
             }
-            Step::Complete | Step::Cancelled => Held("Delivery ended"),
+            Step::Complete | Step::Cancelled => Held("Delivery ended", None),
         }
     }
 }
@@ -401,7 +423,7 @@ fn settle(home: &mut Coordinator, mut r: Release, result: ResultOfStep) -> anyho
     }
     r.pending = false;
     r.reviewing.clear();
-    if !matches!(result, ResultOfStep::Held(WAITING)) {
+    if !matches!(result, ResultOfStep::Held(WAITING, _)) {
         r.approved = false;
     }
     match result {
@@ -409,7 +431,9 @@ fn settle(home: &mut Coordinator, mut r: Release, result: ResultOfStep) -> anyho
             r.pr = pr;
             r.step = Step::Check;
         }
-        ResultOfStep::Checked => {
+        ResultOfStep::Checked(passed, total) => {
+            r.checks_passed = Some(passed);
+            r.checks_total = Some(total);
             work::record_verification(home, &r.task, &r.head, true)?;
             if r.rigor == 0 && !r.manual_merge {
                 r.step = Step::Merge;
@@ -428,17 +452,26 @@ fn settle(home: &mut Coordinator, mut r: Release, result: ResultOfStep) -> anyho
             work::record_review(home, &r.task, &account, &r.head, approved)?;
             if approved {
                 r.reviewer = account;
+                r.review_revision.clone_from(&r.head);
                 r.step = Step::Merge;
             } else {
                 r.hold = format!("Rejected by {account}");
             }
         }
-        ResultOfStep::Merged(sha) => {
+        ResultOfStep::Merged(sha, passed, total) => {
+            r.checks_passed = Some(passed);
+            r.checks_total = Some(total);
             r.merged = sha;
             r.step = Step::Deploy;
         }
         ResultOfStep::Deployed => r.step = Step::Complete,
-        ResultOfStep::Held(reason) => r.hold = reason.into(),
+        ResultOfStep::Held(reason, counts) => {
+            if let Some((passed, total)) = counts {
+                r.checks_passed = Some(passed);
+                r.checks_total = Some(total);
+            }
+            r.hold = reason.into();
+        }
         ResultOfStep::Uncertain => {
             r.pending = true;
             r.hold = "Confirm the external outcome before continuing".into();

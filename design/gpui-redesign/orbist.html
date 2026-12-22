@@ -1725,8 +1725,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   document.querySelectorAll(".quota-switch").forEach(button => button.addEventListener("click", () => openAccounts(button.dataset.provider)));
   function openCards() {
     const summary = state.active === "global" ? (state.summary || []).map(line=>`<article class="list-row">${escape(line)}</article>`).join("") : "";
+    const mergeNote = '<p class="small muted">Merge cards show only recorded delivery facts (Not reported when missing). Risk radar appears only when all five axes are reported; before/after appears only with two decoded images. Viewer decodes real files or shows Preview not available · Open file.</p>';
     const rows = summary + setupRow() + openCardKeys().map(taskRow).join("");
-    modal("Cards", rows ? '<div class="list">' + rows + "</div>" : '<p class="muted">No decisions or results to review.</p>', { label: project().name, kind: "cards" });
+    modal("Cards", rows ? mergeNote + '<div class="list">' + rows + "</div>" : '<p class="muted">No decisions or results to review.</p>', { label: project().name, kind: "cards" });
   }
   function openCardKeys() {
     return orderedCrew().filter(key => ["waiting", "landed", "failed"].includes(task(key).state) && !(state.aside || []).includes(key));

@@ -87,9 +87,9 @@ impl Job {
         ])
     }
 
-    pub(super) fn green(&self, r: &Release) -> bool {
+    pub(super) fn check_rollup(&self, r: &Release) -> Option<(bool, u32, u32)> {
         orbist_trace::skip!("Check details remain private to the host");
-        let Some(view) = self
+        let view = self
             .gh(&[
                 "pr",
                 "view",
@@ -99,21 +99,21 @@ impl Job {
                 "--json",
                 "headRefOid,statusCheckRollup,state",
             ])
-            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        else {
-            return false;
-        };
-        view["state"] == "OPEN"
-            && view["headRefOid"] == r.head
-            && view["statusCheckRollup"].as_array().is_some_and(|checks| {
-                checks.iter().all(|c| {
-                    c["state"] == "SUCCESS"
-                        || matches!(
-                            c["conclusion"].as_str(),
-                            Some("SUCCESS" | "SKIPPED" | "NEUTRAL")
-                        )
-                })
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())?;
+        let head_ok = view["state"] == "OPEN" && view["headRefOid"] == r.head;
+        let outcomes: Vec<bool> = view["statusCheckRollup"]
+            .as_array()?
+            .iter()
+            .map(|c| {
+                c["state"] == "SUCCESS"
+                    || matches!(
+                        c["conclusion"].as_str(),
+                        Some("SUCCESS" | "SKIPPED" | "NEUTRAL")
+                    )
             })
+            .collect();
+        let (passed, total) = orbist_engine::execution::forge::live::summarize_check_outcomes(&outcomes);
+        Some((head_ok && passed == total, passed, total))
     }
 
     fn clean_besides_spec(&self) -> Option<bool> {

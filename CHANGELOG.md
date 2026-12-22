@@ -19,6 +19,10 @@
 
 ### Desktop
 
+#### Fixes
+
+- Merge cards show only recorded delivery facts (`Files`, `Lines`, `Checks`, `Target`, `Revision`, `Commit author`, `Reviewer`) and write `Not reported` for anything missing, omit the risk radar unless every axis is reported (labelled `Reported by <reporter>`), omit before/after unless two real images decode, rename the after-merge strip button to `Copy command`, and make the picture viewer decode real PNGs with `Fit` vs `Actual size` zoom or show `Preview not available · Open file` (#348).
+
 - Keyboard settings name shortcut conflicts and let you reassign a key or test it safely. Panels previews changes on this computer and adapts to narrow windows.
 - Settings search, automation tabs, draft status, conditions and weekday labels follow the selected language.
 

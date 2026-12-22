@@ -1,6 +1,6 @@
 use orbist_domain::{projects::ProjectId, tasks::TaskId};
 use orbist_fleet::{Coordinator, ReplicaError};
-use orbist_protocol::{CardKind, CardView};
+use orbist_protocol::{CardKind, CardView, MergeCardView, MergeFileView};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 
@@ -40,6 +40,10 @@ pub struct Release {
     pub mode: usize,
     pub head: String,
     pub base: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub target_branch: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub task_title: String,
     pub author: String,
     pub commit_author: String,
     pub repo: String,
@@ -47,8 +51,16 @@ pub struct Release {
     pub pr: String,
     pub reviewer: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub review_revision: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub reviewing: String,
     pub merged: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks_passed: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks_total: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<MergeFileView>>,
     pub step: Step,
     pub pending: bool,
     pub approved: bool,
@@ -56,6 +68,44 @@ pub struct Release {
     pub manual_merge: bool,
     pub rigor: usize,
     pub version: u64,
+}
+
+#[must_use]
+pub fn parse_numstat(output: &str) -> Vec<MergeFileView> {
+    orbist_trace::skip!("Pure parser for git diff --numstat output");
+    output
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, '\t');
+            let added = parts.next()?;
+            let removed = parts.next()?;
+            let path = parts.next()?.trim();
+            if path.is_empty() {
+                return None;
+            }
+            Some(MergeFileView {
+                path: path.to_owned(),
+                added: if added == "-" {
+                    None
+                } else {
+                    added.parse::<u32>().ok()
+                },
+                removed: if removed == "-" {
+                    None
+                } else {
+                    removed.parse::<u32>().ok()
+                },
+            })
+        })
+        .collect()
+}
+
+#[must_use]
+pub fn summarize_check_outcomes(passed: &[bool]) -> (u32, u32) {
+    orbist_trace::skip!("Pure aggregation of recorded check outcomes");
+    let total = u32::try_from(passed.len()).unwrap_or(u32::MAX);
+    let ok = u32::try_from(passed.iter().filter(|ok| **ok).count()).unwrap_or(u32::MAX);
+    (ok, total)
 }
 
 const PREFIX: &str = "forge/release/";
@@ -80,6 +130,34 @@ impl Release {
         repo: String,
         commit_author: String,
     ) -> Result<(), ReplicaError> {
+        Self::stage_with_diff(
+            home,
+            project,
+            run,
+            head,
+            base,
+            String::new(),
+            repo,
+            commit_author,
+            None,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Stages every recorded delivery field in one atomic commit"
+    )]
+    pub fn stage_with_diff(
+        home: &mut Coordinator,
+        project: &desktop::Project,
+        run: &desktop::Run,
+        head: String,
+        base: String,
+        target_branch: String,
+        repo: String,
+        commit_author: String,
+        files: Option<Vec<MergeFileView>>,
+    ) -> Result<(), ReplicaError> {
         let task = TaskId(run.task.clone());
         if let Some(old) = release(home, &task)?
             && (old.head == head || old.pending || old.step == Step::Deploy)
@@ -89,20 +167,37 @@ impl Release {
         orbist_trace::event!("delivery.staged","task":task.0);
         work::propose_head(home, &task, &run.account, &head)
             .map_err(|_| ReplicaError::Unreplicated)?;
+        let task_row = desktop::task_of(home, &run.task)?;
+        let task_title = task_row
+            .as_ref()
+            .and_then(|task| task.input.lines().next())
+            .unwrap_or_default()
+            .to_owned();
+        let manual_merge = task_row.is_some_and(|task| {
+            task.input
+                .to_ascii_lowercase()
+                .contains("review before merge")
+        });
         let mut staged = Self {
             task,
             project: project.id,
             mode: project.settings.delivery,
             head,
             base,
+            target_branch,
+            task_title,
             repo,
             author: run.account.clone(),
             commit_author,
             login: String::new(),
             pr: String::new(),
             reviewer: String::new(),
+            review_revision: String::new(),
             reviewing: String::new(),
             merged: String::new(),
+            checks_passed: None,
+            checks_total: None,
+            files,
             step: if project.settings.delivery == 1 {
                 Step::Check
             } else {
@@ -111,11 +206,7 @@ impl Release {
             approved: false,
             pending: false,
             hold: String::new(),
-            manual_merge: desktop::task_of(home, &run.task)?.is_some_and(|task| {
-                task.input
-                    .to_ascii_lowercase()
-                    .contains("review before merge")
-            }),
+            manual_merge,
             rigor: project.settings.rigor,
             version: 0,
         };
@@ -193,6 +284,7 @@ impl Release {
             }
         }
         let active = !self.pending && !matches!(self.step, Step::Complete | Step::Cancelled);
+        let non_empty = |value: &str| (!value.trim().is_empty()).then(|| value.to_owned());
         CardView {
             id: format!("delivery/{}", self.task.0),
             task: self.task.0.clone(),
@@ -205,6 +297,51 @@ impl Release {
             lead,
             risk: None,
             command: None,
+            merge: Some(MergeCardView {
+                task_title: non_empty(&self.task_title),
+                target_branch: non_empty(&self.target_branch),
+                revision: non_empty(&self.head),
+                commit_author: non_empty(&self.commit_author),
+                pr: non_empty(&self.pr),
+                reviewer: non_empty(&self.reviewer),
+                review_revision: non_empty(&self.review_revision),
+                checks_passed: self.checks_passed,
+                checks_total: self.checks_total,
+                files: self.files.clone(),
+            }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MergeFileView, parse_numstat, summarize_check_outcomes};
+
+    #[test]
+    fn parse_numstat_handles_text_and_binary_rows() {
+        let output = "12\t3\tcrates/a.rs\n-\t-\tassets/logo.png\n0\t5\tREADME.md\n";
+        assert_eq!(
+            parse_numstat(output),
+            vec![
+                MergeFileView {
+                    path: "crates/a.rs".to_owned(),
+                    added: Some(12),
+                    removed: Some(3),
+                },
+                MergeFileView {
+                    path: "assets/logo.png".to_owned(),
+                    added: None,
+                    removed: None,
+                },
+                MergeFileView {
+                    path: "README.md".to_owned(),
+                    added: Some(0),
+                    removed: Some(5),
+                },
+            ]
+        );
+        assert!(parse_numstat("").is_empty());
+        assert_eq!(summarize_check_outcomes(&[true, false, true]), (2, 3));
+        assert_eq!(summarize_check_outcomes(&[]), (0, 0));
     }
 }

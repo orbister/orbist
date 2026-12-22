@@ -224,7 +224,7 @@ fn merge_card_splits_the_steps_after_merging(cx: &mut TestAppContext) {
             "After merging, you need to",
             "After merging, the crew starts",
             "Steps only you can do",
-            "Run in Terminal",
+            "Copy command",
             "only you · 1 step",
             "the crew cannot see it",
         ],

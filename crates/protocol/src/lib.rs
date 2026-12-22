@@ -23,7 +23,8 @@ pub use local::{
     AccountAction, AccountSignInState, AccountSignInView, ApprovalView, ArtifactView, CardKind,
     CardView, Credential, CrewStatus, CrewView, DecisionView, DesktopRequest,
     KnowledgeCollectionView, KnowledgeKind, KnowledgeNodeView, LocalReply, LocalRequest, LocalView,
-    LoginView, MachineView, MateView, MediaKind, MemberHealth, MemberHealthView, NoticeView,
+    LoginView, MachineView, MateView, MediaKind, MemberHealth, MemberHealthView, MergeCardView,
+    MergeFileView, NoticeView,
     PinnedNoteView, PlanStepState, PlanStepView, PreferenceView, ProjectEdit, RecoveryView,
     RuleEdit, RunView, StatusView, SuggestionView, TaskTraceView, TurnView, WorkspaceView,
 };

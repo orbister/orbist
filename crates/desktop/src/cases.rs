@@ -221,52 +221,70 @@ pub fn plan() -> Card {
 
 #[must_use]
 pub fn merge() -> Card {
-    Card::new(
-        "merge",
-        Chip::Merge,
-        "Safe to merge: the iOS framework search path fix",
-        "FM3K-115 · codex · 18m",
-    )
-    .lead("App and widget open before iOS 26. Signing untouched.")
-    .facts(vec![
-        fact("Files", "6"),
-        fact("Lines", "+136 -16"),
-        fact("Checks", "12 / 12"),
-        fact("Risk", "Low").tone(Tone::Accent),
-    ])
-    .rows(
-        "What changed",
-        vec![
-            fact("embed-frameworks.sh", "+88"),
-            fact("project.pbxproj", "+12 -4"),
-            fact("bundle-search.test.ts", "+36"),
-        ],
-    )
-    .detail(
-        "Review evidence",
-        &["12 of 12 checks passed", "Widget journey recorded"],
-    )
-    .detail(
-        "After merging, you need to",
-        &["Sign the helper on your Mac", "Run pnpm codesign:local"],
-    )
-    .notes(&["only you · 1 step", ""])
-    .detail(
-        "After merging, the crew starts",
-        &[
-            "Update the iOS docs",
-            "Re-run the widget journey once FM3K-120 merges too",
-        ],
-    )
-    .notes(&[
-        "a crewmate · working copy",
-        "starts once FM3K-120 merges too",
-    ])
-    .detail("Steps only you can do", &["Add RELEASE_KEY to Secrets"])
-    .notes(&["the crew cannot see it"])
-    .action(primary("Merge when checks pass").key(Hotkey::PrimaryEnter))
-    .action(secondary("Keep for later", Hotkey::Primary("shift-m")))
-    .action(secondary("Discard", Hotkey::None))
+    use crate::merge_card::{MergeData, MergeFile};
+    let merge = MergeData {
+        task_title: Some("iOS framework search path fix".to_owned()),
+        target_branch: Some("main".to_owned()),
+        revision: Some("a1b2c3d4e5f6".to_owned()),
+        commit_author: Some("codex-bot <codex@example.com>".to_owned()),
+        pr: Some("#115".to_owned()),
+        reviewer: Some("claude-reviewer".to_owned()),
+        review_revision: Some("a1b2c3d4e5f6".to_owned()),
+        checks_passed: Some(12),
+        checks_total: Some(12),
+        files: Some(vec![
+            MergeFile {
+                path: "embed-frameworks.sh".to_owned(),
+                added: Some(88),
+                removed: Some(0),
+            },
+            MergeFile {
+                path: "project.pbxproj".to_owned(),
+                added: Some(12),
+                removed: Some(4),
+            },
+            MergeFile {
+                path: "bundle-search.test.ts".to_owned(),
+                added: Some(36),
+                removed: Some(0),
+            },
+        ]),
+        risk: None,
+        comparison: None,
+    };
+    let title = merge.title_for("iOS framework search path fix");
+    let facts = merge.stats_facts();
+    let rows = merge.file_rows();
+    Card::new("merge", Chip::Merge, &title, "FM3K-115 · codex · 18m")
+        .lead("App and widget open before iOS 26. Signing untouched.")
+        .facts(facts)
+        .rows("What changed", rows)
+        .merge_data(merge)
+        .detail(
+            "Review evidence",
+            &["12 of 12 checks passed", "Widget journey recorded"],
+        )
+        .detail(
+            "After merging, you need to",
+            &["Sign the helper on your Mac", "Run pnpm codesign:local"],
+        )
+        .notes(&["only you · 1 step", ""])
+        .detail(
+            "After merging, the crew starts",
+            &[
+                "Update the iOS docs",
+                "Re-run the widget journey once FM3K-120 merges too",
+            ],
+        )
+        .notes(&[
+            "a crewmate · working copy",
+            "starts once FM3K-120 merges too",
+        ])
+        .detail("Steps only you can do", &["Add RELEASE_KEY to Secrets"])
+        .notes(&["the crew cannot see it"])
+        .action(primary("Merge when checks pass").key(Hotkey::PrimaryEnter))
+        .action(secondary("Keep for later", Hotkey::Primary("shift-m")))
+        .action(secondary("Discard", Hotkey::None))
 }
 
 #[must_use]

@@ -141,8 +141,14 @@ fn pill(chip: Chip) -> gpui::Div {
 }
 
 fn head(card: &Card) -> gpui::Div {
+    let risk_radar = card
+        .merge
+        .as_ref()
+        .and_then(|merge| merge.risk.as_ref())
+        .map(figures::radar);
     div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(10.0))
         .child(pod(card))
@@ -160,7 +166,7 @@ fn head(card: &Card) -> gpui::Div {
             .child(div().text_size(size_of(16.0)).child(card.title.clone()))
             .child(mono(card.byline.clone(), 11.5).text_color(theme::quiet())),
         )
-        .children((card.chip == Chip::Merge).then(|| figures::radar(card)))
+        .children(risk_radar)
         .child(if card.verdict.is_empty() {
             pill(card.chip)
         } else {
@@ -377,50 +383,73 @@ fn column(title: &str) -> gpui::Div {
 }
 
 fn merge_columns(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> gpui::Div {
-    let why = card
-        .lead
-        .split(". ")
-        .map(|sentence| sentence.trim_end_matches('.').to_owned())
-        .enumerate()
-        .map(|(index, sentence)| {
-            div()
-                .flex()
-                .gap(px(6.0))
-                .child(icon(
-                    if index == 1 { "shield" } else { "check" },
-                    12.0,
-                    theme::accent(),
-                ))
-                .child(
-                    line(("why", index), mask(&sentence))
-                        .flex_1()
-                        .min_w_0()
-                        .text_color(theme::muted()),
-                )
-        });
+    let metadata = card
+        .merge
+        .as_ref()
+        .map(crate::merge_card::MergeData::metadata_facts)
+        .unwrap_or_default();
+    let provenance = metadata.into_iter().enumerate().map(|(index, fact)| {
+        control(("merge-meta", index), Role::Label, fact.spoken())
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .min_w_0()
+            .child(mono(fact.label, 10.0).text_color(theme::quiet()))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(size_of(12.0))
+                    .text_color(theme::muted())
+                    .child(mask(&fact.value)),
+            )
+    });
+    let changed_rows = figure_body(shell, &card.figure, cx);
+    let what_changed = if changed_rows.is_empty() {
+        vec![
+            line("what-changed-empty", tr!("Not reported").to_owned())
+                .text_color(theme::quiet())
+                .into_any_element(),
+        ]
+    } else {
+        changed_rows
+    };
+    let comparison = card
+        .merge
+        .as_ref()
+        .and_then(|merge| merge.comparison.as_ref())
+        .and_then(figures::before_after);
     div()
         .flex()
+        .flex_wrap()
         .gap(px(14.0))
-        .child(column(tr!("Why")).w(px(190.0)).flex_none().children(why))
         .child(
-            column(tr!("What changed")).child(
-                control(
-                    "figure",
-                    Role::Figure,
-                    tr!("Figure: {a0}", a0 = card.figure.kind()),
-                )
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .children(figure_body(shell, &card.figure, cx)),
-            ),
+            column(tr!("Why"))
+                .min_w(px(170.0))
+                .max_w(px(220.0))
+                .children(provenance),
         )
         .child(
+            column(tr!("What changed"))
+                .min_w(px(180.0))
+                .child(
+                    control(
+                        "figure",
+                        Role::Figure,
+                        tr!("Figure: {a0}", a0 = card.figure.kind()),
+                    )
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .children(what_changed),
+                ),
+        )
+        .children(comparison.map(|preview| {
             column(tr!("Before / After"))
                 .w(px(170.0))
                 .flex_none()
-                .child(figures::before_after()),
-        )
+                .child(preview)
+        }))
 }
 
 fn choices(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> Vec<AnyElement> {

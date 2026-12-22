@@ -213,6 +213,7 @@ pub(super) fn handle(
                     update: format!("{id}/{}", view::millis()),
                     risk: None,
                     command: None,
+                    merge: None,
                 },
             )
             .map_err(text)?;

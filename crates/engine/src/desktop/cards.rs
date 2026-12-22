@@ -1,6 +1,6 @@
 use orbist_domain::{projects::ProjectId, tasks::TaskId};
 use orbist_fleet::{Coordinator, ReplicaError};
-use orbist_protocol::{CardKind, CardView, PinnedNoteView};
+use orbist_protocol::{CardKind, CardView, MergeCardView, PinnedNoteView};
 
 use super::{Journal, Run, RunState};
 use crate::{
@@ -148,6 +148,7 @@ pub fn task_cards(
             lead,
             risk: None,
             command: None,
+            merge: None,
         });
     };
 
@@ -189,19 +190,44 @@ pub fn task_cards(
         add(CardKind::Attention, "command-limit", reason);
     }
     if let Ok(head) = work::mergeable(home, task) {
-        add(CardKind::Merge, "merge", format!("Ready to merge {head}"));
+        let mut card = CardView {
+            id: format!("merge/{}", task.0),
+            task: task.0.clone(),
+            kind: CardKind::Merge,
+            update: format!("Ready to merge {head}"),
+            lead: format!("Ready to merge {head}"),
+            risk: None,
+            command: None,
+            merge: Some(MergeCardView {
+                revision: Some(head),
+                ..MergeCardView::default()
+            }),
+        };
+        if let Some(delivery) = execution::forge::live::release(home, task)? {
+            card.merge = delivery.card().merge;
+        }
+        cards.push(card);
     }
     if let Some(review) = work::review_view(home, task)?
         && let Some(evidence) = review.evidence
     {
-        add(
-            CardKind::Merge,
-            "review",
-            format!(
-                "Independent review · {} · revision {}\n{}\n{}",
-                task.0, review.revision, review.brief, evidence
-            ),
+        let lead = format!(
+            "Independent review · {} · revision {}\n{}\n{}",
+            task.0, review.revision, review.brief, evidence
         );
+        cards.push(CardView {
+            id: format!("review/{}", task.0),
+            task: task.0.clone(),
+            kind: CardKind::Merge,
+            update: lead.clone(),
+            lead,
+            risk: None,
+            command: None,
+            merge: Some(MergeCardView {
+                review_revision: Some(review.revision),
+                ..MergeCardView::default()
+            }),
+        });
     }
     let checks = work::evidence(home, task)?;
     if checks.len() > work::criteria(home, task)?.len() {
@@ -234,6 +260,7 @@ pub fn project_cards(
             update: cited,
             risk: None,
             command: None,
+            merge: None,
         });
     }
     Ok(cards)
@@ -254,5 +281,6 @@ pub fn upgrade_card(upgrade: &Upgrade) -> CardView {
             .join("\n"),
         risk: None,
         command: None,
+        merge: None,
     }
 }

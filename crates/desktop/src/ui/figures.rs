@@ -2,14 +2,16 @@ use std::f32::consts::TAU;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, IntoElement, ParentElement, Role,
-    StatefulInteractiveElement, Styled, canvas, div, px, relative,
+    Animation, AnimationExt, AnyElement, Context, IntoElement, ObjectFit, ParentElement, Role,
+    StatefulInteractiveElement, Styled, canvas, div, img, px, relative,
 };
 
 use super::common::{button, control, mono, size_of};
 use super::draw::Brush;
 use super::{Motion, Shell};
 use crate::card::{Card, Fact, Tone, mask};
+use crate::merge_card::{ComparisonImages, RISK_AXES, RiskProfile};
+use crate::picture_viewer::decode_image_file;
 use crate::theme;
 
 const SPEEDS: [(u16, &str); 5] = [
@@ -19,7 +21,6 @@ const SPEEDS: [(u16, &str); 5] = [
     (1400, "1.4s"),
     (1000, "1.0s"),
 ];
-const AXES: [&str; 5] = ["Behavior", "Blast radius", "Reversibility", "Tests", "Data"];
 
 pub fn speed_name(speed: usize) -> &'static str {
     SPEEDS.get(speed).map_or("1.8s", |speed| speed.1)
@@ -46,17 +47,8 @@ fn corner(index: u16, reach: f32) -> (f32, f32) {
     (100.0 + reach * angle.cos(), 62.0 + reach * angle.sin())
 }
 
-pub fn radar(card: &Card) -> AnyElement {
-    let risk = card
-        .facts
-        .iter()
-        .find(|fact| fact.label == "Risk")
-        .map_or_else(String::new, |fact| fact.value.clone());
-    let level = match risk.as_str() {
-        "Low" => 0.3,
-        "Medium" => 0.6,
-        _ => 0.9,
-    };
+pub fn radar(profile: &RiskProfile) -> AnyElement {
+    let axes = profile.axes;
     let shape = canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
@@ -67,17 +59,16 @@ pub fn radar(card: &Card) -> AnyElement {
             for index in 0..5 {
                 web.polyline(&[(100.0, 62.0), corner(index, 40.0)], false, window);
             }
-            let spread = [1.0, 0.8, 0.9, 0.55, 0.45];
             let points: Vec<_> = (0..5)
-                .zip(spread)
-                .map(|(index, weight)| corner(index, 40.0 * level * weight + 4.0))
+                .zip(axes)
+                .map(|(index, value)| corner(index, 40.0 * value.clamp(0.0, 1.0)))
                 .collect();
             Brush::solid(bounds.origin, 2.0, theme::accent()).polyline(&points, true, window);
         },
     )
     .absolute()
     .size_full();
-    let labels = (0..5).zip(AXES).map(|(index, name)| {
+    let labels = (0..5).zip(RISK_AXES).map(|(index, name)| {
         let (x, y) = corner(index, 57.0);
         mono(crate::locale::shown(name), 9.0)
             .absolute()
@@ -92,19 +83,23 @@ pub fn radar(card: &Card) -> AnyElement {
             .justify_center()
             .text_color(theme::quiet())
     });
-    control(
-        "radar",
-        Role::Figure,
-        tr!("Risk radar: {risk} risk", risk = risk),
-    )
-    .relative()
-    .flex_none()
-    .w(px(200.0))
-    .h(px(124.0))
-    .mr(px(12.0))
-    .child(shape)
-    .children(labels)
-    .into_any_element()
+    let reported = tr!("Reported by {reporter}", reporter = profile.reporter);
+    control("radar", Role::Figure, profile.spoken())
+        .flex_none()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(2.0))
+        .child(
+            div()
+                .relative()
+                .w(px(200.0))
+                .h(px(124.0))
+                .child(shape)
+                .children(labels),
+        )
+        .child(mono(reported, 9.5).text_color(theme::quiet()))
+        .into_any_element()
 }
 
 fn meter(fact: &Fact) -> AnyElement {
@@ -157,6 +152,7 @@ pub fn stats(card: &Card) -> AnyElement {
     let cells = card.facts.iter().enumerate().map(|(index, fact)| {
         let cell = control(("fact", index), Role::Label, fact.spoken())
             .flex_1()
+            .min_w(px(120.0))
             .flex()
             .flex_col()
             .gap(px(5.0))
@@ -164,11 +160,14 @@ pub fn stats(card: &Card) -> AnyElement {
             .py(px(8.0))
             .child(caps(&fact.label))
             .child(
-                mono(mask(&fact.value), 16.0).text_color(if fact.tone == Tone::Plain {
-                    theme::text()
-                } else {
-                    tone_color(fact.tone)
-                }),
+                mono(mask(&fact.value), 14.0)
+                    .min_w_0()
+                    .truncate()
+                    .text_color(if fact.tone == Tone::Plain {
+                        theme::text()
+                    } else {
+                        tone_color(fact.tone)
+                    }),
             )
             .child(meter(fact));
         if index == 0 {
@@ -179,6 +178,7 @@ pub fn stats(card: &Card) -> AnyElement {
     });
     div()
         .flex()
+        .flex_wrap()
         .border_t_1()
         .border_b_1()
         .border_color(theme::hairline())
@@ -284,55 +284,53 @@ fn divider() -> gpui::Div {
         .child(handle)
 }
 
-pub fn before_after() -> AnyElement {
-    let half = |accent: bool| {
-        let bar = move |width: f32| {
-            div()
-                .h(px(7.0))
-                .w(relative(width))
-                .rounded(px(3.0))
-                .bg(if accent {
-                    theme::hairline_strong()
-                } else {
-                    theme::hover()
-                })
-        };
+pub fn before_after(images: &ComparisonImages) -> Option<AnyElement> {
+    let before = decode_image_file(&images.before).ok()?;
+    let after = decode_image_file(&images.after).ok()?;
+    let pane = |decoded: crate::picture_viewer::DecodedImage| {
         div()
             .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_hidden()
+            .p(px(4.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(img(decoded.render).size_full().object_fit(ObjectFit::Contain))
+    };
+    Some(
+        div()
             .flex()
             .flex_col()
-            .gap(px(8.0))
-            .p(px(10.0))
-            .child(bar(0.7))
-            .child(bar(0.9))
-            .child(bar(if accent { 0.5 } else { 0.8 }))
-    };
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(4.0))
-        .child(
-            div()
-                .flex()
-                .h(px(84.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(theme::hairline())
-                .bg(theme::surface())
-                .child(half(false))
-                .child(divider())
-                .child(half(true)),
-        )
-        .child(
-            div()
-                .flex()
-                .justify_between()
-                .child(
-                    control("before", Role::Label, tr!("Before")).child(mono(tr!("Before"), 10.5)),
-                )
-                .child(control("after", Role::Label, tr!("After")).child(mono(tr!("After"), 10.5))),
-        )
-        .into_any_element()
+            .gap(px(4.0))
+            .child(
+                div()
+                    .flex()
+                    .h(px(84.0))
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(theme::hairline())
+                    .bg(theme::surface())
+                    .child(pane(before))
+                    .child(divider())
+                    .child(pane(after)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(
+                        control("before", Role::Label, tr!("Before"))
+                            .child(mono(tr!("Before"), 10.5)),
+                    )
+                    .child(
+                        control("after", Role::Label, tr!("After"))
+                            .child(mono(tr!("After"), 10.5)),
+                    ),
+            )
+            .into_any_element(),
+    )
 }
 
 fn falling(shell: &Shell, millis: u16, cx: &Context<Shell>) -> AnyElement {
