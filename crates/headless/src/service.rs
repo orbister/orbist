@@ -206,6 +206,28 @@ fn refused(reason: &impl ToString) -> LocalReply {
     }
 }
 
+fn agent_evidence(home: &mut Coordinator, request: LocalRequest) -> LocalReply {
+    orbist_trace::skip!("The engine records whether the reported check matches");
+    let LocalRequest::RecordEvidence {
+        task,
+        criterion,
+        check,
+        finish: false,
+    } = request
+    else {
+        return LocalReply::Refused {
+            reason: crate::local::MANAGED_REFUSAL.into(),
+        };
+    };
+    done(work::report_evidence(
+        home,
+        &TaskId(task),
+        criterion.as_deref(),
+        check.as_deref(),
+        true,
+    ))
+}
+
 fn done<E: ToString>(outcome: Result<(), E>) -> LocalReply {
     outcome.map_or_else(|error| refused(&error), |()| LocalReply::Done)
 }
@@ -988,6 +1010,7 @@ impl Service {
             self.publish_reply(home, reply, answered);
             return;
         }
+        let messaged = owner_message(&request, caller);
         let answered = match request {
             LocalRequest::StartAccountSignIn { provider, device } => {
                 self.start_account_login(home, &provider, device, &caller.name)
@@ -1004,6 +1027,9 @@ impl Service {
                 } else {
                     refused(&"Unknown browser task")
                 }
+            }
+            request @ LocalRequest::RecordEvidence { .. } if caller.managed => {
+                agent_evidence(home, request)
             }
             LocalRequest::SteerRun { .. } => refused(&"Steering needs a delivery key"),
             LocalRequest::System1Hook { event } if event.harness == "mcp" => self
@@ -1054,6 +1080,12 @@ impl Service {
             }
             request => self.answer(home, request),
         };
+        if answered == LocalReply::Done
+            && let Some(task) = messaged
+            && desktop::fleet::record_owner_message(home, &task).is_err()
+        {
+            orbist_trace::event!("task.owner_confirm_failed", "task": task);
+        }
         self.advance(home);
         self.publish_reply(home, reply, answered);
     }
@@ -1638,7 +1670,8 @@ fn adopt_selection(home: &mut Coordinator) -> Result<(), String> {
 
 fn submit(home: &mut Coordinator, command: &Command) -> LocalReply {
     orbist_trace::skip!("Service::handle_as traces submit requests through service.request");
-    let receipt = match work::submit_at(home, PRINCIPAL, command, Some(crate::view::millis())) {
+    let receipt = match work::submit_by_owner(home, PRINCIPAL, command, Some(crate::view::millis()))
+    {
         Ok(Some(receipt)) => receipt,
         Ok(None) => return LocalReply::Done,
         Err(error) => return refused(&error),
@@ -1664,6 +1697,16 @@ fn decide_card(home: &mut Coordinator, card: &str, update: &str, answer: &str) -
         work::clear_drift(home, orbist_domain::projects::ProjectId(id), setting).ok();
     }
     done(desktop::record_decision(home, card, update, answer))
+}
+
+fn owner_message(request: &LocalRequest, caller: &cloud::Caller) -> Option<String> {
+    orbist_trace::skip!("Pure classification of an owner's message to a task");
+    match request {
+        _ if caller.managed => None,
+        LocalRequest::Keyed { request, .. } => owner_message(request, caller),
+        LocalRequest::Steer { task, .. } => Some(task.clone()),
+        _ => None,
+    }
 }
 
 fn steer(home: &mut Coordinator, task: &str, message: &str) -> LocalReply {

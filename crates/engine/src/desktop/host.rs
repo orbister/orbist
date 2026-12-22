@@ -1623,6 +1623,7 @@ fn prepare(
         started,
         ..run
     };
+    work::clear_command_success(home, &task.id)?;
     save_started(home, &working, messages)?;
     Ok(Some(Order {
         limits,

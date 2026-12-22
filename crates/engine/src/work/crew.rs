@@ -58,6 +58,8 @@ struct Crew {
     buffered: BTreeMap<TaskId, Report>,
     reviews: Vec<Report>,
     started: Option<TaskId>,
+    #[serde(default)]
+    owner: Option<String>,
 }
 
 fn key(name: &str) -> String {
@@ -102,6 +104,25 @@ pub fn open_plan(
     name: &str,
     steps: impl IntoIterator<Item = Step>,
 ) -> Result<(), CrewError> {
+    orbist_trace::skip!("open_owned_plan records the opened plan");
+    open_owned_plan(home, name, None, steps)
+}
+
+pub fn plan_owner(home: &Coordinator, name: &str) -> Result<Option<Option<String>>, CrewError> {
+    orbist_trace::skip!("Read-only lookup of the task that opened a plan");
+    match load(home, name) {
+        Ok(crew) => Ok(Some(crew.owner)),
+        Err(CrewError::Unknown) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn open_owned_plan(
+    home: &mut Coordinator,
+    name: &str,
+    owner: Option<&str>,
+    steps: impl IntoIterator<Item = Step>,
+) -> Result<(), CrewError> {
     let mut plan = Plan::new(steps)?;
     plan.release();
     save(
@@ -112,6 +133,7 @@ pub fn open_plan(
             buffered: BTreeMap::new(),
             reviews: Vec::new(),
             started: None,
+            owner: owner.map(str::to_owned),
         },
     )?;
     orbist_trace::event!("plan.opened", "plan": name);
