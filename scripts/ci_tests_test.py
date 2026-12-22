@@ -99,6 +99,13 @@ class Scope(unittest.TestCase):
     def select(self, *paths):
         return ci_tests.selection(self.metadata, paths)
 
+    def test_interface_and_capture_changes_render_even_without_journeys(self):
+        for path in ("crates/desktop/src/ui/mod.rs", "crates/desktop/locales/de.yml",
+                     "design/gpui-redesign/visual-states.toml", "design/gpui-redesign/verdicts/main-rest.md"):
+            self.assertTrue(self.select(path)["run_captures"], path)
+        for paths in ((), ("docs/product.md",), ("crates/engine/src/lib.rs",)):
+            self.assertFalse(self.select(*paths)["run_captures"], paths)
+
     def test_only_journeys_skip_docs_and_native_sources(self):
         expected = dict(self.select(), run_journeys=False)
         for path in ("docs/product.md", "docs/infinitary-coverage.md", "docs/adr/example.md",
@@ -132,7 +139,10 @@ class Scope(unittest.TestCase):
         self.assertEqual([key for key, value in self.select("docs/development.md").items() if value], ["full"])
 
     def test_shared_unknown_or_unavailable_inputs_run_everything(self):
-        full = self.select()
+        def tests(*paths):
+            return {key: value for key, value in self.select(*paths).items() if key != "run_captures"}
+
+        full = tests()
         self.assertEqual(len(full["platform"]), 6)
         self.assertTrue(all(full.values()))
         for path in ("Cargo.lock", "Cargo.toml", "rust-toolchain", "rust-toolchain.toml", ".cargo/config",
@@ -141,7 +151,7 @@ class Scope(unittest.TestCase):
                      "crates/removed/src/lib.rs", "crates/desktop/assets/pic", "crates/sim/tests/fixtures/data",
                      "crates/sim/Cargo.toml"):
             with self.subTest(path=path):
-                self.assertEqual(self.select("crates/sim/src/lib.rs", path), full)
+                self.assertEqual(tests("crates/sim/src/lib.rs", path), full)
 
     def test_a_draft_runs_only_the_fast_jobs_and_check_rejects_it(self):
         ready = self.select("crates/desktop/src/lib.rs")
@@ -149,7 +159,7 @@ class Scope(unittest.TestCase):
         self.assertEqual({key for key in draft if draft[key] != ready[key]},
                          {"platform", "full", "run_platform", "run_windows", "run_model", "run_release", "run_journeys"}
                          & {key for key in ready if ready[key]})
-        self.assertEqual((draft["run_linux"], draft["suites"]), (True, ready["suites"]))
+        self.assertEqual((draft["run_linux"], draft["run_captures"], draft["suites"]), (True, True, ready["suites"]))
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
         script = dedent(workflow.split("Verify required job results\n        run: |\n")[1].split("\n\n")[0])
         for key, value in draft.items():
