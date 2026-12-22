@@ -269,6 +269,7 @@ fn mutating_workspace_repo_knowledge_and_context_requests_are_refused_for_remote
                 revision: 1,
             },
             arguments: vec!["status".into()],
+            confirmed: false,
         },
         LocalRequest::SaveKnowledge {
             id: "k1".into(),

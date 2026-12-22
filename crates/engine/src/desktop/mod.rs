@@ -37,6 +37,7 @@ pub use checkpoints::{
 pub use commands::{
     HEAVY_SCOPE, allow_task_commands, applied_device_settings, apply_device_setting,
     export_history, heavy_status, run_task_command, start_heavy_command, stop_heavy_job,
+    task_commands_allowed, withdraw_task_commands,
 };
 pub use decisions::{Decision, answer, decisions, record_decision};
 pub(crate) use host::working;

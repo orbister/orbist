@@ -2535,3 +2535,6 @@ done
 
 #[cfg(test)]
 mod cloud_tests;
+
+#[cfg(test)]
+mod commands_tests;

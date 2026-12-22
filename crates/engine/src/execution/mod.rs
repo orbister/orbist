@@ -94,8 +94,9 @@ pub use forge::{
     ForgeError, ForgeHost, ForgeMethod, connect_forge, forge_identity, publish, revoke_forge,
 };
 pub use gate::{
-    Authority, Consent, Refused, Request, approve, commit, held_reason, hold, perform, permit,
-    policy_revision, queue, queued, redeem, revise_policy, revoke_always, scope_of, withhold,
+    Authority, Consent, Refused, Request, approve, commit, held_reason, hold, perform, permission,
+    permit, policy_revision, queue, queued, redeem, revise_policy, revoke_always, scope_of,
+    withhold,
 };
 pub use holds::{GrantError, grant_holds, record_done, require_grant, task_trail};
 pub use hooks::{Hook, HookError, bracket, post_failures};

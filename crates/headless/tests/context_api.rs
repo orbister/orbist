@@ -96,6 +96,7 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
             revision: 1,
         },
         arguments: vec!["rev-parse".into(), "--abbrev-ref".into(), "HEAD".into()],
+        confirmed: false,
     }) else {
         panic!("expected git output");
     };

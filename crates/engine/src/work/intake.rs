@@ -391,9 +391,24 @@ mod tests {
     fn agent_evidence_needs_a_designated_command_from_this_run() {
         use crate::{desktop, work};
         let (folder, mut home) = test_home();
-        let task = TaskId("a".into());
+        let task = submit(
+            &mut home,
+            "captain",
+            &Command::Ask {
+                request: RequestId("a".into()),
+                target: NavigationTarget::Global,
+                capture: Capture::Typed("echo next".into()),
+            },
+        )
+        .unwrap()
+        .unwrap()
+        .task;
+        desktop::queue_run(&mut home, &task.0).unwrap();
+        let mut run = desktop::runs(&home).unwrap().pop().unwrap();
+        run.directory = folder.path().to_path_buf();
+        let change = journal::put(format!("desktop/run/{}", task.0), &run).unwrap();
+        home.commit_with(None, &[change]).unwrap();
         let none: Vec<TaskId> = Vec::new();
-        work::require(&mut home, &task, "echo next").unwrap();
         let report = |home: &mut Coordinator, text: &str| {
             work::report_evidence(home, &task, None, Some(text), true).unwrap();
             work::finish_verified(home, std::slice::from_ref(&task)).unwrap()
@@ -403,9 +418,9 @@ mod tests {
             work::evidence(&home, &task).unwrap(),
             ["echo next", "Reported by agent: passed"]
         );
-        desktop::allow_task_commands(&mut home, folder.path(), "a", 3).unwrap();
+        desktop::allow_task_commands(&mut home, folder.path(), &task.0, 3).unwrap();
         let command = |home: &mut Coordinator, cmd: &str| {
-            desktop::run_task_command(home, folder.path(), "a", cmd).unwrap()
+            desktop::run_task_command(home, folder.path(), &task.0, cmd).unwrap()
         };
         let failed = command(&mut home, "echo next && exit 1");
         assert!(!failed.succeeded);

@@ -535,12 +535,23 @@ fn storage_request(
                     ))
                 }),
         )),
-        LocalRequest::RunGit { target, arguments } => Some(data_reply({
+        LocalRequest::RunGit {
+            target,
+            arguments,
+            confirmed,
+        } => Some(data_reply({
             let args: Vec<&str> = arguments.iter().map(String::as_str).collect();
-            work::run_git(home, *target, &args)
+            work::run_git(home, *target, &args, *confirmed)
                 .map_err(text)
                 .map(|output| LocalReply::Output(json!({ "output": output })))
         })),
+        LocalRequest::ListRepositories { project } => Some(data_reply(
+            work::repositories(home, ProjectId(*project))
+                .map_err(text)
+                .map(|(repositories, target)| {
+                    LocalReply::Output(json!({ "repositories": repositories, "target": target }))
+                }),
+        )),
         LocalRequest::ListKnowledge => Some(data_reply(list_knowledge(home))),
         LocalRequest::OpenArtifact { task, name } => {
             Some(data_reply(open_artifact(home, task, name)))
@@ -972,7 +983,7 @@ fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> L
             desktop::allow_task_commands(home, data, &task, limit)
         }
         LocalRequest::WithdrawCommands { task } => {
-            work::withdraw_commands(home, &TaskId(task)).map_err(text)
+            desktop::withdraw_task_commands(home, data, &task)
         }
         LocalRequest::RunCommand { task, command } => {
             return output(

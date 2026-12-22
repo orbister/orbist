@@ -831,6 +831,47 @@ fn constrain_file_reads() {
 }
 
 #[test]
+fn shared_files_keep_distinct_names_and_never_include_private_files() {
+    let folder = scratch("shared-names");
+    let root = folder.join("project");
+    fs::create_dir_all(root.join("a")).unwrap();
+    fs::create_dir_all(root.join(".git")).unwrap();
+    fs::write(root.join("a").join("b"), "nested").unwrap();
+    fs::write(root.join("a_b"), "flat").unwrap();
+    fs::write(root.join("a%2Fb"), "encoded").unwrap();
+    fs::write(root.join(".env"), "TOKEN=secret").unwrap();
+    fs::write(root.join(".env.local"), "TOKEN=secret").unwrap();
+    fs::write(root.join(".git").join("config"), "[core]").unwrap();
+    let mut home = home(&scratch("shared-names-home"));
+    let task = TaskId("a".to_owned());
+    let viewer = home.identity().clone();
+    for name in ["a/b", "a_b", "a%2Fb"] {
+        work::share_file(&mut home, &task, &root, name).unwrap();
+    }
+    for (name, content) in [("a/b", "nested"), ("a_b", "flat"), ("a%2Fb", "encoded")] {
+        let (listed, bytes) = work::open_artifact(&home, &viewer, &task, name).unwrap();
+        assert_eq!(listed.shared.name, name);
+        assert_eq!(bytes, content.as_bytes(), "{name}");
+    }
+    let mut private = vec![".env", ".env.local", ".git/config", "a/../.env"];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(".env", root.join("settings")).unwrap();
+        std::os::unix::fs::symlink(".git", root.join("history")).unwrap();
+        private.extend(["settings", "history/config"]);
+    }
+    for name in private {
+        assert!(
+            matches!(
+                work::share_file(&mut home, &task, &root, name),
+                Err(ArtifactError::Private)
+            ),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn timeout_is_clamped_replayed_and_counted_once() {
     #[derive(Default)]
     struct Fake(u32);
