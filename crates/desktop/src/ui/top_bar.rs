@@ -49,6 +49,11 @@ impl Toolbar {
         }
     }
 
+    pub(super) fn has_focus(&self, window: &Window) -> bool {
+        orbist_trace::skip!("Toolbar menus and buttons own their Tab navigation");
+        self.open.is_some() || self.buttons.iter().any(|button| button.is_focused(window))
+    }
+
     pub(super) fn button(&self, menu: Menu, cx: &mut Context<Shell>) -> AnyElement {
         orbist_trace::skip!("Render a labelled popover trigger");
         let (id, label, glyph) = match menu {

@@ -2043,7 +2043,7 @@ _version: 1
 "Stop requested · {key}": "Arrêt demandé · {key}"
 "Stop requested for {task}": "Arrêt demandé pour {task}"
 "Stopped {task}": "{task} arrêté"
-"Stopped {count}": "{count} arrêté(s)"
+"Stopped {count}": "Arrêts confirmés : {count}"
 "Stopping {count}": "{count} en cours d’arrêt"
 "Could not stop {count}": "Impossible d’arrêter {count}"
 "Could not stop": "Impossible d’arrêter"

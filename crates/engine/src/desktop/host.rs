@@ -196,6 +196,7 @@ pub fn stop_run_now(home: &mut Coordinator, run: Run, detail: &str) -> Result<()
         changes.push(journal::put(format!("recovery/task/{task}"), &known)?);
     }
     commit(home, &changes)?;
+    trace_failed(&stopped, true);
     if let Err(work::CrewError::Journal(error)) =
         work::advance_plans_for_task(home, &TaskId(task), work::Outcome::Failed)
     {
@@ -822,6 +823,7 @@ pub fn task_of(home: &Coordinator, id: &str) -> Result<Option<work::Task>, Repli
 }
 
 pub(super) fn refuse(home: &mut Coordinator, run: Run, reason: &str) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("trace_failed records the persisted failure");
     let detail = scrubbed(reason);
     let ended = now();
     let failed = Run {
@@ -842,17 +844,21 @@ pub(super) fn refuse(home: &mut Coordinator, run: Run, reason: &str) -> Result<(
     {
         return Err(error);
     }
+    trace_failed(&failed, reason == "stopped");
+    Ok(())
+}
+
+fn trace_failed(failed: &Run, stopped: bool) {
     orbist_trace::event!(
         "run.failed",
         "task": failed.task,
         "account": failed.account,
         "provider": failed.provider,
         "stage": if failed.started == 0 { "prepare" } else { "drive" },
-        "stopped": reason == "stopped",
+        "stopped": stopped,
         "reason": (failed.started == 0).then_some(&failed.detail),
-        "duration_s": (failed.started > 0).then(|| ended.saturating_sub(failed.started)),
+        "duration_s": (failed.started > 0).then(|| failed.ended.saturating_sub(failed.started)),
     );
-    Ok(())
 }
 
 #[must_use]

@@ -277,7 +277,9 @@ pub(super) fn handle_key(
         return false;
     }
     let key = event.keystroke.key.as_str();
-    let in_task_view = shell.session.overlay().is_none()
+    let in_task_view = !shell.toolbar.has_focus(window)
+        && !shell.session.in_first_run()
+        && shell.session.overlay().is_none()
         && matches!(
             shell.session.stage(),
             crate::session::Stage::Orbit | crate::session::Stage::Record(_)

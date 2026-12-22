@@ -371,6 +371,13 @@ async fn transfer_waits_for_children_even_after_a_stop_request() -> TestResult {
     )?;
     j.fleet.coordinator.dispatch_order(child.clone(), &[])?;
     assert!(j.preview().is_err());
+    j.origin().await?;
+    assert!(
+        j.fleet
+            .coordinator
+            .assignment(&child.attempt)
+            .is_some_and(|a| a.offered)
+    );
     j.fleet.coordinator.stop_order(&child.attempt)?;
     assert!(j.preview().is_err());
     j.unchanged()

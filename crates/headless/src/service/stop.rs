@@ -833,8 +833,6 @@ mod tests {
         let stale_ms = now_ms.saturating_sub(60_000);
         let (offline_net, mut offline_dev, offline_node) =
             pair_and_sync(&mut home, &network, &home_net, "dark-worker", 13, stale_ms).await;
-        let (online_net, mut online_dev, online_node) =
-            pair_and_sync(&mut home, &network, &home_net, "live-worker", 12, now_ms).await;
 
         let LocalReply::Accepted { task: parent } = call(
             &mut home,
@@ -864,6 +862,8 @@ mod tests {
             stale_ms,
         )
         .await;
+        let (online_net, mut online_dev, online_node) =
+            pair_and_sync(&mut home, &network, &home_net, "live-worker", 12, now_ms).await;
         home.dispatch_order(order_for(child_online, "1", &online_node), &[])
             .unwrap();
         sync_worker(&mut home, &home_net, &online_net, &mut online_dev, now_ms).await;

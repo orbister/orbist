@@ -437,7 +437,28 @@ mod proofs {
     }
 
     #[kani::proof]
-    fn attempt_matches_is_exact_and_nonempty() {
+    fn task_stop_state_is_stoppable() {
+        let state = any_task_state();
+        kani::cover!(state.is_stoppable(), "active task accepts stop");
+        assert_eq!(
+            state.is_stoppable(),
+            report_outcome_for_state(state, true) == StopOutcomeCode::StopRequested
+        );
+    }
+
+    #[kani::proof]
+    fn task_stop_state_is_final_stopped() {
+        let state = any_task_state();
+        kani::cover!(state.is_final_stopped(), "confirmed stop");
+        assert_eq!(
+            state.is_final_stopped(),
+            state == TaskStopState::StoppedFinal
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn attempt_matches__exact_and_nonempty() {
         orbist_trace::skip!("Bounded Kani proof harness");
         let a: u8 = kani::any();
         let b: u8 = kani::any();
@@ -459,7 +480,7 @@ mod proofs {
     }
 
     #[kani::proof]
-    fn stopped_is_only_reported_for_final_stopped_state() {
+    fn report_outcome_for_state__confirmed_stop() {
         orbist_trace::skip!("Bounded Kani proof harness");
         let state = any_task_state();
         let stop_requested: bool = kani::any();
@@ -477,7 +498,10 @@ mod proofs {
             (outcome == StopOutcomeCode::Stopped) == state.is_final_stopped(),
             "Stopped is reported if and only if the task is in a confirmed final stopped state",
         );
+    }
 
+    #[kani::proof]
+    fn classify_fleet_stop__before_start() {
         let worker_idx: u8 = kani::any();
         kani::assume(worker_idx < 4);
         let worker = [
@@ -490,6 +514,10 @@ mod proofs {
         let stop_accepted: bool = kani::any();
         let finalized: bool = kani::any();
         let disposition = classify_fleet_stop(worker, offered, stop_accepted, finalized);
+        kani::cover!(
+            disposition == FleetStopDisposition::StoppedBeforeStart,
+            "unoffered stop confirmed"
+        );
         if disposition == FleetStopDisposition::StoppedBeforeStart {
             kani::assert(
                 !offered && finalized && stop_accepted,
@@ -503,7 +531,7 @@ mod proofs {
     }
 
     #[kani::proof]
-    fn stop_phase_never_bleeds_across_attempts_and_never_fakes_stopped() {
+    fn stop_phase_transition__attempt_and_timeout() {
         orbist_trace::skip!("Bounded Kani proof harness");
         let phase_idx: u8 = kani::any();
         kani::assume(phase_idx < 4);
@@ -554,7 +582,7 @@ mod proofs {
     }
 
     #[kani::proof]
-    fn continue_guard_enforces_minimum_delay() {
+    fn continue_click_allowed__minimum_delay() {
         orbist_trace::skip!("Bounded Kani proof harness");
         let elapsed: u64 = kani::any();
         let allowed = continue_click_allowed(elapsed);
@@ -567,7 +595,8 @@ mod proofs {
     }
 
     #[kani::proof]
-    fn summarize_outcomes_preserves_total() {
+    #[kani::unwind(4)]
+    fn summarize_outcomes__preserves_total() {
         orbist_trace::skip!("Bounded Kani proof harness");
         let any_code = || {
             let idx: u8 = kani::any();

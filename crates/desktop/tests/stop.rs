@@ -208,7 +208,9 @@ echo '{{"type":"system","subtype":"init","session_id":"stop-live","model":"test-
 
 fn open_served(folder: &Path) -> Served {
     let path = format!("{}:/usr/bin:/bin", folder.join("bin").display());
-    Served::new(folder, Programs::confined(path, folder))
+    let served = Served::new(folder, Programs::confined(path, folder));
+    LiveWorkspace::new(Rc::clone(&served)).finish_first_run();
+    served
 }
 
 fn read_pids(dir: &Path, ext: &str, expected: usize) -> Vec<i32> {
@@ -467,6 +469,21 @@ fn live_stop_all_stops_two_tasks_holds_work_across_restart_until_resume(cx: &mut
     assert!(!seen(cx, "All work held after Stop all"));
 }
 
+fn run_peer<T: Send, F: Future<Output = T>>(make: impl FnOnce() -> F + Send) -> T {
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(make())
+            })
+            .join()
+            .unwrap()
+    })
+}
+
 #[allow(clippy::too_many_lines)]
 #[gpui::test]
 fn live_stop_parent_with_offline_paired_child_reports_device_and_delivers_on_reconnect(
@@ -498,12 +515,6 @@ fn live_stop_parent_with_offline_paired_child_reports_device_and_delivers_on_rec
     let parent_pids = read_pids(&pids_dir, "pid", 1);
     let parent_key = parent.key.clone();
 
-    let rt = std::sync::Arc::new(
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap(),
-    );
     let stale_ms = u64::try_from(
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -524,11 +535,10 @@ fn live_stop_parent_with_offline_paired_child_reports_device_and_delivers_on_rec
     let worker_key_reconnect = worker_key.clone();
     let parent_key_reconnect = parent_key.clone();
     let parent_key_seed = parent_key.clone();
-    let rt_seed = std::sync::Arc::clone(&rt);
     let peer_slot = std::sync::Arc::new(std::sync::Mutex::new(None));
     let peer_slot_seed = std::sync::Arc::clone(&peer_slot);
     served.seed(move |coord| {
-        rt_seed.block_on(async move {
+        run_peer(move || async move {
             let network = MemoryNetwork::new();
             let home_net = network.bind(
                 coord.identity().clone(),
@@ -612,7 +622,7 @@ fn live_stop_parent_with_offline_paired_child_reports_device_and_delivers_on_rec
     wait_gone(&parent_pids, Duration::from_secs(10));
     assert_seen(cx, &["dark-box"]);
     let (delivered_stops, is_final) = served.seed(move |coord| {
-        rt.block_on(async move {
+        run_peer(move || async move {
             let (home_net, worker_net, mut dev, profile) =
                 peer_slot.lock().unwrap().take().expect("seeded worker");
             let poll = Poll {
@@ -916,6 +926,7 @@ fn stop_ui_stays_contained_at_100_and_150_in_en_de_ar(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn hold_banner_and_report_stay_contained_at_100_and_150_in_en_de_ar(cx: &mut TestAppContext) {
+    locale::choose("English");
     let folder = tempfile::tempdir().expect("tempdir");
     let pids_dir = folder.path().join("pids");
     write_hanging_agent(folder.path(), &pids_dir);
