@@ -467,6 +467,50 @@ fn german_held_pinned_rule_translates_engine_reasons(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn switching_settings_page_guards_unsaved_automation_draft(cx: &mut TestAppContext) {
+    let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Automation);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
+    click(cx, "New automation");
+    click(cx, "Appearance");
+    assert!(!seen(cx, "Discard draft?"));
+    assert_seen(cx, &["Language: English"]);
+    click(cx, "Automation");
+    click(cx, "New automation");
+    type_into(cx, "Unsaved draft");
+    click(cx, "Appearance");
+    assert_seen(cx, &["Discard draft?", "Keep editing", "Discard draft"]);
+    click(cx, "Keep editing");
+    assert_seen(cx, &["Save draft"]);
+    assert!(!seen(cx, "Language: English"));
+    click(cx, "Appearance");
+    assert_seen(cx, &["Discard draft?"]);
+    click(cx, "Discard draft");
+    assert_seen(cx, &["Language: English"]);
+    click(cx, "Automation");
+    assert_seen(cx, &["New automation"]);
+    assert!(!seen(cx, "Save draft"));
+}
+
+#[gpui::test]
+fn quitting_with_unsaved_automation_draft_prompts_before_exit(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Automation);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2200.0)));
+    click(cx, "New automation");
+    let allow_untouched =
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.request_quit(window, cx)));
+    assert!(allow_untouched);
+    click(cx, "New automation");
+    type_into(cx, "Unsaved draft");
+    let allow_dirty =
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.request_quit(window, cx)));
+    assert!(!allow_dirty);
+    cx.run_until_parked();
+    assert_seen(cx, &["Discard draft?", "Keep editing", "Discard draft"]);
+    click(cx, "Keep editing");
+    assert_seen(cx, &["Save draft"]);
+}
+
+#[gpui::test]
 fn changing_schedule_keeps_other_unsaved_rule_fields(cx: &mut TestAppContext) {
     let (shell, cx) = open_settings(
         cx,

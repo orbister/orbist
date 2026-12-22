@@ -769,6 +769,27 @@ impl Shell {
         cx.notify();
     }
 
+    pub fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        orbist_trace::skip!("Guards app quit when an unsaved automation draft has edits");
+        if self.pages.rule.draft.is_some() {
+            if self.draft_is_dirty(cx) {
+                if self.session.overlay() != Some(&Overlay::Settings) {
+                    self.open_overlay(Overlay::Settings, window, cx);
+                }
+                self.pages.tab = SettingsTab::Automation;
+                if let Some(draft) = &mut self.pages.rule.draft {
+                    draft.phase = pages::DraftPhase::ConfirmDiscard;
+                    draft.pending_exit = Some(pages::DraftExit::Quit);
+                }
+                cx.notify();
+                return false;
+            }
+            self.pages.rule.draft = None;
+            self.pages.rule.simulation = None;
+        }
+        true
+    }
+
     pub fn tray(&mut self, action: TrayAction, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::event!("desktop.tray_action", "action": action.id());
         match action {
@@ -778,7 +799,11 @@ impl Shell {
             }
             TrayAction::PauseAll => self.run_setting(&Intent::PauseAll, window, cx),
             TrayAction::ResumeAll => self.run_setting(&Intent::ResumeAll, window, cx),
-            TrayAction::Quit => cx.quit(),
+            TrayAction::Quit => {
+                if self.request_quit(window, cx) {
+                    cx.quit();
+                }
+            }
         }
     }
 
@@ -2267,6 +2292,7 @@ impl Shell {
                 self.pages.rule.draft = Some(crate::pages::RuleDraftState {
                     phase: pages::DraftPhase::Editing,
                     dirty: false,
+                    pending_exit: None,
                     error: None,
                     project,
                     frequency: "every day".to_owned(),
@@ -2280,6 +2306,7 @@ impl Shell {
                 if self.draft_is_dirty(cx) {
                     if let Some(draft) = &mut self.pages.rule.draft {
                         draft.phase = pages::DraftPhase::ConfirmDiscard;
+                        draft.pending_exit = None;
                     }
                 } else {
                     self.pages.rule.draft = None;
@@ -2291,14 +2318,31 @@ impl Shell {
             Intent::KeepRuleDraft => {
                 if let Some(draft) = &mut self.pages.rule.draft {
                     draft.phase = pages::DraftPhase::Editing;
+                    draft.pending_exit = None;
                 }
                 true
             }
             Intent::DiscardRuleDraft => {
                 orbist_trace::event!("desktop.rule_draft_discarded");
+                let exit = self
+                    .pages
+                    .rule
+                    .draft
+                    .as_mut()
+                    .and_then(|draft| draft.pending_exit.take());
                 self.pages.rule.draft = None;
                 self.pages.rule.simulation = None;
-                self.root_focus.focus(window, cx);
+                match exit {
+                    Some(pages::DraftExit::Open(tab)) => {
+                        self.pages.open(tab, self.workspace.sources());
+                        self.refresh_device(cx);
+                        self.fill_forms(window, cx);
+                        self.refresh(window, cx);
+                    }
+                    Some(pages::DraftExit::CloseSettings) => self.dismiss(window, cx),
+                    Some(pages::DraftExit::Quit) => cx.quit(),
+                    None => self.root_focus.focus(window, cx),
+                }
                 true
             }
             Intent::SetRule(idx, choice) if *idx == usize::MAX => {
@@ -2532,6 +2576,36 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         orbist_trace::event!("desktop.setting_action", "action": intent.as_ref());
+        if self.pages.rule.draft.is_some() {
+            match intent {
+                Intent::Open(tab) if *tab == self.pages.tab => return,
+                Intent::Open(tab) => {
+                    if self.draft_is_dirty(cx) {
+                        if let Some(draft) = &mut self.pages.rule.draft {
+                            draft.phase = pages::DraftPhase::ConfirmDiscard;
+                            draft.pending_exit = Some(pages::DraftExit::Open(*tab));
+                        }
+                        cx.notify();
+                        return;
+                    }
+                    self.pages.rule.draft = None;
+                    self.pages.rule.simulation = None;
+                }
+                Intent::Close => {
+                    if self.draft_is_dirty(cx) {
+                        if let Some(draft) = &mut self.pages.rule.draft {
+                            draft.phase = pages::DraftPhase::ConfirmDiscard;
+                            draft.pending_exit = Some(pages::DraftExit::CloseSettings);
+                        }
+                        cx.notify();
+                        return;
+                    }
+                    self.pages.rule.draft = None;
+                    self.pages.rule.simulation = None;
+                }
+                _ => {}
+            }
+        }
         if matches!(
             intent,
             Intent::Theme(_)

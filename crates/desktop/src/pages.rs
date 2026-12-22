@@ -436,10 +436,18 @@ pub enum DraftPhase {
     Saving,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DraftExit {
+    Open(SettingsTab),
+    CloseSettings,
+    Quit,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct RuleDraftState {
     pub phase: DraftPhase,
     pub dirty: bool,
+    pub pending_exit: Option<DraftExit>,
     pub error: Option<String>,
     pub project: String,
     pub frequency: String,
