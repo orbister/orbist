@@ -2059,7 +2059,6 @@ _version: 1
 "Confirmations": "Confirmaciones"
 "Ask before restarting while work runs": "Preguntar antes de reiniciar mientras hay trabajo en curso"
 "Ask for confirmation before pausing active tasks to restart the service": "Pedir confirmación antes de pausar tareas activas para reiniciar el servicio"
-"On this computer": "En este equipo"
 "On {computer}": "En {computer}"
 "Settings that stay on this computer and do not sync.": "Ajustes que permanecen en este equipo y no se sincronizan."
 "Usual": "Normal"

@@ -2059,7 +2059,6 @@ _version: 1
 "Confirmations": "確認"
 "Ask before restarting while work runs": "作業中の再起動前に確認する"
 "Ask for confirmation before pausing active tasks to restart the service": "サービス再起動のため実行中のタスクを一時停止する前に確認します"
-"On this computer": "このコンピューター上"
 "On {computer}": "{computer} 上"
 "Settings that stay on this computer and do not sync.": "このコンピューターにのみ保存され、同期されない設定です。"
 "Usual": "標準"

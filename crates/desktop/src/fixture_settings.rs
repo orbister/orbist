@@ -36,6 +36,7 @@ pub struct FixtureSettings {
     forge: RefCell<crate::sources::ForgeBoard>,
     secrets: RefCell<SecretBoard>,
     pub end_access_error: RefCell<Option<String>>,
+    pub remove_phone_error: RefCell<Option<String>>,
     integrations: RefCell<Vec<Integration>>,
     panels: RefCell<Vec<PanelEntry>>,
     runbooks: RefCell<Vec<Runbook>>,
@@ -594,6 +595,7 @@ impl Default for FixtureSettings {
                 reads: vec![8, 3, 14, 6, 4, 19, 11, 2, 7, 16, 5, 9, 4, 13],
             }),
             end_access_error: RefCell::new(None),
+            remove_phone_error: RefCell::new(None),
             integrations: RefCell::new(integrations()),
             panels: RefCell::new(default_panels()),
             runbooks: RefCell::new(runbooks()),
@@ -986,6 +988,14 @@ impl DeviceSource for FixtureSettings {
     }
     fn set_enrollment(&self, enrollment: Option<Enrollment>) {
         self.devices.borrow_mut().enrollment = enrollment;
+    }
+    fn remove_phone(&self, name: &str) -> Result<(), String> {
+        orbist_trace::skip!("Fixture phone removal returns an injected error when configured");
+        if let Some(error) = self.remove_phone_error.borrow().clone() {
+            return Err(error);
+        }
+        self.device_action(name, DeviceAction::RemovePhone);
+        Ok(())
     }
     fn device_action(&self, name: &str, action: DeviceAction) {
         orbist_trace::skip!("Fixture device action mutates in-memory preview state only");

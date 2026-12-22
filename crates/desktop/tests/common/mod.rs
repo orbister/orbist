@@ -287,3 +287,21 @@ pub fn repeated_glyphs(items: &[(String, gpui::Bounds<gpui::Pixels>)]) -> Vec<St
         .map(|((card, name), count)| format!("{name} appears {count} times in {card}"))
         .collect()
 }
+
+pub struct LocaleGuard {
+    previous: String,
+}
+
+impl LocaleGuard {
+    pub fn choose(language: &str) -> Self {
+        let previous = rust_i18n::locale().to_string();
+        orbist_desktop::locale::choose(language);
+        Self { previous }
+    }
+}
+
+impl Drop for LocaleGuard {
+    fn drop(&mut self) {
+        rust_i18n::set_locale(&self.previous);
+    }
+}

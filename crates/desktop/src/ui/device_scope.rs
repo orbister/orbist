@@ -393,40 +393,41 @@ pub(super) fn picker(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
             .relative()
             .flex_none()
             .child(
-                button("device-scope", tr!("Device"))
-                    .aria_label(if online {
-                        tr!("Device: {label}", label = name)
-                    } else {
-                        tr!("Device: {label} · Offline", label = name)
-                    })
-                    .aria_expanded(shell.scope.menu)
-                    .focusable()
-                    .tab_stop(true)
-                    .focus(|style| style.border_2().border_color(theme::accent()))
-                    .on_action(cx.listener(|shell, _: &super::Open, _, cx| {
-                        shell.scope.menu = !shell.scope.menu;
-                        cx.stop_propagation();
-                        cx.notify();
-                    }))
-                    .p(px(4.))
-                    .gap(px(6.))
-                    .child(dot(
-                        if online {
-                            theme::accent()
+                super::settings_scroll::reveal_tab_stop(
+                    button("device-scope", tr!("Device"))
+                        .aria_label(if online {
+                            tr!("Device: {label}", label = name)
                         } else {
-                            theme::muted()
-                        },
-                        7.,
-                    ))
-                    .child(if state.is_empty() {
-                        format!("{name} ▾")
+                            tr!("Device: {label} · Offline", label = name)
+                        })
+                        .aria_expanded(shell.scope.menu)
+                        .on_action(cx.listener(|shell, _: &super::Open, _, cx| {
+                            shell.scope.menu = !shell.scope.menu;
+                            cx.stop_propagation();
+                            cx.notify();
+                        })),
+                    "device-scope",
+                    cx,
+                )
+                .p(px(4.))
+                .gap(px(6.))
+                .child(dot(
+                    if online {
+                        theme::accent()
                     } else {
-                        tr!("{name}  {state} ▾", name = name, state = state)
-                    })
-                    .on_click(cx.listener(|shell, _, _, cx| {
-                        shell.scope.menu = !shell.scope.menu;
-                        cx.notify();
-                    })),
+                        theme::muted()
+                    },
+                    7.,
+                ))
+                .child(if state.is_empty() {
+                    format!("{name} ▾")
+                } else {
+                    tr!("{name}  {state} ▾", name = name, state = state)
+                })
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    shell.scope.menu = !shell.scope.menu;
+                    cx.notify();
+                })),
             )
             .children(shell.scope.menu.then(|| popover_menu(shell, cx)))
             .into_any_element(),
@@ -445,24 +446,25 @@ fn popover_menu(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         };
         let node = d.node;
         let action_node = node.clone();
-        button(
+        super::settings_scroll::reveal_tab_stop(
+            button(
+                ("choose-device", index),
+                tr!("Device: {label}", label = label),
+            )
+            .w_full()
+            .justify_start()
+            .p(px(6.))
+            .child(label)
+            .on_action(cx.listener(move |shell, _: &super::Open, window, cx| {
+                shell.select_scoped_device(action_node.clone(), window, cx);
+                cx.stop_propagation();
+            }))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.select_scoped_device(node.clone(), window, cx);
+            })),
             ("choose-device", index),
-            tr!("Device: {label}", label = label),
+            cx,
         )
-        .w_full()
-        .justify_start()
-        .p(px(6.))
-        .child(label)
-        .focusable()
-        .tab_stop(true)
-        .focus(|style| style.border_2().border_color(theme::accent()))
-        .on_action(cx.listener(move |shell, _: &super::Open, window, cx| {
-            shell.select_scoped_device(action_node.clone(), window, cx);
-            cx.stop_propagation();
-        }))
-        .on_click(cx.listener(move |shell, _, window, cx| {
-            shell.select_scoped_device(node.clone(), window, cx);
-        }))
         .into_any_element()
     }))
 }
@@ -475,12 +477,9 @@ fn unavailable_page(body: gpui::Div, device: &Choice, cx: &mut Context<Shell>) -
     );
     body.children((!device.online).then(|| div().child(tr!("Offline"))))
         .child(control("remote-unavailable", Role::Label, message.clone()).child(message))
-        .child(
+        .child(super::settings_scroll::reveal_tab_stop(
             button("choose-local-page", tr!("Choose this computer"))
                 .child(tr!("Choose this computer"))
-                .focusable()
-                .tab_stop(true)
-                .focus(|style| style.border_2().border_color(theme::accent()))
                 .on_action(cx.listener(|shell, _: &super::Open, window, cx| {
                     shell.select_scoped_device(None, window, cx);
                     cx.stop_propagation();
@@ -488,19 +487,18 @@ fn unavailable_page(body: gpui::Div, device: &Choice, cx: &mut Context<Shell>) -
                 .on_click(cx.listener(|shell, _, window, cx| {
                     shell.select_scoped_device(None, window, cx);
                 })),
-        )
+            "choose-local-page",
+            cx,
+        ))
         .into_any_element()
 }
 
 fn banner_unavailable(body: gpui::Div, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Display fallback when the selected computer is no longer available");
     body.child(tr!("Device unavailable · no longer available"))
-        .child(
+        .child(super::settings_scroll::reveal_tab_stop(
             button("reset-device", tr!("Choose this computer"))
                 .child(tr!("Choose this computer"))
-                .focusable()
-                .tab_stop(true)
-                .focus(|style| style.border_2().border_color(theme::accent()))
                 .on_action(cx.listener(|shell, _: &super::Open, window, cx| {
                     shell.select_scoped_device(None, window, cx);
                     cx.stop_propagation();
@@ -508,7 +506,9 @@ fn banner_unavailable(body: gpui::Div, cx: &mut Context<Shell>) -> AnyElement {
                 .on_click(cx.listener(|shell, _, window, cx| {
                     shell.select_scoped_device(None, window, cx);
                 })),
-        )
+            "reset-device",
+            cx,
+        ))
         .into_any_element()
 }
 
@@ -565,18 +565,17 @@ pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
         let message = label_for(message);
         body = body
             .child(control("device-error", Role::Alert, message).child(message))
-            .child(
+            .child(super::settings_scroll::reveal_tab_stop(
                 button("retry-device-settings", tr!("Retry"))
                     .child(tr!("Retry"))
-                    .focusable()
-                    .tab_stop(true)
-                    .focus(|style| style.border_2().border_color(theme::accent()))
                     .on_action(cx.listener(|shell, _: &super::Open, _, cx| {
                         shell.retry_device_settings(cx);
                         cx.stop_propagation();
                     }))
                     .on_click(cx.listener(|shell, _, _, cx| shell.retry_device_settings(cx))),
-            );
+                "retry-device-settings",
+                cx,
+            ));
     }
     if device.node.is_some()
         && matches!(
@@ -722,37 +721,35 @@ fn setting_row(key: SettingKey, view: &Value, cx: &mut Context<Shell>) -> AnyEle
     if next_value(key, current, &view["references"]).is_none() {
         line = line.child(control(id, Role::Label, label).child(detail));
     } else {
-        line = line.child(
+        line = line.child(super::settings_scroll::reveal_tab_stop(
             button(id, label)
                 .flex_1()
                 .justify_start()
                 .p(px(6.))
                 .child(detail)
-                .focusable()
-                .tab_stop(true)
-                .focus(|style| style.border_2().border_color(theme::accent()))
                 .on_action(cx.listener(move |shell, _: &super::Open, _, cx| {
                     shell.toggle_device(key, cx);
                     cx.stop_propagation();
                 }))
                 .on_click(cx.listener(move |shell, _, _, cx| shell.toggle_device(key, cx))),
-        );
+            id,
+            cx,
+        ));
     }
     if shared.is_some() {
-        line = line.child(
+        line = line.child(super::settings_scroll::reveal_tab_stop(
             button(("reset-shared", key as usize), tr!("Reset to shared"))
                 .p(px(4.))
                 .text_color(theme::muted())
                 .child(tr!("Reset to shared"))
-                .focusable()
-                .tab_stop(true)
-                .focus(|style| style.border_2().border_color(theme::accent()))
                 .on_action(cx.listener(move |shell, _: &super::Open, _, cx| {
                     shell.reset_to_shared(key, cx);
                     cx.stop_propagation();
                 }))
                 .on_click(cx.listener(move |shell, _, _, cx| shell.reset_to_shared(key, cx))),
-        );
+            ("reset-shared", key as usize),
+            cx,
+        ));
     }
     line.into_any_element()
 }
@@ -772,12 +769,9 @@ fn rows(shell: &Shell, device: &Choice, mut body: gpui::Div, cx: &mut Context<Sh
     {
         let label = tr!("Sign in on {name}", name = name);
         let action_node = node.clone();
-        body = body.child(
+        body = body.child(super::settings_scroll::reveal_tab_stop(
             button("device-login", label.clone())
                 .child(tr!("Codex · {label}", label = label))
-                .focusable()
-                .tab_stop(true)
-                .focus(|style| style.border_2().border_color(theme::accent()))
                 .on_action(cx.listener(move |shell, _: &super::Open, _, cx| {
                     shell.device_call(
                         LocalRequest::DeviceSignIn {
@@ -795,7 +789,9 @@ fn rows(shell: &Shell, device: &Choice, mut body: gpui::Div, cx: &mut Context<Sh
                         cx,
                     );
                 })),
-        );
+            "device-login",
+            cx,
+        ));
         if let Some(status) = view["sign_in"].as_str() {
             body = body.child(label_for(status));
         }

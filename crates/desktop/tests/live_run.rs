@@ -1165,3 +1165,217 @@ fn automation_pause_and_exact_approval_survive_reopening_the_home() {
     home.settle();
     assert_eq!(home.rules()[0].state(), "Draft");
 }
+
+fn now_ms() -> u64 {
+    u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_millis(),
+    )
+    .expect("timestamp")
+}
+
+fn seed_managed_login(home: &Served, folder: &Path, account: &str, provider: &str) {
+    let login = folder.join("home/logins").join(account);
+    fs::create_dir_all(&login).expect("managed login dir");
+    fs::write(login.join("credentials"), format!("saved-{account}")).expect("credentials");
+    let account_name = account.to_owned();
+    let provider_name = provider.to_owned();
+    let now = now_ms();
+    home.seed(move |engine| {
+        use orbist_engine::execution::{Reading, apply_reading, record_login};
+        record_login(&mut desktop::Journal(engine), &account_name, &provider_name)
+            .expect("record login");
+        apply_reading(
+            &mut desktop::Journal(engine),
+            &account_name,
+            Ok(Some(Reading {
+                window: 1,
+                remaining: 80,
+                limit: Some(100),
+                resets_at: None,
+                window_ms: None,
+                percentage: false,
+            })),
+            now,
+        )
+        .expect("fresh quota reading");
+    });
+}
+
+fn edit_local_setting(home: &Served, key: &str, value: &str) {
+    let key = key.to_owned();
+    let value = value.to_owned();
+    let now = now_ms();
+    home.seed(move |engine| {
+        desktop::fleet::config::edit_machine_setting(engine, "This computer", &key, &value, now)
+            .expect("edit local setting")
+    });
+}
+
+fn fake_codex(folder: &Path, args_log: &Path) {
+    let bin = folder.join("bin");
+    fs::create_dir_all(&bin).expect("a bin folder");
+    let program = bin.join("codex");
+    let script = format!(
+        r#"#!/bin/sh
+[ "$1" = --version ] && echo 9.9 && exit 0
+case "$*" in
+    *mcp_servers.orbist.command=*) ;;
+    *) exit 0 ;;
+esac
+printf '%s\n' "$@" >> '{args_log}'
+case "$CODEX_HOME" in */logins/*) home="${{CODEX_HOME##*/}}" ;; *) home=system ;; esac
+while IFS= read -r line; do
+    case "$line" in
+        *'"id":1,'*|*'"id":1}}'*) printf '{{"id":1,"result":{{"capabilities":{{}}}}}}\n' ;;
+        *'"id":2,'*|*'"id":2}}'*) printf '{{"id":2,"result":{{"thread":{{"id":"th1"}},"model":"gpt-5","reasoningEffort":"medium"}}}}\n' ;;
+        *'"id":3,'*|*'"id":3}}'*)
+            printf '{{"id":3,"result":{{"turn":{{"id":"tu1"}}}}}}\n'
+            printf '{{"method":"item/agentMessage/delta","params":{{"threadId":"th1","turnId":"tu1","delta":"codex from [%s]"}}}}\n' "$home"
+            printf '{{"method":"turn/completed","params":{{"threadId":"th1","turnId":"tu1","turn":{{"id":"tu1","status":"completed"}}}}}}\n'
+            exit 0
+            ;;
+    esac
+done
+"#,
+        args_log = args_log.display()
+    );
+    fs::write(&program, script).expect("fake codex");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("executable");
+}
+
+fn wait_for_crew(home: &Rc<Home>, index: usize) -> Crewmate {
+    let deadline = Instant::now() + Duration::from_secs(300);
+    loop {
+        home.settle();
+        let workspace = LiveWorkspace::new(Rc::clone(home));
+        workspace.pump();
+        let workspace = LiveWorkspace::new(Rc::clone(home));
+        if let Some(member) = workspace.first_mates()[0].crew.get(index)
+            && matches!(member.state, CrewState::Landed | CrewState::Failed)
+        {
+            return member.clone();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for crew {index}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn this_computer_account_setting_switches_managed_home_and_mid_run_edit_only_changes_next_run() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let started = folder.path().join("started");
+    let release = folder.path().join("release");
+    let gated = format!(
+        r#"
+read line
+case "$CLAUDE_CONFIG_DIR" in */logins/*) home="${{CLAUDE_CONFIG_DIR##*/}}" ;; *) home=system ;; esac
+if [ ! -e '{started}' ]; then
+    echo "$home" > '{started}'
+    while [ ! -e '{release}' ]; do sleep 0.02; done
+fi
+printf '{{"type":"result","is_error":false,"session_id":"s1","result":"done from [%s]"}}\n' "$home"
+"#,
+        started = started.display(),
+        release = release.display()
+    );
+    agent(folder.path(), &gated);
+    let home = open(folder.path());
+    seed_managed_login(&home, folder.path(), "alpha", "claude");
+    seed_managed_login(&home, folder.path(), "beta", "claude");
+    edit_local_setting(&home, "Account", "beta");
+
+    let workspace = LiveWorkspace::new(Rc::clone(&home));
+    assert!(workspace.ask("global", "first"));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !started.exists() {
+        home.settle();
+        workspace.pump();
+        assert!(Instant::now() < deadline, "first run did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    edit_local_setting(&home, "Account", "alpha");
+    fs::write(&release, "go").expect("release first run");
+
+    let first = wait_for_crew(&home, 0);
+    assert_eq!(first.state, CrewState::Landed);
+    assert_eq!(first.note, "done from [beta]");
+
+    let workspace = LiveWorkspace::new(Rc::clone(&home));
+    assert!(workspace.ask("global", "second"));
+    let second = wait_for_crew(&home, 1);
+    assert_eq!(second.state, CrewState::Landed);
+    assert_eq!(second.note, "done from [alpha]");
+}
+
+#[test]
+fn this_computer_harness_setting_chooses_the_next_launch_provider() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let args_log = folder.path().join("codex-args");
+    agent(folder.path(), ANSWERS);
+    fake_codex(folder.path(), &args_log);
+    let home = open(folder.path());
+    seed_managed_login(&home, folder.path(), "claude-one", "claude");
+    seed_managed_login(&home, folder.path(), "codex-one", "codex");
+    edit_local_setting(&home, "Harness", "codex");
+
+    let workspace = LiveWorkspace::new(Rc::clone(&home));
+    assert!(workspace.ask("global", "first"));
+    let first = wait_for_crew(&home, 0);
+    assert_eq!(first.state, CrewState::Landed);
+    assert_eq!(first.note, "codex from [codex-one]");
+    assert!(args_log.exists(), "expected fake codex to run");
+
+    edit_local_setting(&home, "Harness", "claude");
+    let workspace = LiveWorkspace::new(Rc::clone(&home));
+    assert!(workspace.ask("global", "second"));
+    let second = wait_for_crew(&home, 1);
+    assert_eq!(second.state, CrewState::Landed);
+    assert_eq!(second.note, "done from [claude-one]");
+}
+
+#[test]
+fn this_computer_environment_setting_sets_codex_sandbox_args() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let args_log = folder.path().join("codex-args");
+    fake_codex(folder.path(), &args_log);
+    let home = open(folder.path());
+    seed_managed_login(&home, folder.path(), "codex-one", "codex");
+    edit_local_setting(&home, "Environment", "read-only");
+
+    let workspace = LiveWorkspace::new(Rc::clone(&home));
+    assert!(workspace.ask("global", "first"));
+    let first = wait_for_crew(&home, 0);
+    assert_eq!(first.state, CrewState::Landed);
+    let first_args = fs::read_to_string(&args_log).expect("codex args");
+    assert!(
+        first_args.contains("sandbox_mode=\"read-only\""),
+        "expected read-only sandbox arg, got:\n{first_args}"
+    );
+    assert!(
+        !first_args.contains("sandbox_mode=\"danger-full-access\""),
+        "did not expect danger-full-access sandbox arg, got:\n{first_args}"
+    );
+
+    fs::remove_file(&args_log).expect("clear args log");
+    edit_local_setting(&home, "Environment", "workspace-write");
+    let workspace = LiveWorkspace::new(Rc::clone(&home));
+    assert!(workspace.ask("global", "second"));
+    let second = wait_for_crew(&home, 1);
+    assert_eq!(second.state, CrewState::Landed);
+    let second_args = fs::read_to_string(&args_log).expect("second codex args");
+    assert!(
+        second_args.contains("sandbox_mode=\"workspace-write\""),
+        "expected workspace-write sandbox arg, got:\n{second_args}"
+    );
+    assert!(
+        !second_args.contains("sandbox_mode=\"read-only\""),
+        "did not expect old read-only sandbox arg, got:\n{second_args}"
+    );
+}

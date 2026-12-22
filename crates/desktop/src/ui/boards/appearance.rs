@@ -936,7 +936,7 @@ fn preview_actions(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
                 .min_w_0()
                 .max_w_full()
                 .debug_selector(|| "undo-appearance".to_owned())
-                .child(
+                .child(super::super::settings_scroll::reveal_tab_stop(
                     button("undo-appearance", tr!("Undo appearance change"))
                         .min_w_0()
                         .max_w_full()
@@ -949,9 +949,6 @@ fn preview_actions(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
                         .text_size(size_of(12.5))
                         .text_color(theme::text())
                         .child(div().min_w_0().child(tr!("Undo appearance change")))
-                        .focusable()
-                        .tab_stop(true)
-                        .focus(|style| style.border_2().border_color(theme::accent()))
                         .on_action(cx.listener(|shell, _: &super::super::Open, window, cx| {
                             shell.undo_appearance(window, cx);
                             cx.stop_propagation();
@@ -959,7 +956,9 @@ fn preview_actions(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
                         .on_click(cx.listener(|shell, _, window, cx| {
                             shell.undo_appearance(window, cx);
                         })),
-                )
+                    "undo-appearance",
+                    cx,
+                ))
                 .into_any_element(),
         );
     }

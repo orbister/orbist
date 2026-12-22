@@ -2112,7 +2112,6 @@ _version: 1
 "Confirmations": "Bestätigungen"
 "Ask before restarting while work runs": "Vor dem Neustart bei laufender Arbeit fragen"
 "Ask for confirmation before pausing active tasks to restart the service": "Vor dem Pausieren aktiver Aufgaben für einen Dienstneustart um Bestätigung bitten"
-"On this computer": "Auf diesem Computer"
 "On {computer}": "Auf {computer}"
 "Settings that stay on this computer and do not sync.": "Einstellungen, die auf diesem Computer bleiben und nicht synchronisiert werden."
 "Usual": "Üblich"

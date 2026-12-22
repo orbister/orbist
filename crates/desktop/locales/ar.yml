@@ -2110,7 +2110,6 @@ _version: 1
 "Confirmations": "التأكيدات"
 "Ask before restarting while work runs": "السؤال قبل إعادة التشغيل أثناء تنفيذ المهام"
 "Ask for confirmation before pausing active tasks to restart the service": "طلب التأكيد قبل إيقاف المهام النشطة مؤقتًا لإعادة تشغيل الخدمة"
-"On this computer": "على هذا الكمبيوتر"
 "On {computer}": "على {computer}"
 "Settings that stay on this computer and do not sync.": "إعدادات تبقى على هذا الكمبيوتر ولا تتم مزامنتها."
 "Usual": "عادي"

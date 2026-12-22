@@ -2040,7 +2040,6 @@ _version: 1
 "Confirmations": "確認"
 "Ask before restarting while work runs": "任務執行期間重新啟動前詢問"
 "Ask for confirmation before pausing active tasks to restart the service": "暫停作用中任務以重新啟動服務前請求確認"
-"On this computer": "在這部電腦上"
 "On {computer}": "在 {computer} 上"
 "Settings that stay on this computer and do not sync.": "僅保留在這部電腦上且不會同步的設定。"
 "Usual": "一般"
