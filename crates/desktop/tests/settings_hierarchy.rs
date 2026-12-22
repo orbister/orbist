@@ -1,13 +1,14 @@
 mod common;
 
 use common::{
-    MINIMUM_WINDOW, assert_seen, center_of, click, escaping, laid_out, open_settings, overlay,
-    press, repeated_glyphs, seen,
+    MINIMUM_WINDOW, assert_seen, center_of, click, escaping, laid_out, open, open_settings,
+    overlay, press, repeated_glyphs, seen,
 };
 use gpui::{Bounds, Modifiers, MouseButton, TestAppContext, point, px, size};
 use orbist_desktop::fixture::FixtureWorkspace;
 use orbist_desktop::pages::{Crumb, SettingsTab};
 use orbist_desktop::session::Overlay;
+use orbist_desktop::sources::AutomationSource;
 
 fn depth(tab: SettingsTab) -> usize {
     match tab {
@@ -482,11 +483,12 @@ fn the_schedule_preview_stays_inside_its_card(cx: &mut TestAppContext) {
         SettingsTab::AutomationRule(0),
     );
     let mut problems = Vec::new();
+    let mut _locale = common::LocaleGuard::choose("English");
     for (language, preview_button, preview_prefix, next_prefix) in [
         ("English", "Preview", "Preview: ", "Next: "),
         ("Deutsch", "Vorschau", "Vorschau: ", "Als Nächstes: "),
     ] {
-        orbist_desktop::locale::choose(language);
+        _locale.set(language);
         common::show_settings(&shell, cx, SettingsTab::AutomationRule(0));
         click(cx, preview_button);
         cx.run_until_parked();
@@ -510,7 +512,7 @@ fn the_schedule_preview_stays_inside_its_card(cx: &mut TestAppContext) {
             ));
         }
     }
-    orbist_desktop::locale::choose("English");
+    drop(_locale);
     assert!(problems.is_empty(), "{problems:#?}");
 }
 
@@ -646,18 +648,361 @@ fn automation_minutes_between_runs_stays_inline_and_contained(cx: &mut TestAppCo
 fn german_keyboard_help_and_search_fit_at_large_scale(cx: &mut TestAppContext) {
     let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Appearance);
     click(cx, "Size: 150%");
-    orbist_desktop::locale::choose("Deutsch");
+    let _locale = common::LocaleGuard::choose("Deutsch");
     common::show_settings(&shell, cx, SettingsTab::Keyboard);
     cx.simulate_resize(size(px(1540.0), px(1500.0)));
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let help = cx.debug_bounds("talk-shortcut-help");
     let column = cx.debug_bounds("settings-column");
     let search = cx.debug_bounds("Eine Einstellung finden");
-    orbist_desktop::locale::choose("English");
+    drop(_locale);
     assert!(
         help.zip(column).is_some_and(
             |(text, area)| text.right() <= area.right() && text.bottom() <= area.bottom()
         )
     );
     assert!(search.is_some_and(|bounds| bounds.size.width >= px(270.0)));
+}
+
+#[gpui::test]
+fn removal_from_each_device_menu_and_detail_requires_review(cx: &mut TestAppContext) {
+    for (name, detail, confirm) in [
+        ("studio-mac", "Health and history", "Confirm retirement"),
+        ("iPhone", "Phone details", "Confirm"),
+    ] {
+        for entry in ["More", detail] {
+            let (_shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Devices);
+            click(cx, &format!("{name}: {entry}"));
+            click(cx, &format!("{name}: Remove"));
+            assert_seen(cx, &["Review removal"]);
+            let button = format!("{name}: {confirm}");
+            assert_seen(cx, &[&button]);
+            click(cx, &format!("{name}: Cancel"));
+            assert_seen(cx, &[&format!("{name}: Remove")]);
+            click(cx, &format!("{name}: Remove"));
+            click(cx, &button);
+            assert!(!seen(cx, &format!("{name}: More")));
+        }
+    }
+}
+
+#[gpui::test]
+fn blocked_retirement_disables_confirm_and_says_what_is_kept(cx: &mut TestAppContext) {
+    use orbist_protocol::fleet::{Action, Proposal};
+    let workspace = FixtureWorkspace::sample();
+    workspace
+        .settings_data
+        .fleet
+        .borrow_mut()
+        .proposals
+        .push(Proposal {
+            id: "studio-mac".into(),
+            title: "studio-mac".into(),
+            detail: "1 run is still going.".into(),
+            blocked: true,
+            action: Action::Retire {
+                worker: orbist_protocol::NodeKey("studio-mac".into()),
+            },
+        });
+    let (_shell, cx) = open_settings(cx, workspace, SettingsTab::Devices);
+    click(cx, "studio-mac: More");
+    click(cx, "studio-mac: Remove");
+    assert_seen(cx, &["studio-mac: Confirm retirement, Disabled"]);
+    assert!(!seen(cx, "studio-mac: Confirm retirement"));
+    let reason = "text:Revokes this computer and stops placing work on it. Its files, sign-ins and past runs are kept; nothing on it is wiped. 1 run is still going.";
+    assert!(
+        laid_out(cx).iter().any(|(label, _)| label == reason),
+        "the review says what is kept and why Confirm is disabled"
+    );
+}
+
+#[gpui::test]
+fn health_actions_follow_confirmed_drain_and_connectivity(cx: &mut TestAppContext) {
+    let (_shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::DeviceHealth(1));
+    assert!(!seen(cx, "Resume"));
+    click(cx, "Drain");
+    click(cx, "Confirm");
+    assert!(!seen(cx, "Drain"));
+    click(cx, "Resume");
+    click(cx, "Confirm");
+    assert!(seen(cx, "Drain"));
+    click(cx, "Test connectivity");
+    assert!(seen(cx, "studio-mac · Connected"));
+}
+
+fn german_workspace() -> FixtureWorkspace {
+    let workspace = FixtureWorkspace::sample();
+    let mut appearance =
+        orbist_desktop::sources::AppearanceSource::appearance(&workspace.settings_data);
+    "Deutsch".clone_into(&mut appearance.language);
+    orbist_desktop::sources::AppearanceSource::set_appearance(&workspace.settings_data, appearance);
+    workspace
+}
+
+#[gpui::test]
+fn failing_phone_removal_translates_known_reason_in_german(cx: &mut TestAppContext) {
+    let _locale = common::LocaleGuard::choose("Deutsch");
+    let workspace = german_workspace();
+    *workspace.settings_data.remove_phone_error.borrow_mut() =
+        Some(orbist_protocol::Refusal::StorageUnavailable.to_string());
+    let (_shell, cx) = open_settings(cx, workspace, SettingsTab::Devices);
+    click(cx, "iPhone: Telefondetails");
+    click(cx, "iPhone: Entfernen");
+    assert_seen(cx, &["Entfernung prüfen", "iPhone: Bestätigen"]);
+    click(cx, "iPhone: Bestätigen");
+    assert_seen(
+        cx,
+        &[
+            "Entfernung prüfen",
+            "iPhone: Bestätigen",
+            "Die Zentrale konnte das Entfernen dieses Telefons nicht speichern.",
+        ],
+    );
+    assert!(!seen(cx, "the home could not record the change"));
+}
+
+#[gpui::test]
+fn failing_phone_removal_translates_unknown_reason_in_german(cx: &mut TestAppContext) {
+    let _locale = common::LocaleGuard::choose("Deutsch");
+    let workspace = german_workspace();
+    *workspace.settings_data.remove_phone_error.borrow_mut() = Some("disk exploded".to_owned());
+    let (_shell, cx) = open_settings(cx, workspace, SettingsTab::Devices);
+    click(cx, "iPhone: Telefondetails");
+    click(cx, "iPhone: Entfernen");
+    click(cx, "iPhone: Bestätigen");
+    assert_seen(
+        cx,
+        &[
+            "Entfernung prüfen",
+            "iPhone: Bestätigen",
+            "Dieses Telefon konnte nicht entfernt werden. Erneut versuchen.",
+        ],
+    );
+    assert!(!seen(cx, "disk exploded"));
+}
+
+#[gpui::test]
+fn removing_already_gone_phone_reports_it_in_german(cx: &mut TestAppContext) {
+    let _locale = common::LocaleGuard::choose("Deutsch");
+    let workspace = german_workspace();
+    *workspace.settings_data.remove_phone_error.borrow_mut() = Some("unknown phone".to_owned());
+    let (_shell, cx) = open_settings(cx, workspace, SettingsTab::Devices);
+    click(cx, "iPhone: Telefondetails");
+    click(cx, "iPhone: Entfernen");
+    click(cx, "iPhone: Bestätigen");
+    assert_seen(cx, &["Dieses Telefon wurde bereits entfernt."]);
+}
+
+#[gpui::test]
+fn settings_search_shows_icon_hint_and_focuses_on_slash(cx: &mut TestAppContext) {
+    let (_shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::General);
+    assert_seen(cx, &["Find a setting"]);
+    let items = laid_out(cx);
+    assert!(
+        items
+            .iter()
+            .any(|(label, _)| label.starts_with("glyph:search")),
+        "settings search should show the search icon"
+    );
+    common::tab_to(cx, "General");
+    common::press(cx, "/");
+    cx.simulate_keystrokes("dev");
+    cx.run_until_parked();
+    assert_seen(cx, &["Devices"]);
+    assert!(!seen(cx, "Appearance"));
+}
+
+#[gpui::test]
+fn slash_in_text_fields_stays_character(cx: &mut TestAppContext) {
+    let _locale = common::LocaleGuard::choose("English");
+    let (shell, cx) = open(cx, FixtureWorkspace::sample());
+    cx.simulate_keystrokes("/");
+    cx.run_until_parked();
+    assert_eq!(
+        shell.read_with(cx, |shell, cx| shell.composer_text(cx)),
+        "/",
+        "composer should receive '/' as text"
+    );
+
+    common::show_settings(&shell, cx, SettingsTab::General);
+    click(cx, "Find a setting");
+    cx.simulate_keystrokes("/");
+    cx.run_until_parked();
+    assert!(
+        laid_out(cx)
+            .iter()
+            .any(|(label, _)| label == "text:No matching pages. Try another search."),
+        "typing '/' in settings search should insert '/' and show no matching pages"
+    );
+
+    common::show_settings(&shell, cx, SettingsTab::Keyboard);
+    click(cx, "Search keys");
+    cx.simulate_keystrokes("/");
+    cx.run_until_parked();
+    assert!(
+        laid_out(cx)
+            .iter()
+            .any(|(label, _)| label == "text:No matching shortcuts. Try another search."),
+        "typing '/' in Search keys should insert '/' and show no matching shortcuts"
+    );
+}
+
+#[gpui::test]
+fn automation_n_ignores_text_fields_and_acts_on_button_focus(cx: &mut TestAppContext) {
+    let workspace = FixtureWorkspace::sample();
+    let initial_rules = workspace.settings_data.rules().len();
+    let (shell, cx) = open_settings(cx, workspace, SettingsTab::Automation);
+    click(cx, "Search automations");
+    cx.simulate_keystrokes("n");
+    cx.run_until_parked();
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().rules().len()),
+        initial_rules,
+        "typing 'n' inside a text field must not create a rule"
+    );
+
+    common::tab_to(cx, "Automation");
+    common::press(cx, "n");
+    cx.run_until_parked();
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().rules().len()),
+        initial_rules + 1,
+        "pressing 'n' while a button (not a text field) is focused should create a rule"
+    );
+}
+
+#[gpui::test]
+fn tab_scrolls_import_checkbox_into_view(cx: &mut TestAppContext) {
+    let workspace = FixtureWorkspace::sample();
+    *workspace.settings_data.import_preview.borrow_mut() = Some(serde_json::json!({
+        "warning": "Review carefully.",
+        "files": ["a.md", "b.md", "c.md", "d.md", "e.md", "f.md", "g.md"],
+        "profiles": ["default"],
+        "tools": {"codex": "1.0"},
+        "omitted": 1
+    }));
+    let (shell, cx) = open_settings(cx, workspace, SettingsTab::Projects);
+    click(cx, "Import agent-home: Mixed local installation");
+    click(cx, "Preview");
+    cx.simulate_resize(size(px(1000.0), px(700.0)));
+    cx.run_until_parked();
+    common::tab_to(cx, "I understand the privacy risks");
+    let (_, bounds) = focused_bounds(cx).expect("import checkbox bounds");
+    let (_, viewport) = shell.read_with(cx, |shell, _| shell.settings_scroll_state());
+    assert!(
+        bounds.top() >= viewport.top() - px(1.0) && bounds.bottom() <= viewport.bottom() + px(1.0),
+        "import checkbox {bounds:?} should be inside viewport {viewport:?}"
+    );
+}
+
+#[gpui::test]
+fn tab_scrolls_appearance_with_theme_builder_open(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Appearance);
+    click(cx, "Theme: Make my own");
+    cx.simulate_resize(size(px(1000.0), px(700.0)));
+    cx.run_until_parked();
+    common::tab_to(cx, "Ask a crewmate to edit this theme");
+    let (_, bounds) = focused_bounds(cx).expect("theme builder button bounds");
+    let (_, viewport) = shell.read_with(cx, |shell, _| shell.settings_scroll_state());
+    assert!(
+        bounds.top() >= viewport.top() - px(1.0) && bounds.bottom() <= viewport.bottom() + px(1.0),
+        "theme builder action {bounds:?} should be inside viewport {viewport:?}"
+    );
+}
+
+fn focused_bounds(
+    cx: &mut gpui::VisualTestContext,
+) -> Option<(String, gpui::Bounds<gpui::Pixels>)> {
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let tree = cx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("accessibility tree");
+    let tree: serde_json::Value = serde_json::from_str(&tree).expect("valid tree");
+    let id = tree["gpui_focus"].as_str()?;
+    let label = tree["nodes"][id]["aria"]["label"].as_str()?;
+    let selector: &'static str = Box::leak(label.to_owned().into_boxed_str());
+    cx.debug_bounds(selector)
+        .map(|bounds| (label.to_owned(), bounds))
+}
+
+#[gpui::test]
+fn tab_scrolls_focused_control_into_view_on_devices_and_appearance(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Devices);
+    cx.simulate_resize(size(px(1440.0), px(900.0)));
+    common::tab_to(cx, "Advanced");
+    common::press(cx, "enter");
+    cx.run_until_parked();
+    for (width, height) in [(1440.0, 900.0), (1000.0, 700.0)] {
+        for scale in [100, 150] {
+            common::show_settings(&shell, cx, SettingsTab::Appearance);
+            cx.simulate_resize(size(px(1440.0), px(2400.0)));
+            click(cx, &format!("Size: {scale}%"));
+            for tab in [SettingsTab::Devices, SettingsTab::Appearance] {
+                common::show_settings(&shell, cx, tab);
+                cx.simulate_resize(size(px(width), px(height)));
+                cx.run_until_parked();
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+
+                let mut saw_scroll_down = false;
+                let mut saw_unchanged_when_visible = false;
+                for _ in 0..80 {
+                    let (before_offset, viewport) =
+                        shell.read_with(cx, |shell, _| shell.settings_scroll_state());
+                    common::press(cx, "tab");
+                    let Some((label, bounds)) = focused_bounds(cx) else {
+                        continue;
+                    };
+                    let (after_offset, _) =
+                        shell.read_with(cx, |shell, _| shell.settings_scroll_state());
+                    let in_viewport = bounds.top() >= viewport.top() - px(1.0)
+                        && bounds.bottom() <= viewport.bottom() + px(1.0);
+                    if bounds.top() >= viewport.top()
+                        && bounds.bottom() <= viewport.bottom()
+                        && before_offset == after_offset
+                    {
+                        saw_unchanged_when_visible = true;
+                    }
+                    if after_offset.y < before_offset.y {
+                        saw_scroll_down = true;
+                        assert!(
+                            in_viewport,
+                            "{tab:?} {width}x{height} {scale}%: Tab to {label:?} scrolled to {bounds:?} outside {viewport:?}"
+                        );
+                    }
+                }
+                assert!(
+                    saw_unchanged_when_visible,
+                    "{tab:?} {width}x{height} {scale}%: expected visible focus not to move scroll"
+                );
+                assert!(
+                    saw_scroll_down,
+                    "{tab:?} {width}x{height} {scale}%: expected Tab to scroll down"
+                );
+
+                let mut saw_scroll_up = false;
+                for _ in 0..80 {
+                    let (before_offset, viewport) =
+                        shell.read_with(cx, |shell, _| shell.settings_scroll_state());
+                    common::press(cx, "shift-tab");
+                    let Some((label, bounds)) = focused_bounds(cx) else {
+                        continue;
+                    };
+                    let (after_offset, _) =
+                        shell.read_with(cx, |shell, _| shell.settings_scroll_state());
+                    if after_offset.y > before_offset.y {
+                        saw_scroll_up = true;
+                        assert!(
+                            bounds.top() >= viewport.top() - px(1.0)
+                                && bounds.bottom() <= viewport.bottom() + px(1.0),
+                            "{tab:?} {width}x{height} {scale}%: Shift+Tab to {label:?} left bounds {bounds:?} outside {viewport:?}"
+                        );
+                    }
+                }
+                assert!(
+                    saw_scroll_up,
+                    "{tab:?} {width}x{height} {scale}%: expected Shift+Tab to scroll back up"
+                );
+            }
+        }
+    }
 }

@@ -367,7 +367,7 @@ pub enum DeviceAction {
     MoveHome,
     AppointStandby,
     AppointWitness,
-    Remove,
+    RemovePhone,
 }
 
 #[derive(Clone, Debug)]
@@ -438,6 +438,49 @@ pub struct HeavyGate {
     pub running: Option<(String, u64)>,
     pub last: Option<String>,
     pub notice: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhoneRemovalError {
+    AlreadyGone,
+    StorageUnavailable,
+    StaleGeneration,
+    NotAllowed,
+    Failed,
+}
+
+impl PhoneRemovalError {
+    #[must_use]
+    pub fn classify(reason: &str) -> Self {
+        use orbist_protocol::Refusal;
+        orbist_trace::skip!("Pure classification of phone removal refusal strings");
+        let reason = reason.trim();
+        if reason == "unknown phone" {
+            Self::AlreadyGone
+        } else if reason == Refusal::StorageUnavailable.to_string() {
+            Self::StorageUnavailable
+        } else if reason == Refusal::StaleGeneration.to_string() {
+            Self::StaleGeneration
+        } else if reason == Refusal::OutOfScope.to_string()
+            || reason == Refusal::Unauthenticated.to_string()
+        {
+            Self::NotAllowed
+        } else {
+            Self::Failed
+        }
+    }
+
+    #[must_use]
+    pub const fn message_key(self) -> &'static str {
+        orbist_trace::skip!("Maps a phone removal error to its translation key");
+        match self {
+            Self::AlreadyGone => "This phone was already removed.",
+            Self::StorageUnavailable => "The home could not record removing this phone.",
+            Self::StaleGeneration => "This home is no longer current. Refresh and try again.",
+            Self::NotAllowed => "This computer is not allowed to remove that phone.",
+            Self::Failed => "Could not remove this phone. Try again.",
+        }
+    }
 }
 
 pub trait DeviceSource {
@@ -529,13 +572,12 @@ pub trait DeviceSource {
         orbist_trace::skip!("Fixtures do not mutate backend machine config");
         Err("Live conflict resolution unavailable in fixture mode".to_owned())
     }
-    fn set_standalone_homes(
+    fn retry_machine_settings(
         &self,
         _node: &str,
-        _enabled: bool,
     ) -> Result<orbist_protocol::fleet::MachineConfigurationView, String> {
-        orbist_trace::skip!("Fixtures do not persist standalone home toggle");
-        Err("Live standalone home management unavailable in fixture mode".to_owned())
+        orbist_trace::skip!("Fixtures do not mutate backend machine config");
+        Err("Live machine configuration unavailable in fixture mode".to_owned())
     }
     fn preview_import_home(
         &self,
@@ -568,6 +610,11 @@ pub trait DeviceSource {
         orbist_trace::skip!("Default action for sources without live fleet controls");
     }
     fn device_action(&self, name: &str, action: DeviceAction);
+    fn remove_phone(&self, name: &str) -> Result<(), PhoneRemovalError> {
+        orbist_trace::skip!("Default removal for sources whose device actions cannot fail");
+        self.device_action(name, DeviceAction::RemovePhone);
+        Ok(())
+    }
     fn end_connection(&self, address: &str);
     fn decide_desktop(&self, request: &orbist_protocol::DesktopRequest, allow: bool);
     fn invite_phone(&self);

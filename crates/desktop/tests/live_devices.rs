@@ -28,7 +28,9 @@ fn window<'a>(
     cx: &'a mut TestAppContext,
     home: &Rc<Home>,
 ) -> (Entity<Shell>, &'a mut VisualTestContext) {
-    open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(home))))
+    let (shell, cx) = open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(home))));
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
+    (shell, cx)
 }
 
 fn bind(network: &MemoryNetwork, name: &str, last: u8) -> MemoryTransport {
@@ -587,7 +589,7 @@ fn select_studio(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
     press(cx, "enter");
     common::tab_to(cx, "Device: studio");
     press(cx, "enter");
-    assert_seen(cx, &["Editing studio", "Sign in on studio"]);
+    assert_seen(cx, &["On studio", "Sign in on studio"]);
 }
 
 #[gpui::test]
@@ -604,7 +606,7 @@ fn picker_edits_only_the_selected_worker(cx: &mut TestAppContext) {
     show_settings(&shell, cx, SettingsTab::Intelligence);
     select_studio(&shell, cx);
     show_settings(&shell, cx, SettingsTab::Routing);
-    assert_seen(cx, &["Editing studio"]);
+    assert_seen(cx, &["On studio"]);
     let initial = [
         "Preset: Balanced",
         "Preset: Background",
@@ -681,7 +683,7 @@ fn picker_edits_only_the_selected_worker(cx: &mut TestAppContext) {
         assert!(!seen(cx, "Device"));
     }
     show_settings(&shell, cx, SettingsTab::Routing);
-    assert_seen(cx, &["Editing studio"]);
+    assert_seen(cx, &["On studio"]);
     click(cx, "Device");
     click(cx, "Device: studio");
     assert_seen(cx, &[&format!("Preset: {expected:?}")]);
@@ -729,10 +731,10 @@ fn panels_keep_local_controls_while_a_worker_is_selected(cx: &mut TestAppContext
     click(cx, "Device: studio");
     show_settings(&shell, cx, SettingsTab::Panels);
     assert!(!seen(cx, "Device"));
-    assert!(!seen(cx, "Editing studio"));
+    assert!(!seen(cx, "On studio"));
     assert_seen(cx, &["Reset to defaults: Reset"]);
     show_settings(&shell, cx, SettingsTab::Projects);
-    assert_seen(cx, &["Editing studio"]);
+    assert_seen(cx, &["On studio"]);
 }
 
 #[cfg(any(debug_assertions, feature = "alpha"))]
@@ -754,6 +756,34 @@ fn verify_worker_tools(data: &std::path::Path) {
             .iter()
             .any(|arg| arg == "--strict-mcp-config")
     );
+}
+
+#[cfg(any(debug_assertions, feature = "alpha"))]
+fn assert_local_scoped_defaults(
+    shell: &Entity<Shell>,
+    cx: &mut VisualTestContext,
+    edits: &[(
+        SettingsTab,
+        &str,
+        &str,
+        orbist_protocol::control::SettingKey,
+        orbist_protocol::control::SettingValue,
+    )],
+) {
+    use orbist_protocol::control::SettingKey;
+    let local_name = local_device_name(shell, cx);
+    for &(tab, before, _, key, _) in edits {
+        show_settings(shell, cx, tab);
+        assert!(!seen(cx, "Device"));
+        if tab == SettingsTab::Routing {
+            assert!(!seen(cx, &format!("Editing {local_name}")));
+            assert!(seen(cx, "On this computer"));
+        }
+        assert_eq!(seen(cx, before), key != SettingKey::Routing);
+    }
+    show_settings(shell, cx, SettingsTab::Secrets);
+    assert!(!seen(cx, "Device"));
+    assert_seen(cx, &["Credential reference: Automatic"]);
 }
 
 #[cfg(any(debug_assertions, feature = "alpha"))]
@@ -796,27 +826,16 @@ fn scoped_pages_change_worker_launch_and_show_its_receipt(cx: &mut TestAppContex
             SettingValue::ExplicitOnly,
         ),
     ];
-    let local_name = local_device_name(&shell, cx);
-    for (tab, before, _, key, _) in edits {
-        show_settings(&shell, cx, tab);
-        assert!(!seen(cx, "Device"));
-        if tab == SettingsTab::Routing {
-            assert!(!seen(cx, &format!("Editing {local_name}")));
-        }
-        assert_eq!(seen(cx, before), key != SettingKey::Routing);
-    }
-    show_settings(&shell, cx, SettingsTab::Secrets);
-    assert!(!seen(cx, "Device"));
-    assert_seen(cx, &["Credential reference: Automatic"]);
+    assert_local_scoped_defaults(&shell, cx, &edits);
     let (home, peer, mut studio, _) = enroll(&served);
     show_settings(&shell, cx, SettingsTab::Secrets);
     click(cx, "Device");
     click(cx, "Device: studio");
-    assert_seen(cx, &["Editing studio", "Credential reference: Automatic"]);
+    assert_seen(cx, &["On studio", "Credential reference: Automatic"]);
     assert!(!seen(cx, "Check again"));
     for (tab, before, _, _, _) in edits {
         show_settings(&shell, cx, tab);
-        assert_seen(cx, &["Device", "Editing studio", before]);
+        assert_seen(cx, &["Device", "On studio", before]);
         assert_eq!(
             seen(cx, "Sign in on studio"),
             tab == SettingsTab::Intelligence
@@ -1288,6 +1307,139 @@ fn live_n02_discovery_pairing_route_and_revocation(cx: &mut TestAppContext) {
     assert!(status.is_none_or(|s| s.liveness == orbist_fleet::Liveness::Revoked));
 }
 
+fn assert_receipt_gating(served: &Served) {
+    for key in ["Permission", "MCP", "Routing"] {
+        assert!(
+            served
+                .edit_machine_setting("studio", key, "danger-full-access")
+                .is_err()
+        );
+    }
+    let clamped = served
+        .edit_machine_setting("studio", "Environment", "danger-full-access")
+        .expect("edit environment setting");
+    let environment = clamped
+        .settings
+        .iter()
+        .find(|s| s.key == "Environment")
+        .expect("environment row");
+    assert!(
+        environment.pending,
+        "remote edit must remain pending until the exact receipt arrives"
+    );
+    assert!(
+        environment.value.contains("workspace-write"),
+        "clamped target value must appear in pending transition: {}",
+        environment.value
+    );
+    assert!(
+        environment.policy_limit.is_some(),
+        "policy limit clamp must explain why value changed"
+    );
+    let desired_rev_num: u64 = clamped
+        .desired_revision
+        .trim_start_matches("rev ")
+        .parse()
+        .expect("desired revision");
+    served.seed(move |home| {
+        let studio = NodeKey("node-studio".to_owned());
+        orbist_engine::desktop::fleet::config::record_worker_revision(
+            home,
+            &studio,
+            None,
+            Some(100),
+        )
+        .unwrap();
+        orbist_engine::desktop::fleet::config::record_worker_revision(
+            home,
+            &studio,
+            Some(&(desired_rev_num - 1).to_string()),
+            Some(101),
+        )
+        .unwrap();
+        let still_pending =
+            orbist_engine::desktop::fleet::config::machine_configuration(home, "studio").unwrap();
+        assert!(
+            still_pending
+                .pending_settings
+                .contains(&"Environment".to_owned())
+        );
+        orbist_engine::desktop::fleet::config::record_worker_revision(
+            home,
+            &studio,
+            Some(&desired_rev_num.to_string()),
+            Some(102),
+        )
+        .unwrap();
+        let applied =
+            orbist_engine::desktop::fleet::config::machine_configuration(home, "studio").unwrap();
+        assert!(!applied.pending_settings.contains(&"Environment".to_owned()));
+        let env_row = applied
+            .settings
+            .iter()
+            .find(|s| s.key == "Environment")
+            .unwrap();
+        assert_eq!(env_row.value, "workspace-write");
+    });
+}
+
+fn assert_offline_conflict_and_revoke_retention(served: &Served) {
+    assert!(
+        served
+            .edit_machine_setting("offline-worker", "Harness", "codex")
+            .is_err_and(|reason| reason.contains("not set up")),
+        "a harness the device has no account for is not offered"
+    );
+    assert!(
+        served
+            .edit_machine_setting("offline-worker", "Colour", "blue")
+            .is_err()
+    );
+    assert!(
+        served
+            .edit_machine_setting("nowhere", "Environment", "read-only")
+            .is_err_and(|reason| reason == "Unknown device")
+    );
+    served
+        .edit_machine_setting("offline-worker", "Environment", "workspace-write")
+        .expect("offline edit queues pending revision");
+    let replaced = served
+        .edit_machine_setting("offline-worker", "Environment", "read-only")
+        .expect("the same editor replaces the pending value");
+    let row = replaced
+        .settings
+        .iter()
+        .find(|s| s.key == "Environment")
+        .expect("environment row");
+    assert!(row.conflict.is_none() && row.pending && row.value.ends_with("read-only"));
+    assert_eq!(replaced.conflicts, Vec::<String>::new());
+    let pending_revoke = served
+        .edit_machine_setting("offline-worker", "Environment", "workspace-write")
+        .expect("queue edit on offline worker");
+    assert!(
+        pending_revoke
+            .pending_settings
+            .contains(&"Environment".to_owned())
+    );
+    served
+        .revoke_pairing("offline-worker")
+        .expect("revoke offline worker");
+    served.settle();
+    assert!(
+        served
+            .edit_machine_setting("offline-worker", "Environment", "read-only")
+            .is_err_and(|reason| reason == "This device was removed")
+    );
+    let retained = served.seed(|home| {
+        let all = orbist_engine::desktop::fleet::config::machine_configurations(home).unwrap();
+        all.into_iter().find(|cfg| cfg.machine == "offline-worker")
+    });
+    assert!(
+        retained.is_some_and(|cfg| cfg.pending_settings.contains(&"Environment".to_owned())),
+        "revoked worker must still show its unapplied pending revision"
+    );
+}
+
 #[gpui::test]
 fn live_n03_per_machine_effective_configuration_conflicts_and_revision_gating(
     _cx: &mut TestAppContext,
@@ -1304,38 +1456,19 @@ fn live_n03_per_machine_effective_configuration_conflicts_and_revision_gating(
 
     served.settle();
     served.seed(|home| {
-        let studio = NodeKey("node-studio".to_owned());
-        let status = home.status(&studio, home.now()).expect("studio status");
         let config = home
             .lookup(
                 orbist_store::Scope::Engine,
                 "desktop/machine_config/node-studio",
             )
-            .expect("read studio configuration")
-            .expect("studio configuration");
-        assert_eq!(config.value["last_verified_ms"], status.last_seen.0);
+            .expect("read studio configuration");
+        assert!(
+            config.is_none_or(|c| c.value["last_verified_ms"].is_null()),
+            "heartbeat without a receipt must not mark machine settings verified"
+        );
     });
 
-    for key in ["Permission", "MCP", "Routing"] {
-        assert!(
-            served
-                .edit_machine_setting("studio", key, "danger-full-access")
-                .is_err()
-        );
-    }
-    let clamped = served
-        .edit_machine_setting("studio", "Environment", "danger-full-access")
-        .expect("edit environment setting");
-    let environment = clamped
-        .settings
-        .iter()
-        .find(|s| s.key == "Environment")
-        .expect("environment row");
-    assert_eq!(environment.value, "workspace-write");
-    assert!(
-        environment.policy_limit.is_some(),
-        "policy limit clamp must explain why value changed"
-    );
+    assert_receipt_gating(&served);
 
     let offline_node = NodeKey("node-offline-worker".to_owned());
     served.seed({
@@ -1370,36 +1503,7 @@ fn live_n03_per_machine_effective_configuration_conflicts_and_revision_gating(
         }
     });
 
-    let pending_cfg = served
-        .edit_machine_setting("offline-worker", "Harness", "codex")
-        .expect("offline edit queues pending revision");
-    assert!(pending_cfg.pending_settings.contains(&"Harness".to_owned()));
-
-    let conflict_cfg = served
-        .edit_machine_setting("offline-worker", "Harness", "claude")
-        .expect("competing edit records conflict");
-    let harness_row = conflict_cfg
-        .settings
-        .iter()
-        .find(|s| s.key == "Harness")
-        .expect("harness setting");
-    assert!(harness_row.conflict.is_some());
-
-    let resolved = served
-        .resolve_setting_conflict("offline-worker", "Harness", true)
-        .expect("resolve conflict");
-    assert!(
-        resolved
-            .settings
-            .iter()
-            .find(|s| s.key == "Harness")
-            .is_some_and(|s| s.conflict.is_none() && s.value.contains("codex"))
-    );
-
-    let toggled = served
-        .set_standalone_homes("This computer", true)
-        .expect("toggle standalone homes opt-in");
-    assert!(toggled.standalone_homes);
+    assert_offline_conflict_and_revoke_retention(&served);
 }
 
 fn studio_index(served: &Served) -> usize {
@@ -1761,10 +1865,10 @@ fn panels_persist_across_restart_and_stay_local_with_remote_selected(cx: &mut Te
         show_settings(&shell, cx, SettingsTab::Intelligence);
         select_studio(&shell, cx);
         show_settings(&shell, cx, SettingsTab::Routing);
-        assert_seen(cx, &["Editing studio"]);
+        assert_seen(cx, &["On studio"]);
 
         show_settings(&shell, cx, SettingsTab::Panels);
-        assert!(!seen(cx, "Editing studio"));
+        assert!(!seen(cx, "On studio"));
         assert!(!seen(cx, "Device"));
         assert_seen(
             cx,
@@ -1789,7 +1893,7 @@ fn panels_persist_across_restart_and_stay_local_with_remote_selected(cx: &mut Te
         );
 
         show_settings(&shell, cx, SettingsTab::Routing);
-        assert_seen(cx, &["Editing studio"]);
+        assert_seen(cx, &["On studio"]);
     }
 
     served.seed(move |coordinator| {
@@ -1838,4 +1942,60 @@ fn panels_persist_across_restart_and_stay_local_with_remote_selected(cx: &mut Te
             ],
         );
     }
+}
+
+#[gpui::test]
+fn reset_to_shared_uses_the_installed_coordinator_value(cx: &mut TestAppContext) {
+    use orbist_protocol::control::{SettingKey, SettingValue};
+    let folder = tempfile::tempdir().unwrap();
+    let served = Served::new(folder.path(), Programs::none());
+    let (shell, cx) = window(cx, &served);
+    press(cx, "enter");
+    let (_, peer, _, _) = enroll(&served);
+    let worker = peer.local_identity().node_key.clone();
+    let selected = worker.clone();
+    served.seed(move |home| {
+        let local = home.identity().node_key.clone();
+        let shared = home
+            .edit_device(&local, SettingKey::Permission, SettingValue::Ask, 0)
+            .unwrap();
+        home.settle_local_settings(shared.desired, None).unwrap();
+        home.edit_device(&selected, SettingKey::Permission, SettingValue::Inherit, 0)
+            .unwrap();
+    });
+    show_settings(&shell, cx, SettingsTab::Intelligence);
+    select_studio(&shell, cx);
+    show_settings(&shell, cx, SettingsTab::Projects);
+    click(cx, "Reset to shared");
+    served.seed(move |home| {
+        let edited = home.device_settings(&worker).unwrap();
+        assert_eq!(edited.values[&SettingKey::Permission], SettingValue::Ask);
+        assert_eq!(edited.desired, 2);
+    });
+}
+
+#[gpui::test]
+fn test_connectivity_shows_the_selected_workers_reply(cx: &mut TestAppContext) {
+    orbist_trace::skip!("Follow a connectivity test from the button to the worker reply");
+    let folder = tempfile::tempdir().unwrap();
+    let served = Served::new(folder.path(), Programs::none());
+    let (home, peer, mut studio, _) = enroll(&served);
+    let index = studio_index(&served);
+    let name = served.devices().devices[index].name.clone();
+    let (shell, cx) = window(cx, &served);
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::DeviceHealth(index));
+    click(cx, "Test connectivity");
+    served.settle();
+    show_settings(&shell, cx, SettingsTab::DeviceHealth(index));
+    assert_seen(cx, &[&format!("{name} · Testing")]);
+    served.seed(move |coordinator| {
+        run_exchange(coordinator, &home, &mut studio, &peer, Timestamp(now_ms()));
+        let order = studio.take_control().expect("probe order");
+        assert_eq!(order.action, DeviceControl::Probe);
+        studio.report_control(order.id, None);
+        run_exchange(coordinator, &home, &mut studio, &peer, Timestamp(now_ms()));
+    });
+    show_settings(&shell, cx, SettingsTab::DeviceHealth(index));
+    assert_seen(cx, &[&format!("{name} · Connected")]);
 }

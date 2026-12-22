@@ -952,6 +952,8 @@ fn devices_follow_the_board(cx: &mut TestAppContext) {
     click(cx, "home-server: More");
     assert_seen(cx, &["home-server: Restart Orbist", "home-server: Remove"]);
     click(cx, "home-server: Remove");
+    assert_seen(cx, &["Review removal", "home-server: Confirm retirement"]);
+    click(cx, "home-server: Confirm retirement");
     assert!(!seen(cx, "home-server: More"));
     click(cx, "100.64.0.21:7421: End");
     assert!(!seen(cx, "100.64.0.21:7421: added 3d ago"));

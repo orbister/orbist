@@ -1049,6 +1049,10 @@ fn worker_candidate<'a>(
         "Read the worker's acknowledged account preference and recheck fallback quota"
     );
     let settings = home.device_settings(&worker.id)?;
+    let device = DeviceChoice {
+        harness: config::applied_override(home, &worker.id, "Harness")?,
+        account: config::applied_override(home, &worker.id, "Account")?,
+    };
     let Some((_, profiles, _, _)) = home
         .worker_profiles()
         .find(|(node, _, _, _)| *node == &worker.id)
@@ -1065,14 +1069,21 @@ fn worker_candidate<'a>(
                 eligible.push(profile);
             }
         }
-        return Ok(candidate(eligible, &settings, project, repo, mode));
+        return Ok(candidate(eligible, &settings, &device, project, repo, mode));
     }
-    Ok(candidate(profiles, &settings, project, repo, mode))
+    Ok(candidate(profiles, &settings, &device, project, repo, mode))
+}
+
+#[derive(Default)]
+struct DeviceChoice {
+    harness: Option<String>,
+    account: Option<String>,
 }
 
 fn candidate<'a>(
     profiles: impl IntoIterator<Item = &'a Profile>,
     settings: &DeviceSettings,
+    device: &DeviceChoice,
     project: ProjectId,
     repo: &str,
     mode: &str,
@@ -1089,6 +1100,13 @@ fn candidate<'a>(
             p.project == project.0
                 && p.repository == repo
                 && pin.is_none_or(|account| p.account == account)
+                && (pin.is_some()
+                    || (device.harness.as_deref().is_none_or(|harness| {
+                        orbist_fleet::machine::same_harness(harness, &p.driver)
+                    }) && device
+                        .account
+                        .as_deref()
+                        .is_none_or(|account| p.account == account)))
         })
         .min_by_key(|p| mode == "Auto" && preferred.is_some_and(|account| p.account != account))
 }
@@ -1251,6 +1269,18 @@ fn leased_elsewhere(
 }
 
 #[allow(clippy::too_many_lines)]
+fn worker_pending_hold(
+    home: &Coordinator,
+    worker: &fleet::Worker,
+    profile: &Profile,
+) -> Result<Option<String>, ReplicaError> {
+    orbist_trace::skip!("Checks the settings this launch reads against unconfirmed ones");
+    Ok(
+        config::pending_launch_setting(home, &worker.id, &profile.driver)?
+            .map(|key| format!("Waiting for {} to confirm its {key} setting.", worker.name)),
+    )
+}
+
 pub(super) fn place(
     home: &mut Coordinator,
     run: &Run,
@@ -1377,13 +1407,6 @@ pub(super) fn place(
             record_blocker(&mut best_blocker, blocker_rank(reason), reason.as_str());
             continue;
         }
-        if let Some(pending_key) = config::pending_revision_for_task(home, &worker.id, &task)? {
-            pending_hold = Some(format!(
-                "Waiting for pending revision ({pending_key}) on {}.",
-                worker.name
-            ));
-            continue;
-        }
         let candidate = if let Some(rule) = pinned_rule {
             let Ok(profile) = rule_profile(home, worker, project, &repository, rule, now)? else {
                 return hold(home, run, "Waiting for the pinned agent or account.");
@@ -1400,6 +1423,10 @@ pub(super) fn place(
             )?
         };
         if let Some(profile) = candidate {
+            if let Some(reason) = worker_pending_hold(home, worker, profile)? {
+                pending_hold = Some(reason);
+                continue;
+            }
             if leased_elsewhere(&holders, profile, worker) {
                 if pin.is_some() {
                     return hold(home, run, LEASE_HELD_ELSEWHERE);
@@ -1669,6 +1696,7 @@ pub fn apply(home: &mut Coordinator, action: &fleet::Action, now_ms: u64) -> Res
         }
         fleet::Action::Stop { attempt } => stop(home, attempt, false),
         fleet::Action::StopTree { attempt } => stop(home, attempt, true),
+        fleet::Action::TestConnection { worker } => home.test_connection(worker, now_ms),
         fleet::Action::PreviewRetirement { worker } => {
             if home.status(worker, Timestamp(now_ms)).is_none() {
                 return Err("Machine is not enrolled.".into());
@@ -1752,7 +1780,9 @@ fn device_control(
             fleet::DeviceControlView::RestartFailed { reason }
         }
         (
-            DeviceControl::Configure { .. }
+            DeviceControl::Probe
+            | DeviceControl::Configure { .. }
+            | DeviceControl::Machine { .. }
             | DeviceControl::SignInCodex
             | DeviceControl::Reclaim { .. }
             | DeviceControl::LimitConcurrency { .. },
@@ -1916,6 +1946,13 @@ pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
             home.identity().device_name.clone(),
         )),
         devices: device_views(home, now)?,
+        probes: home
+            .member_nodes()
+            .filter_map(|node| {
+                home.probe_state(node, now)
+                    .map(|state| (node.clone(), state))
+            })
+            .collect(),
         standby: home.standby_status(),
         home_move: home_move_view(home)?,
         successor: (!redirect.is_empty()).then_some(redirect),
@@ -2326,7 +2363,14 @@ fn installed_reference_prefers_only_approved_auto_profiles()
         preferred,
     ];
     let choose = |settings: &DeviceSettings, mode| {
-        candidate(&profiles, settings, ProjectId(7), "repo", mode)
+        candidate(
+            &profiles,
+            settings,
+            &DeviceChoice::default(),
+            ProjectId(7),
+            "repo",
+            mode,
+        )
     };
     let pending = home.edit_device(&node, SettingKey::Reference, SettingValue::SystemCodex, 0)?;
     assert_eq!(choose(&pending, "Auto"), Some(&profiles[0]));
@@ -2347,6 +2391,24 @@ fn installed_reference_prefers_only_approved_auto_profiles()
     home.settle_local_settings(reset.desired, None)?;
     assert_eq!(
         choose(&home.device_settings(&node)?, "Auto"),
+        Some(&profiles[0])
+    );
+    let settings = home.device_settings(&node)?;
+    let on_device = |harness: Option<&str>, account: Option<&str>, mode| {
+        let device = DeviceChoice {
+            harness: harness.map(str::to_owned),
+            account: account.map(str::to_owned),
+        };
+        candidate(&profiles, &settings, &device, ProjectId(7), "repo", mode)
+    };
+    assert_eq!(on_device(Some("codex"), None, "Auto"), Some(&profiles[3]));
+    assert_eq!(
+        on_device(None, Some("system-codex"), "Auto"),
+        Some(&profiles[3])
+    );
+    assert_eq!(on_device(Some("agy"), None, "Auto"), None);
+    assert_eq!(
+        on_device(Some("codex"), None, "Pinned:system-claude"),
         Some(&profiles[0])
     );
     Ok(())

@@ -64,6 +64,46 @@ pub use runner::{
     system_time_zone, time_zone_offset_label, time_zone_options,
 };
 
+pub fn install_machine_revision(
+    data: &std::path::Path,
+    revision: u64,
+    values: &orbist_protocol::control::MachineValues,
+) -> Result<(), String> {
+    orbist_trace::skip!("The worker reports installation only after exact read-back");
+    if !orbist_protocol::control::valid_machine_values(values) {
+        return Err("unsupported machine setting".into());
+    }
+    let value = serde_json::to_string(values).map_err(|e| e.to_string())?;
+    let receipt = apply_device_setting(data, "machine.overrides", revision, &value)?;
+    if receipt.revision != revision
+        || receipt.value != value
+        || installed_machine_settings(data)? != *values
+        || std::fs::read_to_string(data.join("settings/machine.overrides"))
+            .map_err(|e| e.to_string())?
+            != value
+    {
+        return Err("Edited elsewhere — review".into());
+    }
+    Ok(())
+}
+
+pub fn installed_machine_settings(
+    data: &std::path::Path,
+) -> Result<orbist_protocol::control::MachineValues, String> {
+    orbist_trace::skip!("Verified worker settings contain private account references");
+    let Some(row) = applied_device_settings(data)?
+        .into_iter()
+        .find(|row| row.name == "machine.overrides")
+    else {
+        return Ok(orbist_protocol::control::MachineValues::default());
+    };
+    let values = serde_json::from_str(&row.value).map_err(|e| e.to_string())?;
+    if !orbist_protocol::control::valid_machine_values(&values) {
+        return Err("Invalid machine settings".into());
+    }
+    Ok(values)
+}
+
 pub fn install_revision(
     data: &std::path::Path,
     revision: u64,

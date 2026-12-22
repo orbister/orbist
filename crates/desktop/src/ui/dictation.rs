@@ -85,7 +85,8 @@ impl Dictation {
                                 .debug_selector(move || format!("dictation-input-{index}"))
                                 .flex_1()
                                 .min_w(px(200.0))
-                                .child(Input::new(state)),
+                                .child(Input::new(state))
+                                .child(super::settings_scroll::reveal_input(state.clone())),
                         ),
                 )
                 .into_any_element()
@@ -105,11 +106,8 @@ impl Dictation {
                                 .text_color(theme::quiet())
                                 .child(self.status),
                         )
-                        .child(
+                        .child(super::settings_scroll::reveal_tab_stop(
                             button("verify-dictation", tr!("Verify"))
-                                .focusable()
-                                .tab_stop(true)
-                                .focus(|style| style.border_2().border_color(theme::accent()))
                                 .on_action(cx.listener(|shell, _: &super::Open, window, cx| {
                                     shell.verify_dictation(window, cx);
                                     cx.stop_propagation();
@@ -125,7 +123,9 @@ impl Dictation {
                                 .on_click(cx.listener(|shell, _, window, cx| {
                                     shell.verify_dictation(window, cx);
                                 })),
-                        ),
+                            "verify-dictation",
+                            cx,
+                        )),
                 )
                 .into_any_element(),
         );

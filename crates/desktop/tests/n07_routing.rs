@@ -126,8 +126,8 @@ fn composer_placement_buttons_show_visible_labels_and_sandbox_line(cx: &mut Test
     orbist_trace::skip!("Verify visible placement labels and cloud details in native layout");
     let (shell, cx) = open(cx, FixtureWorkspace::every_state());
     let vi = std::env::var_os("ORBIST_TEST_PLACEMENT_VI").is_some();
+    let _locale = vi.then(|| common::LocaleGuard::choose("Tiếng Việt"));
     let labels = if vi {
-        orbist_desktop::locale::choose("Tiếng Việt");
         ["Thiết bị", "Đám mây · Claude", "Đám mây · Codex"]
     } else {
         ["Device", "Cloud · Claude", "Cloud · Codex"]

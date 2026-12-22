@@ -240,8 +240,9 @@ fn panels_fit_narrow_window_and_long_locales_at_150_percent(cx: &mut TestAppCont
     assert!(center_of(cx, "Left Top").y < center_of(cx, "Right Top").y);
 
     let mut problems = Vec::new();
+    let mut locale = common::LocaleGuard::choose("English");
     for language in ["English", "Deutsch", "Tiếng Việt"] {
-        orbist_desktop::locale::choose(language);
+        locale.set(language);
         common::show_settings(&shell, cx, SettingsTab::Panels);
         cx.simulate_resize(gpui::size(
             gpui::px(common::MINIMUM_WINDOW.0),
@@ -252,7 +253,7 @@ fn panels_fit_narrow_window_and_long_locales_at_150_percent(cx: &mut TestAppCont
             &format!("Panels, {language}, 150%, narrow"),
         ));
     }
-    orbist_desktop::locale::choose("English");
+    drop(locale);
     assert!(problems.is_empty(), "{problems:#?}");
 }
 

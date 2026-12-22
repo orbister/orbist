@@ -1448,7 +1448,7 @@ impl Service {
                 None => refused(&"the phone listener is off"),
             },
             LocalRequest::RevokeInvites => done(phone::revoke_invites(home)),
-            LocalRequest::RemovePhone { device } => done(phone::remove(home, &device)),
+            LocalRequest::RemovePhone { device } => done(phone::remove_paired(home, &device)),
             LocalRequest::ChooseLogin { agent, mode } => {
                 done(desktop::choose_login(home, self.setup(), &agent, &mode))
             }

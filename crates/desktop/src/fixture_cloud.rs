@@ -253,6 +253,19 @@ pub fn request(
     orbist_trace::skip!("Simulated cloud replies for desktop fixtures");
     let rev = view.revision;
     let response = match request {
+        LocalRequest::Maintain(change) if change.expected == rev => {
+            let reading = view
+                .health
+                .iter_mut()
+                .find(|h| h.device == change.value.device)
+                .ok_or("Unknown device")?;
+            reading.drained = matches!(change.value.action, orbist_protocol::cloud::Action::Drain);
+            LocalReply::Maintenance(orbist_protocol::cloud::Decision {
+                applied: true,
+                reason: tr!("Applied").into(),
+                reclaimed: 0,
+            })
+        }
         LocalRequest::SignIn(change) if change.expected == rev => {
             view.identity.skipped = change.value == SignInChoice::Skip;
             view.identity.issuer = match change.value {

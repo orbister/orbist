@@ -635,8 +635,17 @@ async fn offline_phone_cannot_replay_after_revocation() -> Result<(), Box<dyn st
     let (pin, _) = home.link().await;
     let device = tls::pin(&handset.certificate)?;
     assert_eq!(
-        home.local(LocalRequest::RemovePhone { device }).await,
+        home.local(LocalRequest::RemovePhone {
+            device: device.clone()
+        })
+        .await,
         LocalReply::Done
+    );
+    assert_eq!(
+        home.local(LocalRequest::RemovePhone { device }).await,
+        LocalReply::Refused {
+            reason: "unknown phone".to_owned()
+        }
     );
     refused_as(&stale.ask(queued.clone()).await, PhoneRefusal::Unpaired);
     assert!(handset.connect(home.address, &pin).await.is_err());

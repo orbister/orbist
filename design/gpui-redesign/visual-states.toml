@@ -1113,6 +1113,72 @@ width = 1280
 height = 940
 
 [[state]]
+name = "settings-devices-de"
+width = 1440
+height = 900
+design = "Settings Devices in German"
+
+[[state.board]]
+file = "Set-Devices.dc.html"
+width = 1440
+height = 900
+
+[[state]]
+name = "settings-devices-scale-150"
+width = 1440
+height = 900
+design = "Settings Devices at 150% scale"
+
+[[state.board]]
+file = "Set-Devices.dc.html"
+width = 1440
+height = 900
+
+[[state]]
+name = "settings-device-scope"
+width = 1440
+height = 1000
+design = "Settings Devices · scope"
+
+[[state.board]]
+file = "Set-Secrets.dc.html"
+width = 1440
+height = 1000
+
+[[state]]
+name = "settings-device-picker"
+width = 1440
+height = 1000
+design = "Settings Devices · picker"
+
+[[state.board]]
+file = "Set-Secrets.dc.html"
+width = 1440
+height = 1000
+
+[[state]]
+name = "settings-device-connectivity"
+width = 1440
+height = 1000
+design = "Settings Devices · connectivity"
+
+[[state.board]]
+file = "Set-DeviceHealth.dc.html"
+width = 1440
+height = 1000
+
+[[state]]
+name = "settings-device-removal"
+width = 1440
+height = 1000
+design = "Settings Devices · removal"
+
+[[state.board]]
+file = "Set-DeviceHealth.dc.html"
+width = 1440
+height = 1000
+
+[[state]]
 name = "settings-skills-preview"
 width = 1280
 height = 1400

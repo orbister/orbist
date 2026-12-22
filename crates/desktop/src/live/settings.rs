@@ -1901,15 +1901,10 @@ impl DeviceSource for Home {
         }
     }
 
-    fn set_standalone_homes(
-        &self,
-        node: &str,
-        enabled: bool,
-    ) -> Result<MachineConfigurationView, String> {
-        orbist_trace::event!("desktop.standalone_homes_toggled", "enabled": enabled);
-        match self.link.request(LocalRequest::SetStandaloneHomes {
+    fn retry_machine_settings(&self, node: &str) -> Result<MachineConfigurationView, String> {
+        orbist_trace::event!("desktop.machine_settings_retried");
+        match self.link.request(LocalRequest::RetryMachineSettings {
             node: node.to_owned(),
-            enabled,
         })? {
             LocalReply::MachineConfiguration(cfg) => {
                 let cfg = *cfg;
@@ -1957,6 +1952,34 @@ impl DeviceSource for Home {
         }
     }
 
+    fn remove_phone(&self, name: &str) -> Result<(), crate::sources::PhoneRemovalError> {
+        use crate::sources::PhoneRemovalError;
+        orbist_trace::event!("desktop.phone_removal_requested");
+        let Some((_, phone)) = self
+            .paired_phones()
+            .into_iter()
+            .find(|(label, _)| label == name)
+        else {
+            self.link.refresh();
+            return Err(PhoneRemovalError::AlreadyGone);
+        };
+        let reply = self
+            .link
+            .request(LocalRequest::RemovePhone { device: phone.pin })
+            .map_err(|reason| PhoneRemovalError::classify(&reason))?;
+        match reply {
+            LocalReply::Done => Ok(()),
+            LocalReply::Refused { reason } => {
+                let err = PhoneRemovalError::classify(&reason);
+                if err == PhoneRemovalError::AlreadyGone {
+                    self.link.refresh();
+                }
+                Err(err)
+            }
+            _ => Err(PhoneRemovalError::Failed),
+        }
+    }
+
     fn device_action(&self, name: &str, action: DeviceAction) {
         orbist_trace::skip!("Forwards a device action to the local service, which records it");
         let fleet = self.fleet();
@@ -1981,16 +2004,17 @@ impl DeviceSource for Home {
                     );
                 }
             }
-            DeviceAction::Remove => {
-                let phone = self
+            DeviceAction::RemovePhone => {
+                if let Some((_, phone)) = self
                     .paired_phones()
                     .into_iter()
-                    .find(|(label, _)| label == name);
-                let request = match phone {
-                    Some((_, phone)) => LocalRequest::RemovePhone { device: phone.pin },
-                    None => LocalRequest::Revoke { node },
-                };
-                report(self.send(&request), "remove the device");
+                    .find(|(label, _)| label == name)
+                {
+                    report(
+                        self.send(&LocalRequest::RemovePhone { device: phone.pin }),
+                        "remove the phone",
+                    );
+                }
             }
             DeviceAction::Update => {
                 if matched.is_some_and(|device| !device.control_supported) {

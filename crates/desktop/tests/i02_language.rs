@@ -6,17 +6,6 @@ use orbist_desktop::fixture::FixtureWorkspace;
 use orbist_desktop::keys::{keycap_for, labelled};
 use orbist_desktop::locale::{LOCALES, choose, fill, shown};
 use orbist_desktop::pages::SettingsTab;
-use std::sync::{Mutex, PoisonError};
-
-static LOCALE_LOCK: Mutex<()> = Mutex::new(());
-
-struct ResetLocale;
-
-impl Drop for ResetLocale {
-    fn drop(&mut self) {
-        choose("English");
-    }
-}
 
 type LaidOut = [(String, gpui::Bounds<gpui::Pixels>)];
 
@@ -122,8 +111,7 @@ fn assert_locale_stage(items: &LaidOut, language: &str) {
 
 #[gpui::test]
 fn changing_the_language_translates_the_screen_and_comes_back(cx: &mut TestAppContext) {
-    let _lock = LOCALE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-    let _reset = ResetLocale;
+    let mut locale = common::LocaleGuard::choose("English");
     let (shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Appearance);
     assert_seen(cx, &["Back to the workspace", "Language: English"]);
     common::tab_to(cx, "Language: Change");
@@ -139,7 +127,7 @@ fn changing_the_language_translates_the_screen_and_comes_back(cx: &mut TestAppCo
     click(cx, "Size: 150%");
     let mut problems = Vec::new();
     for language in ["Deutsch", "العربية"] {
-        orbist_desktop::locale::choose(language);
+        locale.set(language);
         for tab in [
             SettingsTab::Intelligence,
             SettingsTab::Routing,
@@ -175,23 +163,21 @@ fn changing_the_language_translates_the_screen_and_comes_back(cx: &mut TestAppCo
             ));
         }
     }
-    orbist_desktop::locale::choose("English");
+    locale.set("English");
     assert!(problems.is_empty(), "{problems:#?}");
 
     let (_shell, cx) = open(cx, FixtureWorkspace::every_state());
     click(cx, "Cloud · Codex");
     for &(language, _) in LOCALES {
-        choose(language);
+        locale.set(language);
         let items = laid_out(cx);
         assert_locale_stage(&items, language);
     }
-    choose("English");
 }
 
 #[gpui::test]
 fn typed_error_reasons_render_in_german(cx: &mut TestAppContext) {
-    let _lock = LOCALE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-    let _reset = ResetLocale;
+    let mut locale = common::LocaleGuard::choose("English");
     let workspace = FixtureWorkspace::every_state();
     workspace.settings_data.expire_account("Claude", "Personal");
     workspace
@@ -205,7 +191,7 @@ fn typed_error_reasons_render_in_german(cx: &mut TestAppContext) {
             }),
         })));
     let (shell, cx) = open_settings(cx, workspace, SettingsTab::Runbooks);
-    choose("Deutsch");
+    locale.set("Deutsch");
     click(cx, "Ordner öffnen");
     assert_seen(
         cx,

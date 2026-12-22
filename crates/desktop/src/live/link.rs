@@ -1617,6 +1617,11 @@ impl Link {
             .map_err(|error| error.to_string())
     }
 
+    pub(super) fn refresh(&self) {
+        orbist_trace::skip!("Signals the link worker to re-sync device state");
+        let _ = self.jobs.send(Job::Changed);
+    }
+
     pub(super) fn unsent(&self) -> Option<(String, String)> {
         queue(&self.outbox)
             .failed()

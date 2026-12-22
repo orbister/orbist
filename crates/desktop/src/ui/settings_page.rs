@@ -100,41 +100,43 @@ fn child_entry(
         Crumb::Named(parent) => parent,
         Crumb::Detail => "Settings",
     });
-    button(
-        gpui::SharedString::from(format!("child-{name}")),
-        tr!("{section}: {name}", section = parent, name = name),
+    let id = gpui::SharedString::from(format!("child-{name}"));
+    super::settings_scroll::reveal_tab_stop(
+        button(
+            id.clone(),
+            tr!("{section}: {name}", section = parent, name = name),
+        )
+        .role(Role::Tab)
+        .aria_selected(current)
+        .justify_start()
+        .min_h(px(30.0))
+        .py(px(2.0))
+        .pl(px(35.0))
+        .pr(px(10.0))
+        .rounded(px(8.0))
+        .text_size(size_of(13.0))
+        .text_color(if current {
+            theme::text()
+        } else {
+            theme::quiet()
+        })
+        .bg(if current {
+            theme::raised()
+        } else {
+            theme::clear()
+        })
+        .children(current.then(|| dot(theme::accent(), 5.0)))
+        .child(div().min_w_0().child(name.to_owned()))
+        .on_action(cx.listener(move |shell, _: &super::Open, window, cx| {
+            shell.run_setting(&Intent::Open(child), window, cx);
+            cx.stop_propagation();
+        }))
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            shell.run_setting(&Intent::Open(child), window, cx);
+        })),
+        id,
+        cx,
     )
-    .role(Role::Tab)
-    .aria_selected(current)
-    .justify_start()
-    .min_h(px(30.0))
-    .py(px(2.0))
-    .pl(px(35.0))
-    .pr(px(10.0))
-    .rounded(px(8.0))
-    .text_size(size_of(13.0))
-    .text_color(if current {
-        theme::text()
-    } else {
-        theme::quiet()
-    })
-    .bg(if current {
-        theme::raised()
-    } else {
-        theme::clear()
-    })
-    .children(current.then(|| dot(theme::accent(), 5.0)))
-    .child(div().min_w_0().child(name.to_owned()))
-    .focusable()
-    .tab_stop(true)
-    .focus(|style| style.border_2().border_color(theme::accent()))
-    .on_action(cx.listener(move |shell, _: &super::Open, window, cx| {
-        shell.run_setting(&Intent::Open(child), window, cx);
-        cx.stop_propagation();
-    }))
-    .on_click(cx.listener(move |shell, _, window, cx| {
-        shell.run_setting(&Intent::Open(child), window, cx);
-    }))
     .into_any_element()
 }
 
@@ -152,47 +154,48 @@ fn navigation_entries(
         .map_or(SettingsTab::General, |(_, target)| *target);
     let current = target == open;
     let inside = target == open.group();
-    let entry = button(tab, crate::locale::shown(tab))
-        .role(Role::Tab)
-        .aria_selected(current)
-        .justify_start()
-        .min_h(px(34.0))
-        .py(px(2.0))
-        .px(px(10.0))
-        .rounded(px(8.0))
-        .text_size(size_of(13.5))
-        .text_color(if inside {
-            theme::text()
-        } else {
-            theme::quiet()
-        })
-        .bg(if current {
-            theme::raised()
-        } else {
-            theme::clear()
-        })
-        .child(icon(
-            glyph,
-            15.0,
-            if current {
-                theme::accent()
+    let entry = super::settings_scroll::reveal_tab_stop(
+        button(tab, crate::locale::shown(tab))
+            .role(Role::Tab)
+            .aria_selected(current)
+            .justify_start()
+            .min_h(px(34.0))
+            .py(px(2.0))
+            .px(px(10.0))
+            .rounded(px(8.0))
+            .text_size(size_of(13.5))
+            .text_color(if inside {
+                theme::text()
             } else {
                 theme::quiet()
-            },
-        ))
-        .child(div().min_w_0().child(crate::locale::shown(tab)))
-        .children((tab == "Devices").then(|| dot(theme::ember(), 6.0)))
-        .focusable()
-        .tab_stop(true)
-        .focus(|style| style.border_2().border_color(theme::accent()))
-        .on_action(cx.listener(move |shell, _: &super::Open, window, cx| {
-            shell.run_setting(&Intent::Open(target), window, cx);
-            cx.stop_propagation();
-        }))
-        .on_click(cx.listener(move |shell, _, window, cx| {
-            shell.run_setting(&Intent::Open(target), window, cx);
-        }))
-        .into_any_element();
+            })
+            .bg(if current {
+                theme::raised()
+            } else {
+                theme::clear()
+            })
+            .child(icon(
+                glyph,
+                15.0,
+                if current {
+                    theme::accent()
+                } else {
+                    theme::quiet()
+                },
+            ))
+            .child(div().min_w_0().child(crate::locale::shown(tab)))
+            .children((tab == "Devices").then(|| dot(theme::ember(), 6.0)))
+            .on_action(cx.listener(move |shell, _: &super::Open, window, cx| {
+                shell.run_setting(&Intent::Open(target), window, cx);
+                cx.stop_propagation();
+            }))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.run_setting(&Intent::Open(target), window, cx);
+            })),
+        tab,
+        cx,
+    )
+    .into_any_element();
     let mut entries = vec![entry];
     if inside && target != SettingsTab::Intelligence {
         for child in target.children() {
@@ -207,6 +210,36 @@ fn navigation_entries(
         }
     }
     entries
+}
+
+fn search_field(shell: &Shell) -> AnyElement {
+    orbist_trace::skip!("Renders the settings navigation search input");
+    control(
+        tr!("Find a setting"),
+        Role::SearchInput,
+        tr!("Find a setting"),
+    )
+    .w_full()
+    .flex()
+    .items_center()
+    .gap(px(8.0))
+    .min_h(px(34.0))
+    .px(px(10.0))
+    .rounded(px(8.0))
+    .border_1()
+    .border_color(theme::hairline_strong())
+    .bg(theme::surface())
+    .child(glyph("search", 14.0, theme::quiet()))
+    .child(
+        div().flex_1().min_w_0().child(
+            gpui_component::input::Input::new(&shell.forms.settings_search).appearance(false),
+        ),
+    )
+    .child(keycap("/"))
+    .child(super::settings_scroll::reveal_input(
+        shell.forms.settings_search.clone(),
+    ))
+    .into_any_element()
 }
 
 fn navigation(shell: &Shell, title: &str, narrow: bool, cx: &mut Context<Shell>) -> AnyElement {
@@ -286,7 +319,7 @@ fn navigation(shell: &Shell, title: &str, narrow: bool, cx: &mut Context<Shell>)
         .flex()
         .flex_col()
         .gap(px(12.0))
-        .child(boards::field(tr!("Find a setting"), &shell.forms.settings_search).w_full())
+        .child(search_field(shell))
         .children(no_matches.then(|| boards::quiet(tr!("No matching pages. Try another search."))))
         .child(groups)
         .into_any_element()
@@ -602,22 +635,21 @@ fn talk_row() -> gpui::Stateful<gpui::Div> {
 }
 
 fn key_control(
+    id: impl Into<gpui::ElementId>,
     control: gpui::Stateful<gpui::Div>,
-    cx: &Context<Shell>,
+    cx: &mut Context<Shell>,
     activate: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + Copy + 'static,
 ) -> gpui::Stateful<gpui::Div> {
     orbist_trace::skip!("Keyboard and pointer share an activation handler");
-    control
-        .focusable()
-        .tab_stop(true)
-        .focus(|style| style.border_2().border_color(theme::accent()))
+    let control = control
         .on_action(cx.listener(move |shell, _: &super::Open, window, cx| {
             activate(shell, window, cx);
             cx.stop_propagation();
         }))
         .on_click(cx.listener(move |shell, _, window, cx| {
             activate(shell, window, cx);
-        }))
+        }));
+    super::settings_scroll::reveal_tab_stop(control, id, cx)
 }
 
 fn key_actions(shell: &Shell, command: Command, cx: &mut Context<Shell>) -> gpui::Div {
@@ -646,6 +678,7 @@ fn key_actions(shell: &Shell, command: Command, cx: &mut Context<Shell>) -> gpui
         .pr(px(16.0))
         .pb(px(10.0))
         .child(key_control(
+            ("record", command as usize),
             act("record", tr!("Record"))
                 .border_color(theme::accent())
                 .bg(theme::accent().opacity(0.1))
@@ -662,6 +695,7 @@ fn key_actions(shell: &Shell, command: Command, cx: &mut Context<Shell>) -> gpui
             },
         ))
         .child(key_control(
+            ("remove", command as usize),
             act("remove", tr!("Remove")).child(tr!("Remove").to_owned()),
             cx,
             move |shell, window, cx| {
@@ -669,6 +703,7 @@ fn key_actions(shell: &Shell, command: Command, cx: &mut Context<Shell>) -> gpui
             },
         ))
         .child(key_control(
+            ("reset", command as usize),
             act("reset", tr!("Reset")).child(tr!("Reset").to_owned()),
             cx,
             move |shell, window, cx| {
@@ -721,14 +756,19 @@ fn key_row(shell: &Shell, command: Command, cx: &mut Context<Shell>) -> gpui::Di
             .then(|| dot(theme::accent(), 5.0)),
     )
     .child(super::common::full_keycap(cap));
-    let row = key_control(row, cx, move |shell, _, cx| {
-        shell.collision = None;
-        shell.key_test_mode = false;
-        shell.key_test_result = None;
-        shell.recording = None;
-        shell.views.key_row = command;
-        cx.notify();
-    });
+    let row = key_control(
+        ("binding", command as usize),
+        row,
+        cx,
+        move |shell, _, cx| {
+            shell.collision = None;
+            shell.key_test_mode = false;
+            shell.key_test_result = None;
+            shell.recording = None;
+            shell.views.key_row = command;
+            cx.notify();
+        },
+    );
     div()
         .flex()
         .flex_col()
@@ -783,6 +823,7 @@ fn key_tools(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Div {
         )
         .child(div().flex_1())
         .child(key_control(
+            "test-keys",
             button("test-keys", tr!("Test shortcuts")).child(tr!("Test shortcuts")),
             cx,
             Shell::start_key_test,
@@ -809,7 +850,7 @@ fn keyboard_filter(shell: &Shell, cx: &Context<Shell>) -> (String, bool) {
     (query, talk_matches)
 }
 
-fn key_collision(shell: &Shell, cx: &Context<Shell>) -> Option<gpui::Div> {
+fn key_collision(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Div> {
     orbist_trace::skip!("Render private shortcut conflict and optional reassignment");
     let (command, stroke, owner) = shell.collision.as_ref()?;
     let name = owner
@@ -835,6 +876,7 @@ fn key_collision(shell: &Shell, cx: &Context<Shell>) -> Option<gpui::Div> {
             .children(owner.map(|_| {
                 let label = tr!("Reassign to {action}", action = command.name());
                 key_control(
+                    "reassign",
                     button("reassign", label.clone())
                         .child(label)
                         .text_size(size_of(13.0))
@@ -955,7 +997,7 @@ fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
-fn header(shell: &Shell, cx: &mut Context<Shell>) -> TitleBar {
+fn header(cx: &mut Context<Shell>) -> TitleBar {
     orbist_trace::skip!("Title bar displays the selected target");
     TitleBar::new().h(px(40.0)).pl(px(14.0)).child(
         div()
@@ -977,7 +1019,6 @@ fn header(shell: &Shell, cx: &mut Context<Shell>) -> TitleBar {
             )
             .w_full()
             .child(div().flex_1())
-            .children(super::device_scope::picker(shell, cx))
             .child(div().text_size(size_of(13.0)).child(tr!("Settings")))
             .child(
                 button("close-settings", shell.keymap.label(Command::Dismiss))
@@ -1346,8 +1387,9 @@ fn heading_of(head: Head, tab: SettingsTab, cx: &mut Context<Shell>) -> gpui::Di
 
 pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Settings render only reads current controls");
+    super::settings_scroll::begin_page(shell.pages.tab, cx);
     let narrow = window.viewport_size().width < px(900.0);
-    let drawn = if shell.remote_scope() {
+    let drawn = if shell.remote_only_unavailable() {
         Some((Head::new(super::device_scope::title(shell), ""), Vec::new()))
     } else {
         boards::view(shell, &shell.pages, window, cx)
@@ -1373,6 +1415,17 @@ pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyE
         SettingsTab::PersonalCloud | SettingsTab::DeviceHealth(_) => 16.0,
         _ => 28.0,
     };
+    let mut body = body;
+    if let Some(group) = super::device_scope::banner(shell, cx) {
+        if matches!(
+            shell.pages.tab,
+            SettingsTab::Secrets | SettingsTab::Models | SettingsTab::Usage | SettingsTab::Limits
+        ) {
+            body.insert(0, group);
+        } else {
+            body.push(group);
+        }
+    }
     let content = div()
         .flex()
         .flex_col()
@@ -1386,17 +1439,16 @@ pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyE
             content.debug_selector(|| "settings-column".to_owned())
         })
         .child(heading_of(head, shell.pages.tab, cx))
-        .children(super::device_scope::banner(shell, cx))
         .children(body);
     let dialog = (shell.pages.tab == SettingsTab::Devices)
         .then(|| boards::phone_dialog(shell, cx))
         .flatten();
-    div()
+    let element = div()
         .size_full()
         .relative()
         .flex()
         .flex_col()
-        .child(header(shell, cx))
+        .child(header(cx))
         .children(shell.update_banner(cx))
         .child(
             div()
@@ -1405,16 +1457,23 @@ pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyE
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .flex()
-                .when(narrow, |body| body.flex_col().justify_start())
-                .when(!narrow, gpui::Styled::justify_center)
-                .items_start()
-                .gap(px(40.0))
-                .py(px(32.0))
-                .child(navigation(shell, &title, narrow, cx))
-                .child(content),
+                .child(super::settings_scroll::reveal_host(
+                    shell.settings_scroll.clone(),
+                    shell.settings_reveal.clone(),
+                    div()
+                        .w_full()
+                        .flex()
+                        .when(narrow, |body| body.flex_col().justify_start())
+                        .when(!narrow, gpui::Styled::justify_center)
+                        .items_start()
+                        .gap(px(40.0))
+                        .py(px(32.0))
+                        .child(navigation(shell, &title, narrow, cx))
+                        .child(content),
+                )),
         )
-        .children(super::device_scope::menu(shell, cx))
         .children(dialog)
-        .into_any_element()
+        .into_any_element();
+    super::settings_scroll::end_page(cx);
+    element
 }

@@ -462,6 +462,9 @@ pub enum LocalRequest {
         node: String,
         enabled: bool,
     },
+    RetryMachineSettings {
+        node: String,
+    },
     PreviewImportHome {
         source: String,
         local: bool,

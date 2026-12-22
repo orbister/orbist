@@ -4,7 +4,6 @@ use common::{assert_seen, click, open_settings, show_settings};
 use gpui::TestAppContext;
 use orbist_desktop::deck::CardSize;
 use orbist_desktop::fixture::FixtureWorkspace;
-use orbist_desktop::locale;
 use orbist_desktop::model::Workspace;
 use orbist_desktop::pages::SettingsTab;
 use orbist_desktop::theme;
@@ -392,6 +391,7 @@ fn assert_dictation_rows_fit(
 
 #[gpui::test]
 fn appearance_and_general_fit_long_locale_and_150_scale(cx: &mut TestAppContext) {
+    let _locale = common::LocaleGuard::choose("Deutsch");
     let workspace = FixtureWorkspace::crowded();
     let mut appearance = workspace.sources().appearance();
     "Deutsch".clone_into(&mut appearance.language);
@@ -451,6 +451,6 @@ fn appearance_and_general_fit_long_locale_and_150_scale(cx: &mut TestAppContext)
         "redundant retention value should not render beside the segmented control"
     );
 
-    locale::choose("English");
+    drop(_locale);
     theme::set_light(false);
 }

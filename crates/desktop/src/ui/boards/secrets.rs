@@ -322,6 +322,13 @@ fn history(confirm: Option<bool>, board: &SecretBoard, cx: &mut Context<Shell>) 
 
 pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     orbist_trace::skip!("Render only access metadata");
+    let head = Head::new(
+        tr!("Secrets"),
+        tr!("Keys and sign-ins, kept in the keyring and lent for one task."),
+    );
+    if shell.remote_scope() {
+        return (head, Vec::new());
+    }
     let board = shell.sources().secrets();
     let open: Vec<_> = board
         .secrets
@@ -384,10 +391,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
             .child(outline(tr!("Move"), tr!("Move"), move_intent, cx)),
     );
     (
-        Head::new(
-            tr!("Secrets"),
-            tr!("Keys and sign-ins, kept in the keyring and lent for one task."),
-        ),
+        head,
         vec![
             keyring(&board, cx),
             super::quiet(shell.pages.vault_notice.clone().unwrap_or_default()).into_any_element(),

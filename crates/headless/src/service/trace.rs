@@ -127,6 +127,7 @@ macro_rules! operation_only {
             | Request::EditMachineSetting { .. }
             | Request::ResolveSettingConflict { .. }
             | Request::SetStandaloneHomes { .. }
+            | Request::RetryMachineSettings { .. }
             | Request::PreviewImportHome { .. }
             | Request::ImportHome { .. }
             | Request::CorrectInventory { .. }
@@ -243,6 +244,8 @@ fn maintain_action(action: &Action) -> &'static str {
         Action::Sleep => "sleep",
         Action::Wake => "wake",
         Action::LimitConcurrency(_) => "limit_concurrency",
+        Action::Drain => "drain",
+        Action::Resume => "resume",
         Action::Reclaim(_) => "reclaim",
     }
 }

@@ -579,11 +579,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     </nav>
     <div class="settings-main">
       <header>
-        <label id="device-picker" style="float:right" hidden>
-          <select id="device-target" class="button" aria-label="Device"></select>
-        </label>
         <nav class="eyebrow crumbs" id="settings-eyebrow" aria-label="Settings path">Settings</nav>
-        <div id="device-banner" role="status" hidden></div>
         <h1 id="settings-title" tabindex="-1">General</h1>
         <p class="muted" id="settings-lede"></p>
       </header>
@@ -614,6 +610,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           </div>
         </section>
       </div>
+      <section id="computer-group" class="settings-section panel pad" hidden>
+        <label id="device-picker" style="float:right" hidden>
+          <select id="device-target" class="button" aria-label="Device"></select>
+        </label>
+        <div id="device-banner" role="status"></div>
+      </section>
       <div id="devices-page" hidden>
       <section class="settings-section" id="first-mates" aria-labelledby="first-mates-title">
         <header class="section-head row spread wrap"><h2 id="first-mates-title">Your first mates</h2></header>
@@ -1168,15 +1170,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       secrets: [["Credential reference", "Automatic", selectedComputer ? "system-codex" : "OpenRouter"]],
       observe: [["Health readings in trace", "Normal", "Quiet"]]
     };
-    const scoped = id in controls && computers.length >= 2;
-    $("device-picker").hidden = $("device-banner").hidden = !scoped;
+    const scoped = id in controls;
+    $("computer-group").hidden = !scoped;
+    $("device-picker").hidden = !scoped || computers.length < 2;
     if (!scoped) return;
     const target = computers[selectedComputer];
     $("device-target").innerHTML = computers.map((d,i) =>
       `<option value="${i}" ${i === selectedComputer ? "selected" : ""}>● ${d.name}${d.offline ? " · Offline" : ""}</option>`).join("");
     $("device-target").onchange = event => { selectedComputer = Number(event.target.value); renderSettings(); };
     const pending = target.applied !== target.revision ? ` · Pending rev ${target.revision} · applies when ${target.name} reconnects` : "";
-    $("device-banner").textContent = "Editing " + target.name + (target.offline ? " · Stale · last contact 15 min ago" : "") + pending;
+    $("device-banner").textContent = (computers.length < 2 ? "On this computer" : "On " + target.name) + (target.offline ? " · Stale · last contact 15 min ago" : "") + pending;
     if (id === "observe") $("device-banner").append(" · " + [6020, 12940, 3850][selectedComputer] + " MiB free");
     if (id === "secrets") $("device-banner").append(selectedComputer ? " · system-codex available · system-claude and system-agy missing" : " · OpenRouter available · Grok and Kimi Code missing");
     for (const [key, first, second] of controls[id]) {
@@ -1198,6 +1201,22 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         renderScope(id);
       };
       $("device-banner").append(" ", edit);
+      const shared = selectedComputer ? computers[0].values[key] ?? first : first;
+      if (["Tool prompts", "MCP", "Credential reference", "Routing"].includes(key) && desired && desired !== shared) {
+        const reset = document.createElement("button");
+        reset.className = "button";
+        reset.textContent = "Reset to shared";
+        reset.onclick = () => {
+          target.desired[key] = shared;
+          target.revision++;
+          if (!target.offline) {
+            target.values[key] = shared;
+            target.applied = target.revision;
+          }
+          renderScope(id);
+        };
+        $("device-banner").append(" · shared " + shared + " ", reset);
+      }
     }
   }
   function filterSettingsPages() {
@@ -1230,7 +1249,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("settings-title").textContent = title;
     $("settings-lede").textContent = lede;
     $("devices-page").hidden = id !== "devices";
-    if (!$("device-picker").hidden && selectedComputer !== 0) {
+    if (["models", "usage", "limits", "secrets", "intelligence"].includes(id) && selectedComputer !== 0) {
       const target = computers[selectedComputer];
       const pane = $("settings-page");
       pane.replaceChildren();
@@ -2404,6 +2423,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           setting("check", "Configuration applied", item.revision < 18 ? "Revision 18 pending" : "Matches workspace template",
             `<span class="mono">rev ${item.revision}</span>`)}
       </div>
+      <div class="row wrap">
+        <button class="button" data-action="probe-device">Test connectivity</button>
+        <span id="probe-result" role="status"></span>
+        ${item.voteOnly ? "" : `<button class="button" data-action="drain-device">${item.draining ? "Resume" : "Drain"}</button>
+        <button class="button" data-action="review-device">Review removal</button>`}
+      </div>
       ${id === "studio" && !item.offline ? homeConfiguration() : ""}
       <h3>History</h3>
       <div class="panel">
@@ -2990,6 +3015,19 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     "unsent-copy": () => navigator.clipboard?.writeText(unsentWords),
     "unsent-discard": () => showService(""),
     close: () => overlay.close(), setup: openSetup, health: openHealth,
+    "probe-device": () => {
+      const item = deviceInfo(deviceId);
+      $("probe-result").textContent = item.name + (item.offline ? " · Offline" : " · Connected");
+    },
+    "review-device": () => previewRetirement(deviceId),
+    "drain-device": button => {
+      if (button.textContent !== "Confirm") { button.textContent = "Confirm"; return; }
+      state.retirement ||= {};
+      if (deviceInfo(deviceId).draining) delete state.retirement[deviceId];
+      else state.retirement[deviceId] = "draining";
+      save();
+      openHealth();
+    },
     "home-repair": button => reviewHome(button, 18), "home-rollback": button => reviewHome(button, 17),
     "home-cancel": () => openHealth(), "home-confirm": button => updateHome(Number(button.dataset.revision)),
     add: openAdd, board: openBoard, history: openHistory, settings: openSettings,

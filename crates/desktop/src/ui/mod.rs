@@ -17,6 +17,7 @@ mod provider;
 mod search_panel;
 mod settings_figures;
 mod settings_page;
+mod settings_scroll;
 mod stage;
 mod stages;
 pub mod startup;
@@ -238,6 +239,7 @@ pub struct Shell {
     selected_result: usize,
     results_scroll: ScrollHandle,
     settings_scroll: ScrollHandle,
+    settings_reveal: Rc<std::cell::Cell<bool>>,
     deck: Deck,
     reply: Entity<InputState>,
     pub(crate) collapsed_sides: [bool; 2],
@@ -409,6 +411,7 @@ impl Shell {
             selected_result: 0,
             results_scroll: ScrollHandle::new(),
             settings_scroll: ScrollHandle::new(),
+            settings_reveal: Rc::new(std::cell::Cell::new(false)),
             deck: Deck::default(),
             reply,
             recall: None,
@@ -887,6 +890,12 @@ impl Shell {
     }
 
     #[must_use]
+    pub fn settings_scroll_state(&self) -> (gpui::Point<gpui::Pixels>, gpui::Bounds<gpui::Pixels>) {
+        orbist_trace::skip!("Read-only viewport state for keyboard scroll tests");
+        (self.settings_scroll.offset(), self.settings_scroll.bounds())
+    }
+
+    #[must_use]
     pub fn selected_cloud_provider(&self) -> Option<&'static str> {
         orbist_trace::skip!("Reads selected cloud provider for the active mate");
         self.provider.selected_for(self.session.active())
@@ -1039,6 +1048,9 @@ impl Shell {
             return;
         }
         if let Some(overlay) = self.session.overlay() {
+            if *overlay == Overlay::Settings {
+                settings_scroll::clear_page(cx);
+            }
             orbist_trace::event!(
                 "desktop.overlay_dismissed",
                 "overlay": overlay.as_ref()
@@ -3679,6 +3691,7 @@ impl Shell {
             } else if self.key_cleaned_shown {
                 self.key_cleaned_notice = None;
             }
+            self.settings_scroll.set_offset(gpui::Point::default());
         }
         if let Intent::MediaForm(kind) = intent {
             if kind.is_none()
@@ -4030,6 +4043,50 @@ impl Shell {
         cx.notify();
     }
 
+    fn settings_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        stroke: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("Settings overlay key dispatch leaves scale tracing to run_setting");
+        if matches!(stroke, "tab" | "shift-tab") {
+            if event.keystroke.modifiers.shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            self.settings_reveal.set(true);
+            cx.stop_propagation();
+            return;
+        }
+        if self.pages.tab == SettingsTab::Devices
+            && matches!(stroke, ALLOW_DESKTOP_KEY | REFUSE_DESKTOP_KEY)
+        {
+            if !event.is_held
+                && let Some(request) = self.desktop_request.take()
+            {
+                self.run_setting(
+                    &Intent::DecideDesktop(request, stroke == ALLOW_DESKTOP_KEY),
+                    window,
+                    cx,
+                );
+            }
+            return;
+        }
+        if let Some(intent) = self.invite_intent(stroke) {
+            self.run_setting(&intent, window, cx);
+        } else {
+            let typing = event.prefer_character_input
+                || window
+                    .context_stack()
+                    .iter()
+                    .any(|context| context.contains("Input"));
+            self.settings_key(&event.keystroke.key, typing, window, cx);
+        }
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::skip!("Key dispatch leaves scale tracing to run_setting");
         let keystroke = &event.keystroke;
@@ -4070,33 +4127,7 @@ impl Shell {
             return;
         }
         if self.session.overlay() == Some(&Overlay::Settings) {
-            if matches!(stroke.as_str(), "tab" | "shift-tab") {
-                if keystroke.modifiers.shift {
-                    window.focus_prev(cx);
-                } else {
-                    window.focus_next(cx);
-                }
-                cx.stop_propagation();
-                return;
-            }
-            if self.pages.tab == SettingsTab::Devices
-                && matches!(stroke.as_str(), ALLOW_DESKTOP_KEY | REFUSE_DESKTOP_KEY)
-            {
-                if !event.is_held
-                    && let Some(request) = self.desktop_request.take()
-                {
-                    self.run_setting(
-                        &Intent::DecideDesktop(request, stroke == ALLOW_DESKTOP_KEY),
-                        window,
-                        cx,
-                    );
-                }
-                return;
-            }
-            match self.invite_intent(&stroke) {
-                Some(intent) => self.run_setting(&intent, window, cx),
-                None => self.settings_key(&keystroke.key, window, cx),
-            }
+            self.settings_key_down(event, &stroke, window, cx);
             return;
         }
         if !matches!(
