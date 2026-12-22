@@ -137,8 +137,8 @@ fn settings_tab(name: &str) -> Option<SettingsTab> {
         "settings-runbooks" => SettingsTab::Runbooks,
         "settings-automation" => SettingsTab::Automation,
         "settings-automation-rule" => SettingsTab::AutomationRule(0),
-        "settings-integrations" => SettingsTab::Integrations,
-        "settings-secrets" => SettingsTab::Secrets,
+        "settings-integrations" | "settings-integrations-long" => SettingsTab::Integrations,
+        "settings-secrets" | "settings-secrets-locked-long" => SettingsTab::Secrets,
         "settings-devices"
         | "settings-devices-long"
         | "settings-devices-de"
@@ -158,6 +158,7 @@ fn as_drawn(tab: SettingsTab) -> Option<Intent> {
     Some(match tab {
         SettingsTab::Intelligence => Intent::Menu("menu Codex · Work".to_owned()),
         SettingsTab::Integrations => Intent::ShowActions("GitHub".to_owned()),
+        SettingsTab::Secrets => Intent::Menu("replace-secret:NPM_TOKEN".to_owned()),
         _ => return None,
     })
 }
@@ -444,6 +445,24 @@ fn appearance_or_general_state(name: &str) -> Option<State> {
     })
 }
 
+fn prepare_connection_preview(name: &str, workspace: &FixtureWorkspace) {
+    orbist_trace::skip!("Configure the sample lock and locale for connection previews");
+    if name == "settings-secrets-locked-long" {
+        workspace.settings_data.lock_keyring();
+    }
+    if matches!(
+        name,
+        "settings-integrations-long" | "settings-secrets-locked-long"
+    ) {
+        use crate::sources::AppearanceSource;
+        let settings = &workspace.settings_data;
+        let mut appearance = settings.appearance();
+        "Deutsch".clone_into(&mut appearance.language);
+        appearance.scale = 150;
+        settings.set_appearance(appearance);
+    }
+}
+
 fn settings_state(name: &str) -> Option<State> {
     orbist_trace::skip!("Builds a static settings snapshot state");
     if let Some(state) = appearance_or_general_state(name) {
@@ -547,6 +566,7 @@ fn settings_state(name: &str) -> Option<State> {
                 shell.set_scale(crate::flows::Scale::Percent(150), window, cx);
             });
         }
+        prepare_connection_preview(name, &state.workspace);
         return Some(state);
     }
     None

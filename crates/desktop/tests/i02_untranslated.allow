@@ -8,7 +8,6 @@ zh-Hans,zh-Hant: Current page: {name}
 zh-Hans,zh-Hant: Device approval and revocation
 es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Device: {label} · Offline
 zh-Hans,zh-Hant: Disable
-es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: End access for {name}? Affected use: {use_note}
 es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Enter a secret name and value.
 es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Enter a service name.
 es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Estimated savings · last 30 days

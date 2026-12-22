@@ -115,6 +115,25 @@ def automation_preview(page):
     expect(page.locator("#automation-preview-result")).to_contain_text("No work will run")
 
 
+def connection_recovery(page):
+    page.click("#open-settings")
+    page.click('[data-settings-page="integrations"]')
+    page.click("#mcp-check")
+    expect(page.locator("#mcp-status")).to_contain_text("Executable missing")
+    page.click("#mcp-reconnect")
+    expect(page.locator("#mcp-status")).to_contain_text("authenticate again")
+    page.click('[data-settings-page="secrets"]')
+    expect(page.get_by_text("Expiry unknown", exact=False).first).to_be_visible()
+    page.click("#secret-replace")
+    expect(page.locator("#secret-rotation")).to_contain_text("Affected use: sample task")
+    expect(page.locator("#secret-rotation input")).to_have_count(0)
+    page.click("#rotation-cancel")
+    expect(page.locator("#secret-rotation")).to_be_hidden()
+    page.click("#secret-replace")
+    page.click("#rotation-confirm")
+    expect(page.locator("#secret-status")).to_contain_text("Credential replaced")
+
+
 def secret_confirmation(page):
     page.click("#open-settings")
     page.click('[data-settings-page="secrets"]')
@@ -485,7 +504,7 @@ def store_recovery(page):
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=which("chromium"))
-        for journey in (settings_navigation, narrow_navigation_real_fonts, settings_search, keyboard_search, appearance_preview, automation_preview, secret_confirmation, unavailable_remote_pages, composer_placement, device_scope, updates, keyboard, legacy, managed_limits, configuration, preferences, move, stop, devices, approval, participation, store_recovery):
+        for journey in (settings_navigation, narrow_navigation_real_fonts, settings_search, keyboard_search, appearance_preview, automation_preview, connection_recovery, secret_confirmation, unavailable_remote_pages, composer_placement, device_scope, updates, keyboard, legacy, managed_limits, configuration, preferences, move, stop, devices, approval, participation, store_recovery):
             errors = []
             page = start(browser, errors)
             try:

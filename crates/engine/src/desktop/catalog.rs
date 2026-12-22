@@ -352,7 +352,15 @@ pub(super) struct Ledger {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SecretUse {
+    Unused,
+    Task { harness: String, task: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Secret {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<SecretUse>,
     pub name: String,
     pub use_note: String,
     pub protected: bool,

@@ -113,11 +113,11 @@ Usage & costs leads with dated usage for today and the last seven UTC days, show
 
 Automation preview shows the next three scheduled occurrences in the configured time zone without running or saving the draft.
 
-Integrations names each service health state in text as well as with a status mark.
+Integrations names each service health state in text as well as with a status mark. Keep the account, target and recovery action together. A configured MCP command can still lack an executable on this computer. Keep the counter, menu and disclosure together on the right, with the target below the name.
 
 Appearance leads with a preview using the current theme, typography, scale and density, alongside explicit Undo and Restore defaults actions (preserving language, sound and unrelated preferences). Built-in theme tiles (Dark, Light, Tokyo Night, Dracula, Catppuccin Mocha) draw directly from the unified palette table; custom themes in `~/Orbist/themes/<name>.toml` reload live and fall back to Dark with an inline error when invalid. "Make my own" opens the inline theme builder with live preview, WCAG AA contrast gating, Open themes folder, Duplicate/Delete, and "Ask a crewmate to edit this theme" (with an explicit notice when no account is connected).
 
-Secrets shows affected use and asks for confirmation before ending access.
+Secrets shows local availability and expiry beside each reference. Say “Expiry unknown” when the store has no date. While locked, show metadata and Check again. Hide credential actions and entry forms. Keep Check and Copy hidden for unavailable references. Opening Replace focuses the masked input for keyboard use. Show affected use before replacement or revocation. Keep replacement entry masked and separate from the add form. Clear it on cancel, success or target change. Use a closed amber padlock while locked and an open accent padlock when unlocked. Omit empty notices.
 
 Keyboard settings filter shortcut names and current bindings as the user types; a no-match state suggests another search. Test shortcuts reports the action for one keystroke without running it. Name the conflicting action inline and require explicit reassignment. Talk and Abandon stay reserved.
 

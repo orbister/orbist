@@ -204,8 +204,34 @@ impl DeviceVault {
             }
         }
         for name in names {
-            if let Some(value) = self.load(&name)? {
-                Scrubber::protect(&value);
+            let record = self.storage(&name)?;
+            if matches!(record.authority, Authority::Removing) {
+                if self.finish_remove(&name, &record).is_err() {
+                    orbist_trace::event!("vault.inactive_cleanup_pending");
+                }
+                continue;
+            }
+            match self.load_locked(&name, &record) {
+                Ok(Some(value)) => Scrubber::protect(&value),
+                Ok(None) => {}
+                Err(error) if record.headless(&error) => continue,
+                Err(error) => return Err(error),
+            }
+            let (inactive, primary) = startup_cleanup(&record.authority, record.pending_native);
+            if !inactive {
+                continue;
+            }
+            if !record.store.synced() {
+                orbist_trace::event!("vault.marker_sync_pending");
+                continue;
+            }
+            if !self.cleanup_inactive(&record.inactive()) || !primary {
+                continue;
+            }
+            if self.cleanup_inactive(&record.entry)
+                && record.store.write(&record.source, b"sealed").is_err()
+            {
+                orbist_trace::event!("vault.marker_sync_pending");
             }
         }
         Ok(())
@@ -216,6 +242,7 @@ impl DeviceVault {
     }
 
     fn storage(&self, name: &str) -> Result<Record, VaultError> {
+        orbist_trace::skip!("Credential slots are local vault metadata");
         let simple = !name.is_empty()
             && name.len() <= 128
             && !name.starts_with('.')
@@ -228,19 +255,23 @@ impl DeviceVault {
         let store = Store::open(&self.folder)?;
         let file = format!(".sealed-{name}");
         let source = format!(".source-{name}");
-        let entry = self.entry(name);
+        let mut entry = self.entry(name);
         let legacy = store.read_value(name, 64 * 1024)?;
         let marker = store.read_value(&source, 6)?;
         let sealed = store.read_value(&file, MAX_SEALED)?;
         let authority = match (marker.as_deref().map(Vec::as_slice), sealed) {
-            (Some(b"native"), stale) => {
+            (Some(b"remove"), _) => Authority::Removing,
+            (Some(b"native" | b"other"), stale) => {
                 if let Some(mut bytes) = stale {
                     sealed::open(&store.master(false)?, &entry, &mut bytes)?;
                     store.remove(&file)?;
                 }
+                if marker.as_deref().map(Vec::as_slice) == Some(b"other") {
+                    entry.insert(0, '.');
+                }
                 Authority::Native
             }
-            (None | Some(b"sealed"), Some(mut bytes)) => {
+            (None | Some(b"sealed" | b"staged"), Some(mut bytes)) => {
                 let value = sealed::open(&store.master(false)?, &entry, &mut bytes)?;
                 if marker.is_none() {
                     store.write(&source, b"sealed")?;
@@ -256,6 +287,7 @@ impl DeviceVault {
             source,
             entry,
             legacy,
+            pending_native: marker.as_deref().map(Vec::as_slice) == Some(b"staged"),
             authority,
         })
     }
@@ -265,6 +297,7 @@ enum Authority {
     Unmarked,
     Native,
     Sealed(Option<SecretString>),
+    Removing,
 }
 
 struct Record {
@@ -273,12 +306,87 @@ struct Record {
     source: String,
     entry: String,
     legacy: Option<secrecy::zeroize::Zeroizing<Vec<u8>>>,
+    pending_native: bool,
     authority: Authority,
 }
 
+fn next_slot(alternate: bool) -> &'static [u8] {
+    orbist_trace::skip!("Select the inactive keyring slot without exposing names");
+    if alternate { b"native" } else { b"other" }
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn replacement_switches_slots() {
+    orbist_trace::skip!("Bounded proof of vault slot selection");
+    let alternate: bool = kani::any();
+    let marker = next_slot(alternate);
+    assert_eq!(marker == b"other", !alternate);
+    assert_eq!(marker == b"native", alternate);
+}
+
+fn startup_cleanup(authority: &Authority, pending_native: bool) -> (bool, bool) {
+    orbist_trace::skip!("Only inactive slots can be discarded during startup");
+    match authority {
+        Authority::Native => (true, false),
+        Authority::Sealed(_) => (pending_native, pending_native),
+        Authority::Unmarked | Authority::Removing => (false, false),
+    }
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn startup_preserves_authoritative_slots() {
+    orbist_trace::skip!("Bounded proof over vault authority and pending writes");
+    let pending: bool = kani::any();
+    assert_eq!(startup_cleanup(&Authority::Native, pending), (true, false));
+    assert_eq!(
+        startup_cleanup(&Authority::Unmarked, pending),
+        (false, false)
+    );
+    assert_eq!(
+        startup_cleanup(&Authority::Removing, pending),
+        (false, false)
+    );
+    assert_eq!(
+        startup_cleanup(&Authority::Sealed(None), pending),
+        (pending, pending)
+    );
+}
+
+fn can_remove_offline(sealed: bool, pending_native: bool) -> bool {
+    orbist_trace::skip!("Revocation must wait for a potentially occupied keyring slot");
+    sealed && !pending_native
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn offline_revocation_requires_sealed_only() {
+    orbist_trace::skip!("Bounded proof over vault storage states");
+    let sealed: bool = kani::any();
+    let pending: bool = kani::any();
+    if can_remove_offline(sealed, pending) {
+        assert!(sealed);
+        assert!(!pending);
+    }
+}
+
 impl Record {
+    fn inactive(&self) -> String {
+        orbist_trace::skip!("Slot identifiers stay private to the keyring");
+        self.entry
+            .strip_prefix('.')
+            .map_or_else(|| format!(".{}", self.entry), str::to_owned)
+    }
+
     fn headless(&self, error: &VaultError) -> bool {
-        error.0 == OFFLINE && !matches!(self.authority, Authority::Native) && self.legacy.is_none()
+        let headless = error.0 == OFFLINE
+            && !matches!(self.authority, Authority::Native | Authority::Removing)
+            && self.legacy.is_none();
+        if headless {
+            orbist_trace::event!("vault.keyring_offline");
+        }
+        headless
     }
 
     fn mark_native(&self) -> Result<(), VaultError> {
@@ -289,7 +397,11 @@ impl Record {
     }
 
     fn write_sealed(&self, name: &str, value: &str) -> Result<(), VaultError> {
+        orbist_trace::skip!("Sealed values never enter traces");
         let bytes = sealed::seal(&self.store.master(true)?, &self.entry, value)?;
+        if matches!(self.authority, Authority::Sealed(_)) {
+            return self.store.commit(&self.file, &bytes).map(drop);
+        }
         self.store.write(&self.file, &bytes)?;
         self.store.write(&self.source, b"sealed")?;
         self.store.remove(name)
@@ -311,6 +423,11 @@ const MAX_SEALED: u64 = 64 * 1024 + 128;
 
 impl DeviceVault {
     fn load_locked(&self, name: &str, record: &Record) -> Result<Option<SecretString>, VaultError> {
+        orbist_trace::skip!("Legacy migration verifies credentials under the vault lock");
+        if matches!(record.authority, Authority::Removing) {
+            self.finish_remove(name, record)?;
+            return Ok(None);
+        }
         if let Authority::Sealed(secret) = &record.authority {
             if record.legacy.is_some() {
                 record.store.remove(name)?;
@@ -341,10 +458,68 @@ impl DeviceVault {
             super::spill::decode_key(value).map_err(unavailable)?;
         }
         let secret = SecretString::from(value);
-        self.keyring.store(&record.entry, &secret)?;
-        record.mark_native()?;
+        self.rotate(record, &secret)?;
         record.store.remove(name)?;
         Ok(Some(secret))
+    }
+
+    fn finish_remove(&self, name: &str, record: &Record) -> Result<(), VaultError> {
+        orbist_trace::skip!("Finish deleting revoked credential slots and metadata");
+        self.keyring
+            .remove(&record.inactive())
+            .and_then(|()| self.keyring.remove(&record.entry))?;
+        record.store.remove(name)?;
+        record.store.remove(&record.file)?;
+        record.store.remove(&record.source)
+    }
+
+    fn cleanup_inactive(&self, inactive: &str) -> bool {
+        if self.keyring.remove(inactive).is_err() {
+            orbist_trace::event!("vault.inactive_cleanup_pending");
+            return false;
+        }
+        true
+    }
+
+    fn rotate(&self, record: &Record, secret: &SecretString) -> Result<(), VaultError> {
+        orbist_trace::skip!("Only the verified slot becomes authoritative");
+        let candidate = record.inactive();
+        if matches!(record.authority, Authority::Sealed(_)) && !record.pending_native {
+            self.keyring.contains(&candidate)?;
+            record.store.write(&record.source, b"staged")?;
+        }
+        let marker = next_slot(record.entry.starts_with('.'));
+        let staged = self.keyring.store(&candidate, secret).and_then(|()| {
+            let value = self
+                .keyring
+                .load(&candidate)?
+                .ok_or_else(|| unavailable(()))?;
+            if value.expose_secret() != secret.expose_secret() {
+                return Err(unavailable(()));
+            }
+            record.store.commit(&record.source, marker)
+        });
+        match staged {
+            Ok(durable) => {
+                if !durable && !record.store.synced() {
+                    orbist_trace::event!("vault.marker_sync_pending");
+                    return Ok(());
+                }
+                self.cleanup_inactive(&record.entry);
+                if matches!(record.authority, Authority::Sealed(_))
+                    && record.store.remove(&record.file).is_err()
+                {
+                    orbist_trace::event!("vault.sealed_cleanup_pending");
+                }
+                Ok(())
+            }
+            Err(error) => {
+                if self.keyring.remove(&candidate).is_err() {
+                    orbist_trace::event!("vault.candidate_cleanup_pending");
+                }
+                Err(error)
+            }
+        }
     }
 
     fn store_locked(
@@ -369,7 +544,12 @@ impl DeviceVault {
 
 impl Vault for DeviceVault {
     fn contains(&self, name: &str) -> Result<bool, VaultError> {
+        orbist_trace::skip!("Availability checks never expose credential values");
         let record = self.storage(name)?;
+        if matches!(record.authority, Authority::Removing) {
+            self.finish_remove(name, &record)?;
+            return Ok(false);
+        }
         if let Authority::Sealed(secret) = &record.authority {
             return Ok(secret.is_some());
         }
@@ -394,7 +574,36 @@ impl Vault for DeviceVault {
         validate_plaintext(secret.expose_secret())?;
         orbist_trace::skip!("Protect the new credential before storage or use");
         Scrubber::protect(secret);
-        self.store_locked(name, &self.storage(name)?, secret)
+        let mut record = self.storage(name)?;
+        if matches!(record.authority, Authority::Removing) {
+            self.finish_remove(name, &record)?;
+            drop(record);
+            record = self.storage(name)?;
+        }
+        if record.legacy.is_some() {
+            self.load_locked(name, &record)?;
+            drop(record);
+            record = self.storage(name)?;
+        }
+        if matches!(record.authority, Authority::Unmarked) {
+            match self.keyring.contains(&record.entry) {
+                Ok(true) => {
+                    record.mark_native()?;
+                    return self.rotate(&record, secret);
+                }
+                Err(error) if record.headless(&error) => {
+                    return record.write_sealed(name, secret.expose_secret());
+                }
+                Err(error) => return Err(error),
+                Ok(false) => return self.store_locked(name, &record, secret),
+            }
+        }
+        match self.rotate(&record, secret) {
+            Err(error) if record.headless(&error) => {
+                record.write_sealed(name, secret.expose_secret())
+            }
+            result => result,
+        }
     }
 
     fn load(&self, name: &str) -> Result<Option<SecretString>, VaultError> {
@@ -415,7 +624,8 @@ impl Vault for DeviceVault {
         name: &str,
         create: &dyn Fn() -> Result<SecretString, VaultError>,
     ) -> Result<SecretString, VaultError> {
-        let record = self.storage(name)?;
+        let mut record = self.storage(name)?;
+        let removing = matches!(record.authority, Authority::Removing);
         let headless = match self.load_locked(name, &record) {
             Ok(Some(secret)) => {
                 Scrubber::protect(&secret);
@@ -425,6 +635,10 @@ impl Vault for DeviceVault {
             Err(error) if record.headless(&error) => true,
             Err(error) => return Err(error),
         };
+        if removing {
+            drop(record);
+            record = self.storage(name)?;
+        }
         if name == super::spill::KEY_NAME {
             match self
                 .folder
@@ -449,14 +663,27 @@ impl Vault for DeviceVault {
 
     fn remove(&self, name: &str) -> Result<(), VaultError> {
         let record = self.storage(name)?;
-        match self.keyring.remove(&record.entry) {
+        if matches!(record.authority, Authority::Removing) {
+            return self.finish_remove(name, &record);
+        }
+        orbist_trace::skip!("Remove both credential slots without recording identifiers");
+        match self
+            .keyring
+            .remove(&record.inactive())
+            .and_then(|()| self.keyring.remove(&record.entry))
+        {
             Ok(()) => {
+                record.store.write(&record.source, b"remove")?;
                 record.store.remove(name)?;
                 record.store.remove(&record.file)?;
                 record.store.remove(&record.source)
             }
             Err(error)
-                if error.0 == OFFLINE && matches!(record.authority, Authority::Sealed(_)) =>
+                if error.0 == OFFLINE
+                    && can_remove_offline(
+                        matches!(record.authority, Authority::Sealed(_)),
+                        record.pending_native,
+                    ) =>
             {
                 record.write_sealed(name, "")
             }

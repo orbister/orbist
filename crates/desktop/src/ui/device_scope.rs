@@ -128,6 +128,7 @@ impl Shell {
         for field in [
             &self.forms.api_key,
             &self.forms.secret_value,
+            &self.forms.replacement,
             &self.forms.search_api_key,
         ] {
             field.update(cx, |input, cx| input.set_value("", window, cx));
@@ -596,9 +597,69 @@ pub(in crate::ui) fn local_projects_permission_row(
     }
 }
 
+fn no_local_connection_settings(shell: &Shell) -> bool {
+    orbist_trace::skip!("Hide absent local connection controls without hiding failed writes");
+    if shell.scope.node.is_some() || shell.scope.write_failed {
+        return false;
+    }
+    let key = match shell.pages.tab {
+        SettingsTab::Secrets => SettingKey::Reference,
+        SettingsTab::Integrations => SettingKey::Mcp,
+        _ => return false,
+    };
+    let row = &shell.scope.view["settings"][format!("{key:?}")];
+    shell.scope.error.as_deref() == Some("unsupported")
+        || (shell.scope.error.is_none()
+            && shell
+                .scope
+                .config
+                .as_ref()
+                .is_some_and(|config| !config.failed && !config.pending())
+            && (!row["value"].is_string() || !row["winner"].is_string()))
+}
+
+fn device_error(
+    body: gpui::Div,
+    shell: &Shell,
+    message: &str,
+    cx: &mut Context<Shell>,
+) -> gpui::Div {
+    orbist_trace::skip!("Show recovery instructions without exposing device errors");
+    let message = if matches!(
+        shell.pages.tab,
+        SettingsTab::Secrets | SettingsTab::Integrations
+    ) {
+        if message == "unsupported" {
+            tr!("Update Orbist on this computer to change its settings here.")
+        } else {
+            tr!("Could not load settings. Check the connection and try again.")
+        }
+    } else {
+        label_for(message)
+    };
+    body.child(control("device-error", Role::Alert, message).child(message))
+        .child(super::settings_scroll::reveal_tab_stop(
+            button("retry-device-settings", tr!("Retry"))
+                .self_start()
+                .px(px(12.))
+                .py(px(6.))
+                .child(tr!("Retry"))
+                .on_action(cx.listener(|shell, _: &super::Open, _, cx| {
+                    shell.retry_device_settings(cx);
+                    cx.stop_propagation();
+                }))
+                .on_click(cx.listener(|shell, _, _, cx| shell.retry_device_settings(cx))),
+            "retry-device-settings",
+            cx,
+        ))
+}
+
 pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     orbist_trace::skip!("Display resolved rows without exposing local editors on another computer");
-    if title(shell).is_empty() || single_local_projects_row(shell) {
+    if title(shell).is_empty()
+        || single_local_projects_row(shell)
+        || no_local_connection_settings(shell)
+    {
         return None;
     }
     let choices = shell.choices();
@@ -646,20 +707,7 @@ pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
             .children(picker(shell, cx)),
     );
     if let Some(message) = &shell.scope.error {
-        let message = label_for(message);
-        body = body
-            .child(control("device-error", Role::Alert, message).child(message))
-            .child(super::settings_scroll::reveal_tab_stop(
-                button("retry-device-settings", tr!("Retry"))
-                    .child(tr!("Retry"))
-                    .on_action(cx.listener(|shell, _: &super::Open, _, cx| {
-                        shell.retry_device_settings(cx);
-                        cx.stop_propagation();
-                    }))
-                    .on_click(cx.listener(|shell, _, _, cx| shell.retry_device_settings(cx))),
-                "retry-device-settings",
-                cx,
-            ));
+        body = device_error(body, shell, message, cx);
     }
     if device.node.is_some()
         && matches!(
@@ -843,6 +891,16 @@ fn rows(shell: &Shell, device: &Choice, mut body: gpui::Div, cx: &mut Context<Sh
     let view = &shell.scope.view;
     let name = &device.name;
     for &key in scoped_keys(shell.pages.tab, device.node.is_some()) {
+        if matches!(key, SettingKey::Reference | SettingKey::Mcp)
+            && !view["settings"][format!("{key:?}")]["value"].is_string()
+        {
+            if device.node.is_some() {
+                body = body.child(tr!(
+                    "Update Orbist on this computer to change its settings here."
+                ));
+            }
+            continue;
+        }
         body = body.child(setting_row(key, view, cx));
     }
     if shell.pages.tab == SettingsTab::Secrets {
@@ -1047,18 +1105,27 @@ mod credential_tests {
                 for field in [
                     &shell.forms.api_key,
                     &shell.forms.secret_value,
+                    &shell.forms.replacement,
                     &shell.forms.search_api_key,
                 ] {
                     field.update(cx, |input, cx| input.set_value("sample-key", window, cx));
                 }
-                shell.clear_scoped_secrets(window, cx);
+                shell.pages.tab = SettingsTab::Secrets;
+                shell.select_scoped_device(Some(NodeKey("removed-worker".into())), window, cx);
+                assert!(shell.remote_scope());
+                assert!(shell.scope.config.is_none());
+                assert!(shell.scope.error.is_some());
+                assert!(banner(shell, cx).is_some());
                 for field in [
                     &shell.forms.api_key,
                     &shell.forms.secret_value,
+                    &shell.forms.replacement,
                     &shell.forms.search_api_key,
                 ] {
                     assert!(field.read(cx).value().is_empty());
                 }
+                shell.select_scoped_device(None, window, cx);
+                assert!(!shell.remote_scope());
             });
         });
     }

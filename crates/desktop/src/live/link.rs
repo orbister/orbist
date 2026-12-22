@@ -980,6 +980,7 @@ impl Worker {
                         | LocalRequest::SetIntegrationPolicy { .. }
                         | LocalRequest::CheckIntegration { .. }
                         | LocalRequest::StoreCredential { .. }
+                        | LocalRequest::ReplaceCredential { .. }
                         | LocalRequest::ConfigureAccount { .. }
                         | LocalRequest::PiKey { .. }
                         | LocalRequest::CustomEndpoint { .. }

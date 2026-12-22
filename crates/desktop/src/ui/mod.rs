@@ -2616,10 +2616,14 @@ impl Shell {
         self.pages.mcp_result = None;
         match self.sources().integration_request(request) {
             Ok(output) => {
-                self.pages.mcp_result = output;
+                self.pages.mcp_result =
+                    output.map(|text| orbist_engine::execution::Scrubber::machine_text(&text));
                 self.pages.menu = None;
             }
-            Err(error) => self.pages.settings_error = Some(error),
+            Err(error) => {
+                self.pages.settings_error =
+                    Some(orbist_engine::execution::Scrubber::machine_text(&error));
+            }
         }
         self.refresh(window, cx);
         true

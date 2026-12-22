@@ -335,6 +335,7 @@ fn secrets_are_references_and_rules_survive_a_restart() {
     let path = scratch("desktop-rules");
     let mut engine = home(&path);
     let secret = Secret {
+        usage: None,
         name: "DEPLOY_KEY".into(),
         use_note: "Deploys".into(),
         protected: true,

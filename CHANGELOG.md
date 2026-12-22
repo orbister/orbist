@@ -125,6 +125,10 @@
 
 ### Settings
 
+- Secrets shows a closed padlock while locked and translates usage details. Integrations keeps actions together at larger text sizes and translates built-in permissions.
+- Integrations distinguishes configured MCP commands from missing executables and offers connection checks and recovery.
+- Secrets shows local availability and asks for confirmation before replacing a credential. Locked storage hides credential actions. Replacing a key verifies the new keyring entry before switching, and End access refuses protected or changed references. Adding a duplicate name no longer replaces the saved value.
+
 #### Features
 
 - **Use the desktop app in twelve languages** — Choose English, Español, Tiếng Việt, 简体中文, 繁體中文, 日本語, 한국어, Français, Deutsch, Português (Brasil), Русский or العربية in Settings → Appearance. Arabic text displays, but the layout stays left to right.

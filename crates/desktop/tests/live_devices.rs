@@ -90,6 +90,13 @@ fn run_exchange(
 }
 
 fn enroll(served: &Served) -> (MemoryTransport, MemoryTransport, Device, NodeKey) {
+    enroll_at(served, Timestamp(now_ms()))
+}
+
+fn enroll_at(
+    served: &Served,
+    studio_seen: Timestamp,
+) -> (MemoryTransport, MemoryTransport, Device, NodeKey) {
     served.seed(move |coordinator| {
         let scrubber =
             Scrubber::new([SecretString::from("unused-secret".to_owned())]).expect("scrubber");
@@ -128,7 +135,7 @@ fn enroll(served: &Served) -> (MemoryTransport, MemoryTransport, Device, NodeKey
             &home_transport,
             &mut studio,
             &studio_transport,
-            Timestamp(now),
+            studio_seen,
         );
         run_exchange(
             coordinator,
@@ -878,6 +885,118 @@ fn scoped_pages_change_worker_launch_and_show_its_receipt(cx: &mut TestAppContex
         assert_seen(cx, &[after]);
         assert_eq!(seen(cx, "Online · rev 4/4"), tab == SettingsTab::Observe);
     }
+}
+
+fn advertise_claude(
+    coordinator: &mut orbist_fleet::Coordinator,
+    home: &MemoryTransport,
+    studio: &mut Device,
+    peer: &MemoryTransport,
+) {
+    use orbist_protocol::workload::{Poll, Profile};
+    let now = Timestamp(now_ms());
+    let poll = Poll {
+        generation: studio.authenticated_generation().unwrap(),
+        profiles: vec![Profile {
+            project: 7,
+            repository: "orbist".into(),
+            revision: 1,
+            driver: "claude".into(),
+            account: "system-claude".into(),
+            grants: vec![],
+        }],
+        observed_ms: now.0,
+        capacity: 1,
+        event: None,
+        transfer: None,
+    };
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(async {
+                        let server = async {
+                            while let Ok(mut connection) = home.accept().await {
+                                let _ended =
+                                    orbist_fleet::serve(coordinator, &mut connection, now).await;
+                            }
+                            std::future::pending().await
+                        };
+                        let batch = tokio::select! {
+                            biased;
+                            result = studio.sync_work(peer, Some(&poll)) => result,
+                            result = server => result,
+                        };
+                        assert!(batch.unwrap().is_some());
+                    });
+            })
+            .join()
+            .unwrap();
+    });
+}
+
+#[gpui::test]
+fn offline_worker_applies_queued_mcp_and_refreshes_credential_references(cx: &mut TestAppContext) {
+    use orbist_protocol::control::{SettingKey, SettingValue};
+    let folder = tempfile::tempdir().unwrap();
+    let served = Served::new(folder.path(), Programs::none());
+    let (home, peer, mut studio, _) = enroll_at(&served, Timestamp(1_000));
+    let (shell, cx) = window(cx, &served);
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::Integrations);
+    click(cx, "Device");
+    click(cx, "Device: studio · Offline");
+    assert_seen(cx, &["Editing studio", "MCP: Configured servers"]);
+    assert!(!seen(cx, "Connect: MCP server"));
+    click(cx, "MCP: Configured servers");
+    served.settle();
+    show_settings(&shell, cx, SettingsTab::Secrets);
+    assert_seen(cx, &["Editing studio", "Claude: Missing", "Codex: Missing"]);
+
+    served.seed(move |coordinator| {
+        let node = &peer.local_identity().node_key;
+        let queued = coordinator.device_settings(node).unwrap();
+        assert!(queued.pending());
+        assert_eq!(queued.values[&SettingKey::Mcp], SettingValue::Disabled);
+        run_exchange(coordinator, &home, &mut studio, &peer, Timestamp(now_ms()));
+        let order = studio.take_control().unwrap();
+        assert_eq!(
+            order.action,
+            DeviceControl::Configure {
+                values: queued.values
+            }
+        );
+        studio.report_control(order.id, None);
+        run_exchange(coordinator, &home, &mut studio, &peer, Timestamp(now_ms()));
+        let applied = coordinator.device_settings(node).unwrap();
+        assert!(!applied.pending());
+        assert_eq!(applied.installed[&SettingKey::Mcp], SettingValue::Disabled);
+        advertise_claude(coordinator, &home, &mut studio, &peer);
+    });
+
+    click(cx, "Device");
+    click(cx, "Device: studio");
+    assert_seen(
+        cx,
+        &["Editing studio", "Claude: Available", "Codex: Missing"],
+    );
+    assert!(!seen(cx, "Claude: Missing"));
+    click(cx, "Credential reference: Automatic");
+    served.settle();
+    served.seed(|coordinator| {
+        let node = NodeKey("node-studio".into());
+        let config = coordinator.device_settings(&node).unwrap();
+        assert_eq!(
+            config.values[&SettingKey::Reference],
+            SettingValue::SystemClaude
+        );
+    });
+    show_settings(&shell, cx, SettingsTab::Integrations);
+    assert_seen(cx, &["Editing studio", "MCP: Disabled"]);
+    assert!(!seen(cx, "Connect: MCP server"));
 }
 
 #[gpui::test]

@@ -64,6 +64,7 @@ embedded![
     "icons/linear.svg",
     "icons/link.svg",
     "icons/lock.svg",
+    "icons/lock-closed.svg",
     "icons/max.svg",
     "icons/merge.svg",
     "icons/move.svg",

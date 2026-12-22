@@ -966,7 +966,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ["Inbox", [["east · Issue", "Fix checkout", "Awaiting triage"], ["west · Pull request", "Update dependencies", "Refused · no active approved intake rule"]]]]],
     ["Intelligence", "models", "Models and routing", "pulse", "System 1 uses smaller models and local rules to reduce token use. Provider calls may incur costs.", $("system1")],
     ["Connections", "integrations", "Integrations", "switch", "What Orbist can reach, and what it may do there.", [
-      ["Connected", [["GitHub", "Commit identity and pull requests", "Connected"], ["docs", "Coordinator program · Ask me", "Show command"], ["Team search", "Server · Always", "Check now"], ["MCP server", "Absolute program path or HTTPS URL", "Connect"]]]]],
+      ["Connected", [["GitHub", "Commit identity and pull requests", "Connected"], ["MCP server", "Absolute program path or HTTPS URL", "Connect"]]]]],
     ["Connections", "secrets", "Secrets", "shield", "Keys and sign-ins, kept in the keyring and lent for one task.", [
       ["Data", [["Signed-in sites", "Claude · Codex", "Keyring"], ["Reads in 14 days", "Access history", "Export · Delete"], ["Move from another tool", "Copy one named secret", "Move"]]]]],
     ["Connections", "devices", "Devices", "devices", "Where your first mates live and which devices reach them.", null],
@@ -1327,9 +1327,14 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <button type="button" id="rule-back">Back</button><button type="button" id="rule-simulate">Simulate</button>
       <button id="rule-save">Save draft</button><button type="button" id="rule-transition" hidden>Turn on</button><p role="status" id="rule-result"></p></form>`;
     if (id === "automation") html += panel("Schedule preview", `<div class="list-row"><span class="grow">Example · every day at 08:30 · UTC</span><button id="automation-preview" type="button">Preview</button></div><p id="automation-preview-result" role="status">Sample only · No work will run.</p>`);
+    if (id === "integrations") html = panel("On this computer", `
+      <div class="list-row"><span class="grow">docs · Configured · Executable missing<br>Coordinator program · Ask me</span><button id="mcp-check">Check now</button></div>
+      <div class="list-row"><span class="grow">Team search · Authentication expired<br>Server · Ask me</span><button id="mcp-reconnect">Reconnect</button></div>
+      <p id="mcp-status" role="status">Preview only</p>`) + html;
     if (id === "secrets") html = panel("Secrets", `
-      <div class="list-row"><span class="grow">EXAMPLE_KEY · Available · used by a sample task</span><button id="secret-end">End access</button></div>
-      <div class="list-row" id="secret-confirm" hidden><span class="grow">End access for EXAMPLE_KEY? Affected use: sample task</span><button id="secret-cancel">Cancel</button><button id="secret-confirm-end">End access</button></div>
+      <div class="list-row"><span class="grow">EXAMPLE_KEY · Available · This computer · Expiry unknown<br>🔓 Unlocked · system keyring · codex may use it for EX-1</span><button id="secret-check">Check secret</button><button id="secret-replace">Replace</button><button id="secret-end">End access</button></div>
+      <div class="list-row" id="secret-rotation" hidden><span class="grow">Replace EXAMPLE_KEY? Affected use: codex may use it for EX-1<br>Preview only. No value needed.</span><button id="rotation-cancel">Cancel</button><button id="rotation-confirm">Confirm replacement</button></div>
+      <div class="list-row" id="secret-confirm" hidden><span class="grow">End access for EXAMPLE_KEY? Affected use: codex may use it for EX-1</span><button id="secret-cancel">Cancel</button><button id="secret-confirm-end">End access</button></div>
       <p id="secret-status" role="status">Preview only</p>`) + html;
     if (id === "projects") html += panel("Import agent-home", `
       <label class="list-row">Source folder on this computer <input id="import-source" placeholder="/home/example"></label>
@@ -1502,8 +1507,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         $("automation-preview-result").textContent = "Sample · Next: 2025-01-01 08:30 UTC, 2025-01-02 08:30 UTC, 2025-01-03 08:30 UTC · No work will run.";
       };
     }
+    if (id === "integrations") {
+      $("mcp-check").onclick = () => { $("mcp-status").textContent = "Executable missing · Edit command · Preview only"; };
+      $("mcp-reconnect").onclick = () => { $("mcp-status").textContent = "Review the server address and authenticate again · Preview only"; };
+    }
     if (id === "secrets") {
-      $("secret-end").onclick = () => { $("secret-confirm").hidden = false; };
+      $("secret-check").onclick = () => { $("secret-status").textContent = "Secret check passed · Preview only"; };
+      $("secret-replace").onclick = () => { $("secret-confirm").hidden = true; $("secret-rotation").hidden = false; };
+      $("rotation-cancel").onclick = () => { $("secret-rotation").hidden = true; };
+      $("rotation-confirm").onclick = () => { $("secret-rotation").hidden = true; $("secret-status").textContent = "Credential replaced · Preview only"; };
+      $("secret-end").onclick = () => { $("secret-rotation").hidden = true; $("secret-confirm").hidden = false; };
       $("secret-cancel").onclick = () => { $("secret-confirm").hidden = true; };
       $("secret-confirm-end").onclick = () => { $("secret-confirm").hidden = true; $("secret-status").textContent = "Access ended · Preview only"; };
     }

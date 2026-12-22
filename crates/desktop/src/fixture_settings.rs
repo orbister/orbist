@@ -1,3 +1,4 @@
+use orbist_engine::desktop::SecretUse;
 use orbist_protocol::fleet::{self, Action as FleetAction};
 use std::cell::RefCell;
 
@@ -234,6 +235,7 @@ fn integration(
     actions: &[(&str, bool, bool)],
 ) -> Integration {
     orbist_trace::skip!("Fixture integration row for previews");
+    let executable_available = matches!(server, Server::Coordinator { .. }).then_some(true);
     Integration {
         name: name.to_owned(),
         signed_in: signed_in.map(str::to_owned),
@@ -241,6 +243,8 @@ fn integration(
         checked_at: None,
         checked: true,
         paused: false,
+        diagnostic: None,
+        executable_available,
         server,
         actions: actions
             .iter()
@@ -254,6 +258,7 @@ fn integration(
 }
 
 fn integrations() -> Vec<Integration> {
+    orbist_trace::skip!("Synthetic integration health for Settings previews");
     let mut slack = integration(
         "Slack",
         Some("#crew"),
@@ -265,6 +270,7 @@ fn integrations() -> Vec<Integration> {
         ],
     );
     slack.healthy = false;
+    slack.diagnostic = Some(orbist_engine::work::Diagnostic::AuthExpired);
     vec![
         integration(
             "GitHub",
@@ -451,6 +457,11 @@ fn feedback() -> Feedback {
 }
 
 impl FixtureSettings {
+    pub fn lock_keyring(&self) {
+        orbist_trace::skip!("Simulate unavailable storage without changing the real vault");
+        self.secrets.borrow_mut().unlocked = false;
+    }
+
     pub fn set_refusals(&self, refusals: &[Constraint]) {
         orbist_trace::skip!("Sets example refusal messages");
         self.devices.borrow_mut().refusals = refusal_rows(refusals);
@@ -575,21 +586,47 @@ fn default_appearance() -> Appearance {
 
 fn default_secrets() -> SecretBoard {
     orbist_trace::skip!("Builds sample secret metadata without values");
-    let secret = |name: &str, use_note: &str, protected| Secret {
+    let secret = |name: &str, usage: SecretUse, protected| Secret {
+        use_note: match &usage {
+            SecretUse::Unused => "not in use".into(),
+            SecretUse::Task { harness, task } => format!("{harness} may use it for {task}"),
+        },
+        usage: Some(usage),
+        available: true,
         name: name.to_owned(),
-        use_note: use_note.to_owned(),
         protected,
     };
     SecretBoard {
-        keyring: "system keyring".to_owned(),
+        keyring: crate::sources::KeyringKind::System,
         unlocked: true,
         secrets: vec![
-            secret("NPM_TOKEN", "codex may use it for FM3K-121", false),
-            secret("STRIPE_TEST_KEY", "codex may use it for FM3K-112", false),
-            secret("SENTRY_DSN", "claude may use it for FM3K-108", false),
-            secret("OPENAI_API_KEY", "not in use", false),
-            secret("DEPLOY_SSH_KEY", "not in use", true),
-            secret("PROD_DB_URL", "not in use", true),
+            secret(
+                "NPM_TOKEN",
+                SecretUse::Task {
+                    harness: "codex".into(),
+                    task: "FM3K-121".into(),
+                },
+                false,
+            ),
+            secret(
+                "STRIPE_TEST_KEY",
+                SecretUse::Task {
+                    harness: "codex".into(),
+                    task: "FM3K-112".into(),
+                },
+                false,
+            ),
+            secret(
+                "SENTRY_DSN",
+                SecretUse::Task {
+                    harness: "claude".into(),
+                    task: "FM3K-108".into(),
+                },
+                false,
+            ),
+            secret("OPENAI_API_KEY", SecretUse::Unused, false),
+            secret("DEPLOY_SSH_KEY", SecretUse::Unused, true),
+            secret("PROD_DB_URL", SecretUse::Unused, true),
         ],
         sites: vec![("linear.app".to_owned(), 2), ("vercel.com".to_owned(), 3)],
         scopes: Vec::new(),
@@ -897,6 +934,7 @@ impl DeviceSource for FixtureSettings {
                 "Preset": {"value": "Balanced", "winner": "Default", "policy_limit": null, "desired": null},
                 "Cap": {"value": "2", "winner": "Default", "policy_limit": null, "desired": null},
                 "Routing": {"value": "Automatic", "winner": "Default", "policy_limit": null, "desired": null},
+                "Reference": {"value": "Automatic", "winner": "Default", "policy_limit": null, "desired": null},
                 "Mcp": {"value": "Configured", "winner": "Default", "policy_limit": null, "desired": null},
                 "Diagnostics": {"value": "Normal", "winner": "Default", "policy_limit": null, "desired": null},
             },
@@ -1606,31 +1644,56 @@ fn recent_tasks() -> Vec<TaskSpend> {
 
 impl SecretSource for FixtureSettings {
     fn secrets(&self) -> SecretBoard {
-        self.secrets.borrow().clone()
+        orbist_trace::skip!("Return simulated reference availability without credentials");
+        let mut board = self.secrets.borrow().clone();
+        if !board.unlocked {
+            for entry in &mut board.secrets {
+                entry.available = false;
+            }
+        }
+        board
     }
-    fn end_access(&self, name: &str) -> Result<(), String> {
+    fn end_access(&self, name: &str, usage: &str) -> Result<(), String> {
         orbist_trace::skip!("Update fixture metadata without touching credentials");
         if let Some(error) = self.end_access_error.borrow().clone() {
             return Err(error);
         }
         for secret in &mut self.secrets.borrow_mut().secrets {
-            if secret.name == name {
+            if secret.name == name && !secret.protected && secret.use_note == usage {
+                secret.usage = Some(SecretUse::Unused);
                 "not in use".clone_into(&mut secret.use_note);
+                return Ok(());
             }
         }
-        Ok(())
+        Err(tr!("Unavailable").to_owned())
     }
     fn add_secret(&self, name: &str, _: &str) -> Result<(), String> {
         orbist_trace::skip!("Preview saves only the display name");
         let mut board = self.secrets.borrow_mut();
         if board.secrets.iter().all(|secret| secret.name != name) {
             board.secrets.push(Secret {
+                available: true,
                 name: name.to_owned(),
+                usage: Some(SecretUse::Unused),
                 use_note: "not in use".to_owned(),
                 protected: false,
             });
         }
         Ok(())
+    }
+    fn replace_secret(&self, name: &str, usage: &str, _: &str) -> Result<(), String> {
+        orbist_trace::skip!("The preview never retains credentials");
+        let board = self.secrets.borrow();
+        if board.unlocked
+            && board
+                .secrets
+                .iter()
+                .any(|entry| !entry.protected && entry.name == name && entry.use_note == usage)
+        {
+            Ok(())
+        } else {
+            Err(tr!("Unavailable").to_owned())
+        }
     }
     fn secret_value(&self, name: &str) -> Option<String> {
         self.secrets
