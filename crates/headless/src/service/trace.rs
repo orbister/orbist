@@ -102,6 +102,12 @@ macro_rules! operation_only {
             | Request::SimulateRule { .. }
             | Request::CopyRunbook { .. }
             | Request::EnableRunbook { .. }
+            | Request::ListSkills { .. }
+            | Request::SaveSkill { .. }
+            | Request::DeleteSkill { .. }
+            | Request::CopySkill { .. }
+            | Request::ToggleSkill { .. }
+            | Request::OpenSkillsFolder
             | Request::ApproveProposal { .. }
             | Request::DismissProposal { .. }
             | Request::RemoveJob { .. }

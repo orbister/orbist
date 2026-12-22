@@ -332,6 +332,36 @@ pub enum LocalRequest {
         name: String,
         enabled: bool,
     },
+    ListSkills {
+        project: Option<u64>,
+    },
+    SaveSkill {
+        project: u64,
+        #[serde(default)]
+        slug: Option<String>,
+        name: String,
+        description: String,
+        body: String,
+        enabled: bool,
+        #[serde(default)]
+        expected_disk_hash: Option<String>,
+    },
+    DeleteSkill {
+        project: u64,
+        slug: String,
+        #[serde(default)]
+        expected_disk_hash: Option<String>,
+    },
+    CopySkill {
+        name: String,
+        project: u64,
+    },
+    ToggleSkill {
+        project: u64,
+        slug: String,
+        enabled: bool,
+    },
+    OpenSkillsFolder,
     ApproveProposal {
         name: String,
         wording: Option<String>,
