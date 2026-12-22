@@ -15,9 +15,10 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 from lib.explore_doctor import format_checklist, run_doctor  # noqa: E402
 
 
-def _fake_hosts_lib(*, sudo_ok: dict[str, bool], ts_key: str | None, adb: str | None):
+def _fake_hosts_lib(*, sudo_ok: dict[str, bool], ts_key: str | None, adb: str | None, phone_addr: str = "192.0.2.10:5555"):
     mod = types.SimpleNamespace()
-    mod.PHONE_ADDR_DEFAULT = "100.91.255.106:5555"
+    mod.PHONE_ADDR_DEFAULT = phone_addr
+    mod.load_phone_addr = lambda: phone_addr or None
     mod.ssh_target = lambda h: "agent@dat-1" if h == "tophost" else "dat-home"
     mod.check_sudo = lambda h: (True, "") if sudo_ok.get(h, True) else (False, f"sudo failed on {h}")
     mod.load_ts_authkey = lambda: ts_key
@@ -108,6 +109,20 @@ class DoctorTests(unittest.TestCase):
         checklist = format_checklist(report)
         self.assertIn("[FAIL] (required)", checklist)
         self.assertIn("Overall: ACTION REQUIRED", checklist)
+
+    def test_doctor_adb_explains_missing_phone_addr(self) -> None:
+        hlib = _fake_hosts_lib(
+            sudo_ok={"tophost": True, "dat-home": True},
+            ts_key="tskey-auth-test",
+            adb="/usr/bin/adb",
+            phone_addr="",
+        )
+        from lib.explore_doctor import check_adb
+
+        res = check_adb(hosts_lib=hlib)
+        self.assertTrue(res["ok"])
+        self.assertIn("ORBIST_PHONE_ADDR not set", res["detail"])
+        self.assertIn("ORBIST_PHONE_ADDR", res["fix"])
 
 
 if __name__ == "__main__":

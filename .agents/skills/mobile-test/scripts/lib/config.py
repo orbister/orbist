@@ -16,7 +16,12 @@ ANDROID_PACKAGE = "dev.orbist.android"
 ALLOWED_ANDROID_PACKAGES = frozenset({ANDROID_PACKAGE, f"{ANDROID_PACKAGE}.test"})
 ANDROID_ACTIVITY = "com.orbist.app.MainActivity"
 IOS_BUNDLE_ID = "dev.orbist.ios"
-PHONE_ADDR_DEFAULT = "100.91.255.106:5555"
+PHONE_ADDR_DEFAULT = ""
+PHONE_ADDR_ENV = "ORBIST_PHONE_ADDR"
+PHONE_ADDR_MISSING_MSG = (
+    "Phone TCP-IP address is not configured. Set ORBIST_PHONE_ADDR=<host>:5555 "
+    "(or add ORBIST_PHONE_ADDR=<host>:5555 to untracked .agents/skills/mobile-test/state/local.env)."
+)
 PHONE_TAILSCALE_NAME = "redmi-note-14"
 
 _REDACT_PATTERNS: list[tuple[re.Pattern[str], str]] = [
@@ -71,8 +76,36 @@ def run_stamp() -> str:
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%SZ")
 
 
-def phone_addr() -> str:
-    return os.environ.get("ORBIST_PHONE_ADDR", PHONE_ADDR_DEFAULT).strip()
+def _read_local_env(name: str, extra_paths: Sequence[Path] = ()) -> str | None:
+    prefix = f"{name}="
+    candidates = [state_dir() / "local.env", repo_root() / ".env", *extra_paths]
+    seen: set[Path] = set()
+    for path in candidates:
+        resolved = path.resolve()
+        if resolved in seen or not resolved.is_file():
+            continue
+        seen.add(resolved)
+        try:
+            for raw_line in resolved.read_text(encoding="utf-8", errors="ignore").splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if line.startswith("export "):
+                    line = line[len("export "):].strip()
+                if line.startswith(prefix):
+                    parsed = line.split("=", 1)[1].strip().strip('"').strip("'")
+                    if parsed:
+                        return parsed
+        except OSError:
+            continue
+    return None
+
+
+def phone_addr() -> str | None:
+    val = os.environ.get(PHONE_ADDR_ENV, "").strip()
+    if val:
+        return val
+    return _read_local_env(PHONE_ADDR_ENV)
 
 
 def redact(text: str, extra_secrets: Sequence[str] = ()) -> str:

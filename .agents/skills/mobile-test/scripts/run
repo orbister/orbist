@@ -20,7 +20,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="mobile-test/run", description="Run Orbist mobile real-device test suite.")
     p.add_argument("--platform", choices=("auto", "android", "ios"), default="auto")
     p.add_argument("--serial", help="Explicit adb serial or iOS UDID")
-    p.add_argument("--addr", help="Android TCP-IP address (default: ORBIST_PHONE_ADDR or 100.91.255.106:5555)")
+    p.add_argument("--addr", help="Android TCP-IP address (default: read from ORBIST_PHONE_ADDR or local config)")
     p.add_argument("--journeys", help="Comma-separated journey IDs (e.g. M01,M02,M03)")
     p.add_argument("--include-manual", action="store_true", help="Include M07 manual QR & platform drill checkpoint")
     p.add_argument("--apk", type=Path, help="Use an explicit APK instead of building/caching")

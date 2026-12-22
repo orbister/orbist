@@ -472,18 +472,23 @@ class AndroidDriver(DeviceDriver):
         tcp_ready = [d for d in devices if d["state"] == "device" and d["transport"] == "tcpip"]
         if tcp_ready:
             return cls(tcp_ready[0]["serial"], adb, restore_on_close=restore_on_close)
-        target = (addr or config.phone_addr()).strip()
-        res = config.run_cmd([adb, "connect", target], timeout=12)
-        if res["exit_code"] == 0 and (
-            "connected to" in res["stdout"].lower() or "already connected" in res["stdout"].lower()
-        ):
-            state = config.run_cmd([adb, "-s", target, "get-state"], timeout=8)
-            if state["exit_code"] == 0 and state["stdout"].strip() == "device":
-                return cls(target, adb, restore_on_close=restore_on_close)
+        target = (addr or config.phone_addr() or "").strip()
+        if target:
+            res = config.run_cmd([adb, "connect", target], timeout=12)
+            if res["exit_code"] == 0 and (
+                "connected to" in res["stdout"].lower() or "already connected" in res["stdout"].lower()
+            ):
+                state = config.run_cmd([adb, "-s", target, "get-state"], timeout=8)
+                if state["exit_code"] == 0 and state["stdout"].strip() == "device":
+                    return cls(target, adb, restore_on_close=restore_on_close)
         unauth = [d for d in devices if d["state"] == "unauthorized"]
         if unauth:
             raise RuntimeError(
                 f"Device {unauth[0]['serial']} is unauthorized. Unlock the Redmi Note 14 and tap 'Allow USB debugging'."
+            )
+        if not target:
+            raise RuntimeError(
+                f"No Android device connected via USB and {config.PHONE_ADDR_MISSING_MSG}"
             )
         raise RuntimeError(
             f"No Android device connected via USB and could not reach {target} over Tailscale/Wi-Fi. "

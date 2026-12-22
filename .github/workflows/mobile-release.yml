@@ -192,7 +192,7 @@ jobs:
     needs: preflight
     environment: mobile-release
     if: ${{ !inputs.dry_run && inputs.platform != 'android' && github.run_attempt == 1 && github.ref_protected }}
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.ORBIST_RUNNER_MACOS_ARM || 'xcode-27' }}
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

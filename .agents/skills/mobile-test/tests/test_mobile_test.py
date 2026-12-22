@@ -395,6 +395,28 @@ class MobileTestUnitTests(unittest.TestCase):
             with patch.dict(os.environ, env, clear=True):
                 self.assertEqual(config.find_adb(), str(real_adb))
 
+    def test_phone_addr_reads_env_or_local_config_and_errors_clearly_when_unset(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            state = root / "state"
+            state.mkdir()
+            env = {"ORBIST_MOBILE_TEST_STATE_DIR": str(state)}
+            with patch.dict(os.environ, env, clear=True), patch.object(config, "repo_root", return_value=root):
+                self.assertIsNone(config.phone_addr())
+                with (
+                    patch.object(config, "find_adb", return_value="/usr/bin/adb"),
+                    patch.object(driver, "list_adb_devices", return_value=[]),
+                    self.assertRaises(RuntimeError) as ctx,
+                ):
+                    driver.AndroidDriver.connect_auto()
+                self.assertIn("ORBIST_PHONE_ADDR", str(ctx.exception))
+
+                (state / "local.env").write_text("ORBIST_PHONE_ADDR=192.0.2.10:5555\n", encoding="utf-8")
+                self.assertEqual(config.phone_addr(), "192.0.2.10:5555")
+
+            with patch.dict(os.environ, {**env, "ORBIST_PHONE_ADDR": "192.0.2.10:5555"}, clear=True):
+                self.assertEqual(config.phone_addr(), "192.0.2.10:5555")
+
 
 if __name__ == "__main__":
     unittest.main()
