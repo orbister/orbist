@@ -1,7 +1,9 @@
+mod account_policy;
 mod actions;
 mod adapters;
 mod agents;
 mod binding;
+pub mod cli_versions;
 mod comparison;
 mod custody;
 mod debug;
@@ -52,6 +54,14 @@ mod usage;
 mod vault;
 
 pub use crate::desktop::dispatch_recovery;
+pub use account_policy::{
+    AccountOrigin, AntigravityIdentityState, CLAUDE_POLL_INTERVALS, ClaudePollingPolicy,
+    DEFAULT_CLAUDE_POLL_SECONDS, IdentityCheck, accept_antigravity_identity, account_origin,
+    antigravity_auth_method, antigravity_identity_state, check_identity_change,
+    clamp_claude_interval, claude_polling_policy, clear_antigravity_identity_change,
+    identity_digest, may_fetch_claude_usage, record_antigravity_identity,
+    set_claude_polling_policy, should_poll_claude,
+};
 pub use actions::{ACTIONS, ActionError, act, mcp_request, reconcile_action};
 pub use adapters::{
     Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, mask_account_label,
@@ -76,8 +86,8 @@ pub use disclosure::{
 pub use drivers::{
     AttemptStampRequest, DiscoveryError, ExecutionLocation, Installed, RuntimeStamp, Workspace,
     attempt_stamp, capture_attempt_stamp, discover, discovered, discoveries, driver_command,
-    driver_name, native_offer, normalize_cli_version, probe_harness_version, record_attempt_stamp,
-    record_discovery, record_reported, reports,
+    driver_name, native_offer, normalize_cli_version, probe_harness_version,
+    probe_harness_version_fresh, record_attempt_stamp, record_discovery, record_reported, reports,
 };
 pub(crate) use effects::pending_effects;
 pub use effects::{
@@ -104,7 +114,7 @@ pub use lease::{
     Lease, LeaseError, RefreshAttempt, authorize_epoch, bar_device, begin_refresh, finish_refresh,
     import_login, lease, store_lease, transfer_lease,
 };
-pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
+pub use models::{Model, SlotError, launch_model, listed_models, refresh_models, select_model};
 pub use native::{
     Ask, AskSummary, Cause, Client, CutOff, DriveError, NativeLaunch, Opening, Process, RiskClass,
     SYSTEM1_SESSION_ENV, ToolServer, Turn, Wire, acp_ask, classify_risk, claude_ask,
@@ -127,14 +137,18 @@ pub use provision::{Dependency, ProvisionError, provision, provisioned};
 pub(crate) use quota::Stamp;
 pub(crate) use quota::shared_run_charged;
 pub use quota::{
-    Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing,
-    account_token_totals, admit_shared_run, allowance, apply_reading, charges, mark_stale,
+    Allowance, CommandReader, ExtraBalance, QuotaError, QuotaReader, QuotaWindow, Reading, Sample,
+    Standing, WindowStanding, account_token_totals, admit_shared_run, allowance, apply_reading,
+    apply_snapshot, balances, charges, effective_standing_for_model, mark_stale, merge_window,
     quota_as_of, quota_ttl_ms, record_system1, record_token_usage, record_usage, refresh_quota,
     report_quota, reset_allowance, set_price, spend, spend_at, spend_reported_at, standing,
-    take_reading, token_breakdown, unresolved_usage,
+    take_reading, tightest_applicable_window, token_breakdown, unresolved_usage,
+    window_applies_to_model, window_remaining_percent, window_standing, windows,
 };
 pub use quota_readers::{
-    HarnessQuotaReader, HarnessQuotaTransport, HarnessSnapshot, QuotaTransport,
+    CodexWindowKind, HarnessQuotaReader, HarnessQuotaTransport, HarnessSnapshot, QuotaTransport,
+    classify_codex_window_kind, parse_antigravity_snapshot, parse_claude_snapshot,
+    parse_codex_snapshot,
 };
 pub use recovery::{
     Interrupted, attempts, finish_attempt, interrupted, interrupted_point, record_start,

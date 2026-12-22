@@ -792,6 +792,62 @@ fn usage_is_dated_priced_and_limited_to_the_period() {
 }
 
 #[test]
+fn usage_excludes_other_workspace_tasks_before_aggregation_and_filtering() {
+    use orbist_protocol::{Capture, Command, RequestId};
+    let folder = tempfile::tempdir().expect("workspace");
+    let first = home(folder.path());
+    first
+        .create_workspace("isolated")
+        .expect("create workspace");
+    first
+        .switch_workspace("isolated")
+        .expect("switch workspace");
+    first.settle();
+    assert_eq!(first.active_workspace(), "isolated");
+    first.seed(|engine| {
+        let task = work::submit(
+            engine,
+            "local",
+            &Command::Ask {
+                request: RequestId("private-charge".into()),
+                target: NavigationTarget::Global,
+                capture: Capture::Typed("Private title".into()),
+            },
+        )
+        .expect("submit")
+        .expect("receipt")
+        .task;
+        spend(
+            &mut desktop::Journal(engine),
+            "isolated-account",
+            &task.0,
+            600,
+        )
+        .expect("charge");
+    });
+    first.settle();
+    let private = first.usage(30, 0);
+    assert_eq!(private.total.tokens, "600");
+    assert_eq!(private.total.cost_kind, CostKind::Unknown);
+    assert!(!private.incomplete_dates);
+    assert_eq!(private.today.expect("dated spend").tokens, "600");
+    assert_eq!(private.recent.len(), 1);
+    first.switch_workspace("default").expect("return");
+    first.settle();
+    let public = first.usage(30, 0);
+    assert_eq!(public.total.tokens, "0");
+    assert_eq!(public.recent.len(), 0);
+    assert_eq!(public.models.len(), 0);
+    assert!(!public.incomplete_dates);
+    assert!(
+        !public
+            .filter_accounts
+            .iter()
+            .any(|a| a == "isolated-account")
+    );
+}
+
+#[test]
 fn recent_usage_excludes_future_records() {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let first = home(folder.path());
@@ -897,7 +953,7 @@ fn account_allowance_reaches_the_status_bar_meter(cx: &mut TestAppContext) {
         cx,
         &[
             "Codex · Codex-team quota unknown",
-            "Claude · Claude-team pace: 75% used, 56% expected, behind, resets in 2h 10m",
+            "Claude · Claude-team pace: 75% used, 56% expected, using quota faster than planned, resets in 2h 10m",
         ],
     );
     assert_eq!(claude.method, "Subscription");
@@ -910,6 +966,49 @@ fn account_allowance_reaches_the_status_bar_meter(cx: &mut TestAppContext) {
     let refreshed = first.intelligence();
     assert_eq!(refreshed.accounts[0].used, Some(75));
     assert_eq!(refreshed.as_of, format!("{as_of} · Refresh failed"));
+}
+
+#[test]
+fn stale_and_expired_quota_stay_distinct_from_zero_on_both_pages() {
+    use orbist_engine::execution::{Reading, apply_reading, mark_stale};
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    signed_in(&first, &[Harness::Claude, Harness::Codex]);
+    first.seed(|engine| {
+        let journal = &mut desktop::Journal(engine);
+        mark_stale(journal, "Claude-team").expect("stale");
+        apply_reading(
+            journal,
+            "Codex-team",
+            Ok(Some(Reading {
+                window: 1,
+                remaining: 0,
+                limit: Some(100),
+                resets_at: Some(2),
+                window_ms: Some(1),
+                percentage: true,
+            })),
+            1,
+        )
+        .expect("expired reading");
+    });
+    let accounts = first.intelligence().accounts;
+    let quotas = first.usage(7, 0).quotas;
+    assert_eq!(quotas.len(), 2);
+    for (account, quota) in accounts.iter().zip(&quotas) {
+        assert_eq!(account.windows, quota.windows);
+    }
+    let stale = &accounts[0].windows[0];
+    assert!(stale.stale);
+    assert_eq!(stale.used_percent, Some(75));
+    assert_eq!(stale.remaining_amount, "75% used");
+    let expired = &accounts[1].windows[0];
+    assert_eq!(
+        (expired.used_percent, expired.remaining_percent),
+        (None, None)
+    );
+    assert_eq!(expired.remaining_amount, "unavailable");
+    assert!(!expired.exhausted);
 }
 
 #[gpui::test]
@@ -1697,6 +1796,7 @@ fn usage_labels_reported_estimated_and_unknown_receipt_costs_separately(cx: &mut
     let board = first.usage(30, 0);
     assert_eq!(board.total.cost, "$3.25");
     assert_eq!(board.total.cost_kind, CostKind::Estimated);
+    assert!(board.models.iter().all(|m| m.model == "Unknown model"));
 
     let (shell, cx) = window(cx, &first);
     press(cx, "enter");
@@ -1706,14 +1806,15 @@ fn usage_labels_reported_estimated_and_unknown_receipt_costs_separately(cx: &mut
         cx,
         &[
             "Spent: $3.25, estimated in 30 days",
-            "pro: $1.25, reported",
-            "priced: $2.00, estimated",
-            "free: —",
+            "Unknown model: $3.25, estimated",
             "reported-task: $1.25, reported",
             "estimated-task: $2.00, estimated",
             "unpriced-task: —",
         ],
     );
+    assert!(!common::seen(cx, "pro: $1.25, reported"));
+    assert!(!common::seen(cx, "priced: $2.00, estimated"));
+    assert!(!common::seen(cx, "free: —"));
     assert!(!common::seen(cx, "Spent: $3.25, reported in 30 days"));
     assert!(!common::seen(cx, "pro: $1.25, estimated"));
     assert!(!common::seen(cx, "priced: $2.00, reported"));
@@ -1763,14 +1864,14 @@ fn usage_totals_stay_reported_when_all_receipts_are_provider_reported(cx: &mut T
         &[
             "Spent: $2.00, reported in 30 days",
             "Per task: $1.00, reported",
-            "pro: $2.00, reported",
+            "Unknown model: $2.00, reported",
             "reported-one: $1.25, reported",
             "reported-two: $0.75, reported",
         ],
     );
     assert!(!common::seen(cx, "Spent: $2.00, estimated in 30 days"));
     assert!(!common::seen(cx, "Per task: $1.00, estimated"));
-    assert!(!common::seen(cx, "pro: $2.00, estimated"));
+    assert!(!common::seen(cx, "Unknown model: $2.00, estimated"));
     assert!(!common::seen(cx, "reported-one: $1.25, estimated"));
     assert!(!common::seen(cx, "reported-two: $0.75, estimated"));
 }
@@ -2245,6 +2346,67 @@ fn devices_pause_blocks_queued_work_after_restart() {
     });
 }
 
+#[gpui::test]
+fn custom_api_requires_connect_and_keeps_rejected_credentials_private(cx: &mut TestAppContext) {
+    use std::io::{BufRead, BufReader, Write};
+    orbist_trace::skip!("Use a loopback endpoint and inspect trace output without logging keys");
+    let folder = tempfile::tempdir().expect("home");
+    let first = home(folder.path());
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("loopback");
+    let base = format!("http://{}/v1", listener.local_addr().expect("address"));
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
+    common::show_settings(&shell, cx, SettingsTab::Intelligence);
+    click(cx, "Add account: Custom API");
+    click(cx, "Base URL");
+    type_into(cx, &base);
+    click(cx, "API key");
+    type_into(cx, "canary-key");
+    listener.set_nonblocking(true).expect("nonblocking");
+    assert_eq!(
+        listener.accept().expect_err("no implicit probe").kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    listener.set_nonblocking(false).expect("blocking");
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("request");
+        let mut lines = BufReader::new(&stream).lines().map_while(Result::ok);
+        assert_eq!(lines.next().as_deref(), Some("GET /v1/models HTTP/1.1"));
+        assert!(
+            lines
+                .take_while(|line| !line.is_empty())
+                .any(|line| line.eq_ignore_ascii_case("Authorization: Bearer canary-key"))
+        );
+        stream.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 10\r\nConnection: close\r\n\r\ncanary-key").expect("reply");
+    });
+    let mut events = orbist_trace::subscribe();
+    click(cx, "Connect");
+    assert_seen(cx, &["Could not connect to the models endpoint"]);
+    server.join().expect("verification");
+    assert!(
+        common::laid_out(cx)
+            .iter()
+            .all(|(label, _)| !label.contains("canary-key"))
+    );
+    assert_eq!(first.intelligence().accounts, []);
+    assert_eq!(
+        first
+            .custom_endpoint(&base, String::new())
+            .expect_err("failed key was not saved"),
+        "Enter an API key"
+    );
+    let mut observed = false;
+    while !events.is_empty() {
+        let Ok(event) = events.try_recv() else {
+            continue;
+        };
+        observed |= event["event"] == "endpoint.connect";
+        assert!(!event.to_string().contains("canary-key"));
+    }
+    assert!(observed);
+}
+
 #[test]
 fn custom_api_reuses_a_vault_key_only_for_its_reviewed_base() {
     use std::io::{BufRead, BufReader, Write};
@@ -2283,6 +2445,61 @@ fn custom_api_reuses_a_vault_key_only_for_its_reviewed_base() {
     assert_eq!(second.intelligence().accounts.len(), 1);
     assert_eq!(second.intelligence().accounts[0].method, "Custom endpoint");
     assert!(!format!("{:?}", second.secrets()).contains("planted-api-key"));
+}
+
+#[test]
+fn custom_api_supports_repeated_additions_without_cross_reusing_keys() {
+    use std::io::{BufRead, BufReader, Write};
+    let spawn_endpoint = |expected_key: &'static str, model: &'static str| {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("loopback");
+        let base = format!("http://{}/v1", listener.local_addr().expect("address"));
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("request");
+            let mut lines = BufReader::new(&stream).lines().map_while(Result::ok);
+            assert_eq!(lines.next().as_deref(), Some("GET /v1/models HTTP/1.1"));
+            let auth = format!("Authorization: Bearer {expected_key}");
+            assert!(
+                lines
+                    .take_while(|line| !line.is_empty())
+                    .any(|line| line.eq_ignore_ascii_case(&auth))
+            );
+            let body = format!("{{\"data\":[{{\"id\":\"{model}\"}}]}}");
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(reply.as_bytes()).expect("reply");
+        });
+        (base, server)
+    };
+    let (first_base, first_server) = spawn_endpoint("first-custom-key", "model-alpha");
+    let (second_base, second_server) = spawn_endpoint("second-custom-key", "model-beta");
+    let folder = tempfile::tempdir().expect("home");
+    let home = home(folder.path());
+    home.custom_endpoint(&first_base, "first-custom-key".into())
+        .expect("first endpoint");
+    assert!(
+        home.custom_endpoint(&second_base, String::new()).is_err(),
+        "first key must not be reused for a different base URL"
+    );
+    home.custom_endpoint(&second_base, "second-custom-key".into())
+        .expect("second endpoint");
+    first_server.join().expect("first request");
+    second_server.join().expect("second request");
+    home.settle();
+    let accounts = home.intelligence().accounts;
+    assert_eq!(accounts.len(), 2);
+    for model in ["model-alpha", "model-beta"] {
+        assert!(
+            accounts
+                .iter()
+                .any(|a| a.method == format!("Custom endpoint · model {model}")),
+            "{accounts:?}"
+        );
+    }
+    let debug = format!("{accounts:?} {:?}", home.secrets());
+    assert!(!debug.contains("first-custom-key"));
+    assert!(!debug.contains("second-custom-key"));
 }
 
 fn assert_vault_after_restart(reopened: &Home, folder: &Path) {
@@ -2440,6 +2657,7 @@ esac
     ] {
         common::show_settings(&shell, cx, SettingsTab::Intelligence);
         click(cx, &format!("Claude · {id}: More"));
+        click(cx, &format!("Claude · {id}: Advanced"));
         click(cx, &format!("Claude · {id}: {field}"));
         click(cx, field);
         type_into(cx, value);
@@ -3387,4 +3605,607 @@ fn check_drift_button_discovers_preserves_and_clears_findings(cx: &mut TestAppCo
     first.settle();
     assert!(!common::seen(cx, reason));
     assert_eq!(drift_cards(&first).len(), 0);
+}
+
+#[test]
+fn usage_counts_subscription_api_and_unknown_tokens_separately() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let day = 86_400_000;
+    let now = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after 1970")
+            .as_millis(),
+    )
+    .expect("a time");
+    let today = now / day * day;
+    first.seed(move |engine| {
+        let sign_ins = [
+            (
+                "sign-in/sub-1",
+                Harness::Claude,
+                Method::Subscription,
+                "sub-1",
+            ),
+            ("sign-in/api-1", Harness::Codex, Method::Key, "api-1"),
+        ];
+        for (key, harness, method, id) in sign_ins {
+            engine
+                .commit_with(
+                    None,
+                    &[orbist_store::Change::Put(orbist_store::Record {
+                        scope: orbist_store::Scope::Engine,
+                        key: key.into(),
+                        updated_at: 1,
+                        value: serde_json::json!({
+                            "harness": harness,
+                            "method": method,
+                            "identity": id,
+                            "version": "2.0.0",
+                        }),
+                    })],
+                )
+                .expect("seed sign-in");
+        }
+        let journal = &mut desktop::Journal(engine);
+        spend_at(journal, "sub-1", "task-sub", 100, today).expect("sub spend");
+        spend_reported_at(journal, "api-1", "task-api", 200, 500_000, today).expect("api spend");
+        spend_at(journal, "removed-acct", "task-unk", 300, today).expect("unknown spend");
+    });
+
+    let board = first.usage(30, 0);
+    assert_eq!(board.total.tokens, "600");
+    assert_eq!(board.breakdown.subscription_tokens, "100");
+    assert_eq!(board.breakdown.api_tokens, "200");
+    assert_eq!(board.breakdown.unknown_tokens, "300");
+    let sum: u64 = board.breakdown.subscription_tokens.parse::<u64>().unwrap()
+        + board.breakdown.api_tokens.parse::<u64>().unwrap()
+        + board.breakdown.unknown_tokens.parse::<u64>().unwrap();
+    assert_eq!(sum, board.total.tokens.parse::<u64>().unwrap());
+    assert!(board.models.iter().all(|m| m.model == "Unknown model"));
+}
+
+#[test]
+fn usage_filters_two_accounts_models_projects_computers_undated_and_savings() {
+    use orbist_desktop::sources::UsageFilter;
+    use orbist_engine::execution::{
+        Operation, QuotaWindow, Resources, Routed, Source, System1Receipt, Urgency, WorkKind,
+        apply_snapshot, set_account_metric,
+    };
+
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let p1 = project(folder.path(), &first, "alpha");
+    let p2 = project(folder.path(), &first, "beta");
+    let day = 86_400_000;
+    let now = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after 1970")
+            .as_millis(),
+    )
+    .expect("a time");
+    let today = now / day * day;
+    let yesterday = today.saturating_sub(day);
+
+    first.seed(move |engine| {
+        for (
+            idx,
+            (harness, method, id, model_name, machine, task_id, proj_id, tokens, at, reported),
+        ) in [
+            (
+                Harness::Claude,
+                Method::Subscription,
+                "acct-a",
+                "claude-sonnet-4",
+                "mac-a",
+                "t-a",
+                1_u64,
+                100_u64,
+                today,
+                false,
+            ),
+            (
+                Harness::Claude,
+                Method::Key,
+                "acct-b",
+                "gpt-5.5",
+                "box-b",
+                "t-b",
+                2_u64,
+                200_u64,
+                yesterday,
+                true,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            engine
+                .commit_with(
+                    None,
+                    &[
+                        orbist_store::Change::Put(orbist_store::Record {
+                            scope: orbist_store::Scope::Engine,
+                            key: format!("sign-in/{idx}"),
+                            updated_at: 1,
+                            value: serde_json::json!({
+                                "harness": harness,
+                                "method": method,
+                                "identity": id,
+                                "version": "2.0.0",
+                            }),
+                        }),
+                        orbist_store::Change::Put(orbist_store::Record {
+                            scope: orbist_store::Scope::Engine,
+                            key: format!("task/{task_id}"),
+                            updated_at: 1,
+                            value: serde_json::json!({
+                                "id": task_id,
+                                "target": { "project": proj_id },
+                                "input": task_id,
+                                "workspace": "default",
+                            }),
+                        }),
+                        orbist_store::Change::Put(orbist_store::Record {
+                            scope: orbist_store::Scope::Engine,
+                            key: format!("reservation/{task_id}"),
+                            updated_at: 1,
+                            value: serde_json::to_value(Routed {
+                                machine: machine.into(),
+                                borrowed: Vec::new(),
+                                account: Some(id.into()),
+                                model: Some(Model {
+                                    name: model_name.into(),
+                                    reasoning: None,
+                                    speed: None,
+                                }),
+                                reuse_session: false,
+                                kind: WorkKind::Agent,
+                                resources: Resources::default(),
+                                urgency: Urgency::Normal,
+                                background: false,
+                                released: false,
+                            })
+                            .expect("serialize routed"),
+                        }),
+                    ],
+                )
+                .expect("seed account and task");
+            let journal = &mut desktop::Journal(engine);
+            set_account_metric(journal, id, "label", "Personal").expect("label");
+            let window = QuotaWindow {
+                id: "weekly".into(),
+                label: "Weekly".into(),
+                pool: None,
+                model: Some(model_name.into()),
+                window_id: 1,
+                remaining: 50,
+                limit: Some(100),
+                percentage: true,
+                unit: Some("%".into()),
+                resets_at: Some(today + day),
+                window_ms: None,
+                observed_at: today,
+                first_at: None,
+                first_remaining: None,
+            };
+            apply_snapshot(journal, id, Ok((&[window], &[])), today).expect("quota snapshot");
+            if reported {
+                spend_reported_at(journal, id, task_id, tokens, 400_000, at).expect("reported");
+            } else {
+                spend_at(journal, id, task_id, tokens, at).expect("sub");
+            }
+            let saved = orbist_engine::execution::record_system1(
+                journal,
+                &Operation {
+                    machine: machine.into(),
+                    project: proj_id.to_string(),
+                    account: id.into(),
+                    session: format!("sess-{task_id}"),
+                    operation: format!("op-{task_id}"),
+                    source: Source::Managed,
+                    timestamp: at,
+                    revision: 1,
+                },
+                &System1Receipt::Delivery {
+                    features: vec!["trim".into()],
+                    estimator: "utf8-v1".into(),
+                    savings: orbist_system1::Savings {
+                        before: tokens * 2,
+                        after: tokens,
+                        saved: tokens,
+                    },
+                },
+            )
+            .expect("savings");
+            assert!(saved, "system1 delivery receipt must be recorded");
+        }
+        engine
+            .commit_with(
+                None,
+                &[orbist_store::Change::Put(orbist_store::Record {
+                    scope: orbist_store::Scope::Engine,
+                    key: "quota/undated-test".into(),
+                    updated_at: 1,
+                    value: serde_json::json!({
+                        "sample": null,
+                        "fresh": false,
+                        "charges": ["t-undated"],
+                        "costs": [900],
+                        "stamps": {},
+                    }),
+                })],
+            )
+            .expect("undated");
+    });
+
+    let all = first.usage_filtered(30, UsageFilter::default());
+    assert_eq!(all.total.tokens, "300");
+    assert_eq!(all.covered_days, 2);
+    assert_eq!(all.per_day.tokens, "150");
+    assert_eq!(all.undated.as_ref().map(|a| a.tokens.as_str()), Some("900"));
+    assert!(all.incomplete_dates);
+    assert_eq!(all.savings.len(), 2);
+    assert_eq!(all.quotas.len(), 2);
+
+    let personal_labels: Vec<&String> = all
+        .filter_accounts
+        .iter()
+        .filter(|l| l.contains("Personal"))
+        .collect();
+    assert_eq!(personal_labels.len(), 2);
+    assert_ne!(personal_labels[0], personal_labels[1]);
+
+    let acc1_idx = all
+        .filter_accounts
+        .iter()
+        .position(|l| l.contains("Personal"))
+        .unwrap();
+    let by_acc = first.usage_filtered(
+        30,
+        UsageFilter {
+            account: acc1_idx,
+            ..UsageFilter::default()
+        },
+    );
+    assert_eq!(by_acc.total.tokens, "100");
+    assert_eq!(by_acc.quotas.len(), 1);
+    assert_eq!(by_acc.models.len(), 1);
+    assert_eq!(by_acc.models[0].model, "claude-sonnet-4");
+    assert_eq!(by_acc.recent.len(), 1);
+    assert_eq!(by_acc.savings.len(), 1);
+
+    let model_idx = all
+        .filter_models
+        .iter()
+        .position(|m| m == "gpt-5.5")
+        .unwrap();
+    let by_model = first.usage_filtered(
+        30,
+        UsageFilter {
+            model: model_idx,
+            ..UsageFilter::default()
+        },
+    );
+    assert_eq!(by_model.total.tokens, "200");
+    assert_eq!(by_model.quotas.len(), 1);
+    assert_eq!(by_model.models[0].model, "gpt-5.5");
+    assert_eq!(by_model.recent.len(), 1);
+    assert_eq!(by_model.savings.len(), 0);
+
+    let comp_idx = all
+        .filter_computers
+        .iter()
+        .position(|c| c == "box-b")
+        .unwrap();
+    let by_comp = first.usage_filtered(
+        30,
+        UsageFilter {
+            computer: comp_idx,
+            ..UsageFilter::default()
+        },
+    );
+    assert_eq!(by_comp.total.tokens, "200");
+    assert_eq!(by_comp.quotas.len(), 1);
+    assert_eq!(by_comp.recent.len(), 1);
+    assert_eq!(by_comp.savings.len(), 1);
+
+    let works = first.works();
+    let alpha_idx = works.iter().position(|w| w == &p1 || w == "alpha").unwrap();
+    let _ = p2;
+    let by_work = first.usage_filtered(
+        30,
+        UsageFilter {
+            work: alpha_idx,
+            ..UsageFilter::default()
+        },
+    );
+    assert_eq!(by_work.total.tokens, "100");
+    assert_eq!(by_work.quotas.len(), 1);
+    assert_eq!(by_work.recent.len(), 1);
+    assert_eq!(by_work.savings.len(), 1);
+
+    let mac_a_idx = all
+        .filter_computers
+        .iter()
+        .position(|c| c == "mac-a")
+        .unwrap();
+    let sonnet_idx = all
+        .filter_models
+        .iter()
+        .position(|m| m == "claude-sonnet-4")
+        .unwrap();
+    let positive_combo = first.usage_filtered(
+        30,
+        UsageFilter {
+            work: alpha_idx,
+            computer: mac_a_idx,
+            model: sonnet_idx,
+            ..UsageFilter::default()
+        },
+    );
+    assert_eq!(positive_combo.total.tokens, "100");
+    assert_eq!(positive_combo.quotas.len(), 1);
+    assert_eq!(positive_combo.models.len(), 1);
+    assert_eq!(positive_combo.models[0].model, "claude-sonnet-4");
+    assert_eq!(positive_combo.recent.len(), 1);
+    assert_eq!(positive_combo.recent[0].key, "t-a");
+
+    let combo = first.usage_filtered(
+        30,
+        UsageFilter {
+            work: alpha_idx,
+            computer: comp_idx,
+            ..UsageFilter::default()
+        },
+    );
+    assert_eq!(combo.total.tokens, "0");
+    assert_eq!(combo.models.len(), 0);
+    assert_eq!(combo.recent.len(), 0);
+    assert_eq!(combo.savings.len(), 0);
+}
+
+fn pin_test_login(engine: &mut orbist_fleet::Coordinator) {
+    use orbist_engine::execution::{AgentSession, Reading, apply_reading, keep_session};
+    let journal = &mut desktop::Journal(engine);
+    let now = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_millis(),
+    )
+    .expect("timestamp");
+    apply_reading(
+        journal,
+        "claude-run",
+        Ok(Some(Reading {
+            window: 1,
+            remaining: 100,
+            limit: Some(100),
+            resets_at: Some(now + 60_000),
+            window_ms: Some(60_000),
+            percentage: true,
+        })),
+        now,
+    )
+    .expect("fresh allowance");
+    keep_session(
+        journal,
+        &NavigationTarget::Global.conversation().0,
+        &AgentSession {
+            account: "claude-run".into(),
+            mode: "Pinned:claude-run".into(),
+            ..AgentSession::default()
+        },
+    )
+    .expect("pin the account to exclude fallback to the system login");
+}
+
+#[gpui::test]
+fn disconnect_live_account_with_running_work_warns_before_confirming(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    first.seed(|engine| {
+        engine
+            .commit_with(
+                None,
+                &[
+                    orbist_store::Change::Put(orbist_store::Record {
+                        scope: orbist_store::Scope::Engine,
+                        key: "sign-in/claude-run".into(),
+                        updated_at: 1,
+                        value: serde_json::json!({
+                            "harness": Harness::Claude,
+                            "method": Method::Subscription,
+                            "identity": "claude-run",
+                            "version": "2.0.0",
+                        }),
+                    }),
+                    orbist_store::Change::Put(orbist_store::Record {
+                        scope: orbist_store::Scope::Engine,
+                        key: "desktop/run/t-active".into(),
+                        updated_at: 1,
+                        value: serde_json::json!({
+                            "task": "t-active",
+                            "state": "Working",
+                            "detail": "",
+                            "account": "claude-run",
+                            "provider": "claude",
+                            "directory": "/tmp/work",
+                            "started": 1,
+                            "ended": 0,
+                        }),
+                    }),
+                ],
+            )
+            .expect("seed account and active run");
+    });
+
+    let id = first.intelligence().accounts[0].id();
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
+    common::show_settings(&shell, cx, SettingsTab::Intelligence);
+    click(cx, &format!("{id}: More"));
+    click(cx, &format!("{id}: Advanced"));
+    click(cx, &format!("{id}: Disconnect"));
+    assert_seen(
+        cx,
+        &[
+            "1 active task uses this account. Disconnecting removes it from new routing; a process already running will finish on its own unless you stop it, and it cannot resume on this account.",
+        ],
+    );
+    click(cx, "Cancel");
+    first.settle();
+    assert_eq!(first.intelligence().accounts.len(), 1);
+    click(cx, &format!("{id}: More"));
+    click(cx, &format!("{id}: Advanced"));
+    click(cx, &format!("{id}: Disconnect"));
+    click(cx, &format!("{id}: Confirm disconnect"));
+    first.settle();
+    assert_eq!(first.intelligence().accounts.len(), 0);
+    let data = folder.path().to_owned();
+    let bin = folder.path().join("bin");
+    std::fs::create_dir_all(&bin).expect("bin dir");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let fake_claude = bin.join("claude");
+        std::fs::write(&fake_claude, "#!/bin/sh\necho 2.0.0\n").expect("fake claude");
+        std::fs::set_permissions(&fake_claude, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod fake claude");
+    }
+    #[cfg(windows)]
+    {
+        let fake_claude = bin.join("claude.cmd");
+        std::fs::write(&fake_claude, "@echo 2.0.0\r\n").expect("fake claude");
+    }
+    let control_dir = tempfile::tempdir().expect("control folder");
+    let control_data = control_dir.path().to_owned();
+    let control_bin = bin.clone();
+    let control = home(control_dir.path());
+    control.seed(move |engine| {
+        use orbist_engine::execution::record_login;
+        use orbist_protocol::{Capture, Command, RequestId};
+        engine
+            .commit_with(
+                None,
+                &[orbist_store::Change::Put(orbist_store::Record {
+                    scope: orbist_store::Scope::Engine,
+                    key: "sign-in/claude-run".into(),
+                    updated_at: 1,
+                    value: serde_json::json!({
+                        "harness": Harness::Claude,
+                        "method": Method::Subscription,
+                        "identity": "claude-run",
+                        "version": "2.0.0",
+                    }),
+                })],
+            )
+            .expect("seed control account");
+        record_login(&mut desktop::Journal(engine), "claude-run", "claude")
+            .expect("record control login");
+        pin_test_login(engine);
+        let task = work::submit(
+            engine,
+            "local",
+            &Command::Ask {
+                request: RequestId("disconnect-control".into()),
+                target: NavigationTarget::Global,
+                capture: Capture::Typed("control work".into()),
+            },
+        )
+        .expect("submit control task")
+        .expect("control receipt")
+        .task;
+        desktop::queue_run(engine, &task.0).expect("queue control");
+        let control_programs = Programs::confined(&control_bin, &control_bin);
+        let control_orders = desktop::prepare_runs(
+            engine,
+            desktop::Setup {
+                data: &control_data,
+                programs: &control_programs,
+            },
+        )
+        .expect("prepare control runs");
+        assert_eq!(
+            control_orders.len(),
+            1,
+            "control flow without disconnecting must start an order with the installed fake CLI"
+        );
+        assert_eq!(control_orders[0].task, task.0);
+        let control_run = desktop::runs(engine)
+            .expect("control runs")
+            .into_iter()
+            .find(|r| r.task == task.0)
+            .expect("control run");
+        assert_eq!(control_run.account, "claude-run");
+    });
+    first.seed(move |engine| {
+        use orbist_engine::execution::{Withdrawal, record_login};
+        use orbist_protocol::{Capture, Command, RequestId};
+        let withdrawn: Option<Withdrawal> = engine
+            .lookup(orbist_store::Scope::Engine, "withdrawn/claude-run")
+            .unwrap()
+            .map(|record| serde_json::from_value(record.value).unwrap());
+        assert_eq!(withdrawn, Some(Withdrawal::Removed));
+        engine
+            .commit_with(
+                None,
+                &[orbist_store::Change::Put(orbist_store::Record {
+                    scope: orbist_store::Scope::Engine,
+                    key: "desktop/run/t-active".into(),
+                    updated_at: 2,
+                    value: serde_json::json!({
+                        "task": "t-active",
+                        "state": "Done",
+                        "detail": "",
+                        "account": "claude-run",
+                        "provider": "claude",
+                        "directory": "/tmp/work",
+                        "started": 1,
+                        "ended": 2,
+                    }),
+                })],
+            )
+            .expect("finish prior run");
+        record_login(&mut desktop::Journal(engine), "claude-run", "claude")
+            .expect("record login to isolate withdrawal");
+        pin_test_login(engine);
+        let task = work::submit(
+            engine,
+            "local",
+            &Command::Ask {
+                request: RequestId("disconnect-follow-up".into()),
+                target: NavigationTarget::Global,
+                capture: Capture::Typed("continue work".into()),
+            },
+        )
+        .expect("submit follow-up task")
+        .expect("follow-up receipt")
+        .task;
+        desktop::queue_run(engine, &task.0).expect("queue follow-up");
+        let programs = Programs::confined(&bin, &bin);
+        let orders = desktop::prepare_runs(
+            engine,
+            desktop::Setup {
+                data: &data,
+                programs: &programs,
+            },
+        )
+        .expect("prepare runs");
+        assert!(
+            orders.is_empty(),
+            "withdrawn account must not launch a new run even with the fake CLI installed"
+        );
+        let run = desktop::runs(engine)
+            .expect("runs")
+            .into_iter()
+            .find(|r| r.task == task.0)
+            .expect("queued follow-up run");
+        assert_eq!(run.state, desktop::RunState::Failed);
+        assert_eq!(run.detail, "no sign-in for this account");
+    });
 }

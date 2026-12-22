@@ -55,7 +55,6 @@ es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Work: {scope}
 es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Would run: {name}
 ar,de,es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: Wrapped
 es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: computers pairing workers
-es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: cost unavailable
 es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: credentials keys vault
 es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: folders repositories access
 es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: intelligence providers subscriptions
@@ -81,4 +80,3 @@ es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: {name}: Cancel ending access
 es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: {name}: Confirm ending access
 zh-Hans,zh-Hant: {name}: Phone details
 es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: {tokens} tokens · {cost}
-es,fr,ja,ko,pt-BR,ru,vi,zh-Hans,zh-Hant: {used}% used

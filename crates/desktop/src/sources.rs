@@ -766,20 +766,96 @@ pub enum Tone {
     Failed,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CostBreakdown {
+    pub subscription_tokens: String,
+    pub api_tokens: String,
+    pub unknown_tokens: String,
+    pub reported_api_cost: String,
+    pub estimated_api_cost: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuotaWindowView {
+    pub id: String,
+    pub label: String,
+    pub pool: Option<String>,
+    pub model: Option<String>,
+    pub used_percent: Option<u8>,
+    pub remaining_percent: Option<u8>,
+    pub remaining_amount: String,
+    pub unit: String,
+    pub expected: Option<u8>,
+    pub reset: Option<String>,
+    pub stale: bool,
+    pub exhausted: bool,
+}
+
+impl QuotaWindowView {
+    #[must_use]
+    pub fn behind(&self) -> bool {
+        orbist_trace::skip!("Derives pace warning color for one independent quota window");
+        self.exhausted
+            || matches!(
+                (self.used_percent, self.expected),
+                (Some(used), Some(expected)) if used > expected.saturating_add(4)
+            )
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountQuotaView {
+    pub provider: String,
+    pub account: String,
+    pub active: bool,
+    pub stale: bool,
+    pub windows: Vec<QuotaWindowView>,
+    pub balances: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskSpend {
     pub key: String,
     pub title: String,
     pub provider: String,
+    pub account: String,
+    pub model: String,
+    pub computer: String,
     pub amount: Amount,
     pub rank: u32,
     pub tone: Tone,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UsageFilter {
+    pub work: usize,
+    pub account: usize,
+    pub model: usize,
+    pub computer: usize,
+}
+
+impl UsageFilter {
+    pub(crate) fn selected(options: &[String], index: usize) -> Option<&str> {
+        orbist_trace::skip!("The first option includes all values");
+        options
+            .get(index)
+            .filter(|_| index != 0)
+            .map(String::as_str)
+    }
+
+    #[must_use]
+    pub fn is_unfiltered(self) -> bool {
+        orbist_trace::skip!("Pure check for the default scope");
+        self.work == 0 && self.account == 0 && self.model == 0 && self.computer == 0
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UsageBoard {
     pub today: Option<Amount>,
     pub last_seven_days: Option<Amount>,
+    pub undated: Option<Amount>,
+    pub covered_days: u64,
     pub incomplete_dates: bool,
     pub context_days: Vec<String>,
     pub savings: Vec<System1Usage>,
@@ -787,12 +863,20 @@ pub struct UsageBoard {
     pub total: Amount,
     pub per_day: Amount,
     pub per_task: Amount,
+    pub breakdown: CostBreakdown,
+    pub quotas: Vec<AccountQuotaView>,
     pub daily: Vec<Day>,
     pub work: Vec<WorkShare>,
     pub models: Vec<ModelSpend>,
     pub recent: Vec<TaskSpend>,
     pub shortages: Vec<Shortage>,
     pub stale_as_of: Option<String>,
+    pub filter_accounts: Vec<String>,
+    pub filter_account_ids: Vec<String>,
+    pub filter_models: Vec<String>,
+    pub filter_computers: Vec<String>,
+    pub offline: bool,
+    pub claude_polling: Option<orbist_engine::execution::ClaudePollingPolicy>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -806,7 +890,17 @@ pub struct Shortage {
 pub const PERIODS: [u16; 3] = [7, 30, 90];
 
 pub trait UsageSource {
-    fn usage(&self, days: u16, work: usize) -> UsageBoard;
+    fn usage(&self, days: u16, work: usize) -> UsageBoard {
+        orbist_trace::skip!("Delegates legacy work-only usage query to four-way filtered usage");
+        self.usage_filtered(
+            days,
+            UsageFilter {
+                work,
+                ..UsageFilter::default()
+            },
+        )
+    }
+    fn usage_filtered(&self, days: u16, filter: UsageFilter) -> UsageBoard;
     fn works(&self) -> Vec<String>;
 }
 
@@ -901,19 +995,29 @@ pub trait IntegrationSource {
     fn forge(&self) -> ForgeBoard;
 }
 
-#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Account {
     pub provider: String,
     pub name: String,
     pub plan: String,
     pub method: String,
     pub version: String,
+    pub origin: orbist_engine::execution::AccountOrigin,
+    pub auth_method: Option<String>,
+    pub native_identity_changed: bool,
+    pub priority: u32,
+    pub cap: Option<u32>,
+    pub models: Vec<String>,
+    pub models_are_general: bool,
+    pub running_tasks: Vec<String>,
     pub holder: Option<String>,
     pub first_mate: bool,
     pub used: Option<u8>,
     pub expected: Option<u8>,
     pub reset: Option<String>,
+    pub windows: Vec<QuotaWindowView>,
+    pub balances: Vec<String>,
     pub machines: Vec<String>,
     pub active: bool,
     pub paused: bool,
@@ -938,6 +1042,8 @@ pub struct IntelligenceBoard {
     pub starting: Option<String>,
     pub sign_ins: Vec<orbist_protocol::AccountSignInView>,
     pub remote: bool,
+    pub offline: bool,
+    pub claude_polling: orbist_engine::execution::ClaudePollingPolicy,
     pub provider_modes: std::collections::BTreeMap<String, bool>,
     pub accounts: Vec<Account>,
     pub as_of: String,
@@ -951,6 +1057,7 @@ pub enum AccountChange {
     Pause,
     Disconnect,
     FirstMate,
+    AcceptIdentity,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -977,11 +1084,69 @@ pub struct ForgeBoard {
     pub sign_ins: Vec<orbist_protocol::AccountSignInView>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct CliVersionRow {
+    pub host: String,
+    pub harness: String,
+    pub provider: String,
+    pub installed: Option<String>,
+    pub available: Option<String>,
+    pub install_method: String,
+    pub update_available: bool,
+    pub runnable: bool,
+    pub manual_command: String,
+    pub note: Option<String>,
+    pub active_sessions: usize,
+    pub last_error: Option<String>,
+    pub login_ok: Option<bool>,
+    pub models_checked: bool,
+    pub quota_checked: bool,
+    pub broken_routes: Vec<orbist_engine::execution::cli_versions::BrokenRoute>,
+    pub recheck_pending: bool,
+    pub updating: bool,
+    pub update_overdue: bool,
+    pub local: bool,
+}
+
 pub trait IntelligenceSource {
     fn account_sign_in(&self, request: SignIn) -> Result<(), String>;
     fn intelligence(&self) -> IntelligenceBoard;
     fn set_provider_mode(&self, provider: &str, one_active: bool);
     fn refresh_accounts(&self);
+    fn refresh_account(&self, _id: &str) -> Result<(), String> {
+        orbist_trace::skip!("Default delegates to refresh_accounts for fixture sources");
+        self.refresh_accounts();
+        Ok(())
+    }
+    fn reconnect_account(&self, _id: &str, _device: bool) -> Result<(), String> {
+        orbist_trace::skip!("Only a connected service can reconnect a CLI account");
+        Err("Connect to the Orbist service".into())
+    }
+    fn set_claude_polling(&self, _enabled: bool, _interval_seconds: u64) -> Result<(), String> {
+        orbist_trace::skip!("Only a connected service persists Claude polling policy");
+        Err("Connect to the Orbist service".into())
+    }
+    fn cli_versions(&self) -> Vec<CliVersionRow> {
+        orbist_trace::skip!("Default empty CLI version list for sources without host probes");
+        Vec::new()
+    }
+    fn check_cli_versions(&self) -> Result<(), String> {
+        orbist_trace::skip!("Only a connected service checks host CLI versions");
+        Err("Connect to the Orbist service".into())
+    }
+    fn update_cli(&self, _host: &str, _harness: &str) -> Result<(), String> {
+        orbist_trace::skip!("Only a connected service updates host CLIs");
+        Err("Connect to the Orbist service".into())
+    }
+    fn cancel_cli_update(&self, _host: &str, _harness: &str) -> Result<(), String> {
+        orbist_trace::skip!("Only a connected service cancels host CLI updates");
+        Err("Connect to the Orbist service".into())
+    }
+    fn recheck_cli(&self, _host: &str, _harness: &str) -> Result<(), String> {
+        orbist_trace::skip!("Only a connected service rechecks host CLIs");
+        Err("Connect to the Orbist service".into())
+    }
     fn configure_account(
         &self,
         _id: &str,

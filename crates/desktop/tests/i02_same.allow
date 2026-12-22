@@ -43,6 +43,7 @@ de: Crew
 *: Cursor
 fr: Danger
 fr: Destination
+fr: Direct
 *: Docker
 es: Error
 *: Esc
@@ -52,6 +53,7 @@ de,es,fr,pt-BR: Global
 *: Google
 de: Graph
 *: Grok
+*: Homebrew
 de,es,pt-BR,vi: Hook: {failure}
 *: INF
 de,es,pt-BR: Info
@@ -70,10 +72,12 @@ de: NAME
 de: Name
 de: Name: {a0}
 fr: Net · {value}
+*: Nix
 de,es,pt-BR: Normal
 fr: Notes
 fr: Notification
 fr: Notifications (Alt+T)
+es: OAuth personal
 de,pt-BR: Offline
 de,pt-BR: Online
 *: OpenRouter
@@ -128,13 +132,17 @@ es,fr,pt-BR: Total
 de: Updates
 fr,pt-BR: Volume
 *: Windows
+*: Winget
 de: Worker
 de,es,fr,pt-BR: Zoom
 pt-BR: Zoom {a0}%
 es,pt-BR: experimental
+de: in {time}
 fr,pt-BR: menu {a0}
 fr,pt-BR: menu {id}
 fr,pt-BR: menu {name}
+*: mise
+*: npm
 de,pt-BR: offline
 de,pt-BR: online
 es: rev {applied}/{desired}

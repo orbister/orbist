@@ -186,7 +186,9 @@ pub struct System1Totals {
     pub deliveries: u64,
 }
 impl System1Totals {
-    fn empty() -> Self {
+    #[must_use]
+    pub fn empty() -> Self {
+        orbist_trace::skip!("Pure zero initializer for System 1 totals");
         Self {
             saved: 0,
             before: 0,
@@ -201,7 +203,8 @@ impl System1Totals {
         }
     }
 
-    fn add(&mut self, receipt: &System1Receipt) {
+    pub fn add(&mut self, receipt: &System1Receipt) {
+        orbist_trace::skip!("Pure accumulator folding one System 1 receipt into totals");
         match receipt {
             System1Receipt::Delivery { savings, .. } => {
                 self.saved = self.saved.saturating_add(savings.saved);

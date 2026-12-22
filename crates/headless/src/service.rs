@@ -61,6 +61,7 @@ pub(crate) enum Report {
     ),
     SignIn,
     Quota(Instant, Vec<QuotaResult>),
+    CliUpdateDone(Box<crate::cli_versions::CliUpdateDone>),
     #[cfg(target_os = "linux")]
     BeforeSleep(tokio::sync::oneshot::Sender<()>),
 }
@@ -77,7 +78,8 @@ impl Report {
             | Self::Webhook(_)
             | Self::Session(..)
             | Self::SignIn
-            | Self::Quota(..) => Ok(()),
+            | Self::Quota(..)
+            | Self::CliUpdateDone(..) => Ok(()),
             #[cfg(target_os = "linux")]
             Self::BeforeSleep(_) => Ok(()),
         }
@@ -151,6 +153,7 @@ pub(crate) struct Service {
     proxies: crate::proxy_service::Proxies,
     stop_confirmation: Option<(String, u64, u64)>,
     stops: HashMap<String, Arc<AtomicBool>>,
+    cli_updates: HashMap<(String, String), Arc<AtomicBool>>,
     views: watch::Sender<LocalView>,
     door: Option<Door>,
     desktops: Option<Desktops>,
@@ -159,6 +162,7 @@ pub(crate) struct Service {
     probes: crate::integrations::Probes,
     swept: Instant,
     quota_polled: Option<Instant>,
+    claude_polled: Option<Instant>,
     quota_refreshing: bool,
     quota_transport: Arc<dyn execution::QuotaTransport>,
     recovery: view::Recovery,
@@ -232,6 +236,32 @@ fn done<E: ToString>(outcome: Result<(), E>) -> LocalReply {
     outcome.map_or_else(|error| refused(&error), |()| LocalReply::Done)
 }
 
+#[cfg(target_os = "linux")]
+fn spawn_suspend_listener(reports: &mpsc::UnboundedSender<Report>) {
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        let sender = reports.downgrade();
+        runtime.spawn(async move {
+            if let Err(error) = suspend::listen(async move || {
+                let Some(reports) = sender.upgrade() else {
+                    return false;
+                };
+                let (ready, received) = tokio::sync::oneshot::channel();
+                if reports.send(Report::BeforeSleep(ready)).is_err() {
+                    return false;
+                }
+                let _ready =
+                    tokio::time::timeout(std::time::Duration::from_secs(10), received).await;
+                true
+            })
+            .await
+            {
+                orbist_trace::event!("recovery.suspend_unavailable");
+                orbist_trace::err!("Cannot watch for sleep: {error}");
+            }
+        });
+    }
+}
+
 impl Service {
     pub(crate) fn start(
         home: &mut Coordinator,
@@ -258,28 +288,7 @@ impl Service {
         let term = home.authority_generation();
         let (reports, received) = mpsc::unbounded_channel();
         #[cfg(target_os = "linux")]
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            let sender = reports.downgrade();
-            runtime.spawn(async move {
-                if let Err(error) = suspend::listen(async move || {
-                    let Some(reports) = sender.upgrade() else {
-                        return false;
-                    };
-                    let (ready, received) = tokio::sync::oneshot::channel();
-                    if reports.send(Report::BeforeSleep(ready)).is_err() {
-                        return false;
-                    }
-                    let _ready =
-                        tokio::time::timeout(std::time::Duration::from_secs(10), received).await;
-                    true
-                })
-                .await
-                {
-                    orbist_trace::event!("recovery.suspend_unavailable");
-                    orbist_trace::err!("Cannot watch for sleep: {error}");
-                }
-            });
-        }
+        spawn_suspend_listener(&reports);
         if term.is_some() {
             let setup = Setup {
                 data: &data,
@@ -319,6 +328,7 @@ impl Service {
             proxies: crate::proxy_service::Proxies::default(),
             stop_confirmation: None,
             stops: HashMap::new(),
+            cli_updates: HashMap::new(),
             views,
             door: None,
             desktops: None,
@@ -327,6 +337,7 @@ impl Service {
             probes: crate::integrations::Probes::default(),
             swept: Instant::now(),
             quota_polled: None,
+            claude_polled: None,
             quota_refreshing: false,
             quota_transport,
             recovery,
@@ -337,8 +348,37 @@ impl Service {
             developer: developer_build(),
             freeze: None,
         };
+        if let Err(error) = desktop::cli_versions::clear_local_update_holds(home) {
+            orbist_trace::err!("cannot clear stale CLI update holds: {error}");
+        }
         service.recheck_phone_diagnostics(home);
         Ok((service, received))
+    }
+
+    pub(crate) fn reports_sender(&self) -> mpsc::UnboundedSender<Report> {
+        orbist_trace::skip!("Clones internal report channel for background CLI update task");
+        self.reports.clone()
+    }
+
+    pub(crate) fn insert_cli_update(&mut self, key: (String, String), cancel: Arc<AtomicBool>) {
+        orbist_trace::skip!("Tracks cancel flag for an active background CLI update");
+        self.cli_updates.insert(key, cancel);
+    }
+
+    pub(crate) fn cancel_cli_update(&mut self, host: &str, harness: &str) -> bool {
+        orbist_trace::skip!("Signals cancellation for an active background CLI update");
+        if let Some(flag) = self.cli_updates.get(&(host.to_owned(), harness.to_owned())) {
+            flag.store(true, Ordering::Relaxed);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn remove_cli_update(&mut self, host: &str, harness: &str) {
+        orbist_trace::skip!("Removes finished background CLI update tracking entry");
+        self.cli_updates
+            .remove(&(host.to_owned(), harness.to_owned()));
     }
 
     pub(crate) fn phone_devices(
@@ -643,6 +683,7 @@ impl Service {
     pub(crate) fn reset_quota_poll(&mut self) {
         orbist_trace::skip!("Test-only quota poll timer reset");
         self.quota_polled = None;
+        self.claude_polled = None;
     }
 
     fn poll_quota(&mut self, home: &mut Coordinator) {
@@ -665,9 +706,25 @@ impl Service {
         }
         let started = Instant::now();
         self.quota_polled = Some(started);
-        let targets = quota_targets(home);
+        let claude_policy =
+            execution::claude_polling_policy(&desktop::Journal(home)).unwrap_or_default();
+        let claude_elapsed = self.claude_polled.map_or(u64::MAX, |polled| {
+            u64::try_from(polled.elapsed().as_millis()).unwrap_or(u64::MAX)
+        });
+        let poll_claude = execution::should_poll_claude(false, claude_policy, claude_elapsed);
+        let allow_claude_usage = execution::may_fetch_claude_usage(false, claude_policy);
+        let targets: Vec<_> = quota_targets(home)
+            .into_iter()
+            .filter(|(harness, _)| *harness != execution::Harness::Claude || poll_claude)
+            .collect();
         if targets.is_empty() {
             return;
+        }
+        if targets
+            .iter()
+            .any(|(harness, _)| *harness == execution::Harness::Claude)
+        {
+            self.claude_polled = Some(started);
         }
         self.quota_refreshing = true;
         let transport = Arc::clone(&self.quota_transport);
@@ -677,12 +734,33 @@ impl Service {
             let results = targets
                 .into_iter()
                 .map(|(harness, account)| {
-                    let outcome = transport.read_snapshot(harness, &account, false);
+                    let outcome = transport.read_snapshot_with_options(
+                        harness,
+                        &account,
+                        false,
+                        allow_claude_usage,
+                    );
                     (harness, account, outcome)
                 })
                 .collect();
             drop(reports.send(Report::Quota(started, results)));
         });
+    }
+
+    pub(crate) fn allows_network(&self) -> bool {
+        orbist_trace::skip!("Read-only check of current network gate mode");
+        self.cloud.network_gate.allows_network()
+    }
+
+    pub(crate) fn cli_host(&self, home: &mut Coordinator) -> crate::cli_versions::RealCliHost {
+        orbist_trace::skip!("Constructs a per-request CLI version host adapter");
+        crate::cli_versions::RealCliHost::new(
+            self.programs.clone(),
+            Arc::clone(&self.quota_transport),
+            self.cloud.network_gate.allows_network(),
+            execution::claude_polling_policy(&desktop::Journal(home))
+                .is_ok_and(|policy| policy.enabled),
+        )
     }
 
     fn refresh_quota(&mut self, home: &mut Coordinator) -> LocalReply {
@@ -700,17 +778,128 @@ impl Service {
         if let Err(error) = desktop::refresh_account_versions(home, &self.programs) {
             return refused(&error);
         }
+        let claude_policy =
+            execution::claude_polling_policy(&desktop::Journal(home)).unwrap_or_default();
+        let allow_claude_usage = execution::may_fetch_claude_usage(false, claude_policy);
         let targets = quota_targets(home);
         let results: Vec<QuotaResult> = targets
             .into_iter()
             .map(|(harness, account)| {
-                let outcome = self.quota_transport.read_snapshot(harness, &account, true);
+                let outcome = self.quota_transport.read_snapshot_with_options(
+                    harness,
+                    &account,
+                    true,
+                    allow_claude_usage,
+                );
                 (harness, account, outcome)
             })
             .collect();
         apply_quota_results(home, results, view::millis());
-        self.quota_polled = Some(Instant::now());
+        let now = Instant::now();
+        self.quota_polled = Some(now);
+        if allow_claude_usage {
+            self.claude_polled = Some(now);
+        }
         LocalReply::Done
+    }
+
+    fn refresh_account(&mut self, home: &mut Coordinator, identity: &str) -> LocalReply {
+        if !self.cloud.network_gate.allows_network() {
+            if let Err(error) = execution::mark_stale(&mut desktop::Journal(home), identity) {
+                orbist_trace::err!("cannot mark quota stale: {error}");
+            }
+            orbist_trace::event!(
+                "network.blocked",
+                "surface": "quota",
+                "mode": "offline"
+            );
+            return refused(&"Network access is disabled in offline mode");
+        }
+        let Some((harness, account)) = find_quota_target(home, identity) else {
+            return refused(&"Account disconnected");
+        };
+        orbist_trace::event!("quota.account_refresh", "provider": format!("{harness:?}"));
+        let claude_policy =
+            execution::claude_polling_policy(&desktop::Journal(home)).unwrap_or_default();
+        let allow_claude_usage = execution::may_fetch_claude_usage(false, claude_policy);
+        let outcome = self.quota_transport.read_snapshot_with_options(
+            harness,
+            &account,
+            true,
+            allow_claude_usage,
+        );
+        let failed = outcome.is_err();
+        apply_quota_results(home, vec![(harness, account, outcome)], view::millis());
+        if failed {
+            refused(&"Account refresh failed")
+        } else {
+            LocalReply::Done
+        }
+    }
+
+    fn reconnect_account(
+        &mut self,
+        home: &mut Coordinator,
+        identity: &str,
+        device: bool,
+    ) -> LocalReply {
+        orbist_trace::skip!("SignIns records the reconnect start without credentials");
+        if !self.cloud.network_gate.allows_network() {
+            orbist_trace::event!(
+                "network.blocked",
+                "surface": "sign_in",
+                "mode": "offline"
+            );
+            return refused(&"Network access is disabled in offline mode");
+        }
+        let Some((harness, account)) = find_quota_target(home, identity) else {
+            return refused(&"Account disconnected");
+        };
+        let provider = match harness {
+            execution::Harness::Claude => "claude",
+            execution::Harness::Codex => "codex",
+            execution::Harness::Antigravity => "antigravity",
+            _ => return refused(&"This account does not support CLI reconnect"),
+        };
+        let wake = self.sign_in_wake();
+        self.sign_ins
+            .reconnect(
+                home,
+                &self.data,
+                &self.programs,
+                provider,
+                &account,
+                (device, "owner"),
+                wake,
+            )
+            .map_or_else(
+                |error| refused(&error),
+                |session| LocalReply::Output(json!({ "session": session })),
+            )
+    }
+
+    fn set_claude_usage_polling(
+        &mut self,
+        home: &mut Coordinator,
+        enabled: bool,
+        interval_seconds: u64,
+    ) -> LocalReply {
+        orbist_trace::skip!("The engine records the saved polling preference");
+        match execution::set_claude_polling_policy(
+            &mut desktop::Journal(home),
+            execution::ClaudePollingPolicy {
+                enabled,
+                interval_seconds,
+            },
+        ) {
+            Ok(_) => {
+                if enabled {
+                    self.claude_polled = None;
+                }
+                LocalReply::Done
+            }
+            Err(error) => refused(&error),
+        }
     }
 
     pub(crate) fn advance_home_moves(home: &mut Coordinator) {
@@ -826,6 +1015,7 @@ impl Service {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn take(&mut self, home: &mut Coordinator, report: Report) {
         if !self.may_publish(home) {
             self.defer_fenced_report(report);
@@ -868,6 +1058,10 @@ impl Service {
             Report::Quota(started, results) => {
                 self.take_quota(home, started, results);
                 Ok(())
+            }
+            Report::CliUpdateDone(done) => {
+                crate::cli_versions::finish_update(self, home, *done);
+                return;
             }
             Report::Observation(task, event) => desktop::observation(home, &task, &event),
             Report::Session(task, session) => {
@@ -1422,6 +1616,25 @@ impl Service {
                 done(desktop::choose_login(home, self.setup(), &agent, &mode))
             }
             LocalRequest::RefreshQuota => self.refresh_quota(home),
+            LocalRequest::RefreshAccount { identity } => self.refresh_account(home, &identity),
+            LocalRequest::ReconnectAccount { identity, device } => {
+                self.reconnect_account(home, &identity, device)
+            }
+            LocalRequest::SetClaudeUsagePolling {
+                enabled,
+                interval_seconds,
+            } => self.set_claude_usage_polling(home, enabled, interval_seconds),
+            LocalRequest::CliVersions => crate::cli_versions::list(home),
+            LocalRequest::CheckCliVersions => crate::cli_versions::check(self, home),
+            LocalRequest::UpdateCli { host, harness } => {
+                crate::cli_versions::update(self, home, &host, &harness)
+            }
+            LocalRequest::CancelCliUpdate { host, harness } => {
+                crate::cli_versions::cancel(self, home, &host, &harness)
+            }
+            LocalRequest::RecheckCli { host, harness } => {
+                crate::cli_versions::recheck(self, home, &host, &harness)
+            }
             LocalRequest::StartAccountSignIn { provider, device } => {
                 self.start_account_login(home, &provider, device, "owner")
             }
@@ -1652,12 +1865,17 @@ impl Service {
 }
 
 fn authorize_spawn(home: &mut Coordinator, task: &str) -> Result<(), Refusal> {
-    orbist_trace::skip!("Recheck project scope just before launch without exposing the login");
+    orbist_trace::skip!("Recheck project scope and CLI update hold just before launch");
     let run = desktop::runs(home)
         .map_err(|_| Refusal::Revoked)?
         .into_iter()
         .find(|r| r.task == task)
         .ok_or(Refusal::Revoked)?;
+    if desktop::cli_versions::is_harness_updating(home, execution::harness_for(&run.provider))
+        .unwrap_or(false)
+    {
+        return Err(Refusal::Revoked);
+    }
     execution::in_scope(&desktop::Journal(home), &run.account, task)
         .unwrap_or(false)
         .then_some(())
@@ -1766,6 +1984,23 @@ fn mark_quota_stale(home: &mut Coordinator) {
     }
 }
 
+fn find_quota_target(
+    home: &mut Coordinator,
+    identity: &str,
+) -> Option<(execution::Harness, String)> {
+    orbist_trace::skip!("Read-only lookup of a single connected or native account");
+    if let Ok(accounts) = desktop::accounts(home)
+        && let Some(account) = accounts
+            .into_iter()
+            .find(|account| account.sign_in.identity == identity)
+    {
+        return Some((account.sign_in.harness, account.sign_in.identity));
+    }
+    desktop::system_logins(home)
+        .into_iter()
+        .find(|(_, name)| name == identity)
+}
+
 fn quota_targets(home: &mut Coordinator) -> Vec<(execution::Harness, String)> {
     orbist_trace::skip!("Read-only enumeration of connected accounts for quota polling");
     let mut targets = Vec::new();
@@ -1805,48 +2040,85 @@ fn sync_window(
 ) -> Result<(), ReplicaError> {
     orbist_trace::skip!("Pool mirror of the accepted quota reading");
     let mut journal = desktop::Journal(home);
-    let reading = execution::standing(&journal, account, now)?;
-    if let execution::Allowance::Fresh(left) = reading.allowance {
-        let provider = format!("{harness:?}").to_lowercase();
-        execution::record_window(
-            &mut journal,
-            account,
-            &provider,
-            execution::Window {
-                name: "provider".into(),
-                observed_at: reading.read_at,
-                remaining: u32::try_from(left).unwrap_or(u32::MAX),
-                resets_at: reading.resets_at.map_or(u64::MAX, |ms| ms.div_ceil(1000)),
-            },
-            now / 1000,
-        )?;
+    let provider = format!("{harness:?}").to_lowercase();
+    let windows = execution::windows(&journal, account, now)?;
+    for window in windows {
+        if let execution::Allowance::Fresh(left) = window.allowance {
+            let pool = window.pool.as_deref().unwrap_or(&provider);
+            execution::record_window(
+                &mut journal,
+                account,
+                pool,
+                execution::Window {
+                    name: window.id,
+                    observed_at: window.read_at,
+                    remaining: u32::try_from(left).unwrap_or(u32::MAX),
+                    resets_at: window.resets_at.map_or(u64::MAX, |ms| ms.div_ceil(1000)),
+                },
+                now / 1000,
+            )?;
+        }
     }
     Ok(())
 }
 
 fn apply_quota_results(home: &mut Coordinator, results: Vec<QuotaResult>, now: u64) {
-    orbist_trace::skip!("apply_reading and refresh_models record each account transition");
+    orbist_trace::skip!(
+        "apply_snapshot, apply_reading and refresh_models record each account transition"
+    );
     for (harness, account, outcome) in results {
         match outcome {
             Ok(snapshot) => {
-                if let Err(error) = execution::apply_reading(
-                    &mut desktop::Journal(home),
-                    &account,
-                    Ok(snapshot.reading),
-                    now,
-                ) {
+                let recorded = if !snapshot.windows.is_empty() || !snapshot.balances.is_empty() {
+                    execution::apply_snapshot(
+                        &mut desktop::Journal(home),
+                        &account,
+                        Ok((&snapshot.windows, &snapshot.balances)),
+                        now,
+                    )
+                } else {
+                    execution::apply_reading(
+                        &mut desktop::Journal(home),
+                        &account,
+                        Ok(snapshot.reading),
+                        now,
+                    )
+                };
+                if let Err(error) = recorded {
                     orbist_trace::err!("cannot record quota reading: {error}");
                 } else if let Err(error) = sync_window(home, harness, &account, now) {
                     orbist_trace::err!("cannot record quota window: {error}");
                 }
-                if !snapshot.models.is_empty()
-                    && let Err(error) = execution::refresh_models(
+                if harness == execution::Harness::Antigravity
+                    && let Some(digest) = snapshot.observed_identity.as_deref()
+                    && let Err(error) = execution::record_antigravity_identity(
+                        &mut desktop::Journal(home),
+                        &account,
+                        digest,
+                    )
+                {
+                    orbist_trace::err!("cannot record antigravity identity: {error}");
+                }
+                if !snapshot.models.is_empty() {
+                    let names: Vec<&str> = snapshot
+                        .models
+                        .iter()
+                        .map(|model| model.name.as_str())
+                        .collect();
+                    if let Err(error) = execution::list_account_models(
+                        &mut desktop::Journal(home),
+                        &account,
+                        &names,
+                    ) {
+                        orbist_trace::err!("cannot record account models: {error}");
+                    }
+                    if let Err(error) = execution::refresh_models(
                         &mut desktop::Journal(home),
                         harness,
                         &snapshot.models,
-                    )
-                {
-                    orbist_trace::err!("cannot record model listing: {error}");
+                    ) {
+                        orbist_trace::err!("cannot record model listing: {error}");
+                    }
                 }
             }
             Err(reason) => {
@@ -2530,6 +2802,446 @@ done
             LocalReply::CorpusExported { .. }
         ));
         assert!(export_path.is_file());
+    }
+
+    struct RecordingTransport {
+        calls: std::sync::Mutex<Vec<(execution::Harness, String, bool, bool)>>,
+    }
+
+    impl execution::QuotaTransport for RecordingTransport {
+        fn read_snapshot(
+            &self,
+            harness: execution::Harness,
+            account: &str,
+            include_models: bool,
+        ) -> Result<execution::HarnessSnapshot, String> {
+            self.read_snapshot_with_options(harness, account, include_models, true)
+        }
+
+        fn read_snapshot_with_options(
+            &self,
+            harness: execution::Harness,
+            account: &str,
+            include_models: bool,
+            allow_claude_usage: bool,
+        ) -> Result<execution::HarnessSnapshot, String> {
+            self.calls.lock().unwrap().push((
+                harness,
+                account.to_owned(),
+                include_models,
+                allow_claude_usage,
+            ));
+            Ok(execution::HarnessSnapshot {
+                models: vec![execution::Model {
+                    name: format!("{account}-model"),
+                    reasoning: None,
+                    speed: None,
+                }],
+                ..Default::default()
+            })
+        }
+    }
+
+    fn seed_sign_in(home: &mut Coordinator, harness: execution::Harness, identity: &str) {
+        home.commit_with(
+            None,
+            &[Change::Put(Record {
+                scope: Scope::Engine,
+                key: format!("sign-in/{}/{identity}", harness as u8),
+                updated_at: 1,
+                value: serde_json::to_value(execution::SignIn {
+                    harness,
+                    method: execution::Method::Subscription,
+                    identity: identity.into(),
+                    version: "1".into(),
+                })
+                .unwrap(),
+            })],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn single_account_refresh_records_models_and_respects_claude_polling_and_offline() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut home, mut service) = open(folder.path());
+        seed_sign_in(&mut home, execution::Harness::Claude, "claude-1");
+        seed_sign_in(&mut home, execution::Harness::Codex, "codex-1");
+        let transport = Arc::new(RecordingTransport {
+            calls: std::sync::Mutex::new(Vec::new()),
+        });
+        service.set_quota_transport(transport.clone());
+        assert_eq!(
+            call(
+                &mut home,
+                &mut service,
+                LocalRequest::SetClaudeUsagePolling {
+                    enabled: false,
+                    interval_seconds: 300,
+                },
+            ),
+            LocalReply::Done
+        );
+        service.reset_quota_poll();
+        service.poll_quota(&mut home);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while service.quota_refreshing && std::time::Instant::now() < deadline {
+            service.advance(&mut home);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let polled = transport.calls.lock().unwrap().clone();
+        assert_eq!(polled.len(), 1);
+        assert_eq!(polled[0].1, "codex-1");
+
+        transport.calls.lock().unwrap().clear();
+        assert_eq!(
+            call(
+                &mut home,
+                &mut service,
+                LocalRequest::RefreshAccount {
+                    identity: "claude-1".into(),
+                },
+            ),
+            LocalReply::Done
+        );
+        assert_eq!(
+            transport.calls.lock().unwrap().clone(),
+            vec![(execution::Harness::Claude, "claude-1".into(), true, false)]
+        );
+        assert_eq!(
+            execution::account_models(&desktop::Journal(&mut home), "claude-1").unwrap(),
+            Some(vec!["claude-1-model".to_owned()])
+        );
+
+        transport.calls.lock().unwrap().clear();
+        let host = service.cli_host(&mut home);
+        drop(execution::cli_versions::CliHostOps::check_login(
+            &host,
+            execution::Harness::Claude,
+            "claude-1",
+        ));
+        assert_eq!(
+            transport.calls.lock().unwrap().clone(),
+            vec![(execution::Harness::Claude, "claude-1".into(), true, false)]
+        );
+        let current_cloud = service.cloud.read(&mut home).unwrap();
+        let offline = LocalRequest::SetNetworkMode(orbist_protocol::cloud::Change::new(
+            &current_cloud,
+            orbist_protocol::cloud::NetworkMode::Offline,
+        ))
+        .keyed("acct-offline".into());
+        assert!(matches!(
+            call(&mut home, &mut service, offline),
+            LocalReply::Cloud(_)
+        ));
+        transport.calls.lock().unwrap().clear();
+        assert!(matches!(
+            call(
+                &mut home,
+                &mut service,
+                LocalRequest::RefreshAccount {
+                    identity: "claude-1".into(),
+                },
+            ),
+            LocalReply::Refused { .. }
+        ));
+        assert!(transport.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn antigravity_identity_change_sets_barrier_until_accepted() {
+        struct IdentityTransport {
+            digest: Arc<std::sync::Mutex<String>>,
+        }
+
+        impl execution::QuotaTransport for IdentityTransport {
+            fn read_snapshot(
+                &self,
+                _harness: execution::Harness,
+                _account: &str,
+                _include_models: bool,
+            ) -> Result<execution::HarnessSnapshot, String> {
+                let snap = execution::HarnessSnapshot {
+                    observed_identity: Some(self.digest.lock().unwrap().clone()),
+                    ..execution::HarnessSnapshot::default()
+                };
+                Ok(snap)
+            }
+        }
+
+        let folder = tempfile::tempdir().unwrap();
+        let (mut home, mut service) = open(folder.path());
+        seed_sign_in(&mut home, execution::Harness::Antigravity, "agy-1");
+        let digest = Arc::new(std::sync::Mutex::new("digest-a".to_owned()));
+        service.set_quota_transport(Arc::new(IdentityTransport {
+            digest: Arc::clone(&digest),
+        }));
+        assert_eq!(
+            call(
+                &mut home,
+                &mut service,
+                LocalRequest::RefreshAccount {
+                    identity: "agy-1".into(),
+                },
+            ),
+            LocalReply::Done
+        );
+        assert!(
+            !desktop::accounts(&home).unwrap()[0].native_identity_changed,
+            "first observation establishes baseline"
+        );
+        *digest.lock().unwrap() = "digest-b".to_owned();
+        assert_eq!(
+            call(
+                &mut home,
+                &mut service,
+                LocalRequest::RefreshAccount {
+                    identity: "agy-1".into(),
+                },
+            ),
+            LocalReply::Done
+        );
+        assert!(desktop::accounts(&home).unwrap()[0].native_identity_changed);
+        let pool = execution::pool_account(&desktop::Journal(&mut home), "agy-1").unwrap();
+        assert_eq!(
+            pool.metrics.get("identity_changed").map(String::as_str),
+            Some("true")
+        );
+        assert_eq!(
+            call(
+                &mut home,
+                &mut service,
+                LocalRequest::ChangeAccount {
+                    identity: "agy-1".into(),
+                    change: orbist_protocol::AccountAction::AcceptIdentity,
+                },
+            ),
+            LocalReply::Done
+        );
+        assert!(!desktop::accounts(&home).unwrap()[0].native_identity_changed);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cli_update_runs_in_background_answers_requests_and_cancels() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let folder = tempfile::tempdir().unwrap();
+        let bin = folder.path().join("claude");
+        std::fs::write(
+            &bin,
+            "#!/bin/sh\nif [ \"$1\" = \"update\" ]; then if [ -x /bin/sleep ]; then /bin/sleep 30; else /usr/bin/sleep 30; fi; exit 0; fi\necho \"2.0.0 (Claude Code)\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let identity = PeerIdentity {
+            node_key: NodeKey("local".to_owned()),
+            tailnet_id: TailnetId("local".to_owned()),
+            device_name: "desk".to_owned(),
+        };
+        let store = Staged::new(Store::open(&folder.path().join("orbist.redb")).unwrap());
+        let batch = store.batch();
+        let address = SocketAddr::from(([127, 0, 0, 1], 0));
+        let mut home = Coordinator::restore(identity, address, store).unwrap();
+        let actions = ToolServer {
+            program: "true".to_owned(),
+            arguments: Vec::new(),
+        };
+        let programs = Programs::confined(folder.path(), folder.path());
+        let (mut service, mut received) = Service::start(
+            &mut home,
+            folder.path().to_owned(),
+            programs,
+            actions,
+            batch,
+            cloud::Runtime::default(),
+        )
+        .unwrap();
+
+        let reply = call(
+            &mut home,
+            &mut service,
+            LocalRequest::UpdateCli {
+                host: "desk".into(),
+                harness: "claude".into(),
+            },
+        );
+        match reply {
+            LocalReply::Output(val) => {
+                assert_eq!(val.get("started").and_then(Value::as_bool), Some(true));
+            }
+            other => panic!("expected started output, got {other:?}"),
+        }
+
+        let list_reply = call(&mut home, &mut service, LocalRequest::CliVersions);
+        assert!(matches!(list_reply, LocalReply::Output(_)));
+        assert!(
+            desktop::cli_versions::is_harness_updating(&mut home, execution::Harness::Claude)
+                .unwrap()
+        );
+        let hold = execution::cli_versions::read_cli_update_hold(
+            &desktop::Journal(&mut home),
+            "desk",
+            execution::Harness::Claude,
+        )
+        .unwrap()
+        .expect("hold recorded synchronously with spawn");
+        assert!(hold.updater_pid.is_some());
+        assert!(hold.updater_start_time.is_some_and(|start| start > 0));
+
+        assert_eq!(
+            call(
+                &mut home,
+                &mut service,
+                LocalRequest::CancelCliUpdate {
+                    host: "desk".into(),
+                    harness: "claude".into(),
+                },
+            ),
+            LocalReply::Done
+        );
+
+        let report = received
+            .blocking_recv()
+            .expect("background update completion report");
+        service.take(&mut home, report);
+        assert!(
+            !desktop::cli_versions::is_harness_updating(&mut home, execution::Harness::Claude)
+                .unwrap()
+        );
+        let status = execution::cli_versions::load_cli_status(
+            &desktop::Journal(&mut home),
+            "desk",
+            execution::Harness::Claude,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(status.recheck_pending);
+        assert_eq!(status.last_error.as_deref(), Some("CLI update cancelled"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn cli_update_hold_survives_service_restart_while_updater_child_lives() {
+        let folder = tempfile::tempdir().unwrap();
+        let store_path = folder.path().join("orbist.redb");
+        let sleep_bin = if std::path::Path::new("/bin/sleep").exists() {
+            "/bin/sleep"
+        } else {
+            "/usr/bin/sleep"
+        };
+        let mut child = std::process::Command::new(sleep_bin)
+            .arg("30")
+            .spawn()
+            .expect("spawn surviving updater process");
+        let child_pid = child.id();
+        let child_start =
+            execution::cli_versions::process_start_time(child_pid).expect("real start time");
+
+        let make_home = || {
+            let identity = PeerIdentity {
+                node_key: NodeKey("local".to_owned()),
+                tailnet_id: TailnetId("local".to_owned()),
+                device_name: "desk".to_owned(),
+            };
+            let store = Staged::new(Store::open(&store_path).unwrap());
+            let batch = store.batch();
+            let address = SocketAddr::from(([127, 0, 0, 1], 0));
+            let home = Coordinator::restore(identity, address, store).unwrap();
+            (home, batch)
+        };
+
+        let (mut home1, batch1) = make_home();
+        let actions = ToolServer {
+            program: "true".to_owned(),
+            arguments: Vec::new(),
+        };
+        let (service1, _) = Service::start(
+            &mut home1,
+            folder.path().to_owned(),
+            Programs::none(),
+            actions.clone(),
+            batch1,
+            cloud::Runtime::default(),
+        )
+        .unwrap();
+        execution::cli_versions::set_cli_updating(
+            &mut desktop::Journal(&mut home1),
+            "desk",
+            execution::Harness::Claude,
+            true,
+        )
+        .unwrap();
+        desktop::cli_versions::record_updater_process(
+            &mut home1,
+            "desk",
+            execution::Harness::Claude,
+            child_pid,
+            child_start,
+        )
+        .unwrap();
+        drop(service1);
+        drop(home1);
+
+        let (mut home2, batch2) = make_home();
+        let (mut service2, _) = Service::start(
+            &mut home2,
+            folder.path().to_owned(),
+            Programs::none(),
+            actions.clone(),
+            batch2,
+            cloud::Runtime::default(),
+        )
+        .unwrap();
+        assert!(
+            desktop::cli_versions::is_harness_updating(&mut home2, execution::Harness::Claude)
+                .unwrap(),
+            "hold must survive service restart while updater child is still running"
+        );
+        assert_eq!(
+            call(
+                &mut home2,
+                &mut service2,
+                LocalRequest::CancelCliUpdate {
+                    host: "desk".into(),
+                    harness: "claude".into(),
+                },
+            ),
+            LocalReply::Done,
+            "cancel must stop a surviving updater process after service restart"
+        );
+        assert!(
+            !desktop::cli_versions::is_harness_updating(&mut home2, execution::Harness::Claude)
+                .unwrap(),
+            "hold must clear after cancelling a surviving updater process"
+        );
+        let status = child.try_wait().unwrap();
+        assert!(
+            status.is_some() || execution::cli_versions::process_start_time(child_pid).is_none(),
+            "surviving updater child process must be stopped by CancelCliUpdate after restart"
+        );
+        drop(service2);
+        drop(home2);
+
+        drop(child.kill());
+        drop(child.wait());
+        let (mut home3, batch3) = make_home();
+        let (_service3, _) = Service::start(
+            &mut home3,
+            folder.path().to_owned(),
+            Programs::none(),
+            actions,
+            batch3,
+            cloud::Runtime::default(),
+        )
+        .unwrap();
+        assert!(
+            !desktop::cli_versions::is_harness_updating(&mut home3, execution::Harness::Claude)
+                .unwrap(),
+            "hold must clear once updater child process has exited"
+        );
     }
 }
 

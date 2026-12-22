@@ -995,3 +995,66 @@ fn supervisor_forwards_provider_signal() {
         Some(rustix::process::Signal::TERM.as_raw())
     );
 }
+
+#[test]
+fn update_cli_stays_with_the_owner() {
+    let update = LocalRequest::UpdateCli {
+        host: "other-host".into(),
+        harness: "claude".into(),
+    };
+    if let Some(state) = std::env::var_os("ORBIST_UPDATE_CLI_CLIENT") {
+        let state = std::path::Path::new(&state);
+        let mut client = Client::connect(state);
+        let replies = vec![
+            client.call(&update),
+            client.call(&LocalRequest::CliVersions),
+        ];
+        let output = state.join("update_cli.tmp");
+        fs::write(&output, serde_json::to_vec(&replies).unwrap()).unwrap();
+        fs::rename(output, state.join("update_cli")).unwrap();
+        return;
+    }
+    let dir = scratch("local-update-cli-caller");
+    let state = dir.join("home");
+    let client_cmd = format!(
+        "ORBIST_UPDATE_CLI_CLIENT='{}' '{}' --exact update_cli_stays_with_the_owner </dev/null >/dev/null",
+        state.display(),
+        std::env::current_exe().unwrap().display()
+    );
+    let script = ASKS.replace("read reply", &format!("({client_cmd})\nread reply"));
+    let bin = agent(&dir, &script);
+    let (_home, _) = coordinator(&state, &bin, &[]);
+    let mut client = Client::connect(&state);
+    assert!(matches!(
+        client.call(&LocalRequest::Submit(Command::Ask {
+            request: RequestId("update-cli-caller".into()),
+            target: NavigationTarget::Global,
+            capture: Capture::Typed("check cli".into()),
+        })),
+        LocalReply::Accepted { .. }
+    ));
+    client.until(|view| {
+        state.join("update_cli").is_file()
+            || view.runs.iter().any(|run| run.status == CrewStatus::Landed)
+    });
+    let replies: Vec<LocalReply> =
+        serde_json::from_slice(&fs::read(state.join("update_cli")).unwrap()).unwrap();
+    assert!(
+        matches!(&replies[0], LocalReply::Refused { reason } if reason.contains("Orbist app")),
+        "managed caller must be refused UpdateCli: {replies:?}"
+    );
+    assert!(
+        matches!(&replies[1], LocalReply::Output(serde_json::Value::Null)),
+        "managed caller CliVersions should pass through read restriction: {replies:?}"
+    );
+    let owner_update = client.call(&update);
+    assert!(
+        matches!(&owner_update, LocalReply::Refused { reason } if reason.contains("own computer")),
+        "owner must reach UpdateCli handler: {owner_update:?}"
+    );
+    let owner_list = client.call(&LocalRequest::CliVersions);
+    assert!(
+        matches!(&owner_list, LocalReply::Output(value) if value.is_array()),
+        "owner must read CliVersions list: {owner_list:?}"
+    );
+}

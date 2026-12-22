@@ -56,22 +56,26 @@ fn intelligence_pages_preserve_controls(cx: &mut TestAppContext) {
             "Refresh",
             "Provider: Claude",
             "Provider: Codex",
-            "Claude · Personal pace: 48% used, 44% expected, on pace or ahead, resets 3h 10m",
-            "Antigravity · Personal pace: 74% used, 40% expected, behind, resets 2d",
+            "Claude · Personal pace: 48% used, 44% expected, on pace or ahead, resets in 3h 10m",
+            "Antigravity · Personal pace: 74% used, 40% expected, using quota faster than planned, resets in 2d",
             "Claude · Personal: active",
             "Add account: Custom API",
             "First mate model: claude-sonnet-5-5",
         ],
     );
     click(cx, "Codex · Work: More");
+    click(cx, "Codex · Work: Advanced");
     assert_seen(
         cx,
         &["Codex · Work: Disconnect", "Codex · Work: Bind crewmate"],
     );
+    click(cx, "Codex · Work: Back");
     click(cx, "Codex · Work: Make active");
     assert_seen(cx, &["Codex · Work: active"]);
     click(cx, "Codex · Work: More");
+    click(cx, "Codex · Work: Advanced");
     click(cx, "Codex · Work: Disconnect");
+    click(cx, "Codex · Work: Confirm disconnect");
     assert!(!seen(cx, "Codex · Work: More"));
     click(cx, "Refresh");
     assert_seen(cx, &["Accounts as of just now"]);
@@ -115,32 +119,33 @@ fn intelligence_pages_preserve_controls(cx: &mut TestAppContext) {
 #[gpui::test]
 fn usage_has_the_boards_sections(cx: &mut TestAppContext) {
     let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Usage);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(3600.0)));
     assert_seen(
         cx,
         &[
-            "Today · UTC: 394k tokens · $0.98, estimated",
-            "Last 7 days · UTC: 3.1M tokens · $7.72, estimated",
+            "Today · UTC: 1.3M tokens · $2.46, estimated",
+            "Last 7 days · UTC: 2.1M tokens · $6.34, estimated",
             "Show usage as: Tokens",
             "Work: All",
             "Wrapped",
-            "Total: 18.4M tokens in 30 days",
-            "Per day: 613k",
-            "Per task: 219k",
-            "Dec 14: 394k",
-            "First mate: 34%",
-            "gpt-5.5-codex: 7.0M",
-            "Cache write: 420k",
+            "Total: 2.3M tokens in 30 days",
+            "Per day: 377k",
+            "Per task: 323k",
+            "12-14: 1.3M",
+            "First mate: 29%",
+            "gpt-5.5-codex: 1.3M",
+            "Cache write: 86k",
             "Fix session copy symlinks: 77k tokens",
         ],
     );
-    click(cx, "claude-sonnet-5-5: 5.7M");
-    assert_seen(cx, &["Cache write: 290k"]);
+    click(cx, "claude-sonnet-5-5: 799k");
+    assert_seen(cx, &["Cache write: 53k"]);
     assert!(!seen(cx, "Add the export button: 140k tokens"));
     click(cx, "Recent tasks: See more");
     assert_seen(cx, &["Add the export button: 140k tokens"]);
     click(cx, "Work: All");
     click(cx, "Work option: orbist");
-    assert!(!seen(cx, "First mate: 34%"));
+    assert!(!seen(cx, "First mate: 29%"));
 }
 
 #[gpui::test]
@@ -747,4 +752,94 @@ fn project_page_renames_tags_and_sets_rigor(cx: &mut TestAppContext) {
     click(cx, "atlas: Remove");
     let count = shell.read_with(cx, |shell, _| shell.sources().projects().len());
     assert_eq!(count, 2);
+}
+
+#[gpui::test]
+fn accounts_show_origins_models_polling_and_shared_routing_limits(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(
+        cx,
+        FixtureWorkspace::every_state(),
+        SettingsTab::Intelligence,
+    );
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2600.0)));
+    assert_seen(
+        cx,
+        &[
+            "Claude usage polling",
+            "Polling interval",
+            "CLI versions",
+            "Recheck Claude on laptop",
+            "Copy update command for Codex",
+        ],
+    );
+    let items = common::laid_out(cx);
+    for label in [
+        "OAuth personal",
+        "saved",
+        "native",
+        "Finish active sessions to update",
+    ] {
+        common::bounds_of(&items, &format!("text:{label}"));
+    }
+    assert!(!seen(cx, "Update Claude on laptop"));
+
+    click(cx, "Claude · Personal: More");
+    click(cx, "Claude · Personal: Inspect models");
+    assert_seen(cx, &["Claude · Personal: Available models"]);
+    let models = common::laid_out(cx);
+    for model in ["claude-sonnet-5-5", "claude-opus-4-6"] {
+        common::bounds_of(&models, &format!("text:{model}"));
+    }
+    click(cx, "Claude · Personal: More");
+    click(cx, "Claude · Personal: Hide models");
+    assert!(!seen(cx, "Claude · Personal: Available models"));
+    assert!(
+        !common::laid_out(cx)
+            .iter()
+            .any(|(label, _)| label == "text:claude-opus-4-6")
+    );
+
+    let initial_polling =
+        shell.read_with(cx, |shell, _| shell.sources().intelligence().claude_polling);
+    assert!(!initial_polling.enabled);
+    assert!(
+        orbist_engine::execution::CLAUDE_POLL_INTERVALS.contains(&initial_polling.interval_seconds)
+    );
+    assert_eq!(initial_polling.interval_seconds, 300);
+    assert_seen(cx, &["Claude usage polling, off"]);
+    click(cx, "Claude usage polling, off");
+    assert_seen(cx, &["Claude usage polling, on"]);
+    assert!(shell.read_with(cx, |shell, _| {
+        shell.sources().intelligence().claude_polling.enabled
+    }));
+    click(cx, "Polling interval: 15m");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| {
+            shell
+                .sources()
+                .intelligence()
+                .claude_polling
+                .interval_seconds
+        }),
+        900
+    );
+
+    click(cx, "Add account: Claude");
+    click(cx, "Add account: Codex");
+    click(cx, "Refresh");
+    let sign_ins = shell.read_with(cx, |shell, _| shell.sources().intelligence().sign_ins);
+    assert_eq!(sign_ins.len(), 2);
+    assert_ne!(sign_ins[0].session, sign_ins[1].session);
+    assert_seen(cx, &["Claude · claude-1", "Codex · codex-2"]);
+
+    click(cx, "Routing");
+    assert_seen(cx, &["Account priority", "Claude · Personal: priority 2"]);
+    click(cx, "Limits & safeguards");
+    assert_seen(
+        cx,
+        &[
+            "Account concurrency",
+            "Claude · Personal: concurrency cap 3",
+        ],
+    );
 }

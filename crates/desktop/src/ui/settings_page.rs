@@ -1330,6 +1330,13 @@ fn heading_of(head: Head, tab: SettingsTab, cx: &mut Context<Shell>) -> gpui::Di
 
 pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Settings render only reads current controls");
+    let search = &shell.forms.settings_search;
+    let hint = tr!("Find a setting");
+    if search.read(cx).presentation().placeholder() != hint {
+        search.update(cx, |field, cx| {
+            field.set_placeholder(hint, window, cx);
+        });
+    }
     let narrow = window.viewport_size().width < px(900.0);
     let drawn = if shell.remote_scope() {
         Some((Head::new(super::device_scope::title(shell), ""), Vec::new()))

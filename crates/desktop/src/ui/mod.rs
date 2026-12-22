@@ -849,6 +849,12 @@ impl Shell {
     }
 
     #[must_use]
+    pub fn settings_usage_view(&self) -> crate::pages::UsageView {
+        orbist_trace::skip!("Reads the current Usage & costs filter and drill-in state");
+        self.pages.usage
+    }
+
+    #[must_use]
     pub fn selected_cloud_provider(&self) -> Option<&'static str> {
         orbist_trace::skip!("Reads selected cloud provider for the active mate");
         self.provider.selected_for(self.session.active())

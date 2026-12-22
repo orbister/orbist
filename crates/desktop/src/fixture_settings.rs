@@ -7,15 +7,15 @@ use crate::flows::{
     Workload,
 };
 use crate::sources::{
-    Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource,
-    BackgroundService, Call, CostKind, Day, Device, DeviceAction, DeviceBoard, DeviceSource,
-    GeneralChoice, GeneralToggle, GeneralView, HeavySummary, Identity, Integration,
+    Account, AccountChange, AccountQuotaView, Action, Appearance, AppearanceSource,
+    AutomationSource, BackgroundService, Call, CostKind, Device, DeviceAction, DeviceBoard,
+    DeviceSource, GeneralChoice, GeneralToggle, GeneralView, HeavySummary, Identity, Integration,
     IntegrationSource, IntelligenceBoard, IntelligenceSource, Level, Mate, ModelBoard, ModelSlot,
-    ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process,
-    ProjectChange, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook,
-    RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, SignIn, Standby,
-    System1Config, System1Snapshot, System1Usage, TailscaleState, TaskRoute, TaskSpend, Tone,
-    Trace, Turn, UsageBoard, UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
+    ModelSource, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process, ProjectChange,
+    ProjectSettings, ProjectSource, QuotaWindowView, REASONING, Rule, RuleChoice, RuleDraft,
+    Runbook, RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, SignIn, Standby,
+    System1Config, System1Snapshot, TailscaleState, TaskRoute, Tone, Trace, Turn, UsageBoard,
+    UsageFilter, UsageSource, cycle_panel, default_panels, move_panel,
 };
 
 type SkillsFolderResult = Result<crate::sources::SkillsFolderOutcome, String>;
@@ -48,6 +48,7 @@ pub struct FixtureSettings {
     processes: RefCell<Vec<Process>>,
     pub(crate) heavy: RefCell<Option<HeavySummary>>,
     pub(crate) background_service: RefCell<Option<BackgroundService>>,
+    extra_spends: RefCell<Vec<crate::usage_projection::UsageSpendRow>>,
     feedback: RefCell<Feedback>,
     pub build: Build,
 }
@@ -447,6 +448,92 @@ impl FixtureSettings {
         self.devices.borrow_mut().refusals = refusal_rows(refusals);
     }
 
+    pub(crate) fn set_intelligence_remote(&self, remote: bool) {
+        orbist_trace::skip!("Toggles remote scope on the in-memory fixture board");
+        self.intelligence.borrow_mut().remote = remote;
+    }
+
+    pub(crate) fn set_account_running_tasks(&self, id: &str, tasks: Vec<String>) {
+        orbist_trace::skip!("Test helper attaching active tasks to a fixture account");
+        if let Some(account) = self
+            .intelligence
+            .borrow_mut()
+            .accounts
+            .iter_mut()
+            .find(|account| account.id() == id)
+        {
+            account.running_tasks = tasks;
+        }
+    }
+
+    pub(crate) fn set_account_identity_changed(&self, id: &str, changed: bool) {
+        orbist_trace::skip!(
+            "Snapshot helper toggling identity-changed warning on a fixture account"
+        );
+        if let Some(account) = self
+            .intelligence
+            .borrow_mut()
+            .accounts
+            .iter_mut()
+            .find(|account| account.id() == id)
+        {
+            account.native_identity_changed = changed;
+        }
+    }
+
+    pub(crate) fn set_account_models_general(&self, id: &str, general: bool) {
+        orbist_trace::skip!("Snapshot helper marking an account model list as CLI general");
+        if let Some(account) = self
+            .intelligence
+            .borrow_mut()
+            .accounts
+            .iter_mut()
+            .find(|account| account.id() == id)
+        {
+            account.models_are_general = general;
+        }
+    }
+
+    pub(crate) fn push_extra_spend(&self, row: crate::usage_projection::UsageSpendRow) {
+        orbist_trace::skip!("Snapshot helper supplying additional usage data rows");
+        self.extra_spends.borrow_mut().push(row);
+    }
+
+    pub(crate) fn add_duplicate_label_account(&self) {
+        orbist_trace::skip!("Snapshot helper adding a second account with the same Personal label");
+        let mut board = self.intelligence.borrow_mut();
+        let mut dup = sample_account(
+            "Claude",
+            "Personal",
+            "Pro",
+            (25, 30),
+            Some("4h 05m"),
+            &["home-server"],
+        );
+        dup.active = false;
+        board.accounts.push(dup);
+        self.extra_spends
+            .borrow_mut()
+            .push(crate::usage_projection::UsageSpendRow {
+                key: "FM3K-130".to_owned(),
+                title: "Duplicate label spend".to_owned(),
+                provider: "Claude".to_owned(),
+                account_id: "claude-personal-2".to_owned(),
+                account_label: "Personal".to_owned(),
+                model: "claude-sonnet-5-5".to_owned(),
+                computer: "home-server".to_owned(),
+                work_id: Some("orbist".to_owned()),
+                work_name: Some("orbist".to_owned()),
+                tokens: 120_000,
+                money_micros: None,
+                cost_kind: CostKind::Unknown,
+                billing: crate::usage_projection::BillingKind::Unknown,
+                at_ms: Some(FIXTURE_NOW_DAY.saturating_mul(crate::usage_projection::DAY_MS)),
+                token_parts: [60_000, 12_000, 40_000, 8_000],
+                tone: Tone::Fine,
+            });
+    }
+
     pub fn set_device_config_supported(&self, supported: bool) {
         orbist_trace::skip!("Toggles fixture local device configuration support for tests");
         self.device_config_supported.set(supported);
@@ -460,7 +547,6 @@ impl FixtureSettings {
             }
         }
     }
-
     pub fn clear_accounts(&self) {
         orbist_trace::skip!("Removes fixture accounts to test offline no-account flows");
         self.intelligence.borrow_mut().accounts.clear();
@@ -643,6 +729,7 @@ impl Default for FixtureSettings {
             processes: RefCell::new(processes()),
             heavy: RefCell::new(None),
             background_service: RefCell::new(None),
+            extra_spends: RefCell::new(Vec::new()),
             feedback: RefCell::new(feedback()),
             build: if cfg!(debug_assertions) {
                 Build::Development
@@ -1254,253 +1341,313 @@ impl ModelSource for FixtureSettings {
 }
 
 const WORKS: [&str; 4] = ["All", "First mate", "orbist", "docs-site"];
+const FIXTURE_NOW_DAY: u64 = 20_000;
 
-fn amount(tokens: &str, cost: &str) -> Amount {
-    orbist_trace::skip!("Fixture helper constructing sample estimated usage amounts");
-    Amount {
-        tokens: tokens.to_owned(),
-        cost: cost.to_owned(),
-        cost_kind: CostKind::Estimated,
+fn fixture_day_label(day: u64) -> String {
+    orbist_trace::skip!("Format a synthetic calendar day in the sample usage chart");
+    let ago = FIXTURE_NOW_DAY.saturating_sub(day);
+    let d = 14_i32 - i32::try_from(ago).unwrap_or(0);
+    match d {
+        1.. => format!("12-{d:02}"),
+        -29..=0 => format!("11-{:02}", 30 + d),
+        -60..=-30 => format!("10-{:02}", 61 + d),
+        _ => format!("09-{:02}", 91 + d),
     }
 }
 
-fn date(ago: u16) -> String {
-    let day = 14_i32 - i32::from(ago);
-    match day {
-        1.. => format!("Dec {day}"),
-        -29..=0 => format!("Nov {}", 30 + day),
-        -60..=-30 => format!("Oct {}", 61 + day),
-        _ => format!("Sep {}", 91 + day),
-    }
+fn fixture_account_id(provider: &str, name: &str) -> String {
+    orbist_trace::skip!("Pure stable fixture account key");
+    format!("{provider} · {name}")
 }
 
-fn daily(days: u16) -> Vec<Day> {
-    (0..days)
-        .rev()
-        .map(|ago| {
-            let share = u8::try_from(30 + (u32::from(ago) * 37 + 25) % 70).unwrap_or(50);
-            let tokens = if ago == 0 {
-                394
-            } else {
-                u32::from(share) * 7 + 2
-            };
-            Day {
-                date: date(ago),
-                amount: amount(
-                    &format!("{tokens}k"),
-                    &format!("${}.{:02}", tokens / 400, tokens % 100),
-                ),
-                share,
-            }
-        })
-        .collect()
+fn fixture_savings_rows() -> Vec<crate::usage_projection::UsageSavingsRow> {
+    orbist_trace::skip!("Static fixture System 1 savings rows for shared projection");
+    let row = |days_ago: u64, hooks: &[&str], saved: u64, input, output, usd_micros| {
+        crate::usage_projection::UsageSavingsRow {
+            hooks: owned(hooks),
+            work_id: None,
+            account_id: None,
+            computer: None,
+            at_ms: Some((FIXTURE_NOW_DAY - days_ago) * crate::usage_projection::DAY_MS),
+            before: saved + 40,
+            after: 40,
+            input,
+            output,
+            usd_micros,
+        }
+    };
+    vec![
+        row(0, &[], 1_600_000, Some(180_000), Some(10_000), Some(30_000)),
+        row(0, &["Claude"], 80, Some(10), Some(2), Some(10_000)),
+        row(10, &[], 4_000_000, Some(550_000), Some(0), Some(88_000)),
+        row(
+            10,
+            &["Codex", "OpenCode"],
+            1_199_920,
+            Some(149_988),
+            Some(0),
+            Some(14_000),
+        ),
+        row(45, &[], 12_000_000, Some(160_000), Some(0), Some(25_000)),
+        row(45, &["Claude"], 100, None, None, None),
+    ]
 }
 
-fn model_spend(
-    model: &str,
-    provider: &str,
-    spent: Amount,
-    share: u8,
-    parts: [&str; 4],
-) -> ModelSpend {
-    let [input, output, read, write] = parts;
-    ModelSpend {
-        model: model.to_owned(),
-        provider: provider.to_owned(),
-        amount: spent,
-        share,
-        parts: [
-            (input.to_owned(), 100),
-            (output.to_owned(), 17),
-            (read.to_owned(), 64),
-            (write.to_owned(), 12),
-        ],
-    }
-}
-
-fn task_spend(
+#[allow(clippy::too_many_arguments)]
+fn fixture_spend_row(
     key: &str,
     title: &str,
     provider: &str,
-    spent: Amount,
-    rank: u32,
+    (account, model, computer): (&str, &str, &str),
+    work: &'static str,
+    tokens: u64,
+    cost_micros: u64,
+    reported: bool,
+    days_ago: u64,
     tone: Tone,
-) -> TaskSpend {
-    TaskSpend {
+) -> crate::usage_projection::UsageSpendRow {
+    orbist_trace::skip!("Constructs a static fixture spend row for shared usage_projection");
+    let billing = crate::usage_projection::classify_billing(
+        Some(if reported {
+            orbist_engine::execution::Method::Key
+        } else {
+            orbist_engine::execution::Method::Subscription
+        }),
+        Some(if reported {
+            CostKind::Reported
+        } else {
+            CostKind::Estimated
+        }),
+    );
+    crate::usage_projection::UsageSpendRow {
         key: key.to_owned(),
         title: title.to_owned(),
         provider: provider.to_owned(),
-        amount: spent,
-        rank,
+        account_id: fixture_account_id(provider, account),
+        account_label: account.to_owned(),
+        model: model.to_owned(),
+        computer: computer.to_owned(),
+        work_id: Some(work.to_owned()),
+        work_name: Some(work.to_owned()),
+        tokens,
+        money_micros: Some(cost_micros),
+        cost_kind: if reported {
+            CostKind::Reported
+        } else {
+            CostKind::Estimated
+        },
+        billing,
+        at_ms: Some(
+            FIXTURE_NOW_DAY
+                .saturating_sub(days_ago)
+                .saturating_mul(crate::usage_projection::DAY_MS),
+        ),
+        token_parts: [tokens / 2, tokens / 10, tokens / 3, tokens / 15],
         tone,
     }
 }
 
-fn savings(days: u16) -> Vec<System1Usage> {
-    let (managed, cli) = match days {
-        7 => ((1_599_920, 209_988, 24_000), (80, Some(12), Some(10_000))),
-        90 => ((19_000_000, 2_300_000, 368_000), (200_000, None, None)),
-        _ => (
-            (5_600_000, 740_000, 118_000),
-            (1_200_000, Some(150_000), Some(24_000)),
-        ),
-    };
+fn fixture_spend_rows() -> Vec<crate::usage_projection::UsageSpendRow> {
+    orbist_trace::skip!("Static sample spend rows with project, account, model, and date data");
     vec![
-        System1Usage {
-            hooks: vec![],
-            before: managed.0 + 1_000_000,
-            after: 1_000_000,
-            input: Some(managed.1 - 10_000),
-            output: Some(10_000),
-            usd_micros: Some(managed.2),
-        },
-        System1Usage {
-            hooks: if days == 7 {
-                owned(&["Claude"])
-            } else {
-                owned(&["Claude", "Codex", "OpenCode"])
-            },
-            before: cli.0 + 40,
-            after: 40,
-            input: cli.1.map(|tokens| tokens - 2),
-            output: Some(2),
-            usd_micros: cli.2,
-        },
+        fixture_spend_row(
+            "FM3K-112",
+            tr!("Fit routing on one row"),
+            "Codex",
+            ("Work", "gpt-5.5-codex", "this computer"),
+            "orbist",
+            307_000,
+            1_840_000,
+            false,
+            0,
+            Tone::Fine,
+        ),
+        fixture_spend_row(
+            "FM3K-108",
+            tr!("Compact record routing"),
+            "Claude",
+            ("Personal", "claude-sonnet-5-5", "this computer"),
+            "First mate",
+            475_000,
+            2_400_000,
+            true,
+            1,
+            Tone::Fine,
+        ),
+        fixture_spend_row(
+            "FM3K-097",
+            tr!("Fix session copy symlinks"),
+            "Cursor",
+            ("Pro", "composer-2", "home-server"),
+            "orbist",
+            77_000,
+            310_000,
+            false,
+            2,
+            Tone::Failed,
+        ),
+        fixture_spend_row(
+            "FM3K-121",
+            tr!("Codex output truncation"),
+            "Codex",
+            ("Studio", "gpt-5.5-codex", "studio-mac"),
+            "orbist",
+            981_000,
+            620_000,
+            true,
+            0,
+            Tone::Warning,
+        ),
+        fixture_spend_row(
+            "FM3K-104",
+            tr!("Linked tool usage"),
+            "Claude",
+            ("Team seat", "claude-sonnet-5-5", "studio-mac"),
+            "First mate",
+            184_000,
+            950_000,
+            false,
+            3,
+            Tone::Fine,
+        ),
+        fixture_spend_row(
+            "FM3K-099",
+            "Trim the onboarding copy",
+            "Antigravity",
+            ("Personal", "gemini-3-pro", "this computer"),
+            "docs-site",
+            96_000,
+            220_000,
+            false,
+            4,
+            Tone::Fine,
+        ),
+        fixture_spend_row(
+            "FM3K-093",
+            "Add the export button",
+            "Claude",
+            ("Personal", "claude-sonnet-5-5", "home-server"),
+            "docs-site",
+            140_000,
+            700_000,
+            false,
+            10,
+            Tone::Fine,
+        ),
     ]
+}
+
+fn relocalize_account(account: &mut Account) {
+    orbist_trace::skip!("Re-translates dynamic fixture account strings for the active locale");
+    if account.provider == "Pi" && account.plan.starts_with("credit ") {
+        account.plan = tr!("credit {amount}", amount = "$18");
+    }
+    account.balances = account
+        .balances
+        .iter()
+        .map(|line| {
+            line.strip_suffix(" credits")
+                .or_else(|| line.strip_suffix(" Guthabeneinheiten"))
+                .map_or_else(|| line.clone(), |num| format!("{num} {}", tr!("credits")))
+        })
+        .collect();
+    if let Some(reset) = &account.reset
+        && let Some(rest) = reset.strip_prefix("in ")
+    {
+        account.reset = Some(tr!("in {time}", time = rest));
+    }
+    for win in &mut account.windows {
+        if let Some(used) = win.used_percent {
+            win.remaining_amount = tr!("{used}% used", used = used);
+        }
+        if let Some(reset) = &win.reset
+            && let Some(rest) = reset.strip_prefix("in ")
+        {
+            win.reset = Some(tr!("in {time}", time = rest));
+        }
+    }
 }
 
 impl UsageSource for FixtureSettings {
     fn works(&self) -> Vec<String> {
-        owned(&WORKS)
+        orbist_trace::skip!("Translate the fixture scope without renaming projects");
+        let mut works = owned(&WORKS);
+        tr!("All").clone_into(&mut works[0]);
+        works
     }
-    fn usage(&self, days: u16, work: usize) -> UsageBoard {
-        orbist_trace::skip!("Read fixture data for the interactive settings preview");
-        let share = |name: &str, share| WorkShare {
-            name: name.to_owned(),
-            share,
-        };
-        let mut work_shares = vec![
-            share("First mate", 34),
-            share("orbist", 38),
-            share("docs-site", 19),
-            share("Other work", 9),
-        ];
-        if let Some(chosen) = WORKS.get(work).filter(|_| work > 0) {
-            work_shares.retain(|entry| entry.name == *chosen);
-        }
-        UsageBoard {
-            today: Some(amount("394k", "$0.98")),
-            last_seven_days: Some(amount("3.1M", "$7.72")),
-            incomplete_dates: false,
-            context_days: Vec::new(),
-            savings: savings(days),
-            days,
-            total: amount("18.4M", "$42.10"),
-            per_day: amount("613k", "$1.40"),
-            per_task: amount("219k", "$1.36"),
-            daily: daily(days),
-            work: work_shares,
-            models: vec![
-                model_spend(
-                    "gpt-5.5-codex",
-                    "Codex",
-                    amount("7.0M", "$17.80"),
-                    100,
-                    ["3.6M", "629k", "2.3M", "420k"],
-                ),
-                model_spend(
-                    "claude-sonnet-5-5",
-                    "Claude",
-                    amount("5.7M", "$15.10"),
-                    81,
-                    ["2.9M", "510k", "2.0M", "290k"],
-                ),
-                model_spend(
-                    "gemini-3-pro",
-                    "Antigravity",
-                    amount("3.1M", "$5.90"),
-                    44,
-                    ["1.8M", "240k", "900k", "160k"],
-                ),
-                model_spend(
-                    "composer-2",
-                    "Cursor",
-                    amount("1.7M", "$3.30"),
-                    24,
-                    ["1.0M", "150k", "480k", "70k"],
-                ),
-            ],
-            recent: recent_tasks(),
-            shortages: vec![Shortage {
-                affected: "FM3K-118 and FM3K-120".to_owned(),
-                shortfall: "Claude allowance, about 30 minutes early".to_owned(),
-                resets: None,
-                remedy: "move to Codex or wait".to_owned(),
-            }],
-            stale_as_of: None,
-        }
-    }
-}
 
-fn recent_tasks() -> Vec<TaskSpend> {
-    vec![
-        task_spend(
-            "FM3K-112",
-            "Fit routing on one row",
-            "Codex",
-            amount("307k", "$1.84"),
-            307,
-            Tone::Fine,
-        ),
-        task_spend(
-            "FM3K-108",
-            "Compact record routing",
-            "Claude",
-            amount("475k", "$2.40"),
-            475,
-            Tone::Fine,
-        ),
-        task_spend(
-            "FM3K-097",
-            "Fix session copy symlinks",
-            "Cursor",
-            amount("77k", "$0.31"),
-            77,
-            Tone::Failed,
-        ),
-        task_spend(
-            "FM3K-121",
-            "Codex output truncation",
-            "Codex",
-            amount("981k", "$0.62"),
-            981,
-            Tone::Warning,
-        ),
-        task_spend(
-            "FM3K-104",
-            "Linked tool usage",
-            "Claude",
-            amount("184k", "$0.95"),
-            184,
-            Tone::Fine,
-        ),
-        task_spend(
-            "FM3K-099",
-            "Trim the onboarding copy",
-            "Antigravity",
-            amount("96k", "$0.22"),
-            96,
-            Tone::Fine,
-        ),
-        task_spend(
-            "FM3K-093",
-            "Add the export button",
-            "Claude",
-            amount("140k", "$0.70"),
-            140,
-            Tone::Fine,
-        ),
-    ]
+    fn usage_filtered(&self, days: u16, filter: UsageFilter) -> UsageBoard {
+        orbist_trace::skip!("Supplies static fixture data to shared usage_projection");
+        let mut board_accounts = self.intelligence.borrow().accounts.clone();
+        for account in &mut board_accounts {
+            relocalize_account(account);
+        }
+        let account_refs = board_accounts
+            .into_iter()
+            .map(|account| crate::usage_projection::UsageAccountRef {
+                id: fixture_account_id(&account.provider, &account.name),
+                label: account.name.clone(),
+                provider: account.provider.clone(),
+                holder: account.holder.clone(),
+                machines: account.machines.clone(),
+                quota: AccountQuotaView {
+                    provider: account.provider,
+                    account: account.name,
+                    active: account.active,
+                    stale: account.paused,
+                    windows: account.windows,
+                    balances: account.balances,
+                },
+            })
+            .collect();
+        let works = WORKS[1..]
+            .iter()
+            .map(|name| crate::usage_projection::UsageWorkChoice {
+                id: (*name).to_owned(),
+                label: (*name).to_owned(),
+            })
+            .collect();
+        let savings = if filter.is_unfiltered() {
+            fixture_savings_rows()
+        } else {
+            Vec::new()
+        };
+        let mut spends = fixture_spend_rows();
+        spends.extend(self.extra_spends.borrow().iter().cloned());
+        let mut projected =
+            crate::usage_projection::project_usage(crate::usage_projection::UsageProjectionInput {
+                now_ms: FIXTURE_NOW_DAY.saturating_mul(crate::usage_projection::DAY_MS),
+                days,
+                filter,
+                works,
+                spends,
+                accounts: account_refs,
+                savings,
+                local_computer: "this computer".to_owned(),
+                format: crate::usage_projection::TokenFormat::Compact,
+                reverse_recent: false,
+                unknown_work_label: tr!("Other work").to_owned(),
+                day_label: fixture_day_label,
+            });
+        projected.board.shortages = if projected
+            .board
+            .quotas
+            .iter()
+            .any(|q| q.provider == "Claude")
+        {
+            vec![Shortage {
+                affected: tr!("FM3K-118 and FM3K-120").to_owned(),
+                shortfall: tr!("Claude allowance, about 30 minutes early").to_owned(),
+                resets: None,
+                remedy: tr!("move to Codex or wait").to_owned(),
+            }]
+        } else {
+            Vec::new()
+        };
+        projected.board.claude_polling = Some(self.intelligence.borrow().claude_polling);
+        projected.board.offline = self.intelligence.borrow().offline;
+        projected.board
+    }
 }
 
 impl SecretSource for FixtureSettings {
@@ -1617,31 +1764,194 @@ impl IntegrationSource for FixtureSettings {
     }
 }
 
+fn fixture_window(
+    id: &str,
+    label: &str,
+    pool: &str,
+    model: Option<&str>,
+    used: u8,
+    expected: Option<u8>,
+    reset: Option<&str>,
+) -> QuotaWindowView {
+    orbist_trace::skip!("Static fixture window for the interactive preview");
+    let remaining = 100_u8.saturating_sub(used);
+    QuotaWindowView {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        pool: Some(pool.to_owned()),
+        model: model.map(str::to_owned),
+        used_percent: Some(used),
+        remaining_percent: Some(remaining),
+        remaining_amount: format!("{used}% used"),
+        unit: "%".to_owned(),
+        expected,
+        reset: reset.map(|time| tr!("in {time}", time = time)),
+        stale: false,
+        exhausted: remaining == 0,
+    }
+}
+
+fn fixture_account_windows(
+    provider: &str,
+    used: u8,
+    expected: u8,
+    reset: Option<&str>,
+) -> Vec<QuotaWindowView> {
+    orbist_trace::skip!("Builds static sample quota windows per provider");
+    match provider {
+        "Claude" => vec![
+            fixture_window(
+                "session",
+                "5-hour session",
+                "claude",
+                None,
+                used,
+                Some(expected),
+                reset,
+            ),
+            fixture_window(
+                "weekly",
+                "Weekly",
+                "claude",
+                None,
+                used.saturating_add(14).min(100),
+                Some(50),
+                Some("3d 12h"),
+            ),
+            fixture_window(
+                "weekly:fable",
+                "Fable weekly",
+                "claude",
+                Some("fable"),
+                used.saturating_add(24).min(100),
+                Some(50),
+                Some("3d 12h"),
+            ),
+        ],
+        "Codex" => vec![
+            fixture_window(
+                "session",
+                "5-hour session",
+                "codex",
+                None,
+                used,
+                Some(expected),
+                reset,
+            ),
+            fixture_window(
+                "weekly",
+                "Weekly",
+                "codex",
+                None,
+                used.saturating_add(20).min(100),
+                Some(45),
+                Some("4d 6h"),
+            ),
+        ],
+        "Antigravity" => vec![
+            fixture_window(
+                "gemini-weekly",
+                "Gemini weekly",
+                "gemini",
+                None,
+                used,
+                Some(expected),
+                reset,
+            ),
+            fixture_window(
+                "claude-5h",
+                "Claude 5-hour",
+                "claude",
+                None,
+                22,
+                Some(40),
+                Some("2h 40m"),
+            ),
+        ],
+        _ => Vec::new(),
+    }
+}
+
+fn sample_account(
+    provider: &str,
+    name: &str,
+    plan: &str,
+    (used, expected): (u8, u8),
+    reset: Option<&str>,
+    machines: &[&str],
+) -> Account {
+    orbist_trace::skip!("Builds one static sample account with windows and extra balance");
+    let supports_windows = matches!(provider, "Claude" | "Codex" | "Antigravity");
+    let balances = match provider {
+        "Claude" if name == "Personal" => vec!["USD 12.40 / 50.00".to_owned()],
+        "Codex" if name == "Work" => vec![format!("14.50 {}", tr!("credits"))],
+        _ => Vec::new(),
+    };
+    Account {
+        provider: provider.to_owned(),
+        name: name.to_owned(),
+        plan: plan.to_owned(),
+        method: "Subscription".into(),
+        version: "2".into(),
+        origin: orbist_engine::execution::AccountOrigin::Saved,
+        auth_method: None,
+        native_identity_changed: false,
+        priority: 0,
+        cap: None,
+        models: Vec::new(),
+        models_are_general: false,
+        running_tasks: Vec::new(),
+        holder: machines.first().map(|s| (*s).to_owned()),
+        first_mate: false,
+        used: supports_windows.then_some(used),
+        expected: supports_windows.then_some(expected),
+        reset: supports_windows
+            .then_some(reset)
+            .flatten()
+            .map(|time| tr!("in {time}", time = time)),
+        windows: fixture_account_windows(provider, used, expected, reset),
+        balances,
+        machines: owned(machines),
+        active: false,
+        paused: false,
+        credential_expired: false,
+    }
+}
+
+fn apply_fixture_metadata(accounts: &mut [Account]) {
+    orbist_trace::skip!("Static preview account identities and routing policy");
+    for (index, entry) in accounts.iter_mut().enumerate() {
+        entry.active = index == 0 || index == 5;
+        entry.paused = index == 4;
+        match (entry.provider.as_str(), entry.name.as_str()) {
+            ("Claude", "Personal") => {
+                entry.first_mate = true;
+                entry.priority = 2;
+                entry.cap = Some(3);
+                entry.models = owned(&["claude-sonnet-5-5", "claude-opus-4-6"]);
+            }
+            ("Codex", "Work") => {
+                entry.origin = orbist_engine::execution::AccountOrigin::Saved;
+                entry.priority = 1;
+                entry.cap = Some(2);
+                entry.models = owned(&["gpt-5.5", "gpt-5.4-mini"]);
+            }
+            ("Codex", "Studio") => {
+                entry.origin = orbist_engine::execution::AccountOrigin::Native;
+                entry.models = owned(&["gpt-5.5"]);
+            }
+            ("Antigravity", "Personal") => {
+                entry.auth_method = Some("oauth_personal".to_owned());
+                entry.models = owned(&["gemini-2.5-pro", "claude-sonnet-4-5"]);
+            }
+            _ => {}
+        }
+    }
+}
+
 fn intelligence() -> IntelligenceBoard {
     orbist_trace::skip!("Builds static sample accounts");
-    let account = |provider: &str,
-                   name: &str,
-                   plan: &str,
-                   (used, expected): (u8, u8),
-                   reset: Option<&str>,
-                   machines: &[&str]| {
-        Account {
-            provider: provider.to_owned(),
-            name: name.to_owned(),
-            plan: plan.to_owned(),
-            method: "Subscription".into(),
-            version: "2".into(),
-            holder: machines.first().map(|s| (*s).to_owned()),
-            first_mate: false,
-            used: Some(used),
-            expected: Some(expected),
-            reset: reset.map(str::to_owned),
-            machines: owned(machines),
-            active: false,
-            paused: false,
-            credential_expired: false,
-        }
-    };
+    let account = sample_account;
     let mut accounts = vec![
         account(
             "Claude",
@@ -1678,7 +1988,7 @@ fn intelligence() -> IntelligenceBoard {
         account(
             "Pi",
             "OpenRouter",
-            "credit $18",
+            &tr!("credit {amount}", amount = "$18"),
             (22, 30),
             None,
             &["this computer"],
@@ -1700,12 +2010,11 @@ fn intelligence() -> IntelligenceBoard {
             &["studio-mac"],
         ),
     ];
-    for (index, entry) in accounts.iter_mut().enumerate() {
-        entry.active = index == 0 || index == 5;
-        entry.paused = index == 4;
-    }
+    apply_fixture_metadata(&mut accounts);
     IntelligenceBoard {
         remote: false,
+        offline: false,
+        claude_polling: orbist_engine::execution::ClaudePollingPolicy::default(),
         starting: None,
         sign_ins: Vec::new(),
         provider_modes: accounts
@@ -1781,7 +2090,6 @@ impl IntelligenceSource for FixtureSettings {
                 board
                     .sign_ins
                     .retain(|login| Some(&login.session) != replace.as_ref());
-                board.starting = Some(provider.clone());
                 let account = format!("{provider}-{}", board.sign_ins.len() + 1);
                 let claude = provider == "claude";
                 board.sign_ins.push(orbist_protocol::AccountSignInView {
@@ -1820,7 +2128,12 @@ impl IntelligenceSource for FixtureSettings {
         Ok(())
     }
     fn intelligence(&self) -> IntelligenceBoard {
-        self.intelligence.borrow().clone()
+        orbist_trace::skip!("Returns in-memory fixture intelligence board");
+        let mut board = self.intelligence.borrow().clone();
+        for account in &mut board.accounts {
+            relocalize_account(account);
+        }
+        board
     }
     fn set_provider_mode(&self, provider: &str, one_active: bool) {
         orbist_trace::skip!("Updates the sample provider control");
@@ -1829,11 +2142,132 @@ impl IntelligenceSource for FixtureSettings {
             .provider_modes
             .insert(provider.to_owned(), one_active);
     }
+    fn cli_versions(&self) -> Vec<crate::sources::CliVersionRow> {
+        orbist_trace::skip!("Static per-host CLI inventory for the settings preview");
+        let local = crate::sources::CliVersionRow {
+            host: "laptop".into(),
+            harness: "claude".into(),
+            provider: "Claude".into(),
+            installed: Some("2.0.0".into()),
+            available: Some("2.1.0".into()),
+            install_method: "Direct".into(),
+            update_available: true,
+            runnable: true,
+            manual_command: String::new(),
+            note: None,
+            active_sessions: 1,
+            last_error: None,
+            login_ok: Some(true),
+            models_checked: true,
+            quota_checked: true,
+            broken_routes: Vec::new(),
+            recheck_pending: false,
+            updating: false,
+            update_overdue: false,
+            local: true,
+        };
+        let remote = crate::sources::CliVersionRow {
+            host: "studio-mac".into(),
+            harness: "codex".into(),
+            provider: "Codex".into(),
+            installed: Some("0.142.0".into()),
+            available: Some("0.143.0".into()),
+            install_method: "Homebrew".into(),
+            runnable: false,
+            manual_command: "brew upgrade --cask codex".into(),
+            active_sessions: 0,
+            local: false,
+            ..local.clone()
+        };
+        vec![local, remote]
+    }
     fn refresh_accounts(&self) {
         orbist_trace::skip!("Refresh delivers the fixture sign-in view");
         let mut board = self.intelligence.borrow_mut();
         board.starting = None;
         "just now".clone_into(&mut board.as_of);
+    }
+    fn refresh_account(&self, id: &str) -> Result<(), String> {
+        orbist_trace::skip!("Refreshes a single fixture account");
+        let mut board = self.intelligence.borrow_mut();
+        if !board.accounts.iter().any(|account| account.id() == id) {
+            return Err("Account disconnected".into());
+        }
+        "just now".clone_into(&mut board.as_of);
+        Ok(())
+    }
+    fn reconnect_account(&self, id: &str, device: bool) -> Result<(), String> {
+        orbist_trace::skip!("Starts a simulated reconnect for a fixture account");
+        let mut board = self.intelligence.borrow_mut();
+        let Some(account) = board.accounts.iter().find(|account| account.id() == id) else {
+            return Err("Account disconnected".into());
+        };
+        let provider = account.provider.to_ascii_lowercase();
+        let account_name = account.name.clone();
+        let session = format!("reconnect-{}", board.sign_ins.len() + 1);
+        board.sign_ins.push(orbist_protocol::AccountSignInView {
+            session,
+            provider: provider.clone(),
+            account: account_name,
+            needs_code: provider == "claude",
+            url: (device && provider != "claude")
+                .then(|| "https://auth.openai.com/codex/device".to_owned()),
+            device_code: device.then(|| "RECO-1234".to_owned()),
+            state: orbist_protocol::AccountSignInState::Waiting,
+            detail: String::new(),
+            recovery: String::new(),
+            install: String::new(),
+            existing: true,
+            reason: String::new(),
+        });
+        Ok(())
+    }
+    fn set_claude_polling(&self, enabled: bool, interval_seconds: u64) -> Result<(), String> {
+        orbist_trace::skip!("Stores simulated Claude usage polling policy");
+        let mut board = self.intelligence.borrow_mut();
+        board.claude_polling = orbist_engine::execution::ClaudePollingPolicy {
+            enabled,
+            interval_seconds: orbist_engine::execution::clamp_claude_interval(interval_seconds),
+        };
+        Ok(())
+    }
+    fn configure_account(
+        &self,
+        id: &str,
+        setting: orbist_protocol::local::AccountSetting,
+        value: String,
+    ) -> Result<(), String> {
+        use orbist_protocol::local::AccountSetting as Field;
+        orbist_trace::skip!("Applies fixture account setting edits in memory");
+        let mut board = self.intelligence.borrow_mut();
+        let Some(account) = board.accounts.iter_mut().find(|account| account.id() == id) else {
+            return Err("Account disconnected".into());
+        };
+        match setting {
+            Field::Priority => {
+                account.priority = value
+                    .trim()
+                    .parse::<u32>()
+                    .map_err(|_| "Enter a whole number 0 or greater")?;
+                Ok(())
+            }
+            Field::Cap if value.trim() == "off" => {
+                account.cap = None;
+                Ok(())
+            }
+            Field::Cap => {
+                account.cap = Some(
+                    value
+                        .trim()
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|n| *n > 0)
+                        .ok_or("Enter a positive whole number")?,
+                );
+                Ok(())
+            }
+            _ => Ok(()),
+        }
     }
     fn change_account(&self, id: &str, change: AccountChange) {
         orbist_trace::skip!("Preview account edits stay in memory");
@@ -1857,6 +2291,9 @@ impl IntelligenceSource for FixtureSettings {
                 board.accounts.remove(found);
             }
             AccountChange::FirstMate => id.clone_into(&mut board.mate_account),
+            AccountChange::AcceptIdentity => {
+                board.accounts[found].native_identity_changed = false;
+            }
         }
     }
 }

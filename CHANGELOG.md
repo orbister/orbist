@@ -32,6 +32,9 @@
 
 #### Features
 
+- **Manage provider accounts in Settings** — Refresh one account, inspect models, reconnect a login, configure Claude polling and review CLI updates by computer.
+- **See independent quota windows on Accounts and Usage** — Claude session, weekly, Fable weekly and other model windows, Codex duration-classified pools and credits, and Antigravity Gemini/Claude buckets now stay separate from parsing through persistence and display, with extra usage and credit balances kept separate from percentages.
+- **Filter Usage & costs and drill into contributing tasks** — Usage & costs now separates subscription usage, reported API charges and estimates, shares capacity windows with Accounts, applies account, model, project and computer filters to every figure and list, and lets you inspect a contributing task and return with filters preserved.
 - **Skills replace Runbooks with safe dry-run previews** — Runbooks migrate once into skills preserving enabled states (keeping legacy records readable for older peers). View, copy (with duplicate notice instead of a role refusal), create, edit, delete, validate, dry-run preview steps without side effects, and open the skills folder without needing a connected account.
 - **Project readiness validation** — Settings → Projects shows readiness inline, validates folder/repository/account/cap/computer health with one-click recovery actions, and isolates unsaved drafts per project.
 - **Preview and restore appearance defaults** — Settings → Appearance expands the live preview and adds a reversible Restore defaults button that keeps language and sound settings intact. (#296)

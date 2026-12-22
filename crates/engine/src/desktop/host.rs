@@ -1576,6 +1576,10 @@ fn prepare(
     let provider = execution::login(&Journal(home), &launch.account)?
         .map_or_else(String::new, |login| login.provider);
     let harness = execution::harness_for(&provider);
+    if super::cli_versions::is_harness_updating(home, harness)? {
+        release(home, setup, &run.task)?;
+        return super::fleet::hold(home, &run, "CLI update in progress.").map(|_| None);
+    }
     let run = Run {
         account: launch.account.clone(),
         provider,

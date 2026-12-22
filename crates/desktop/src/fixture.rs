@@ -264,6 +264,36 @@ impl FixtureWorkspace {
         cloud.provider_setup = providers;
     }
 
+    pub fn set_intelligence_remote(&self, remote: bool) {
+        orbist_trace::skip!("Test fixture selects a remote machine context for Accounts");
+        self.settings_data.set_intelligence_remote(remote);
+    }
+
+    pub fn set_account_running_tasks(&self, id: &str, tasks: Vec<String>) {
+        orbist_trace::skip!("Test fixture attaches active tasks to an account");
+        self.settings_data.set_account_running_tasks(id, tasks);
+    }
+
+    pub fn set_account_identity_changed(&self, id: &str, changed: bool) {
+        orbist_trace::skip!("Test fixture toggles identity-changed recovery row");
+        self.settings_data.set_account_identity_changed(id, changed);
+    }
+
+    pub fn set_account_models_general(&self, id: &str, general: bool) {
+        orbist_trace::skip!("Test fixture marks models panel as CLI general list");
+        self.settings_data.set_account_models_general(id, general);
+    }
+
+    pub fn push_extra_spend(&self, row: crate::usage_projection::UsageSpendRow) {
+        orbist_trace::skip!("Test fixture adds an extra usage spend row");
+        self.settings_data.push_extra_spend(row);
+    }
+
+    pub fn add_duplicate_label_account(&self) {
+        orbist_trace::skip!("Test fixture adds a second account sharing the Personal label");
+        self.settings_data.add_duplicate_label_account();
+    }
+
     #[must_use]
     pub fn sample() -> Self {
         orbist_trace::skip!("Builds an in-memory fixture workspace without runtime transitions");

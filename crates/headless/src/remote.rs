@@ -411,6 +411,9 @@ fn local_fleet_request(request: &LocalRequest) -> bool {
             | LocalRequest::SetRunLimits { .. }
             | LocalRequest::SetRoutingMode { .. }
             | LocalRequest::ChangeAccount { .. }
+            | LocalRequest::RefreshAccount { .. }
+            | LocalRequest::ReconnectAccount { .. }
+            | LocalRequest::SetClaudeUsagePolling { .. }
             | LocalRequest::SetProviderMode { .. }
     )
 }
@@ -491,6 +494,11 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::ContextUsage
         | LocalRequest::DecideRoute { .. }
         | LocalRequest::RefreshQuota
+        | LocalRequest::CliVersions
+        | LocalRequest::CheckCliVersions
+        | LocalRequest::UpdateCli { .. }
+        | LocalRequest::CancelCliUpdate { .. }
+        | LocalRequest::RecheckCli { .. }
         | LocalRequest::StoreCredential { .. }
         | LocalRequest::PiKey { .. }
         | LocalRequest::CustomEndpoint { .. }
@@ -3629,6 +3637,10 @@ fn remote_roles_cannot_submit_secrets_or_mutate_account_settings() {
             base: "https://example.org".into(),
             key: orbist_protocol::Credential("private".into()),
         },
+        LocalRequest::CustomEndpoint {
+            base: "https://example.org".into(),
+            key: orbist_protocol::Credential(String::new()),
+        },
         LocalRequest::CheckSecret { name: "KEY".into() },
         LocalRequest::RemoveSecret { name: "KEY".into() },
         LocalRequest::StartAccountSignIn {
@@ -3995,6 +4007,31 @@ fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
             task: "test".into(),
         },
         LocalRequest::RefreshQuota,
+        LocalRequest::RefreshAccount {
+            identity: "account".into(),
+        },
+        LocalRequest::ReconnectAccount {
+            identity: "account".into(),
+            device: true,
+        },
+        LocalRequest::SetClaudeUsagePolling {
+            enabled: false,
+            interval_seconds: 300,
+        },
+        LocalRequest::CliVersions,
+        LocalRequest::CheckCliVersions,
+        LocalRequest::UpdateCli {
+            host: "builder".into(),
+            harness: "claude".into(),
+        },
+        LocalRequest::CancelCliUpdate {
+            host: "builder".into(),
+            harness: "claude".into(),
+        },
+        LocalRequest::RecheckCli {
+            host: "builder".into(),
+            harness: "claude".into(),
+        },
         LocalRequest::PinNote {
             note: orbist_protocol::PinnedNoteView {
                 id: "note-1".into(),
