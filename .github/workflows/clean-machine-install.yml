@@ -1,0 +1,513 @@
+name: Clean-machine install
+
+on:
+  schedule:
+    - cron: '30 3 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Nightly release tag to install (defaults to latest published nightly)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clean-machine-install
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+    steps:
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          published_at=""
+          if [[ -n "$INPUT_TAG" ]]; then
+            tag="$INPUT_TAG"
+            published_at="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.published_at // empty' 2>/dev/null || true)"
+          else
+            release_json="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" \
+              --jq '[.[] | select(.prerelease and (.draft | not) and (.tag_name | test("-nightly\\.")))][0] // empty')"
+            tag="$(jq -r '.tag_name // empty' <<< "$release_json")"
+            published_at="$(jq -r '.published_at // .created_at // empty' <<< "$release_json")"
+          fi
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$ ]]; then
+            echo "::error::No valid published nightly tag found (got: '$tag')"
+            exit 1
+          fi
+          if [[ -z "$INPUT_TAG" ]]; then
+            TAG="$tag" PUBLISHED_AT="$published_at" python3 - <<'PY'
+          import datetime as dt
+          import os
+          import re
+          import sys
+
+          tag = os.environ["TAG"]
+          published_raw = os.environ.get("PUBLISHED_AT", "").strip()
+          now_raw = os.environ.get("NOW_UTC", "").strip()
+          now = (
+              dt.datetime.fromisoformat(now_raw.replace("Z", "+00:00"))
+              if now_raw
+              else dt.datetime.now(dt.timezone.utc)
+          )
+          if published_raw:
+              published = dt.datetime.fromisoformat(published_raw.replace("Z", "+00:00"))
+              date_label = published.strftime("%Y-%m-%d")
+          else:
+              m = re.search(r"-nightly\.(\d{4})(\d{2})(\d{2})\.", tag)
+              if not m:
+                  sys.exit(f"::error::Cannot determine publish date for nightly tag {tag}")
+              y, mo, d = map(int, m.groups())
+              published = dt.datetime(y, mo, d, tzinfo=dt.timezone.utc)
+              date_label = f"{y:04d}-{mo:02d}-{d:02d}"
+              published_raw = published.strftime("%Y-%m-%dT%H:%M:%SZ")
+          age = now - published
+          age_days = age.total_seconds() / 86400.0
+          if age > dt.timedelta(days=3):
+              print(
+                  f"::error::Newest nightly {tag} is more than 3 days old "
+                  f"(date {date_label}, published {published_raw}, age {age_days:.1f} days)."
+              )
+              sys.exit(1)
+          print(f"Newest nightly {tag} is fresh (date {date_label}, published {published_raw}, age {age_days:.1f} days).")
+          PY
+          fi
+          echo "Selected nightly tag: $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  macos:
+    needs: resolve
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.ORBIST_RUNNER_MACOS_ARM || 'macos-15' }}
+    timeout-minutes: 15
+    env:
+      NIGHTLY_TAG: ${{ needs.resolve.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: packaging/minisign.pub
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Install minisign
+        shell: bash
+        run: |
+          if ! command -v minisign >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install minisign
+          fi
+          minisign -v
+      - name: Run documented one-line installer with signature verification
+        shell: bash
+        run: |
+          update_key="$(sed -n '2p' packaging/minisign.pub | tr -d '\r\n')"
+          [[ -n "$update_key" ]] || { echo "::error::Empty key in packaging/minisign.pub"; exit 1; }
+          echo "ORBIST_UPDATE_KEY=$update_key" >> "$GITHUB_ENV"
+          profile_file="${ZDOTDIR:-$HOME}/.zshrc"
+          touch "$profile_file"
+          if ! grep -Fq '# clean-install-keep' "$profile_file"; then
+            printf '\n# clean-install-keep\n' >> "$profile_file"
+          fi
+          clean_path="$(printf '%s' "$PATH" | tr ':' '\n' | awk -v b="$HOME/.local/bin" '$0 != b && $0 != b "/"' | paste -sd ':' -)"
+          log="$RUNNER_TEMP/install-macos.log"
+          curl -fsSL https://orbister.github.io/orbist/install.sh \
+            | PATH="$clean_path" SHELL=/bin/zsh ORBIST_UPDATE_KEY="$update_key" sh -s -- --channel nightly --version "$NIGHTLY_TAG" --headless --yes --modify-path \
+            2>&1 | tee "$log"
+          grep -Fq 'Verifying SHA256' "$log"
+          grep -Fq 'Signature and comment signature verified' "$log"
+          grep -Fq "Installed $HOME/.local/bin/orbist" "$log"
+          grep -Fq '# >>> orbist PATH >>>' "$profile_file"
+          echo "Verified checksum, minisign signature and PATH registration on macOS."
+      - name: Confirm invalid signing key is rejected
+        shell: bash
+        run: |
+          bad_dir="$(mktemp -d)"
+          trap 'rm -rf "$bad_dir"' EXIT
+          minisign -G -W -s "$bad_dir/wrong.key" -p "$bad_dir/wrong.pub" >/dev/null
+          wrong_key="$(sed -n '2p' "$bad_dir/wrong.pub" | tr -d '\r\n')"
+          bad_log="$bad_dir/install-bad.log"
+          if curl -fsSL https://orbister.github.io/orbist/install.sh \
+              | ORBIST_UPDATE_KEY="$wrong_key" sh -s -- --channel nightly --version "$NIGHTLY_TAG" --headless --yes --prefix "$bad_dir/prefix" \
+              >"$bad_log" 2>&1; then
+            cat "$bad_log"
+            echo "::error::Installer accepted a wrong signing key!"
+            exit 1
+          fi
+          cat "$bad_log"
+          grep -Fq 'Verification failed:' "$bad_log"
+          test ! -e "$bad_dir/prefix/bin/orbist"
+      - name: Check version and headless service startup
+        shell: bash
+        run: |
+          bin="$HOME/.local/bin/orbist"
+          "$bin" --version
+          svc_log="$RUNNER_TEMP/headless-macos.log"
+          "$bin" --headless coordinator --node loopback --name clean-install --tailnet clean-install --port 0 >"$svc_log" 2>&1 &
+          pid=$!
+          cleanup() {
+            if [[ -n "${pid:-}" ]] && kill -0 "$pid" 2>/dev/null; then
+              kill "$pid" 2>/dev/null
+            fi
+          }
+          trap cleanup EXIT
+          ready=false
+          status_out=""
+          for _ in $(seq 1 60); do
+            if ! kill -0 "$pid" 2>/dev/null; then
+              cat "$svc_log"
+              echo "::error::Headless coordinator exited prematurely"
+              exit 1
+            fi
+            if status_out="$("$bin" --headless status 2>&1)"; then
+              ready=true
+              break
+            fi
+            sleep 0.5
+          done
+          if [[ "$ready" != true ]]; then
+            cat "$svc_log"
+            echo "::error::Headless coordinator did not become ready within 30s (last status: $status_out)"
+            exit 1
+          fi
+          printf '%s\n' "$status_out"
+          grep -Fq 'clean-install (coordinator): connected' <<< "$status_out"
+          kill "$pid"
+          rc=0
+          wait "$pid" || rc=$?
+          pid=""
+          trap - EXIT
+          if [[ "$rc" -ne 0 && "$rc" -ne 143 ]]; then
+            cat "$svc_log"
+            echo "::error::Unexpected coordinator exit code after SIGTERM: $rc"
+            exit 1
+          fi
+          coord_state="${XDG_STATE_HOME:-$HOME/.local/state}/orbist/coordinator"
+          test -d "$coord_state"
+      - name: Uninstall cleanly and prove nothing Orbist-owned remains
+        shell: bash
+        run: |
+          bin="$HOME/.local/bin/orbist"
+          profile_file="${ZDOTDIR:-$HOME}/.zshrc"
+          coord_state="${XDG_STATE_HOME:-$HOME/.local/state}/orbist/coordinator"
+          worker_state="${XDG_STATE_HOME:-$HOME/.local/state}/orbist/worker"
+          fish_conf="${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/orbist.fish"
+
+          # Create doc-preserved user/provider paths that uninstall must keep intact.
+          mkdir -p "$HOME/.claude" "$HOME/.codex" "$HOME/.gemini" "$HOME/orbist-kept-project/.git"
+          printf 'keep\n' > "$HOME/.claude/keep-check"
+          printf 'keep\n' > "$HOME/.codex/keep-check"
+          printf 'keep\n' > "$HOME/.gemini/keep-check"
+          printf 'ref: refs/heads/main\n' > "$HOME/orbist-kept-project/.git/HEAD"
+
+          test -d "$coord_state"
+          grep -Fq '# >>> orbist PATH >>>' "$profile_file"
+
+          "$bin" uninstall --yes
+
+          # Binary and launchers removed.
+          test ! -e "$bin"
+          test ! -e /Applications/Orbist.app
+          test ! -e "$HOME/Applications/Orbist.app"
+
+          # PATH entries removed and pre-existing user profile content preserved.
+          for prof in "$HOME/.bashrc" "$profile_file"; do
+            if [[ -f "$prof" ]]; then
+              if grep -Fq 'orbist PATH' "$prof" || grep -Fq "$HOME/.local/bin" "$prof"; then
+                echo "::error::Leftover Orbist PATH entry in $prof"
+                cat "$prof"
+                exit 1
+              fi
+            fi
+          done
+          test ! -e "$fish_conf"
+          grep -Fq '# clean-install-keep' "$profile_file"
+
+          # LaunchAgent service and running processes removed.
+          test ! -e "$HOME/Library/LaunchAgents/dev.orbist.service.plist"
+          if launchctl list | grep -Fq 'dev.orbist.service'; then
+            echo "::error::dev.orbist.service still registered with launchctl"
+            exit 1
+          fi
+          if pgrep -x orbist >/dev/null 2>&1; then
+            echo "::error::orbist process still running after uninstall"
+            exit 1
+          fi
+
+          # Orbist data, coordinator/worker state, traces and checkout leases removed.
+          for leftover in \
+            "$HOME/Library/Application Support/Orbist" \
+            "$coord_state" \
+            "$worker_state" \
+            "$HOME/.orbist/traces" \
+            "$HOME/.orbist/checkout-leases"; do
+            if [[ -e "$leftover" ]]; then
+              echo "::error::Leftover Orbist state after uninstall: $leftover"
+              exit 1
+            fi
+          done
+
+          # Doc-kept provider homes and project Git checkout preserved.
+          test -f "$HOME/.claude/keep-check"
+          test -f "$HOME/.codex/keep-check"
+          test -f "$HOME/.gemini/keep-check"
+          test -f "$HOME/orbist-kept-project/.git/HEAD"
+          echo "Verified clean uninstall on macOS: binary, PATH entries, launchers, services and state removed; kept items intact."
+
+  windows:
+    needs: resolve
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      NIGHTLY_TAG: ${{ needs.resolve.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: packaging/minisign.pub
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Install minisign 0.12
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'minisign.zip'
+          $dest = Join-Path $env:RUNNER_TEMP 'minisign'
+          $expectedSha256 = '37b600344e20c19314b2e82813db2bfdcc408b77b876f7727889dbd46d539479'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-win64.zip' -OutFile $zip
+          $actualSha256 = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -cne $expectedSha256) {
+            throw "minisign-0.12-win64.zip SHA-256 mismatch: expected $expectedSha256, got $actualSha256"
+          }
+          Expand-Archive -Path $zip -DestinationPath $dest -Force
+          $archDir = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'aarch64' } else { 'x86_64' }
+          $exe = Join-Path $dest "minisign-win64\$archDir\minisign.exe"
+          if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "minisign.exe not found at $exe" }
+          Add-Content -Path $env:GITHUB_PATH -Value (Split-Path -Parent $exe)
+          & $exe -v
+      - name: Run documented PowerShell installer with signature verification
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $updateKey = (Get-Content -LiteralPath 'packaging/minisign.pub')[1].Trim()
+          if (!$updateKey) { throw 'Empty key in packaging/minisign.pub' }
+          $env:ORBIST_UPDATE_KEY = $updateKey
+          $script = Join-Path $env:RUNNER_TEMP 'install.ps1'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://orbister.github.io/orbist/install.ps1' -OutFile $script
+          $output = & $script -Channel nightly -Version $env:NIGHTLY_TAG -Headless -Yes 2>&1 | Tee-Object -Variable lines
+          $text = ($lines | ForEach-Object { "$_" }) -join "`n"
+          Write-Output $text
+          if ($text -notmatch 'Signature and comment signature verified') {
+            throw 'Expected minisign verification output from install.ps1'
+          }
+          $target = Join-Path $env:LOCALAPPDATA 'Orbist\bin\orbist.exe'
+          if ($text -notmatch [regex]::Escape("Installed $target")) {
+            throw "Expected install confirmation for $target"
+          }
+          Write-Output 'Verified checksum and minisign signature paths on Windows.'
+      - name: Confirm invalid signing key is rejected
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $badDir = Join-Path $env:RUNNER_TEMP ('bad-key-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $badDir | Out-Null
+          try {
+            & minisign -G -W -s (Join-Path $badDir 'wrong.key') -p (Join-Path $badDir 'wrong.pub') | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'minisign -G failed' }
+            $env:ORBIST_UPDATE_KEY = (Get-Content -LiteralPath (Join-Path $badDir 'wrong.pub'))[1].Trim()
+            $script = Join-Path $env:RUNNER_TEMP 'install.ps1'
+            $badPrefix = Join-Path $badDir 'prefix'
+            $rejected = $false
+            $msg = ''
+            try {
+              & $script -Channel nightly -Version $env:NIGHTLY_TAG -Headless -Yes -Prefix $badPrefix
+            } catch {
+              $rejected = $true
+              $msg = "$_"
+            }
+            if (!$rejected) { throw 'Installer accepted a wrong signing key!' }
+            Write-Output "Rejected as expected: $msg"
+            if ($msg -notmatch 'Verification failed:') {
+              throw "Expected Verification failed: error, got: $msg"
+            }
+            if (Test-Path -LiteralPath (Join-Path $badPrefix 'bin\orbist.exe')) {
+              throw 'orbist.exe was left behind after failed verification'
+            }
+          } finally {
+            Remove-Item -LiteralPath $badDir -Recurse -Force -ErrorAction SilentlyContinue
+          }
+      - name: Check version and headless service startup
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = Join-Path $env:LOCALAPPDATA 'Orbist\bin\orbist.exe'
+          & $bin --version
+          if ($LASTEXITCODE -ne 0) { throw 'orbist.exe --version failed' }
+          $stdoutLog = Join-Path $env:RUNNER_TEMP 'headless-win-out.log'
+          $stderrLog = Join-Path $env:RUNNER_TEMP 'headless-win-err.log'
+          $proc = Start-Process -FilePath $bin -ArgumentList @('--headless', 'coordinator', '--node', 'loopback', '--name', 'clean-install', '--tailnet', 'clean-install', '--port', '0') -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog -PassThru -NoNewWindow
+          try {
+            $deadline = (Get-Date).AddSeconds(30)
+            $ready = $false
+            $statusText = ''
+            while ((Get-Date) -lt $deadline) {
+              if ($proc.HasExited) {
+                if (Test-Path $stdoutLog) { Get-Content $stdoutLog }
+                if (Test-Path $stderrLog) { Get-Content $stderrLog }
+                throw "Headless coordinator exited prematurely with code $($proc.ExitCode)"
+              }
+              $prevEap = $ErrorActionPreference
+              $ErrorActionPreference = 'Continue'
+              try {
+                $statusLines = & $bin --headless status 2>&1
+                $statusCode = $LASTEXITCODE
+              } finally {
+                $ErrorActionPreference = $prevEap
+              }
+              $statusText = ($statusLines | ForEach-Object { "$_" }) -join "`n"
+              if ($statusCode -eq 0) {
+                $ready = $true
+                break
+              }
+              Start-Sleep -Milliseconds 500
+            }
+            if (!$ready) {
+              if (Test-Path $stdoutLog) { Get-Content $stdoutLog }
+              if (Test-Path $stderrLog) { Get-Content $stderrLog }
+              throw "Headless coordinator did not become ready within 30s (last status: $statusText)"
+            }
+            Write-Output $statusText
+            if ($statusText -notmatch 'clean-install \(coordinator\): connected') {
+              throw "Unexpected headless status output: $statusText"
+            }
+          } finally {
+            if (!$proc.HasExited) {
+              Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+              $proc.WaitForExit(5000) | Out-Null
+            }
+          }
+          $stateRoot = if ($env:XDG_STATE_HOME) {
+            Join-Path $env:XDG_STATE_HOME 'orbist'
+          } elseif ($env:HOME) {
+            Join-Path $env:HOME '.local\state\orbist'
+          } else {
+            Join-Path $env:LOCALAPPDATA 'orbist'
+          }
+          $coordState = Join-Path $stateRoot 'coordinator'
+          if (!(Test-Path -LiteralPath $coordState -PathType Container)) {
+            throw "Expected coordinator state directory at $coordState"
+          }
+      - name: Uninstall cleanly and prove nothing Orbist-owned remains
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = Join-Path $env:LOCALAPPDATA 'Orbist\bin\orbist.exe'
+          $stateRoot = if ($env:XDG_STATE_HOME) {
+            Join-Path $env:XDG_STATE_HOME 'orbist'
+          } elseif ($env:HOME) {
+            Join-Path $env:HOME '.local\state\orbist'
+          } else {
+            Join-Path $env:LOCALAPPDATA 'orbist'
+          }
+          $coordState = Join-Path $stateRoot 'coordinator'
+          $workerState = Join-Path $stateRoot 'worker'
+
+          # Create doc-preserved user/provider paths that uninstall must keep intact.
+          $keptDirs = @(
+            (Join-Path $env:USERPROFILE '.claude'),
+            (Join-Path $env:USERPROFILE '.codex'),
+            (Join-Path $env:USERPROFILE '.gemini'),
+            (Join-Path $env:USERPROFILE 'orbist-kept-project\.git')
+          )
+          foreach ($dir in $keptDirs) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          }
+          $keptFiles = @(
+            (Join-Path $env:USERPROFILE '.claude\keep-check'),
+            (Join-Path $env:USERPROFILE '.codex\keep-check'),
+            (Join-Path $env:USERPROFILE '.gemini\keep-check'),
+            (Join-Path $env:USERPROFILE 'orbist-kept-project\.git\HEAD')
+          )
+          foreach ($file in $keptFiles) {
+            Set-Content -LiteralPath $file -Value 'keep' -Encoding UTF8
+          }
+          if (!(Test-Path -LiteralPath $coordState -PathType Container)) {
+            throw "Expected coordinator state directory before uninstall: $coordState"
+          }
+
+          & $bin uninstall --yes
+          if ($LASTEXITCODE -ne 0) { throw "orbist.exe uninstall failed with code $LASTEXITCODE" }
+          $deadline = (Get-Date).AddSeconds(20)
+          while ((Test-Path -LiteralPath $bin) -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 500
+          }
+
+          # Binary and launchers removed.
+          if (Test-Path -LiteralPath $bin) { throw "$bin still exists after uninstall" }
+          $installRoot = Join-Path $env:LOCALAPPDATA 'Orbist'
+          if (Test-Path -LiteralPath $installRoot) {
+            $leftoverFiles = @(Get-ChildItem -LiteralPath $installRoot -Recurse -File -ErrorAction SilentlyContinue)
+            if ($leftoverFiles.Count -gt 0) {
+              throw "Leftover files under ${installRoot}: $($leftoverFiles.FullName -join ', ')"
+            }
+          }
+          $startMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+          if (Test-Path -LiteralPath $startMenu) {
+            $shortcuts = @(Get-ChildItem -LiteralPath $startMenu -Recurse -Filter '*Orbist*' -ErrorAction SilentlyContinue)
+            if ($shortcuts.Count -gt 0) {
+              throw "Leftover Start Menu launchers: $($shortcuts.FullName -join ', ')"
+            }
+          }
+          $uninstKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\dev.orbist.desktop_is1'
+          if (Test-Path -LiteralPath $uninstKey) {
+            throw "Leftover uninstall registry key: $uninstKey"
+          }
+
+          # PATH entries clean (neither User nor Machine Path references Orbist).
+          foreach ($scope in 'User', 'Machine') {
+            $pathVal = [Environment]::GetEnvironmentVariable('Path', $scope)
+            if ($pathVal) {
+              $badEntries = @($pathVal -split ';' | Where-Object { $_ -and $_ -match '(?i)orbist' })
+              if ($badEntries.Count -gt 0) {
+                throw "Leftover Orbist PATH entries in $scope scope: $($badEntries -join '; ')"
+              }
+            }
+          }
+
+          # Scheduled task service and running processes removed.
+          $prevEap = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
+          try {
+            & schtasks /Query /TN Orbist *> $null
+            $taskCode = $LASTEXITCODE
+          } finally {
+            $ErrorActionPreference = $prevEap
+          }
+          if ($taskCode -eq 0) { throw 'Scheduled task Orbist still exists after uninstall' }
+          $running = @(Get-Process -Name orbist -ErrorAction SilentlyContinue)
+          if ($running.Count -gt 0) { throw 'orbist process still running after uninstall' }
+
+          # Orbist data, coordinator/worker state, traces and checkout leases removed.
+          $leftoverDirs = @(
+            (Join-Path $env:APPDATA 'Orbist'),
+            $coordState,
+            $workerState,
+            (Join-Path $env:USERPROFILE '.orbist\traces'),
+            (Join-Path $env:USERPROFILE '.orbist\checkout-leases')
+          )
+          foreach ($dir in $leftoverDirs) {
+            if (Test-Path -LiteralPath $dir) {
+              throw "Leftover Orbist state after uninstall: $dir"
+            }
+          }
+
+          # Doc-kept provider homes and project Git checkout preserved.
+          foreach ($file in $keptFiles) {
+            if (!(Test-Path -LiteralPath $file -PathType Leaf)) {
+              throw "Doc-kept file was removed by uninstall: $file"
+            }
+          }
+          Write-Output 'Verified clean uninstall on Windows: binary, PATH entries, launchers, services and state removed; kept items intact.'

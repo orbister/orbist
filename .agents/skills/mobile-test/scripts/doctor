@@ -50,6 +50,7 @@ def collect_doctor() -> dict[str, Any]:
             "fix": "" if adb else "Install Android platform-tools into ~/.local/share/android-sdk/platform-tools",
         }
     )
+    configured_addr = config.phone_addr()
     checks.append(
         {
             "id": "android-device",
@@ -62,13 +63,17 @@ def collect_doctor() -> dict[str, Any]:
                 else (
                     f"unauthorized: {[d['serial'] for d in unauth]} — tap 'Allow USB debugging' on phone"
                     if unauth
-                    else f"no device attached (Tailscale default: {config.phone_addr()})"
+                    else (
+                        f"no device attached (ORBIST_PHONE_ADDR={configured_addr})"
+                        if configured_addr
+                        else "no device attached (ORBIST_PHONE_ADDR not set)"
+                    )
                 )
             ),
             "fix": (
                 ""
                 if (usb_ready or tcp_ready)
-                else "Plug Redmi Note 14 via USB (Developer Options -> USB debugging) or run `.agents/skills/mobile-test/scripts/setup-device android`"
+                else "Plug Redmi Note 14 via USB (Developer Options -> USB debugging), or set ORBIST_PHONE_ADDR and run `.agents/skills/mobile-test/scripts/setup-device android`"
             ),
         }
     )
@@ -76,10 +81,11 @@ def collect_doctor() -> dict[str, Any]:
     # Tailscale phone visibility
     ts_detail = "tailscale CLI not found"
     ts_online = False
+    addr_host = configured_addr.split(":")[0] if configured_addr else ""
     if shutil.which("tailscale"):
         res = config.run_cmd(["tailscale", "status"], timeout=5)
         for line in res["stdout"].splitlines():
-            if config.PHONE_TAILSCALE_NAME in line or config.phone_addr().split(":")[0] in line:
+            if config.PHONE_TAILSCALE_NAME in line or (addr_host and addr_host in line):
                 ts_detail = " ".join(line.split())
                 ts_online = "offline" not in line.lower()
                 break

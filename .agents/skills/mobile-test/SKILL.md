@@ -40,8 +40,9 @@ Optional one-time wireless/Tailscale handoff while plugged into USB:
 
 ```bash
 .agents/skills/mobile-test/scripts/setup-device android --enable-tcpip
-# Later, without USB (ensure Tailscale is open on Redmi Note 14):
-.agents/skills/mobile-test/scripts/setup-device android --connect 100.91.255.106:5555
+# Later, without USB (ensure Tailscale is open on Redmi Note 14 and set ORBIST_PHONE_ADDR
+# in the environment or untracked .agents/skills/mobile-test/state/local.env):
+.agents/skills/mobile-test/scripts/setup-device android --connect "$ORBIST_PHONE_ADDR"
 ```
 
 > **Note on Bluetooth:** Android ADB does not run natively over Bluetooth. Use **USB** (fastest;
