@@ -623,6 +623,7 @@ mod tests {
         tokio::join!(serve_home, sync_dev);
     }
 
+    #[allow(clippy::too_many_lines)]
     #[tokio::test]
     async fn stop_all_with_online_and_unreachable_paired_devices_reports_truthfully() {
         let dir = tempfile::tempdir().unwrap();
@@ -820,6 +821,7 @@ mod tests {
         );
     }
 
+    #[allow(clippy::too_many_lines)]
     #[tokio::test]
     async fn stopping_parent_stops_entire_tree_across_devices_and_reports_every_failure() {
         let dir = tempfile::tempdir().unwrap();
@@ -1072,11 +1074,13 @@ mod tests {
             ),
             LocalReply::Done
         );
-        assert!(desktop::pending_approvals(&home).unwrap().is_empty());
-        assert!(
-            orbist_engine::work::blocked(&home, task)
-                .unwrap()
-                .is_empty()
+        assert_eq!(
+            desktop::pending_approvals(&home).unwrap(),
+            [] as [orbist_engine::desktop::Approval; 0]
+        );
+        assert_eq!(
+            orbist_engine::work::blocked(&home, task).unwrap(),
+            [] as [String; 0]
         );
 
         let late_approve = call(

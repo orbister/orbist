@@ -67,6 +67,7 @@ pub(crate) fn read(home: &mut Coordinator) -> Result<LocalView, ReplicaError> {
     read_with(home, None, None)
 }
 
+#[allow(clippy::too_many_lines)]
 pub(crate) fn read_with(
     home: &mut Coordinator,
     mut recovery: Option<&mut Recovery>,
