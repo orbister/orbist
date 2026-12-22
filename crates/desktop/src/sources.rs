@@ -455,8 +455,7 @@ impl PhoneRemovalError {
         use orbist_protocol::Refusal;
         orbist_trace::skip!("Pure classification of phone removal refusal strings");
         let reason = reason.trim();
-        if reason.is_empty() || reason == "unknown phone" || reason == Refusal::Revoked.to_string()
-        {
+        if reason == "unknown phone" {
             Self::AlreadyGone
         } else if reason == Refusal::StorageUnavailable.to_string() {
             Self::StorageUnavailable

@@ -1441,7 +1441,6 @@ pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyE
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .track_scroll(&shell.settings_scroll)
                 .child(super::settings_scroll::reveal_host(
                     shell.settings_scroll.clone(),
                     shell.settings_reveal.clone(),

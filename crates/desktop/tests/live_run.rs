@@ -1213,18 +1213,10 @@ fn edit_local_setting(home: &Rc<Home>, key: &str, value: &str) {
     home.settle();
 }
 
-fn fake_codex(folder: &Path, args_log: &Path, started: Option<&Path>, release: Option<&Path>) {
+fn fake_codex(folder: &Path, args_log: &Path, started: &Path, release: &Path) {
     let bin = folder.join("bin");
     fs::create_dir_all(&bin).expect("a bin folder");
     let program = bin.join("codex");
-    let gate = match (started, release) {
-        (Some(started), Some(release)) => format!(
-            "if [ ! -e '{started}' ]; then\n    echo \"$home\" > '{started}'\n    while [ ! -e '{release}' ]; do sleep 0.02; done\nfi\n",
-            started = started.display(),
-            release = release.display()
-        ),
-        _ => String::new(),
-    };
     let script = format!(
         r#"#!/bin/sh
 [ "$1" = --version ] && echo 9.9 && exit 0
@@ -1234,7 +1226,11 @@ case "$*" in
 esac
 printf '%s\n' "$@" >> '{args_log}'
 case "$CODEX_HOME" in */logins/*) home="${{CODEX_HOME##*/}}" ;; *) home=system ;; esac
-{gate}while IFS= read -r line; do
+if [ ! -e '{started}' ]; then
+    echo "$home" > '{started}'
+    while [ ! -e '{release}' ]; do sleep 0.02; done
+fi
+while IFS= read -r line; do
     case "$line" in
         *'"id":1,'*|*'"id":1}}'* ) printf '{{"id":1,"result":{{"capabilities":{{}}}}}}\n' ;;
         *'"id":2,'*|*'"id":2}}'* ) printf '{{"id":2,"result":{{"thread":{{"id":"th1"}},"model":"gpt-5","reasoningEffort":"medium"}}}}\n' ;;
@@ -1248,7 +1244,8 @@ case "$CODEX_HOME" in */logins/*) home="${{CODEX_HOME##*/}}" ;; *) home=system ;
 done
 "#,
         args_log = args_log.display(),
-        gate = gate
+        started = started.display(),
+        release = release.display()
     );
     fs::write(&program, script).expect("fake codex");
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("executable");
@@ -1300,13 +1297,7 @@ printf '{{"type":"result","is_error":false,"session_id":"s1","result":"done from
 
     let workspace = LiveWorkspace::new(Rc::clone(&home));
     assert!(workspace.ask("global", "first"));
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !started.exists() {
-        home.settle();
-        workspace.pump();
-        assert!(Instant::now() < deadline, "first run did not start");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    pumped(&home, |_| started.exists().then_some(()));
 
     edit_local_setting(&home, "Account", "alpha");
     fs::write(&release, "go").expect("release first run");
@@ -1329,7 +1320,7 @@ fn this_computer_harness_setting_chooses_the_next_launch_provider() {
     let started = folder.path().join("codex-started");
     let release = folder.path().join("codex-release");
     agent(folder.path(), ANSWERS);
-    fake_codex(folder.path(), &args_log, Some(&started), Some(&release));
+    fake_codex(folder.path(), &args_log, &started, &release);
     let home = open(folder.path());
     seed_managed_login(&home, folder.path(), "claude-one", "claude");
     seed_managed_login(&home, folder.path(), "codex-one", "codex");
@@ -1337,13 +1328,7 @@ fn this_computer_harness_setting_chooses_the_next_launch_provider() {
 
     let workspace = LiveWorkspace::new(Rc::clone(&home));
     assert!(workspace.ask("global", "first"));
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !started.exists() {
-        home.settle();
-        workspace.pump();
-        assert!(Instant::now() < deadline, "first codex run did not start");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    pumped(&home, |_| started.exists().then_some(()));
 
     edit_local_setting(&home, "Harness", "claude");
     fs::write(&release, "go").expect("release first codex run");
@@ -1366,20 +1351,14 @@ fn this_computer_environment_setting_sets_codex_sandbox_args() {
     let args_log = folder.path().join("codex-args");
     let started = folder.path().join("env-started");
     let release = folder.path().join("env-release");
-    fake_codex(folder.path(), &args_log, Some(&started), Some(&release));
+    fake_codex(folder.path(), &args_log, &started, &release);
     let home = open(folder.path());
     seed_managed_login(&home, folder.path(), "codex-one", "codex");
     edit_local_setting(&home, "Environment", "read-only");
 
     let workspace = LiveWorkspace::new(Rc::clone(&home));
     assert!(workspace.ask("global", "first"));
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !started.exists() {
-        home.settle();
-        workspace.pump();
-        assert!(Instant::now() < deadline, "first codex run did not start");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    pumped(&home, |_| started.exists().then_some(()));
 
     edit_local_setting(&home, "Environment", "workspace-write");
     fs::write(&release, "go").expect("release first codex run");

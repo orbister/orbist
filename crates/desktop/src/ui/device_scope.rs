@@ -576,22 +576,21 @@ pub(in crate::ui) fn local_projects_permission_row(
     } else {
         Some(
             super::boards::row(label.clone())
-                .child(
+                .child(super::settings_scroll::reveal_tab_stop(
                     button(id, label)
                         .flex_1()
                         .min_w_0()
                         .justify_start()
                         .text_color(theme::text())
                         .child(super::boards::label(detail.clone()).min_w_0().child(detail))
-                        .focusable()
-                        .tab_stop(true)
-                        .focus(|style| style.border_2().border_color(theme::accent()))
                         .on_action(cx.listener(move |shell, _: &super::Open, _, cx| {
                             shell.toggle_device(key, cx);
                             cx.stop_propagation();
                         }))
                         .on_click(cx.listener(move |shell, _, _, cx| shell.toggle_device(key, cx))),
-                )
+                    id,
+                    cx,
+                ))
                 .into_any_element(),
         )
     }
