@@ -3756,7 +3756,8 @@ fn remote_roles_cannot_run_or_see_forge_sign_in() {
         LocalRequest::Deliver {
             task: "task".into(),
             update: "head".into(),
-            action: "Merge".into(),
+            action: orbist_protocol::local::DeliveryAction::Merge,
+            digest: None,
         },
         LocalRequest::DisconnectForge {
             forge: "github".into(),

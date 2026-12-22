@@ -1415,7 +1415,14 @@ impl Service {
                 task,
                 update,
                 action,
-            } => done(delivery::answer(home, &TaskId(task), &update, &action)),
+                digest,
+            } => done(delivery::answer(
+                home,
+                &TaskId(task),
+                &update,
+                action,
+                digest.as_deref(),
+            )),
             LocalRequest::DisconnectForge { forge } => {
                 done(
                     self.forges
@@ -1648,7 +1655,7 @@ impl Service {
         }
         if !allow
             && let Some(text) = message.filter(|text| !text.trim().is_empty())
-            && let Err(error) = desktop::record_decision(home, id, id, text)
+            && let Err(error) = desktop::record_decision(home, id, id, &format!("Denied: {text}"))
         {
             return refused(&error);
         }

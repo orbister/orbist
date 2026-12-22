@@ -1436,7 +1436,12 @@ pub fn view(
             );
             let action = |label: &str, key: &str, allow: bool, cx: &mut Context<Shell>| {
                 let req = request.clone();
-                button(format!("{label} {}", request.fingerprint), label.to_owned())
+                shell
+                    .decision_button(
+                        format!("desktop-{index}-{allow}"),
+                        button(format!("{label} {}", request.fingerprint), label.to_owned()),
+                        cx,
+                    )
                     .h(px(28.0))
                     .px(px(10.0))
                     .border_1()
@@ -1446,7 +1451,7 @@ pub fn view(
                     .when(index == 0, |btn| btn.child(keycap(keycap_for(key))))
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.decide_desktop_guarded(
-                            crate::card_guard::ActionRoute::DesktopConsent,
+                            crate::card_guard::ActionRoute::MouseClick,
                             req.clone(),
                             allow,
                             false,

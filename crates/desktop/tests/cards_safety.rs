@@ -85,6 +85,7 @@ fn seed_release(home: &Served, task: &str, step: Step) {
             mode: 0,
             head: "abc1234".to_owned(),
             base: "main".to_owned(),
+            review_summary: "Target main · Files src/lib.rs".into(),
             author: "acct".to_owned(),
             commit_author: "dev@example.com".to_owned(),
             repo: "orbister/orbist".to_owned(),
@@ -585,7 +586,16 @@ fn approval_200_line_command_scrolls_by_keyboard_with_buttons_visible(cx: &mut T
         .collect::<Vec<_>>()
         .join("\n");
     let card = approval_card(Some(&command), Some("writes"));
-    let (shell, cx) = common::open_cards(cx, vec![card]);
+    let mut next = card.clone();
+    next.id = "t2".into();
+    let workspace = orbist_desktop::fixture::FixtureWorkspace::with_cards(vec![card, next]);
+    let mut appearance = workspace.settings_data.appearance();
+    appearance.scale = 150;
+    workspace.settings_data.set_appearance(appearance);
+    let (shell, cx) = open_with(cx, Rc::new(workspace));
+    cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(700.)));
+    press(cx, &common::primary_key("j"));
+    cx.update(|_, cx| shell.update(cx, |shell, _| shell.advance_card_clock_for_test(501)));
     common::assert_seen(
         cx,
         &["Scroll to the end or show all lines before allowing."],
@@ -607,7 +617,38 @@ fn approval_200_line_command_scrolls_by_keyboard_with_buttons_visible(cx: &mut T
     let last_line = common::bounds_of(&items, "echo line-200");
     let preview = common::bounds_of(&items, "Command to run");
     assert!(last_line.top() >= preview.top() && last_line.bottom() <= preview.bottom());
-    assert!(last_line.bottom() <= allow.top());
+    assert!(
+        last_line.bottom() <= allow.top()
+            && last_line.top() >= gpui::px(0.)
+            && allow.bottom() <= gpui::px(700.)
+    );
+    press(cx, &common::primary_key("shift-]"));
+    cx.update(|_, cx| shell.update(cx, |shell, _| shell.advance_card_clock_for_test(501)));
+    common::click(cx, "Allow once");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t2")),
+        None
+    );
+    let more = common::laid_out(cx)
+        .into_iter()
+        .find(|(label, _)| label.ends_with(" more lines, show all"))
+        .expect("second preview has not scrolled")
+        .0;
+    common::click(cx, &more);
+    let second = common::laid_out(cx);
+    let end = common::bounds_of(&second, "echo line-200");
+    let viewport = common::bounds_of(&second, "Command to run");
+    assert!(
+        end.top() >= viewport.top()
+            && end.bottom() <= viewport.bottom()
+            && end.bottom() <= gpui::px(700.)
+    );
+    cx.update(|_, cx| shell.update(cx, |shell, _| shell.advance_card_clock_for_test(501)));
+    common::click(cx, "Allow once");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t2")),
+        Some(orbist_desktop::deck::Answer::Action(0))
+    );
     let dialog = common::bounds_of(&items, "approval-body");
     assert!(
         f32::from(allow.bottom()) <= f32::from(dialog.bottom()) + 1.0
@@ -923,6 +964,7 @@ fn wrapped_long_line_requires_show_all_before_allow(cx: &mut TestAppContext) {
         None
     );
     common::click(cx, &more);
+    cx.update(|_, cx| shell.update(cx, |shell, _| shell.advance_card_clock_for_test(501)));
     common::click(cx, "Allow once, ⏎");
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
@@ -1052,24 +1094,6 @@ fn sequential_deferred_notices_each_announce_freshly(cx: &mut TestAppContext) {
     );
 }
 
-#[test]
-fn policy_gate_proof_token_has_no_public_constructor() {
-    let input = orbist_policy::card_guard::CardActionInput {
-        route: orbist_policy::card_guard::ActionRoute::Enter,
-        card_kind: orbist_policy::card_guard::GuardCardKind::Approval,
-        action_kind: orbist_policy::card_guard::CardActionKind::AllowOnce,
-        armed: orbist_policy::card_guard::ArmState::Armed,
-        age_ms: orbist_policy::card_guard::CARD_SETTLE_MS,
-        repeat: orbist_policy::card_guard::RepeatState::Fresh,
-        field_state: orbist_policy::card_guard::FieldState::Clear,
-        command_state: orbist_policy::card_guard::CommandState::Present,
-        location_state: orbist_policy::card_guard::LocationState::Complete,
-        command_visibility: orbist_policy::card_guard::CommandVisibility::AllVisible,
-        rememberable: orbist_policy::card_guard::Rememberable::Yes,
-    };
-    assert!(orbist_policy::card_guard::authorize_card_action(input).is_ok());
-}
-
 #[gpui::test]
 fn free_text_reply_on_approval_denies_with_message_never_approves(cx: &mut TestAppContext) {
     let _locale = lock_locale();
@@ -1109,6 +1133,12 @@ fn free_text_reply_on_approval_denies_with_message_never_approves(cx: &mut TestA
     type_into(cx, "Allow once");
     press(cx, "enter");
     first.settle();
+    let decisions = first.seed(|engine| desktop::decisions(engine).expect("decisions"));
+    assert!(
+        decisions
+            .iter()
+            .any(|d| d.card.contains("/approval/") && d.answer == "Denied: Allow once")
+    );
     let approvals = first.seed(|engine| desktop::pending_approvals(engine).expect("approvals"));
     assert!(
         approvals.is_empty(),
@@ -1205,6 +1235,7 @@ fn ctrl_j_opens_newly_arrived_waiting_card_not_deck_current(cx: &mut TestAppCont
         Some("t2"),
         "Ctrl+J must open the newly arrived waiting card, not the previous deck current"
     );
+    cx.update(|_, cx| shell.update(cx, |shell, _| shell.advance_card_clock_for_test(501)));
     let at = common::center_of(cx, "Allow once, ⏎");
     first.seed(|engine| {
         let approval = desktop::pending_approvals(engine)

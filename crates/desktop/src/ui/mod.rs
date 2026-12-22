@@ -235,6 +235,8 @@ pub struct Shell {
     selected_result: usize,
     results_scroll: ScrollHandle,
     card_guard: crate::card_guard::CardGuardState,
+    button_bounds: std::collections::HashMap<String, gpui::Bounds<gpui::Pixels>>,
+    moved_at: u64,
     card_clock_start: std::time::Instant,
     card_clock_offset_ms: u64,
     card_focus: FocusHandle,
@@ -387,6 +389,8 @@ impl Shell {
             selected_result: 0,
             results_scroll: ScrollHandle::new(),
             card_guard: crate::card_guard::CardGuardState::default(),
+            button_bounds: std::collections::HashMap::new(),
+            moved_at: 0,
             card_clock_start: std::time::Instant::now(),
             card_clock_offset_ms: 0,
             card_focus: cx.focus_handle(),
@@ -1014,6 +1018,7 @@ impl Shell {
             && shown == fp
         {
             *expanded = true;
+            self.approval_cmd_scroll.scroll_to_bottom();
             cx.notify();
         }
     }
@@ -1550,6 +1555,54 @@ impl Shell {
         })
     }
 
+    fn click_age(&self, now: u64) -> u64 {
+        orbist_trace::skip!("Require both the card and its action positions to have settled");
+        self.card_guard
+            .visible_ms(now)
+            .min(now.saturating_sub(self.moved_at))
+    }
+
+    fn decision_button(
+        &self,
+        key: String,
+        button: gpui::Stateful<gpui::Div>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        orbist_trace::skip!("Dim settling buttons and track their actual on-screen position");
+        let entity = cx.weak_entity();
+        let age = self.click_age(self.card_now_ms());
+        let settling = age < crate::card_guard::CARD_SETTLE_MS;
+        if settling {
+            let delay = std::time::Duration::from_millis(crate::card_guard::CARD_SETTLE_MS - age);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(delay).await;
+                let _updated = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
+        button
+            .when(settling, |b| b.opacity(0.4).cursor_not_allowed())
+            .child(
+                gpui::canvas(
+                    move |bounds, _, cx| {
+                        let _updated = entity.update(cx, |shell, cx| {
+                            if shell
+                                .button_bounds
+                                .insert(key, bounds)
+                                .is_some_and(|old| old != bounds)
+                            {
+                                shell.moved_at = shell.card_now_ms();
+                                cx.notify();
+                            }
+                        });
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+    }
+
     fn observe_active_card(&mut self) {
         orbist_trace::skip!(
             "Reconcile the current card revision and reset stale command measurements"
@@ -1804,11 +1857,15 @@ impl Shell {
         self.refresh(window, cx);
     }
 
-    fn record(&mut self, card: &Card, _proof: &crate::card_guard::AuthorizedCardAction) {
+    fn record(&mut self, card: &Card, proof: &crate::card_guard::AuthorizedCardAction<Answer>) {
         orbist_trace::skip!("workspace.decide traces the submitted decision outcome");
         let Some(answer) = self.deck.answer(&card.id) else {
             return;
         };
+        if !proof.permits(&crate::card_guard::card_fingerprint(card), &answer) {
+            orbist_trace::event!("desktop.card_action_blocked","reason":"authorization_mismatch");
+            return;
+        }
         let decision = match answer {
             Answer::Choice(choice) => crate::card::DecisionAnswer::Choice(
                 card.choices.get(choice).cloned().unwrap_or_default(),
@@ -2183,27 +2240,31 @@ impl Shell {
         &mut self,
         card: &Card,
         route: crate::card_guard::ActionRoute,
+        answer: Answer,
         action_kind: crate::card_guard::CardActionKind,
         is_held: bool,
         field_state: crate::card_guard::FieldState,
-    ) -> (
-        crate::card_guard::CardFingerprint,
-        u64,
-        Result<crate::card_guard::AuthorizedCardAction, crate::card_guard::CardActionBlock>,
-    ) {
+    ) -> Result<crate::card_guard::AuthorizedCardAction<Answer>, crate::card_guard::CardActionBlock>
+    {
         orbist_trace::skip!("Single runtime entry point calling policy authorize_card_action");
         let now = self.card_now_ms();
         let fp = crate::card_guard::card_fingerprint(card);
         self.card_guard.observe_shown(Some(fp.clone()), now);
         let (command_state, location_state, command_visibility, rememberable) =
             self.card_gate_inputs(card);
-        let decision =
-            crate::card_guard::authorize_card_action(crate::card_guard::CardActionInput {
+        let decision = crate::card_guard::authorize_card_action(
+            &fp,
+            answer,
+            crate::card_guard::CardActionInput {
                 route,
                 card_kind: crate::card_guard::card_kind_of(card),
                 action_kind,
                 armed: self.card_guard.arm_state(&fp),
-                age_ms: self.card_guard.age_ms(now),
+                age_ms: if route.is_click() {
+                    self.click_age(now)
+                } else {
+                    self.card_guard.age_ms(now)
+                },
                 repeat: if is_held {
                     crate::card_guard::RepeatState::Held
                 } else {
@@ -2214,7 +2275,8 @@ impl Shell {
                 location_state,
                 command_visibility,
                 rememberable,
-            });
+            },
+        );
         if let Err(reason) = decision {
             orbist_trace::event!(
                 "desktop.card_action_blocked",
@@ -2223,7 +2285,7 @@ impl Shell {
                 "reason": format!("{reason:?}")
             );
         }
-        (fp, now, decision)
+        decision
     }
 
     pub(crate) fn decide_desktop_guarded(
@@ -2249,13 +2311,19 @@ impl Shell {
         } else {
             crate::card_guard::CardActionKind::Deny
         };
-        let decision =
-            crate::card_guard::authorize_card_action(crate::card_guard::CardActionInput {
+        let decision = crate::card_guard::authorize_card_action(
+            &fp,
+            allow,
+            crate::card_guard::CardActionInput {
                 route,
                 card_kind: crate::card_guard::GuardCardKind::DesktopConsent,
                 action_kind,
                 armed: self.card_guard.arm_state(&fp),
-                age_ms: self.card_guard.age_ms(now),
+                age_ms: if route.is_click() {
+                    self.click_age(now)
+                } else {
+                    self.card_guard.age_ms(now)
+                },
                 repeat: if is_held {
                     crate::card_guard::RepeatState::Held
                 } else {
@@ -2266,7 +2334,8 @@ impl Shell {
                 location_state: crate::card_guard::LocationState::Complete,
                 command_visibility: crate::card_guard::CommandVisibility::AllVisible,
                 rememberable: crate::card_guard::Rememberable::No,
-            });
+            },
+        );
         match decision {
             Ok(_proof) => {
                 self.card_guard.disarm();
@@ -2311,9 +2380,10 @@ impl Shell {
         } else {
             crate::card_guard::CardActionKind::FreeReply
         };
-        let (_, _, decision) = self.evaluate_card_gate(
+        let decision = self.evaluate_card_gate(
             &card,
             crate::card_guard::ActionRoute::Enter,
+            Answer::Free,
             action_kind,
             false,
             field_state,
@@ -2346,32 +2416,24 @@ impl Shell {
             return;
         };
         let field_state = self.field_state(window, cx);
-        let (fp, now, decision) = self.evaluate_card_gate(
+        let decision = self.evaluate_card_gate(
             &card,
             route,
+            Answer::Choice(choice),
             crate::card_guard::CardActionKind::Other,
             is_held,
             field_state,
         );
-        match decision {
-            Ok(proof) => {
-                self.card_guard.disarm();
-                if self.deck.choose(&card, choice) {
-                    self.record(&card, &proof);
-                }
-                let next_fp = self
-                    .active_card()
-                    .as_ref()
-                    .map(crate::card_guard::card_fingerprint);
-                self.card_guard.observe_shown(next_fp, self.card_now_ms());
+        if let Ok(proof) = decision {
+            self.card_guard.disarm();
+            if self.deck.choose(&card, choice) {
+                self.record(&card, &proof);
             }
-            Err(crate::card_guard::CardActionBlock::Unarmed)
-                if route == crate::card_guard::ActionRoute::MouseClick
-                    && self.card_guard.age_ms(now) >= crate::card_guard::CARD_SETTLE_MS =>
-            {
-                self.card_guard.arm_current(&fp, now);
-            }
-            Err(_) => {}
+            let next_fp = self
+                .active_card()
+                .as_ref()
+                .map(crate::card_guard::card_fingerprint);
+            self.card_guard.observe_shown(next_fp, self.card_now_ms());
         }
         cx.notify();
     }
@@ -2392,23 +2454,20 @@ impl Shell {
             return;
         };
         let field_state = self.field_state(window, cx);
-        let (fp, now, decision) =
-            self.evaluate_card_gate(&card, route, chosen.kind, is_held, field_state);
-        match decision {
-            Ok(proof) => {
-                self.apply_card_action(&card, action, &proof, window, cx);
-            }
-            Err(crate::card_guard::CardActionBlock::Unarmed)
-                if matches!(
-                    route,
-                    crate::card_guard::ActionRoute::MouseClick
-                        | crate::card_guard::ActionRoute::DetailSheet
-                ) && self.card_guard.age_ms(now) >= crate::card_guard::CARD_SETTLE_MS =>
-            {
-                self.card_guard.arm_current(&fp, now);
-                cx.notify();
-            }
-            Err(_) => {}
+        let decision = self.evaluate_card_gate(
+            &card,
+            route,
+            if chosen.primary && matches!(chosen.label.as_str(), "Answer" | "Choose") {
+                Answer::Free
+            } else {
+                Answer::Action(action)
+            },
+            chosen.kind,
+            is_held,
+            field_state,
+        );
+        if let Ok(proof) = decision {
+            self.apply_card_action(&card, action, &proof, window, cx);
         }
     }
 
@@ -2416,7 +2475,7 @@ impl Shell {
         &mut self,
         card: &Card,
         action: usize,
-        proof: &crate::card_guard::AuthorizedCardAction,
+        proof: &crate::card_guard::AuthorizedCardAction<Answer>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -3807,9 +3866,10 @@ impl Shell {
             "space" => {
                 if let Some(card) = self.active_card() {
                     let field_state = self.field_state(window, cx);
-                    let (_, _, decision) = self.evaluate_card_gate(
+                    let decision = self.evaluate_card_gate(
                         &card,
                         crate::card_guard::ActionRoute::Space,
+                        Answer::Free,
                         crate::card_guard::CardActionKind::Other,
                         event.is_held,
                         field_state,

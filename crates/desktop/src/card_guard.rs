@@ -112,6 +112,7 @@ pub enum CommandRisk {
     ElevatedRights,
     Destructive,
     Network,
+    RunsHelper,
     CanChange,
 }
 
@@ -124,7 +125,7 @@ impl CommandRisk {
             Self::ElevatedRights => "shield",
             Self::Destructive => "trash",
             Self::Network => "network",
-            Self::CanChange => "alert",
+            Self::RunsHelper | Self::CanChange => "alert",
         }
     }
 
@@ -139,8 +140,7 @@ impl CommandRisk {
 fn split_segments(command: &str) -> Vec<&str> {
     orbist_trace::skip!("Pure shell segment split for additive risk warning inspection");
     command
-        .split(['\n', ';', '|'])
-        .flat_map(|part| part.split("&&"))
+        .split(['\n', ';', '|', '&'])
         .map(str::trim)
         .filter(|part| !part.is_empty())
         .collect()
@@ -319,7 +319,25 @@ fn inspect_segment(segment: &str, risks: &mut Vec<CommandRisk>, depth: u8) {
         let _ = pos;
     }
     let git_sub = git_subcommand_index(words).and_then(|idx| words.get(idx).copied());
-    if lower.contains(".env")
+    if (first == "git" && segment.split_whitespace().any(|arg| arg.starts_with("-c")))
+        || (first == "rg"
+            && words
+                .iter()
+                .any(|arg| *arg == "--pre" || arg.starts_with("--pre=")))
+    {
+        push_unique(risks, CommandRisk::RunsHelper);
+    }
+    if [
+        ".aws/credentials",
+        ".netrc",
+        ".pem",
+        ".npmrc",
+        ".kube/config",
+        "kubeconfig",
+    ]
+    .iter()
+    .any(|path| lower.contains(path))
+        || lower.contains(".env")
         || lower.contains("id_rsa")
         || lower.contains("id_ed25519")
         || lower.contains("keychain")
@@ -559,6 +577,29 @@ mod tests {
         assert!(!is_text_input_context("Orbist"));
         assert!(!is_text_input_context("List"));
         assert!(!is_text_input_context("InputHint"));
+    }
+
+    #[test]
+    fn additional_shell_warnings() {
+        for path in [
+            ".aws/credentials",
+            ".netrc",
+            "key.pem",
+            ".npmrc",
+            ".kube/config",
+        ] {
+            assert!(
+                analyze_command_risks(Some(&format!("echo ok & cat {path}")), None)
+                    .contains(&CommandRisk::Secrets)
+            );
+        }
+        for command in ["git -c alias.go=!evil go", "rg --pre helper foo"] {
+            assert!(analyze_command_risks(Some(command), None).contains(&CommandRisk::RunsHelper));
+        }
+        assert!(
+            analyze_command_risks(Some("echo ok & rm -rf dir"), None)
+                .contains(&CommandRisk::Destructive)
+        );
     }
 
     #[test]

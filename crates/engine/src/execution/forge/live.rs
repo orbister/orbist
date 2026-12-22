@@ -40,6 +40,8 @@ pub struct Release {
     pub mode: usize,
     pub head: String,
     pub base: String,
+    #[serde(default)]
+    pub review_summary: String,
     pub author: String,
     pub commit_author: String,
     pub repo: String,
@@ -78,7 +80,7 @@ impl Release {
         head: String,
         base: String,
         repo: String,
-        commit_author: String,
+        author_and_summary: (String, String),
     ) -> Result<(), ReplicaError> {
         let task = TaskId(run.task.clone());
         if let Some(old) = release(home, &task)?
@@ -97,7 +99,8 @@ impl Release {
             base,
             repo,
             author: run.account.clone(),
-            commit_author,
+            commit_author: author_and_summary.0,
+            review_summary: author_and_summary.1,
             login: String::new(),
             pr: String::new(),
             reviewer: String::new(),
@@ -170,6 +173,11 @@ impl Release {
             "{mode} · {action}\nRevision {}\nCommit author · {}",
             self.head, self.commit_author
         );
+        let _written = write!(
+            lead,
+            "\nBase {} · {}\n{}",
+            self.base, self.repo, self.review_summary
+        );
         if self.manual_merge || self.rigor == 2 {
             lead.push_str("\nReview before merge");
         }
@@ -194,6 +202,7 @@ impl Release {
         }
         let active = !self.pending && !matches!(self.step, Step::Complete | Step::Cancelled);
         CardView {
+            choices: Vec::new(),
             id: format!("delivery/{}", self.task.0),
             task: self.task.0.clone(),
             kind: if active {

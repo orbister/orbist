@@ -1,4 +1,15 @@
 mod github;
+use orbist_protocol::local::DeliveryAction;
+
+#[test]
+fn delivery_consent_requires_the_same_review() {
+    for action in [DeliveryAction::Merge, DeliveryAction::Deploy] {
+        assert!(validate_delivery(action, None, "current").is_err());
+        assert!(validate_delivery(action, Some("previous"), "current").is_err());
+        assert!(validate_delivery(action, Some("current"), "current").is_ok());
+    }
+    assert!(validate_delivery(DeliveryAction::Cancel, None, "current").is_ok());
+}
 
 use orbist_domain::{projects::NavigationTarget, tasks::TaskId};
 use orbist_engine::{
@@ -67,6 +78,13 @@ pub(super) fn stage(home: &mut Coordinator, task: &str) -> Result<(), ReplicaErr
     let repo = github::repository(&project.folder).unwrap_or_default();
     let author =
         git(&run.directory, &["show", "-s", "--format=%an <%ae>", &head]).unwrap_or_default();
+    let branch = git(&project.folder, &["branch", "--show-current"]).unwrap_or_default();
+    let files = git(
+        &run.directory,
+        &["diff", "--name-only", &format!("{base}...{head}")],
+    )
+    .unwrap_or_else(|| "Unavailable".into());
+    let summary = desktop::scrubbed(&format!("Target · {branch}\nFiles · {files}"));
     Release::stage(
         home,
         &project,
@@ -74,27 +92,61 @@ pub(super) fn stage(home: &mut Coordinator, task: &str) -> Result<(), ReplicaErr
         head,
         base,
         repo,
-        desktop::scrubbed(&author),
+        (desktop::scrubbed(&author), summary),
     )
+}
+
+fn validate_delivery(
+    action: DeliveryAction,
+    sent: Option<&str>,
+    current: &str,
+) -> anyhow::Result<()> {
+    orbist_trace::skip!("Compare the reviewed delivery without logging its content");
+    if matches!(action, DeliveryAction::Merge | DeliveryAction::Deploy) {
+        anyhow::ensure!(
+            sent.is_some(),
+            "Please update Orbist to review this delivery before merging or deploying."
+        );
+    }
+    anyhow::ensure!(
+        sent.is_none_or(|digest| digest == current),
+        "Delivery changed. Review the updated card."
+    );
+    Ok(())
 }
 
 pub(super) fn answer(
     home: &mut Coordinator,
     task: &TaskId,
     update: &str,
-    action: &str,
+    action: DeliveryAction,
+    digest: Option<&str>,
 ) -> anyhow::Result<()> {
     let mut r = live::release(home, task)?.ok_or_else(|| anyhow::anyhow!("No delivery"))?;
+    let mut card = r.card();
+    crate::view::finalize_cards(std::slice::from_mut(&mut card));
+    validate_delivery(action, digest, card.digest.as_deref().unwrap_or_default())?;
     anyhow::ensure!(
-        !r.pending
-            && r.card().update == update
-            && !matches!(r.step, Step::Complete | Step::Cancelled),
+        !r.pending && card.update == update && !matches!(r.step, Step::Complete | Step::Cancelled),
         "Delivery changed"
     );
     match action {
-        "Cancel delivery" => r.step = Step::Cancelled,
-        "Review before merge" if r.merged.is_empty() => r.manual_merge = true,
-        label if label == r.step.label() => r.approved = true,
+        DeliveryAction::Cancel => r.step = Step::Cancelled,
+        DeliveryAction::Manual if r.merged.is_empty() => r.manual_merge = true,
+        DeliveryAction::Merge if !r.hold.is_empty() => {
+            anyhow::bail!("Merge is held: {}", desktop::scrubbed(&r.hold))
+        }
+        _ if matches!(
+            (action, r.step),
+            (DeliveryAction::Merge, Step::Merge)
+                | (DeliveryAction::Deploy, Step::Deploy)
+                | (DeliveryAction::Check, Step::Check)
+                | (DeliveryAction::Open, Step::Open)
+                | (DeliveryAction::Review, Step::Review)
+        ) =>
+        {
+            r.approved = true
+        }
         _ => anyhow::bail!("Invalid delivery action"),
     }
     orbist_trace::event!("delivery.decision","task":task.0,"step":r.step);

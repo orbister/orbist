@@ -1602,7 +1602,9 @@ impl Workspace for LiveWorkspace {
                     LocalRequest::Deliver {
                         task: task.to_owned(),
                         update: self.updates.get(&id).cloned().unwrap_or_default(),
-                        action: answer_text,
+                        action: serde_json::from_value(serde_json::Value::String(answer_text))
+                            .map_err(|_| "Unknown delivery action")?,
+                        digest: card.digest.clone(),
                     },
                 )
             } else if card.chip == Chip::RequiredAction {
@@ -1904,6 +1906,7 @@ mod tests {
 
     fn card_view(id: &str, task: &str, kind: CardKind, lead: &str, update: &str) -> CardView {
         CardView {
+            choices: Vec::new(),
             id: id.to_owned(),
             task: task.to_owned(),
             kind,

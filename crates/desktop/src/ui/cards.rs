@@ -439,7 +439,12 @@ fn choices(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> Vec<AnyElemen
             let cap = keycap_for(&primary_keystroke(&(index + 1).to_string()));
             let picked = chosen == Some(Answer::Choice(index));
             let lit = picked || (chosen.is_none() && recommended == Some(index));
-            button(("choice", index), labelled(choice, &cap))
+            shell
+                .decision_button(
+                    format!("choice-{index}"),
+                    button(("choice", index), labelled(choice, &cap)),
+                    cx,
+                )
                 .aria_selected(picked)
                 .justify_start()
                 .gap(px(10.0))
@@ -540,7 +545,12 @@ fn action_button(
     let label = cap
         .as_ref()
         .map_or_else(|| name.clone(), |cap| labelled(&name, cap));
-    button(("card-action", index), label)
+    shell
+        .decision_button(
+            format!("action-{index}"),
+            button(("card-action", index), label),
+            cx,
+        )
         .h(px(32.0))
         .px(px(12.0))
         .rounded(px(10.0))
@@ -1338,7 +1348,9 @@ fn stack_container(
             .border_2()
             .border_color(theme::accent())
             .on_click(cx.listener(|shell, _, window, cx| {
-                shell.arm_active_card(window, cx);
+                if shell.click_age(shell.card_now_ms()) >= crate::card_guard::CARD_SETTLE_MS {
+                    shell.arm_active_card(window, cx);
+                }
             }))
     })
     .mt(px(if auto_opened { top.min(24.0) } else { top }))
@@ -1363,7 +1375,7 @@ fn stack_container(
     }
 }
 
-fn inline_actions(card: &Card, cx: &mut Context<Shell>) -> gpui::Div {
+fn inline_actions(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> gpui::Div {
     orbist_trace::skip!("Renders inline decision action buttons through the single gate");
     let actions = card.actions.iter().enumerate().map(|(index, action)| {
         let label = card.action_label(action).to_owned();
@@ -1372,7 +1384,8 @@ fn inline_actions(card: &Card, cx: &mut Context<Shell>) -> gpui::Div {
         let accessible = cap
             .as_deref()
             .map_or_else(|| label.clone(), |cap| labelled(&label, cap));
-        button(id, accessible)
+        shell
+            .decision_button(format!("inline-{index}"), button(id, accessible), cx)
             .h(px(30.0))
             .px(px(10.0))
             .rounded(px(8.0))
@@ -1471,7 +1484,7 @@ fn inline_decision(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> AnyEl
                 })),
         )
         .children(command_block)
-        .child(inline_actions(card, cx))
+        .child(inline_actions(shell, card, cx))
         .into_any_element()
 }
 

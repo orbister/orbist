@@ -51,6 +51,7 @@ pub fn risk_label(risk: CommandRisk) -> &'static str {
         CommandRisk::Secrets => tr!("Reads secrets"),
         CommandRisk::ElevatedRights => tr!("Uses elevated rights"),
         CommandRisk::Destructive => tr!("Deletes or overwrites files"),
+        CommandRisk::RunsHelper => tr!("Can run another program"),
         CommandRisk::Network => tr!("Uses the network"),
         CommandRisk::CanChange => tr!("Can change files and run programs"),
     }
@@ -185,8 +186,8 @@ pub fn command_visibility(shell: &Shell, card: &Card) -> CommandVisibility {
     if shell
         .approval_preview
         .as_ref()
-        .is_some_and(|(shown, hidden, expanded)| {
-            *shown == card_guard::card_fingerprint(card) && (*hidden == 0 || *expanded)
+        .is_some_and(|(shown, hidden, _)| {
+            *shown == card_guard::card_fingerprint(card) && *hidden == 0
         })
     {
         CommandVisibility::AllVisible
@@ -256,7 +257,9 @@ fn measured_preview(
     let handle = shell.approval_cmd_scroll.clone();
     let entity = cx.weak_entity();
     div().on_children_prepainted(move |_, window, cx| {
-        let remaining = handle.max_offset().y + handle.offset().y;
+        let clipped =
+            (handle.bounds().bottom() - window.content_mask().bounds.bottom()).max(px(0.0));
+        let remaining = handle.max_offset().y + handle.offset().y + clipped;
         let row = size_of(18.0).to_pixels(window.rem_size());
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let hidden = (f32::from(remaining) / f32::from(row)).ceil() as usize;
@@ -313,7 +316,8 @@ fn command_box(
         .track_scroll(&shell.approval_cmd_scroll)
         .w_full()
         .min_w_0()
-        .when(!expanded, |el| el.max_h(size_of(108.0)).overflow_y_scroll())
+        .max_h(size_of(108.0))
+        .overflow_y_scroll()
         .flex()
         .flex_col()
         .children(line_elements);
@@ -502,7 +506,8 @@ fn actions_row(shell: &Shell, card: &Card, inline: bool, cx: &mut Context<Shell>
             } else {
                 format!("card-action-{index}")
             });
-            button(id, accessible)
+            shell
+                .decision_button(format!("approval-{index}"), button(id, accessible), cx)
                 .flex_none()
                 .h(px(32.0))
                 .px(px(12.0))
@@ -523,6 +528,7 @@ fn actions_row(shell: &Shell, card: &Card, inline: bool, cx: &mut Context<Shell>
                 .child(label)
                 .children(cap.map(keycap))
                 .on_click(cx.listener(move |shell, _, window, cx| {
+                    cx.stop_propagation();
                     shell.run_card_action(route, index, false, window, cx);
                 }))
         });

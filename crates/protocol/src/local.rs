@@ -85,6 +85,21 @@ impl std::fmt::Debug for Credential {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeliveryAction {
+    #[serde(rename = "Open PR")]
+    Open,
+    Check,
+    #[serde(rename = "Independent review")]
+    Review,
+    Merge,
+    Deploy,
+    #[serde(rename = "Cancel delivery")]
+    Cancel,
+    #[serde(rename = "Review before merge")]
+    Manual,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, strum_macros::IntoStaticStr)]
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
@@ -488,7 +503,9 @@ pub enum LocalRequest {
     Deliver {
         task: String,
         update: String,
-        action: String,
+        action: DeliveryAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        digest: Option<String>,
     },
     DisconnectForge {
         forge: String,
@@ -1276,6 +1293,8 @@ mod card_kind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CardView {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
     pub id: String,
     pub task: String,
     #[serde(flatten, with = "card_kind")]

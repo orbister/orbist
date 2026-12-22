@@ -25,6 +25,12 @@ impl ActionRoute {
     ];
 
     #[must_use]
+    pub const fn is_click(self) -> bool {
+        orbist_trace::skip!("Only pointer routes may act without arming");
+        matches!(self, Self::MouseClick | Self::DetailSheet)
+    }
+
+    #[must_use]
     pub const fn is_keyboard_entry(self) -> bool {
         orbist_trace::skip!("Pure classification of keyboard card entry routes");
         matches!(self, Self::Enter | Self::Space | Self::Digit)
@@ -197,9 +203,25 @@ pub enum CardActionDecision {
     Block(CardActionBlock),
 }
 
+/// Only the gate may issue a token for a reviewed answer.
+///
+/// ```compile_fail
+/// use orbist_policy::card_guard::{AuthorizedCardAction, CardFingerprint};
+/// let card = CardFingerprint { id: "a".into(), revision: 1 };
+/// let forged = AuthorizedCardAction { card, answer: 1 };
+/// ```
 #[derive(Debug)]
-pub struct AuthorizedCardAction {
-    _private: (),
+pub struct AuthorizedCardAction<T> {
+    card: CardFingerprint,
+    answer: T,
+}
+
+impl<T: PartialEq> AuthorizedCardAction<T> {
+    #[must_use]
+    pub fn permits(&self, card: &CardFingerprint, answer: &T) -> bool {
+        orbist_trace::skip!("Compare the exact reviewed revision and answer before recording it");
+        &self.card == card && &self.answer == answer
+    }
 }
 
 #[must_use]
@@ -230,7 +252,7 @@ pub const fn decide_card_action(input: CardActionInput) -> CardActionDecision {
     if matches!(input.repeat, RepeatState::Held) {
         return CardActionDecision::Block(CardActionBlock::KeyRepeat);
     }
-    if matches!(input.armed, ArmState::Unarmed) {
+    if matches!(input.armed, ArmState::Unarmed) && !input.route.is_click() {
         return CardActionDecision::Block(CardActionBlock::Unarmed);
     }
     if input.age_ms < CARD_SETTLE_MS {
@@ -271,12 +293,17 @@ pub const fn decide_card_action(input: CardActionInput) -> CardActionDecision {
     CardActionDecision::Allow
 }
 
-pub fn authorize_card_action(
+pub fn authorize_card_action<T>(
+    card: &CardFingerprint,
+    answer: T,
     input: CardActionInput,
-) -> Result<AuthorizedCardAction, CardActionBlock> {
+) -> Result<AuthorizedCardAction<T>, CardActionBlock> {
     orbist_trace::skip!("Pure token-issuing wrapper; callers trace outcomes");
     match decide_card_action(input) {
-        CardActionDecision::Allow => Ok(AuthorizedCardAction { _private: () }),
+        CardActionDecision::Allow => Ok(AuthorizedCardAction {
+            card: card.clone(),
+            answer,
+        }),
         CardActionDecision::Block(reason) => Err(reason),
     }
 }
@@ -396,6 +423,12 @@ impl CardGuardState {
     }
 
     #[must_use]
+    pub fn visible_ms(&self, now_ms: u64) -> u64 {
+        orbist_trace::skip!("Clicks depend on appearance independently of keyboard focus");
+        now_ms.saturating_sub(self.shown_at_ms)
+    }
+
+    #[must_use]
     pub fn age_ms(&self, now_ms: u64) -> u64 {
         orbist_trace::skip!("Pure grace age from both appearance and arming interaction");
         let since = if self.armed.is_some() {
@@ -439,7 +472,12 @@ mod tests {
                             });
                             let expected = if repeat == RepeatState::Held {
                                 CardActionDecision::Block(CardActionBlock::KeyRepeat)
-                            } else if armed == ArmState::Unarmed {
+                            } else if armed == ArmState::Unarmed
+                                && !matches!(
+                                    route,
+                                    ActionRoute::MouseClick | ActionRoute::DetailSheet
+                                )
+                            {
                                 CardActionDecision::Block(CardActionBlock::Unarmed)
                             } else if age_ms < CARD_SETTLE_MS {
                                 CardActionDecision::Block(CardActionBlock::Settling)
@@ -458,7 +496,7 @@ mod tests {
     }
 
     #[test]
-    fn approval_invariants_and_free_reply_blocking() {
+    fn approval_invariants_and_free_reply_blocking() -> Result<(), CardActionBlock> {
         let base = CardActionInput {
             route: ActionRoute::Enter,
             card_kind: GuardCardKind::Approval,
@@ -517,14 +555,32 @@ mod tests {
                 CardActionDecision::Block(CardActionBlock::FreeReplyNotAllowed)
             );
         }
-        assert!(authorize_card_action(base).is_ok());
+        let card = CardFingerprint {
+            id: "review".into(),
+            revision: 1,
+        };
+        let token = authorize_card_action(&card, 1, base)?;
+        assert!(token.permits(&card, &1));
+        assert!(!token.permits(&card, &2));
+        assert!(!token.permits(
+            &CardFingerprint {
+                id: "review".into(),
+                revision: 2
+            },
+            &1
+        ));
         assert!(
-            authorize_card_action(CardActionInput {
-                armed: ArmState::Unarmed,
-                ..base
-            })
+            authorize_card_action(
+                &card,
+                1,
+                CardActionInput {
+                    armed: ArmState::Unarmed,
+                    ..base
+                }
+            )
             .is_err()
         );
+        Ok(())
     }
 
     #[test]
@@ -633,9 +689,10 @@ mod proofs {
     }
 
     #[kani::proof]
-    fn unarmed_card_never_allows_any_route() {
+    fn unarmed_card_never_allows_keyboard() {
         orbist_trace::skip!("Kani formal verification harness");
         let mut input = any_action_input();
+        kani::assume(!input.route.is_click());
         input.armed = ArmState::Unarmed;
         assert_ne!(decide_card_action(input), CardActionDecision::Allow);
     }

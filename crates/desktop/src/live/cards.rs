@@ -60,6 +60,7 @@ pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
     };
     match row.kind {
         CardKind::Question => card(Chip::Decision)
+            .choices(&row.choices.iter().map(String::as_str).collect::<Vec<_>>())
             .action(primary("Answer"))
             .action(secondary("Not now", Hotkey::Primary("shift-m"))),
         CardKind::Approval => card(Chip::RequiredAction).approval_actions(),
@@ -257,6 +258,7 @@ mod tests {
 
     fn card(id: &str, task: &str, kind: CardKind, lead: &str) -> CardView {
         CardView {
+            choices: Vec::new(),
             id: id.to_owned(),
             task: task.to_owned(),
             kind,

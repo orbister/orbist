@@ -2086,3 +2086,4 @@ _version: 1
 "Erases engine state, attempts, requests, approvals, effects and checkpoints. Keeps desktop settings, devices, credentials, history and project folders.": "エンジン状態、試行、リクエスト、承認、エフェクト、チェックポイントを消去します。デスクトップ設定、デバイス、資格情報、履歴、プロジェクトフォルダーは保持されます。"
 "Erases local data, settings, traces, checkout leases, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.": "ローカルデータ、設定、トレース、チェックアウトリース、Orbist 資格情報、自動起動を消去して終了します。プロジェクト、チェックアウト、プロバイダーのログインは保持されます。"
 "Erases local data, settings, traces, checkout leases, Orbist credentials, autostart, app, launcher and icons, then quits. Keeps projects, checkouts and provider logins.": "ローカルデータ、設定、トレース、チェックアウトリース、Orbist 資格情報、自動起動、アプリ、ランチャー、アイコンを消去して終了します。プロジェクト、チェックアウト、プロバイダーのログインは保持されます。"
+"Can run another program": "別のプログラムを実行できます"

@@ -386,7 +386,12 @@ impl Approval {
     #[must_use]
     pub fn options(&self) -> Vec<String> {
         orbist_trace::skip!("Canonical ordered approval options included in the digest");
-        let mut options = vec!["Deny".to_owned()];
+        let mut options = vec![
+            self.operation.action.clone(),
+            self.risk.clone(),
+            self.summary.clone(),
+            "Deny".to_owned(),
+        ];
         if self.rememberable {
             options.push("Always for this project".to_owned());
         }

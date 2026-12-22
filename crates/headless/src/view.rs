@@ -171,22 +171,28 @@ pub(crate) fn read_with(
     Ok(view)
 }
 
-fn finalize_cards(cards: &mut [CardView]) {
+pub(crate) fn finalize_cards(cards: &mut [CardView]) {
     orbist_trace::skip!("Bind replies to the displayed, scrubbed card revision");
     for card in cards {
         card.lead = desktop::scrubbed(&card.lead);
         card.update = desktop::scrubbed(&card.update);
+        for choice in &mut card.choices {
+            *choice = desktop::scrubbed(choice);
+        }
         if card.kind != CardKind::Approval {
+            let mut fields = card.choices.clone();
+            fields.extend([
+                card.risk.clone().unwrap_or_default(),
+                card.id.clone(),
+                card.update.clone(),
+                card.lead.clone(),
+                format!("{:?}", card.kind),
+            ]);
             card.digest = Some(orbist_protocol::local::card_digest(
                 card.command.as_deref().unwrap_or_default(),
                 card.folder.as_deref().unwrap_or_default(),
                 card.computer.as_deref().unwrap_or_default(),
-                &[
-                    card.id.clone(),
-                    card.update.clone(),
-                    card.lead.clone(),
-                    format!("{:?}", card.kind),
-                ],
+                &fields,
             ));
         }
     }
@@ -202,6 +208,7 @@ fn push_mcp_cards(home: &mut Coordinator, approvals: &[Approval], cards: &mut Ve
             );
         }
         cards.push(CardView {
+            choices: Vec::new(),
             id: approval.id.clone(),
             task: approval.task.clone(),
             kind: CardKind::Approval,
@@ -709,6 +716,7 @@ fn push_question_card(
         });
     }
     view.cards.push(CardView {
+        choices: Vec::new(),
         id: key.to_owned(),
         task: key.to_owned(),
         kind: CardKind::Question,
@@ -738,6 +746,7 @@ fn push_approval_card(
         mate: mate.to_owned(),
     });
     view.cards.push(CardView {
+        choices: Vec::new(),
         id: approval.id.clone(),
         task: key.to_owned(),
         kind: CardKind::Approval,
@@ -768,6 +777,7 @@ fn push_outcome_card(view: &mut LocalView, mate: &str, key: &str, status: CrewSt
         });
     }
     view.cards.push(CardView {
+        choices: Vec::new(),
         id: key.to_owned(),
         task: key.to_owned(),
         kind: CardKind::Outcome,
@@ -903,4 +913,36 @@ fn reminders_are_deduplicated_and_bound_to_evidence() {
         .unwrap();
     }
     assert_eq!(view.notices.len(), 1);
+}
+
+#[test]
+fn digest_tracks_choices_risk_and_delivery_summary() {
+    let mut card = CardView {
+        id: "task".into(),
+        task: "task".into(),
+        kind: CardKind::Question,
+        choices: vec!["first".into(), "second".into()],
+        lead: "Choose".into(),
+        update: "1".into(),
+        command: None,
+        computer: None,
+        folder: None,
+        risk: None,
+        rememberable: false,
+        digest: None,
+    };
+    let digest = |card: &mut CardView| {
+        finalize_cards(std::slice::from_mut(card));
+        card.digest.clone()
+    };
+    let original = digest(&mut card);
+    card.choices.reverse();
+    assert_ne!(original, digest(&mut card));
+    card.choices.reverse();
+    card.risk = Some("network".into());
+    assert_ne!(original, digest(&mut card));
+    card.kind = CardKind::Merge;
+    let before = digest(&mut card);
+    card.lead.push_str("target changed");
+    assert_ne!(before, digest(&mut card));
 }
