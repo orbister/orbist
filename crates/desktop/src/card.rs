@@ -351,6 +351,7 @@ pub struct Card {
     pub task: Option<String>,
     pub risk: Option<String>,
     pub command: Option<String>,
+    pub merge: Option<crate::merge_card::MergeData>,
 }
 
 impl Card {
@@ -375,7 +376,15 @@ impl Card {
             task: None,
             risk: None,
             command: None,
+            merge: None,
         }
+    }
+
+    #[must_use]
+    pub fn merge_data(mut self, merge: crate::merge_card::MergeData) -> Self {
+        orbist_trace::skip!("Pure builder attaching recorded merge card data");
+        self.merge = Some(merge);
+        self
     }
 
     #[must_use]
@@ -512,6 +521,9 @@ impl Card {
             mask(&self.lead),
         ];
         lines.extend(self.facts.iter().map(Fact::spoken));
+        if let Some(merge) = &self.merge {
+            lines.extend(merge.spoken_extras());
+        }
         lines.extend(self.figure.spoken());
         lines.extend(self.choices.iter().cloned());
         lines.extend(

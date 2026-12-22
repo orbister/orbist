@@ -37,6 +37,12 @@ pub mod service;
 mod settings;
 
 pub use cards::{CardCursor, CardProjection, SourceCursor};
+
+#[must_use]
+pub fn render_card(row: &CardView, title: &str, byline: &str) -> Card {
+    orbist_trace::skip!("Exposes card projection for integration tests");
+    cards::render(row, title, byline)
+}
 use link::{Link, State};
 use prefs::Prefs;
 
@@ -1454,6 +1460,16 @@ impl Workspace for LiveWorkspace {
         result
     }
 
+    fn artifact_path(&self, mate: &str, name: &str) -> Option<PathBuf> {
+        orbist_trace::skip!("Read-only local artifact lookup with symlink containment guard");
+        let folder = self
+            .first_mates
+            .iter()
+            .find(|known| known.id == mate)
+            .and_then(|known| known.folder.as_deref())?;
+        crate::picture_viewer::resolve_contained_path(Path::new(folder), name)
+    }
+
     fn decide(&self, card: &Card, answer: &str, replies: bool) -> Result<(), String> {
         if self
             .home
@@ -1817,6 +1833,7 @@ mod tests {
             update: update.to_owned(),
             risk: None,
             command: None,
+            merge: None,
         }
     }
 

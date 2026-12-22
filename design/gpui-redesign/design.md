@@ -214,7 +214,7 @@ On first launch offer GitHub and Google for an Orbist account. Explain encrypted
 | Task browser | One chrome row; the crewmate's mark is its pointer; Take control turns it violet. |
 | Knowledge browser | The graph as wire dots with one lit node; the inspector beside it. |
 | Stack, list, conversation | One card shape in three views behind one switch; the card tools in one row. |
-| File and picture viewer | A full-window overlay with zoom controls and a filmstrip. |
+| File and picture viewer | A full-window overlay that decodes real image files (with Fit and Actual size zoom modes and a filmstrip), or shows `Preview not available · Open file`. |
 
 ### Service notice
 
@@ -244,7 +244,7 @@ Each kind keeps the four bands and changes only what its band holds:
 - **Decision** puts its choices on ⌘1–4; a **working preview** makes its figure playable.
 - **Note** has one button; **Ended** and **Past** keep the shape with inert buttons and the choice marked.
 - **Attention** cards (sign-in, allowance, error, stalled) each draw one figure of what is wrong and put the fix on ⏎.
-- **Merge** carries the answer in its title, a risk radar and three columns (Why, What changed, Before / After); the after-merge strips sit under it, ember first.
+- **Merge** asks the merge question in its title (`Merge "<task>" into <branch>?`, or `Merge "<task>"?` when target branch is unknown; review cards use `Independent review of "<task>"`), shows only recorded facts per revision (files capped with `and N more`, binary count, line counts, real check outcome buckets with failed check names, target branch from the PR base in PR mode or local branch in local merge, revision, commit author, reviewer) or `Not reported` / `No checks` for anything missing, marks mismatched figures `for an earlier revision` and never green, shows any hold reason prominently above the actions while demoting `Merge` from primary, omits the risk radar because live data does not produce it, shows before/after only when two real images decode, and keeps the after-merge strips under it with `Copy command`.
 - **Plan** draws its parts as a plan graph with "Starts after…" labels.
 - **Required action, setup, secrets ask, consent** lead with the consequence and why only the captain can act, then the instructions, then the keys.
 - **Question stepper, welcome, what's new, panel card** keep their pages and steppers with one illustration each.
@@ -269,7 +269,7 @@ Boards: `Crd-*`, `Notes`, `Viz`.
 Under reduced motion every animation takes a zero duration; state still reads from place and shape.
 
 The native shell uses `gpui_component::input::Input` for the composer: sorcar's ui-kit targets `gpui` 0.3.0, while gpui-component 0.13 is built on `gpui-pre` 0.3.16, so their types do not mix.
-Ctrl+J (⌘J) opens the card stack; arrows move between cards and Alt+arrows select a crewmate on the orbit. Alt+1–3 switch list, stack and conversation; Ctrl+Shift+[ and ] move between cards; Ctrl+1–4 pick a choice. Ctrl+Shift+X (⇧⌘X) puts the card aside, Ctrl+Alt+X puts every card aside, Ctrl+Shift+E maximizes the card. A task record switches tabs with 1–7, and the picture viewer resets zoom with 0 or 1. A required action runs its command with Ctrl+R (⌘R) and is marked done with Ctrl+. (⌘.). The empty greeting picks one of its three starts with 1–3.
+Ctrl+J (⌘J) opens the card stack; arrows move between cards and Alt+arrows select a crewmate on the orbit. Alt+1–3 switch list, stack and conversation; Ctrl+Shift+[ and ] move between cards; Ctrl+1–4 pick a choice. Ctrl+Shift+X (⇧⌘X) puts the card aside, Ctrl+Alt+X puts every card aside, Ctrl+Shift+E maximizes the card. A task record switches tabs with 1–7, and the picture viewer fits to viewport with 0 and switches to actual pixel size (100%) with 1. A required action runs its command with Ctrl+R (⌘R) and is marked done with Ctrl+. (⌘.). The empty greeting picks one of its three starts with 1–3.
 
 ## Open decisions
 

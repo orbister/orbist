@@ -150,9 +150,9 @@ fn choose_card_action(cx: &mut TestAppContext) {
     assert_seen(
         cx,
         &[
-            "Merge, Safe to merge: the iOS framework search path fix",
-            "Risk: Low",
-            "Checks: 12 / 12",
+            "Merge, Merge \"iOS framework search path fix\" into main?",
+            "Checks: 2 passed",
+            "Target: main",
         ],
     );
     for detail in 0..3 {
@@ -500,7 +500,10 @@ fn accessible_appearance(cx: &mut TestAppContext) {
             });
         });
         let merge = format!("Merge when checks pass, {}", keycap("enter"));
-        assert_seen(cx, &[&merge, "Risk: Low", "Figure: rows"]);
+        assert_seen(
+            cx,
+            &[&merge, "Checks: 2 passed", "Target: main", "Figure: rows"],
+        );
         let rem = cx.update(|window, _| f32::from(window.rem_size()));
         assert!((rem - 16.0 * f32::from(percent) / 100.0).abs() < 0.01);
     }

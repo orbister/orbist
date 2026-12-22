@@ -67,6 +67,7 @@ fn light(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
 }
 
 fn card_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Maps a snapshot name to a card state fixture");
     Some(match name {
         "stack-open" => open(Overlay::Cards),
         "cards-list" => State {
@@ -88,7 +89,33 @@ fn card_state(name: &str) -> Option<State> {
         "card-attention-error" => cards(vec![cases::turn_failed()], None),
         "card-attention-stalled" => cards(vec![cases::stalled()], None),
         "card-action" => cards(vec![cases::required_action(), cases::consent()], None),
-        "card-merge" => cards(vec![cases::merge()], None),
+        "card-merge" | "card-merge-de" | "card-merge-ar" => cards(vec![cases::merge()], None),
+        "card-merge-empty" => {
+            let row = orbist_protocol::CardView {
+                id: "delivery/empty".to_owned(),
+                task: "task-empty".to_owned(),
+                kind: orbist_protocol::CardKind::Merge,
+                lead: "Ready for merge".to_owned(),
+                update: "rev:1:Open PR".to_owned(),
+                risk: None,
+                command: None,
+                merge: Some(orbist_protocol::MergeCardView::default()),
+            };
+            cards(
+                vec![crate::live::render_card(
+                    &row,
+                    "Choose pairing scope",
+                    "task-empty",
+                )],
+                None,
+            )
+        }
+        "card-merge-150" => cards(
+            vec![cases::merge()],
+            Some(|shell, window, cx| {
+                shell.set_scale(crate::flows::Scale::Percent(150), window, cx);
+            }),
+        ),
         "card-guide" => cards(vec![cases::questions()], None),
         "card-tradeoff" => cards(vec![cases::tradeoff()], None),
         "card-preview" => cards(vec![cases::prototype()], None),
@@ -485,11 +512,19 @@ pub fn capture(name: &str, output: &Path, width: f32, height: f32) -> anyhow::Re
     })?;
     if matches!(
         name,
-        "settings-schedule-preview-long" | "settings-keyboard-de" | "settings-panels-de"
+        "settings-schedule-preview-long"
+            | "settings-keyboard-de"
+            | "settings-panels-de"
+            | "card-merge-de"
     ) {
         let sources = state.workspace.sources();
         let mut appearance = sources.appearance();
         "Deutsch".clone_into(&mut appearance.language);
+        sources.set_appearance(appearance);
+    } else if name == "card-merge-ar" {
+        let sources = state.workspace.sources();
+        let mut appearance = sources.appearance();
+        "العربية".clone_into(&mut appearance.language);
         sources.set_appearance(appearance);
     }
     let window = cx.open_window(size(px(width), px(height)), |window, cx| {

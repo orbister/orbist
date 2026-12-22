@@ -28,6 +28,14 @@ pub(super) fn repository(folder: &Path) -> Option<String> {
     .then(|| repo.to_owned())
 }
 
+pub(super) struct PrSnapshot {
+    pub(super) open: bool,
+    pub(super) head_oid: String,
+    pub(super) base_branch: Option<String>,
+    pub(super) checks: orbist_protocol::MergeChecksView,
+    pub(super) files: Option<orbist_protocol::MergeFilesView>,
+}
+
 impl Job {
     fn gh(&self, args: &[&str]) -> Option<String> {
         orbist_trace::skip!("Private CLI calls are covered by delivery transitions");
@@ -87,9 +95,9 @@ impl Job {
         ])
     }
 
-    pub(super) fn green(&self, r: &Release) -> bool {
+    pub(super) fn pr_snapshot(&self, r: &Release) -> Option<PrSnapshot> {
         orbist_trace::skip!("Check details remain private to the host");
-        let Some(view) = self
+        let view = self
             .gh(&[
                 "pr",
                 "view",
@@ -97,23 +105,68 @@ impl Job {
                 "--repo",
                 &r.repo,
                 "--json",
-                "headRefOid,statusCheckRollup,state",
+                "baseRefName,headRefOid,statusCheckRollup,state,files,changedFiles",
             ])
-            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        else {
-            return false;
-        };
-        view["state"] == "OPEN"
-            && view["headRefOid"] == r.head
-            && view["statusCheckRollup"].as_array().is_some_and(|checks| {
-                checks.iter().all(|c| {
-                    c["state"] == "SUCCESS"
-                        || matches!(
-                            c["conclusion"].as_str(),
-                            Some("SUCCESS" | "SKIPPED" | "NEUTRAL")
-                        )
-                })
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())?;
+        let head_oid = view["headRefOid"].as_str()?.to_owned();
+        let open = view["state"] == "OPEN";
+        let base_branch = view["baseRefName"]
+            .as_str()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(orbist_engine::desktop::scrubbed);
+        let check_items = view["statusCheckRollup"]
+            .as_array()?
+            .iter()
+            .map(|c| {
+                let name = c["name"]
+                    .as_str()
+                    .or_else(|| c["context"].as_str())
+                    .unwrap_or("unnamed check")
+                    .to_owned();
+                let outcome = orbist_engine::execution::forge::live::classify_check_status(
+                    c["state"].as_str().or_else(|| c["status"].as_str()),
+                    c["conclusion"].as_str(),
+                );
+                orbist_protocol::MergeCheckView { name, outcome }
             })
+            .collect();
+        let checks =
+            orbist_engine::execution::forge::live::summarize_checks(&head_oid, check_items);
+        let changed_files = view["changedFiles"]
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok());
+        let files = view["files"].as_array().map(|entries| {
+            let list = entries
+                .iter()
+                .filter_map(|entry| {
+                    let path = entry["path"].as_str()?.to_owned();
+                    let added = entry["additions"]
+                        .as_u64()
+                        .and_then(|v| u32::try_from(v).ok());
+                    let removed = entry["deletions"]
+                        .as_u64()
+                        .and_then(|v| u32::try_from(v).ok());
+                    Some(orbist_protocol::MergeFileView {
+                        path,
+                        added,
+                        removed,
+                    })
+                })
+                .collect();
+            orbist_engine::execution::forge::live::summarize_files_with_total(
+                &head_oid,
+                list,
+                changed_files,
+            )
+        });
+        Some(PrSnapshot {
+            open,
+            head_oid,
+            base_branch,
+            checks,
+            files,
+        })
     }
 
     fn clean_besides_spec(&self) -> Option<bool> {

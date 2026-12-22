@@ -197,6 +197,50 @@ width = 1440
 height = 1400
 
 [[state]]
+name = "card-merge-empty"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Merge.dc.html"
+width = 1440
+height = 1400
+
+[[state]]
+name = "card-merge-de"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Merge.dc.html"
+width = 1440
+height = 1400
+
+[[state]]
+name = "card-merge-ar"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Merge.dc.html"
+width = 1440
+height = 1400
+
+[[state]]
+name = "card-merge-150"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Merge.dc.html"
+width = 1440
+height = 1400
+
+[[state]]
 name = "card-guide"
 width = 1440
 height = 900
