@@ -217,6 +217,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection for FramedConnection<S
     }
 }
 
+fn closed(error: io::Error) -> NetError {
+    if error.kind() == io::ErrorKind::UnexpectedEof {
+        NetError::Closed
+    } else {
+        NetError::Io(error)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,13 +253,5 @@ mod tests {
         drop(client);
         let err = reader.receive_frame_bounded(16 * 1024).await;
         assert!(matches!(err, Err(NetError::Closed)));
-    }
-}
-
-fn closed(error: io::Error) -> NetError {
-    if error.kind() == io::ErrorKind::UnexpectedEof {
-        NetError::Closed
-    } else {
-        NetError::Io(error)
     }
 }

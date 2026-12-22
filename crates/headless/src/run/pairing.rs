@@ -96,7 +96,7 @@ pub(super) struct Handle {
 }
 
 pub(super) enum DesktopOutcome {
-    Accepted(Request),
+    Accepted(Box<Request>),
     Ended { offer_id: String, reason: OfferEnd },
 }
 
@@ -198,10 +198,10 @@ fn desktop_wait(
     Box::pin(async move {
         let on_mismatch = mismatch_tx.map(|tx| (tx, offer_id.clone()));
         match accept_proven(Arc::new(tls), key, expires, pin, on_mismatch).await {
-            Ok(channel) => DesktopOutcome::Accepted(Request {
+            Ok(channel) => DesktopOutcome::Accepted(Box::new(Request {
                 channel,
                 desktop_offer: Some((offer, ip, profile)),
-            }),
+            })),
             Err(reason) => DesktopOutcome::Ended { offer_id, reason },
         }
     })

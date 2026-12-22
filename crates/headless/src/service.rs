@@ -534,6 +534,7 @@ impl Service {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn advance(&mut self, home: &mut Coordinator) {
         orbist_trace::skip!("Service loop delegates to traced delivery and run transitions");
         if let Some(freeze) = &mut self.freeze {

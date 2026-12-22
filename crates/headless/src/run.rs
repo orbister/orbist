@@ -264,6 +264,7 @@ async fn prepare_worker(
     ))
 }
 
+#[allow(clippy::too_many_lines)]
 pub(crate) async fn run(
     cli: Cli,
     service_prefix: &[&str],

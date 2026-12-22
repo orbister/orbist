@@ -1459,6 +1459,6 @@ mod discovery_tests {
         assert!(home.discovered().iter().any(|d| d.id == "fill-63"));
 
         home.prune_discovered(1_002 + orbist_policy::pairing::DISCOVERED_TTL_MS);
-        assert!(home.discovered().is_empty());
+        assert_eq!(home.discovered(), []);
     }
 }
