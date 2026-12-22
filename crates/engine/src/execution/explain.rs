@@ -382,10 +382,17 @@ fn complexity(level: &str) -> Tier {
     }
 }
 
-pub(crate) fn record_dispatch(journal: &mut impl Durable, task: &str, decision: &Decision) -> Result<(),ReplicaError> {
+pub(crate) fn record_dispatch(
+    journal: &mut impl Durable,
+    task: &str,
+    decision: &Decision,
+) -> Result<(), ReplicaError> {
     orbist_trace::skip!("Store only the selected native route for the latest route card");
-    if let Some(job) = route_job(journal,task)? {
-        journal.record(&[journal::put(format!("route-plan/{task}"), &(job, decision))?])?;
+    if let Some(job) = route_job(journal, task)? {
+        journal.record(&[journal::put(
+            format!("route-plan/{task}"),
+            &(job, decision),
+        )?])?;
     }
     Ok(())
 }

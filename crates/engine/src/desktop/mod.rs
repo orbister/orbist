@@ -14,7 +14,9 @@ mod records;
 mod restore;
 mod routes;
 pub(crate) mod runner;
-pub use routes::{RouteDetails, RouteSimulation, latest_route, route_details, simulate_route, simulate_task_route};
+pub use routes::{
+    RouteDetails, RouteSimulation, latest_route, route_details, simulate_route, simulate_task_route,
+};
 
 pub use activity::{
     CostKind, DailyUsage, HostProcesses, Member, Spend, Trace, check_jobs, diagnostic_events, jobs,

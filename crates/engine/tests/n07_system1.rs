@@ -357,8 +357,8 @@ fn attempt_receipts_snapshot_the_binding_price() {
 #[test]
 fn route_decisions_use_the_selected_models_tier() {
     use orbist_engine::execution::{
-        RouteJob, RouteOption, add_route_option, decide_route,
-        keep_route_candidates, keep_route_job,
+        RouteJob, RouteOption, add_route_option, decide_route, keep_route_candidates,
+        keep_route_job,
     };
     let dir = tempfile::tempdir().unwrap();
     let mut db = orbist_store::Store::open(&dir.path().join("db")).unwrap();

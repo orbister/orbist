@@ -514,7 +514,12 @@ mod tests {
 
     #[test]
     fn german_budget_hold_keeps_task_and_amounts() {
-        let row = card("budget/2000000/3000000/task1/task1", "task1", CardKind::Attention, "Budget reached");
+        let row = card(
+            "budget/2000000/3000000/task1/task1",
+            "task1",
+            CardKind::Attention,
+            "Budget reached",
+        );
         crate::locale::choose("Deutsch");
         let view = super::render(&row, "Task", "Byline");
         crate::locale::choose("English");

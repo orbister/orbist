@@ -287,7 +287,11 @@ fn rejection(
     capacity_rejection(home, id)
 }
 
-fn route_in_scope(home: &mut Coordinator, id: &str, task: Option<&str>) -> Result<bool,ReplicaError> {
+fn route_in_scope(
+    home: &mut Coordinator,
+    id: &str,
+    task: Option<&str>,
+) -> Result<bool, ReplicaError> {
     use orbist_domain::projects::NavigationTarget;
     orbist_trace::skip!("Apply persisted project restrictions to all saved options");
     if let Some(task) = task {
@@ -365,8 +369,11 @@ fn route_choices(
             if is_connected && !usable.iter().any(|login| login.identity == option.account) {
                 continue;
             }
-            if !is_connected && !route_in_scope(home,&option.account,task)? {
-                rejected.push((decide_label(connected,&option.account),"Account not allowed for this project".into()));
+            if !is_connected && !route_in_scope(home, &option.account, task)? {
+                rejected.push((
+                    decide_label(connected, &option.account),
+                    "Account not allowed for this project".into(),
+                ));
                 continue;
             }
             if !is_connected
@@ -420,10 +427,16 @@ pub fn simulate_route(
     stage_name: &str,
 ) -> Result<RouteSimulation, ReplicaError> {
     orbist_trace::skip!("Settings previews a fresh task");
-    simulate_task_route(home,None,task_kind,level_name,stage_name)
+    simulate_task_route(home, None, task_kind, level_name, stage_name)
 }
 
-pub fn simulate_task_route(home: &mut Coordinator, task: Option<&str>, task_kind:&str, level_name:&str, stage_name:&str) -> Result<RouteSimulation, ReplicaError> {
+pub fn simulate_task_route(
+    home: &mut Coordinator,
+    task: Option<&str>,
+    task_kind: &str,
+    level_name: &str,
+    stage_name: &str,
+) -> Result<RouteSimulation, ReplicaError> {
     use orbist_routing::routes::Kind;
     orbist_trace::skip!(
         "Simulate a fresh task without creating jobs, rotating accounts or invoking providers"
@@ -445,10 +458,21 @@ pub fn simulate_task_route(home: &mut Coordinator, task: Option<&str>, task_kind
         options,
         mut rejected,
     } = route_choices(home, &connected, task, task_kind, level_name)?;
-    let decision = if let Some(task) = task && let Some(reason) = host::spending_hold(home,task)? {
-        rejected.push((task.into(),reason.into()));
+    let decision = if let Some(task) = task
+        && let Some(reason) = host::spending_hold(home, task)?
+    {
+        rejected.push((task.into(), reason.into()));
         None
-    } else { execution::choose_route(&Journal(home), task.unwrap_or_default(), host::now(), &job, kind, &options)? };
+    } else {
+        execution::choose_route(
+            &Journal(home),
+            task.unwrap_or_default(),
+            host::now(),
+            &job,
+            kind,
+            &options,
+        )?
+    };
     let mut simulation = RouteSimulation {
         rule: "No eligible route".to_owned(),
         level: level_name.to_owned(),

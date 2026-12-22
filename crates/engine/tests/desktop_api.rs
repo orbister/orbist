@@ -1154,9 +1154,7 @@ fn route_card_labels_the_selected_level_without_a_judge() {
         },
     )
     .unwrap();
-    let chosen = decide_route(journal, "task")
-        .unwrap()
-        .unwrap();
+    let chosen = decide_route(journal, "task").unwrap().unwrap();
     assert_eq!(chosen.tier.as_deref(), Some("low"));
     let details = orbist_engine::desktop::route_details(&mut engine, "task").unwrap();
     assert!(details.contains(&("Tier".into(), "low · build".into())));
