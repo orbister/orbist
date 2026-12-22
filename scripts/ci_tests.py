@@ -199,6 +199,20 @@ def journeys_required(metadata, paths):
     return bool(rust and affected_packages(metadata, rust) & {"orbist-desktop", "orbist-headless"})
 
 
+def draft_selection(selected):
+    """Fast feedback for a draft pull request. The check job fails while these jobs are left out."""
+    return {**selected, "platform": [], "full": False,
+            **{key: False for key in ("run_platform", "run_windows", "run_model", "run_release", "run_journeys")}}
+
+
+def captures_required(paths):
+    """Pull requests that can change how the interface looks, or how it is captured."""
+    return any(path.startswith(("crates/desktop/src/", "crates/desktop/locales/", "crates/desktop/assets/",
+                                "design/gpui-redesign/verdicts/", "crates/xtask/src/"))
+               or path in {"crates/desktop/Cargo.toml", "Cargo.lock", ".github/workflows/ci.yml",
+                           "design/gpui-redesign/visual-states.toml"} for path in paths)
+
+
 def selection(metadata, paths):
     affected = affected_packages(metadata, paths)
     suites = [suite for suite, packages in SUITES.items() if affected.intersection(packages)]
@@ -216,6 +230,8 @@ def selection(metadata, paths):
         "run_model": "orbist-fleet" in affected,
         "run_release": bool(affected & {"orbist-desktop", "xtask"}),
         "run_journeys": journeys_required(metadata, paths),
+        "full": True,
+        "run_captures": captures_required(paths),
     }
 
 
@@ -225,7 +241,10 @@ if __name__ == "__main__":
         check(metadata["packages"])
         if len(sys.argv) > 1:
             paths = changed_files() if sys.argv[1] == "--scope" else []
-            for key, value in selection(metadata, paths).items():
+            selected = selection(metadata, paths)
+            if sys.argv[1] == "--scope" and os.getenv("FULL_CI") == "false":
+                selected = draft_selection(selected)
+            for key, value in selected.items():
                 print(f"{key}={json.dumps(value)}")
     else:
         live = sys.argv[2] if len(sys.argv) == 3 else None

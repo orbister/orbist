@@ -237,12 +237,23 @@ mod tests {
         assert!(fds.next().is_some_and(|target| target.starts_with("pipe:")));
         assert!(fds.next().is_some_and(|target| target.starts_with("pipe:")));
 
+        let wanted = ["Opening in existing browser session.", "Broken pipe"];
+        let deadline = Instant::now() + Duration::from_secs(10);
         let mut lines = Vec::new();
-        while let Ok(event) = events.try_recv() {
-            if event["event"] == "browser.opener_output"
-                && let Some(line) = event["fields"]["line"].as_str()
-            {
-                lines.push(line.to_owned());
+        while !wanted
+            .iter()
+            .all(|want| lines.iter().any(|line: &String| line.contains(want)))
+            && Instant::now() < deadline
+        {
+            match events.try_recv() {
+                Ok(event) => {
+                    if event["event"] == "browser.opener_output"
+                        && let Some(line) = event["fields"]["line"].as_str()
+                    {
+                        lines.push(line.to_owned());
+                    }
+                }
+                Err(_) => thread::sleep(POLL_STEP),
             }
         }
         assert!(
