@@ -81,11 +81,11 @@ pub use effects::{
 pub use endpoints::{Endpoint, EndpointError, EndpointProfile, Reviewed, open_reviewed};
 pub use explain::{
     Decision, RouteJob, RouteOption, add_route_option, decide_route, decide_route_at,
-    decide_route_with, keep_route_candidates, keep_route_job, promote_route, record_route_usage,
+    keep_route_candidates, keep_route_job, promote_route, record_route_usage,
     route_candidates, route_job, route_options, routing_mode, set_routing_mode, tier_explanation,
     usage_report,
 };
-pub(crate) use explain::{choose_route, displayed_route};
+pub(crate) use explain::{choose_route, record_dispatch, displayed_route};
 pub use forge::{
     ForgeError, ForgeHost, ForgeMethod, connect_forge, forge_identity, publish, revoke_forge,
 };

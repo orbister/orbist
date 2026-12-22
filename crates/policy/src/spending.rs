@@ -1,15 +1,21 @@
 #[must_use]
 pub fn admit(spent: Option<u64>, limit: u64) -> bool {
+    #[cfg(not(kani))]
+    orbist_trace::skip!("Pure spending arithmetic, the coordinator records holds and releases");
     spent.is_some_and(|value| value < limit)
 }
 
 #[must_use]
 pub fn add(total: Option<u64>, receipt: Option<u64>) -> Option<u64> {
+    #[cfg(not(kani))]
+    orbist_trace::skip!("Pure spending arithmetic, the coordinator records holds and releases");
     Some(total?.saturating_add(receipt?))
 }
 
 #[must_use]
 pub fn release(limit: u64, spent: Option<u64>, expected: u64, shown: u64) -> Option<u64> {
+    #[cfg(not(kani))]
+    orbist_trace::skip!("Pure spending arithmetic, the coordinator records holds and releases");
     if limit != expected || spent != Some(shown) || shown < limit || limit == 0 {
         return None;
     }
@@ -36,6 +42,8 @@ mod proofs {
 
     #[kani::proof]
     fn admission() {
+        #[cfg(not(kani))]
+        orbist_trace::skip!("Pure spending arithmetic, the coordinator records holds and releases");
         let spent: Option<u64> = kani::any();
         let limit: u64 = kani::any();
         assert_eq!(admit(spent, limit), matches!(spent,Some(s) if s < limit));
@@ -43,6 +51,8 @@ mod proofs {
 
     #[kani::proof]
     fn total_with_unknowns() {
+        #[cfg(not(kani))]
+        orbist_trace::skip!("Pure spending arithmetic, the coordinator records holds and releases");
         let a: Option<u64> = kani::any();
         let b: Option<u64> = kani::any();
         match (a, b) {
@@ -53,6 +63,8 @@ mod proofs {
 
     #[kani::proof]
     fn release_once() {
+        #[cfg(not(kani))]
+        orbist_trace::skip!("Pure spending arithmetic, the coordinator records holds and releases");
         let limit: u64 = kani::any();
         let spent: Option<u64> = kani::any();
         let shown: u64 = kani::any();

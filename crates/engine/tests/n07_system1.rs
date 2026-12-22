@@ -354,21 +354,10 @@ fn attempt_receipts_snapshot_the_binding_price() {
     ));
 }
 
-struct Picks(&'static str, bool);
-impl Judge for Picks {
-    fn tiers_enabled(&self) -> bool {
-        self.1
-    }
-    fn choose(&mut self, _: &str, choices: &[&str]) -> Option<String> {
-        assert_eq!(choices, ["cheap-a", "cheap-b"]);
-        Some(self.0.into())
-    }
-}
-
 #[test]
-fn route_decisions_use_the_tier_plan() {
+fn route_decisions_use_the_selected_models_tier() {
     use orbist_engine::execution::{
-        RouteJob, RouteOption, add_route_option, decide_route, decide_route_with,
+        RouteJob, RouteOption, add_route_option, decide_route,
         keep_route_candidates, keep_route_job,
     };
     let dir = tempfile::tempdir().unwrap();
@@ -404,27 +393,13 @@ fn route_decisions_use_the_tier_plan() {
         budget: None,
         estimate: 0,
     };
-    keep_route_job(&mut db, "task", &job("Active")).unwrap();
-    let active = decide_route_with(&mut db, "task", &mut Picks("cheap-b", true))
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        (active.account.as_str(), active.model.as_str()),
-        ("work", "cheap-b")
-    );
-    assert_eq!(active.tier.as_deref(), Some("low"));
-    assert!(active.tier_reason.unwrap().contains("System 1"));
-    keep_route_job(&mut db, "task", &job("Preview")).unwrap();
-    let preview = decide_route_with(&mut db, "task", &mut Picks("cheap-a", true))
-        .unwrap()
-        .unwrap();
-    assert_eq!(preview.model, "premium");
-    assert_eq!(preview.tier.as_deref(), Some("high"));
-    assert!(preview.tier_reason.unwrap().contains("Preview"));
-    assert_eq!(preview.comparison, Some(("work".into(), "cheap-b".into())));
-    let baseline = decide_route(&db, "task").unwrap();
-    let off = decide_route_with(&mut db, "task", &mut Picks("cheap-a", false)).unwrap();
-    assert_eq!(off, baseline);
+    for mode in ["Active", "Preview", "Off"] {
+        keep_route_job(&mut db, "task", &job(mode)).unwrap();
+        let decision = decide_route(&db, "task").unwrap().unwrap();
+        assert_eq!(decision.model, "premium");
+        assert_eq!(decision.tier.as_deref(), Some("high"));
+        assert!(!decision.tier_reason.unwrap().contains("System 1"));
+    }
 }
 
 #[test]

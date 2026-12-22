@@ -267,7 +267,6 @@ fn rejection(
     account: &super::Account,
     task: Option<&str>,
 ) -> Result<Option<&'static str>, ReplicaError> {
-    use orbist_domain::projects::NavigationTarget;
     orbist_trace::skip!("Explain account restrictions using the same local capacity as launch");
     let id = account.sign_in.identity.as_str();
     if account.paused {
@@ -279,22 +278,27 @@ fn rejection(
     if matches!(account.allowance, Allowance::Fresh(0)) {
         return Ok(Some("Quota exhausted"));
     }
-    let in_scope = if let Some(task) = task {
-        execution::in_scope(&Journal(home), id, task)?
-    } else {
-        let project = match crate::work::selected(home, "local")? {
-            Some(NavigationTarget::Project(id)) => id.0.to_string(),
-            _ => "global".into(),
-        };
-        execution::allows_project(&Journal(home), id, Some(&project))?
-    };
-    if !in_scope {
+    if !route_in_scope(home, id, task)? {
         return Ok(Some("Account not allowed for this project"));
     }
     if account.machines.is_empty() {
         return Ok(Some("No eligible computer capacity"));
     }
     capacity_rejection(home, id)
+}
+
+fn route_in_scope(home: &mut Coordinator, id: &str, task: Option<&str>) -> Result<bool,ReplicaError> {
+    use orbist_domain::projects::NavigationTarget;
+    orbist_trace::skip!("Apply persisted project restrictions to all saved options");
+    if let Some(task) = task {
+        execution::in_scope(&Journal(home), id, task)
+    } else {
+        let project = match crate::work::selected(home, "local")? {
+            Some(NavigationTarget::Project(id)) => id.0.to_string(),
+            _ => "global".into(),
+        };
+        execution::allows_project(&Journal(home), id, Some(&project))
+    }
 }
 
 fn capacity_rejection(
@@ -361,6 +365,10 @@ fn route_choices(
             if is_connected && !usable.iter().any(|login| login.identity == option.account) {
                 continue;
             }
+            if !is_connected && !route_in_scope(home,&option.account,task)? {
+                rejected.push((decide_label(connected,&option.account),"Account not allowed for this project".into()));
+                continue;
+            }
             if !is_connected
                 && matches!(
                     execution::standing(&Journal(home), &option.account, now_ms)?.allowance,
@@ -411,6 +419,11 @@ pub fn simulate_route(
     level_name: &str,
     stage_name: &str,
 ) -> Result<RouteSimulation, ReplicaError> {
+    orbist_trace::skip!("Settings previews a fresh task");
+    simulate_task_route(home,None,task_kind,level_name,stage_name)
+}
+
+pub fn simulate_task_route(home: &mut Coordinator, task: Option<&str>, task_kind:&str, level_name:&str, stage_name:&str) -> Result<RouteSimulation, ReplicaError> {
     use orbist_routing::routes::Kind;
     orbist_trace::skip!(
         "Simulate a fresh task without creating jobs, rotating accounts or invoking providers"
@@ -431,8 +444,11 @@ pub fn simulate_route(
     let RouteChoices {
         options,
         mut rejected,
-    } = route_choices(home, &connected, None, task_kind, level_name)?;
-    let decision = execution::choose_route(&Journal(home), "", host::now(), &job, kind, &options)?;
+    } = route_choices(home, &connected, task, task_kind, level_name)?;
+    let decision = if let Some(task) = task && let Some(reason) = host::spending_hold(home,task)? {
+        rejected.push((task.into(),reason.into()));
+        None
+    } else { execution::choose_route(&Journal(home), task.unwrap_or_default(), host::now(), &job, kind, &options)? };
     let mut simulation = RouteSimulation {
         rule: "No eligible route".to_owned(),
         level: level_name.to_owned(),

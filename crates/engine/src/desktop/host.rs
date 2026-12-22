@@ -1415,7 +1415,7 @@ fn apply_route_model(
 ) -> Result<String, ReplicaError> {
     orbist_trace::skip!("The attempt stamp records the native model selection");
     let selected = match decision {
-        Some(route) => Some(route.model),
+        Some(route) => { execution::record_dispatch(&mut Journal(home), &run.task, &route)?; Some(route.model) },
         None if execution::routing_mode(&Journal(home))?
             .as_deref()
             .unwrap_or("Active")
