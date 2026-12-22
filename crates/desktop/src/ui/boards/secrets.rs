@@ -322,6 +322,13 @@ fn history(confirm: Option<bool>, board: &SecretBoard, cx: &mut Context<Shell>) 
 
 pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     orbist_trace::skip!("Render only access metadata");
+    let head = Head::new(
+        tr!("Secrets"),
+        tr!("Keys and sign-ins, kept in the keyring and lent for one task."),
+    );
+    if shell.remote_scope() {
+        return (head, Vec::new());
+    }
     let board = shell.sources().secrets();
     let open: Vec<_> = board
         .secrets
@@ -350,33 +357,29 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
             )
         })
         .collect();
-    let guarded = chips(
-        "shield",
-        protected,
-        tr!("Protected secrets: open").to_owned(),
-        tr!("Show my protected secrets"),
-        cx,
-    );
-    let signed = chips(
-        "globe",
-        sites,
-        tr!("Signed-in sites: open").to_owned(),
-        tr!("Show the signed-in sites"),
-        cx,
-    );
     let pair = div()
         .flex()
         .gap(px(16.0))
-        .child(
-            div()
-                .flex_1()
-                .child(section(tr!("Protected secrets"), guarded)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .child(section(tr!("Signed-in sites"), signed)),
-        )
+        .child(div().flex_1().child(section(
+            tr!("Protected secrets"),
+            chips(
+                "shield",
+                protected,
+                tr!("Protected secrets: open").to_owned(),
+                tr!("Show my protected secrets"),
+                cx,
+            ),
+        )))
+        .child(div().flex_1().child(section(
+            tr!("Signed-in sites"),
+            chips(
+                "globe",
+                sites,
+                tr!("Signed-in sites: open").to_owned(),
+                tr!("Show the signed-in sites"),
+                cx,
+            ),
+        )))
         .into_any_element();
     let move_intent = if shell.sources().intelligence().accounts.is_empty() {
         Intent::NeedsAccount
@@ -390,10 +393,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
             .child(outline(tr!("Move"), tr!("Move"), move_intent, cx)),
     );
     (
-        Head::new(
-            tr!("Secrets"),
-            tr!("Keys and sign-ins, kept in the keyring and lent for one task."),
-        ),
+        head,
         vec![
             keyring(&board, cx),
             super::quiet(shell.pages.vault_notice.clone().unwrap_or_default()).into_any_element(),

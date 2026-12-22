@@ -38,6 +38,8 @@ pub struct FixtureSettings {
     forge: RefCell<crate::sources::ForgeBoard>,
     secrets: RefCell<SecretBoard>,
     pub end_access_error: RefCell<Option<String>>,
+    pub remove_phone_error: RefCell<Option<String>>,
+    pub import_preview: RefCell<Option<serde_json::Value>>,
     pub device_config_supported: std::cell::Cell<bool>,
     pub open_skills_folder_result: RefCell<Option<SkillsFolderResult>>,
     pub skill_sync_errors: RefCell<std::collections::BTreeMap<String, String>>,
@@ -633,6 +635,8 @@ impl Default for FixtureSettings {
             forge: RefCell::default(),
             secrets: RefCell::new(default_secrets()),
             end_access_error: RefCell::new(None),
+            remove_phone_error: RefCell::new(None),
+            import_preview: RefCell::new(None),
             device_config_supported: std::cell::Cell::new(true),
             open_skills_folder_result: RefCell::new(None),
             skill_sync_errors: RefCell::new(std::collections::BTreeMap::new()),
@@ -832,15 +836,18 @@ fn preview_move(
     Some(())
 }
 
-fn preview_retirement_proposal(
-    view: &mut fleet::View,
-    worker: &orbist_protocol::NodeKey,
-) -> Option<()> {
+fn preview_retirement_proposal(view: &mut fleet::View, worker: &orbist_protocol::NodeKey) {
     orbist_trace::skip!(
         "preview_retirement_proposal only builds view elements from current state and changes nothing"
     );
-    let name = view.workers.iter().find(|w| w.id == *worker)?.name.clone();
-    view.proposals.retain(|p| p.id != worker.0);
+    let name = view
+        .workers
+        .iter()
+        .find(|w| w.id == *worker)
+        .map_or_else(|| worker.0.clone(), |w| w.name.clone());
+    if view.proposals.iter().any(|p| p.id == worker.0) {
+        return;
+    }
     view.proposals.push(fleet::Proposal {
         id: worker.0.clone(),
         title: name,
@@ -850,7 +857,6 @@ fn preview_retirement_proposal(
             worker: worker.clone(),
         },
     });
-    Some(())
 }
 
 impl DeviceSource for FixtureSettings {
@@ -951,8 +957,12 @@ impl DeviceSource for FixtureSettings {
             FleetAction::PreviewMove { attempt, worker } => {
                 preview_move(&mut view, attempt, worker).ok_or_else(refused)?;
             }
+            FleetAction::TestConnection { worker } => {
+                view.probes
+                    .insert(worker.clone(), fleet::ProbeState::Connected);
+            }
             FleetAction::PreviewRetirement { worker } => {
-                preview_retirement_proposal(&mut view, worker).ok_or_else(refused)?;
+                preview_retirement_proposal(&mut view, worker);
             }
             FleetAction::AbortRetirement { worker } => {
                 view.proposals.retain(|p| p.id != worker.0);
@@ -960,7 +970,10 @@ impl DeviceSource for FixtureSettings {
             FleetAction::EmergencyRevoke { worker, .. } => {
                 view.proposals.retain(|p| p.id != worker.0);
                 view.workers.retain(|w| w.id != *worker);
-                self.device_action(&worker.0, DeviceAction::Remove);
+                self.devices
+                    .borrow_mut()
+                    .devices
+                    .retain(|d| d.name != worker.0);
             }
             FleetAction::Cancel { id } | FleetAction::ReviewHost { id, allow: false } => {
                 view.proposals.retain(|p| p.id != *id);
@@ -976,7 +989,10 @@ impl DeviceSource for FixtureSettings {
                 view.proposals.remove(index);
                 if let FleetAction::Retire { worker } = action {
                     view.workers.retain(|w| w.id != *worker);
-                    self.device_action(&worker.0, DeviceAction::Remove);
+                    self.devices
+                        .borrow_mut()
+                        .devices
+                        .retain(|d| d.name != worker.0);
                 }
             }
         }
@@ -1019,7 +1035,45 @@ impl DeviceSource for FixtureSettings {
     }
 
     fn devices(&self) -> DeviceBoard {
-        self.devices.borrow().clone()
+        orbist_trace::skip!("Resolve fixture display text in the current preview language");
+        let mut board = self.devices.borrow().clone();
+        for (mate, (project, action)) in board.mates.iter_mut().zip([
+            ("Studio", tr!("Leave")),
+            ("Home", tr!("Take over")),
+            ("Travel", tr!("Switch")),
+        ]) {
+            mate.name = tr!("{a0} first mate", a0 = project);
+            action.clone_into(&mut mate.action);
+            if mate.here {
+                mate.computer = tr!("this computer").into();
+            }
+        }
+        for device in &mut board.devices {
+            for account in &mut device.accounts {
+                if let Some((provider, profile)) = account.split_once(" · ") {
+                    let translated = match profile {
+                        "Personal" => tr!("Personal"),
+                        "Work" => tr!("Work"),
+                        _ => continue,
+                    };
+                    *account = format!("{provider} · {translated}");
+                }
+            }
+            if device.status == "Up to date" {
+                device.status = tr!("Up to date").into();
+            } else if device.progress == Some(42) {
+                device.status = tr!("Updating {percent}%", percent = 42);
+            } else if device.name == "laptop" {
+                device.status = tr!("Offline").into();
+            }
+            if device.phone {
+                device.role = tr!("Phone").into();
+                device.address = tr!("Connected").into();
+            } else if device.name == "octo-desktop" {
+                device.role = tr!("this computer").into();
+            }
+        }
+        board
     }
     fn set_preset(&self, preset: Workload) {
         self.devices.borrow_mut().placement.choose(preset);
@@ -1027,11 +1081,42 @@ impl DeviceSource for FixtureSettings {
     fn set_enrollment(&self, enrollment: Option<Enrollment>) {
         self.devices.borrow_mut().enrollment = enrollment;
     }
+    fn preview_import_home(
+        &self,
+        _source: &str,
+        _local: bool,
+    ) -> Result<serde_json::Value, String> {
+        orbist_trace::skip!("Fixture import preview returns an injected preview when configured");
+        self.import_preview
+            .borrow()
+            .clone()
+            .ok_or_else(|| "Live home import unavailable in fixture mode".to_owned())
+    }
+    fn remove_phone(&self, name: &str) -> Result<(), crate::sources::PhoneRemovalError> {
+        use crate::sources::PhoneRemovalError;
+        orbist_trace::skip!("Fixture phone removal classifies an injected error when configured");
+        if let Some(reason) = self.remove_phone_error.borrow().clone() {
+            return Err(PhoneRemovalError::classify(&reason));
+        }
+        let exists = self
+            .devices
+            .borrow()
+            .devices
+            .iter()
+            .any(|device| device.phone && device.name == name);
+        if !exists {
+            return Err(PhoneRemovalError::AlreadyGone);
+        }
+        self.device_action(name, DeviceAction::RemovePhone);
+        Ok(())
+    }
     fn device_action(&self, name: &str, action: DeviceAction) {
         orbist_trace::skip!("Fixture device action mutates in-memory preview state only");
         let mut board = self.devices.borrow_mut();
         match action {
-            DeviceAction::Remove => board.devices.retain(|device| device.name != name),
+            DeviceAction::RemovePhone => board
+                .devices
+                .retain(|device| !device.phone || device.name != name),
             DeviceAction::Update | DeviceAction::Restart => {
                 for device in &mut board.devices {
                     if device.name == name {

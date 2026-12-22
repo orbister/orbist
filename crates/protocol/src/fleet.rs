@@ -24,6 +24,9 @@ pub enum Participation {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    TestConnection {
+        worker: NodeKey,
+    },
     Learning {
         enabled: bool,
     },
@@ -187,6 +190,10 @@ pub struct EffectiveSettingView {
     pub pending: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflict: Option<SettingConflictView>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub saved_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub honoured_by: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,8 +210,10 @@ pub struct MachineConfigurationView {
     pub settings: Vec<EffectiveSettingView>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conflicts: Vec<String>,
-    #[serde(default)]
-    pub standalone_homes: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub update_needed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
 }
 
 #[allow(clippy::struct_excessive_bools)]
@@ -289,8 +298,18 @@ pub struct StandbyView {
     pub contested: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProbeState {
+    Testing,
+    Connected,
+    Offline,
+    Unsupported,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct View {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub probes: std::collections::BTreeMap<NodeKey, ProbeState>,
     pub learning: bool,
     pub projects: Vec<Project>,
     pub workers: Vec<Worker>,

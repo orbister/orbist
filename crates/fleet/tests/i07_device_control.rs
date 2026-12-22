@@ -258,3 +258,54 @@ async fn a_worker_gets_no_work_until_its_version_matches() {
     }
     assert!(!pending(&coordinator, &attempt));
 }
+
+#[tokio::test(start_paused = true)]
+async fn connectivity_needs_a_live_reply_from_the_selected_peer() {
+    use orbist_protocol::fleet::ProbeState;
+    let network = MemoryNetwork::new();
+    let home = bind(&network, "desk", 1);
+    let left = bind(&network, "left", 2);
+    let right = bind(&network, "right", 3);
+    let mut coordinator = Coordinator::new(home.local_identity().clone(), home.local_address());
+    let mut a = Device::new(DeviceKey::generate().unwrap(), Role::Worker);
+    let mut b = Device::new(DeviceKey::generate().unwrap(), Role::Worker);
+    for (device, transport) in [(&mut a, &left), (&mut b, &right)] {
+        device.accept_offer(
+            coordinator
+                .issue_offer(
+                    &transport.local_identity().device_name,
+                    Role::Worker,
+                    Timestamp(100_000),
+                )
+                .unwrap(),
+        );
+        exchange(&mut coordinator, &home, device, transport, Timestamp(1))
+            .await
+            .unwrap();
+    }
+    let node = left.local_identity().node_key.clone();
+    coordinator.test_connection(&node, 2).unwrap();
+    exchange(&mut coordinator, &home, &mut a, &left, Timestamp(3))
+        .await
+        .unwrap();
+    let order = a.take_control().unwrap();
+    assert_eq!(order.action, DeviceControl::Probe);
+    b.report_control(order.id, None);
+    exchange(&mut coordinator, &home, &mut b, &right, Timestamp(4))
+        .await
+        .unwrap();
+    assert_eq!(coordinator.probe_state(&node, 4), Some(ProbeState::Testing));
+    a.report_control(order.id, None);
+    exchange(&mut coordinator, &home, &mut a, &left, Timestamp(5))
+        .await
+        .unwrap();
+    assert_eq!(
+        coordinator.probe_state(&node, 5),
+        Some(ProbeState::Connected)
+    );
+    coordinator.test_connection(&node, 6).unwrap();
+    assert_eq!(
+        coordinator.probe_state(&node, 60_000),
+        Some(ProbeState::Offline)
+    );
+}

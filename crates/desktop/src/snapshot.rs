@@ -112,7 +112,10 @@ fn settings_tab(name: &str) -> Option<SettingsTab> {
         "settings-automation-rule" => SettingsTab::AutomationRule(0),
         "settings-integrations" => SettingsTab::Integrations,
         "settings-secrets" => SettingsTab::Secrets,
-        "settings-devices" | "settings-devices-long" => SettingsTab::Devices,
+        "settings-devices"
+        | "settings-devices-long"
+        | "settings-devices-de"
+        | "settings-devices-scale-150" => SettingsTab::Devices,
         "settings-personal-cloud" => SettingsTab::PersonalCloud,
         "settings-device-health" => SettingsTab::DeviceHealth(1),
         "settings-phone-detail" => SettingsTab::DeviceHealth(4),
@@ -180,6 +183,77 @@ fn record_state(name: &str) -> State {
         });
     }
     state
+}
+
+fn device_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Builds a static device settings snapshot state");
+    if matches!(name, "settings-device-scope" | "settings-device-picker") {
+        let state = open(Overlay::Settings);
+        for (name, online) in [("studio-mac", true), ("laptop", false)] {
+            state
+                .workspace
+                .settings_data
+                .fleet
+                .borrow_mut()
+                .devices
+                .push(orbist_protocol::fleet::DeviceView {
+                    node: orbist_protocol::NodeKey(name.into()),
+                    name: name.into(),
+                    role: orbist_protocol::Role::Worker,
+                    address: String::new(),
+                    online,
+                    accounts: Vec::new(),
+                    control_supported: true,
+                    restart_supported: true,
+                    control: None,
+                    route: None,
+                    last_contact_ms: None,
+                    desired_revision: None,
+                    applied_revision: None,
+                    drift: false,
+                    last_verified_ms: None,
+                });
+        }
+        return Some(State {
+            prepare: Some(if name == "settings-device-picker" {
+                |shell, window, cx| {
+                    shell.show_settings(SettingsTab::Secrets, window, cx);
+                    shell.preview_device_scope(true);
+                }
+            } else {
+                |shell, window, cx| {
+                    shell.show_settings(SettingsTab::Secrets, window, cx);
+                    shell.preview_device_scope(false);
+                }
+            }),
+            ..state
+        });
+    }
+    if matches!(
+        name,
+        "settings-device-connectivity" | "settings-device-removal"
+    ) {
+        return Some(State {
+            prepare: Some(if name == "settings-device-removal" {
+                |shell, window, cx| {
+                    shell.run_setting(&Intent::PromptRemoveDevice("studio-mac".into()), window, cx);
+                }
+            } else {
+                |shell, window, cx| {
+                    shell.show_settings(SettingsTab::DeviceHealth(1), window, cx);
+                    shell.run_setting(
+                        &Intent::Fleet(orbist_protocol::fleet::Action::TestConnection {
+                            worker: orbist_protocol::NodeKey("studio-mac".into()),
+                        }),
+                        window,
+                        cx,
+                    );
+                }
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    None
 }
 
 fn preview_skill(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>, german: bool) {
@@ -295,6 +369,9 @@ fn settings_state(name: &str) -> Option<State> {
             ..open(Overlay::Settings)
         });
     }
+    if let Some(state) = device_state(name) {
+        return Some(state);
+    }
     if name == "settings-devices-invite" {
         return Some(State {
             prepare: Some(|shell, window, cx| {
@@ -365,6 +442,16 @@ fn settings_state(name: &str) -> Option<State> {
         }
         if name.ends_with("-long") {
             state.workspace = FixtureWorkspace::crowded();
+        }
+        if name == "settings-devices-de" {
+            let mut appearance = state.workspace.settings_data.appearance();
+            "Deutsch".clone_into(&mut appearance.language);
+            state.workspace.settings_data.set_appearance(appearance);
+        }
+        if name == "settings-devices-scale-150" {
+            state.prepare = Some(|shell, window, cx| {
+                shell.set_scale(crate::flows::Scale::Percent(150), window, cx);
+            });
         }
         return Some(state);
     }

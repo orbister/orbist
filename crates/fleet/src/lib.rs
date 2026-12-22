@@ -9,6 +9,7 @@ mod durable;
 mod election;
 mod installs;
 mod jobs;
+pub mod machine;
 mod movement;
 mod orders;
 mod persisted;
@@ -63,6 +64,8 @@ const CAPABILITIES: &[&str] = &[
     orbist_protocol::STEERING,
     orbist_protocol::QUOTA_READER,
     orbist_protocol::control::SETTINGS,
+    orbist_protocol::control::MACHINE_SETTINGS,
+    orbist_protocol::control::PROBE,
     orbist_protocol::DEVICE_CONTROL,
     orbist_protocol::DEVICE_RESTART,
 ];

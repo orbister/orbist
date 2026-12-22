@@ -235,7 +235,9 @@ impl<'a> Device<'a> {
                 }
                 Action::Resume => {
                     state.drained = false;
-                    state.ceiling = None;
+                    if state.ceiling == Some(0) {
+                        state.ceiling = None;
+                    }
                     Outcome::Applied
                 }
                 Action::LimitConcurrency(limit) => {
@@ -422,6 +424,7 @@ pub fn project(
 ) -> orbist_protocol::cloud::HealthView {
     orbist_trace::skip!("Pure projection of history into a health view");
     let mut host = orbist_protocol::cloud::HealthView {
+        drained: history.drained,
         device,
         last_contact: history.last_contact(),
         stale: history.stale,

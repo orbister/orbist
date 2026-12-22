@@ -149,7 +149,7 @@ de,es,fr,ja,ko,pt-BR,vi,zh-Hans,zh-Hant: {ms} ms
 de,pt-BR: {name} · Offline
 pt-BR: {name} · {a0} links
 pt-BR: {name} · {share}% · {tokens} tokens
-de,pt-BR: {online} online · {offline} offline
+pt-BR: {online} online · {offline} offline
 pt-BR: {site}: {logins} logins
 es,pt-BR: {tokens} tokens
 ar,de,es,ja,ko,pt-BR,vi,zh-Hans,zh-Hant: {used} / {total} GB

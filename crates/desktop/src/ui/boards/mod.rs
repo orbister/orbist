@@ -119,17 +119,15 @@ pub fn act(
         label.clone()
     };
     let action = intent.clone();
-    button(id, label)
+    let el = button(id.clone(), label)
         .on_action(cx.listener(move |shell, _: &super::Open, window, cx| {
             shell.run_setting(&action, window, cx);
             cx.stop_propagation();
         }))
-        .focusable()
-        .tab_stop(true)
-        .focus(|style| style.border_2().border_color(theme::accent()))
         .on_click(cx.listener(move |shell, _, window, cx| {
             shell.run_setting(&intent, window, cx);
-        }))
+        }));
+    super::settings_scroll::reveal_tab_stop(el, id, cx)
 }
 
 pub fn outline(
@@ -238,7 +236,10 @@ pub fn segmented(
 }
 
 pub fn field(label: &'static str, state: &Entity<InputState>) -> Stateful<Div> {
-    control(label, Role::Group, label).child(Input::new(state))
+    orbist_trace::skip!("Builds a labelled input group with scroll reveal");
+    control(label, Role::Group, label)
+        .child(Input::new(state))
+        .child(super::settings_scroll::reveal_input(state.clone()))
 }
 
 pub fn label(spoken: impl Into<SharedString>) -> Stateful<Div> {

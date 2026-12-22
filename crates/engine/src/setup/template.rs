@@ -340,6 +340,8 @@ pub fn to_effective_settings(
             applied_revision: applied_revision.to_owned(),
             pending,
             conflict: None,
+            saved_only: false,
+            honoured_by: None,
         });
     }
     for tool in plan.tools.values() {
@@ -353,6 +355,8 @@ pub fn to_effective_settings(
             applied_revision: applied_revision.to_owned(),
             pending,
             conflict: None,
+            saved_only: false,
+            honoured_by: None,
         });
     }
     for permission in plan.permissions.values() {
@@ -368,6 +372,8 @@ pub fn to_effective_settings(
             applied_revision: applied_revision.to_owned(),
             pending,
             conflict: None,
+            saved_only: false,
+            honoured_by: None,
         });
     }
     out

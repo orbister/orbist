@@ -504,9 +504,15 @@ impl Shell {
         }
     }
 
-    pub(super) fn settings_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn settings_key(
+        &mut self,
+        key: &str,
+        typing: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         orbist_trace::skip!("Settings keyboard shortcut dispatch");
-        if !self.root_focus.is_focused(window) {
+        if typing || !self.root_focus.contains_focused(window, cx) {
             return;
         }
         match (self.pages.tab, key) {
