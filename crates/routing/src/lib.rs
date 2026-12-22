@@ -242,8 +242,11 @@ fn ranked_by<T, U>(
     compare: impl Fn(&U, &U) -> Ordering,
 ) -> Vec<U> {
     orbist_trace::skip!("Pure filtering and ordering shared by placements and login selection");
-    let mut ordered: Vec<_> = pool.into_iter().filter_map(eligible).collect();
-    ordered.sort_by(compare);
+    let mut ordered = Vec::new();
+    for candidate in pool.into_iter().filter_map(eligible) {
+        let at = ordered.partition_point(|earlier| compare(earlier, &candidate).is_le());
+        ordered.insert(at, candidate);
+    }
     ordered
 }
 
