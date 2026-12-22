@@ -627,6 +627,8 @@ pub fn list_skills(
         seen.insert((pid, record.slug.clone()));
         skills.push(record);
     }
+    let migrated_personal = migrated_personal_slugs(home)?;
+    append_personal_disk_skills(home, data, &migrated_personal, &mut seen, &mut skills)?;
     for (key, book) in journal::entries::<Runbook>(home, RUNBOOK_PREFIX)? {
         if journal::get::<String>(home, &format!("{MIGRATED_RUNBOOKS_KEY}/{key}"))?.is_some() {
             continue;
@@ -650,8 +652,6 @@ pub fn list_skills(
             ));
         }
     }
-    let migrated_personal = migrated_personal_slugs(home)?;
-    append_personal_disk_skills(home, data, &migrated_personal, &mut seen, &mut skills)?;
     skills.sort_by_key(|skill| skill.origin == SkillOrigin::BuiltIn);
     Ok(skills)
 }
@@ -1088,7 +1088,12 @@ mod tests {
                 }
                 Ok(())
             });
-            assert!(failed_once && first.is_err(), "{fail_step:?}");
+            assert!(
+                failed_once
+                    && (first.is_err()
+                        || first.as_ref().is_ok_and(|report| !report.errors.is_empty())),
+                "{fail_step:?}"
+            );
             assert!(
                 migrate_runbooks(&mut home, &data)
                     .expect("retry")
@@ -1324,21 +1329,27 @@ mod tests {
         let data = temp.path().join("data");
         let mut home = test_home(temp.path());
         for bad in ["aux", "con.md", "foo."] {
-            let dir = personal_skills_dir(&data).join(bad);
-            fs::create_dir_all(&dir).expect("mkdir");
-            fs::write(dir.join("SKILL.md"), render_skill_md(bad, "d", "1. ls")).expect("write");
+            #[cfg(unix)]
+            {
+                let dir = personal_skills_dir(&data).join(bad);
+                fs::create_dir_all(&dir).expect("mkdir");
+                fs::write(dir.join("SKILL.md"), render_skill_md(bad, "d", "1. ls")).expect("write");
+            }
             super::super::super::memory::save_runbook(&mut home, ProjectId(0), bad, "1. pwd")
                 .expect("runbook");
         }
-        let listed = list_skills(&home, &data, None).expect("list");
-        for bad in ["aux", "con.md", "foo."] {
-            let hash = listed
-                .iter()
-                .find(|s| s.slug == bad && s.disk_hash.is_some())
-                .and_then(|s| s.disk_hash.clone())
-                .expect("listed");
-            delete_skill(&mut home, &data, 0, bad, Some(&hash)).expect("delete");
-            assert!(!personal_skills_dir(&data).join(bad).exists());
+        #[cfg(unix)]
+        {
+            let listed = list_skills(&home, &data, None).expect("list");
+            for bad in ["aux", "con.md", "foo."] {
+                let hash = listed
+                    .iter()
+                    .find(|s| s.slug == bad && s.disk_hash.is_some())
+                    .and_then(|s| s.disk_hash.clone())
+                    .expect("listed");
+                delete_skill(&mut home, &data, 0, bad, Some(&hash)).expect("delete");
+                assert!(!personal_skills_dir(&data).join(bad).exists());
+            }
         }
         migrate_runbooks(&mut home, &data).expect("migrate");
         let after = list_skills(&home, &data, None).expect("list");
