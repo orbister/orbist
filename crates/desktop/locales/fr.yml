@@ -2027,3 +2027,4 @@ _version: 1
 "Required actions are not supported on the target.": "Les actions requises ne sont pas prises en charge sur la cible."
 "Could not contact the service to simulate.": "Impossible de contacter le service pour la simulation."
 "Schedule is invalid — no upcoming runs found.": "La planification est invalide — aucune exécution à venir trouvée."
+"This home is too old to support pinned automation rules. Update the home before saving.": "Cet hôte principal est trop ancien pour prendre en charge les règles d’automatisation épinglées. Mettez-le à jour avant d’enregistrer."

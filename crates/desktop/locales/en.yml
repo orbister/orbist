@@ -2081,3 +2081,4 @@ _version: 1
 "Required actions are not supported on the target.": "Required actions are not supported on the target."
 "Could not contact the service to simulate.": "Could not contact the service to simulate."
 "Schedule is invalid — no upcoming runs found.": "Schedule is invalid — no upcoming runs found."
+"This home is too old to support pinned automation rules. Update the home before saving.": "This home is too old to support pinned automation rules. Update the home before saving."

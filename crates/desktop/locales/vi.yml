@@ -2027,3 +2027,4 @@ _version: 1
 "Required actions are not supported on the target.": "Các hành động yêu cầu không được hỗ trợ trên máy đích."
 "Could not contact the service to simulate.": "Không thể liên hệ dịch vụ để mô phỏng."
 "Schedule is invalid — no upcoming runs found.": "Lịch chạy không hợp lệ — không tìm thấy lượt chạy sắp tới."
+"This home is too old to support pinned automation rules. Update the home before saving.": "Máy chủ chính này quá cũ nên không hỗ trợ quy tắc tự động hóa được ghim. Hãy cập nhật trước khi lưu."

@@ -3601,6 +3601,24 @@ impl RunbookSource for Home {
     }
 }
 
+fn is_older_home_rule_error(err: &str) -> bool {
+    orbist_trace::skip!("Detects older homes that cannot decode pinned automation requests");
+    let lower = err.to_ascii_lowercase();
+    lower.contains("unknown variant")
+        || lower.contains("unknown field")
+        || lower.contains("unsupported")
+}
+
+fn older_home_rule_error(err: String) -> String {
+    orbist_trace::skip!("Pure error mapper warning when an older home rejects pinned rule edits");
+    if is_older_home_rule_error(&err) {
+        tr!("This home is too old to support pinned automation rules. Update the home before saving.")
+            .to_owned()
+    } else {
+        err
+    }
+}
+
 impl AutomationSource for Home {
     fn create_rule(&self) {
         orbist_trace::skip!("Service records rule creation");
@@ -3642,23 +3660,26 @@ impl AutomationSource for Home {
                 model.clone(),
             ),
         };
-        let reply = self.link.request(LocalRequest::EditRule {
-            rule: 0,
-            edit: RuleEdit::CreateDraft {
-                name: name.to_owned(),
-                project: project_id,
-                when: draft.when.clone(),
-                what: draft.what.clone(),
-                only_if: draft.only_if.clone(),
-                minutes: draft.minutes,
-                zone: zone.to_owned(),
-                device,
-                harness,
-                account,
-                model,
-                fallback_to_auto,
-            },
-        })?;
+        let reply = self
+            .link
+            .request(LocalRequest::EditRule {
+                rule: 0,
+                edit: RuleEdit::CreateDraft {
+                    name: name.to_owned(),
+                    project: project_id,
+                    when: draft.when.clone(),
+                    what: draft.what.clone(),
+                    only_if: draft.only_if.clone(),
+                    minutes: draft.minutes,
+                    zone: zone.to_owned(),
+                    device,
+                    harness,
+                    account,
+                    model,
+                    fallback_to_auto,
+                },
+            })
+            .map_err(older_home_rule_error)?;
         match reply {
             LocalReply::Output(value) => {
                 let id = value
@@ -3671,7 +3692,7 @@ impl AutomationSource for Home {
                     .position(|r| r.id == id)
                     .ok_or_else(|| tr!("The Orbist service sent an unexpected reply").to_owned())
             }
-            LocalReply::Refused { reason } => Err(reason),
+            LocalReply::Refused { reason } => Err(older_home_rule_error(reason)),
             _ => Err(tr!("The Orbist service sent an unexpected reply").to_owned()),
         }
     }
@@ -3699,16 +3720,18 @@ impl AutomationSource for Home {
                 model.clone(),
             ),
         };
-        self.link.request(LocalRequest::EditRule {
-            rule: id,
-            edit: RuleEdit::Placement {
-                device,
-                harness,
-                account,
-                model,
-                fallback_to_auto,
-            },
-        })?;
+        self.link
+            .request(LocalRequest::EditRule {
+                rule: id,
+                edit: RuleEdit::Placement {
+                    device,
+                    harness,
+                    account,
+                    model,
+                    fallback_to_auto,
+                },
+            })
+            .map_err(older_home_rule_error)?;
         self.settle();
         Ok(())
     }
@@ -3747,7 +3770,7 @@ impl AutomationSource for Home {
                 model.clone(),
             ),
         };
-        if let Ok(LocalReply::Output(val)) = self.link.request(LocalRequest::SimulateRule {
+        let sim_reply = self.link.request(LocalRequest::SimulateRule {
             rule: rule_id,
             when: Some(when.to_owned()),
             what: Some(what.to_owned()),
@@ -3759,10 +3782,19 @@ impl AutomationSource for Home {
             account,
             model,
             fallback_to_auto,
-        }) && let Ok(sim) = serde_json::from_value(val)
+        });
+        if let Ok(LocalReply::Output(val)) = &sim_reply
+            && let Ok(sim) = serde_json::from_value(val.clone())
         {
             return sim;
         }
+        let (offline_warning, warning_codes) = match sim_reply {
+            Err(err) if is_older_home_rule_error(&err) => (older_home_rule_error(err), Vec::new()),
+            _ => (
+                "Could not contact the service to simulate.".to_owned(),
+                vec![orbist_engine::desktop::RuleWarning::SimulationOffline],
+            ),
+        };
         orbist_engine::desktop::RuleSimulation {
             valid_schedule: false,
             next_runs: Vec::new(),
@@ -3770,9 +3802,9 @@ impl AutomationSource for Home {
             placement_summary: "Simulation unavailable".to_owned(),
             held_reason: None,
             requires_approval: true,
-            warnings: vec!["Could not contact the service to simulate.".to_owned()],
+            warnings: vec![offline_warning],
             reason: None,
-            warning_codes: vec![orbist_engine::desktop::RuleWarning::SimulationOffline],
+            warning_codes,
         }
     }
     fn retry_run(&self, rule: usize, occurrence: &str) -> Result<(), String> {

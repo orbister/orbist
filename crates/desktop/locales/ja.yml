@@ -2027,3 +2027,4 @@ _version: 1
 "Required actions are not supported on the target.": "必要なアクションは対象でサポートされていません。"
 "Could not contact the service to simulate.": "シミュレーションのためにサービスへ接続できませんでした。"
 "Schedule is invalid — no upcoming runs found.": "スケジュールが無効です — 今後の実行予定が見つかりません。"
+"This home is too old to support pinned automation rules. Update the home before saving.": "このホームは古いため、固定された自動化ルールをサポートできません。保存する前に更新してください。"

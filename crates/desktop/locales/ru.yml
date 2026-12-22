@@ -2027,3 +2027,4 @@ _version: 1
 "Required actions are not supported on the target.": "Требуемые действия не поддерживаются на цели."
 "Could not contact the service to simulate.": "Не удалось связаться со службой для симуляции."
 "Schedule is invalid — no upcoming runs found.": "Расписание некорректно — предстоящие запуски не найдены."
+"This home is too old to support pinned automation rules. Update the home before saving.": "Этот основной узел устарел и не поддерживает закреплённые правила автоматизации. Обновите его перед сохранением."

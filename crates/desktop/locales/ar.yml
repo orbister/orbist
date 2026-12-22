@@ -2078,3 +2078,4 @@ _version: 1
 "Required actions are not supported on the target.": "الإجراءات المطلوبة غير مدعومة على الجهاز المستهدف."
 "Could not contact the service to simulate.": "تعذّر الاتصال بالخدمة لإجراء المحاكاة."
 "Schedule is invalid — no upcoming runs found.": "الجدول الزمني غير صالح — لم يُعثر على عمليات تشغيل قادمة."
+"This home is too old to support pinned automation rules. Update the home before saving.": "هذا المضيف الرئيسي قديم جدًا ولا يدعم قواعد الأتمتة المثبّتة. حدّثه قبل الحفظ."

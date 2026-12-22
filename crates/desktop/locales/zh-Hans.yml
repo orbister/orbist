@@ -2008,3 +2008,4 @@ _version: 1
 "Required actions are not supported on the target.": "目标不支持所需的操作。"
 "Could not contact the service to simulate.": "无法联系服务进行模拟。"
 "Schedule is invalid — no upcoming runs found.": "计划无效 — 未找到即将运行的任务。"
+"This home is too old to support pinned automation rules. Update the home before saving.": "此主节点版本过旧，不支持固定的自动化规则。请在保存前更新主节点。"

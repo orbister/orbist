@@ -2027,3 +2027,4 @@ _version: 1
 "Required actions are not supported on the target.": "필요한 작업이 대상에서 지원되지 않습니다."
 "Could not contact the service to simulate.": "시뮬레이션할 서비스에 연결할 수 없습니다."
 "Schedule is invalid — no upcoming runs found.": "일정이 잘못되었습니다 — 예정된 실행을 찾을 수 없습니다."
+"This home is too old to support pinned automation rules. Update the home before saving.": "이 홈은 너무 오래되어 고정된 자동화 규칙을 지원하지 않습니다. 저장하기 전에 업데이트하세요."

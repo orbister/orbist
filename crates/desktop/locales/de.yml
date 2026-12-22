@@ -2080,3 +2080,4 @@ _version: 1
 "Required actions are not supported on the target.": "Erforderliche Aktionen werden auf dem Ziel nicht unterstützt."
 "Could not contact the service to simulate.": "Der Dienst konnte für die Simulation nicht erreicht werden."
 "Schedule is invalid — no upcoming runs found.": "Zeitplan ist ungültig — keine anstehenden Läufe gefunden."
+"This home is too old to support pinned automation rules. Update the home before saving.": "Dieser Home-Dienst ist zu alt, um festgelegte Automationsregeln zu unterstützen. Aktualisiere ihn vor dem Speichern."

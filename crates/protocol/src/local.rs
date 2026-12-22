@@ -867,10 +867,15 @@ pub enum RuleEdit {
     Zone(String),
     Project(Option<u64>),
     Placement {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         device: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         harness: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         account: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
+        #[serde(default)]
         fallback_to_auto: bool,
     },
     RetryRun(String),
