@@ -182,7 +182,7 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                     div()
                         .flex()
                         .min_w_0()
-                        .flex_shrink()
+                        .flex_shrink(1.0)
                         .overflow_hidden()
                         .items_center()
                         .gap(px(4.0))
