@@ -212,7 +212,7 @@ fn readiness_section(
         rows.push(
             row(format!("{message}: {recovery}"))
                 .child(icon(glyph, 15.0, theme::lava()))
-                .child(titled("", "").child(label(message.clone()).child(message)))
+                .child(titled(message, ""))
                 .child(outline(
                     recovery,
                     recovery,
