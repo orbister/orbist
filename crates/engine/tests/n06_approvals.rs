@@ -4,8 +4,8 @@ mod support;
 
 use orbist_domain::projects::NavigationTarget;
 use orbist_engine::desktop::{
-    Approval, Ruled, decide_approval, decide_waiting, pending_approvals, queue_run,
-    request_approval,
+    Approval, Ruled, decide_approval, decide_approval_always, decide_waiting, pending_approvals,
+    queue_run, request_approval,
 };
 use orbist_engine::execution::Ask;
 use orbist_engine::work;
@@ -1202,5 +1202,26 @@ fn history_deletion_never_reuses_an_earlier_allow() {
         panic!("even an identical deletion request needs fresh confirmation");
     };
     assert_ne!(first.id, second.id);
+    assert!(second.deletes_history());
+}
+
+#[test]
+fn always_allow_never_becomes_a_standing_rule_for_history_deletion() {
+    let path = scratch("always-deletion");
+    let mut home = home(&path);
+    let task = started(&mut home);
+    let ask = Ask {
+        tool: format!("task_clean/delete_history/{task}"),
+        detail: "reviewed preview".into(),
+    };
+    let Ruled::Waiting(first) = request_approval(&mut home, &task, &ask).unwrap() else {
+        panic!("history deletion needs confirmation");
+    };
+    assert!(decide_approval_always(&mut home, &first).unwrap());
+    let shell = waiting(&mut home, &task, "ls");
+    assert!(decide_approval_always(&mut home, &shell).unwrap());
+    let Ruled::Waiting(second) = request_approval(&mut home, &task, &ask).unwrap() else {
+        panic!("a standing rule must not confirm history deletion");
+    };
     assert!(second.deletes_history());
 }

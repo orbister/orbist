@@ -679,7 +679,7 @@ fn verify_managed_history_requests(dir: &Path, client: &mut Client, target: &str
         assert_eq!(replies.len(), requests.len());
         assert!(
             replies.iter().all(
-                |reply| matches!(reply, LocalReply::Refused {reason} if reason.contains("person"))
+                |reply| matches!(reply, LocalReply::Refused {reason} if reason.starts_with("Agents that Orbist runs cannot do this"))
             ),
             "{label} {replies:?}"
         );
