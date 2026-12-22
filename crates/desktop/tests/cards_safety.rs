@@ -126,10 +126,7 @@ fn watch(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Rc<RefCell<Vec<St
     posted
 }
 
-fn setup_and_deliver<F>(
-    cx: &mut TestAppContext,
-    deliver: F,
-) -> (
+type Delivery = (
     tempfile::TempDir,
     Served,
     Entity<Shell>,
@@ -137,7 +134,9 @@ fn setup_and_deliver<F>(
     bool,
     Option<orbist_desktop::session::Overlay>,
     String,
-)
+);
+
+fn setup_and_deliver<F>(cx: &mut TestAppContext, deliver: F) -> Delivery
 where
     F: FnOnce(&Served),
 {
@@ -167,7 +166,7 @@ where
 
     let focused = composer_focused(&shell, cx);
     let shown_overlay = overlay(&shell, cx);
-    let remaining_text = shell.read_with(cx, |shell, cx| shell.composer_text(cx));
+    let remaining_text = shell.read_with(cx, Shell::composer_text);
     (
         folder,
         first,
@@ -331,30 +330,9 @@ fn no_field_focused_auto_card_focuses_card_and_ignores_enter_until_ctrl_j(cx: &m
     seed_run(&first, "t1", &workdir);
     let _posted = watch(&shell, cx);
 
-    cx.update(|window, cx| {
-        shell.update(cx, |shell, cx| {
-            let _ = shell.composer_is_focused(window, cx);
-            window.blur(cx);
-        });
-    });
-    cx.update(|window, cx| {
-        shell.update(cx, |shell, _| {
-            let _ = shell.window_is_focused(window);
-        });
-        window.activate_window();
-    });
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.focus_root_for_test(window, cx)));
     cx.run_until_parked();
-    cx.update(|window, cx| {
-        shell.update(cx, |shell, cx| {
-            shell.open_overlay_from(
-                orbist_desktop::session::Overlay::Cards,
-                orbist_desktop::card_guard::OpenSource::Automatic,
-                window,
-                cx,
-            );
-        });
-    });
-    cx.run_until_parked();
+    assert_eq!(overlay(&shell, cx), None);
 
     first.seed(|engine| {
         let ask = Ask {
@@ -686,13 +664,13 @@ fn missing_command_and_risk_render_explicit_fallbacks(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn approval_bounds_hold_across_scales_locales_and_viewports(cx: &mut TestAppContext) {
-    let _locale = lock_locale();
     struct ResetLocale;
     impl Drop for ResetLocale {
         fn drop(&mut self) {
             orbist_desktop::locale::choose("English");
         }
     }
+    let _locale = lock_locale();
     let _reset = ResetLocale;
     for language in ["English", "Deutsch", "العربية"] {
         for scale in [100_u16, 150_u16] {
