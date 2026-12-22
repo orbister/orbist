@@ -114,7 +114,7 @@ Automation preview shows the next three scheduled occurrences in the configured 
 
 Integrations names each service health state in text as well as with a status mark.
 
-Appearance leads with a preview using the current theme, typography and scale. Undo restores the last visual setting without changing unrelated preferences.
+Appearance leads with a preview using the current theme, typography, scale and density, alongside explicit Undo and Restore defaults actions (preserving language, sound and unrelated preferences). Built-in theme tiles (Dark, Light, Tokyo Night, Dracula, Catppuccin Mocha) draw directly from the unified palette table; custom themes in `~/Orbist/themes/<name>.toml` reload live and fall back to Dark with an inline error when invalid. "Make my own" opens the inline theme builder with live preview, WCAG AA contrast gating, Open themes folder, Duplicate/Delete, and "Ask a crewmate to edit this theme" (with an explicit notice when no account is connected).
 
 Secrets shows affected use and asks for confirmation before ending access.
 
@@ -133,7 +133,7 @@ Rare and risky rows sit last ("Start over"), and what an organization sets folds
 | Tab | What the redesign decides |
 | --- | --- |
 | General | Everyday (login, notifications and dock availability), Working files (Forever by default), Claude Code policy (read-only), Dictation, Updates and Start over. Keep **Delete all local data** for saved records. End with **Reset Orbist…** and **Uninstall Orbist…** using the same danger styling and inline scope, confirmation and Cancel controls. |
-| Appearance | Size as the real steps (80–150%), the theme as preview tiles, window wash and volume as stepped bars. |
+| Appearance | Size as the real steps (80–150%), built-in and custom theme preview tiles derived from the active palette table, inline theme builder with live preview and contrast check, Undo and Restore defaults in the Preview card, window wash and volume as stepped bars. |
 | Keyboard | The [21 desktop commands](../../crates/desktop/src/keys.rs) appear under Talking, Cards, Tasks and Windows. The chosen row opens Record, Remove, Reset and a read-only Where it works label. Show that cross-app overlays are unavailable. Up and Down recall sent messages and return to the draft. |
 | Panels | A live miniature of the window above the two rail lists; a panel's state pill cycles Shown, Collapsed, Hidden. Update the preview immediately on moves, visibility changes and local reset. Stack rail controls at narrow widths. |
 | Projects | One row per project with its delivery icon and waiting and working dots; Add project starts with a folder and goal. A folder can contain zero or more repositories. |
