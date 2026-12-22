@@ -52,8 +52,10 @@ ALLOWLIST: dict[str, Entry] = {
         RETIRED,
         "Superseded: EditMachineSetting and ResolveSettingConflict return the configuration.",
     ),
-    "SaveSecret": Entry(RETIRED, "Superseded by StoreCredential; handler kept for older peers."),
     "ResolveSync": Entry(RETIRED, "Superseded by ResolveConflicts."),
+    "CopyRunbook": Entry(
+        RETIRED, "Runbooks merged into skills (ADR 0020, PR #339); handler kept for older peers."
+    ),
     "EnableRunbook": Entry(
         RETIRED, "Runbooks merged into skills (ADR 0020, PR #339); handler kept for older peers."
     ),
