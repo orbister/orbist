@@ -2869,7 +2869,7 @@ mod limits_tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let marker = dir.path().join("sigterm.txt");
         let script = format!(
-            "trap 'echo term > \"{}\" ; exit 0' TERM; echo ready; sleep 60",
+            "trap 'echo term > \"{}\" ; exit 0' TERM; sleep 60 & echo ready; wait",
             marker.display()
         );
         let mut cmd = Command::new("sh");

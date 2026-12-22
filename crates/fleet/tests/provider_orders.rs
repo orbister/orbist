@@ -862,12 +862,12 @@ async fn pending_orders_stops_events_and_notify_survive_restart() -> TestResult 
         };
         let _ = link.poll(4, None, 1_000).await?;
 
-        link.coord.dispatch_order(pending_order.clone(), &[])?;
-        link.coord.dispatch_order(
-            order(&worker_key, stopped_id.clone(), profile(&["read"])),
-            &[],
-        )?;
+        let stopped_order = order(&worker_key, stopped_id.clone(), profile(&["read"]));
+        link.coord.dispatch_order(stopped_order.clone(), &[])?;
+        let offered = link.poll(4, None, 1_050).await?;
+        assert_eq!(offered.order, Some(stopped_order));
         link.coord.stop_order(&stopped_id)?;
+        link.coord.dispatch_order(pending_order.clone(), &[])?;
         link.coord
             .dispatch_order(order(&worker_key, done_id.clone(), profile(&["read"])), &[])?;
 

@@ -18,6 +18,8 @@ fn old_and_new_watch_views_round_trip() -> serde_json::Result<()> {
         unreachable!()
     };
     assert_eq!(view.cloud, None);
+    assert_eq!(view.local_api_version, 0);
+    view.local_api_version = orbist_protocol::LOCAL_API_VERSION;
     let mut cloud = CloudView {
         version: VERSION,
         ..CloudView::default()

@@ -1235,9 +1235,14 @@ pub struct PreferenceView {
     pub personal: bool,
 }
 
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    orbist_trace::skip!("Keep absent fields absent when forwarding legacy views");
+    value == &T::default()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalView {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     pub local_api_version: u32,
     #[serde(default, skip_serializing_if = "crate::fleet::View::is_empty")]
     pub fleet: crate::fleet::View,
