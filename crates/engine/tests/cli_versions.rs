@@ -4,7 +4,7 @@ use std::{
 };
 
 use orbist_engine::execution::{
-    Harness, HarnessSnapshot, Method, Model, Reading, RoleBinding, Sample, SignIn, bind_role,
+    Harness, HarnessSnapshot, Method, Model, Reading, RoleBinding, SignIn, bind_role,
     cli_versions::{
         BrokenRouteReason, CliHostOps, CliInstallMethod, CliRecheckRequest, CliUpdatePlan,
         CliUpdateRequest, UpdateGate, build_update_plan, can_update_cli, check_routes,
@@ -64,13 +64,18 @@ impl FakeCliHost {
             login_result: RefCell::new(Ok(true)),
             models: RefCell::new(Ok(vec![model("claude-sonnet-4")])),
             quota: RefCell::new(Ok(HarnessSnapshot {
-                reading: Reading(Some(Sample {
+                reading: Some(Reading {
+                    window: 1000,
                     remaining: 80,
-                    read_at: 1000,
-                })),
+                    limit: Some(100),
+                    resets_at: None,
+                    window_ms: None,
+                    percentage: true,
+                }),
                 windows: Vec::new(),
                 balances: Vec::new(),
                 models: Vec::new(),
+                observed_identity: None,
             })),
         }
     }
@@ -235,7 +240,7 @@ fn detects_install_methods_and_builds_installation_aware_plans() {
 #[test]
 fn update_protects_active_sessions_and_blocks_manual_or_offline() {
     let dir = tempfile::tempdir().unwrap();
-    let mut store = Store::open(dir.path().join("orbist.redb")).unwrap();
+    let mut store = Store::open(&dir.path().join("orbist.redb")).unwrap();
     seed_account(&mut store, Harness::Claude, "acct-1");
     let ops = FakeCliHost::new("2.0.0", "2.1.0", CliInstallMethod::Direct, true);
 
@@ -308,7 +313,7 @@ fn update_protects_active_sessions_and_blocks_manual_or_offline() {
 #[test]
 fn successful_update_rechecks_all_surfaces_and_flags_broken_routes_without_replacing_models() {
     let dir = tempfile::tempdir().unwrap();
-    let mut store = Store::open(dir.path().join("orbist.redb")).unwrap();
+    let mut store = Store::open(&dir.path().join("orbist.redb")).unwrap();
     seed_account(&mut store, Harness::Claude, "acct-1");
     let removed = model("claude-legacy");
     let surviving = model("claude-sonnet-4");
@@ -334,13 +339,18 @@ fn successful_update_rechecks_all_surfaces_and_flags_broken_routes_without_repla
     let ops = FakeCliHost::new("2.0.0", "2.1.0", CliInstallMethod::Direct, true);
     *ops.models.borrow_mut() = Ok(vec![surviving.clone()]);
     *ops.quota.borrow_mut() = Ok(HarnessSnapshot {
-        reading: Reading(Some(Sample {
+        reading: Some(Reading {
+            window: 2000,
             remaining: 65,
-            read_at: 2000,
-        })),
+            limit: Some(100),
+            resets_at: None,
+            window_ms: None,
+            percentage: true,
+        }),
         windows: Vec::new(),
         balances: Vec::new(),
         models: Vec::new(),
+        observed_identity: None,
     });
 
     let outcome = update_harness_cli(
@@ -412,7 +422,7 @@ fn successful_update_rechecks_all_surfaces_and_flags_broken_routes_without_repla
 #[test]
 fn failed_update_and_login_invalidation_preserve_state_and_flag_recovery() {
     let dir = tempfile::tempdir().unwrap();
-    let mut store = Store::open(dir.path().join("orbist.redb")).unwrap();
+    let mut store = Store::open(&dir.path().join("orbist.redb")).unwrap();
     seed_account(&mut store, Harness::Codex, "codex-1");
     let ops = FakeCliHost::new("0.142.0", "0.143.0", CliInstallMethod::Direct, true);
     *ops.update_result.borrow_mut() = Err("permission denied token=fixture-secret".into());
@@ -475,7 +485,7 @@ fn failed_update_and_login_invalidation_preserve_state_and_flag_recovery() {
 #[test]
 fn tracks_cli_versions_independently_per_host() {
     let dir = tempfile::tempdir().unwrap();
-    let mut store = Store::open(dir.path().join("orbist.redb")).unwrap();
+    let mut store = Store::open(&dir.path().join("orbist.redb")).unwrap();
     let ops_a = FakeCliHost::new("2.0.0", "2.1.0", CliInstallMethod::Direct, true);
     let ops_b = FakeCliHost::new("2.1.0", "2.1.0", CliInstallMethod::Homebrew, true);
 
