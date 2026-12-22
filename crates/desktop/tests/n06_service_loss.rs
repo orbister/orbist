@@ -99,19 +99,27 @@ fn window<'a>(
     (shell, cx)
 }
 
+#[track_caller]
 fn until(
     shell: &Entity<Shell>,
     cx: &mut VisualTestContext,
     ready: impl Fn(&mut VisualTestContext) -> bool,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(300);
+    let deadline = Instant::now() + Duration::from_secs(200);
     loop {
         cx.update(|window, cx| shell.update(cx, |shell, cx| shell.tick(window, cx)));
         cx.run_until_parked();
         if ready(cx) {
             return;
         }
-        assert!(Instant::now() < deadline, "the window never got there");
+        assert!(
+            Instant::now() < deadline,
+            "the window never got there: {:?}",
+            common::laid_out(cx)
+                .into_iter()
+                .map(|(label, _)| label)
+                .collect::<Vec<_>>()
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -313,6 +321,25 @@ fn relay(mut from: UnixStream, to: &Path, dropping: &AtomicBool) {
     std::io::copy(&mut upstream, &mut from).ok();
 }
 
+fn seen_in_the_stack(cx: &mut VisualTestContext, notice: &str) -> bool {
+    if let Some(count) = (1..=3)
+        .map(|count| format!("{count} more"))
+        .find(|count| common::seen(cx, count))
+    {
+        common::click(cx, &count);
+    }
+    let found = common::seen(cx, notice);
+    if !found {
+        cx.simulate_mouse_move(
+            gpui::point(gpui::px(1.0), gpui::px(1.0)),
+            None,
+            gpui::Modifiers::default(),
+        );
+        cx.run_until_parked();
+    }
+    found
+}
+
 #[gpui::test]
 fn a_write_given_up_on_keeps_its_words_until_retried_or_discarded(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("a temporary folder");
@@ -337,7 +364,7 @@ fn a_write_given_up_on_keeps_its_words_until_retried_or_discarded(cx: &mut TestA
     });
     let unsent = "Not sent: publish the notes";
 
-    until(&shell, cx, |cx| common::seen(cx, unsent));
+    until(&shell, cx, |cx| seen_in_the_stack(cx, unsent));
     let kept = std::fs::read_to_string(data.join("outbox.json")).expect("an outbox");
     assert!(kept.contains("publish the notes"), "{kept}");
     common::click(cx, "Copy");
@@ -346,7 +373,7 @@ fn a_write_given_up_on_keeps_its_words_until_retried_or_discarded(cx: &mut TestA
 
     dropping.store(false, Ordering::SeqCst);
     common::click(cx, "Retry");
-    until(&shell, cx, |cx| !common::seen(cx, unsent));
+    until(&shell, cx, |cx| !seen_in_the_stack(cx, unsent));
     until(&shell, cx, |_| {
         !LiveWorkspace::new(Rc::clone(&home)).first_mates()[0]
             .crew
@@ -356,7 +383,7 @@ fn a_write_given_up_on_keeps_its_words_until_retried_or_discarded(cx: &mut TestA
     dropping.store(true, Ordering::SeqCst);
     assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "publish the notes again"));
     let again = "Not sent: publish the notes again";
-    until(&shell, cx, |cx| common::seen(cx, again));
+    until(&shell, cx, |cx| seen_in_the_stack(cx, again));
     common::click(cx, "Discard");
     assert!(!common::seen(cx, again));
 }

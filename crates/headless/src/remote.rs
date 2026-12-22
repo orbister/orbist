@@ -366,13 +366,24 @@ fn local_context_request(request: &LocalRequest) -> bool {
     orbist_trace::skip!("Pure classification of local workspace and knowledge operations");
     matches!(
         request,
-        LocalRequest::CreateWorkspace { .. }
+        LocalRequest::EditRule { .. }
+            | LocalRequest::SimulateRule { .. }
+            | LocalRequest::RemoveRule { .. }
+            | LocalRequest::CreateWorkspace { .. }
+            | LocalRequest::StoreCredential { .. }
+            | LocalRequest::ReplaceCredential { .. }
+            | LocalRequest::PiKey { .. }
+            | LocalRequest::CustomEndpoint { .. }
+            | LocalRequest::CheckSecret { .. }
+            | LocalRequest::RemoveSecret { .. }
+            | LocalRequest::SaveSecret { .. }
             | LocalRequest::SwitchWorkspace { .. }
             | LocalRequest::AddRepository { .. }
             | LocalRequest::RemoveRepository { .. }
             | LocalRequest::MoveRepository { .. }
             | LocalRequest::SelectRepository { .. }
             | LocalRequest::RunGit { .. }
+            | LocalRequest::ListRepositories { .. }
             | LocalRequest::SaveKnowledge { .. }
             | LocalRequest::RemoveKnowledge { .. }
             | LocalRequest::EnableKnowledgeCollection { .. }
@@ -405,6 +416,7 @@ fn local_fleet_request(request: &LocalRequest) -> bool {
             | LocalRequest::EditMachineSetting { .. }
             | LocalRequest::ResolveSettingConflict { .. }
             | LocalRequest::SetStandaloneHomes { .. }
+            | LocalRequest::RetryMachineSettings { .. }
             | LocalRequest::PreviewImportHome { .. }
             | LocalRequest::ImportHome { .. }
             | LocalRequest::MachinePolicy { .. }
@@ -470,9 +482,7 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
             role.access() == Access::Work && key.choices().contains(value)
         }
         LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. } => true,
-        LocalRequest::EditRule { .. }
-        | LocalRequest::RemoveRule { .. }
-        | LocalRequest::Shutdown
+        LocalRequest::Shutdown
         | LocalRequest::ShutdownIfIdle { .. }
         | LocalRequest::ReadPermissions
         | LocalRequest::RevokeAlways { .. }
@@ -491,12 +501,6 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::ContextUsage
         | LocalRequest::DecideRoute { .. }
         | LocalRequest::RefreshQuota
-        | LocalRequest::StoreCredential { .. }
-        | LocalRequest::PiKey { .. }
-        | LocalRequest::CustomEndpoint { .. }
-        | LocalRequest::CheckSecret { .. }
-        | LocalRequest::RemoveSecret { .. }
-        | LocalRequest::SaveSecret { .. }
         | LocalRequest::StartAccountSignIn { .. }
         | LocalRequest::Browser { .. }
         | LocalRequest::AccountSignInCode { .. }
@@ -574,6 +578,9 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
 pub(crate) fn for_peer(view: &mut LocalView, caller: &Caller) {
     orbist_trace::skip!("Pure view redaction on every remote view");
     view.cloud = None;
+    for worker in &mut view.fleet.workers {
+        worker.rule_agents.clear();
+    }
     view.sign_ins.retain_mut(|login| {
         if !login
             .session
@@ -3607,6 +3614,11 @@ fn remote_roles_cannot_submit_secrets_or_mutate_account_settings() {
             task: "a".into(),
             action: orbist_protocol::local::BrowserAction::SignIn("private".into()),
         },
+        LocalRequest::ReplaceCredential {
+            name: "KEY".into(),
+            expected_use: "task".into(),
+            value: orbist_protocol::Credential("private".into()),
+        },
         LocalRequest::StoreCredential {
             name: "KEY".into(),
             value: orbist_protocol::Credential("private".into()),
@@ -3630,7 +3642,10 @@ fn remote_roles_cannot_submit_secrets_or_mutate_account_settings() {
             key: orbist_protocol::Credential("private".into()),
         },
         LocalRequest::CheckSecret { name: "KEY".into() },
-        LocalRequest::RemoveSecret { name: "KEY".into() },
+        LocalRequest::RemoveSecret {
+            name: "KEY".into(),
+            expected_use: Some("not in use".into()),
+        },
         LocalRequest::StartAccountSignIn {
             provider: "claude".into(),
             device: false,
@@ -4097,6 +4112,9 @@ fn remote_roles_cannot_authorize_edit_settings_or_import_home() {
         LocalRequest::SetStandaloneHomes {
             node: "local".into(),
             enabled: true,
+        },
+        LocalRequest::RetryMachineSettings {
+            node: "studio".into(),
         },
         LocalRequest::PreviewImportHome {
             source: "/tmp/home".into(),

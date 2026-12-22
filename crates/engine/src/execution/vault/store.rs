@@ -14,6 +14,88 @@ use {
 
 use super::{VaultError, sealed::random, unavailable};
 
+#[cfg(test)]
+pub(super) enum StoreFault {
+    Write { name: String, panic: bool },
+    Sync { fail: bool },
+    Remove { name: String, panic: bool },
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static FAULT: std::cell::RefCell<Option<StoreFault>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) struct FaultGuard;
+
+#[cfg(test)]
+impl Drop for FaultGuard {
+    fn drop(&mut self) {
+        FAULT.with(|cell| {
+            cell.borrow_mut().take();
+        });
+    }
+}
+
+#[cfg(test)]
+pub(super) fn inject_fault(fault: StoreFault) -> FaultGuard {
+    FAULT.with(|cell| {
+        *cell.borrow_mut() = Some(fault);
+    });
+    FaultGuard
+}
+
+#[cfg(test)]
+fn check_write_fault(target: &str) -> Result<(), VaultError> {
+    let hit = FAULT.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        match slot.as_ref() {
+            Some(StoreFault::Write { name, panic }) if name == target => {
+                let panic = *panic;
+                slot.take();
+                Some(panic)
+            }
+            _ => None,
+        }
+    });
+    match hit {
+        Some(true) => panic!("simulated vault write interruption"),
+        Some(false) => Err(unavailable(())),
+        None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+fn check_remove_fault(target: &str) -> Result<(), VaultError> {
+    let hit = FAULT.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        match slot.as_ref() {
+            Some(StoreFault::Remove { name, panic }) if name == target => {
+                let panic = *panic;
+                slot.take();
+                Some(panic)
+            }
+            _ => None,
+        }
+    });
+    match hit {
+        Some(true) => panic!("simulated vault remove interruption"),
+        Some(false) => Err(unavailable(())),
+        None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+fn sync_faulted() -> bool {
+    FAULT.with(|cell| {
+        matches!(
+            cell.borrow().as_ref(),
+            Some(StoreFault::Sync { fail: true })
+        )
+    })
+}
+
 pub(super) struct Store {
     #[cfg(unix)]
     dir: File,
@@ -111,8 +193,32 @@ impl Store {
         Ok(Some(bytes))
     }
 
-    #[cfg(unix)]
+    pub(super) fn synced(&self) -> bool {
+        orbist_trace::skip!("The vault records deferred cleanup after a sync failure");
+        #[cfg(test)]
+        if sync_faulted() {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            self.dir.sync_all().is_ok()
+        }
+        #[cfg(not(unix))]
+        {
+            true
+        }
+    }
+
     pub(super) fn write(&self, name: &str, bytes: &[u8]) -> Result<(), VaultError> {
+        orbist_trace::skip!("Vault metadata is private to the device");
+        self.commit(name, bytes)?
+            .then_some(())
+            .ok_or_else(|| unavailable(()))
+    }
+
+    #[cfg(unix)]
+    pub(super) fn commit(&self, name: &str, bytes: &[u8]) -> Result<bool, VaultError> {
+        orbist_trace::skip!("Private vault files are committed under the directory lock");
         let mut id = [0; 16];
         random(&mut id)?;
         let temp = format!(".{:032x}.tmp", u128::from_ne_bytes(id));
@@ -129,25 +235,35 @@ impl Store {
             .write_all(bytes)
             .and_then(|()| file.sync_all())
             .and_then(|()| {
+                #[cfg(test)]
+                if check_write_fault(name).is_err() {
+                    return Err(io::Error::other("simulated write fault"));
+                }
                 at::renameat(&self.dir, temp.as_str(), &self.dir, name).map_err(io::Error::from)
             });
         if let Err(err) = result {
             self.remove(&temp)?;
             return Err(unavailable(err));
         }
-        self.dir.sync_all().map_err(unavailable)
+        Ok(self.synced())
     }
 
     #[cfg(not(unix))]
-    pub(super) fn write(&self, name: &str, bytes: &[u8]) -> Result<(), VaultError> {
+    pub(super) fn commit(&self, name: &str, bytes: &[u8]) -> Result<bool, VaultError> {
+        orbist_trace::skip!("Private vault files are committed under the directory lock");
+        #[cfg(test)]
+        check_write_fault(name)?;
         let mut temp = tempfile::NamedTempFile::new_in(&self.dir).map_err(unavailable)?;
         temp.write_all(bytes).map_err(unavailable)?;
         temp.as_file().sync_all().map_err(unavailable)?;
         temp.persist(self.dir.join(name)).map_err(unavailable)?;
-        Ok(())
+        Ok(self.synced())
     }
 
     pub(super) fn remove(&self, name: &str) -> Result<(), VaultError> {
+        orbist_trace::skip!("Vault file removal operates only on private local metadata");
+        #[cfg(test)]
+        check_remove_fault(name)?;
         #[cfg(unix)]
         let result = at::unlinkat(&self.dir, name, AtFlags::empty()).map_err(io::Error::from);
         #[cfg(not(unix))]

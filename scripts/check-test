@@ -46,6 +46,7 @@ for cmd in python3 cargo sh; do ln -s stub "$cmd"; done
 export PATH="$PWD:$PATH"
 
 cat > expected <<'CALLS'
+called python3 scripts/check_local_requests.py
 called python3 -B scripts/check-toml
 called python3 scripts/check-spec
 called python3 scripts/check-mobile
@@ -53,6 +54,7 @@ called python3 scripts/release-notes.py validate
 called python3 -m unittest scripts/release_notes_test.py
 called python3 -B -m unittest scripts/dev_watch_test.py
 called python3 -B -m unittest scripts/debug_trace_test.py
+called python3 -B -m unittest scripts/check_local_requests_test.py
 called python3 -B -m unittest discover -s evals/system1
 called python3 -B -m unittest discover -s .agents/skills/multidevice-test/tests -p test_probes_*.py
 called sh -n packaging/install/install.sh
@@ -112,6 +114,7 @@ git -C main update-ref refs/remotes/origin/main HEAD
 export HEAVY_ACTIVE=1
 "$check" --push > push
 diff -u - <(grep '^called ' push) <<'CALLS'
+called python3 scripts/check_local_requests.py
 called python3 -B scripts/check-toml
 called cargo --locked xtask no-comments
 called cargo --locked xtask trace-coverage
@@ -120,14 +123,14 @@ called cargo --locked xtask locales
 called cargo --locked xtask layout-tests
 called cargo --locked xtask verdicts
 CALLS
-grep -qx '0 of 10 checks failed.' push
+grep -qx '0 of 11 checks failed.' push
 mkdir -p main/crates/desktop/src
 printf '[package]\nname = "orbist-desktop"\n[[bin]]\nname = "orbist"\n' > main/crates/desktop/Cargo.toml
 touch main/crates/desktop/src/lib.rs
 if TRACE_STATUS=8 "$check" --push > push 2>&1; then exit 1; fi
 grep -qx 'called cargo clippy --locked -p orbist-desktop --all-targets --all-features --keep-going -- -D warnings' push
 grep -qxE 'FAIL Debug trace coverage \(exit 8\) \[[0-9]+s\]' push
-grep -qx '1 of 11 checks failed.' push
+grep -qx '1 of 12 checks failed.' push
 if FMT_STATUS=7 "$check" --push > push 2>&1; then exit 1; fi
 grep -qx 'called cargo fmt --all' push
 grep -qxE 'FAIL Rust format \(exit 7\) \[[0-9]+s\]' push

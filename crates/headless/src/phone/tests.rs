@@ -635,8 +635,17 @@ async fn offline_phone_cannot_replay_after_revocation() -> Result<(), Box<dyn st
     let (pin, _) = home.link().await;
     let device = tls::pin(&handset.certificate)?;
     assert_eq!(
-        home.local(LocalRequest::RemovePhone { device }).await,
+        home.local(LocalRequest::RemovePhone {
+            device: device.clone()
+        })
+        .await,
         LocalReply::Done
+    );
+    assert_eq!(
+        home.local(LocalRequest::RemovePhone { device }).await,
+        LocalReply::Refused {
+            reason: "unknown phone".to_owned()
+        }
     );
     refused_as(&stale.ask(queued.clone()).await, PhoneRefusal::Unpaired);
     assert!(handset.connect(home.address, &pin).await.is_err());
@@ -2519,6 +2528,8 @@ async fn advertised_phone_channels_check_grants_and_pause_durably() {
                     minutes: 60,
                     zone: "UTC".into(),
                     approved: None,
+                    placement: desktop::RulePlacement::Auto,
+                    fallback_to_auto: false,
                 },
             )
             .unwrap();
@@ -2555,6 +2566,8 @@ async fn advertised_phone_channels_check_grants_and_pause_durably() {
     );
     let rules = invoke(&mut ws, 9, "inf:automation:list", json!([])).await;
     assert_eq!(rules["value"]["rules"][0]["name"], "Morning");
+    assert_eq!(rules["value"]["rules"][0]["placement"]["kind"], "auto");
+    assert_eq!(rules["value"]["rules"][0]["fallbackToAuto"], false);
     assert!(!rules.to_string().contains("private"));
     for id in [5, 6] {
         assert_eq!(

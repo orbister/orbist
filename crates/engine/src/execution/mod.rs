@@ -52,7 +52,10 @@ mod usage;
 mod vault;
 
 pub use crate::desktop::dispatch_recovery;
-pub use actions::{ACTIONS, ActionError, act, mcp_request, reconcile_action};
+pub use actions::{
+    ACTIONS, ActionError, McpTransportError, act, mcp_executable_state, mcp_request,
+    mcp_request_checked, reconcile_action,
+};
 pub use adapters::{
     Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, mask_account_label,
     sign_ins,
@@ -94,8 +97,9 @@ pub use forge::{
     ForgeError, ForgeHost, ForgeMethod, connect_forge, forge_identity, publish, revoke_forge,
 };
 pub use gate::{
-    Authority, Consent, Refused, Request, approve, commit, held_reason, hold, perform, permit,
-    policy_revision, queue, queued, redeem, revise_policy, revoke_always, scope_of, withhold,
+    Authority, Consent, Refused, Request, approve, commit, held_reason, hold, perform, permission,
+    permit, policy_revision, queue, queued, redeem, revise_policy, revoke_always, scope_of,
+    withhold,
 };
 pub use holds::{GrantError, grant_holds, record_done, require_grant, task_trail};
 pub use hooks::{Hook, HookError, bracket, post_failures};
@@ -111,7 +115,7 @@ pub use native::{
     claude_hooks_config, codex_ask, codex_hooks_config, converse, native_launch, opencode_bridge,
     summarize_ask, system1_context, write_opencode_bridge,
 };
-pub use opener::{open_browser, open_url};
+pub use opener::{open_browser, open_folder, open_url};
 pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
 pub use pi::{pi_launch, pi_reference, prepare_pi_home};
 pub use placement::{Machine, Need, Placed, Unplaced, place};
@@ -153,7 +157,7 @@ pub use routing::{
     set_explicit_only, set_long_job, set_selection, set_terms, shortfall, telemetry, terms,
     withdraw_account,
 };
-pub(crate) use routing::{capacity_key, check_destination, held, telemetry_key};
+pub(crate) use routing::{account_preview, capacity_key, check_destination, held, telemetry_key};
 pub use scope::{
     RoleBinding, account_models, bind_role, in_scope, list_account_models, role_binding,
     set_task_project, set_use_on,

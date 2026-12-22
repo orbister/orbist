@@ -15,23 +15,34 @@
 
 - Independent reviews wait for an eligible account and recheck project access before sending a patch.
 - Delegated work uses its own project account binding. Shared accounts count each workspace run once across restarts.
+- History exports and task command outputs mask registered runtime secrets, values of environment variables with secret names, `--token=` style assignments, home folder paths, and system and provider account names.
 
 #### Features
 
 - **Recover interrupted work** — Review runs that stopped unexpectedly and choose how to continue. Checkpoint restores are protected.
+- **Reach local service features from the CLI** — `orbist --headless` adds `lesson`, `command`, `history`, `artifact`, `repositories`, `git` and `spec`. Managed runs may read lessons and run commands and record evidence for their own task; everything else needs the owner. A command grant covers one task with a run directory, and `--limit` sets how many times the same command may fail in a row. `history retain` needs `--confirm`. `artifact share` takes files from the task's project folder and refuses `.env` files and `.git`. `git` accepts ordinary subcommands on the selected repository at the revision `repositories` shows, refuses options before the subcommand and options that run other programs, and needs `--confirm` for commands that discard work.
 
 ### Desktop
 
+- The sidebar shows panel names and opens one panel at a time. Sidebar and crew collapse choices persist independently. Default text and icons are 25% larger. Previous custom sizes carry over.
+- Hold modifiers briefly to reveal matching shortcuts. Remaps update accessible names. Talk and Abandon remain reserved. Releasing Shift keeps text focus, and silence leaves a retry notice. Removed two inactive card commands.
 #### Fixes
+
+- **Saved data recovery** — Show a cause-specific title and working action for newer data (`Check for updates`), unfinished upgrades (`Try again`), and damaged data (`Restore a backup…` when a verified copy exists, otherwise `Open data folder`). Distinguish busy, missing and inaccessible data. Retry after an unclean shutdown. Never reopen newer, half-upgraded or damaged data on its own; wait for the chosen action. Compare file ages and record counts, require pairing again after restore, preserve the original in `backups/`, offer read-only export when records remain readable, and keep technical details under a collapsible **Details** section with Copy.
+- Review before merge preserves a hold until the next check. PR file lists at the 100-file limit show as partial when the total is unknown.
+- Merge cards show only recorded delivery facts for each revision (`Files` capped with `and N more` and binary counts, `Lines`, `Checks` with separate passed/failed/pending/skipped/cancelled/unknown counts and failed check names, `Target` from PR base in PR mode or local branch in local merge, `Revision`, `Commit author`, `Reviewer`), show `Not reported` or `No checks` for missing data, display hold reasons prominently above actions while demoting `Merge` from primary, never inflate checks with `git diff --check`, omit the risk radar until live data produces it, omit before/after unless two real images decode, rename the after-merge strip button to `Copy command`, preserve other cards when a release read fails, and cache decoded viewer images by `(path, mtime, len)` with symlink containment or show `Preview not available · Open file` (#348).
 
 - **Named themes now apply their real palettes** — Tokyo Night, Dracula and Catppuccin Mocha each apply distinct surface, text, accent and hairline colors across the app instead of falling back to Dark. Theme preview tiles read from the same palette table. (#322)
 - **“Make my own” opens an inline theme builder** — Edit base colors with a live preview and WCAG AA contrast checks, save custom themes to `~/Orbist/themes/<name>.toml`, reload changes without restarting, fall back to Dark on invalid files and show a clear notice when asking a crewmate without an account. (#322)
 - Keyboard settings name shortcut conflicts and let you reassign a key or test it safely. Panels previews changes on this computer and adapts to narrow windows.
 - Settings search, automation tabs, draft status, conditions and weekday labels follow the selected language.
 - **Show composer placement labels** — The Device, Cloud · Claude and Cloud · Codex placement buttons above the composer now display their visible labels with the selected choice highlighted in the accent colour, wrap cleanly for longer translations and reveal the provider sandbox summary without overlapping crew badges or the composer.
+- **Show Devices scope per setting and verify receipts** — Settings keeps shared rows visible and places computer settings and overrides in an “On <computer>” group with an anchored header picker (no title-bar picker) and Reset to shared. Pending machine settings wait for an exact installation receipt before clearing. Harness and Account choose the next launch on every harness and Environment sets the Codex sandbox mode; a launch waits only while a setting it reads is pending on its device and otherwise runs elsewhere. Applied values take effect from the next run, the same editor's repeat edit replaces the pending value, devices that drift ahead or lose their settings are brought back in step at connect, old devices ask to be updated and failed installs offer Retry. Credential, Skill and Version stay saved but are no longer offered until a launch uses them (#385), and the standalone harness homes switch is gone. Test connectivity checks the selected peer. Device removal starts with a review, disables Confirm with the blocker's reason and says what is kept, and Resume preserves the previous concurrency limit.
 
 #### Features
 
+- **Automation unsaved drafts, placement and dry-run simulation** — `New automation` (`N`) opens an unsaved draft editor with Name focused and discard confirmation. Rules support `Auto` vs `Pinned` computer/agent placement with optional fallback to the project target or Auto (reusing `fleet::place` and enforcing rule pin → project pin → Auto precedence, Pause holds, Explicit-only pins, and removed-computer holds). Automation leads with upcoming & failed runs, warns on invalid schedules, simulates rules without side effects, and lets you retry held occurrences without losing their history. Only the latest waiting occurrence can start on reconnect. Phones show the selected target.
+- **Review missed notifications** — Press Alt+T to focus the stack or open the title-bar bell for recent events. Closing a notification keeps unsent work and service recovery available.
 - **Skills replace Runbooks with safe dry-run previews** — Runbooks migrate once into skills preserving enabled states (keeping legacy records readable for older peers). View, copy (with duplicate notice instead of a role refusal), create, edit, delete, validate, dry-run preview steps without side effects, and open the skills folder without needing a connected account.
 - **Project readiness validation** — Settings → Projects shows readiness inline, validates folder/repository/account/cap/computer health with one-click recovery actions, and isolates unsaved drafts per project.
 - **Preview and restore appearance defaults** — Settings → Appearance expands the live preview and adds a reversible Restore defaults button that keeps language and sound settings intact. (#296)
@@ -116,6 +127,10 @@
 - **Review and revoke Always grants** — See the approval policy that applies and revoke grants you no longer want.
 
 ### Settings
+
+- Secrets shows a closed padlock while locked and translates usage details. Integrations keeps actions together at larger text sizes and translates built-in permissions.
+- Integrations distinguishes configured MCP commands from missing executables and offers connection checks and recovery.
+- Secrets shows local availability and asks for confirmation before replacing a credential. Locked storage hides credential actions. Replacing a key verifies the new keyring entry before switching, and End access refuses protected or changed references. Adding a duplicate name no longer replaces the saved value.
 
 #### Features
 

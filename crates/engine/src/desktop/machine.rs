@@ -496,10 +496,24 @@ pub fn device_layers(
                     applied_revision: format!("rev {}", config.applied),
                     pending: config.pending(),
                     conflict: None,
+                    saved_only: false,
+                    honoured_by: None,
                 },
             )
         })
         .collect())
+}
+
+pub(super) fn rule_blocked(home: &Coordinator, node: &NodeKey) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only admission for a new task with default resource demand");
+    let reading = crate::journal::get(home, &execution::telemetry_key(node))?.unwrap_or_default();
+    Ok(reason(
+        &device_capacity(home, node)?,
+        &reading,
+        &execution::Demand::default(),
+        utc_hour(),
+    )
+    .is_some())
 }
 
 pub(super) fn worker_blocked(

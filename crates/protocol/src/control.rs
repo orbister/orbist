@@ -7,7 +7,9 @@ pub const DEVICE_CONTROL: &str = "device-control";
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum DeviceControl {
     Restart,
+    Probe,
     Configure { values: Values },
+    Machine { values: MachineValues },
     SignInCodex,
     Update { version: String },
     Reclaim { target: u64 },
@@ -18,6 +20,34 @@ pub enum DeviceControl {
 pub struct ControlOrder {
     pub id: u64,
     pub action: DeviceControl,
+}
+
+pub const PROBE: &str = "device-probe-v1";
+pub const PROBE_BIT: u64 = 1 << 61;
+pub const MACHINE_SETTINGS: &str = "machine-settings-v1";
+pub const MACHINE_BIT: u64 = 1 << 62;
+pub type MachineValues = std::collections::BTreeMap<String, String>;
+
+#[must_use]
+pub fn valid_machine_values(values: &MachineValues) -> bool {
+    orbist_trace::skip!("Allow only bounded machine references and sandbox modes on the wire");
+    !values.is_empty()
+        && values.iter().all(|(key, value)| {
+            !value.is_empty()
+                && value.len() <= 256
+                && value
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"._-:/@+".contains(&c))
+                && match key.as_str() {
+                    "Harness" | "Account" | "Skill" | "Version" => true,
+                    "Credential" => {
+                        value.starts_with("vault://")
+                            || matches!(value.as_str(), "system" | "keyring" | "default")
+                    }
+                    "Environment" => !value.to_ascii_lowercase().contains("danger-full-access"),
+                    _ => false,
+                }
+        })
 }
 
 pub const SETTINGS: &str = "device-settings-v3";

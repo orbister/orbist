@@ -24,7 +24,8 @@ pub fn scrim() -> gpui::Div {
         .justify_center()
 }
 
-fn hints() -> gpui::Div {
+fn hints(shell: &Shell) -> gpui::Div {
+    orbist_trace::skip!("Search footer uses the effective bindings");
     let hint = |keys: String, text: &'static str| {
         div()
             .flex()
@@ -47,8 +48,8 @@ fn hints() -> gpui::Div {
         .border_t_1()
         .border_color(theme::hairline())
         .child(hint("↑ ↓".to_owned(), "move"))
-        .child(hint(Command::Open.keycap(), "open"))
-        .child(hint(Command::Dismiss.keycap(), "close"))
+        .child(hint(shell.keymap.keycap(Command::Open), "open"))
+        .child(hint(shell.keymap.keycap(Command::Dismiss), "close"))
         .child(
             div()
                 .flex_1()
@@ -60,10 +61,11 @@ fn hints() -> gpui::Div {
 }
 
 fn split_keys(keys: &str) -> gpui::Div {
+    orbist_trace::skip!("Command results always display the full combination");
     div().flex().gap(px(3.0)).children(
         keys.split('+')
             .filter(|key| !key.is_empty())
-            .map(|key| keycap(key.to_owned())),
+            .map(|key| super::common::full_keycap(key.to_owned())),
     )
 }
 
@@ -163,6 +165,7 @@ fn results(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> 
 }
 
 pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Window presentation only, shortcut and layout preferences stay local");
     let panel = control("search-panel", Role::Dialog, tr!("Search"))
         .w(px(640.0))
         .mt(px(96.0))
@@ -191,13 +194,14 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                         .child(Input::new(&shell.query).appearance(false)),
                 )
                 .child(
-                    button("close-search", Command::Dismiss.accessible_label())
+                    button("close-search", shell.keymap.label(Command::Dismiss))
                         .p(px(4.0))
-                        .child(keycap(Command::Dismiss.keycap()))
+                        .child(icon("close", 14.0, theme::muted()))
+                        .child(keycap(shell.keymap.keycap(Command::Dismiss)))
                         .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
                 ),
         )
         .child(results(shell, cx))
-        .child(hints());
+        .child(hints(shell));
     scrim().child(panel).into_any_element()
 }

@@ -83,12 +83,12 @@ SUITES = {
             i06_consent i09_diagnostics live_run n02_enrollment n03_system1 n06_recovery n07_routing
             n10_personal_cloud r01_reuse shell view_model headless_flag i02_brand i02_language i02_tray
             i04_delivery i07_devices live live_devices live_heavy n01_desktop n02_fleet n04_context n06_service_loss n07_system1
-            n12_personal_cloud session theme visual_states i01_delegation i02_cards i02_locales
-            i03_accounts i05_tools i08_compatibility icons live_cloud n01_remote n03_configuration
+            n12_personal_cloud session theme visual_states i01_delegation i02_cards i02_locales notification_layout notification_burst notification_timing notification_review notification_hold notification_recovery notification_overlays
+            i03_accounts i05_tools i08_compatibility icons integrations_302 live_cloud merge_card merge_card_live n01_remote n03_configuration
             n05_failover n06_window n09_personal_cloud packaged settings_boards settings_hierarchy verdict_fixes j12_walk
         """,
         "orbist-headless": """
-            lib:orbist_headless bin:orbist-headless context_api enrollment fleet_status inherited_home
+            lib:orbist_headless bin:orbist-headless context_api enrollment feature_cli fleet_status inherited_home
             n02_enrollment n02_personal_cloud remote debug_trace i06_system1 local_api mcp
             n03_personal_cloud n03_system1 n06_recovery n07_system1 n10_production_cloud phone
             proxy_isolation rollout settings_api update

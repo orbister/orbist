@@ -4,7 +4,6 @@ use common::{assert_seen, click, open_settings, show_settings};
 use gpui::TestAppContext;
 use orbist_desktop::deck::CardSize;
 use orbist_desktop::fixture::FixtureWorkspace;
-use orbist_desktop::locale;
 use orbist_desktop::model::Workspace;
 use orbist_desktop::pages::SettingsTab;
 use orbist_desktop::theme;
@@ -340,8 +339,9 @@ fn confirm_before_retry_controls_restart_prompt(cx: &mut TestAppContext) {
 fn assert_dictation_rows_fit(
     cx: &mut gpui::VisualTestContext,
     general_column: gpui::Bounds<gpui::Pixels>,
+    font_scale: f32,
 ) {
-    let single_line_dictation = gpui::px(14.0 * 1.5 * 1.8);
+    let single_line_dictation = gpui::px(14.0 * font_scale * 1.8);
     let mut input_row_height = gpui::px(0.0);
     for index in 0..3 {
         let row_sel: &'static str = Box::leak(format!("dictation-row-{index}").into_boxed_str());
@@ -391,6 +391,7 @@ fn assert_dictation_rows_fit(
 
 #[gpui::test]
 fn appearance_and_general_fit_long_locale_and_150_scale(cx: &mut TestAppContext) {
+    let _locale = common::LocaleGuard::choose("Deutsch");
     let workspace = FixtureWorkspace::crowded();
     let mut appearance = workspace.sources().appearance();
     "Deutsch".clone_into(&mut appearance.language);
@@ -415,7 +416,8 @@ fn appearance_and_general_fit_long_locale_and_150_scale(cx: &mut TestAppContext)
         undo.left() >= column.left() && undo.right() <= column.right(),
         "undo button overflows settings column: undo={undo:?} column={column:?}"
     );
-    let single_line_button = gpui::px(12.5 * 1.5 * 1.8 + 10.0);
+    let font_scale = cx.update(|window, _| f32::from(window.rem_size()) / 16.0);
+    let single_line_button = gpui::px(12.5 * font_scale * 1.8 + 10.0);
     assert!(
         undo.size.height <= single_line_button,
         "undo button wrapped onto multiple lines at 150% German: {undo:?} (max {single_line_button:?})"
@@ -425,7 +427,7 @@ fn appearance_and_general_fit_long_locale_and_150_scale(cx: &mut TestAppContext)
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let general_column = cx.debug_bounds("settings-column").expect("general column");
     assert!(general_column.size.width > gpui::px(0.0));
-    assert_dictation_rows_fit(cx, general_column);
+    assert_dictation_rows_fit(cx, general_column, font_scale);
 
     let duration_label = cx
         .debug_bounds("working-files-duration-label")
@@ -433,7 +435,7 @@ fn appearance_and_general_fit_long_locale_and_150_scale(cx: &mut TestAppContext)
     let segmented = cx
         .debug_bounds("working-files-duration-segmented")
         .expect("working-files-duration-segmented");
-    let single_line_duration = gpui::px(14.0 * 1.5 * 1.8);
+    let single_line_duration = gpui::px(14.0 * font_scale * 1.8);
     assert!(
         duration_label.left() >= general_column.left()
             && duration_label.right() <= general_column.right()
@@ -449,6 +451,6 @@ fn appearance_and_general_fit_long_locale_and_150_scale(cx: &mut TestAppContext)
         "redundant retention value should not render beside the segmented control"
     );
 
-    locale::choose("English");
+    drop(_locale);
     theme::set_light(false);
 }

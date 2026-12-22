@@ -70,6 +70,8 @@ pub enum RegistryError {
     #[error("git failed: {0}")]
     Git(String),
     #[error(transparent)]
+    GitRefused(#[from] orbist_policy::GitRefusal),
+    #[error(transparent)]
     Refused(#[from] Refusal),
     #[error(transparent)]
     Journal(#[from] ReplicaError),
@@ -100,7 +102,11 @@ fn forget(home: &mut Coordinator, id: ProjectId) -> Result<(), RegistryError> {
 }
 
 fn git(directory: &Path, arguments: &[&str]) -> Result<String, RegistryError> {
+    orbist_trace::skip!("Git output and arguments stay private; run_git records the outcome");
     let output = Command::new("git")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env("GIT_TERMINAL_PROMPT", "0")
         .arg("-C")
         .arg(directory)
         .args(arguments)
@@ -516,10 +522,20 @@ pub fn git_target(home: &Coordinator, id: ProjectId) -> Result<GitTarget, Regist
         .ok_or(RegistryError::NoRepository)
 }
 
+pub fn repositories(
+    home: &Coordinator,
+    id: ProjectId,
+) -> Result<(Vec<PathBuf>, Option<GitTarget>), RegistryError> {
+    orbist_trace::skip!("Read-only listing of a project's repositories and selection");
+    let registration = load(home, id)?;
+    Ok((registration.repositories, registration.selection.target(id)))
+}
+
 pub fn run_git(
     home: &Coordinator,
     target: GitTarget,
     arguments: &[&str],
+    confirmed: bool,
 ) -> Result<String, RegistryError> {
     let registration = load(home, target.project)?;
     if registration.selection.target(target.project) != Some(target) {
@@ -529,6 +545,19 @@ pub fn run_git(
         .ok()
         .and_then(|index| registration.repositories.get(index))
         .ok_or(RegistryError::NoRepository)?;
+    let effect = orbist_policy::classify_git(arguments).inspect_err(|_| {
+        orbist_trace::event!("git.refused", "reason": "arguments");
+    })?;
+    let changes = effect == orbist_policy::GitEffect::OverChanges
+        && !git(
+            repository,
+            &["status", "--porcelain", "--untracked-files=no"],
+        )?
+        .is_empty();
+    orbist_policy::admit_git(arguments, changes, confirmed).inspect_err(|_| {
+        orbist_trace::event!("git.refused", "reason": "unconfirmed");
+    })?;
+    orbist_trace::event!("git.ran", "confirmed": confirmed);
     git(repository, arguments)
 }
 

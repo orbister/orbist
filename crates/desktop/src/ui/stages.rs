@@ -1,8 +1,9 @@
 use std::f32::consts::TAU;
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
-    StatefulInteractiveElement, Styled, canvas, div, prelude::FluentBuilder, px, relative,
+    AnyElement, Context, InteractiveElement, IntoElement, ObjectFit, ParentElement, Role,
+    SharedString, StatefulInteractiveElement, Styled, StyledImage, canvas, div, img,
+    prelude::FluentBuilder, px, relative,
 };
 
 use super::boards::popup;
@@ -14,7 +15,7 @@ use super::views::{crew, group_count};
 use super::{Frame, Shell};
 use crate::card::StepState;
 use crate::cues::Cue;
-use crate::keys::{Command, keycap_for, labelled, primary_keystroke};
+use crate::keys::{Command, labelled};
 use crate::model::{CrewState, Crewmate};
 use crate::pages::{Intent, SettingsTab};
 use crate::session::{Overlay, Stage};
@@ -27,10 +28,12 @@ const TABS: [&str; 7] = [
     "Info", "Timeline", "Cards", "Files", "Activity", "Crewmate", "Browser",
 ];
 
-fn close(cx: &mut Context<Shell>) -> AnyElement {
-    button("close-stage", Command::Dismiss.accessible_label())
+fn close(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render stage close button using the current Dismiss binding");
+    button("close-stage", shell.keymap.label(Command::Dismiss))
         .p(px(4.0))
         .child(icon("close", 14.0, theme::muted()))
+        .child(keycap(shell.keymap.keycap(Command::Dismiss)))
         .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)))
         .into_any_element()
 }
@@ -317,6 +320,7 @@ fn view_tabs(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -> An
 }
 
 fn board_header(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render task board header without mutating workspace state");
     let total = members.len();
     div()
         .flex()
@@ -353,7 +357,7 @@ fn board_header(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) ->
                         )
                         .child(keycap("/")),
                 )
-                .child(close(cx)),
+                .child(close(shell, cx)),
         )
         .child(tag_row(shell, members, cx))
         .child(view_tabs(shell, members, cx))
@@ -642,7 +646,7 @@ fn record_head(
         )
         .child(state_pill(crew))
         .child(expand(shell, cx))
-        .child(close(cx))
+        .child(close(shell, cx))
         .into_any_element();
     let key = crew.key.clone();
     let tabs = TABS.into_iter().enumerate().map(|(index, name)| {
@@ -1127,7 +1131,7 @@ pub fn record(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
             div()
                 .child(tr!("This task is no longer here."))
                 .into_any_element(),
-            close(cx),
+            close(shell, cx),
         ]);
     };
     let tab = shell.views.record_tab;
@@ -1185,15 +1189,18 @@ pub fn record(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
                     )),
             )
             .child(
-                button("record-action", labelled(action, &Command::Open.keycap()))
-                    .h(px(30.0))
-                    .text_size(size_of(12.5))
-                    .px(px(12.0))
-                    .border_1()
-                    .border_color(theme::accent())
-                    .bg(theme::accent_wash())
-                    .child(action)
-                    .child(keycap(Command::Open.keycap())),
+                button(
+                    "record-action",
+                    labelled(action, &shell.keymap.keycap(Command::Open)),
+                )
+                .h(px(30.0))
+                .text_size(size_of(12.5))
+                .px(px(12.0))
+                .border_1()
+                .border_color(theme::accent())
+                .bg(theme::accent_wash())
+                .child(action)
+                .child(keycap(shell.keymap.keycap(Command::Open))),
             )
             .into_any_element(),
     );
@@ -1434,7 +1441,8 @@ fn more(open: bool, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
-fn browser_chrome(held: bool, menu: bool, cx: &mut Context<Shell>) -> AnyElement {
+fn browser_chrome(shell: &Shell, held: bool, menu: bool, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Pure render of browser chrome toolbar with live shortcut keycap");
     let control_label = if held {
         tr!("Return control")
     } else {
@@ -1474,7 +1482,7 @@ fn browser_chrome(held: bool, menu: bool, cx: &mut Context<Shell>) -> AnyElement
                     .child(tr!("Not secure")),
             )
             .child(div().flex_1())
-            .child(keycap(keycap_for(&primary_keystroke("l")))),
+            .child(keycap(shell.keymap.keycap(Command::MainMessage))),
         )
         .child(
             tool(control_label, "pointer", tint).on_click(cx.listener(|shell, _, _, cx| {
@@ -1499,10 +1507,14 @@ pub fn browser(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .or_else(|| members.first());
     let mut parts = match worker {
         Some(crew) => record_head(shell, crew, BROWSER_TAB, tr!("Built-in browser"), cx),
-        None => vec![title(tr!("Browser"), tr!("Built-in browser")), close(cx)],
+        None => vec![
+            title(tr!("Browser"), tr!("Built-in browser")),
+            close(shell, cx),
+        ],
     };
     let held = shell.views.browser_control;
     parts.push(browser_chrome(
+        shell,
         held,
         shell.pages.menu.as_deref() == Some(MORE),
         cx,
@@ -1542,7 +1554,10 @@ pub fn browser(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             .child(
                 button(
                     "browser-return",
-                    labelled(tr!("Back to the card"), &Command::Dismiss.keycap()),
+                    labelled(
+                        tr!("Back to the card"),
+                        &shell.keymap.keycap(Command::Dismiss),
+                    ),
                 )
                 .h(px(30.0))
                 .px(px(12.0))
@@ -1552,7 +1567,7 @@ pub fn browser(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .gap(px(6.0))
                 .child(icon("prev", 12.0, theme::muted()))
                 .child(tr!("Back to the card"))
-                .child(keycap(Command::Dismiss.keycap()))
+                .child(keycap(shell.keymap.keycap(Command::Dismiss)))
                 .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
             )
             .child(
@@ -1867,6 +1882,7 @@ fn inspector_numbers(
 }
 
 fn inspector(
+    shell: &Shell,
     name: &str,
     purpose: &str,
     members: &[Crewmate],
@@ -1936,7 +1952,7 @@ fn inspector(
         .child(
             button(
                 "ask-about",
-                labelled(tr!("Ask about this"), &keycap_for("enter")),
+                labelled(tr!("Ask about this"), &shell.keymap.keycap(Command::Open)),
             )
             .h(px(32.0))
             .text_size(size_of(12.5))
@@ -1944,7 +1960,7 @@ fn inspector(
             .border_color(theme::accent())
             .bg(theme::accent_wash())
             .child(tr!("Ask about this"))
-            .child(keycap(keycap_for("enter"))),
+            .child(keycap(shell.keymap.keycap(Command::Open))),
         )
         .into_any_element()
 }
@@ -2071,7 +2087,7 @@ pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .child(icon("folder", 13.0, theme::muted()))
                 .child(icon("chevron-down", 12.0, theme::muted())),
         )
-        .child(close(cx))
+        .child(close(shell, cx))
         .into_any_element();
     let body = div()
         .flex_1()
@@ -2079,6 +2095,7 @@ pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .flex()
         .child(graph_side(&purpose, &members, &shown_nodes))
         .child(inspector(
+            shell,
             &name,
             &purpose,
             &members,
@@ -2090,138 +2107,72 @@ pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     frame(vec![header, body])
 }
 
-fn wire_bar(width: f32, height: f32) -> gpui::Div {
+fn preview_fallback(path: Option<std::path::PathBuf>, cx: &mut Context<Shell>) -> gpui::Div {
+    orbist_trace::skip!("Shows explicit unavailable fallback when an image cannot be decoded");
+    let open = path.map(|path| {
+        button("viewer-open-file", tr!("Open file"))
+            .h(px(30.0))
+            .px(px(12.0))
+            .border_1()
+            .border_color(theme::hairline_strong())
+            .text_size(size_of(12.5))
+            .child(tr!("Open file"))
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                if let Err(error) = crate::picture_viewer::open_file(&path) {
+                    shell.set_notice(Some(error), cx);
+                }
+            }))
+    });
     div()
-        .w(px(width))
-        .h(px(height))
-        .rounded_full()
-        .bg(theme::hairline())
-}
-
-fn wire_button(width: f32, edge: gpui::Hsla) -> gpui::Div {
-    div()
-        .w(px(width))
-        .h(px(30.0))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(edge)
-}
-
-fn wire_window() -> gpui::Div {
-    orbist_trace::skip!("Static preview illustration");
-    let rows = [
-        (tr!("Contract version matches"), tr!("ok"), theme::accent()),
-        (tr!("Notes list every change"), tr!("ok"), theme::accent()),
-        (
-            tr!("Signing material untouched"),
-            tr!("ok"),
-            theme::accent(),
-        ),
-        (tr!("Docs page named"), tr!("1 left"), theme::ember()),
-    ];
-    let header = div()
+        .size_full()
         .flex()
+        .flex_col()
         .items_center()
+        .justify_center()
         .gap(px(10.0))
-        .h(px(36.0))
-        .px(px(14.0))
-        .border_b_1()
-        .border_color(theme::hairline())
         .child(
-            div()
-                .size(px(11.0))
-                .rounded(px(3.0))
-                .border_1()
-                .border_color(theme::accent()),
+            control(
+                "preview-unavailable",
+                Role::Label,
+                tr!("Preview not available"),
+            )
+            .text_size(size_of(13.5))
+            .text_color(theme::muted())
+            .child(tr!("Preview not available")),
         )
-        .child(wire_bar(70.0, 7.0))
-        .child(div().flex_1())
-        .child(wire_bar(40.0, 7.0));
-    let card = div()
-        .w(relative(0.68))
-        .flex()
-        .flex_col()
-        .gap(px(12.0))
-        .p(px(24.0))
-        .rounded(px(14.0))
-        .border_1()
-        .border_color(theme::hairline_strong())
-        .bg(theme::raised())
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(14.0))
-                .child(
-                    div()
-                        .size(px(40.0))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(theme::accent())
-                        .bg(theme::accent().opacity(0.14)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.0))
-                        .child(wire_bar(260.0, 12.0))
-                        .child(wire_bar(140.0, 7.0)),
-                ),
-        )
-        .children(rows.into_iter().map(|(row, value, color)| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .px(px(12.0))
-                .py(px(8.0))
-                .rounded(px(8.0))
-                .bg(theme::surface())
-                .child(div().size(px(9.0)).rounded_full().bg(color))
-                .child(mono(row, 12.0).flex_1().text_color(theme::muted()))
-                .child(mono(value, 11.0).text_color(theme::quiet()))
-        }))
-        .child(
-            div()
-                .flex()
-                .justify_end()
-                .gap(px(8.0))
-                .child(wire_button(90.0, theme::hairline_strong()))
-                .child(wire_button(110.0, theme::accent()).bg(theme::accent().opacity(0.14))),
-        );
-    div()
-        .w(relative(0.78))
-        .rounded(px(10.0))
-        .border_1()
-        .border_color(theme::hairline_strong())
-        .bg(theme::void())
-        .flex()
-        .flex_col()
-        .child(header)
-        .child(div().flex().justify_center().py(px(40.0)).child(card))
+        .children(open)
 }
 
-fn picture(name: &str) -> gpui::Div {
-    let body = if std::path::Path::new(name)
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
-    {
-        wire_window()
+fn picture(
+    decoded: Option<&crate::picture_viewer::DecodedImage>,
+    path: Option<std::path::PathBuf>,
+    zoom: u16,
+    cx: &mut Context<Shell>,
+) -> gpui::Div {
+    orbist_trace::skip!("Renders decoded image pixels or an explicit fallback");
+    let Some(decoded) = decoded else {
+        return preview_fallback(path, cx);
+    };
+    let element = if zoom == 0 {
+        img(decoded.render.clone())
+            .size_full()
+            .object_fit(ObjectFit::Contain)
     } else {
-        div()
-            .w(relative(0.6))
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .children([0.9, 0.7, 0.8, 0.4, 0.6].map(skeleton))
+        let factor = f32::from(zoom) / 100.0;
+        let width = f32::from(u16::try_from(decoded.width).unwrap_or(u16::MAX)) * factor;
+        let height = f32::from(u16::try_from(decoded.height).unwrap_or(u16::MAX)) * factor;
+        img(decoded.render.clone())
+            .w(px(width))
+            .h(px(height))
+            .flex_none()
     };
     div()
         .size_full()
         .flex()
         .items_center()
         .justify_center()
-        .child(body)
+        .overflow_hidden()
+        .child(element)
 }
 
 fn viewer_button(
@@ -2241,48 +2192,79 @@ fn viewer_button(
         .children(cap.map(|cap| keycap(cap.to_owned())))
 }
 
+fn viewer_zoom_controls(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    orbist_trace::skip!("Pure layout builder for picture viewer zoom controls");
+    let zoom_label = if shell.zoom == 0 {
+        tr!("Fit").to_owned()
+    } else {
+        format!("{}%", shell.zoom)
+    };
+    let zoom_spoken = if shell.zoom == 0 {
+        tr!("Zoom fit").to_owned()
+    } else {
+        tr!("Zoom {a0}%", a0 = shell.zoom)
+    };
+    let zoom_by = |delta: i16| {
+        cx.listener(move |shell, _, _, cx| {
+            let current = if shell.zoom == 0 { 100 } else { shell.zoom };
+            shell.zoom = current.saturating_add_signed(delta).clamp(25, 400);
+            cx.notify();
+        })
+    };
+    let set_zoom = |target: u16| {
+        cx.listener(move |shell, _, _, cx| {
+            shell.zoom = target;
+            cx.notify();
+        })
+    };
+    vec![
+        control("zoom", Role::Label, zoom_spoken)
+            .child(mono(zoom_label, 12.0))
+            .into_any_element(),
+        viewer_button(tr!("Zoom out, -").to_owned(), "−", None, None)
+            .on_click(zoom_by(-25))
+            .into_any_element(),
+        viewer_button(tr!("Zoom in, +").to_owned(), "+", None, None)
+            .on_click(zoom_by(25))
+            .into_any_element(),
+        viewer_button(tr!("Zoom").to_owned(), tr!("Zoom"), Some("zoom"), None)
+            .on_click(cx.listener(|shell, _, _, cx| {
+                shell.zoom = if shell.zoom > 100 { 100 } else { 200 };
+                cx.notify();
+            }))
+            .into_any_element(),
+        viewer_button(
+            labelled(tr!("Fit"), "0"),
+            tr!("Fit"),
+            Some("max"),
+            Some("0"),
+        )
+        .on_click(set_zoom(0))
+        .into_any_element(),
+        viewer_button(
+            labelled(tr!("Actual size"), "1"),
+            tr!("Actual size"),
+            Some("actual"),
+            Some("1"),
+        )
+        .on_click(set_zoom(100))
+        .into_any_element(),
+    ]
+}
+
 fn viewer_top(
     shell: &Shell,
     index: usize,
     total: usize,
     name: &str,
     from: &str,
+    dimensions: Option<(u32, u32)>,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
-    let zoom = tr!("Zoom {a0}%", a0 = shell.zoom);
-    let zoom_by = |delta: i16| {
-        cx.listener(move |shell, _, _, cx| {
-            shell.zoom = if delta == 0 {
-                100
-            } else {
-                shell.zoom.saturating_add_signed(delta).clamp(25, 400)
-            };
-            cx.notify();
-        })
-    };
-    let zoom_out =
-        viewer_button(tr!("Zoom out, -").to_owned(), "−", None, None).on_click(zoom_by(-25));
-    let zoom_in =
-        viewer_button(tr!("Zoom in, +").to_owned(), "+", None, None).on_click(zoom_by(25));
-    let fit = viewer_button(
-        labelled(tr!("Fit"), "0"),
-        tr!("Fit"),
-        Some("max"),
-        Some("0"),
-    )
-    .on_click(zoom_by(0));
-    let actual = viewer_button(
-        labelled(tr!("Actual size"), "1"),
-        tr!("Actual size"),
-        Some("actual"),
-        Some("1"),
-    )
-    .on_click(zoom_by(0));
-    let zoom_toggle = viewer_button(tr!("Zoom").to_owned(), tr!("Zoom"), Some("zoom"), None)
-        .on_click(cx.listener(|shell, _, _, cx| {
-            shell.zoom = if shell.zoom > 100 { 100 } else { 200 };
-            cx.notify();
-        }));
+    orbist_trace::skip!("Pure layout builder for the picture viewer toolbar");
+    let details = dimensions
+        .map(|(w, h)| format!("{w} × {h}"))
+        .or_else(|| shell.workspace.picture_details(name));
     div()
         .flex()
         .items_center()
@@ -2296,12 +2278,10 @@ fn viewer_top(
                 .text_size(size_of(14.0))
                 .child(name.to_owned()),
         )
-        .children(
-            shell
-                .workspace
-                .picture_details(name)
-                .map(|details| mono(details, 11.0).text_color(theme::quiet())),
-        )
+        .children(details.map(|details| {
+            control("picture-dimensions", Role::Label, details.clone())
+                .child(mono(details, 11.0).text_color(theme::quiet()))
+        }))
         .child(
             mono(format!("{} / {}", index + 1, total), 11.0)
                 .px(px(8.0))
@@ -2321,22 +2301,18 @@ fn viewer_top(
             .child(tr!("From card {from}", from = from)),
         )
         .child(div().flex_1())
-        .child(control("zoom", Role::Label, zoom).child(mono(format!("{}%", shell.zoom), 12.0)))
-        .child(zoom_out)
-        .child(zoom_in)
-        .child(zoom_toggle)
-        .child(fit)
-        .child(actual)
-        .child(
+        .children(viewer_zoom_controls(shell, cx))
+        .child({
+            let save_cap = shell.keymap.keycap(Command::Save);
             viewer_button(
-                labelled(tr!("Save"), &keycap_for(&primary_keystroke("s"))),
+                labelled(tr!("Save"), &save_cap),
                 tr!("Save"),
                 Some("download"),
-                Some(&keycap_for(&primary_keystroke("s"))),
+                Some(&save_cap),
             )
-            .on_click(cx.listener(|shell, _, _, cx| shell.save_viewed(cx))),
-        )
-        .child(close(cx))
+            .on_click(cx.listener(|shell, _, _, cx| shell.save_viewed(cx)))
+        })
+        .child(close(shell, cx))
         .into_any_element()
 }
 
@@ -2346,6 +2322,7 @@ fn strip_item(
     file: &str,
     cx: &mut Context<Shell>,
 ) -> gpui::Stateful<gpui::Div> {
+    orbist_trace::skip!("Pure layout builder for an artifact viewer strip thumbnail");
     button(("strip", position), tr!("Show {file}", file = file))
         .flex_col()
         .gap(px(5.0))
@@ -2358,15 +2335,7 @@ fn strip_item(
         } else {
             theme::hairline()
         })
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .child(skeleton(0.5))
-                .child(skeleton(0.9)),
-        )
+        .child(icon("doc", 16.0, theme::quiet()))
         .child(mono(file.to_owned(), 10.0).text_color(theme::quiet()))
         .on_click(cx.listener(move |shell, _, window, cx| {
             shell.show_stage(Stage::Viewer(position), window, cx);
@@ -2390,6 +2359,26 @@ fn viewer_arrow(
         .bg(theme::raised())
         .child(icon(glyph, 16.0, theme::text()))
         .on_click(cx.listener(move |shell, _, window, cx| shell.move_item(delta, window, cx)))
+}
+
+fn viewer_legend() -> gpui::Div {
+    orbist_trace::skip!("Pure layout builder for picture viewer keyboard legend");
+    let legend =
+        [("← →", "pictures"), ("+ -", "zoom"), (tr!("Esc"), "close")].map(|(cap, what)| {
+            div()
+                .flex()
+                .gap(px(6.0))
+                .text_size(size_of(11.5))
+                .text_color(theme::quiet())
+                .child(keycap(cap))
+                .child(what)
+        });
+    div()
+        .flex()
+        .justify_center()
+        .gap(px(16.0))
+        .py(px(10.0))
+        .children(legend)
 }
 
 pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElement {
@@ -2421,7 +2410,14 @@ pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElemen
             a1 = files.len()
         )
     };
-    let top = viewer_top(shell, index, files.len(), &name, &from, cx);
+    let path = (!missing && !name.is_empty())
+        .then(|| shell.workspace.artifact_path(shell.session.active(), &name))
+        .flatten();
+    let decoded = path
+        .as_deref()
+        .and_then(|file| crate::picture_viewer::decode_image_file(file).ok());
+    let dimensions = decoded.as_ref().map(|image| (image.width, image.height));
+    let top = viewer_top(shell, index, files.len(), &name, &from, dimensions, cx);
     let previous = viewer_arrow("previous-picture", tr!("Previous picture"), "prev", -1, cx);
     let next = viewer_arrow("next-picture", tr!("Next picture"), "next", 1, cx);
     let shown = if missing {
@@ -2433,7 +2429,7 @@ pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElemen
             .text_color(theme::muted())
             .child(label.clone())
     } else {
-        picture(&name)
+        picture(decoded.as_ref(), path, shell.zoom, cx)
     };
     let stage = div()
         .flex_1()
@@ -2457,16 +2453,6 @@ pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElemen
         .enumerate()
         .map(|(position, file)| strip_item(position, index, file, cx))
         .collect();
-    let legend =
-        [("← →", "pictures"), ("+ -", "zoom"), (tr!("Esc"), "close")].map(|(cap, what)| {
-            div()
-                .flex()
-                .gap(px(6.0))
-                .text_size(size_of(11.5))
-                .text_color(theme::quiet())
-                .child(keycap(cap))
-                .child(what)
-        });
     div()
         .id("viewer")
         .absolute()
@@ -2480,14 +2466,7 @@ pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElemen
         .child(top)
         .child(stage)
         .child(div().flex().justify_center().gap(px(8.0)).children(strip))
-        .child(
-            div()
-                .flex()
-                .justify_center()
-                .gap(px(16.0))
-                .py(px(10.0))
-                .children(legend),
-        )
+        .child(viewer_legend())
         .into_any_element()
 }
 
@@ -2522,7 +2501,7 @@ fn live_browser(shell: &Shell, page: &BrowserFrame, cx: &mut Context<Shell>) -> 
     else {
         return frame(vec![
             title(tr!("Browser unavailable"), tr!("Browser")),
-            close(cx),
+            close(shell, cx),
         ]);
     };
     let mut parts = record_head(shell, &worker, BROWSER_TAB, tr!("Built-in browser"), cx);

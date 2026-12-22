@@ -158,10 +158,12 @@ fn settle(
         let occurrence = format!("event-{key}");
         let run = crate::desktop::RuleRun {
             rule,
+            missed: false,
             at,
             task: Some(task.clone()),
             note: Some("Received for inbox triage".into()),
             occurrence,
+            reason: None,
         };
         changes.push(journal::put(
             crate::desktop::runner::run_key(rule, &run.occurrence),

@@ -241,7 +241,9 @@ fn savings_filter(source: usize, cx: &mut Context<Shell>) -> AnyElement {
     )
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn savings(board: &UsageBoard, source: usize, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Pure render of aggregated savings summary");
     let selected = board.savings.iter().filter(|row| match source {
         1 => row.hooks.is_empty(),
         2 => !row.hooks.is_empty(),
@@ -334,8 +336,10 @@ pub(super) fn savings(board: &UsageBoard, source: usize, cx: &mut Context<Shell>
         .child(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
+                .gap(px(8.0))
                 .child(heading(tr!("Estimated savings")))
                 .child(savings_filter(source, cx)),
         )
@@ -445,16 +449,14 @@ fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<A
         .iter()
         .enumerate()
         .map(|(index, model)| {
-            let value = model.amount.shown(view.dollars).to_owned();
+            let amount = &model.amount;
+            let value = amount.shown(view.dollars).to_owned();
             let spoken_value = if view.dollars {
-                dollar_label(&model.amount)
+                dollar_label(amount)
             } else {
                 value.clone()
             };
-            let tag = view
-                .dollars
-                .then(|| cost_tag(model.amount.cost_kind))
-                .flatten();
+            let tag = view.dollars.then(|| cost_tag(amount.cost_kind)).flatten();
             act(
                 format!("{}: {spoken_value}", model.model),
                 Intent::UsageModel(index),
@@ -517,6 +519,7 @@ fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<A
             let spoken = format!("{name}: {value}");
             control(SharedString::from(spoken.clone()), Role::Group, spoken)
                 .flex_1()
+                .min_w(size_of(110.0))
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
@@ -531,6 +534,7 @@ fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<A
             &tr!("{a0} details", a0 = model.model),
             card()
                 .flex_row()
+                .flex_wrap()
                 .p(px(16.0))
                 .gap(px(16.0))
                 .children(details)

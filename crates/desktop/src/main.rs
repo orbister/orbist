@@ -39,7 +39,11 @@ fn chosen(
     mut displayed: TrayAction,
 ) -> impl FnMut() -> Option<TrayAction> {
     orbist_trace::skip!("Tray polling dispatches traced shell commands");
+    let listener = home.window_listener();
     move || {
+        if listener.is_some() && home.take_window_request() {
+            return Some(TrayAction::Open);
+        }
         if let Ok(event) = MenuEvent::receiver().try_recv() {
             let action = TrayAction::from_id(&event.id.0)?;
             return Some(if action == TrayAction::PauseAll {
@@ -126,6 +130,10 @@ fn run_window(home: Rc<Home>) {
                 shell.watch_updates(home, cx);
                 let (post, clicked) = announce::notifier();
                 shell.watch_notices(orbist_desktop::audio::chime, post, clicked, window, cx);
+            });
+            let guarded = shell.clone();
+            window.on_window_should_close(cx, move |window, cx| {
+                guarded.update(cx, |shell, cx| shell.request_quit(window, cx))
             });
             cx.new(|cx| Root::new(shell, window, cx))
         });
@@ -222,6 +230,12 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(error) => {
+                    if let Ok(folder) = live::data_dir()
+                        && let Some(failure) = startup_failure(&error)
+                    {
+                        show_startup_failure(folder, failure);
+                        return ExitCode::SUCCESS;
+                    }
                     orbist_trace::event!("desktop.start_failed", "error": format!("{error:#}"));
                     orbist_trace::err!("Cannot open the Orbist home: {error:#}");
                     ExitCode::FAILURE
@@ -255,4 +269,46 @@ fn snapshot(state: &str, output: &str, width: &str, height: &str) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn startup_failure(error: &anyhow::Error) -> Option<orbist_store::recovery::OpenFailure> {
+    use orbist_store::recovery::OpenFailure;
+    orbist_trace::skip!("Only typed startup errors select a recovery action");
+    error
+        .downcast_ref::<orbist_store::StoreError>()
+        .map(OpenFailure::from)
+        .or_else(|| {
+            error
+                .downcast_ref::<std::io::Error>()
+                .map(OpenFailure::from_io)
+        })
+}
+
+fn show_startup_failure(folder: std::path::PathBuf, failure: orbist_store::recovery::OpenFailure) {
+    orbist_trace::event!("desktop.start_blocked","cause":failure as u8);
+    gpui_platform::application()
+        .with_assets(Assets)
+        .run(move |cx| {
+            ui::init(cx);
+            let opened = cx.open_window(WindowOptions::default(), move |window, cx| {
+                let focus = cx.focus_handle();
+                focus.focus(window, cx);
+                let view = cx.new(|_| ui::startup::Startup {
+                    folder,
+                    failure,
+                    focus,
+                    error: None,
+                });
+                cx.new(|cx| Root::new(view, window, cx))
+            });
+            cx.spawn(async move |cx| {
+                if let Err(error) = opened.await {
+                    orbist_trace::err!("Cannot show startup error: {error}");
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
+            cx.on_window_closed(|cx, _| cx.quit()).detach();
+            cx.activate(true);
+        });
 }

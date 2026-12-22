@@ -143,9 +143,48 @@ pub fn show_settings(shell: &Entity<Shell>, cx: &mut VisualTestContext, tab: Set
 
 #[track_caller]
 pub fn click(cx: &mut VisualTestContext, label: &str) {
-    let at = center_of(cx, label);
+    let mut at = center_of(cx, label);
+    let height = cx.update(|window, _| window.viewport_size().height);
+    if at.y >= height && cx.debug_bounds("settings-column").is_some() {
+        let middle = height / 2.0;
+        cx.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(at.x, middle),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), middle - at.y)),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        cx.run_until_parked();
+        at = center_of(cx, label);
+        assert!(at.y < height, "{label} is below the Settings viewport");
+    }
     cx.simulate_click(at, gpui::Modifiers::default());
     cx.run_until_parked();
+}
+
+pub fn a11y_tree(cx: &mut VisualTestContext) -> serde_json::Value {
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let tree = cx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("accessibility tree");
+    serde_json::from_str(&tree).expect("valid tree")
+}
+
+pub fn count_labelled(cx: &mut VisualTestContext, label: &str) -> usize {
+    let tree = a11y_tree(cx);
+    tree["nodes"].as_object().map_or(0, |nodes| {
+        nodes
+            .values()
+            .filter(|node| node["aria"]["label"].as_str() == Some(label))
+            .count()
+    })
+}
+
+pub fn focused_node(cx: &mut VisualTestContext) -> Option<(String, String)> {
+    let tree = a11y_tree(cx);
+    let id = tree["gpui_focus"].as_str()?;
+    let label = tree["nodes"][id]["aria"]["label"].as_str()?;
+    Some((id.to_owned(), label.to_owned()))
 }
 
 pub fn tab_to(cx: &mut VisualTestContext, wanted: &str) {
@@ -286,4 +325,35 @@ pub fn repeated_glyphs(items: &[(String, gpui::Bounds<gpui::Pixels>)]) -> Vec<St
         .filter(|(_, count)| *count > 1)
         .map(|((card, name), count)| format!("{name} appears {count} times in {card}"))
         .collect()
+}
+
+static LOCALE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub struct LocaleGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    previous: String,
+}
+
+impl LocaleGuard {
+    pub fn choose(language: &str) -> Self {
+        let lock = LOCALE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let previous = rust_i18n::locale().to_string();
+        orbist_desktop::locale::choose(language);
+        Self {
+            _lock: lock,
+            previous,
+        }
+    }
+
+    pub fn set(&mut self, language: &str) {
+        orbist_desktop::locale::choose(language);
+    }
+}
+
+impl Drop for LocaleGuard {
+    fn drop(&mut self) {
+        rust_i18n::set_locale(&self.previous);
+    }
 }

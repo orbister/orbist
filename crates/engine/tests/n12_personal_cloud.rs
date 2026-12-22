@@ -233,3 +233,37 @@ fn usage_is_separate() {
         orbist_engine::execution::Allowance::Unknown
     );
 }
+
+#[test]
+fn resume_preserves_the_previous_ceiling() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut db = Store::open(&tmp.path().join("db")).unwrap();
+    let node = NodeKey("worker".into());
+    let grants = [node.clone()];
+    let host = Device::authorized(&node, &grants).unwrap();
+    host.receive(&mut db, sample(1, 1), 5).unwrap();
+    for (id, action) in [
+        (1, Action::LimitConcurrency(2)),
+        (2, Action::Drain),
+        (3, Action::Resume),
+    ] {
+        assert_eq!(
+            host.maintain(
+                &mut db,
+                Attempt {
+                    id,
+                    action,
+                    session: None
+                },
+                5,
+                || Activity::Idle,
+                || Outcome::Applied
+            )
+            .unwrap(),
+            Outcome::Applied
+        );
+        let history = host.history(&db, 5).unwrap();
+        assert_eq!(history.ceiling, Some(2));
+        assert_eq!(history.drained, id == 2);
+    }
+}

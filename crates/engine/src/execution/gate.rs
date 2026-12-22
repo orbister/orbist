@@ -119,6 +119,11 @@ fn ruling(journal: &impl Durable, action: &str) -> Result<Ruling, ReplicaError> 
     Ok(journal::read(journal, &ruling_key(action))?.unwrap_or_default())
 }
 
+pub fn permission(journal: &impl Durable, action: &str) -> Result<Permission, ReplicaError> {
+    orbist_trace::skip!("Read-only policy lookup");
+    Ok(ruling(journal, action)?.permission)
+}
+
 pub fn policy_revision(journal: &impl Durable, action: &str) -> Result<u64, ReplicaError> {
     Ok(ruling(journal, action)?.revision)
 }

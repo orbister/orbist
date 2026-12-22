@@ -33,6 +33,7 @@ use crate::journal;
 
 mod nodes;
 mod observations;
+pub(crate) use nodes::account_preview;
 pub use nodes::review_nodes;
 use observations::observation_key;
 pub use observations::{

@@ -69,14 +69,6 @@ pub(in crate::service) fn ingest_remote(
     let _ = target
         .receive(&mut Journal(home), sample, now())
         .map_err(|_| UNKNOWN)?;
-    drop(
-        orbist_engine::desktop::fleet::config::record_worker_revision(
-            home,
-            node,
-            report.applied_revision.as_deref(),
-            report.last_verified_ms,
-        ),
-    );
     Ok(())
 }
 
@@ -555,6 +547,8 @@ fn maintain(
     let host = authorized(view, &target)?;
     let action = match request.action {
         Action::Wake | Action::Sleep => return Err("Power controls are unavailable"),
+        Action::Drain => health::Action::Drain,
+        Action::Resume => health::Action::Resume,
         Action::LimitConcurrency(n) => health::Action::LimitConcurrency(n),
         Action::Reclaim(_) => health::Action::Reclaim,
     };
@@ -580,6 +574,13 @@ fn maintain(
         _ if !local && !supports_control => {
             Ok(health::Outcome::Deferred(health::Reason::Unsupported))
         }
+        health::Action::Drain | health::Action::Resume => host.maintain(
+            &mut Journal(home),
+            attempt,
+            at,
+            || activity,
+            || health::Outcome::Applied,
+        ),
         health::Action::Reclaim if local => {
             let target = match request.action {
                 Action::Reclaim(id) => id.get(),

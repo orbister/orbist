@@ -67,6 +67,7 @@ fn light(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
 }
 
 fn card_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Maps a snapshot name to a card state fixture");
     Some(match name {
         "stack-open" => open(Overlay::Cards),
         "cards-list" => State {
@@ -88,7 +89,33 @@ fn card_state(name: &str) -> Option<State> {
         "card-attention-error" => cards(vec![cases::turn_failed()], None),
         "card-attention-stalled" => cards(vec![cases::stalled()], None),
         "card-action" => cards(vec![cases::required_action(), cases::consent()], None),
-        "card-merge" => cards(vec![cases::merge()], None),
+        "card-merge" | "card-merge-de" | "card-merge-ar" => cards(vec![cases::merge()], None),
+        "card-merge-empty" => {
+            let row = orbist_protocol::CardView {
+                id: "delivery/empty".to_owned(),
+                task: "task-empty".to_owned(),
+                kind: orbist_protocol::CardKind::Merge,
+                lead: "Ready for merge".to_owned(),
+                update: "rev:1:Open PR".to_owned(),
+                risk: None,
+                command: None,
+                merge: Some(orbist_protocol::MergeCardView::default()),
+            };
+            cards(
+                vec![crate::live::render_card(
+                    &row,
+                    "Choose pairing scope",
+                    "task-empty",
+                )],
+                None,
+            )
+        }
+        "card-merge-150" => cards(
+            vec![cases::merge()],
+            Some(|shell, window, cx| {
+                shell.set_scale(crate::flows::Scale::Percent(150), window, cx);
+            }),
+        ),
         "card-guide" => cards(vec![cases::questions()], None),
         "card-tradeoff" => cards(vec![cases::tradeoff()], None),
         "card-preview" => cards(vec![cases::prototype()], None),
@@ -110,9 +137,12 @@ fn settings_tab(name: &str) -> Option<SettingsTab> {
         "settings-runbooks" => SettingsTab::Runbooks,
         "settings-automation" => SettingsTab::Automation,
         "settings-automation-rule" => SettingsTab::AutomationRule(0),
-        "settings-integrations" => SettingsTab::Integrations,
-        "settings-secrets" => SettingsTab::Secrets,
-        "settings-devices" | "settings-devices-long" => SettingsTab::Devices,
+        "settings-integrations" | "settings-integrations-long" => SettingsTab::Integrations,
+        "settings-secrets" | "settings-secrets-locked-long" => SettingsTab::Secrets,
+        "settings-devices"
+        | "settings-devices-long"
+        | "settings-devices-de"
+        | "settings-devices-scale-150" => SettingsTab::Devices,
         "settings-personal-cloud" => SettingsTab::PersonalCloud,
         "settings-device-health" => SettingsTab::DeviceHealth(1),
         "settings-phone-detail" => SettingsTab::DeviceHealth(4),
@@ -128,6 +158,7 @@ fn as_drawn(tab: SettingsTab) -> Option<Intent> {
     Some(match tab {
         SettingsTab::Intelligence => Intent::Menu("menu Codex · Work".to_owned()),
         SettingsTab::Integrations => Intent::ShowActions("GitHub".to_owned()),
+        SettingsTab::Secrets => Intent::Menu("replace-secret:NPM_TOKEN".to_owned()),
         _ => return None,
     })
 }
@@ -180,6 +211,141 @@ fn record_state(name: &str) -> State {
         });
     }
     state
+}
+
+fn automation_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Builds automation snapshots from editor actions");
+    if name == "settings-automation-new"
+        || name == "settings-automation-discard"
+        || name == "settings-automation-refused"
+    {
+        return Some(State {
+            workspace: FixtureWorkspace::every_state(),
+            prepare: Some(match name {
+                "settings-automation-discard" => |shell, window, cx| {
+                    shell.show_settings(SettingsTab::Automation, window, cx);
+                    shell.run_setting(&Intent::NewRuleDraft, window, cx);
+                    shell.run_setting(&Intent::SetRuleAuto(usize::MAX, false), window, cx);
+                    shell.run_setting(&Intent::BackFromRuleDraft, window, cx);
+                },
+                "settings-automation-refused" => |shell, window, cx| {
+                    shell.show_settings(SettingsTab::Automation, window, cx);
+                    shell.run_setting(&Intent::NewRuleDraft, window, cx);
+                    shell.run_setting(&Intent::SaveRuleDraft, window, cx);
+                },
+                _ => |shell, window, cx| {
+                    shell.show_settings(SettingsTab::Automation, window, cx);
+                    shell.run_setting(&Intent::NewRuleDraft, window, cx);
+                },
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    if name == "settings-automation-draft" || name == "settings-automation-draft-long" {
+        let long = name.ends_with("-long");
+        return Some(State {
+            workspace: if long {
+                let workspace = FixtureWorkspace::crowded();
+                let mut appearance = workspace.settings_data.appearance();
+                "Deutsch".clone_into(&mut appearance.language);
+                workspace.settings_data.set_appearance(appearance);
+                workspace
+            } else {
+                FixtureWorkspace::every_state()
+            },
+            prepare: Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Automation, window, cx);
+                shell.run_setting(&Intent::NewRuleDraft, window, cx);
+                shell.run_setting(&Intent::SetRuleAuto(usize::MAX, false), window, cx);
+                shell.run_setting(&Intent::SimulateRule(usize::MAX), window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    if name == "settings-automation-150" {
+        return Some(State {
+            workspace: FixtureWorkspace::every_state(),
+            prepare: Some(|shell, window, cx| {
+                shell.set_scale(crate::flows::Scale::Percent(150), window, cx);
+                shell.show_settings(SettingsTab::AutomationRule(4), window, cx);
+                shell.run_setting(&Intent::SetRuleAuto(4, false), window, cx);
+                shell.run_setting(&Intent::SimulateRule(4), window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    None
+}
+
+fn device_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Builds a static device settings snapshot state");
+    if matches!(name, "settings-device-scope" | "settings-device-picker") {
+        let state = open(Overlay::Settings);
+        for (name, online) in [("studio-mac", true), ("laptop", false)] {
+            state
+                .workspace
+                .settings_data
+                .fleet
+                .borrow_mut()
+                .devices
+                .push(orbist_protocol::fleet::DeviceView {
+                    node: orbist_protocol::NodeKey(name.into()),
+                    name: name.into(),
+                    role: orbist_protocol::Role::Worker,
+                    address: String::new(),
+                    online,
+                    accounts: Vec::new(),
+                    control_supported: true,
+                    restart_supported: true,
+                    control: None,
+                    route: None,
+                    last_contact_ms: None,
+                    desired_revision: None,
+                    applied_revision: None,
+                    drift: false,
+                    last_verified_ms: None,
+                });
+        }
+        return Some(State {
+            prepare: Some(if name == "settings-device-picker" {
+                |shell, window, cx| {
+                    shell.show_settings(SettingsTab::Secrets, window, cx);
+                    shell.preview_device_scope(true);
+                }
+            } else {
+                |shell, window, cx| {
+                    shell.show_settings(SettingsTab::Secrets, window, cx);
+                    shell.preview_device_scope(false);
+                }
+            }),
+            ..state
+        });
+    }
+    if matches!(
+        name,
+        "settings-device-connectivity" | "settings-device-removal"
+    ) {
+        return Some(State {
+            prepare: Some(if name == "settings-device-removal" {
+                |shell, window, cx| {
+                    shell.run_setting(&Intent::PromptRemoveDevice("studio-mac".into()), window, cx);
+                }
+            } else {
+                |shell, window, cx| {
+                    shell.show_settings(SettingsTab::DeviceHealth(1), window, cx);
+                    shell.run_setting(
+                        &Intent::Fleet(orbist_protocol::fleet::Action::TestConnection {
+                            worker: orbist_protocol::NodeKey("studio-mac".into()),
+                        }),
+                        window,
+                        cx,
+                    );
+                }
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    None
 }
 
 fn preview_skill(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>, german: bool) {
@@ -279,31 +445,26 @@ fn appearance_or_general_state(name: &str) -> Option<State> {
     })
 }
 
-fn settings_state(name: &str) -> Option<State> {
-    orbist_trace::skip!("Builds a static settings snapshot state");
-    if let Some(state) = appearance_or_general_state(name) {
-        return Some(state);
+fn prepare_connection_preview(name: &str, workspace: &FixtureWorkspace) {
+    orbist_trace::skip!("Configure the sample lock and locale for connection previews");
+    if name == "settings-secrets-locked-long" {
+        workspace.settings_data.lock_keyring();
     }
-    if matches!(name, "settings-panels-de" | "settings-keyboard-de") {
-        return Some(State {
-            tab: Some(if name == "settings-panels-de" {
-                SettingsTab::Panels
-            } else {
-                SettingsTab::Keyboard
-            }),
-            prepare: Some(|shell, window, cx| shell.run_setting(&Intent::Size(150), window, cx)),
-            ..open(Overlay::Settings)
-        });
+    if matches!(
+        name,
+        "settings-integrations-long" | "settings-secrets-locked-long"
+    ) {
+        use crate::sources::AppearanceSource;
+        let settings = &workspace.settings_data;
+        let mut appearance = settings.appearance();
+        "Deutsch".clone_into(&mut appearance.language);
+        appearance.scale = 150;
+        settings.set_appearance(appearance);
     }
-    if name == "settings-devices-invite" {
-        return Some(State {
-            prepare: Some(|shell, window, cx| {
-                shell.show_settings(SettingsTab::Devices, window, cx);
-                shell.run_setting(&Intent::InvitePhone, window, cx);
-            }),
-            ..open(Overlay::Settings)
-        });
-    }
+}
+
+fn skills_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Builds a static skills snapshot state");
     if matches!(
         name,
         "settings-skills-preview" | "settings-skills-long" | "settings-skills-copy"
@@ -327,6 +488,43 @@ fn settings_state(name: &str) -> Option<State> {
             },
             _ => |shell, window, cx| preview_skill(shell, window, cx, false),
         });
+        return Some(state);
+    }
+    None
+}
+
+fn settings_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Builds a static settings snapshot state");
+    if let Some(state) = appearance_or_general_state(name) {
+        return Some(state);
+    }
+    if matches!(name, "settings-panels-de" | "settings-keyboard-de") {
+        return Some(State {
+            tab: Some(if name == "settings-panels-de" {
+                SettingsTab::Panels
+            } else {
+                SettingsTab::Keyboard
+            }),
+            prepare: Some(|shell, window, cx| shell.run_setting(&Intent::Size(150), window, cx)),
+            ..open(Overlay::Settings)
+        });
+    }
+    if let Some(state) = device_state(name) {
+        return Some(state);
+    }
+    if name == "settings-devices-invite" {
+        return Some(State {
+            prepare: Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Devices, window, cx);
+                shell.run_setting(&Intent::InvitePhone, window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    if let Some(state) = automation_state(name) {
+        return Some(state);
+    }
+    if let Some(state) = skills_state(name) {
         return Some(state);
     }
     if name == "settings-projects-150" {
@@ -366,21 +564,191 @@ fn settings_state(name: &str) -> Option<State> {
         if name.ends_with("-long") {
             state.workspace = FixtureWorkspace::crowded();
         }
+        if name == "settings-devices-de" {
+            let mut appearance = state.workspace.settings_data.appearance();
+            "Deutsch".clone_into(&mut appearance.language);
+            state.workspace.settings_data.set_appearance(appearance);
+        }
+        if name == "settings-devices-scale-150" {
+            state.prepare = Some(|shell, window, cx| {
+                shell.set_scale(crate::flows::Scale::Percent(150), window, cx);
+            });
+        }
+        prepare_connection_preview(name, &state.workspace);
         return Some(state);
     }
     None
 }
 
+fn recovery_fixture(kind: crate::model::StoreRecoveryKind, with_backups: bool) -> FixtureWorkspace {
+    orbist_trace::skip!("Builds a static store recovery fixture for offscreen snapshots");
+    let (detail, schema_found, readable_records) = match kind {
+        crate::model::StoreRecoveryKind::Newer => (
+            "store schema 2 is newer than the supported schema 1. Open with a compatible Orbist version",
+            Some(2),
+            0,
+        ),
+        crate::model::StoreRecoveryKind::Migration => (
+            "migration from schema 1 to 2 failed and can be retried: interrupted before finishing",
+            Some(1),
+            42,
+        ),
+        crate::model::StoreRecoveryKind::Damaged => (
+            "the store is damaged: invalid database header. Check a known-good backup",
+            None,
+            if with_backups { 18 } else { 0 },
+        ),
+        _ => ("Store unavailable", None, 0),
+    };
+    let backups = if with_backups {
+        vec![
+            crate::model::RecoveryBackup {
+                digest: [0;32],
+                path: "/home/user/.local/state/orbist/coordinator/backups/orbist-v1-1766000000000.redb".to_owned(),
+                name: "orbist-v1-1766000000000.redb".to_owned(),
+                schema: 1,
+                record_count: 42,
+                modified_unix_secs: 1_766_000_000,
+                byte_len: 131_072,
+            },
+            crate::model::RecoveryBackup {
+                digest: [0;32],
+                path: "/home/user/.local/state/orbist/coordinator/backups/orbist-v1-1765913600000.redb".to_owned(),
+                name: "orbist-v1-1765913600000.redb".to_owned(),
+                schema: 1,
+                record_count: 39,
+                modified_unix_secs: 1_765_913_600,
+                byte_len: 126_976,
+            },
+        ]
+    } else {
+        Vec::new()
+    };
+    FixtureWorkspace::sample().with_store_recovery(crate::model::StoreRecovery {
+        current_modified: Some(1_766_086_400),
+        kind,
+        detail: detail.to_owned(),
+        preserved: "/home/user/.local/state/orbist/coordinator/orbist.redb".to_owned(),
+        data_dir: "/home/user/.local/state/orbist/coordinator".to_owned(),
+        schema_found,
+        schema_supported: 1,
+        backups,
+        readable_records,
+        folder_writable: true,
+        disk_full: false,
+    })
+}
+
+fn recovery_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Selects a saved data recovery snapshot fixture");
+    Some(match name {
+        "store-recovery-locked" => State {
+            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Locked, false),
+            ..main_state()
+        },
+        "store-recovery-missing" => State {
+            workspace: recovery_fixture(crate::model::StoreRecoveryKind::MissingFolder, false),
+            ..main_state()
+        },
+        "store-recovery-permission" => State {
+            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Permission, false),
+            ..main_state()
+        },
+        "store-recovery-newer" => State {
+            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Newer, false),
+            ..main_state()
+        },
+        "store-recovery-migration" => State {
+            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Migration, false),
+            ..main_state()
+        },
+        "store-recovery-damaged" => State {
+            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Damaged, true),
+            ..main_state()
+        },
+        "store-recovery-damaged-de" => State {
+            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Damaged, true),
+            prepare: Some(|shell, window, cx| shell.run_setting(&Intent::Size(150), window, cx)),
+            ..main_state()
+        },
+        "store-recovery-damaged-ar" => State {
+            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Damaged, false),
+            prepare: Some(|shell, window, cx| shell.run_setting(&Intent::Size(150), window, cx)),
+            ..main_state()
+        },
+        _ => return None,
+    })
+}
+
+fn shell_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Select a shell layout for offscreen review");
+    Some(match name {
+        "main-rest" | "shell-named" => main_state(),
+        "shell-held" => prepared(|shell, _, _| shell.revealed = gpui::Modifiers::alt()),
+        "shell-panel-de" => prepared(|shell, _, cx| {
+            crate::locale::choose("Deutsch");
+            shell.toggle_panel(Panel::Tasks, cx);
+        }),
+        "shell-large" => prepared(|shell, window, cx| {
+            shell.set_scale(crate::flows::Scale::Percent(150), window, cx);
+        }),
+        "shell-de-narrow-150" => prepared(|shell, window, cx| {
+            crate::locale::choose("Deutsch");
+            shell.set_scale(crate::flows::Scale::Percent(150), window, cx);
+        }),
+        "shell-compact" => prepared(|shell, _, _| shell.collapsed_sides = [true, true]),
+        _ => return None,
+    })
+}
+
+fn notification_state(name: &str) -> anyhow::Result<State> {
+    orbist_trace::skip!("Selects only synthetic notification fixtures");
+    Ok(match name {
+        "notification-single" => {
+            prepared(|shell, window, cx| shell.preview_notifications("single", window, cx))
+        }
+        "notification-dismissed" => {
+            prepared(|shell, window, cx| shell.preview_notifications("dismissed", window, cx))
+        }
+        "notification-expired" => {
+            prepared(|shell, window, cx| shell.preview_notifications("expired", window, cx))
+        }
+        "notification-collapsed" => {
+            prepared(|shell, window, cx| shell.preview_notifications("collapsed", window, cx))
+        }
+        "notification-expanded" => {
+            prepared(|shell, window, cx| shell.preview_notifications("expanded", window, cx))
+        }
+        "notification-context" => State {
+            prepare: Some(|shell, window, cx| shell.preview_notifications("context", window, cx)),
+            ..state("service-notice")?
+        },
+        "notification-review" => State {
+            prepare: Some(|shell, window, cx| shell.preview_notifications("review", window, cx)),
+            ..state("service-notice")?
+        },
+        "notification-translated" => State {
+            prepare: Some(|shell, window, cx| {
+                shell.preview_notifications("translated", window, cx);
+            }),
+            ..state("service-notice")?
+        },
+        _ => bail!("unknown notification state {name}"),
+    })
+}
+
 fn state(name: &str) -> anyhow::Result<State> {
     orbist_trace::skip!("Selects a static snapshot fixture without network access");
     if let Some(state) = card_state(name)
+        .or_else(|| recovery_state(name))
+        .or_else(|| shell_state(name))
         .or_else(|| desktop_state(name))
         .or_else(|| settings_state(name))
     {
         return Ok(state);
     }
     Ok(match name {
-        "main-rest" => main_state(),
+        name if name.starts_with("notification-") => notification_state(name)?,
         "top-bar" => prepared(|shell, window, cx| {
             shell.open_toolbar(crate::ui::top_bar::Menu::Mates, window, cx);
         }),
@@ -470,6 +838,9 @@ fn state(name: &str) -> anyhow::Result<State> {
 
 pub fn capture(name: &str, output: &Path, width: f32, height: f32) -> anyhow::Result<()> {
     orbist_trace::skip!("Render an isolated offscreen fixture without live workspace data");
+    if name == "notification-translated" {
+        crate::locale::choose("Deutsch");
+    }
     let state = state(name)?;
     let platform = gpui_platform::current_platform(true);
     let mut cx = HeadlessAppContext::with_platform(
@@ -483,13 +854,19 @@ pub fn capture(name: &str, output: &Path, width: f32, height: f32) -> anyhow::Re
         cx.set_reduce_motion(state.reduce_motion);
         anyhow::Ok(())
     })?;
-    if matches!(
-        name,
-        "settings-schedule-preview-long" | "settings-keyboard-de" | "settings-panels-de"
-    ) {
+    let language = match name {
+        "settings-schedule-preview-long"
+        | "settings-keyboard-de"
+        | "settings-panels-de"
+        | "store-recovery-damaged-de"
+        | "card-merge-de" => Some("Deutsch"),
+        "store-recovery-damaged-ar" | "card-merge-ar" => Some("العربية"),
+        _ => None,
+    };
+    if let Some(language) = language {
         let sources = state.workspace.sources();
         let mut appearance = sources.appearance();
-        "Deutsch".clone_into(&mut appearance.language);
+        language.clone_into(&mut appearance.language);
         sources.set_appearance(appearance);
     }
     let window = cx.open_window(size(px(width), px(height)), |window, cx| {
@@ -499,6 +876,9 @@ pub fn capture(name: &str, output: &Path, width: f32, height: f32) -> anyhow::Re
                 view.open_overlay(overlay, window, cx);
             } else {
                 view.sync_focus(window, cx);
+            }
+            if name == "notification-translated" {
+                crate::locale::choose("Deutsch");
             }
             if let Some(prepare) = state.prepare {
                 prepare(view, window, cx);

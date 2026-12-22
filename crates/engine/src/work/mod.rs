@@ -14,6 +14,7 @@ mod evidence;
 mod heavy;
 mod inbox;
 mod intake;
+mod integration_policy;
 mod integrations;
 mod media;
 mod memory;
@@ -97,13 +98,15 @@ pub use intake::{
     Receipt, SubmitError, Task, Turn, TurnKind, Unusable, draft, history, owner_given,
     owner_given_key, receipt_exists, submit, submit_at, submit_by_owner, tasks, turns_for_targets,
 };
+pub use integration_policy::{Diagnostic, ExecutableState};
 pub use integrations::{
     Configured, Health, Integration, IntegrationError, Reachable, configure_integration,
     enable_action, enable_integration, integration_actions, integration_health, invoke_integration,
     set_integration_policy,
 };
 pub use integrations::{
-    IntegrationStatus, integration_statuses, probe_integrations, record_integration_check,
+    IntegrationStatus, integration_statuses, probe_integrations, probe_integrations_detailed,
+    record_integration_check, record_integration_status,
 };
 pub use media::{
     MediaError, MediaProvider, configure_media_provider, invoke_media_provider,
@@ -136,7 +139,7 @@ pub use registry::{
     RegistryError, RemovalScope, RepositoryInfo, WorkspaceRecord, active_workspace, add_repository,
     cancel_setup, create_workspace, finish_setup, git_target, local_folder, move_repository,
     project_workspace, register, registered, removal_scope, remove_project, remove_repository,
-    repository_identity, repository_info, run_git, select_repository, spec_folder,
+    repositories, repository_identity, repository_info, run_git, select_repository, spec_folder,
     switch_workspace, workspaces,
 };
 pub use resources::{

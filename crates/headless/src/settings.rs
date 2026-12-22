@@ -251,12 +251,22 @@ fn edit_project(home: &mut Coordinator, id: u64, edit: ProjectEdit) -> Outcome {
     desktop::save_project(home, saved.id, settings).map_err(text)
 }
 
-fn edit_rule(home: &mut Coordinator, id: u64, edit: RuleEdit) -> Outcome {
+#[allow(clippy::too_many_lines)]
+fn edit_rule(home: &mut Coordinator, id: u64, edit: RuleEdit) -> Result<Option<u64>, String> {
     orbist_trace::event!("rule.edit", "rule": id);
     match &edit {
-        RuleEdit::PauseAll(paused) => return work::pause_all(home, *paused).map_err(text),
+        RuleEdit::PauseAll(paused) => {
+            return work::pause_all(home, *paused).map(|()| None).map_err(text);
+        }
         RuleEdit::Pause(paused) => {
-            return desktop::pause_runner_rule(home, id, *paused).map_err(text);
+            return desktop::pause_runner_rule(home, id, *paused)
+                .map(|()| None)
+                .map_err(text);
+        }
+        RuleEdit::RetryRun(occurrence) => {
+            return desktop::retry_rule_run(home, id, occurrence)
+                .map(|()| None)
+                .map_err(text);
         }
         RuleEdit::Create => {
             return desktop::save_rule(
@@ -271,9 +281,54 @@ fn edit_rule(home: &mut Coordinator, id: u64, edit: RuleEdit) -> Outcome {
                     minutes: 30,
                     zone: "UTC".into(),
                     approved: None,
+                    placement: desktop::RulePlacement::Auto,
+                    fallback_to_auto: false,
                 },
             )
-            .map(drop)
+            .map(Some)
+            .map_err(text);
+        }
+        RuleEdit::CreateDraft {
+            name,
+            project,
+            when,
+            what,
+            only_if,
+            minutes,
+            zone,
+            device,
+            harness,
+            account,
+            model,
+            fallback_to_auto,
+        } => {
+            let trimmed_name = name.trim();
+            if trimmed_name.is_empty() {
+                return Err("Name is required".into());
+            }
+            let placement = desktop::RulePlacement::from_fields(
+                device.clone(),
+                harness.clone(),
+                account.clone(),
+                model.as_deref(),
+            )?;
+            return desktop::save_rule(
+                home,
+                &desktop::Rule {
+                    id: 0,
+                    name: trimmed_name.to_owned(),
+                    project: *project,
+                    when: when.clone(),
+                    what: what.clone(),
+                    only_if: only_if.clone(),
+                    minutes: *minutes,
+                    zone: zone.clone(),
+                    approved: None,
+                    placement,
+                    fallback_to_auto: *fallback_to_auto,
+                },
+            )
+            .map(Some)
             .map_err(text);
         }
         _ => {}
@@ -284,7 +339,11 @@ fn edit_rule(home: &mut Coordinator, id: u64, edit: RuleEdit) -> Outcome {
         .find(|rule| rule.id == id)
         .ok_or("no such rule")?;
     match edit {
-        RuleEdit::Create | RuleEdit::Pause(_) | RuleEdit::PauseAll(_) => {
+        RuleEdit::Create
+        | RuleEdit::CreateDraft { .. }
+        | RuleEdit::Pause(_)
+        | RuleEdit::PauseAll(_)
+        | RuleEdit::RetryRun(_) => {
             return Err("invalid edit".into());
         }
         RuleEdit::Approve(declared) => {
@@ -318,10 +377,43 @@ fn edit_rule(home: &mut Coordinator, id: u64, edit: RuleEdit) -> Outcome {
             }
         }
         RuleEdit::Zone(zone) => rule.zone = zone,
-        RuleEdit::Project(project) => rule.project = project,
+        RuleEdit::Project(project) => {
+            if rule.project != project
+                && let desktop::RulePlacement::Pinned {
+                    device,
+                    harness,
+                    account,
+                    ..
+                } = &rule.placement
+            {
+                let agents = project
+                    .map(|id| desktop::fleet::rule_agents(home, id))
+                    .transpose()
+                    .map_err(text)?
+                    .unwrap_or_default();
+                if !agents.iter().any(|(id, _, driver, login)| {
+                    id == device && driver == harness && account.as_ref().is_none_or(|a| a == login)
+                }) {
+                    rule.placement = desktop::RulePlacement::Auto;
+                    rule.fallback_to_auto = false;
+                }
+            }
+            rule.project = project;
+        }
+        RuleEdit::Placement {
+            device,
+            harness,
+            account,
+            model,
+            fallback_to_auto,
+        } => {
+            rule.fallback_to_auto = fallback_to_auto;
+            rule.placement =
+                desktop::RulePlacement::from_fields(device, harness, account, model.as_deref())?;
+        }
     }
     desktop::save_rule_at(home, &rule, Some(crate::view::millis()))
-        .map(drop)
+        .map(Some)
         .map_err(text)
 }
 
@@ -535,12 +627,23 @@ fn storage_request(
                     ))
                 }),
         )),
-        LocalRequest::RunGit { target, arguments } => Some(data_reply({
+        LocalRequest::RunGit {
+            target,
+            arguments,
+            confirmed,
+        } => Some(data_reply({
             let args: Vec<&str> = arguments.iter().map(String::as_str).collect();
-            work::run_git(home, *target, &args)
+            work::run_git(home, *target, &args, *confirmed)
                 .map_err(text)
                 .map(|output| LocalReply::Output(json!({ "output": output })))
         })),
+        LocalRequest::ListRepositories { project } => Some(data_reply(
+            work::repositories(home, ProjectId(*project))
+                .map_err(text)
+                .map(|(repositories, target)| {
+                    LocalReply::Output(json!({ "repositories": repositories, "target": target }))
+                }),
+        )),
         LocalRequest::ListKnowledge => Some(data_reply(list_knowledge(home))),
         LocalRequest::OpenArtifact { task, name } => {
             Some(data_reply(open_artifact(home, task, name)))
@@ -623,7 +726,9 @@ fn device_request(
                 config_view(home, data, &node)
             }))
         }
-        LocalRequest::ApplySetting { name, .. } if name.starts_with("device.") => {
+        LocalRequest::ApplySetting { name, .. }
+            if name.starts_with("device.") || name == "machine.overrides" =>
+        {
             orbist_trace::event!("device.setting_refused");
             output(Err("unsupported setting".into()))
         }
@@ -972,7 +1077,7 @@ fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> L
             desktop::allow_task_commands(home, data, &task, limit)
         }
         LocalRequest::WithdrawCommands { task } => {
-            work::withdraw_commands(home, &TaskId(task)).map_err(text)
+            desktop::withdraw_task_commands(home, data, &task)
         }
         LocalRequest::RunCommand { task, command } => {
             return output(
@@ -1242,8 +1347,11 @@ fn fleet_reply(home: &mut Coordinator, data: &Path, request: &LocalRequest) -> O
             desktop::fleet::config::resolve_setting_conflict(home, node, key, *keep_ours, now_ms)
                 .map(|cfg| LocalReply::MachineConfiguration(Box::new(cfg))),
         )),
-        LocalRequest::SetStandaloneHomes { node, enabled } => Some(data_reply(
-            desktop::fleet::config::set_standalone_homes(home, node, *enabled)
+        LocalRequest::SetStandaloneHomes { .. } => Some(data_reply(Err(
+            "Standalone harness homes were removed; logins keep their existing home".to_owned(),
+        ))),
+        LocalRequest::RetryMachineSettings { node } => Some(data_reply(
+            desktop::fleet::config::retry_machine_settings(home, node)
                 .map(|cfg| LocalReply::MachineConfiguration(Box::new(cfg))),
         )),
         _ => import_reply(data, request, now_ms),
@@ -1387,6 +1495,81 @@ pub(crate) fn answer(
     ) {
         return work_request(home, data, request);
     }
+    if let LocalRequest::EditRule { rule, edit } = request {
+        let is_create = matches!(edit, RuleEdit::CreateDraft { .. });
+        return match edit_rule(home, rule, edit) {
+            Ok(Some(id)) if is_create => LocalReply::Output(json!({ "id": id })),
+            Ok(_) => LocalReply::Done,
+            Err(reason) => LocalReply::Refused { reason },
+        };
+    }
+    answer_rule_or_setting(home, data, request)
+}
+
+fn answer_rule_or_setting(
+    home: &mut Coordinator,
+    data: &Path,
+    request: LocalRequest,
+) -> LocalReply {
+    orbist_trace::skip!("Simulation is read-only and setting edits trace at dispatch");
+    if let LocalRequest::SimulateRule {
+        rule,
+        when,
+        what,
+        only_if,
+        zone,
+        project,
+        device,
+        harness,
+        account,
+        model,
+        fallback_to_auto,
+    } = request
+    {
+        let base = if rule != 0 {
+            desktop::rules(home)
+                .map_err(text)
+                .ok()
+                .and_then(|list| list.into_iter().find(|r| r.id == rule))
+        } else {
+            None
+        };
+        let draft = desktop::Rule {
+            id: rule,
+            name: base
+                .as_ref()
+                .map_or_else(|| "Draft".into(), |r| r.name.clone()),
+            project: project.or_else(|| base.as_ref().and_then(|r| r.project)),
+            when: when.unwrap_or_else(|| {
+                base.as_ref()
+                    .map_or_else(|| "every day at 09:00".into(), |r| r.when.clone())
+            }),
+            what: what
+                .unwrap_or_else(|| base.as_ref().map_or_else(String::new, |r| r.what.clone())),
+            only_if: only_if.unwrap_or_else(|| {
+                base.as_ref()
+                    .map_or_else(String::new, |r| r.only_if.clone())
+            }),
+            minutes: base.as_ref().map_or(30, |r| r.minutes),
+            zone: zone.unwrap_or_else(|| {
+                base.as_ref()
+                    .map_or_else(|| "UTC".into(), |r| r.zone.clone())
+            }),
+            approved: base.and_then(|r| r.approved),
+            placement: match desktop::RulePlacement::from_fields(
+                device,
+                harness,
+                account,
+                model.as_deref(),
+            ) {
+                Ok(pin) => pin,
+                Err(reason) => return LocalReply::Refused { reason },
+            },
+            fallback_to_auto,
+        };
+        let sim = desktop::simulate_rule(home, &draft, crate::view::millis());
+        return LocalReply::Output(serde_json::to_value(sim).unwrap_or_default());
+    }
     apply_settings(home, data, request).map_or_else(
         |reason| LocalReply::Refused { reason },
         |()| LocalReply::Done,
@@ -1410,7 +1593,7 @@ fn apply_settings(home: &mut Coordinator, data: &Path, request: LocalRequest) ->
                 .map(drop)
                 .map_err(text)
         }),
-        LocalRequest::EditRule { rule, edit } => edit_rule(home, rule, edit),
+        LocalRequest::EditRule { rule, edit } => edit_rule(home, rule, edit).map(drop),
         LocalRequest::RemoveRule { rule } => desktop::remove_rule(home, rule).map_err(text),
         LocalRequest::CopyRunbook { name, project } => {
             work::copy_runbook(home, ProjectId(0), &name, ProjectId(project)).map_err(text)
@@ -1494,8 +1677,13 @@ fn apply_service_settings(home: &mut Coordinator, data: &Path, request: LocalReq
     );
     match request {
         LocalRequest::StoreCredential { name, value } => {
-            crate::credentials::store(home, data, name, value.0)
+            crate::credentials::store(home, data, name, value.0, None)
         }
+        LocalRequest::ReplaceCredential {
+            name,
+            value,
+            expected_use,
+        } => crate::credentials::store(home, data, name, value.0, Some(&expected_use)),
         LocalRequest::PiKey { provider, key } => {
             crate::credentials::pi_key(home, data, &provider, key.0)
         }
@@ -1506,7 +1694,9 @@ fn apply_service_settings(home: &mut Coordinator, data: &Path, request: LocalReq
         LocalRequest::SaveSecret { name, use_note } => {
             crate::credentials::metadata(home, name, use_note, true)
         }
-        LocalRequest::RemoveSecret { name } => crate::credentials::remove(home, data, &name),
+        LocalRequest::RemoveSecret { name, expected_use } => {
+            crate::credentials::remove(home, data, &name, expected_use.as_deref())
+        }
         LocalRequest::ConfigureAccount {
             identity,
             setting,
@@ -2073,6 +2263,13 @@ fn config_view(home: &Coordinator, data: &Path, node: &NodeKey) -> Result<Value,
     orbist_trace::skip!("Read-only effective device configuration");
     let config = home.device_settings(node).map_err(text)?;
     let mut resolved = serde_json::Map::new();
+    let shared = if node == &home.identity().node_key {
+        orbist_protocol::control::Values::new()
+    } else {
+        home.device_settings(&home.identity().node_key)
+            .map_err(text)?
+            .installed
+    };
     for (key, row) in desktop::machine::device_layers(home, node).map_err(text)? {
         let desired = config
             .values
@@ -2099,7 +2296,7 @@ fn config_view(home: &Coordinator, data: &Path, node: &NodeKey) -> Result<Value,
     let free_mib = history.samples.last().map(|r| r.sample.pressure.free_mib);
     let references = references(home, data, node)?;
     Ok(
-        json!({"target":node,"references":references,"free_mib":free_mib,"settings":resolved,"revision":config,"last_contact_ms":last,"sign_in":sign_in}),
+        json!({"target":node,"shared":shared,"references":references,"free_mib":free_mib,"settings":resolved,"revision":config,"last_contact_ms":last,"sign_in":sign_in}),
     )
 }
 

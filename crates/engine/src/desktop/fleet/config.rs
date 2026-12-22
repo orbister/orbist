@@ -1,14 +1,28 @@
 use std::collections::BTreeMap;
 
+use orbist_fleet::machine::config_key;
+pub use orbist_fleet::machine::{MachineConfigRecord, SettingRecord, record_worker_revision};
 use orbist_fleet::{Coordinator, Liveness, ReplicaError};
 use orbist_protocol::{
     NodeKey,
     cloud::Profile,
     fleet::{EffectiveSettingView, MachineConfigurationView, SettingConflictView},
 };
-use serde::{Deserialize, Serialize};
 
-use crate::{journal, work};
+use crate::journal;
+
+use orbist_fleet::machine::{launch_reads, saved_only};
+
+pub const LOCAL_EDITOR: &str = "local";
+
+const MACHINE_KEYS: [&str; 6] = [
+    "Harness",
+    "Account",
+    "Environment",
+    "Credential",
+    "Skill",
+    "Version",
+];
 
 pub const SETTING_KEYS: [&str; 9] = [
     "Harness",
@@ -22,48 +36,9 @@ pub const SETTING_KEYS: [&str; 9] = [
     "Routing",
 ];
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SettingRecord {
-    pub value: String,
-    #[serde(default)]
-    pub applied_value: Option<String>,
-    pub source: String,
-    pub target: String,
-    pub desired_rev: u64,
-    pub applied_rev: u64,
-    #[serde(default)]
-    pub policy_limit: Option<String>,
-    #[serde(default)]
-    pub conflict: Option<SettingConflictView>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct MachineConfigRecord {
-    #[serde(default)]
-    pub desired_rev: u64,
-    #[serde(default)]
-    pub applied_rev: u64,
-    #[serde(default)]
-    pub last_verified_ms: Option<u64>,
-    #[serde(default)]
-    pub standalone_homes: bool,
-    #[serde(default)]
-    pub overrides: BTreeMap<String, SettingRecord>,
-}
-
-fn config_key(node: &NodeKey) -> String {
-    orbist_trace::skip!("Pure journal key formatter for machine configuration");
-    format!("desktop/machine_config/{}", node.0)
-}
-
 fn profile_key(node: &NodeKey) -> String {
     orbist_trace::skip!("Pure journal key formatter for machine access profile");
     format!("desktop/member_profile/{}", node.0)
-}
-
-fn task_needs_key(task: &str) -> String {
-    orbist_trace::skip!("Pure journal key formatter for task setting requirements");
-    format!("desktop/task_needs/{task}")
 }
 
 pub fn set_member_profile(
@@ -80,20 +55,6 @@ pub fn member_profile(home: &Coordinator, node: &NodeKey) -> Result<Profile, Rep
     Ok(journal::get(home, &profile_key(node))?.unwrap_or(Profile::Worker))
 }
 
-pub fn set_task_needs(
-    home: &mut Coordinator,
-    task: &str,
-    keys: &[String],
-) -> Result<(), ReplicaError> {
-    orbist_trace::event!("task.needs_set", "task": task, "count": keys.len());
-    super::commit(home, journal::put(task_needs_key(task), &keys.to_vec())?)
-}
-
-fn task_needs(home: &Coordinator, task: &str) -> Result<Vec<String>, ReplicaError> {
-    orbist_trace::skip!("Read-only lookup of task setting dependencies");
-    Ok(journal::get(home, &task_needs_key(task))?.unwrap_or_default())
-}
-
 fn load_record(home: &Coordinator, node: &NodeKey) -> Result<MachineConfigRecord, ReplicaError> {
     orbist_trace::skip!("Read-only lookup of stored machine configuration");
     Ok(
@@ -101,7 +62,8 @@ fn load_record(home: &Coordinator, node: &NodeKey) -> Result<MachineConfigRecord
             desired_rev: 1,
             applied_rev: 1,
             last_verified_ms: None,
-            standalone_homes: false,
+            failed_revision: None,
+            failed_reason: None,
             overrides: BTreeMap::new(),
         }),
     )
@@ -138,6 +100,10 @@ fn enforce_policy_limit(key: &str, raw_value: &str) -> Result<(String, Option<St
             Some("Clamped to workspace-write by harness sandbox limit".to_owned()),
         ));
     }
+    if key.eq_ignore_ascii_case("Environment") && !matches!(value, "workspace-write" | "read-only")
+    {
+        return Err("Environment accepts workspace-write or read-only".to_owned());
+    }
     Ok((value.to_owned(), None))
 }
 
@@ -164,50 +130,21 @@ fn is_remote_offline(home: &Coordinator, node: &NodeKey) -> bool {
             .is_none_or(|status| status.liveness != Liveness::Online)
 }
 
-pub fn record_worker_revision(
-    home: &mut Coordinator,
-    node: &NodeKey,
-    applied_rev_hint: Option<&str>,
-    verified_ms: Option<u64>,
-) -> Result<(), ReplicaError> {
-    orbist_trace::event!("fleet.worker_revision_recorded", "node": node.0.clone());
-    let mut record = load_record(home, node)?;
-    let mut changed = false;
-    if let Some(verified) = verified_ms
-        && record.last_verified_ms.is_none_or(|prev| verified > prev)
-    {
-        record.last_verified_ms = Some(verified);
-        changed = true;
-    }
-    if let Some(hint) = applied_rev_hint
-        && let Ok(parsed) = hint.trim().parse::<u64>()
-        && parsed > record.applied_rev
-        && parsed <= record.desired_rev
-    {
-        record.applied_rev = parsed;
-        changed = true;
-    }
-    let has_conflict = record
-        .overrides
-        .values()
-        .any(|entry| entry.conflict.is_some());
-    if !has_conflict && !is_remote_offline(home, node) {
-        for entry in record.overrides.values_mut() {
-            if entry.applied_rev < entry.desired_rev {
-                entry.applied_rev = entry.desired_rev;
-                entry.applied_value = Some(entry.value.clone());
-                changed = true;
-            }
-        }
-        if record.applied_rev < record.desired_rev {
-            record.applied_rev = record.desired_rev;
-            changed = true;
-        }
-    }
-    if changed {
-        save_record(home, node, &record)?;
-    }
-    Ok(())
+fn is_revoked(home: &Coordinator, node: &NodeKey) -> bool {
+    orbist_trace::skip!("Read-only check of whether a member has been revoked");
+    *node != home.identity().node_key
+        && home
+            .status(node, home.now())
+            .is_some_and(|status| status.liveness == Liveness::Revoked)
+}
+
+fn has_pending_or_conflict(record: &MachineConfigRecord) -> bool {
+    orbist_trace::skip!("Pure check for unapplied revisions or unresolved conflicts");
+    record.applied_rev < record.desired_rev
+        || record
+            .overrides
+            .values()
+            .any(|entry| entry.applied_rev < entry.desired_rev || entry.conflict.is_some())
 }
 
 fn device_key(key: &str) -> bool {
@@ -232,24 +169,112 @@ pub fn edit_machine_setting(
     raw_value: &str,
     now_ms: u64,
 ) -> Result<MachineConfigurationView, String> {
-    let key = key.trim();
-    if device_key(key) {
-        return Err("Use device settings for this key".into());
-    }
-    if key.is_empty() {
-        return Err("Setting key cannot be empty.".to_owned());
-    }
-    let node = super::resolve_member(home, target).unwrap_or_else(|| {
-        if target == "This computer" || target == home.identity().device_name {
+    orbist_trace::skip!("edit_machine_setting_by traces the edit");
+    edit_machine_setting_by(home, target, key, raw_value, now_ms, LOCAL_EDITOR)
+}
+
+fn resolve_node(home: &Coordinator, target: &str) -> NodeKey {
+    orbist_trace::skip!("Pure lookup of a member by name or key");
+    super::resolve_member(home, target).unwrap_or_else(|| {
+        if target == "This computer" || target == home.identity().device_name || target.is_empty() {
             home.identity().node_key.clone()
         } else {
             NodeKey(target.to_owned())
         }
-    });
+    })
+}
+
+fn offered_values(home: &Coordinator, node: &NodeKey, key: &str) -> Option<Vec<String>> {
+    orbist_trace::skip!("Read-only list of harnesses and accounts set up on a device");
+    let local = node == &home.identity().node_key;
+    let pick = |driver: bool| -> Vec<String> {
+        if local {
+            crate::journal::list::<crate::execution::Login>(home, "login/")
+                .unwrap_or_default()
+                .into_iter()
+                .map(|login| {
+                    if driver {
+                        login.provider
+                    } else {
+                        login.account
+                    }
+                })
+                .collect()
+        } else {
+            home.worker_profiles()
+                .find(|(peer, _, _, _)| *peer == node)
+                .map_or_else(Vec::new, |(_, profiles, _, _)| {
+                    profiles
+                        .iter()
+                        .map(|p| {
+                            if driver {
+                                p.driver.clone()
+                            } else {
+                                p.account.clone()
+                            }
+                        })
+                        .collect()
+                })
+        }
+    };
+    match key {
+        "Harness" => Some(pick(true)),
+        "Account" => Some(pick(false)),
+        _ => None,
+    }
+}
+
+pub fn edit_machine_setting_by(
+    home: &mut Coordinator,
+    target: &str,
+    key: &str,
+    raw_value: &str,
+    now_ms: u64,
+    editor: &str,
+) -> Result<MachineConfigurationView, String> {
+    let key = key.trim();
+    if device_key(key) {
+        return Err("Use device settings for this key".into());
+    }
+    if !MACHINE_KEYS.contains(&key) {
+        return Err(format!("Unknown setting {key}"));
+    }
+    let node = resolve_node(home, target);
+    let remote = node != home.identity().node_key;
+    if remote && !home.member_nodes().any(|member| *member == node) {
+        return Err("Unknown device".into());
+    }
+    if is_revoked(home, &node) {
+        return Err("This device was removed".into());
+    }
+    if remote
+        && !home
+            .capabilities(&node)
+            .contains(orbist_protocol::control::MACHINE_SETTINGS)
+    {
+        return Err("Update this device to change settings".into());
+    }
     let (value, policy_limit) = enforce_policy_limit(key, raw_value)?;
+    if let Some(offered) = offered_values(home, &node, key)
+        && !offered
+            .iter()
+            .any(|known| orbist_fleet::machine::same_harness(known, &value))
+    {
+        return Err(format!(
+            "{value} is not set up on {}",
+            machine_label(home, &node)
+        ));
+    }
+    if node != home.identity().node_key
+        && !orbist_protocol::control::valid_machine_values(&BTreeMap::from([(
+            key.to_owned(),
+            value.clone(),
+        )]))
+    {
+        return Err("Unsupported machine setting".into());
+    }
     let mut record = load_record(home, &node).map_err(super::text)?;
     let machine = machine_label(home, &node);
-    let remote = node != home.identity().node_key;
     let offline = is_remote_offline(home, &node);
     let next_rev = record.desired_rev.saturating_add(1).max(2);
     let source = if remote {
@@ -265,9 +290,9 @@ pub fn edit_machine_setting(
         policy_limit,
         source,
         machine,
-        remote && offline,
-        next_rev,
-        now_ms,
+        remote,
+        (next_rev, now_ms),
+        editor,
     );
     orbist_trace::event!(
         "fleet.setting_edited",
@@ -288,12 +313,12 @@ fn apply_setting_edit(
     source: String,
     machine: String,
     deferred: bool,
-    next_rev: u64,
-    now_ms: u64,
+    (next_rev, now_ms): (u64, u64),
+    editor: &str,
 ) {
     orbist_trace::skip!("Updates a single machine setting record in memory before commit");
     if let Some(mut prev) = record.overrides.get(key).cloned() {
-        if prev.desired_rev > prev.applied_rev && prev.value != value {
+        if competing_edit(&prev, &value, editor) {
             prev.conflict = Some(SettingConflictView {
                 ours: prev.value.clone(),
                 theirs: value,
@@ -305,7 +330,7 @@ fn apply_setting_edit(
         }
         let applied_rev = if deferred { prev.applied_rev } else { next_rev };
         let applied_value = if deferred {
-            prev.applied_value.or(Some(prev.value))
+            prev.applied_value
         } else {
             Some(value.clone())
         };
@@ -325,6 +350,7 @@ fn apply_setting_edit(
                 applied_rev,
                 policy_limit,
                 conflict: None,
+                editor: Some(editor.to_owned()),
             },
         );
         return;
@@ -332,7 +358,7 @@ fn apply_setting_edit(
     let base_rev = record.applied_rev.max(1);
     record.desired_rev = next_rev;
     let (applied_rev, applied_value) = if deferred {
-        (base_rev, Some("default".to_owned()))
+        (base_rev, None)
     } else {
         record.applied_rev = next_rev;
         record.last_verified_ms = Some(now_ms);
@@ -349,8 +375,16 @@ fn apply_setting_edit(
             applied_rev,
             policy_limit,
             conflict: None,
+            editor: Some(editor.to_owned()),
         },
     );
+}
+
+fn competing_edit(prev: &SettingRecord, value: &str, editor: &str) -> bool {
+    orbist_trace::skip!("Pure conflict check between two editors");
+    prev.desired_rev > prev.applied_rev
+        && prev.value != value
+        && prev.editor.as_deref().unwrap_or(LOCAL_EDITOR) != editor
 }
 
 pub fn resolve_setting_conflict(
@@ -376,7 +410,8 @@ pub fn resolve_setting_conflict(
     record.desired_rev = record.desired_rev.saturating_add(1).max(2);
     entry.value.clone_from(&chosen);
     entry.desired_rev = record.desired_rev;
-    if !is_remote_offline(home, &node) {
+    let remote = node != home.identity().node_key;
+    if !remote {
         entry.applied_rev = record.desired_rev;
         entry.applied_value = Some(chosen);
         let any_pending = record
@@ -398,26 +433,15 @@ pub fn resolve_setting_conflict(
     machine_configuration(home, &node.0).map_err(super::text)
 }
 
-pub fn set_standalone_homes(
+pub fn retry_machine_settings(
     home: &mut Coordinator,
     target: &str,
-    enabled: bool,
 ) -> Result<MachineConfigurationView, String> {
-    let node = super::resolve_member(home, target).unwrap_or_else(|| {
-        if target == "This computer" || target == home.identity().device_name {
-            home.identity().node_key.clone()
-        } else {
-            NodeKey(target.to_owned())
-        }
-    });
-    let mut record = load_record(home, &node).map_err(super::text)?;
-    record.standalone_homes = enabled;
-    orbist_trace::event!(
-        "fleet.standalone_homes_set",
-        "node": node.0.clone(),
-        "enabled": enabled
-    );
-    save_record(home, &node, &record).map_err(super::text)?;
+    orbist_trace::skip!("orbist_fleet::machine::retry traces the retry");
+    let node = resolve_node(home, target);
+    if !orbist_fleet::machine::retry(home, &node).map_err(super::text)? {
+        return Err("Nothing to retry".into());
+    }
     machine_configuration(home, &node.0).map_err(super::text)
 }
 
@@ -430,7 +454,8 @@ fn push_override_view(
     conflicts: &mut Vec<String>,
 ) {
     orbist_trace::skip!("Projects a stored setting override into a read-only view");
-    let pending = entry.applied_rev < entry.desired_rev || entry.conflict.is_some();
+    let pending =
+        !saved_only(key) && (entry.applied_rev < entry.desired_rev || entry.conflict.is_some());
     if pending {
         pending_settings.push(key.to_owned());
     }
@@ -458,7 +483,14 @@ fn push_override_view(
         applied_revision: format!("rev {}", entry.applied_rev),
         pending,
         conflict: entry.conflict.clone(),
+        saved_only: saved_only(key),
+        honoured_by: honoured_by(key),
     });
+}
+
+fn honoured_by(key: &str) -> Option<String> {
+    orbist_trace::skip!("Pure: harness that honours a machine setting");
+    (key == "Environment").then(|| "codex".to_owned())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -605,6 +637,8 @@ pub fn machine_configuration(
                 applied_revision: format!("rev {applied_rev}"),
                 pending: false,
                 conflict: None,
+                saved_only: saved_only(key),
+                honoured_by: honoured_by(key),
             });
         }
     }
@@ -630,6 +664,8 @@ pub fn machine_configuration(
             settings.push(row);
         }
     }
+    let update_needed = needs_update(home, &node);
+    let failed = install_failure(&record);
     Ok(MachineConfigurationView {
         node,
         machine,
@@ -638,8 +674,30 @@ pub fn machine_configuration(
         pending_settings,
         settings,
         conflicts,
-        standalone_homes: record.standalone_homes,
+        update_needed,
+        failed,
     })
+}
+
+fn needs_update(home: &Coordinator, node: &NodeKey) -> bool {
+    orbist_trace::skip!("Read-only capability check for one device");
+    *node != home.identity().node_key
+        && !home
+            .capabilities(node)
+            .contains(orbist_protocol::control::MACHINE_SETTINGS)
+}
+
+fn install_failure(record: &MachineConfigRecord) -> Option<String> {
+    orbist_trace::skip!("Read-only projection of the last failed install");
+    record
+        .failed_revision
+        .filter(|failed| *failed == record.desired_rev)
+        .map(|_| {
+            record
+                .failed_reason
+                .clone()
+                .unwrap_or_else(|| "Install failed".to_owned())
+        })
 }
 
 pub fn machine_configurations(
@@ -651,37 +709,60 @@ pub fn machine_configurations(
         if *node == home.identity().node_key {
             continue;
         }
-        if home
-            .status(node, home.now())
-            .is_some_and(|status| status.liveness == Liveness::Revoked)
-        {
-            continue;
+        if is_revoked(home, node) {
+            let record = load_record(home, node)?;
+            if !has_pending_or_conflict(&record) {
+                continue;
+            }
         }
         views.push(machine_configuration(home, &node.0)?);
     }
     Ok(views)
 }
 
-pub fn pending_revision_for_task(
+pub fn applied_override(
     home: &Coordinator,
     node: &NodeKey,
-    task: &work::Task,
+    key: &str,
 ) -> Result<Option<String>, ReplicaError> {
-    orbist_trace::skip!("Checks whether a task depends on an unapplied setting on a target worker");
-    let config = machine_configuration(home, &node.0)?;
-    if config.pending_settings.is_empty() {
+    orbist_trace::skip!("Read-only lookup of a confirmed machine setting");
+    Ok(load_record(home, node)?
+        .overrides
+        .remove(key)
+        .and_then(|entry| entry.applied_value))
+}
+
+pub fn pending_launch_setting(
+    home: &Coordinator,
+    node: &NodeKey,
+    driver: &str,
+) -> Result<Option<String>, ReplicaError> {
+    use orbist_protocol::control::SettingKey;
+    orbist_trace::skip!("Checks the settings a launch reads against unconfirmed ones on a device");
+    let record = load_record(home, node)?;
+    if let Some(key) = launch_reads(driver).iter().find(|key| {
+        record
+            .overrides
+            .get(**key)
+            .is_some_and(|entry| entry.applied_rev < entry.desired_rev || entry.conflict.is_some())
+    }) {
+        return Ok(Some((*key).to_owned()));
+    }
+    if *node == home.identity().node_key {
         return Ok(None);
     }
-    let needs = task_needs(home, &task.id.0)?;
-    for key in &config.pending_settings {
-        if needs.iter().any(|need| need.eq_ignore_ascii_case(key))
-            || task
-                .input
-                .to_ascii_lowercase()
-                .contains(&format!("requires {}", key.to_ascii_lowercase()))
-        {
-            return Ok(Some(key.clone()));
-        }
-    }
-    Ok(None)
+    let config = home.device_settings(node)?;
+    Ok(config
+        .pending()
+        .then(|| {
+            [
+                (SettingKey::Mcp, "MCP"),
+                (SettingKey::Permission, "Permission"),
+                (SettingKey::Reference, "Reference"),
+            ]
+            .into_iter()
+            .find(|(key, _)| config.values.get(key) != config.installed.get(key))
+            .map(|(_, label)| label.to_owned())
+        })
+        .flatten())
 }

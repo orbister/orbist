@@ -310,6 +310,29 @@ pub enum LocalRequest {
     RemoveRule {
         rule: u64,
     },
+    SimulateRule {
+        rule: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        when: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        what: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only_if: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        zone: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        harness: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default)]
+        fallback_to_auto: bool,
+    },
     CopyRunbook {
         name: String,
         project: u64,
@@ -439,6 +462,9 @@ pub enum LocalRequest {
         node: String,
         enabled: bool,
     },
+    RetryMachineSettings {
+        node: String,
+    },
     PreviewImportHome {
         source: String,
         local: bool,
@@ -481,6 +507,8 @@ pub enum LocalRequest {
     },
     RemoveSecret {
         name: String,
+        #[serde(default)]
+        expected_use: Option<String>,
     },
     ConfigureAccount {
         identity: String,
@@ -692,6 +720,11 @@ pub enum LocalRequest {
     RunGit {
         target: GitTarget,
         arguments: Vec<String>,
+        #[serde(default)]
+        confirmed: bool,
+    },
+    ListRepositories {
+        project: u64,
     },
     ListKnowledge,
     SaveKnowledge {
@@ -793,6 +826,11 @@ pub enum LocalRequest {
         limit: usize,
     },
     StopFreeze,
+    ReplaceCredential {
+        name: String,
+        expected_use: String,
+        value: Credential,
+    },
     ExportCorpus {
         path: String,
     },
@@ -991,6 +1029,7 @@ impl LocalOperation {
             | Self::MoveRepository
             | Self::SelectRepository
             | Self::RunGit
+            | Self::ListRepositories
             | Self::SaveKnowledge
             | Self::RemoveKnowledge
             | Self::EnableKnowledgeCollection
@@ -1018,7 +1057,10 @@ impl LocalOperation {
             | Self::DeleteSkill
             | Self::CopySkill
             | Self::ToggleSkill
-            | Self::OpenSkillsFolder => LocalAccess::OwnerOnly,
+            | Self::OpenSkillsFolder
+            | Self::SimulateRule
+            | Self::RetryMachineSettings
+            | Self::ReplaceCredential => LocalAccess::OwnerOnly,
         }
     }
 }
@@ -1036,7 +1078,7 @@ fn every_local_operation_has_an_explicit_access_class() {
             LocalAccess::OwnerOnly => counts[3] += 1,
         }
     }
-    assert_eq!(counts, [10, 9, 1, 187]);
+    assert_eq!(counts, [10, 9, 1, 191]);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1092,6 +1134,25 @@ pub enum ProjectEdit {
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
 pub enum RuleEdit {
     Create,
+    CreateDraft {
+        name: String,
+        project: Option<u64>,
+        when: String,
+        what: String,
+        only_if: String,
+        minutes: u16,
+        zone: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        harness: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default)]
+        fallback_to_auto: bool,
+    },
     Pause(bool),
     PauseAll(bool),
     Approve(String),
@@ -1105,6 +1166,19 @@ pub enum RuleEdit {
     Frequency(String),
     Zone(String),
     Project(Option<u64>),
+    Placement {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        harness: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default)]
+        fallback_to_auto: bool,
+    },
+    RetryRun(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1545,6 +1619,199 @@ mod card_kind {
     }
 }
 
+pub const MAX_MERGE_FILES: usize = 20;
+pub const MAX_FAILED_CHECK_NAMES: usize = 10;
+pub const MAX_MERGE_CHECKS: usize = 100;
+pub const MAX_MERGE_NAME_LEN: usize = 256;
+pub const MAX_MERGE_PATH_LEN: usize = 512;
+
+#[must_use]
+pub fn truncate_utf8(text: &str, max_bytes: usize) -> String {
+    orbist_trace::skip!("Pure UTF-8-safe length cap for wire strings");
+    if text.len() <= max_bytes {
+        return text.to_owned();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
+}
+
+fn deserialize_check_name<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    orbist_trace::skip!("Pure wire-length cap on check names during deserialization");
+    let raw = String::deserialize(deserializer)?;
+    Ok(truncate_utf8(&raw, MAX_MERGE_NAME_LEN))
+}
+
+fn deserialize_file_path<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    orbist_trace::skip!("Pure wire-length cap on file paths during deserialization");
+    let raw = String::deserialize(deserializer)?;
+    Ok(truncate_utf8(&raw, MAX_MERGE_PATH_LEN))
+}
+
+fn deserialize_check_items<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<MergeCheckView>, D::Error> {
+    orbist_trace::skip!("Pure wire-count cap on check items during deserialization");
+    let mut items = Vec::<MergeCheckView>::deserialize(deserializer)?;
+    items.truncate(MAX_MERGE_CHECKS);
+    Ok(items)
+}
+
+fn deserialize_failed_names<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<String>, D::Error> {
+    orbist_trace::skip!("Pure wire-count and length cap on failed check names");
+    let names = Vec::<String>::deserialize(deserializer)?;
+    Ok(names
+        .into_iter()
+        .take(MAX_FAILED_CHECK_NAMES)
+        .map(|name| truncate_utf8(&name, MAX_MERGE_NAME_LEN))
+        .collect())
+}
+
+fn deserialize_file_items<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<MergeFileView>, D::Error> {
+    orbist_trace::skip!("Pure wire-count cap on file items during deserialization");
+    let mut items = Vec::<MergeFileView>::deserialize(deserializer)?;
+    items.truncate(MAX_MERGE_FILES);
+    Ok(items)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckOutcome {
+    Passed,
+    Failed,
+    Pending,
+    Skipped,
+    Cancelled,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeCheckView {
+    #[serde(deserialize_with = "deserialize_check_name")]
+    pub name: String,
+    pub outcome: CheckOutcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MergeChecksView {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub revision: String,
+    #[serde(default)]
+    pub reported: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "deserialize_check_items"
+    )]
+    pub items: Vec<MergeCheckView>,
+    #[serde(default)]
+    pub passed: u32,
+    #[serde(default)]
+    pub failed: u32,
+    #[serde(default)]
+    pub pending: u32,
+    #[serde(default)]
+    pub skipped: u32,
+    #[serde(default)]
+    pub cancelled: u32,
+    #[serde(default)]
+    pub unknown: u32,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "deserialize_failed_names"
+    )]
+    pub failed_names: Vec<String>,
+}
+
+impl MergeChecksView {
+    #[must_use]
+    pub const fn total(&self) -> u32 {
+        orbist_trace::skip!("Pure sum of recorded check outcome counts");
+        self.passed
+            .saturating_add(self.failed)
+            .saturating_add(self.pending)
+            .saturating_add(self.skipped)
+            .saturating_add(self.cancelled)
+            .saturating_add(self.unknown)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MergeFileView {
+    #[serde(deserialize_with = "deserialize_file_path")]
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MergeFilesView {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub revision: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "deserialize_file_items"
+    )]
+    pub items: Vec<MergeFileView>,
+    #[serde(default)]
+    pub total_files: u32,
+    #[serde(default)]
+    pub binary_files: u32,
+    #[serde(default)]
+    pub truncated: u32,
+    #[serde(default)]
+    pub partial: bool,
+    #[serde(default)]
+    pub total_added: u32,
+    #[serde(default)]
+    pub total_removed: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MergeCardView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_author: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_merge: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whitespace_ok: Option<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manual_merge: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks: Option<MergeChecksView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<MergeFilesView>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CardView {
     pub id: String,
@@ -1557,6 +1824,8 @@ pub struct CardView {
     pub risk: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge: Option<MergeCardView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

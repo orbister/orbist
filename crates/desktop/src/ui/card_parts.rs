@@ -449,6 +449,7 @@ fn ringed(glyph: &str, tone: gpui::Hsla) -> gpui::Div {
 }
 
 pub fn strips(card: &Card, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    orbist_trace::skip!("Pure projection of post-merge follow-up strips");
     card.details
         .iter()
         .enumerate()
@@ -473,14 +474,14 @@ pub fn strips(card: &Card, cx: &mut Context<Shell>) -> Vec<AnyElement> {
                 let text = mask(text);
                 let note = detail.notes.get(position).filter(|note| !note.is_empty());
                 let run = command.clone().map(|command| {
-                    button(("run", id), tr!("Run in Terminal"))
+                    button(("run", id), tr!("Copy command"))
                         .gap(px(5.0))
                         .px(px(8.0))
                         .border_1()
                         .border_color(theme::hairline())
                         .text_size(size_of(12.0))
-                        .child(icon("terminal", 12.0, theme::text()))
-                        .child(tr!("Run in Terminal"))
+                        .child(icon("copy", 12.0, theme::text()))
+                        .child(tr!("Copy command"))
                         .on_click(cx.listener(move |shell, _, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
                             shell.set_notice(Some(tr!("Copied {command}", command = command)), cx);

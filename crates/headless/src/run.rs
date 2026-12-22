@@ -265,26 +265,19 @@ pub(crate) async fn run(
             revision,
             grants,
         } => {
-            let directory = state::directory(state, "worker")?;
-            let canonical = std::fs::canonicalize(&folder)?;
-            let repository = match repository {
-                Some(repository) => repository,
-                None => repository_identity(&canonical)?,
-            };
-            let account = account.unwrap_or_else(|| format!("system-{driver}"));
-            let profile = workload::Profile {
-                project,
-                repository,
-                revision,
-                driver,
-                account,
-                grants,
-            };
-            worker::configure(&directory.join("worker"), &canonical, &profile)?;
-            return Ok(());
+            return configure_worker(
+                state, &folder, project, driver, account, repository, revision, grants,
+            );
         }
         Command::Enroll(args) => return run_enroll(args).await,
         Command::Retire { action } => return run_retire(action),
+        command @ (Command::Lesson { .. }
+        | Command::TaskCommands { .. }
+        | Command::History { .. }
+        | Command::Artifact { .. }
+        | Command::Repositories(_)
+        | Command::Git(_)
+        | Command::Spec { .. }) => return run_feature(command).await,
         Command::Standby(follower) | Command::Witness(follower) => {
             let (home, peers) = (follower.home, follower.peers);
             (follower.node, Task::Follow { home, peers })
@@ -1188,6 +1181,52 @@ async fn desktop(command: Command) -> Result<(), RunError> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn configure_worker(
+    state: Option<PathBuf>,
+    folder: &Path,
+    project: u64,
+    driver: String,
+    account: Option<String>,
+    repository: Option<String>,
+    revision: u64,
+    grants: Vec<String>,
+) -> Result<(), RunError> {
+    orbist_trace::skip!("worker::configure records the configured profile");
+    let directory = state::directory(state, "worker")?;
+    let canonical = std::fs::canonicalize(folder)?;
+    let repository = match repository {
+        Some(repository) => repository,
+        None => repository_identity(&canonical)?,
+    };
+    let account = account.unwrap_or_else(|| format!("system-{driver}"));
+    let profile = workload::Profile {
+        project,
+        repository,
+        revision,
+        driver,
+        account,
+        grants,
+    };
+    worker::configure(&directory.join("worker"), &canonical, &profile)?;
+    Ok(())
+}
+
+async fn run_feature(command: Command) -> Result<(), RunError> {
+    orbist_trace::skip!("The service records each feature request and its result");
+    let (state, request) = match command {
+        Command::Lesson { action } => crate::feature_cli::lesson_request(action),
+        Command::TaskCommands { action } => crate::feature_cli::command_request(action),
+        Command::History { action } => crate::feature_cli::history_request(action),
+        Command::Artifact { action } => crate::feature_cli::artifact_request(action),
+        Command::Repositories(args) => crate::feature_cli::repositories_request(args),
+        Command::Git(args) => crate::feature_cli::git_request(args),
+        Command::Spec { action } => crate::feature_cli::spec_request(action)?,
+        _ => return Ok(()),
+    };
+    ask_local(state, request).await
+}
+
 async fn ask_local(state: Option<PathBuf>, request: LocalRequest) -> Result<(), RunError> {
     orbist_trace::skip!("The service records the request and its result");
     let directory = state::directory(state, "coordinator")?;
@@ -1456,6 +1495,15 @@ async fn follow_orders<T: Transport>(
         return;
     };
     match order.action {
+        DeviceControl::Probe => device.report_control(order.id, None),
+        DeviceControl::Machine { values } => {
+            let revision = order.id & !orbist_protocol::control::MACHINE_BIT;
+            let installed = worker.is_some()
+                && orbist_engine::desktop::install_machine_revision(directory, revision, &values)
+                    .is_ok();
+            orbist_trace::event!("worker.machine_install", "revision": revision, "installed": installed);
+            device.report_control(order.id, (!installed).then(|| "Install failed".into()));
+        }
         DeviceControl::Configure { values } => {
             let revision = order.id & !orbist_protocol::control::CONFIG_BIT;
             let result = values
@@ -1536,6 +1584,14 @@ struct WorkerHealth {
     probe: Option<tokio::task::JoinHandle<Option<orbist_engine::health::host::Reading>>>,
 }
 
+fn installed_machine_revision(data: &Path) -> u64 {
+    orbist_trace::skip!("Read-only lookup of the installed machine settings revision");
+    orbist_engine::desktop::applied_device_settings(data)
+        .ok()
+        .and_then(|rows| rows.into_iter().find(|row| row.name == "machine.overrides"))
+        .map_or(0, |row| row.revision)
+}
+
 impl WorkerHealth {
     fn new() -> Self {
         orbist_trace::skip!("Initializes non-blocking worker host pressure probe state");
@@ -1558,7 +1614,7 @@ impl WorkerHealth {
         }
     }
 
-    async fn poll(&mut self, device: &mut Device, worker: Option<&Worker>) {
+    async fn poll(&mut self, device: &mut Device, worker: Option<&Worker>, data: &Path) {
         orbist_trace::skip!(
             "Polls host pressure asynchronously without blocking worker heartbeats or failover"
         );
@@ -1587,8 +1643,10 @@ impl WorkerHealth {
                     cores: self.cores,
                     agents: 0,
                     builds: 0,
-                    applied_revision: Some(self.sequence.to_string()),
-                    last_verified_ms: Some(ts_ms),
+                    applied_revision: worker
+                        .is_some()
+                        .then(|| installed_machine_revision(data).to_string()),
+                    last_verified_ms: None,
                 });
             }
         }
@@ -1648,7 +1706,7 @@ async fn work<T: Transport>(
     let mut login = None;
     let mut health = WorkerHealth::new();
     loop {
-        health.poll(&mut device, worker.as_ref()).await;
+        health.poll(&mut device, worker.as_ref(), directory).await;
         let synced = match worker.as_mut() {
             Some(worker) => {
                 let poll = worker.poll(&mut device, now().0)?;

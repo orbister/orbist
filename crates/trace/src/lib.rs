@@ -396,6 +396,28 @@ mod tests {
     static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
+    fn panic_trace_omits_private_payload() -> Result<(), Box<dyn std::error::Error>> {
+        let _lock = TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dir = tempfile::tempdir()?;
+        let guard = open("test", dir.path())?;
+        let result = std::panic::catch_unwind(|| panic!("credential-panic-canary"));
+        assert!(result.is_err());
+        drop(guard);
+        let path = dir
+            .path()
+            .read_dir()?
+            .next()
+            .ok_or("missing trace")??
+            .path();
+        let data = std::fs::read_to_string(path)?;
+        assert!(data.contains("process.panic"));
+        assert!(!data.contains("credential-panic-canary"));
+        Ok(())
+    }
+
+    #[test]
     fn disk_limit() -> Result<(), Box<dyn std::error::Error>> {
         let _lock = TEST_LOCK
             .lock()

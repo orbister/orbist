@@ -78,6 +78,15 @@ fn record_tabs_answer_to_number_keys(cx: &mut TestAppContext) {
             "Back to the card, Esc",
         ],
     );
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell
+                .record_key(orbist_desktop::keys::Command::Dismiss, "alt-d", window, cx)
+                .expect("free key");
+        });
+    });
+    let cap = orbist_desktop::keys::keycap_for("alt-d");
+    assert_seen(cx, &[&format!("Back to the card, {cap}")]);
 }
 
 #[gpui::test]
@@ -113,24 +122,68 @@ fn knowledge_has_graph_and_inspector(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+#[allow(clippy::expect_used)]
 fn viewer_covers_the_window_with_zoom_keys(cx: &mut TestAppContext) {
-    let (shell, cx) = open_cards(cx, vec![cases::evidence_card()]);
+    struct SeededEvidence {
+        inner: FixtureWorkspace,
+        dir: std::path::PathBuf,
+    }
+
+    impl orbist_desktop::model::Workspace for SeededEvidence {
+        fn first_mates(&self) -> &[orbist_desktop::model::FirstMate] {
+            self.inner.first_mates()
+        }
+        fn quotas(&self) -> &[orbist_desktop::model::Quota] {
+            self.inner.quotas()
+        }
+        fn computer(&self) -> &str {
+            self.inner.computer()
+        }
+        fn needs_first_run(&self) -> bool {
+            self.inner.needs_first_run()
+        }
+        fn artifact_path(&self, _mate: &str, name: &str) -> Option<std::path::PathBuf> {
+            orbist_desktop::picture_viewer::resolve_contained_path(&self.dir, name)
+        }
+        fn sources(&self) -> &dyn orbist_desktop::sources::SettingsSources {
+            self.inner.sources()
+        }
+        fn deck(&self, id: &str) -> Vec<orbist_desktop::card::Card> {
+            self.inner.deck(id)
+        }
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    image::RgbaImage::from_pixel(16, 12, image::Rgba([220, 60, 40, 255]))
+        .save(dir.path().join("widget.png"))
+        .expect("save widget.png");
+    let workspace = std::rc::Rc::new(SeededEvidence {
+        inner: FixtureWorkspace::with_cards(vec![cases::evidence_card()]),
+        dir: dir.path().to_path_buf(),
+    });
+    let (shell, cx) = common::open_with(cx, workspace);
+    press(cx, &primary_key("j"));
     press(cx, "enter");
     assert_seen(
         cx,
         &[
             "Picture viewer",
+            "16 × 12",
             "Fit, 0",
+            "Actual size, 1",
             "Previous picture",
             "Next picture",
         ],
     );
+    assert!(!seen(cx, "Preview not available"));
     press(cx, "+");
     assert_seen(cx, &["Zoom 125%"]);
     press(cx, &primary_key("="));
     assert_seen(cx, &["Zoom 150%"]);
-    assert_eq!(cx.update(|window, _| f32::from(window.rem_size())), 16.0);
+    assert_eq!(cx.update(|window, _| f32::from(window.rem_size())), 20.0);
     press(cx, "0");
+    assert_seen(cx, &["Zoom fit"]);
+    press(cx, "1");
     assert_seen(cx, &["Zoom 100%"]);
     press(cx, "escape");
     assert_eq!(
@@ -168,10 +221,10 @@ fn card_size_steps(cx: &mut TestAppContext) {
         cx,
         &["Usual size", "Wide size", "Full size", "Maximized size"],
     );
-    let find = format!("Find in this card, {}", keycap("f"));
-    let narrow = common::center_of(cx, &find);
+    let maximize = format!("Maximize, {}", keycap("shift-e"));
+    let narrow = common::center_of(cx, &maximize);
     common::click(cx, "Full size");
-    assert!(common::center_of(cx, &find).x < narrow.x);
+    assert!(common::center_of(cx, &maximize).x < narrow.x);
     common::click(cx, "Maximized size");
     let smaller = format!("Smaller, {}", keycap("shift-e"));
     assert_seen(cx, &[&smaller]);
@@ -224,7 +277,7 @@ fn merge_card_splits_the_steps_after_merging(cx: &mut TestAppContext) {
             "After merging, you need to",
             "After merging, the crew starts",
             "Steps only you can do",
-            "Run in Terminal",
+            "Copy command",
             "only you · 1 step",
             "the crew cannot see it",
         ],

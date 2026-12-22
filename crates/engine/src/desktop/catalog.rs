@@ -216,6 +216,14 @@ fn discovered_version(
     None
 }
 
+pub(super) fn account_names(home: &Coordinator) -> Result<Vec<String>, ReplicaError> {
+    orbist_trace::skip!("Read-only account names; they are never recorded");
+    Ok(journal::list::<SignIn>(home, "sign-in/")?
+        .into_iter()
+        .map(|sign_in| sign_in.identity)
+        .collect())
+}
+
 pub fn accounts(home: &Coordinator) -> Result<Vec<Account>, ReplicaError> {
     orbist_trace::skip!("Read-only projection of connected accounts and fleet placement");
     let computers = fleet_computers(home)?;
@@ -352,7 +360,15 @@ pub(super) struct Ledger {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SecretUse {
+    Unused,
+    Task { harness: String, task: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Secret {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<SecretUse>,
     pub name: String,
     pub use_note: String,
     pub protected: bool,
@@ -371,6 +387,21 @@ pub fn remove_secret(home: &mut Coordinator, name: &str) -> Result<(), ReplicaEr
     commit(home, &[journal::delete(format!("{SECRETS}{name}"))])
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RulePlacement {
+    #[default]
+    Auto,
+    Pinned {
+        device: String,
+        harness: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
     pub id: u64,
@@ -382,6 +413,10 @@ pub struct Rule {
     pub minutes: u16,
     pub zone: String,
     pub approved: Option<String>,
+    #[serde(default)]
+    pub placement: RulePlacement,
+    #[serde(default)]
+    pub fallback_to_auto: bool,
 }
 
 pub fn rules(home: &Coordinator) -> Result<Vec<Rule>, ReplicaError> {
@@ -427,6 +462,9 @@ pub fn save_rule_at(
         None => journal::delete(cursor),
     };
     let mut changes = vec![journal::put(key, &saved)?, timing];
+    if saved.approved.is_none() {
+        changes.extend(super::runner::discard_pending(home, id)?);
+    }
     if rule.id == 0 {
         changes.push(journal::put("desktop/last-rule".into(), &id)?);
     }
@@ -435,5 +473,8 @@ pub fn save_rule_at(
 }
 
 pub fn remove_rule(home: &mut Coordinator, id: u64) -> Result<(), ReplicaError> {
-    commit(home, &[journal::delete(format!("{RULES}{id:020}"))])
+    orbist_trace::event!("rule.removed", "rule": id);
+    let mut changes = super::runner::discard_pending(home, id)?;
+    changes.push(journal::delete(format!("{RULES}{id:020}")));
+    commit(home, &changes)
 }

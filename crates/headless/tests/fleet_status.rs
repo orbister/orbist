@@ -117,3 +117,153 @@ fn status_without_a_coordinator_names_the_state_directory() {
     assert!(!message.contains("os error"), "{message}");
     assert!(!state.exists());
 }
+
+#[test]
+fn worker_installs_machine_revision_before_confirming_after_reconnect() {
+    use orbist_protocol::{LocalReply, LocalRequest};
+    let dir = tempfile::tempdir().unwrap();
+    let bin = agent(dir.path(), "exit 1");
+    let state = dir.path().join("home");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_orbist-headless"));
+    command.env("ORBIST_TEST_HEARTBEAT_MS", BEAT);
+    let (_home, printed) =
+        start_coordinator(&mut command, &state, &bin, &["--offer", "box=worker"]);
+    let token = printed
+        .iter()
+        .find_map(|line| line.strip_prefix("offer box "))
+        .unwrap();
+    let data = dir.path().join("box");
+    let first = worker(&data, &bin, token);
+    until(&state, "box", MemberHealth::Connected);
+    drop(first);
+    until(&state, "box", MemberHealth::Unreachable);
+    let mut client = support::Client::connect(&state);
+    let LocalReply::MachineConfiguration(pending) =
+        client.call(&LocalRequest::EditMachineSetting {
+            node: "box".into(),
+            key: "Environment".into(),
+            value: "danger-full-access".into(),
+        })
+    else {
+        panic!("expected queued edit")
+    };
+    assert_eq!(pending.applied_revision, "rev 1");
+    assert_eq!(pending.desired_revision, "rev 2");
+    assert_eq!(pending.pending_settings, ["Environment"]);
+    let target = pending
+        .settings
+        .iter()
+        .find(|s| s.key == "Environment")
+        .unwrap();
+    assert_eq!(target.value, "workspace-write");
+    assert!(target.pending && target.policy_limit.is_some());
+    let previous = [("Environment".to_owned(), "read-only".to_owned())]
+        .into_iter()
+        .collect();
+    orbist_engine::desktop::install_machine_revision(&data, 1, &previous).unwrap();
+    let second = worker(&data, &bin, token);
+    until(&state, "box", MemberHealth::Connected);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let LocalReply::MachineConfiguration(current) =
+            client.call(&LocalRequest::MachineConfiguration { node: "box".into() })
+        else {
+            panic!("expected machine configuration")
+        };
+        if current.pending_settings.is_empty() {
+            assert_eq!(current.applied_revision, "rev 2");
+            assert!(
+                current
+                    .settings
+                    .iter()
+                    .any(|s| s.key == "Environment" && s.value == "workspace-write")
+            );
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "worker never confirmed revision 2"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    edit_twice_then_revoke(&mut client, second);
+    let (launch, _) =
+        orbist_engine::execution::NativeLaunch::system(orbist_engine::execution::Harness::Codex)
+            .unwrap()
+            .worker_settings(&data, orbist_engine::execution::Harness::Codex)
+            .unwrap();
+    assert!(
+        launch
+            .arguments
+            .iter()
+            .any(|arg| arg == "sandbox_mode=\"workspace-write\"")
+    );
+    assert!(
+        !launch
+            .arguments
+            .iter()
+            .any(|arg| arg.contains("danger-full-access"))
+    );
+    assert!(orbist_engine::desktop::install_machine_revision(&data, 1, &previous).is_err());
+    let stored = orbist_engine::desktop::applied_device_settings(&data).unwrap();
+    let snapshot = stored
+        .iter()
+        .find(|s| s.name == "machine.overrides")
+        .unwrap();
+    assert_eq!(snapshot.revision, 4);
+    assert_eq!(snapshot.value, r#"{"Environment":"workspace-write"}"#);
+    assert_eq!(
+        std::fs::read_to_string(data.join("settings/machine.overrides")).unwrap(),
+        snapshot.value
+    );
+}
+
+fn edit_twice_then_revoke(client: &mut support::Client, worker: Running) {
+    use orbist_protocol::{LocalReply, LocalRequest};
+    for (value, revision) in [("read-only", 3), ("workspace-write", 4)] {
+        let LocalReply::MachineConfiguration(edited) =
+            client.call(&LocalRequest::EditMachineSetting {
+                node: "box".into(),
+                key: "Environment".into(),
+                value: value.into(),
+            })
+        else {
+            panic!("expected queued edit")
+        };
+        assert_eq!(edited.desired_revision, format!("rev {revision}"));
+        assert_eq!(edited.conflicts, Vec::<String>::new());
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let LocalReply::MachineConfiguration(current) =
+                client.call(&LocalRequest::MachineConfiguration { node: "box".into() })
+            else {
+                panic!("expected machine configuration")
+            };
+            if current.pending_settings.is_empty() {
+                assert_eq!(current.applied_revision, format!("rev {revision}"));
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "worker never confirmed revision {revision}"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    drop(worker);
+    assert!(matches!(
+        client.call(&LocalRequest::RevokePairing {
+            target: "box".into()
+        }),
+        LocalReply::Done
+    ));
+    let refused = client.call(&LocalRequest::EditMachineSetting {
+        node: "box".into(),
+        key: "Environment".into(),
+        value: "read-only".into(),
+    });
+    assert!(
+        matches!(&refused, LocalReply::Refused { reason } if reason.contains("removed")),
+        "a revoked device takes no edits: {refused:?}"
+    );
+}

@@ -5,7 +5,7 @@ use gpui::{
     Role, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div,
     prelude::FluentBuilder, px,
 };
-use orbist_protocol::fleet::{Action, DeviceControlView, DeviceView, View};
+use orbist_protocol::fleet::{DeviceControlView, DeviceView, View};
 use qrcodegen::{QrCode, QrCodeEcc};
 
 use super::super::common::{control, dot, icon, keycap, mono, size_of};
@@ -133,6 +133,19 @@ fn rollout_banner(device: &DeviceView) -> Option<AnyElement> {
     let version = orbist_engine::execution::release_version(version)?;
     let text = if failed {
         tr!(
+            "Device update · version mismatch on {computer}. Update to {version} manually to resume work.",
+            computer = device.name,
+            version = version
+        )
+    } else {
+        tr!(
+            "Device update · waiting for {computer} to confirm {version}",
+            computer = device.name,
+            version = version
+        )
+    };
+    let spoken = if failed {
+        tr!(
             "Version mismatch on {computer}. Update to {version} manually to resume work.",
             computer = device.name,
             version = version
@@ -144,12 +157,7 @@ fn rollout_banner(device: &DeviceView) -> Option<AnyElement> {
             version = version
         )
     };
-    Some(banner(
-        "alert",
-        text.clone(),
-        text,
-        div().into_any_element(),
-    ))
+    Some(banner("alert", spoken, text, div().into_any_element()))
 }
 
 fn banners(board: &DeviceBoard, cx: &mut Context<Shell>) -> Vec<AnyElement> {
@@ -326,9 +334,9 @@ fn topology(devices: &[Device]) -> AnyElement {
         let (width, height) = if phone { (18.0, 30.0) } else { (34.0, 26.0) };
         div()
             .absolute()
-            .left(px(spot.0 - 50.0))
+            .left(px(spot.0 - 70.0))
             .top(px(spot.1 - height / 2.0))
-            .w(px(100.0))
+            .w(px(140.0))
             .flex()
             .flex_col()
             .items_center()
@@ -361,7 +369,7 @@ fn topology(devices: &[Device]) -> AnyElement {
             div()
                 .absolute()
                 .left(px(spot.0 + 44.0))
-                .top(px(spot.1 - 16.0))
+                .top(px(spot.1))
                 .text_size(size_of(11.0))
                 .text_color(theme::ember())
                 .child(device.status.clone())
@@ -380,7 +388,8 @@ fn topology(devices: &[Device]) -> AnyElement {
                 .w_full()
                 .max_w(px(760.0))
                 .overflow_hidden()
-                .h(px(236.0))
+                .h(size_of(142.0))
+                .min_h(px(236.0))
                 .child(wires)
                 .children(marks)
                 .children(updating),
@@ -426,17 +435,11 @@ fn device_menu(device: &Device, fleet: &View, cx: &mut Context<Shell>) -> AnyEle
     let act_on = |action| Intent::Device(name.clone(), action);
     let phone = device.phone;
     let unavailable = device.control_unavailable.as_deref();
-    let remove = if let Some(worker) = fleet.workers.iter().find(|w| !phone && w.id.0 == name) {
-        (
-            "trash",
-            tr!("Review removal"),
-            Intent::Fleet(Action::PreviewRetirement {
-                worker: worker.id.clone(),
-            }),
-        )
-    } else {
-        ("trash", tr!("Remove"), act_on(DeviceAction::Remove))
-    };
+    let key = device
+        .node
+        .as_ref()
+        .map_or_else(|| name.clone(), |node| node.0.clone());
+    let remove = ("trash", tr!("Remove"), Intent::PromptRemoveDevice(key));
     floating(
         true,
         [
@@ -478,7 +481,9 @@ fn device_menu(device: &Device, fleet: &View, cx: &mut Context<Shell>) -> AnyEle
         .into_iter()
         .filter(|(_, _, intent)| match intent {
             Intent::Device(_, DeviceAction::PhoneAuthority(_)) => phone,
-            Intent::Device(_, DeviceAction::Remove) => true,
+            Intent::PromptRemoveDevice(_) => {
+                phone || device.role != tr!("Home") && device.role != tr!("this computer")
+            }
             Intent::Device(
                 _,
                 DeviceAction::MoveHome
@@ -671,7 +676,47 @@ fn yours(
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     orbist_trace::skip!("yours only builds view elements from current state and changes nothing");
-    let mut rows = vec![topology(&board.devices)];
+    let computers = board.devices.iter().filter(|d| !d.phone);
+    let offline_count = computers
+        .clone()
+        .filter(|d| {
+            fleet
+                .devices
+                .iter()
+                .find(|peer| Some(&peer.node) == d.node.as_ref())
+                .map_or_else(
+                    || d.status == tr!("Offline") || d.status == tr!("offline"),
+                    |peer| !peer.online,
+                )
+        })
+        .count();
+    let online_count = computers.count() - offline_count;
+    let summary = tr!(
+        "{online} online · {offline} offline",
+        online = online_count,
+        offline = offline_count
+    );
+    let mut rows = vec![
+        row(summary.clone())
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(dot(
+                        if online_count > 0 {
+                            theme::accent()
+                        } else {
+                            theme::muted()
+                        },
+                        7.0,
+                    ))
+                    .child(div().text_size(size_of(13.0)).child(summary)),
+            )
+            .into_any_element(),
+        topology(&board.devices),
+    ];
     rows.extend(
         board
             .devices
@@ -1352,6 +1397,24 @@ fn in_effect(board: &DeviceBoard) -> AnyElement {
     .into_any_element()
 }
 
+fn setting_state(item: &orbist_protocol::fleet::EffectiveSettingView) -> String {
+    orbist_trace::skip!("Pure label for a machine setting's state");
+    let state = if item.saved_only {
+        tr!("Saved, not used yet")
+    } else if item.pending {
+        tr!("Pending")
+    } else {
+        tr!("Applied · from the next run")
+    };
+    match item.honoured_by.as_deref() {
+        Some("codex") => format!(
+            "{state} · {}",
+            tr!("Codex only: other harnesses have no sandbox mode")
+        ),
+        _ => state.to_owned(),
+    }
+}
+
 fn heavy(
     gate: &HeavyGate,
     input: &gpui::Entity<gpui_component::input::InputState>,
@@ -1460,6 +1523,10 @@ pub fn view(
         body.push(section(tr!("Desktops asking to connect"), divided(rows)));
     }
     let fleet = shell.sources().fleet();
+    body.push(section(
+        tr!("Your devices"),
+        yours(&board, &fleet, state, cx),
+    ));
     body.extend(fleet.devices.iter().filter_map(rollout_banner));
     body.extend(banners(&board, cx));
     body.push(super::cloud::summary(shell, cx));
@@ -1467,10 +1534,7 @@ pub fn view(
         tr!("Your first mates"),
         mates(shell, &board.mates, cx),
     ));
-    body.push(section(
-        tr!("Your devices"),
-        yours(&board, &fleet, state, cx),
-    ));
+
     for device in board.devices.iter().filter(|device| !device.phone) {
         for label in [tr!("Rename"), tr!("Change address")] {
             let key = format!("{label}: {}", device.name);
@@ -1514,78 +1578,93 @@ pub fn view(
         workload(&board, cx),
     ));
     body.extend(heavy_section(shell, window, cx));
-    for machine in &board.policies {
-        body.push(limits(machine, window, cx));
-    }
-    body.push(section(tr!("Settings in effect"), in_effect(&board)));
-    for config in &board.configurations {
-        let mut rows = vec![
-            row(format!("standalone-homes-{}", config.node.0))
-                .child(titled(
-                    tr!("Manage standalone harness homes"),
-                    tr!("Opt in to manage isolated logins and standalone harness homes"),
-                ))
-                .child(outline(
-                    format!("standalone-homes-toggle-{}", config.node.0),
-                    if config.standalone_homes {
-                        tr!("Enabled")
-                    } else {
-                        tr!("Off")
-                    },
-                    Intent::SetStandaloneHomes(config.node.0.clone(), !config.standalone_homes),
-                    cx,
-                ))
-                .into_any_element(),
-        ];
-        for item in &config.settings {
-            let mut detail = format!(
-                "{} · {} · {} / {}",
-                item.source, item.target, item.applied_revision, item.desired_revision
-            );
-            if let Some(limit) = &item.policy_limit {
-                detail.push_str(" · ");
-                detail.push_str(limit);
-            }
-            if item.pending {
-                detail.push_str(" · ");
-                detail.push_str(tr!("Pending"));
-            }
-            let mut line = row(format!("{}: {}: {}", config.node.0, item.key, item.value))
-                .child(titled(format!("{} · {}", item.key, item.value), detail));
-            if item.conflict.is_some() {
-                line = line
-                    .child(outline(
-                        format!("keep-desired-{}-{}", config.node.0, item.key),
-                        tr!("Keep desired"),
-                        Intent::ResolveSettingConflict {
-                            node: config.node.0.clone(),
-                            key: item.key.clone(),
-                            keep_ours: true,
-                        },
-                        cx,
-                    ))
-                    .child(outline(
-                        format!("keep-local-{}-{}", config.node.0, item.key),
-                        tr!("Keep local"),
-                        Intent::ResolveSettingConflict {
-                            node: config.node.0.clone(),
-                            key: item.key.clone(),
-                            keep_ours: false,
-                        },
-                        cx,
-                    ));
-            }
-            rows.push(line.into_any_element());
+    body.push(
+        outline(
+            tr!("Advanced"),
+            tr!("Advanced"),
+            Intent::ToggleDeviceDetails,
+            cx,
+        )
+        .aria_expanded(state.showing_device_details)
+        .into_any_element(),
+    );
+    if state.showing_device_details {
+        for machine in &board.policies {
+            body.push(limits(machine, window, cx));
         }
-        body.push(section(
-            &tr!(
-                "{machine} configuration · {applied} / {desired}",
-                machine = config.machine,
-                applied = config.applied_revision,
-                desired = config.desired_revision
-            ),
-            divided(rows),
-        ));
+        body.push(section(tr!("Settings in effect"), in_effect(&board)));
+        for config in &board.configurations {
+            let mut rows = Vec::new();
+            if config.update_needed {
+                let note = tr!("Update this device to change settings");
+                rows.push(
+                    row(format!("{}: {note}", config.machine))
+                        .child(titled(note, ""))
+                        .into_any_element(),
+                );
+            }
+            if let Some(reason) = &config.failed {
+                let title = tr!("Install failed");
+                rows.push(
+                    row(format!("{}: {title} · {reason}", config.machine))
+                        .child(titled(title, reason.clone()))
+                        .child(outline(
+                            format!("{}: {}", config.machine, tr!("Retry")),
+                            tr!("Retry"),
+                            Intent::RetryMachineSettings(config.node.0.clone()),
+                            cx,
+                        ))
+                        .into_any_element(),
+                );
+            }
+            for item in &config.settings {
+                let mut detail = format!(
+                    "{} · {} · {} / {}",
+                    item.source, item.target, item.applied_revision, item.desired_revision
+                );
+                if let Some(limit) = &item.policy_limit {
+                    detail.push_str(" · ");
+                    detail.push_str(limit);
+                }
+                detail.push_str(" · ");
+                detail.push_str(&setting_state(item));
+                let mut line = row(format!("{}: {}: {}", config.node.0, item.key, item.value))
+                    .child(titled(format!("{} · {}", item.key, item.value), detail));
+                if item.conflict.is_some() {
+                    line = line
+                        .child(outline(
+                            format!("keep-desired-{}-{}", config.node.0, item.key),
+                            tr!("Keep desired"),
+                            Intent::ResolveSettingConflict {
+                                node: config.node.0.clone(),
+                                key: item.key.clone(),
+                                keep_ours: true,
+                            },
+                            cx,
+                        ))
+                        .child(outline(
+                            format!("keep-local-{}-{}", config.node.0, item.key),
+                            tr!("Keep local"),
+                            Intent::ResolveSettingConflict {
+                                node: config.node.0.clone(),
+                                key: item.key.clone(),
+                                keep_ours: false,
+                            },
+                            cx,
+                        ));
+                }
+                rows.push(line.into_any_element());
+            }
+            body.push(section(
+                &tr!(
+                    "{machine} configuration · {applied} / {desired}",
+                    machine = config.machine,
+                    applied = config.applied_revision,
+                    desired = config.desired_revision
+                ),
+                divided(rows),
+            ));
+        }
     }
     (
         Head::new(

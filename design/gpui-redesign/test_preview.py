@@ -115,6 +115,25 @@ def automation_preview(page):
     expect(page.locator("#automation-preview-result")).to_contain_text("No work will run")
 
 
+def connection_recovery(page):
+    page.click("#open-settings")
+    page.click('[data-settings-page="integrations"]')
+    page.click("#mcp-check")
+    expect(page.locator("#mcp-status")).to_contain_text("Executable missing")
+    page.click("#mcp-reconnect")
+    expect(page.locator("#mcp-status")).to_contain_text("authenticate again")
+    page.click('[data-settings-page="secrets"]')
+    expect(page.get_by_text("Expiry unknown", exact=False).first).to_be_visible()
+    page.click("#secret-replace")
+    expect(page.locator("#secret-rotation")).to_contain_text("Affected use: sample task")
+    expect(page.locator("#secret-rotation input")).to_have_count(0)
+    page.click("#rotation-cancel")
+    expect(page.locator("#secret-rotation")).to_be_hidden()
+    page.click("#secret-replace")
+    page.click("#rotation-confirm")
+    expect(page.locator("#secret-status")).to_contain_text("Credential replaced")
+
+
 def secret_confirmation(page):
     page.click("#open-settings")
     page.click('[data-settings-page="secrets"]')
@@ -464,10 +483,28 @@ def participation(page):
     expect(page.locator("#overlay")).to_contain_text("Pinned · Build host · Held")
 
 
+def store_recovery(page):
+    page.keyboard.press("Control+k")
+    page.fill("#search-input", "damaged")
+    page.click('[data-action="store-recovery-damaged"]')
+    expect(page.locator("#overlay")).to_contain_text("Orbist can't read its saved data")
+    expect(page.locator("#overlay-title")).to_be_focused()
+    expect(page.locator("#sr-main")).to_have_text("Restore a backup…")
+    page.click("#sr-main")
+    expect(page.locator("#sr-chooser")).to_be_visible()
+    expect(page.locator("[data-sr-pick]").first).to_contain_text("UTC")
+    page.locator("[data-sr-pick]").first.click()
+    expect(page.locator("#sr-confirm")).to_be_visible()
+    expect(page.locator("#sr-confirm")).to_contain_text("42 readable records")
+    expect(page.locator("#sr-confirm")).to_contain_text("Pair devices again")
+    page.click("#sr-confirm-yes")
+    expect(page.locator("#sr-status")).to_contain_text("Restored backup")
+
+
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=which("chromium"))
-        for journey in (settings_navigation, narrow_navigation_real_fonts, settings_search, keyboard_search, appearance_preview, automation_preview, secret_confirmation, unavailable_remote_pages, composer_placement, device_scope, updates, keyboard, legacy, managed_limits, configuration, preferences, move, stop, devices, approval, participation):
+        for journey in (settings_navigation, narrow_navigation_real_fonts, settings_search, keyboard_search, appearance_preview, automation_preview, connection_recovery, secret_confirmation, unavailable_remote_pages, composer_placement, device_scope, updates, keyboard, legacy, managed_limits, configuration, preferences, move, stop, devices, approval, participation, store_recovery):
             errors = []
             page = start(browser, errors)
             try:

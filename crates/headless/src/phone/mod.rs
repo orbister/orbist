@@ -319,6 +319,17 @@ pub(crate) fn remove(home: &mut Coordinator, pin: &str) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+pub(crate) fn remove_paired(home: &mut Coordinator, pin: &str) -> Result<(), String> {
+    orbist_trace::event!("phone.removal_requested");
+    if phone(home, pin)
+        .map_err(|error| error.to_string())?
+        .is_none()
+    {
+        return Err("unknown phone".to_owned());
+    }
+    remove(home, pin)
+}
+
 pub(crate) fn set_approver(home: &mut Coordinator, pin: &str, enabled: bool) -> Result<(), String> {
     orbist_trace::event!("phone.set_approver", "enabled": enabled);
     let mut known = phone(home, pin)

@@ -16,6 +16,7 @@ use orbist_desktop::keys::Command;
 use orbist_desktop::live::{Home, LiveWorkspace, save_copy};
 use orbist_desktop::model::Workspace;
 use orbist_desktop::pages::SettingsTab;
+use orbist_desktop::session::Stage;
 use orbist_desktop::sources::{
     AppearanceSource, AutomationSource, CostKind, DeviceSource, IntegrationSource,
     IntelligenceSource, ModelSource, ObserveSource, ProjectSource, RunbookSource, SecretSource,
@@ -201,6 +202,23 @@ fn each_first_mate_keeps_its_own_draft_session_and_place(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn closing_the_newest_notice_reveals_the_previous_notice(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.set_notice(Some("First notice".to_owned()), cx);
+            shell.set_notice(Some("Second notice".to_owned()), cx);
+        });
+    });
+    assert_seen(cx, &["Second notice"]);
+    click(cx, "Close notification: Second notice");
+    assert_seen(cx, &["First notice"]);
+}
+
+#[gpui::test]
 fn a_notice_opens_its_card_and_the_answer_records_the_update_seen(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let first = home(folder.path());
@@ -311,6 +329,8 @@ fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
                 minutes: 5,
                 zone: "UTC".into(),
                 approved: None,
+                placement: desktop::RulePlacement::Auto,
+                fallback_to_auto: false,
             },
         )
         .expect("a rule");
@@ -1605,6 +1625,17 @@ fn keyboard_preferences_survive_restart(cx: &mut TestAppContext) {
         click(cx, "Record, Search");
         press(cx, "alt-y");
         click(cx, "Reassign to Search");
+        click(cx, "Back to the workspace");
+        assert_seen(
+            cx,
+            &[
+                &format!("Search, {}", orbist_desktop::keys::keycap_for("alt-y")),
+                "Task board, unbound",
+            ],
+        );
+        click(cx, "Collapse sidebar");
+        click(cx, "Collapse crew");
+        assert_seen(cx, &["Expand sidebar", "Expand crew"]);
         first.settle();
         drop(shell);
         cx.update(|window, _| window.remove_window());
@@ -1613,6 +1644,17 @@ fn keyboard_preferences_survive_restart(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let again = home(folder.path());
     let (shell, cx) = window(cx, &again);
+    assert_seen(
+        cx,
+        &[
+            &format!("Search, {}", orbist_desktop::keys::keycap_for("alt-y")),
+            "Task board, unbound",
+        ],
+    );
+    assert_seen(cx, &["Expand sidebar", "Expand crew"]);
+    click(cx, "Expand sidebar");
+    click(cx, "Expand crew");
+    assert!(common::composer_focused(&shell, cx));
     type_into(cx, "draft");
     press(cx, "up");
     assert_eq!(shell.read_with(cx, Shell::composer_text), "remember this");
@@ -2341,22 +2383,41 @@ fn recorded_ask_survives_restart(cx: &mut TestAppContext) {
             ),
             (Capture::Spoken("the notes".into()), false),
         ] {
+            let silent = matches!(capture, Capture::Silence);
             cx.update(|_, cx| {
                 shell.update(cx, |shell, cx| {
                     shell.begin_recording(Ok(Box::new(TestRecording(capture))), cx);
                 });
             });
             cx.run_until_parked();
-            assert_seen(cx, &["Abandon recording, Alt+B", "Accept recording, Alt+M"]);
+            let abandon_label = orbist_desktop::keys::labelled(
+                "Abandon recording",
+                &orbist_desktop::keys::keycap_for("alt-b"),
+            );
+            let accept_label = orbist_desktop::keys::labelled(
+                "Accept recording",
+                &orbist_desktop::keys::keycap_for("alt-m"),
+            );
+            assert_seen(cx, &[&abandon_label, &accept_label]);
             click(
                 cx,
                 if abandon {
-                    "Abandon recording, Alt+B"
+                    &abandon_label
                 } else {
-                    "Accept recording, Alt+M"
+                    &accept_label
                 },
             );
             first.settle();
+            if silent {
+                tick(&shell, cx, &first);
+                assert_eq!(shell.read_with(cx, Shell::composer_text), "");
+                assert_eq!(
+                    shell
+                        .read_with(cx, |shell, _| shell.notice().map(str::to_owned))
+                        .as_deref(),
+                    Some("No speech detected. Retry Talk or type your ask.")
+                );
+            }
             assert_eq!(asks(&first, NavigationTarget::Global), Vec::<String>::new());
         }
         assert_eq!(shell.read_with(cx, Shell::composer_text), "check the notes");
@@ -3387,4 +3448,340 @@ fn check_drift_button_discovers_preserves_and_clears_findings(cx: &mut TestAppCo
     first.settle();
     assert!(!common::seen(cx, reason));
     assert_eq!(drift_cards(&first).len(), 0);
+}
+
+#[gpui::test]
+fn remapped_and_removed_open_and_dismiss_persist_across_restart(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("temporary home");
+    let open_cap = orbist_desktop::keys::keycap_for("alt-o");
+    let dismiss_cap = orbist_desktop::keys::keycap_for("alt-d");
+    {
+        let first = home(folder.path());
+        assert!(LiveWorkspace::new(Rc::clone(&first)).ask("global", "review the patch"));
+        first.settle();
+        first.seed(active_steering_run);
+        let (shell, cx) = window(cx, &first);
+        if shell.read_with(cx, |shell, _| shell.session().in_first_run()) {
+            press(cx, "enter");
+        }
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell
+                    .record_key(Command::Open, "alt-o", window, cx)
+                    .expect("free key");
+                shell
+                    .record_key(Command::Dismiss, "alt-d", window, cx)
+                    .expect("free key");
+                shell.show_stage(Stage::Record("t1".into()), window, cx);
+            });
+        });
+        assert_seen(
+            cx,
+            &[
+                &format!("Open card, {open_cap}"),
+                &format!("Close, {dismiss_cap}"),
+            ],
+        );
+        cx.simulate_modifiers_change(gpui::Modifiers::alt());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(320));
+        cx.run_until_parked();
+        assert_seen(cx, &["badge:O", "badge:D"]);
+        cx.simulate_modifiers_change(gpui::Modifiers::none());
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.show_stage(Stage::Browser, window, cx);
+            });
+        });
+        assert_seen(cx, &[&format!("Close, {dismiss_cap}")]);
+        first.settle();
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+    cx.run_until_parked();
+    {
+        let second = home(folder.path());
+        second.seed(active_steering_run);
+        let (shell, cx) = window(cx, &second);
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.show_stage(Stage::Record("t1".into()), window, cx);
+            });
+        });
+        assert_seen(
+            cx,
+            &[
+                &format!("Open card, {open_cap}"),
+                &format!("Close, {dismiss_cap}"),
+            ],
+        );
+        cx.simulate_modifiers_change(gpui::Modifiers::alt());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(320));
+        cx.run_until_parked();
+        assert_seen(cx, &["badge:O", "badge:D"]);
+        cx.simulate_modifiers_change(gpui::Modifiers::none());
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                assert_eq!(
+                    shell.keymap().keystroke(Command::Open).as_deref(),
+                    Some("alt-o")
+                );
+                assert_eq!(
+                    shell.keymap().keystroke(Command::Dismiss).as_deref(),
+                    Some("alt-d")
+                );
+                assert_eq!(shell.keymap().keycap(Command::Open), open_cap);
+                shell.remove_key(Command::Open, window, cx);
+                shell.remove_key(Command::Dismiss, window, cx);
+            });
+        });
+        assert_seen(cx, &["Open card, unbound", "Close, unbound"]);
+        cx.simulate_modifiers_change(gpui::Modifiers::alt());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(320));
+        cx.run_until_parked();
+        assert!(!common::seen(cx, "badge:D"));
+        assert!(!common::seen(cx, "badge:O"));
+        cx.simulate_modifiers_change(gpui::Modifiers::none());
+        second.settle();
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+    cx.run_until_parked();
+    let third = home(folder.path());
+    third.seed(active_steering_run);
+    let (shell, cx) = window(cx, &third);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            assert_eq!(shell.keymap().keystroke(Command::Open), None);
+            assert_eq!(shell.keymap().keystroke(Command::Dismiss), None);
+            shell.show_stage(Stage::Record("t1".into()), window, cx);
+        });
+    });
+    assert_seen(cx, &["Open card, unbound", "Close, unbound"]);
+    cx.simulate_modifiers_change(gpui::Modifiers::alt());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(320));
+    cx.run_until_parked();
+    assert!(!common::seen(cx, "badge:D"));
+    assert!(!common::seen(cx, "badge:O"));
+}
+
+#[gpui::test]
+fn one_sided_rail_collapse_survives_restart(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("temporary home");
+    {
+        let first = home(folder.path());
+        let (shell, cx) = window(cx, &first);
+        if shell.read_with(cx, |shell, _| shell.session().in_first_run()) {
+            press(cx, "enter");
+        }
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(900.0)));
+        click(cx, "Collapse sidebar");
+        assert_seen(cx, &["Expand sidebar", "Collapse crew"]);
+        first.settle();
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+    cx.run_until_parked();
+    {
+        let second = home(folder.path());
+        let (shell, cx) = window(cx, &second);
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(900.0)));
+        assert_seen(cx, &["Expand sidebar", "Collapse crew"]);
+        click(cx, "Expand sidebar");
+        click(cx, "Collapse crew");
+        assert_seen(cx, &["Collapse sidebar", "Expand crew"]);
+        second.settle();
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+    cx.run_until_parked();
+    let third = home(folder.path());
+    let (_shell, cx) = window(cx, &third);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(900.0)));
+    assert_seen(cx, &["Collapse sidebar", "Expand crew"]);
+}
+
+#[gpui::test]
+fn steering_focus_after_ctrl_tab_cycle(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    assert!(LiveWorkspace::new(Rc::clone(&first)).ask("global", "review the patch"));
+    first.settle();
+    first.seed(active_steering_run);
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_stage(Stage::Record("t1".into()), window, cx);
+        });
+    });
+    click(cx, "Message to crewmate");
+    cx.simulate_modifiers_change(gpui::Modifiers::control());
+    cx.simulate_modifiers_change(gpui::Modifiers::none());
+    type_into(cx, "keep ");
+    assert_eq!(
+        shell.read_with(cx, |s, _| s.session().stage().clone()),
+        Stage::Record("t1".into())
+    );
+    press(cx, "ctrl-tab");
+    cx.simulate_modifiers_change(gpui::Modifiers::control());
+    cx.run_until_parked();
+    cx.simulate_modifiers_change(gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        shell.read_with(cx, |s, _| s.session().stage().clone()),
+        Stage::Orbit
+    );
+    assert!(common::composer_focused(&shell, cx));
+}
+
+#[gpui::test]
+fn cleaned_saved_keymap_persists_and_shows_notice_once(cx: &mut TestAppContext) {
+    use orbist_store::{Change, Record, Scope, Store};
+    let folder = tempfile::tempdir().expect("temporary home");
+    let search_default = Command::Search.default_keystroke().to_owned();
+    {
+        fs::create_dir_all(folder.path().join("home")).expect("create the home folder");
+        let store = Store::open(&folder.path().join("home").join("desktop.redb"))
+            .expect("open desktop store");
+        let saved = serde_json::json!({
+            "first_run_done": true,
+            "keymap": {
+                "Search": "alt-m",
+                "Cards": search_default,
+            }
+        });
+        store
+            .apply(&[Change::Put(Record {
+                scope: Scope::Engine,
+                key: "desktop".to_owned(),
+                updated_at: 0,
+                value: saved,
+            })])
+            .expect("seed bad keymap");
+    }
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    shell.read_with(cx, |shell, _| {
+        assert_eq!(shell.keymap().keystroke(Command::Search), None);
+        assert_eq!(
+            shell.keymap().keystroke(Command::Cards).as_deref(),
+            Some(search_default.as_str())
+        );
+    });
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_settings(SettingsTab::General, window, cx);
+        });
+    });
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_settings(SettingsTab::Keyboard, window, cx);
+        });
+    });
+    let notice = "Some saved shortcuts conflicted or used reserved keys and were cleared.";
+    assert_seen(cx, &[notice]);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_settings(SettingsTab::General, window, cx);
+            shell.show_settings(SettingsTab::Keyboard, window, cx);
+        });
+    });
+    assert!(!common::seen(cx, notice));
+    drop(shell);
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    drop(first);
+
+    let store = Store::open(&folder.path().join("home").join("desktop.redb"))
+        .expect("reopen desktop store");
+    let record = store
+        .records(Scope::Engine)
+        .expect("read records")
+        .into_iter()
+        .find(|record| record.key == "desktop")
+        .expect("desktop prefs persisted");
+    assert_eq!(record.value["keymap"]["Search"], serde_json::Value::Null);
+    assert_eq!(
+        record.value["keymap"]["Cards"],
+        serde_json::Value::String(search_default)
+    );
+}
+
+#[test]
+fn replacement_requires_review_and_keeps_last_working_credential_on_failure() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let service = home(folder.path());
+    let name = "DEPLOY_TOKEN";
+    service.add_secret(name, "working-canary").expect("add");
+    service.settle();
+    let before = service.secrets().secrets;
+    let entry = before
+        .iter()
+        .find(|secret| secret.name == name)
+        .expect("listed");
+    assert!(entry.available);
+    for rejected in [
+        service.add_secret(name, "rejected-canary"),
+        service.replace_secret(name, "stale use", "rejected-canary"),
+    ] {
+        let message = rejected.expect_err("must not overwrite");
+        assert!(!message.contains("canary"));
+        assert!(
+            service
+                .secret_value(name)
+                .is_some_and(|value| value == "working-canary")
+        );
+    }
+    service
+        .replace_secret(name, &entry.use_note, "replacement-canary")
+        .expect("confirmed");
+    service.settle();
+    assert!(
+        service
+            .secret_value(name)
+            .is_some_and(|value| value == "replacement-canary")
+    );
+    let after = service.secrets();
+    assert!(!format!("{after:?}").contains("canary"));
+    assert_eq!(before, after.secrets);
+}
+
+#[gpui::test]
+fn credential_fields_never_become_recovered_composer_drafts(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let first = home(folder.path());
+    let notes = project(folder.path(), &first, "notes");
+    first
+        .add_secret("DRAFT_TOKEN", "initial-canary")
+        .expect("add");
+    first.settle();
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    activate(&shell, cx, &notes);
+    type_into(cx, "resume this thought");
+    common::show_settings(&shell, cx, SettingsTab::Secrets);
+    click(cx, "Secret value");
+    type_into(cx, "add-canary");
+    click(cx, "DRAFT_TOKEN: Replace");
+    click(cx, "New value");
+    type_into(cx, "replacement-canary");
+    first.settle();
+    let resumed = LiveWorkspace::new(Rc::clone(&first))
+        .resume()
+        .expect("saved view");
+    assert_eq!(resumed.drafts, [(notes, "resume this thought".to_owned())]);
+    let records = first
+        .export_data(&["engine".into()])
+        .expect("engine journal")
+        .to_string();
+    assert!(records.contains("DRAFT_TOKEN"));
+    assert!(!records.contains("canary"));
 }

@@ -1,4 +1,5 @@
 pub(crate) mod boards;
+pub use boards::localize_history_note;
 mod card_figures;
 mod card_parts;
 mod cards;
@@ -11,13 +12,16 @@ mod figures;
 mod first_run;
 mod forms;
 mod general_page;
+mod notifications;
 pub mod probe;
 mod provider;
 mod search_panel;
 mod settings_figures;
 mod settings_page;
+mod settings_scroll;
 mod stage;
 mod stages;
+pub mod startup;
 pub(crate) mod top_bar;
 mod updates;
 mod views;
@@ -37,6 +41,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Theme, ThemeMode};
 
 use self::forms::Forms;
+use self::notifications::{Severity, Topic};
 use crate::cloud::Action as CloudAction;
 use crate::sources::{AccountChange, ProjectChange, Visibility};
 use orbist_protocol::cloud::SignInChoice;
@@ -230,13 +235,19 @@ pub struct Shell {
     joining: Joining,
     query: Entity<InputState>,
     root_focus: FocusHandle,
+    recovery_title_focus: FocusHandle,
+    recovery_ui: RecoveryUiState,
     toolbar: top_bar::Toolbar,
     selected_result: usize,
     results_scroll: ScrollHandle,
     settings_scroll: ScrollHandle,
+    settings_reveal: Rc<std::cell::Cell<bool>>,
     deck: Deck,
     reply: Entity<InputState>,
+    pub(crate) collapsed_sides: [bool; 2],
     keymap: Keymap,
+    hint_timer: Option<gpui::Task<()>>,
+    pub(crate) revealed: gpui::Modifiers,
     recall: Option<(usize, String)>,
     scope: device_scope::Scope,
     pages: PageState,
@@ -251,6 +262,8 @@ pub struct Shell {
     recording: Option<Command>,
     key_test_mode: bool,
     key_test_result: Option<String>,
+    key_cleaned_notice: Option<String>,
+    key_cleaned_shown: bool,
     appearance_undo: Option<(Intent, crate::sources::Appearance)>,
     pub(super) themes_dir_override: Option<std::path::PathBuf>,
     pub(super) themes_catalog: crate::themes::ThemeCatalog,
@@ -260,6 +273,7 @@ pub struct Shell {
     scale: Scale,
     inbox: Inbox,
     notice: Option<String>,
+    notifications: notifications::Stack,
     zoom: u16,
     missing: HashSet<String>,
     expanded_commands: HashSet<String>,
@@ -288,6 +302,23 @@ fn restored(
     (session, resumed)
 }
 
+#[derive(PartialEq)]
+pub(super) enum RecoveryCheck {
+    Checking,
+    Finished,
+}
+
+#[derive(Default)]
+pub(super) struct RecoveryUiState {
+    pub details_open: bool,
+    pub chooser_open: bool,
+    pub selected_backup: Option<crate::model::RecoveryBackup>,
+    pub status: Option<String>,
+    pub update_check: Option<RecoveryCheck>,
+    pub copied: bool,
+    pub focused_for: Option<String>,
+}
+
 pub(crate) struct Joining {
     pub(crate) link: Entity<InputState>,
     pub(crate) error: Option<String>,
@@ -308,6 +339,14 @@ impl Joining {
             _entered: entered,
         }
     }
+}
+
+fn load_themes(folder: Option<&std::path::Path>) -> crate::themes::ThemeCatalog {
+    orbist_trace::skip!("Reads the theme folder; choosing a theme records the change");
+    folder.map_or_else(
+        || crate::themes::load_dir(&crate::themes::themes_dir()),
+        crate::themes::load_dir,
+    )
 }
 
 fn hinted(text: &'static str, window: &mut Window, cx: &mut Context<Shell>) -> Entity<InputState> {
@@ -338,23 +377,28 @@ impl Shell {
                     shortcut(event, window, cx);
                 }
             }),
+            cx.observe_window_activation(window, |shell, window, cx| {
+                if !window.is_window_active() {
+                    shell.hide_hints(cx);
+                }
+            }),
             cx.observe_window_appearance(window, Shell::apply_theme),
             cx.subscribe_in(&reply, window, Self::reply_event),
             cx.subscribe_in(&composer, window, Self::composer_event),
             cx.subscribe_in(&query, window, Self::query_event),
         ]);
         let themes_dir_override = workspace.sources().themes_dir();
-        let initial_themes_dir = themes_dir_override
-            .clone()
-            .unwrap_or_else(crate::themes::themes_dir);
-        let themes_catalog = crate::themes::load_dir(&initial_themes_dir);
         let (session, resumed) = restored(workspace.as_ref(), &composer, window, cx);
         let mut shell = Self {
             talk: voice::Talk::default(),
             dictation: dictation::Dictation::new(window, cx),
             updates: updates::Updates::default(),
             views: Views::default(),
+            collapsed_sides: workspace.collapsed_sides(),
             keymap: workspace.keymap(),
+            hint_timer: None,
+            revealed: gpui::Modifiers::none(),
+            key_cleaned_notice: workspace.take_keymap_notice(),
             workspace,
             session,
             motion,
@@ -369,10 +413,13 @@ impl Shell {
             joining: Joining::new(window, cx),
             query,
             root_focus: cx.focus_handle(),
+            recovery_title_focus: cx.focus_handle(),
+            recovery_ui: RecoveryUiState::default(),
             toolbar: top_bar::Toolbar::new(cx),
             selected_result: 0,
             results_scroll: ScrollHandle::new(),
             settings_scroll: ScrollHandle::new(),
+            settings_reveal: Rc::new(std::cell::Cell::new(false)),
             deck: Deck::default(),
             reply,
             recall: None,
@@ -389,15 +436,17 @@ impl Shell {
             recording: None,
             key_test_mode: false,
             key_test_result: None,
+            key_cleaned_shown: false,
             appearance_undo: None,
+            themes_catalog: load_themes(themes_dir_override.as_deref()),
             themes_dir_override,
-            themes_catalog,
             theme_notice: None,
             theme_builder: None,
             collision: None,
             scale: Scale::Percent(100),
             inbox: Inbox::default(),
             notice: None,
+            notifications: notifications::Stack::new(window, cx),
             zoom: 100,
             missing: HashSet::new(),
             expanded_commands: HashSet::new(),
@@ -810,7 +859,7 @@ impl Shell {
         orbist_trace::skip!("Restoring saved appearance during shell initialization");
         self.apply_theme(window, cx);
         self.set_scale(
-            Scale::clamped(self.sources().appearance().scale),
+            Scale::Percent(self.sources().appearance().scale.clamp(64, 150)),
             window,
             cx,
         );
@@ -846,6 +895,12 @@ impl Shell {
     pub fn settings_tab(&self) -> SettingsTab {
         orbist_trace::skip!("Reads the open settings page");
         self.pages.tab
+    }
+
+    #[must_use]
+    pub fn settings_scroll_state(&self) -> (gpui::Point<gpui::Pixels>, gpui::Bounds<gpui::Pixels>) {
+        orbist_trace::skip!("Read-only viewport state for keyboard scroll tests");
+        (self.settings_scroll.offset(), self.settings_scroll.bounds())
     }
 
     #[must_use]
@@ -964,6 +1019,10 @@ impl Shell {
                 self.sync_focus(window, cx);
                 return;
             }
+            if self.pages.tab == SettingsTab::Automation && self.pages.rule.draft.is_some() {
+                self.run_setting(&Intent::BackFromRuleDraft, window, cx);
+                return;
+            }
             let back = match self.pages.tab {
                 SettingsTab::PersonalCloud
                     if self.pages.cloud.selected.is_some()
@@ -982,6 +1041,12 @@ impl Shell {
         }
         self.recording = None;
         self.key_test_mode = false;
+        if self.session.overlay() == Some(&Overlay::Settings)
+            && self.pages.tab == SettingsTab::Keyboard
+            && self.key_cleaned_shown
+        {
+            self.key_cleaned_notice = None;
+        }
         self.pages.cloud.exported_kit = None;
         self.forms
             .recovery_kit
@@ -991,6 +1056,9 @@ impl Shell {
             return;
         }
         if let Some(overlay) = self.session.overlay() {
+            if *overlay == Overlay::Settings {
+                settings_scroll::clear_page(cx);
+            }
             orbist_trace::event!(
                 "desktop.overlay_dismissed",
                 "overlay": overlay.as_ref()
@@ -1010,11 +1078,18 @@ impl Shell {
         self.show_first_mate(window, cx);
     }
 
+    pub fn recovery_title_is_focused(&self, window: &Window) -> bool {
+        orbist_trace::skip!("Reads keyboard focus without changing it");
+        self.recovery_title_focus.is_focused(window)
+    }
+
     pub fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::skip!(
             "Restores keyboard focus after navigation without changing the session"
         );
-        if self.session.in_first_run() {
+        if self.workspace.store_recovery().is_some() {
+            self.recovery_title_focus.focus(window, cx);
+        } else if self.session.in_first_run() {
             if !self.joining.link.focus_handle(cx).is_focused(window) {
                 self.root_focus.focus(window, cx);
             }
@@ -1127,6 +1202,27 @@ impl Shell {
         cx.notify();
     }
 
+    pub fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        orbist_trace::skip!("Guards app quit when an unsaved automation draft has edits");
+        if self.pages.rule.draft.is_some() {
+            if self.draft_is_dirty(cx) {
+                if self.session.overlay() != Some(&Overlay::Settings) {
+                    self.open_overlay(Overlay::Settings, window, cx);
+                }
+                self.pages.tab = SettingsTab::Automation;
+                if let Some(draft) = &mut self.pages.rule.draft {
+                    draft.phase = pages::DraftPhase::ConfirmDiscard;
+                    draft.pending_exit = Some(pages::DraftExit::Quit);
+                }
+                cx.notify();
+                return false;
+            }
+            self.pages.rule.draft = None;
+            self.pages.rule.simulation = None;
+        }
+        true
+    }
+
     pub fn tray(&mut self, action: TrayAction, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::event!("desktop.tray_action", "action": action.id());
         match action {
@@ -1136,7 +1232,11 @@ impl Shell {
             }
             TrayAction::PauseAll => self.run_setting(&Intent::PauseAll, window, cx),
             TrayAction::ResumeAll => self.run_setting(&Intent::ResumeAll, window, cx),
-            TrayAction::Quit => cx.quit(),
+            TrayAction::Quit => {
+                if self.request_quit(window, cx) {
+                    cx.quit();
+                }
+            }
         }
     }
 
@@ -1225,10 +1325,11 @@ impl Shell {
                 self.workspace.discard(&key);
             }
         }
-        self.set_notice(Some(failure.text), cx);
+        self.outcome(failure.text, Severity::Error, Topic::Service, cx);
     }
 
     pub fn retry_service(&mut self, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Service and outbox handlers record confirmed retries");
         let Some(service) = self.workspace.service().filter(|service| service.retry) else {
             self.resend(cx);
             return;
@@ -1243,6 +1344,7 @@ impl Shell {
         );
         if ask {
             self.pages.confirming_retry = true;
+            self.show_retry_confirmation();
         } else {
             self.pages.confirming_retry = false;
             self.workspace.retry_service();
@@ -1273,10 +1375,25 @@ impl Shell {
     }
 
     pub fn discard_unsent(&mut self, cx: &mut Context<Self>) {
+        orbist_trace::skip!(
+            "The workspace discard is the recorded step; the first click only asks"
+        );
         if let Some(unsent) = self.workspace.unsent() {
-            self.workspace.discard(&unsent.key);
+            if self.pages.confirming_discard {
+                self.pages.confirming_discard = false;
+                self.workspace.discard(&unsent.key);
+            } else {
+                self.pages.confirming_discard = true;
+                self.show_discard_confirmation();
+            }
             cx.notify();
         }
+    }
+
+    pub fn keep_unsent(&mut self, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Cancelling the question changes no stored data");
+        self.pages.confirming_discard = false;
+        cx.notify();
     }
 
     pub fn keep_running(&mut self, cx: &mut Context<Self>) {
@@ -1458,6 +1575,7 @@ impl Shell {
     }
 
     fn record(&mut self, card: &Card) {
+        orbist_trace::skip!("Card decisions and failures can contain private text");
         let Some(answer) = self.deck.answer(&card.id) else {
             return;
         };
@@ -1471,7 +1589,10 @@ impl Shell {
         };
         let answer = answer.unwrap_or_default();
         if let Err(error) = self.workspace.decide(card, &answer, replies) {
-            self.notice = Some(tr!("That card has changed: {error}", error = error));
+            let text = tr!("That card has changed: {error}", error = error);
+            self.notifications
+                .message(text.clone(), Severity::Error, Topic::Task);
+            self.notice = Some(text);
         }
     }
 
@@ -1651,6 +1772,12 @@ impl Shell {
     }
 
     #[must_use]
+    pub fn zoom(&self) -> u16 {
+        orbist_trace::skip!("Read-only getter for current viewer zoom level");
+        self.zoom
+    }
+
+    #[must_use]
     pub fn notice(&self) -> Option<&str> {
         self.notice.as_deref()
     }
@@ -1665,13 +1792,16 @@ impl Shell {
         else {
             return;
         };
-        self.notice = Some(
-            match self.workspace.save_artifact(self.session.active(), &name) {
-                Ok(path) => tr!("Saved to {path}", path = path.display()),
-                Err(error) => error,
-            },
-        );
-        cx.notify();
+        orbist_trace::skip!("Saved paths are private");
+        match self.workspace.save_artifact(self.session.active(), &name) {
+            Ok(path) => self.outcome(
+                tr!("Saved to {path}", path = path.display()),
+                Severity::Success,
+                Topic::Save,
+                cx,
+            ),
+            Err(error) => self.outcome(error, Severity::Error, Topic::Save, cx),
+        }
     }
 
     #[must_use]
@@ -1883,7 +2013,7 @@ impl Shell {
                     .update(cx, |field, cx| field.set_value("", window, cx));
                 cx.notify();
             }
-            Err(reason) => self.set_notice(Some(reason), cx),
+            Err(reason) => self.outcome(reason, Severity::Error, Topic::Task, cx),
         }
     }
 
@@ -1922,6 +2052,7 @@ impl Shell {
             "Activity" => Panel::Activity,
             "Batches" => Panel::Batches,
             "Tasks" => Panel::Tasks,
+            "Knowledge" => Panel::Knowledge,
             _ => return,
         };
         let shown = self.sources().panel_visibility(name) == Visibility::Shown;
@@ -1961,19 +2092,35 @@ impl Shell {
         current
     }
 
+    fn outcome(&mut self, text: String, severity: Severity, topic: Topic, cx: &mut Context<Self>) {
+        orbist_trace::skip!("The stack records only a sequence number for private shell events");
+        self.notifications.message(text.clone(), severity, topic);
+        self.notice = Some(text);
+        cx.notify();
+    }
+
     pub fn set_notice(&mut self, notice: Option<String>, cx: &mut Context<Self>) {
+        orbist_trace::skip!("The stack records arrivals without their contents");
+        if let Some(text) = &notice {
+            self.notifications
+                .message(text.clone(), Severity::Info, Topic::General);
+        }
         self.notice = notice;
         cx.notify();
     }
 
     pub fn receive(&mut self, event: Event, cx: &mut Context<Self>) {
+        orbist_trace::skip!("The notification feed records arrivals without inbox contents");
+        let previous_urgent = self.inbox.urgent.len();
         self.inbox.receive(event);
+        self.sync_inbox(previous_urgent);
         cx.notify();
     }
 
     pub fn set_scale(&mut self, scale: Scale, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Window presentation only, shortcut and layout preferences stay local");
         self.scale = scale;
-        let size = px(16.0 * scale.factor());
+        let size = px(20.0 * scale.factor());
         Theme::global_mut(cx).font_size = size;
         window.set_rem_size(size);
         cx.notify();
@@ -2172,9 +2319,10 @@ impl Shell {
         self.key_test_mode = false;
         self.key_test_result = None;
         let outcome = self.keymap.record(command, keystroke);
-        self.collision = outcome
-            .err()
-            .map(|other| (command, keystroke.to_owned(), Some(other)));
+        self.collision = outcome.err().map(|other| {
+            let reassignable = (!crate::keys::is_reserved_stroke(keystroke)).then_some(other);
+            (command, keystroke.to_owned(), reassignable)
+        });
         if outcome.is_ok() {
             self.workspace.save_keymap(&self.keymap);
         }
@@ -2252,6 +2400,11 @@ impl Shell {
         self.recording = None;
         self.key_test_mode = false;
         self.key_test_result = None;
+        if tab == SettingsTab::Keyboard {
+            self.key_cleaned_shown = true;
+        } else if self.key_cleaned_shown {
+            self.key_cleaned_notice = None;
+        }
         self.pages.open(tab, self.workspace.sources());
         self.refresh_device(cx);
         self.check_configuration(&Intent::Open(tab), cx);
@@ -2336,13 +2489,13 @@ impl Shell {
         orbist_trace::skip!("Dispatches data recovery and destructive confirmation intents");
         match intent {
             Intent::ToggleRecoveryGuide => {
-                self.pages.recovery_guide = !self.pages.recovery_guide;
+                self.recovery_ui.details_open = !self.recovery_ui.details_open;
                 cx.notify();
                 true
             }
             Intent::General(choice) => {
                 if let Err(error) = self.workspace.sources().set_general(*choice) {
-                    self.set_notice(Some(error), cx);
+                    self.outcome(error, Severity::Error, Topic::Settings, cx);
                 }
                 cx.notify();
                 true
@@ -2360,9 +2513,14 @@ impl Shell {
                 {
                     Ok(_) => {
                         self.pages.destructive = None;
-                        self.set_notice(Some(tr!("Task data purged.").to_owned()), cx);
+                        self.outcome(
+                            tr!("Task data purged.").to_owned(),
+                            Severity::Success,
+                            Topic::Purge,
+                            cx,
+                        );
                     }
-                    Err(error) => self.set_notice(Some(error), cx),
+                    Err(error) => self.outcome(error, Severity::Error, Topic::Settings, cx),
                 }
                 self.refresh(window, cx);
                 cx.notify();
@@ -2384,7 +2542,9 @@ impl Shell {
                     }
                     match settings_page::remove_after_exit(*uninstall) {
                         Ok(()) => cx.quit(),
-                        Err(error) => self.set_notice(Some(error.to_string()), cx),
+                        Err(error) => {
+                            self.outcome(error.to_string(), Severity::Error, Topic::Settings, cx);
+                        }
                     }
                 }
                 true
@@ -2402,9 +2562,14 @@ impl Shell {
                 match self.workspace.reset_data(&scopes, &scopes) {
                     Ok(()) => {
                         self.pages.destructive = None;
-                        self.set_notice(Some(tr!("Local data deleted.").to_owned()), cx);
+                        self.outcome(
+                            tr!("Local data deleted.").to_owned(),
+                            Severity::Success,
+                            Topic::Delete,
+                            cx,
+                        );
                     }
-                    Err(error) => self.set_notice(Some(error), cx),
+                    Err(error) => self.outcome(error, Severity::Error, Topic::Settings, cx),
                 }
                 self.refresh(window, cx);
                 cx.notify();
@@ -2510,10 +2675,14 @@ impl Shell {
         self.pages.mcp_result = None;
         match self.sources().integration_request(request) {
             Ok(output) => {
-                self.pages.mcp_result = output;
+                self.pages.mcp_result =
+                    output.map(|text| orbist_engine::execution::Scrubber::machine_text(&text));
                 self.pages.menu = None;
             }
-            Err(error) => self.pages.settings_error = Some(error),
+            Err(error) => {
+                self.pages.settings_error =
+                    Some(orbist_engine::execution::Scrubber::machine_text(&error));
+            }
         }
         self.refresh(window, cx);
         true
@@ -2589,6 +2758,374 @@ impl Shell {
             input.update(cx, |input, cx| input.set_value("", window, cx));
         }
         true
+    }
+
+    fn draft_is_dirty(&self, cx: &Context<Self>) -> bool {
+        orbist_trace::skip!("Pure check for unsaved edits in automation draft editor");
+        let name = self.forms.rule_name.read(cx).value();
+        let what = self.forms.what.read(cx).value();
+        let only_if = self.forms.only_if.read(cx).value();
+        let time = self.forms.time.read(cx).value();
+        let minutes = self.forms.minutes.read(cx).value();
+        self.pages.rule.draft.as_ref().is_some_and(|d| d.dirty)
+            || !name.trim().is_empty()
+            || !what.trim().is_empty()
+            || !only_if.trim().is_empty()
+            || (!time.trim().is_empty() && time.trim() != "09:00")
+            || (!minutes.trim().is_empty() && minutes.trim() != "30")
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn handle_automation_intent(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match intent {
+            Intent::NewRuleDraft => {
+                if self.pages.rule.draft.is_some() {
+                    return true;
+                }
+                orbist_trace::event!("desktop.rule_draft_opened");
+                let project = self
+                    .sources()
+                    .projects()
+                    .into_iter()
+                    .next()
+                    .map_or_default(|p| (Some(p.id), p.project.name));
+                for (field, val) in [
+                    (&self.forms.rule_name, ""),
+                    (&self.forms.what, ""),
+                    (&self.forms.only_if, ""),
+                    (&self.forms.time, "09:00"),
+                    (&self.forms.zone_search, ""),
+                    (&self.forms.minutes, "30"),
+                ] {
+                    field.update(cx, |input, cx| input.set_value(val, window, cx));
+                }
+                self.forms
+                    .rule_name
+                    .update(cx, |input, cx| input.focus(window, cx));
+                self.pages.rule.simulation = None;
+                self.pages.rule.notice = None;
+                let (zone, zone_known) = self.sources().system_time_zone();
+                self.pages.rule.draft = Some(crate::pages::RuleDraftState {
+                    phase: pages::DraftPhase::Editing,
+                    dirty: false,
+                    pending_exit: None,
+                    error: None,
+                    what_error: None,
+                    request_id: format!(
+                        "rule-{}-{}",
+                        std::process::id(),
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_nanos()
+                    ),
+                    project_id: project.0,
+                    project: project.1,
+                    frequency: "every day".to_owned(),
+                    zone,
+                    zone_fallback: !zone_known,
+                    placement: orbist_engine::desktop::RulePlacement::Auto,
+                    fallback_to_auto: false,
+                });
+                true
+            }
+            Intent::BackFromRuleDraft => {
+                if self.draft_is_dirty(cx) {
+                    if let Some(draft) = &mut self.pages.rule.draft {
+                        draft.phase = pages::DraftPhase::ConfirmDiscard;
+                        draft.pending_exit = None;
+                    }
+                } else {
+                    self.pages.rule.draft = None;
+                    self.pages.rule.simulation = None;
+                    self.root_focus.focus(window, cx);
+                }
+                true
+            }
+            Intent::KeepRuleDraft => {
+                if let Some(draft) = &mut self.pages.rule.draft {
+                    draft.phase = pages::DraftPhase::Editing;
+                    draft.pending_exit = None;
+                }
+                true
+            }
+            Intent::DiscardRuleDraft => {
+                orbist_trace::event!("desktop.rule_draft_discarded");
+                let exit = self
+                    .pages
+                    .rule
+                    .draft
+                    .as_mut()
+                    .and_then(|draft| draft.pending_exit.take());
+                self.pages.rule.draft = None;
+                self.pages.rule.simulation = None;
+                match exit {
+                    Some(pages::DraftExit::Open(tab)) => {
+                        self.pages.open(tab, self.workspace.sources());
+                        self.refresh_device(cx);
+                        self.fill_forms(window, cx);
+                        self.refresh(window, cx);
+                    }
+                    Some(pages::DraftExit::CloseSettings) => self.dismiss(window, cx),
+                    Some(pages::DraftExit::Quit) => cx.quit(),
+                    None => self.root_focus.focus(window, cx),
+                }
+                true
+            }
+            Intent::SetRule(idx, choice) if *idx == usize::MAX => {
+                let reset = matches!(choice, crate::sources::RuleChoice::Project(id, _) if self.pages.rule.draft.as_ref().is_some_and(|draft| draft.project_id != Some(*id) && !self.sources().rule_pin_fits(Some(*id), &draft.placement)));
+                if let Some(draft) = &mut self.pages.rule.draft {
+                    draft.dirty = true;
+                    match choice {
+                        crate::sources::RuleChoice::Frequency(f) => draft.frequency.clone_from(f),
+                        crate::sources::RuleChoice::Zone(z) => {
+                            draft.zone.clone_from(z);
+                            draft.zone_fallback = false;
+                            self.forms
+                                .zone_search
+                                .update(cx, |input, cx| input.set_value("", window, cx));
+                        }
+                        crate::sources::RuleChoice::Project(id, p) => {
+                            draft.project_id = Some(*id);
+                            draft.project.clone_from(p);
+                            self.pages.rule.simulation = None;
+                            if reset {
+                                draft.placement = orbist_engine::desktop::RulePlacement::Auto;
+                                draft.fallback_to_auto = false;
+                                draft.error = Some(format!(
+                                    "{} · {}",
+                                    tr!("No eligible agent for this project"),
+                                    tr!("Auto (let Orbist decide)")
+                                ));
+                            }
+                        }
+                    }
+                    self.pages.menu = None;
+                }
+                true
+            }
+            Intent::SetRule(_, crate::sources::RuleChoice::Zone(_)) => {
+                self.forms
+                    .zone_search
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                false
+            }
+            Intent::SetRule(index, crate::sources::RuleChoice::Project(id, _)) => {
+                self.pages.rule.simulation = None;
+                if self.sources().rules().get(*index).is_some_and(|r| {
+                    r.project_id != Some(*id)
+                        && !self.sources().rule_pin_fits(Some(*id), &r.placement)
+                }) {
+                    self.pages.rule.notice = Some(format!(
+                        "{} · {}",
+                        tr!("No eligible agent for this project"),
+                        tr!("Auto (let Orbist decide)")
+                    ));
+                }
+                false
+            }
+            Intent::SaveRuleDraft => {
+                let Some(mut state) = self.pages.rule.draft.clone() else {
+                    return true;
+                };
+                if state.phase == pages::DraftPhase::Saving {
+                    return true;
+                }
+                state.phase = pages::DraftPhase::Saving;
+                state.error = None;
+                self.pages.rule.draft = Some(state.clone());
+
+                let name = self.forms.rule_name.read(cx).value().trim().to_owned();
+                let what = self.forms.what.read(cx).value().to_string();
+                let only_if = self.forms.only_if.read(cx).value().to_string();
+                let time = self.forms.time.read(cx).value().trim().to_owned();
+                let minutes = self
+                    .forms
+                    .minutes
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .parse::<u16>()
+                    .unwrap_or(30);
+                let when = if matches!(state.frequency.as_str(), "issue" | "pull_request") {
+                    state.frequency.clone()
+                } else {
+                    crate::sources::format_schedule(&state.frequency, &time)
+                };
+                let draft = crate::sources::RuleDraft {
+                    when,
+                    what,
+                    only_if,
+                    minutes,
+                };
+                match self.sources().create_rule_draft(
+                    &state.request_id,
+                    &name,
+                    state.project_id,
+                    &draft,
+                    &state.zone,
+                    &state.placement,
+                    state.fallback_to_auto,
+                ) {
+                    Ok(index) => {
+                        orbist_trace::event!("desktop.rule_draft_saved", "index": index);
+                        self.pages
+                            .open(SettingsTab::AutomationRule(index), self.workspace.sources());
+                        self.pages.rule.notice = Some(tr!("Saved automation draft").to_owned());
+                        self.fill_forms(window, cx);
+                    }
+                    Err(err) => {
+                        state.phase = pages::DraftPhase::Editing;
+                        state.error = Some(err);
+                        self.pages.rule.draft = Some(state);
+                    }
+                }
+                true
+            }
+            Intent::SetRuleAuto(index, auto) => {
+                let project = if *index == usize::MAX {
+                    self.pages.rule.draft.as_ref().and_then(|d| d.project_id)
+                } else {
+                    self.sources()
+                        .rules()
+                        .into_iter()
+                        .nth(*index)
+                        .and_then(|r| r.project_id)
+                };
+                let placement = if *auto {
+                    orbist_engine::desktop::RulePlacement::Auto
+                } else {
+                    let devices = self.sources().available_rule_devices(project);
+                    let Some((device, harness, account)) =
+                        devices.into_iter().find_map(|(id, _, agents)| {
+                            agents
+                                .into_iter()
+                                .next()
+                                .map(|(driver, account)| (id, driver, account))
+                        })
+                    else {
+                        let message = tr!("No eligible agent for this project").to_owned();
+                        if let Some(draft) = &mut self.pages.rule.draft {
+                            draft.error = Some(message);
+                        } else {
+                            self.pages.rule.notice = Some(message);
+                        }
+                        return true;
+                    };
+                    orbist_engine::desktop::RulePlacement::Pinned {
+                        device,
+                        harness,
+                        account,
+                        model: None,
+                    }
+                };
+                self.run_setting(
+                    &Intent::SetRulePlacement(*index, placement, false),
+                    window,
+                    cx,
+                );
+                true
+            }
+            Intent::SetRulePlacement(index, placement, fallback) => {
+                self.pages.rule.simulation = None;
+                if *index == usize::MAX {
+                    if let Some(draft) = &mut self.pages.rule.draft {
+                        draft.dirty = true;
+                        draft.placement = placement.clone();
+                        draft.fallback_to_auto = *fallback;
+                        draft.error = None;
+                    }
+                } else {
+                    self.pages.rule.notice = self
+                        .sources()
+                        .set_rule_placement(*index, placement, *fallback)
+                        .err();
+                }
+                self.pages.menu = None;
+                true
+            }
+            Intent::SimulateRule(index) => {
+                let what = self.forms.what.read(cx).value().to_string();
+                let only_if = self.forms.only_if.read(cx).value().to_string();
+                let time = self.forms.time.read(cx).value().trim().to_owned();
+                if *index == usize::MAX {
+                    if what.trim().is_empty() {
+                        self.pages.rule.simulation = None;
+                        if let Some(draft) = &mut self.pages.rule.draft {
+                            draft.what_error = Some(
+                                tr!("Describe what should happen before simulating.").to_owned(),
+                            );
+                        }
+                        return true;
+                    }
+                    orbist_trace::event!("desktop.rule_simulated");
+                    let draft_snapshot = self.pages.rule.draft.as_mut().map(|draft| {
+                        draft.what_error = None;
+                        (
+                            draft.frequency.clone(),
+                            draft.zone.clone(),
+                            draft.project_id,
+                            draft.placement.clone(),
+                            draft.fallback_to_auto,
+                        )
+                    });
+                    if let Some((frequency, zone, project, placement, fallback_to_auto)) =
+                        draft_snapshot
+                    {
+                        let when = if matches!(frequency.as_str(), "issue" | "pull_request") {
+                            frequency
+                        } else {
+                            crate::sources::format_schedule(&frequency, &time)
+                        };
+                        let sim = self.sources().simulate_rule(
+                            None,
+                            &when,
+                            &what,
+                            &only_if,
+                            &zone,
+                            project,
+                            &placement,
+                            fallback_to_auto,
+                        );
+                        self.pages.rule.simulation = Some(sim);
+                    }
+                } else if let Some(rule) = self.sources().rules().into_iter().nth(*index) {
+                    orbist_trace::event!("desktop.rule_simulated");
+                    let (freq, _) = rule.schedule();
+                    let when = if matches!(freq, "issue" | "pull_request") {
+                        freq.to_owned()
+                    } else {
+                        crate::sources::format_schedule(freq, &time)
+                    };
+                    let sim = self.sources().simulate_rule(
+                        Some(*index),
+                        &when,
+                        &what,
+                        &only_if,
+                        &rule.zone,
+                        rule.project_id,
+                        &rule.placement,
+                        rule.fallback_to_auto,
+                    );
+                    self.pages.rule.simulation = Some(sim);
+                }
+                true
+            }
+            Intent::RetryRuleRun(index, occurrence) => {
+                orbist_trace::event!("desktop.rule_run_retried", "rule": *index);
+                self.pages.rule.notice = match self.sources().retry_run(*index, occurrence) {
+                    Ok(()) => Some(tr!("Retry requested").to_owned()),
+                    Err(err) => Some(err),
+                };
+                true
+            }
+            _ => false,
+        }
     }
 
     fn clear_project_drafts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3146,6 +3683,55 @@ impl Shell {
         *intent == Intent::AddProject && !self.submit_project(window, cx)
     }
 
+    fn guard_rule_draft(&mut self, intent: &Intent, cx: &mut Context<Self>) -> bool {
+        orbist_trace::skip!("Setting action recorded before draft navigation");
+        if self.pages.rule.draft.is_some() {
+            match intent {
+                Intent::Open(tab) if *tab == self.pages.tab => return true,
+                Intent::Open(tab) => {
+                    if self.draft_is_dirty(cx) {
+                        if let Some(draft) = &mut self.pages.rule.draft {
+                            draft.phase = pages::DraftPhase::ConfirmDiscard;
+                            draft.pending_exit = Some(pages::DraftExit::Open(*tab));
+                        }
+                        cx.notify();
+                        return true;
+                    }
+                    self.pages.rule.draft = None;
+                    self.pages.rule.simulation = None;
+                }
+                Intent::Close => {
+                    if self.draft_is_dirty(cx) {
+                        if let Some(draft) = &mut self.pages.rule.draft {
+                            draft.phase = pages::DraftPhase::ConfirmDiscard;
+                            draft.pending_exit = Some(pages::DraftExit::CloseSettings);
+                        }
+                        cx.notify();
+                        return true;
+                    }
+                    self.pages.rule.draft = None;
+                    self.pages.rule.simulation = None;
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn start_page(&mut self, tab: SettingsTab) {
+        orbist_trace::skip!("Clears page-only state; run_setting records the page change");
+        self.recording = None;
+        self.key_test_mode = false;
+        self.key_test_result = None;
+        self.collision = None;
+        if tab == SettingsTab::Keyboard {
+            self.key_cleaned_shown = true;
+        } else if self.key_cleaned_shown {
+            self.key_cleaned_notice = None;
+        }
+        self.settings_scroll.set_offset(gpui::Point::default());
+    }
+
     pub(crate) fn run_setting(
         &mut self,
         intent: &Intent,
@@ -3153,6 +3739,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         orbist_trace::event!("desktop.setting_action", "action": intent.as_ref());
+        if self.guard_rule_draft(intent, cx) {
+            return;
+        }
         if matches!(
             intent,
             Intent::Theme(_)
@@ -3169,11 +3758,8 @@ impl Shell {
         if self.handle_theme_intent(intent, window, cx) {
             return;
         }
-        if matches!(intent, Intent::Open(_)) {
-            self.recording = None;
-            self.key_test_mode = false;
-            self.key_test_result = None;
-            self.collision = None;
+        if let Intent::Open(tab) = intent {
+            self.start_page(*tab);
         }
         if let Intent::MediaForm(kind) = intent {
             if kind.is_none()
@@ -3193,6 +3779,10 @@ impl Shell {
             self.forms.media_draft_kind = *kind;
         }
         if self.mcp_setting(intent, window, cx) {
+            cx.notify();
+            return;
+        }
+        if self.handle_automation_intent(intent, window, cx) {
             cx.notify();
             return;
         }
@@ -3360,7 +3950,7 @@ impl Shell {
         }
         self.sources().set_appearance(current.clone());
         self.apply_theme(window, cx);
-        self.set_scale(Scale::clamped(current.scale), window, cx);
+        self.set_scale(Scale::Percent(current.scale.clamp(64, 150)), window, cx);
         self.apply_card_size();
         self.refresh(window, cx);
         cx.notify();
@@ -3499,6 +4089,72 @@ impl Shell {
         cx.notify();
     }
 
+    fn viewer_key(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Pure viewer zoom/save key dispatch");
+        if self.keymap.matches(Command::Save, &spelled(keystroke)) {
+            self.save_viewed(cx);
+            return;
+        }
+        match keystroke.key.as_str() {
+            "+" | "=" => {
+                let current = if self.zoom == 0 { 100 } else { self.zoom };
+                self.zoom = (current + 25).min(400);
+            }
+            "-" => {
+                let current = if self.zoom == 0 { 100 } else { self.zoom };
+                self.zoom = current.saturating_sub(25).max(25);
+            }
+            "0" => self.zoom = 0,
+            "1" => self.zoom = 100,
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    fn settings_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        stroke: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("Settings overlay key dispatch leaves scale tracing to run_setting");
+        if matches!(stroke, "tab" | "shift-tab") {
+            if event.keystroke.modifiers.shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            self.settings_reveal.set(true);
+            cx.stop_propagation();
+            return;
+        }
+        if self.pages.tab == SettingsTab::Devices
+            && matches!(stroke, ALLOW_DESKTOP_KEY | REFUSE_DESKTOP_KEY)
+        {
+            if !event.is_held
+                && let Some(request) = self.desktop_request.take()
+            {
+                self.run_setting(
+                    &Intent::DecideDesktop(request, stroke == ALLOW_DESKTOP_KEY),
+                    window,
+                    cx,
+                );
+            }
+            return;
+        }
+        if let Some(intent) = self.invite_intent(stroke) {
+            self.run_setting(&intent, window, cx);
+        } else {
+            let typing = event.prefer_character_input
+                || window
+                    .context_stack()
+                    .iter()
+                    .any(|context| context.contains("Input"));
+            self.settings_key(&event.keystroke.key, typing, window, cx);
+        }
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::skip!("Key dispatch leaves scale tracing to run_setting");
         let keystroke = &event.keystroke;
@@ -3522,17 +4178,7 @@ impl Shell {
             }
         }
         if matches!(self.session.stage(), Stage::Viewer(_)) {
-            if spelled(keystroke) == primary_keystroke("s") {
-                self.save_viewed(cx);
-                return;
-            }
-            match keystroke.key.as_str() {
-                "+" | "=" => self.zoom = (self.zoom + 25).min(400),
-                "-" => self.zoom = self.zoom.saturating_sub(25).max(25),
-                "0" | "1" => self.zoom = 100,
-                _ => return,
-            }
-            cx.notify();
+            self.viewer_key(keystroke, cx);
             return;
         }
         let stroke = spelled(keystroke);
@@ -3549,33 +4195,7 @@ impl Shell {
             return;
         }
         if self.session.overlay() == Some(&Overlay::Settings) {
-            if matches!(stroke.as_str(), "tab" | "shift-tab") {
-                if keystroke.modifiers.shift {
-                    window.focus_prev(cx);
-                } else {
-                    window.focus_next(cx);
-                }
-                cx.stop_propagation();
-                return;
-            }
-            if self.pages.tab == SettingsTab::Devices
-                && matches!(stroke.as_str(), ALLOW_DESKTOP_KEY | REFUSE_DESKTOP_KEY)
-            {
-                if !event.is_held
-                    && let Some(request) = self.desktop_request.take()
-                {
-                    self.run_setting(
-                        &Intent::DecideDesktop(request, stroke == ALLOW_DESKTOP_KEY),
-                        window,
-                        cx,
-                    );
-                }
-                return;
-            }
-            match self.invite_intent(&stroke) {
-                Some(intent) => self.run_setting(&intent, window, cx),
-                None => self.settings_key(&keystroke.key, window, cx),
-            }
+            self.settings_key_down(event, &stroke, window, cx);
             return;
         }
         if !matches!(
@@ -3610,6 +4230,29 @@ impl Shell {
         lost
     }
 
+    fn navigate_input(
+        &mut self,
+        stroke: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        orbist_trace::skip!("Navigation must not log recalled drafts or query text");
+        if matches!(stroke, "up" | "down") {
+            let older = stroke == "up";
+            if self.query.focus_handle(cx).is_focused(window) {
+                self.move_result(if older { -1 } else { 1 }, cx);
+                cx.stop_propagation();
+                return true;
+            }
+            if self.composer_is_focused(window, cx) {
+                self.recall_message(older, window, cx);
+                cx.stop_propagation();
+                return true;
+            }
+        }
+        false
+    }
+
     fn shortcut(
         &mut self,
         event: &gpui::KeystrokeEvent,
@@ -3617,6 +4260,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         orbist_trace::skip!("Shortcut dispatch must not record input or recalled text");
+        if !event.keystroke.is_modifier_key() {
+            self.hide_hints(cx);
+        }
         if !event
             .context_stack
             .iter()
@@ -3656,31 +4302,21 @@ impl Shell {
         if let Some(command) = self.recording {
             cx.stop_propagation();
             if !event.keystroke.is_modifier_key() {
-                if reserved_action(&stroke).is_some() {
-                    self.recording = None;
-                    self.collision = Some((command, stroke, None));
-                    cx.notify();
-                } else {
-                    let _collision_is_shown = self.record_key(command, &stroke, window, cx);
-                }
+                let _collision_is_shown = self.record_key(command, &stroke, window, cx);
             }
             return;
         }
-        if event.input_preference == gpui::InputPreference::CharacterInput {
+        if self.notification_key(&stroke, window, cx) {
+            cx.stop_propagation();
             return;
         }
-        if matches!(stroke.as_str(), "up" | "down") {
-            let older = stroke == "up";
-            if self.query.focus_handle(cx).is_focused(window) {
-                self.move_result(if older { -1 } else { 1 }, cx);
-                cx.stop_propagation();
-                return;
-            }
-            if self.composer_is_focused(window, cx) {
-                self.recall_message(older, window, cx);
-                cx.stop_propagation();
-                return;
-            }
+        if self.notification_focused(window, cx)
+            || event.input_preference == gpui::InputPreference::CharacterInput
+        {
+            return;
+        }
+        if self.navigate_input(&stroke, window, cx) {
+            return;
         }
         let keymap = if self.session.overlay() == Some(&Overlay::Settings)
             && self.pages.tab == SettingsTab::Keyboard
@@ -3736,11 +4372,11 @@ impl Shell {
                 self.deck.toggle_maximized();
                 cx.notify();
             }
-            Command::FindInCard | Command::PointAt => {
-                if self.session.overlay() != Some(&Overlay::Cards) {
-                    return;
+            Command::Talk | Command::Abandon => unreachable!(),
+            Command::Save => {
+                if matches!(self.session.stage(), Stage::Viewer(_)) {
+                    self.save_viewed(cx);
                 }
-                self.set_notice(Some(command.name().to_owned()), cx);
             }
             Command::Open => window.dispatch_action(Box::new(Open), cx),
             Command::Dismiss => self.dismiss(window, cx),
@@ -3838,15 +4474,36 @@ impl Shell {
         cx.notify();
     }
 
+    fn hide_hints(&mut self, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Transient shortcut badges never log keyboard input");
+        self.hint_timer = None;
+        if self.revealed.modified() {
+            self.revealed = gpui::Modifiers::none();
+            cx.notify();
+        }
+    }
+
     fn modifiers_changed(
         &mut self,
         event: &ModifiersChangedEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        orbist_trace::skip!("Releasing Shift during steering leaves focus and draft text private");
-        if !event.modifiers.modified() && !self.steering.focus_handle(cx).is_focused(window) {
-            self.session.end_switch();
+        orbist_trace::skip!("Unrelated modifier releases must preserve the focused input");
+        self.hide_hints(cx);
+        let held = event.modifiers;
+        if held.modified() && !held.function {
+            self.hint_timer = Some(cx.spawn(async move |shell, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(300))
+                    .await;
+                let _window_closed = shell.update(cx, |shell, cx| {
+                    shell.revealed = held;
+                    cx.notify();
+                });
+            }));
+        }
+        if !held.modified() && self.session.end_switch() {
             self.remember_view();
             self.sync_focus(window, cx);
         }
@@ -3873,15 +4530,22 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.pages.menu = None;
+        orbist_trace::skip!("Account identity stays out of shell notification traces");
         match self.workspace.choose_login(self.session.active(), mode) {
             Ok(()) => {
+                self.outcome(
+                    tr!("First mate login changed. Existing tasks are kept.").to_owned(),
+                    Severity::Success,
+                    Topic::Account,
+                    cx,
+                );
                 if let Some(account) = account {
                     self.workspace
                         .sources()
                         .change_account(account, AccountChange::FirstMate);
                 }
             }
-            Err(error) => self.set_notice(Some(error), cx),
+            Err(error) => self.outcome(error, Severity::Error, Topic::Settings, cx),
         }
         self.refresh(window, cx);
         cx.notify();
@@ -3896,10 +4560,138 @@ impl Shell {
             }
             let address = stages::BROWSER_ADDRESS;
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(address.to_owned()));
-            self.set_notice(Some(tr!("Copied {command}", command = address)), cx);
+            self.outcome(
+                tr!("Copied {command}", command = address),
+                Severity::Success,
+                Topic::Copy,
+                cx,
+            );
             return;
         }
         self.composer.focus_handle(cx).focus(window, cx);
+    }
+
+    pub(super) fn check_recovery_updates(&mut self, cx: &mut Context<Self>) {
+        if self.recovery_ui.update_check == Some(RecoveryCheck::Checking) {
+            return;
+        }
+        let prefs = self.updates.prefs.clone();
+        self.recovery_ui.update_check = Some(RecoveryCheck::Checking);
+        self.recovery_ui.status = Some(tr!("Checking for updates…").to_owned());
+        orbist_trace::event!("desktop.recovery_check_updates");
+        cx.notify();
+        let task = cx.background_spawn(async move { crate::updates::check(&prefs) });
+        cx.spawn(async move |shell, cx| {
+            let result = task.await;
+            let _updated = shell.update(cx, |shell, cx| {
+                shell.recovery_ui.update_check = Some(RecoveryCheck::Finished);
+                match result {
+                    Ok(Some((crate::updates::Banner::Available(upgrade, _), _))) => {
+                        let version = upgrade.version.trim_start_matches('v').to_owned();
+                        shell.recovery_ui.status = Some(tr!(
+                            "Update available: v{version}. Download and install it, then reopen Orbist.",
+                            version = version
+                        ));
+                    }
+                    Ok(_) => {
+                        shell.recovery_ui.status =
+                            Some(tr!("No newer Orbist version is available yet.").to_owned());
+                    }
+                    Err(_) => {
+                        shell.recovery_ui.status = Some(
+                            tr!("Could not check for updates. Open releases or check your connection.")
+                                .to_owned(),
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn open_recovery_folder(&mut self, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.recovery_open_folder");
+        if let Err(error) = self.workspace.open_recovery_folder() {
+            self.recovery_ui.status = Some(tr!(
+                "Could not open the data folder: {error}",
+                error = error
+            ));
+        }
+        cx.notify();
+    }
+
+    pub(super) fn export_recovery_readable(&mut self, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.recovery_export_clicked");
+        match self.workspace.export_recovery_readable() {
+            Ok((path, exported, skipped)) => {
+                self.recovery_ui.status = Some(tr!(
+                    "Saved readable records to {path} ({exported} saved, {skipped} skipped).",
+                    path = path,
+                    exported = exported,
+                    skipped = skipped
+                ));
+            }
+            Err(error) => {
+                self.recovery_ui.status = Some(tr!(
+                    "Could not export readable data: {error}",
+                    error = error
+                ));
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn restore_recovery_backup(
+        &mut self,
+        selected: &crate::model::RecoveryBackup,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::event!("desktop.recovery_restore_confirmed");
+        match self.workspace.restore_recovery_backup(selected) {
+            Ok(preserved) => {
+                self.recovery_ui.chooser_open = false;
+                self.recovery_ui.selected_backup = None;
+                self.recovery_ui.status = Some(if preserved.is_empty() {
+                    tr!("Restored backup. Retrying startup…").to_owned()
+                } else {
+                    tr!(
+                        "Restored backup. Previous file kept at {path}. Retrying startup…",
+                        path = preserved
+                    )
+                });
+            }
+            Err(error) => {
+                self.recovery_ui.selected_backup = None;
+                self.recovery_ui.status =
+                    Some(tr!("Could not restore backup: {error}", error = error));
+            }
+        }
+        cx.notify();
+    }
+
+    fn render_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        orbist_trace::skip!("Selects the active top-level screen for rendering");
+        if let Some(recovery) = self.workspace.store_recovery() {
+            let key = format!("{:?}:{}", recovery.kind, recovery.preserved);
+            if self.recovery_ui.focused_for.as_deref() != Some(key.as_str()) {
+                self.recovery_ui.focused_for = Some(key);
+                let handle = self.recovery_title_focus.clone();
+                window.defer(cx, move |window, cx| {
+                    handle.focus(window, cx);
+                });
+            }
+            views::store_recovery(self, &recovery, cx)
+        } else {
+            self.recovery_ui.focused_for = None;
+            if self.session.in_first_run() {
+                first_run::view(self, cx)
+            } else if self.session.overlay() == Some(&Overlay::Settings) {
+                settings_page::view(self, window, cx)
+            } else {
+                chrome::main_view(self, window, cx)
+            }
+        }
     }
 }
 
@@ -3911,15 +4703,9 @@ impl Render for Shell {
         if cx.reduce_motion() {
             self.changes.clear();
         }
-        let body = if let Some(recovery) = self.workspace.store_recovery() {
-            views::store_recovery(self, &recovery, cx)
-        } else if self.session.in_first_run() {
-            first_run::view(self, cx)
-        } else if self.session.overlay() == Some(&Overlay::Settings) {
-            settings_page::view(self, window, cx)
-        } else {
-            chrome::main_view(self, window, cx)
-        };
+        self.sync_notifications();
+        let _hints = common::hint_scope(self.revealed);
+        let body = self.render_body(window, cx);
         let overlay = match self.session.overlay() {
             Some(Overlay::Search) => Some(search_panel::view(self, cx)),
             Some(Overlay::Cards) if matches!(self.session.stage(), Stage::Viewer(_)) => None,
@@ -3964,7 +4750,7 @@ impl Render for Shell {
                 Stage::Viewer(index) => Some(stages::viewer(self, *index, cx)),
                 _ => None,
             })
-            .children(views::notices(self, cx))
+            .children(self.render_notifications(window, cx))
             .children(self.toolbar_popup(cx))
     }
 }

@@ -350,6 +350,8 @@ pub fn to_effective_settings(
                 applied_revision: applied_revision.to_owned(),
                 pending,
                 conflict: None,
+                saved_only: false,
+                honoured_by: None,
             });
         }
     }

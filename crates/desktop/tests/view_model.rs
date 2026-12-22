@@ -1,5 +1,5 @@
 use orbist_desktop::fixture::FixtureWorkspace;
-use orbist_desktop::keys::Command;
+use orbist_desktop::keys::{Command, Keymap};
 use orbist_desktop::layout::{RING, Zone, orbit};
 use orbist_desktop::model::{CrewState, PodSize, Provider, RingStyle, Workspace};
 use orbist_desktop::search::search;
@@ -126,10 +126,11 @@ fn every_crewmate_is_named_with_agent_state_size_and_key() {
 
 #[test]
 fn command_labels_carry_their_visible_keycap() {
+    let keymap = Keymap::default();
     for command in Command::ALL {
-        let label = command.accessible_label();
+        let label = keymap.label(command);
         assert!(label.contains(command.name()));
-        assert!(label.contains(&command.keycap()), "{label}");
+        assert!(label.contains(&keymap.keycap(command)), "{label}");
     }
 }
 

@@ -239,6 +239,7 @@ pub(super) struct Mirror {
     pub remote: bool,
     pub trace_notice: Option<(String, bool)>,
     pub refused: Option<String>,
+    pub store_failure: Option<orbist_store::recovery::OpenFailure>,
     pub failures: Vec<Failure>,
     pub version: u64,
     pub starting: Option<String>,
@@ -607,7 +608,7 @@ enum Job {
     Retry,
     Rejoin(PathBuf),
     SignIn(SignIn),
-    Request(LocalRequest, Sender<Result<LocalReply, String>>),
+    Request(Box<LocalRequest>, Sender<Result<LocalReply, String>>),
     Settle(Sender<()>),
     Stop(Sender<()>),
 }
@@ -664,6 +665,7 @@ struct Worker {
     trace: Option<trace::Subscription>,
     kind: ServiceKind,
     checked_startup: bool,
+    held: Option<orbist_store::recovery::OpenFailure>,
     attempted: bool,
     proved_owned: bool,
     watching: Arc<AtomicUsize>,
@@ -740,6 +742,7 @@ impl Worker {
             trace: None,
             kind: ServiceKind::External,
             checked_startup: false,
+            held: None,
             attempted: false,
             proved_owned: false,
             watching: Arc::default(),
@@ -977,6 +980,7 @@ impl Worker {
                         | LocalRequest::SetIntegrationPolicy { .. }
                         | LocalRequest::CheckIntegration { .. }
                         | LocalRequest::StoreCredential { .. }
+                        | LocalRequest::ReplaceCredential { .. }
                         | LocalRequest::ConfigureAccount { .. }
                         | LocalRequest::PiKey { .. }
                         | LocalRequest::CustomEndpoint { .. }
@@ -1078,6 +1082,7 @@ impl Worker {
             stop(&socket);
         }
         self.retry = PeerRetryOwner::new();
+        self.held = None;
         let mut mirror = held(&self.mirror);
         mirror.cards.disconnected();
         if mirror.state != State::Moved {
@@ -1219,6 +1224,9 @@ impl Worker {
     }
 
     fn step(&mut self) -> Duration {
+        if self.socket.is_none() && self.held.is_some() {
+            return LONGEST_WAIT;
+        }
         if self.socket.is_none() {
             match (self.start)() {
                 Ok(found) => {
@@ -1235,6 +1243,7 @@ impl Worker {
                     mirror.remote = remote;
                     mirror.local_data = (!remote).then_some(found.directory);
                     mirror.refused = None;
+                    mirror.store_failure = None;
                     if changed {
                         mirror.version += 1;
                     }
@@ -1245,6 +1254,28 @@ impl Worker {
                     let message = format!("{error:#}");
                     self.log_once(format!("Cannot reach the Orbist service: {message}"));
                     let mut mirror = held(&self.mirror);
+                    mirror.store_failure = error
+                        .downcast_ref::<orbist_store::recovery::OpenFailure>()
+                        .copied()
+                        .or_else(|| {
+                            error
+                                .downcast_ref::<orbist_store::StoreError>()
+                                .map(orbist_store::recovery::OpenFailure::from)
+                        })
+                        .or_else(|| {
+                            error
+                                .downcast_ref::<std::io::Error>()
+                                .filter(|error| {
+                                    error.kind() == std::io::ErrorKind::PermissionDenied
+                                })
+                                .map(orbist_store::recovery::OpenFailure::from_io)
+                        });
+                    self.held = mirror
+                        .store_failure
+                        .filter(|failure| failure.inspects_data());
+                    if let Some(cause) = self.held {
+                        orbist_trace::event!("desktop.service_held", "cause": cause as u8);
+                    }
                     mirror.refused = Some(message);
                     mirror.version += 1;
                     drop(mirror);
@@ -1471,6 +1502,7 @@ impl Link {
             remote: false,
             trace_notice: None,
             refused: None,
+            store_failure: None,
             failures: Vec::new(),
             version: 0,
             starting: None,
@@ -1547,17 +1579,18 @@ impl Link {
     ) -> Option<crate::sources::DeviceReply> {
         orbist_trace::skip!("Queue one settings request without replay or credential logging");
         let (done, reply) = channel();
-        self.jobs.send(Job::Request(request, done)).ok()?;
+        self.jobs.send(Job::Request(Box::new(request), done)).ok()?;
         Some(reply)
     }
 
     pub(super) fn request(&self, request: LocalRequest) -> Result<LocalReply, String> {
+        orbist_trace::skip!("The service traces each command without its private request payload");
         if self.mirror().state != State::Connected {
             return Err(tr!("The Orbist service is not connected").to_owned());
         }
         let (done, reply) = channel();
         self.jobs
-            .send(Job::Request(request, done))
+            .send(Job::Request(Box::new(request), done))
             .map_err(|error| error.to_string())?;
         reply.recv().map_err(|error| error.to_string())?
     }
@@ -1583,6 +1616,11 @@ impl Link {
         self.jobs
             .send(Job::Changed)
             .map_err(|error| error.to_string())
+    }
+
+    pub(super) fn refresh(&self) {
+        orbist_trace::skip!("Signals the link worker to re-sync device state");
+        let _closed = self.jobs.send(Job::Changed).is_err();
     }
 
     pub(super) fn unsent(&self) -> Option<(String, String)> {
@@ -1668,6 +1706,7 @@ mod tests {
             remote: false,
             trace_notice: None,
             refused: None,
+            store_failure: None,
             failures: Vec::new(),
             version: 0,
             starting: None,
@@ -1714,6 +1753,39 @@ mod tests {
         assert_eq!(worker.retry.failures(), 12);
         worker.jitter = || 0.0;
         assert_eq!(worker.step(), capped(12, 0.0));
+        Ok(())
+    }
+
+    #[test]
+    fn a_data_failure_holds_service_starts_until_retry() -> anyhow::Result<()> {
+        use orbist_store::recovery::OpenFailure;
+        for (failure, held_back) in [
+            (OpenFailure::Newer, true),
+            (OpenFailure::Migration, true),
+            (OpenFailure::Damaged, true),
+            (OpenFailure::Retry, true),
+            (OpenFailure::Locked, false),
+            (OpenFailure::Full, false),
+            (OpenFailure::Permission, false),
+            (OpenFailure::MissingFolder, false),
+        ] {
+            let directory = tempfile::tempdir()?;
+            let starts = Arc::new(AtomicU64::new(0));
+            let counted = Arc::clone(&starts);
+            let start: Start = Box::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Err(anyhow::Error::new(failure))
+            });
+            let mut worker = worker(start, directory.path())?;
+            worker.step();
+            worker.step();
+            assert_eq!(held(&worker.mirror).store_failure, Some(failure));
+            let expected = if held_back { 1 } else { 2 };
+            assert_eq!(starts.load(Ordering::SeqCst), expected, "{failure:?}");
+            worker.restart();
+            worker.step();
+            assert_eq!(starts.load(Ordering::SeqCst), expected + 1, "{failure:?}");
+        }
         Ok(())
     }
 

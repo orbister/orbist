@@ -230,7 +230,10 @@ pub enum Intent {
     Authorize,
     CancelPairing,
     Revoke,
-    SetStandaloneHomes(String, bool),
+    PromptRemoveDevice(String),
+    ConfirmRemoveDevice(String),
+    CancelRemoveDevice,
+    RetryMachineSettings(String),
     ResolveSettingConflict {
         node: String,
         key: String,
@@ -255,6 +258,7 @@ pub enum Intent {
     RoutingMode(usize),
     RunLimits(Box<orbist_engine::execution::limits::Limits>),
     Menu(String),
+    ToggleDeviceDetails,
     Model(ModelSlot, String),
     Reasoning(ModelSlot, usize),
     Summarize(usize),
@@ -283,7 +287,7 @@ pub enum Intent {
     UsageModel(usize),
     MoreTasks,
     RevokeAlways(String),
-    EndAccess(String),
+    EndAccess(String, String),
     SetAction(String, String, bool),
     EditMcp(String),
     SaveMcp,
@@ -294,6 +298,7 @@ pub enum Intent {
     RemoveIntegration(String),
     CopySecret(String),
     SaveSecret,
+    ReplaceSecret(String, String),
     CheckKeyring,
     DeleteHistory,
     ExportHistory,
@@ -334,6 +339,15 @@ pub enum Intent {
     ApproveWording(String),
     DismissProposal,
     CreateRule,
+    NewRuleDraft,
+    BackFromRuleDraft,
+    DiscardRuleDraft,
+    KeepRuleDraft,
+    SaveRuleDraft,
+    SetRuleAuto(usize, bool),
+    SetRulePlacement(usize, orbist_engine::desktop::RulePlacement, bool),
+    SimulateRule(usize),
+    RetryRuleRun(usize, String),
     PauseRule(usize, bool),
     PauseAll,
     ResumeAll,
@@ -449,6 +463,7 @@ pub struct PageState {
     pub observe: Observe,
     pub menu: Option<String>,
     pub confirming_retry: bool,
+    pub confirming_discard: bool,
     pub takeover: TakeoverPrompt,
     pub confirming_fsevents: bool,
     pub recovery_guide: bool,
@@ -456,6 +471,8 @@ pub struct PageState {
     pub destructive: Option<DestructivePrompt>,
     pub usage: UsageView,
     pub rule: RuleView,
+    pub showing_device_details: bool,
+    pub confirming_remove_device: Option<String>,
     pub skill: SkillView,
     pub validated_project: Option<usize>,
     pub draft_project: Option<usize>,
@@ -504,10 +521,45 @@ pub struct SkillView {
     pub recent_results: Vec<SkillTestResult>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DraftPhase {
+    #[default]
+    Editing,
+    ConfirmDiscard,
+    Saving,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DraftExit {
+    Open(SettingsTab),
+    CloseSettings,
+    Quit,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RuleDraftState {
+    pub request_id: String,
+    pub project_id: Option<u64>,
+    pub phase: DraftPhase,
+    pub dirty: bool,
+    pub pending_exit: Option<DraftExit>,
+    pub error: Option<String>,
+    pub what_error: Option<String>,
+    pub project: String,
+    pub frequency: String,
+    pub zone: String,
+    pub zone_fallback: bool,
+    pub placement: orbist_engine::desktop::RulePlacement,
+    pub fallback_to_auto: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct RuleView {
     pub tab: usize,
     pub preview: Option<String>,
+    pub simulation: Option<orbist_engine::desktop::RuleSimulation>,
+    pub draft: Option<RuleDraftState>,
+    pub notice: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -534,6 +586,7 @@ impl PageState {
         self.tab = tab;
         self.settings_error = None;
         self.confirming_fsevents = false;
+        self.confirming_remove_device = None;
         self.media_form = None;
         self.rule = RuleView::default();
         self.skill.viewing = None;
@@ -566,6 +619,7 @@ impl Default for PageState {
             observe: Observe::default(),
             menu: None,
             confirming_retry: false,
+            confirming_discard: false,
             takeover: TakeoverPrompt::Hidden,
             confirming_fsevents: false,
             recovery_guide: false,
@@ -573,6 +627,8 @@ impl Default for PageState {
             destructive: None,
             usage: UsageView::default(),
             rule: RuleView::default(),
+            showing_device_details: false,
+            confirming_remove_device: None,
             skill: SkillView::default(),
             validated_project: None,
             draft_project: None,
@@ -770,6 +826,7 @@ fn toggle_menu(intent: &Intent, state: &mut PageState) {
             .take()
             .filter(|open| open == name)
             .map_or_else(|| Some(name.clone()), |_| None),
+        Intent::ReplaceSecret(..) if state.settings_error.is_some() => state.menu.take(),
         Intent::CopyInvite(_) if state.menu.as_deref() == Some(PHONE_DIALOG) => state.menu.take(),
         _ => None,
     };
@@ -825,6 +882,56 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             state.menu = Some(PHONE_DIALOG.to_owned());
         }
         Intent::RevokeInvites => sources.revoke_invites(),
+        Intent::ToggleDeviceDetails => state.showing_device_details = !state.showing_device_details,
+        Intent::PromptRemoveDevice(key) => {
+            let devices = sources.devices().devices;
+            if let Some(index) = devices
+                .iter()
+                .position(|d| d.node.as_ref().map_or(&d.name, |n| &n.0) == key)
+            {
+                state.open(SettingsTab::DeviceHealth(index), sources);
+                if !devices[index].phone {
+                    state.settings_error = sources
+                        .fleet_action(&orbist_protocol::fleet::Action::PreviewRetirement {
+                            worker: orbist_protocol::NodeKey(key.clone()),
+                        })
+                        .err();
+                }
+                if state.settings_error.is_none() {
+                    state.confirming_remove_device = Some(key.clone());
+                }
+            }
+        }
+        Intent::CancelRemoveDevice => {
+            if let Some(key) = state.confirming_remove_device.take()
+                && sources.fleet().proposals.iter().any(|p| p.id == key)
+            {
+                state.settings_error = sources
+                    .fleet_action(&orbist_protocol::fleet::Action::Cancel { id: key })
+                    .err();
+            }
+        }
+        Intent::ConfirmRemoveDevice(key) => {
+            if state.confirming_remove_device.as_ref() == Some(key)
+                && let SettingsTab::DeviceHealth(index) = state.tab
+                && let Some(d) = sources.devices().devices.get(index)
+                && d.node.as_ref().map_or(&d.name, |n| &n.0) == key
+            {
+                if d.phone {
+                    state.settings_error = sources
+                        .remove_phone(&d.name)
+                        .err()
+                        .map(|err| err.message_key().to_owned());
+                } else if let Some(proposal) = sources.fleet().proposals.iter().find(|p| !p.blocked && matches!(&p.action, orbist_protocol::fleet::Action::Retire {worker} if worker.0 == *key)) {
+                    state.settings_error = sources.fleet_action(&proposal.action).err();
+                } else {
+                    return Effect::None;
+                }
+                if state.settings_error.is_none() {
+                    state.open(SettingsTab::Devices, sources);
+                }
+            }
+        }
         Intent::Choose(profile) => pairing(sources, |enrollment| enrollment.request(*profile)),
         Intent::Authorize => {
             let board = sources.devices();
@@ -857,8 +964,8 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             }
             pairing(sources, Enrollment::revoke);
         }
-        Intent::SetStandaloneHomes(node, enabled) => {
-            state.settings_error = sources.set_standalone_homes(node, *enabled).err();
+        Intent::RetryMachineSettings(node) => {
+            state.settings_error = sources.retry_machine_settings(node).err();
         }
         Intent::ResolveSettingConflict {
             node,
@@ -981,7 +1088,9 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         }
         Intent::Account(id, change) => sources.change_account(id, *change),
         Intent::RunLimits(limits) => state.settings_error = sources.set_limits(limits).err(),
-        Intent::EndAccess(name) => state.settings_error = sources.end_access(name).err(),
+        Intent::EndAccess(name, usage) => {
+            state.settings_error = sources.end_access(name, usage).err();
+        }
         Intent::RoutingMode(..)
         | Intent::Model(..)
         | Intent::Reasoning(..)
@@ -1124,6 +1233,15 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::PreviewRule(_)
         | Intent::SaveRule(_)
         | Intent::TurnOn(_)
+        | Intent::NewRuleDraft
+        | Intent::BackFromRuleDraft
+        | Intent::DiscardRuleDraft
+        | Intent::KeepRuleDraft
+        | Intent::SaveRuleDraft
+        | Intent::SetRuleAuto(..)
+        | Intent::SetRulePlacement(..)
+        | Intent::SimulateRule(_)
+        | Intent::RetryRuleRun(..)
         | Intent::SaveAccount
         | Intent::ConnectEndpoint
         | Intent::CopySecret(_)
@@ -1138,6 +1256,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::ReviewConfiguration(..)
         | Intent::Configuration(..)
         | Intent::Update(_)
+        | Intent::ReplaceSecret(..)
         | Intent::SaveSecret
         | Intent::SaveSearchService
         | Intent::General(_)

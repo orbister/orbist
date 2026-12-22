@@ -16,9 +16,7 @@ de: Board
 de,pt-BR: Branch
 de,pt-BR: Branch {branch}
 de: Browser
-fr: Budget USD
 de: Builds
-ja,ko,pt-BR,vi,zh-Hans,zh-Hant: CPU {cpu}% · {ram} MiB
 *: Clairic
 *: Claude
 *: Clef
@@ -37,6 +35,7 @@ de: Computer: {name}
 fr: Concepts
 fr: Configuration
 fr: Confirmations
+ja,ko,pt-BR,vi,zh-Hans,zh-Hant: CPU {cpu}% · {ram} MiB
 de: Crew
 *: Ctrl
 *: Ctrl ⏎
@@ -46,6 +45,7 @@ fr: Destination
 *: Docker
 es: Error
 *: Esc
+es,pt-BR: experimental
 es: General
 *: GitHub
 de,es,fr,pt-BR: Global
@@ -66,6 +66,9 @@ de: Limits
 de,pt-BR: Links
 es,fr,pt-BR: Local
 *: MCP
+fr,pt-BR: menu {a0}
+fr,pt-BR: menu {id}
+fr,pt-BR: menu {name}
 de: NAME
 de: Name
 de: Name: {a0}
@@ -75,7 +78,9 @@ fr: Notes
 fr: Notification
 fr: Notifications (Alt+T)
 de,pt-BR: Offline
+de,pt-BR: offline
 de,pt-BR: Online
+de,pt-BR: online
 *: OpenRouter
 de: Option: {a0}
 *: Orbist
@@ -90,12 +95,16 @@ es: Personal
 fr: Placement
 de,es,fr: Plan
 de,pt-BR: Plugin
+de,es,fr,pt-BR,vi: PR
 vi,zh-Hant: Pull request
 de: Relay
+es: rev {applied}/{desired}
 de: Review
+de: Revision
 de: Route
 de: Routing
 fr: Secrets
+fr: secrets
 fr: Service
 fr: Session {a0}
 fr: Sessions
@@ -131,14 +140,6 @@ fr,pt-BR: Volume
 de: Worker
 de,es,fr,pt-BR: Zoom
 pt-BR: Zoom {a0}%
-es,pt-BR: experimental
-fr,pt-BR: menu {a0}
-fr,pt-BR: menu {id}
-fr,pt-BR: menu {name}
-de,pt-BR: offline
-de,pt-BR: online
-es: rev {applied}/{desired}
-fr: secrets
 fr: {a0} notes
 fr: {a0} · {a1} secrets
 es,pt-BR: {a0}: experimental
@@ -149,7 +150,6 @@ de,es,fr,ja,ko,pt-BR,vi,zh-Hans,zh-Hant: {ms} ms
 de,pt-BR: {name} · Offline
 pt-BR: {name} · {a0} links
 pt-BR: {name} · {share}% · {tokens} tokens
-de,pt-BR: {online} online · {offline} offline
+pt-BR: {online} online · {offline} offline
 pt-BR: {site}: {logins} logins
-es,pt-BR: {tokens} tokens
 ar,de,es,ja,ko,pt-BR,vi,zh-Hans,zh-Hant: {used} / {total} GB

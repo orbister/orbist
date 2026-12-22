@@ -396,7 +396,7 @@ fn reason(why: Reason) -> String {
     }
     .to_owned()
 }
-pub(super) fn time(seconds: u64) -> String {
+pub(in crate::ui) fn time(seconds: u64) -> String {
     if seconds < 86400 {
         return format!("{:02}:{:02}", seconds / 3600, seconds / 60 % 60);
     }
@@ -1615,7 +1615,81 @@ fn configuration(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> Option
     Some(section(tr!("Configuration"), divided(rows)))
 }
 
-fn phone(device: &Device, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+fn removal(shell: &Shell, device: &Device, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!(
+        "Offer confirmation only for the reviewed enrollment and its current blockers"
+    );
+    let name = &device.name;
+    let key = device.node.as_ref().map_or(name, |node| &node.0);
+    let effect = if device.phone {
+        tr!("It must be paired again to reconnect.").to_owned()
+    } else {
+        format!(
+            "{} {}",
+            tr!("Revokes this computer and stops placing work on it."),
+            tr!("Its files, sign-ins and past runs are kept; nothing on it is wiped.")
+        )
+    };
+    if shell.pages.confirming_remove_device.as_ref() != Some(key) {
+        return row(tr!("Remove"))
+            .child(titled(tr!("Remove"), effect))
+            .child(
+                outline(
+                    format!("{name}: {}", tr!("Remove")),
+                    tr!("Remove"),
+                    Intent::PromptRemoveDevice(key.clone()),
+                    cx,
+                )
+                .text_color(theme::lava()),
+            )
+            .into_any_element();
+    }
+    let fleet = shell.sources().fleet();
+    let preview = fleet.proposals.iter().find(|p| matches!(&p.action, orbist_protocol::fleet::Action::Retire {worker} if worker.0 == *key));
+    let detail = preview.map_or_else(|| effect.clone(), |p| format!("{effect} {}", p.detail));
+    let mut line = row(tr!("Review removal")).child(titled(
+        format!("{} · {name}", tr!("Review removal")),
+        detail.clone(),
+    ));
+    if device.phone || preview.is_some_and(|p| !p.blocked) {
+        let confirm = if device.phone {
+            tr!("Confirm")
+        } else {
+            tr!("Confirm retirement")
+        };
+        line = line.child(
+            outline(
+                format!("{name}: {confirm}"),
+                confirm,
+                Intent::ConfirmRemoveDevice(key.clone()),
+                cx,
+            )
+            .text_color(theme::lava()),
+        );
+    } else if preview.is_some_and(|p| p.blocked) {
+        let label = format!("{name}: {}, {}", tr!("Confirm retirement"), tr!("Disabled"));
+        line = line.child(
+            control(label.clone(), Role::Button, label)
+                .px(px(10.0))
+                .py(px(4.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(theme::hairline())
+                .text_size(size_of(12.5))
+                .text_color(theme::quiet())
+                .child(tr!("Confirm retirement")),
+        );
+    }
+    line.child(outline(
+        format!("{name}: {}", tr!("Cancel")),
+        tr!("Cancel"),
+        Intent::CancelRemoveDevice,
+        cx,
+    ))
+    .into_any_element()
+}
+
+fn phone(shell: &Shell, device: &Device, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     orbist_trace::skip!("Renders the phone detail page; its actions dispatch traced intents");
     let name = &device.name;
     let contact = device
@@ -1639,21 +1713,7 @@ fn phone(device: &Device, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
             cx,
         ))
         .into_any_element();
-    let remove = row(tr!("Remove this phone"))
-        .child(titled(
-            tr!("Remove this phone"),
-            tr!("It must be paired again to reconnect."),
-        ))
-        .child(
-            outline(
-                format!("{name}: {}", tr!("Remove")),
-                tr!("Remove"),
-                Intent::Device(name.clone(), DeviceAction::Remove),
-                cx,
-            )
-            .text_color(theme::lava()),
-        )
-        .into_any_element();
+    let remove = removal(shell, device, cx);
     (
         headline(name, &device.status),
         vec![
@@ -1667,6 +1727,39 @@ fn phone(device: &Device, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
             ),
             section(tr!("Actions"), divided([approval, remove])),
         ],
+    )
+}
+
+fn device_controls(shell: &Shell, device: &Device, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Read only the selected device's last authenticated probe");
+    let name = &device.name;
+    let sources = shell.sources();
+    let worker = device
+        .node
+        .clone()
+        .unwrap_or_else(|| orbist_protocol::NodeKey(name.clone()));
+    let outcome = match sources.fleet().probes.get(&worker) {
+        Some(orbist_protocol::fleet::ProbeState::Testing) => tr!("Testing"),
+        Some(orbist_protocol::fleet::ProbeState::Connected) => tr!("Connected"),
+        Some(orbist_protocol::fleet::ProbeState::Offline) => tr!("Offline"),
+        Some(orbist_protocol::fleet::ProbeState::Unsupported) => tr!("unsupported"),
+        None => device.status.as_str(),
+    };
+    let result = format!("{name} · {outcome}");
+    section(
+        tr!("Device controls"),
+        divided([
+            row(result.clone())
+                .child(titled(tr!("Test connectivity"), result))
+                .child(outline(
+                    tr!("Test connectivity"),
+                    tr!("Test connectivity"),
+                    Intent::Fleet(orbist_protocol::fleet::Action::TestConnection { worker }),
+                    cx,
+                ))
+                .into_any_element(),
+            removal(shell, device, cx),
+        ]),
     )
 }
 
@@ -1684,13 +1777,16 @@ pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Ve
         );
     };
     if device.phone {
-        return phone(device, cx);
+        return phone(shell, device, cx);
     }
     let name = &device.name;
     let Some(id) = device_id(sources, index) else {
         return (
             headline(name, &device.status),
-            vec![text(tr!("No health readings available"))],
+            vec![
+                text(tr!("No health readings available")),
+                device_controls(shell, device, cx),
+            ],
         );
     };
     let details = sources.cloud_details();
@@ -1725,10 +1821,11 @@ pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Ve
     let mut body = vec![];
     let mut rows = vec![];
     rows.extend(shell.pages.cloud.message.map(text));
-    if let Some(reading) = sources
+    let reading = sources
         .cloud()
-        .and_then(|view| view.health.into_iter().find(|h| h.device == id))
-    {
+        .and_then(|view| view.health.into_iter().find(|h| h.device == id));
+    let drained = reading.as_ref().is_some_and(|reading| reading.drained);
+    if let Some(reading) = reading {
         if reading.stale || reading.last_contact.is_none() {
             rows.extend(metrics(&reading, sample));
         } else {
@@ -1744,7 +1841,8 @@ pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Ve
             tr!("Maintenance"),
             divided([text(outcome.clone())]),
         ));
-    } else if let Some((pending_dev, _)) = &shell.pages.cloud.pending_maintenance
+    }
+    if let Some((pending_dev, _)) = &shell.pages.cloud.pending_maintenance
         && *pending_dev == id
     {
         body.push(section(
@@ -1767,16 +1865,19 @@ pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Ve
             tr!("Maintenance"),
             divided([row(tr!("Maintenance actions"))
                 .child(titled(tr!("Maintenance"), ""))
-                .child(action(
-                    tr!("Drain"),
-                    Action::PromptMaintain(id, orbist_protocol::cloud::Action::LimitConcurrency(0)),
-                    cx,
-                ))
-                .child(action(
-                    tr!("Resume"),
-                    Action::PromptMaintain(id, orbist_protocol::cloud::Action::LimitConcurrency(4)),
-                    cx,
-                ))
+                .child(if drained {
+                    action(
+                        tr!("Resume"),
+                        Action::PromptMaintain(id, orbist_protocol::cloud::Action::Resume),
+                        cx,
+                    )
+                } else {
+                    action(
+                        tr!("Drain"),
+                        Action::PromptMaintain(id, orbist_protocol::cloud::Action::Drain),
+                        cx,
+                    )
+                })
                 .child(action(
                     tr!("Reclaim cache"),
                     Action::PromptMaintain(
@@ -1815,6 +1916,9 @@ pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Ve
     }
     if !rows.is_empty() {
         body.push(section(tr!("History"), divided(rows)));
+    }
+    if index != 0 {
+        body.insert(1, device_controls(shell, device, cx));
     }
     (head, body)
 }

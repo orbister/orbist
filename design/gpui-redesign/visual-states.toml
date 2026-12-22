@@ -197,6 +197,50 @@ width = 1440
 height = 1400
 
 [[state]]
+name = "card-merge-empty"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Merge.dc.html"
+width = 1440
+height = 1400
+
+[[state]]
+name = "card-merge-de"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Merge.dc.html"
+width = 1440
+height = 1400
+
+[[state]]
+name = "card-merge-ar"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Merge.dc.html"
+width = 1440
+height = 1400
+
+[[state]]
+name = "card-merge-150"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Merge.dc.html"
+width = 1440
+height = 1400
+
+[[state]]
 name = "card-guide"
 width = 1440
 height = 900
@@ -474,7 +518,7 @@ height = 1720
 [[state]]
 name = "settings-automation"
 width = 1280
-height = 880
+height = 1640
 design = "Settings"
 
 [[state.board]]
@@ -485,7 +529,7 @@ height = 880
 [[state]]
 name = "settings-automation-rule"
 width = 1280
-height = 940
+height = 1200
 design = "Settings"
 
 [[state.board]]
@@ -505,9 +549,31 @@ width = 1280
 height = 1240
 
 [[state]]
+name = "settings-integrations-long"
+width = 1280
+height = 1240
+design = "Settings"
+
+[[state.board]]
+file = "Set-Integrations.dc.html"
+width = 1280
+height = 1240
+
+[[state]]
 name = "settings-secrets"
 width = 1280
 height = 1100
+design = "Settings"
+
+[[state.board]]
+file = "Set-Secrets.dc.html"
+width = 1280
+height = 1100
+
+[[state]]
+name = "settings-secrets-locked-long"
+width = 1280
+height = 1600
 design = "Settings"
 
 [[state.board]]
@@ -721,6 +787,110 @@ width = 1280
 height = 1580
 
 [[state]]
+name = "notification-single"
+width = 1440
+height = 900
+design = "Desktop notifications"
+
+[[state.board]]
+file = "Stg-Service.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "notification-dismissed"
+width = 1440
+height = 900
+design = "Desktop notifications"
+
+[[state.board]]
+file = "Stg-Service.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "notification-expired"
+width = 1440
+height = 900
+design = "Desktop notifications"
+
+[[state.board]]
+file = "Stg-Service.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "notification-collapsed"
+width = 1440
+height = 900
+design = "Desktop notifications"
+
+[[state.board]]
+file = "Stg-Service.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "notification-expanded"
+width = 1440
+height = 900
+design = "Desktop notifications"
+
+[[state.board]]
+file = "Stg-Service.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "notification-context"
+width = 1440
+height = 900
+design = "Desktop notifications"
+
+[[state.board]]
+file = "Stg-Service.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "notification-review"
+width = 1440
+height = 900
+design = "Desktop notifications"
+
+[[state.board]]
+file = "Stg-Service.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "notification-translated"
+width = 1280
+height = 800
+design = "Desktop notifications"
+
+[[state.board]]
+file = "Stg-Service.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
 name = "settings-schedule-preview"
 width = 1280
 height = 1080
@@ -741,6 +911,48 @@ design = "Settings"
 file = "Set-AutomationRule.dc.html"
 width = 1280
 height = 940
+
+[[state]]
+name = "shell-named"
+width = 1440
+height = 900
+design = "The main screen"
+board = []
+
+[[state]]
+name = "shell-held"
+width = 1440
+height = 900
+design = "The main screen"
+board = []
+
+[[state]]
+name = "shell-compact"
+width = 1440
+height = 900
+design = "The main screen"
+board = []
+
+[[state]]
+name = "shell-panel-de"
+width = 1440
+height = 900
+design = "The main screen"
+board = []
+
+[[state]]
+name = "shell-large"
+width = 1440
+height = 900
+design = "The main screen"
+board = []
+
+[[state]]
+name = "shell-de-narrow-150"
+width = 1000
+height = 700
+design = "The main screen"
+board = []
 
 [[state]]
 name = "settings-appearance-tokyo-night"
@@ -855,6 +1067,242 @@ width = 1440
 height = 900
 props = {showKey=false}
 state = {sel=""}
+
+[[state]]
+name = "store-recovery-locked"
+width = 1440
+height = 900
+design = "Store recovery when saved data is in use"
+
+[[state.board]]
+file = "Main.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "store-recovery-missing"
+width = 1440
+height = 900
+design = "Store recovery when saved data is missing its directory"
+
+[[state.board]]
+file = "Main.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "store-recovery-permission"
+width = 1440
+height = 900
+design = "Store recovery when saved data needs read and write access"
+
+[[state.board]]
+file = "Main.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "store-recovery-newer"
+width = 1440
+height = 900
+design = "Store recovery when saved data is from a newer Orbist"
+
+[[state.board]]
+file = "Main.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "store-recovery-migration"
+width = 1440
+height = 900
+design = "Store recovery when a saved data upgrade did not finish"
+
+[[state.board]]
+file = "Main.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "store-recovery-damaged"
+width = 1440
+height = 900
+design = "Store recovery when saved data could not be opened"
+
+[[state.board]]
+file = "Main.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "store-recovery-damaged-de"
+width = 1440
+height = 900
+design = "Store recovery with verified backups in German at 150% scale"
+
+[[state.board]]
+file = "Main.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "store-recovery-damaged-ar"
+width = 1440
+height = 900
+design = "Store recovery without backups in Arabic at 150% scale"
+
+[[state.board]]
+file = "Main.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "settings-automation-draft"
+width = 1280
+height = 1200
+design = "Settings"
+
+[[state.board]]
+file = "Set-AutomationRule.dc.html"
+width = 1280
+height = 940
+
+[[state]]
+name = "settings-automation-draft-long"
+width = 1280
+height = 1450
+design = "Settings"
+
+[[state.board]]
+file = "Set-AutomationRule.dc.html"
+width = 1280
+height = 940
+
+[[state]]
+name = "settings-automation-150"
+width = 1280
+height = 2150
+design = "Settings"
+
+[[state.board]]
+file = "Set-AutomationRule.dc.html"
+width = 1280
+height = 940
+
+[[state]]
+name = "settings-automation-new"
+width = 1280
+height = 1080
+design = "Settings"
+
+[[state.board]]
+file = "Set-AutomationRule.dc.html"
+width = 1280
+height = 940
+
+[[state]]
+name = "settings-automation-discard"
+width = 1280
+height = 1080
+design = "Settings"
+
+[[state.board]]
+file = "Set-AutomationRule.dc.html"
+width = 1280
+height = 940
+
+[[state]]
+name = "settings-automation-refused"
+width = 1280
+height = 1080
+design = "Settings"
+
+[[state.board]]
+file = "Set-AutomationRule.dc.html"
+width = 1280
+height = 940
+
+[[state]]
+name = "settings-devices-de"
+width = 1440
+height = 900
+design = "Settings Devices in German"
+
+[[state.board]]
+file = "Set-Devices.dc.html"
+width = 1440
+height = 900
+
+[[state]]
+name = "settings-devices-scale-150"
+width = 1440
+height = 900
+design = "Settings Devices at 150% scale"
+
+[[state.board]]
+file = "Set-Devices.dc.html"
+width = 1440
+height = 900
+
+[[state]]
+name = "settings-device-scope"
+width = 1440
+height = 1000
+design = "Settings Devices · scope"
+
+[[state.board]]
+file = "Set-Secrets.dc.html"
+width = 1440
+height = 1000
+
+[[state]]
+name = "settings-device-picker"
+width = 1440
+height = 1000
+design = "Settings Devices · picker"
+
+[[state.board]]
+file = "Set-Secrets.dc.html"
+width = 1440
+height = 1000
+
+[[state]]
+name = "settings-device-connectivity"
+width = 1440
+height = 1000
+design = "Settings Devices · connectivity"
+
+[[state.board]]
+file = "Set-DeviceHealth.dc.html"
+width = 1440
+height = 1000
+
+[[state]]
+name = "settings-device-removal"
+width = 1440
+height = 1000
+design = "Settings Devices · removal"
+
+[[state.board]]
+file = "Set-DeviceHealth.dc.html"
+width = 1440
+height = 1000
 
 [[state]]
 name = "settings-skills-preview"

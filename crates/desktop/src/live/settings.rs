@@ -1901,15 +1901,10 @@ impl DeviceSource for Home {
         }
     }
 
-    fn set_standalone_homes(
-        &self,
-        node: &str,
-        enabled: bool,
-    ) -> Result<MachineConfigurationView, String> {
-        orbist_trace::event!("desktop.standalone_homes_toggled", "enabled": enabled);
-        match self.link.request(LocalRequest::SetStandaloneHomes {
+    fn retry_machine_settings(&self, node: &str) -> Result<MachineConfigurationView, String> {
+        orbist_trace::event!("desktop.machine_settings_retried");
+        match self.link.request(LocalRequest::RetryMachineSettings {
             node: node.to_owned(),
-            enabled,
         })? {
             LocalReply::MachineConfiguration(cfg) => {
                 let cfg = *cfg;
@@ -1957,6 +1952,34 @@ impl DeviceSource for Home {
         }
     }
 
+    fn remove_phone(&self, name: &str) -> Result<(), crate::sources::PhoneRemovalError> {
+        use crate::sources::PhoneRemovalError;
+        orbist_trace::event!("desktop.phone_removal_requested");
+        let Some((_, phone)) = self
+            .paired_phones()
+            .into_iter()
+            .find(|(label, _)| label == name)
+        else {
+            self.link.refresh();
+            return Err(PhoneRemovalError::AlreadyGone);
+        };
+        let reply = self
+            .link
+            .request(LocalRequest::RemovePhone { device: phone.pin })
+            .map_err(|reason| PhoneRemovalError::classify(&reason))?;
+        match reply {
+            LocalReply::Done => Ok(()),
+            LocalReply::Refused { reason } => {
+                let err = PhoneRemovalError::classify(&reason);
+                if err == PhoneRemovalError::AlreadyGone {
+                    self.link.refresh();
+                }
+                Err(err)
+            }
+            _ => Err(PhoneRemovalError::Failed),
+        }
+    }
+
     fn device_action(&self, name: &str, action: DeviceAction) {
         orbist_trace::skip!("Forwards a device action to the local service, which records it");
         let fleet = self.fleet();
@@ -1981,16 +2004,17 @@ impl DeviceSource for Home {
                     );
                 }
             }
-            DeviceAction::Remove => {
-                let phone = self
+            DeviceAction::RemovePhone => {
+                if let Some((_, phone)) = self
                     .paired_phones()
                     .into_iter()
-                    .find(|(label, _)| label == name);
-                let request = match phone {
-                    Some((_, phone)) => LocalRequest::RemovePhone { device: phone.pin },
-                    None => LocalRequest::Revoke { node },
-                };
-                report(self.send(&request), "remove the device");
+                    .find(|(label, _)| label == name)
+                {
+                    report(
+                        self.send(&LocalRequest::RemovePhone { device: phone.pin }),
+                        "remove the phone",
+                    );
+                }
             }
             DeviceAction::Update => {
                 if matched.is_some_and(|device| !device.control_supported) {
@@ -2980,7 +3004,7 @@ impl SecretSource for Home {
         }
         let mut reads = vec![0u8; 14];
         let mut scopes = Vec::new();
-        if let Some(vault) = vault {
+        if let Some(vault) = &vault {
             for read in report(vault.history(), "read access history")
                 .into_iter()
                 .rev()
@@ -2995,13 +3019,32 @@ impl SecretSource for Home {
             }
         }
         SecretBoard {
-            keyring: status.to_owned(),
+            keyring: match status {
+                "System keyring" | "System keyring locked or unavailable" => {
+                    crate::sources::KeyringKind::System
+                }
+                "Secret Service unavailable · sealed device vault" => {
+                    crate::sources::KeyringKind::Sealed
+                }
+                "Use the host computer" => crate::sources::KeyringKind::Host,
+                other => crate::sources::KeyringKind::Legacy(other.to_owned()),
+            },
             unlocked,
             secrets: secrets
                 .into_iter()
                 .map(|secret| Secret {
+                    available: unlocked
+                        && !secret.protected
+                        && vault.as_ref().is_some_and(|vault| {
+                            *self
+                                .available_secrets
+                                .borrow_mut()
+                                .entry(secret.name.clone())
+                                .or_insert_with(|| vault.contains(&secret.name).unwrap_or(false))
+                        }),
                     name: secret.name,
                     use_note: secret.use_note,
+                    usage: secret.usage,
                     protected: secret.protected,
                 })
                 .collect(),
@@ -3010,9 +3053,14 @@ impl SecretSource for Home {
             scopes,
         }
     }
-    fn end_access(&self, name: &str) -> Result<(), String> {
+    fn end_access(&self, name: &str, usage: &str) -> Result<(), String> {
         orbist_trace::skip!("The service records revocation without names");
-        self.credential(LocalRequest::RemoveSecret { name: name.into() })
+        self.credential(LocalRequest::RemoveSecret {
+            name: name.into(),
+            expected_use: Some(usage.into()),
+        })?;
+        self.available_secrets.borrow_mut().remove(name);
+        Ok(())
     }
 
     fn add_secret(&self, name: &str, value: &str) -> Result<(), String> {
@@ -3024,6 +3072,19 @@ impl SecretSource for Home {
         });
         self.check_keyring();
         result
+    }
+    fn replace_secret(&self, name: &str, usage: &str, value: &str) -> Result<(), String> {
+        orbist_trace::skip!("Only a local, confirmed replacement may reach the custodian");
+        orbist_engine::execution::Scrubber::protect(&secrecy::SecretString::from(value.to_owned()));
+        let result = self.credential(LocalRequest::ReplaceCredential {
+            name: name.into(),
+            expected_use: usage.into(),
+            value: orbist_protocol::Credential(value.into()),
+        });
+        self.check_keyring();
+        result.map_err(|_| {
+            tr!("Replacement failed. Check the keyring and review affected uses.").to_owned()
+        })
     }
     fn secret_value(&self, name: &str) -> Option<String> {
         orbist_trace::skip!("Explicit local clipboard disclosure");
@@ -3040,6 +3101,7 @@ impl SecretSource for Home {
     }
     fn check_keyring(&self) {
         orbist_trace::skip!("Refresh only local keyring availability");
+        self.available_secrets.borrow_mut().clear();
         *self.vault_status.borrow_mut() = self.task_vault().map(|vault| vault.status());
     }
     fn delete_history(&self) {
@@ -3058,7 +3120,9 @@ impl SecretSource for Home {
     }
     fn check_secret(&self, name: &str) -> Result<(), String> {
         orbist_trace::skip!("The service records the child check");
+        self.available_secrets.borrow_mut().remove(name);
         self.credential(LocalRequest::CheckSecret { name: name.into() })
+            .map_err(|_| tr!("Unavailable").to_owned())
     }
     fn pi_key(&self, provider: &str, key: String) -> Result<(), String> {
         orbist_trace::skip!("Direct key entry bypasses replay and tracing");
@@ -3090,9 +3154,15 @@ impl IntegrationSource for Home {
         {
             return Err(tr!("Connect on the host computer").to_owned());
         }
-        match self.link.request(request)? {
+        match self
+            .link
+            .request(request)
+            .map_err(|err| orbist_engine::execution::Scrubber::machine_text(&err))?
+        {
             LocalReply::Done => Ok(None),
-            LocalReply::Output(value) => Ok(Some(value.to_string())),
+            LocalReply::Output(value) => Ok(Some(
+                orbist_engine::execution::Scrubber::machine_text(&value.to_string()),
+            )),
             _ => Err(tr!("The Orbist service sent an unexpected reply").to_owned()),
         }
     }
@@ -3108,6 +3178,22 @@ impl IntegrationSource for Home {
                 let status = statuses.iter().find(|status| {
                     status.name == service.name && status.health != work::Health::Disabled
                 });
+                let executable_state = service
+                    .command
+                    .as_deref()
+                    .map(|path| orbist_engine::execution::mcp_executable_state(Path::new(path)));
+                let executable_available =
+                    executable_state.map(|state| state == work::ExecutableState::Available);
+                let local_diagnostic = match executable_state {
+                    Some(work::ExecutableState::MissingFile) => {
+                        Some(work::Diagnostic::MissingExecutable)
+                    }
+                    Some(work::ExecutableState::NotExecutable) => {
+                        Some(work::Diagnostic::MissingDependency)
+                    }
+                    _ => None,
+                };
+                let diagnostic = status.and_then(|s| s.diagnostic).or(local_diagnostic);
                 let server = match (service.command, service.url) {
                     (Some(command), None) => Server::Coordinator {
                         command,
@@ -3120,10 +3206,13 @@ impl IntegrationSource for Home {
                 Integration {
                     signed_in: service.account,
                     healthy: listed.enabled
-                        && status.is_some_and(|status| status.health == work::Health::Ready),
+                        && status.is_some_and(|status| status.health == work::Health::Ready)
+                        && executable_available.unwrap_or(true),
                     checked: status.is_some(),
                     checked_at: status.map(|s| s.at),
                     paused: !listed.enabled,
+                    diagnostic,
+                    executable_available,
                     server,
                     actions: service
                         .actions
@@ -3789,6 +3878,24 @@ impl RunbookSource for Home {
     }
 }
 
+fn is_older_home_rule_error(err: &str) -> bool {
+    orbist_trace::skip!("Detects older homes that cannot decode pinned automation requests");
+    let lower = err.to_ascii_lowercase();
+    lower.contains("unknown variant")
+        || lower.contains("unknown field")
+        || lower.contains("unsupported")
+}
+
+fn older_home_rule_error(err: String) -> String {
+    orbist_trace::skip!("Pure error mapper warning when an older home rejects pinned rule edits");
+    if is_older_home_rule_error(&err) {
+        tr!("This home is too old to support pinned automation rules. Update the home before saving.")
+            .to_owned()
+    } else {
+        err
+    }
+}
+
 impl AutomationSource for Home {
     fn create_rule(&self) {
         orbist_trace::skip!("Service records rule creation");
@@ -3799,6 +3906,233 @@ impl AutomationSource for Home {
             }),
             "create automation",
         );
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn create_rule_draft(
+        &self,
+        request_id: &str,
+        name: &str,
+        project: Option<u64>,
+        draft: &RuleDraft,
+        zone: &str,
+        placement: &orbist_engine::desktop::RulePlacement,
+        fallback_to_auto: bool,
+    ) -> Result<usize, String> {
+        orbist_trace::skip!("Service records new automation draft and returns its id");
+        let (device, harness, account, model) = match placement {
+            orbist_engine::desktop::RulePlacement::Auto => (None, None, None, None),
+            orbist_engine::desktop::RulePlacement::Pinned {
+                device,
+                harness,
+                account,
+                model,
+            } => (
+                Some(device.clone()),
+                Some(harness.clone()),
+                account.clone(),
+                model.clone(),
+            ),
+        };
+        let reply = self
+            .link
+            .request(LocalRequest::Keyed {
+                key: request_id.to_owned(),
+                request: Box::new(LocalRequest::EditRule {
+                    rule: 0,
+                    edit: RuleEdit::CreateDraft {
+                        name: name.to_owned(),
+                        project,
+                        when: draft.when.clone(),
+                        what: draft.what.clone(),
+                        only_if: draft.only_if.clone(),
+                        minutes: draft.minutes,
+                        zone: zone.to_owned(),
+                        device,
+                        harness,
+                        account,
+                        model,
+                        fallback_to_auto,
+                    },
+                }),
+            })
+            .map_err(older_home_rule_error)?;
+        match reply {
+            LocalReply::Output(value) => {
+                let id = value
+                    .get("id")
+                    .and_then(serde_json::Value::as_u64)
+                    .ok_or_else(|| tr!("The Orbist service sent an unexpected reply").to_owned())?;
+                self.settle();
+                self.kept_rules()
+                    .iter()
+                    .position(|r| r.id == id)
+                    .ok_or_else(|| tr!("The Orbist service sent an unexpected reply").to_owned())
+            }
+            LocalReply::Refused { reason } => Err(older_home_rule_error(reason)),
+            _ => Err(tr!("The Orbist service sent an unexpected reply").to_owned()),
+        }
+    }
+    fn set_rule_placement(
+        &self,
+        rule: usize,
+        placement: &orbist_engine::desktop::RulePlacement,
+        fallback_to_auto: bool,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("Service records rule placement and clears approval");
+        let Some(id) = self.kept_rules().into_iter().nth(rule).map(|r| r.id) else {
+            return Err("No such rule".to_owned());
+        };
+        let (device, harness, account, model) = match placement {
+            orbist_engine::desktop::RulePlacement::Auto => (None, None, None, None),
+            orbist_engine::desktop::RulePlacement::Pinned {
+                device,
+                harness,
+                account,
+                model,
+            } => (
+                Some(device.clone()),
+                Some(harness.clone()),
+                account.clone(),
+                model.clone(),
+            ),
+        };
+        self.link
+            .request(LocalRequest::EditRule {
+                rule: id,
+                edit: RuleEdit::Placement {
+                    device,
+                    harness,
+                    account,
+                    model,
+                    fallback_to_auto,
+                },
+            })
+            .map_err(older_home_rule_error)?;
+        self.settle();
+        Ok(())
+    }
+    fn simulate_rule(
+        &self,
+        rule: Option<usize>,
+        when: &str,
+        what: &str,
+        only_if: &str,
+        zone: &str,
+        project: Option<u64>,
+        placement: &orbist_engine::desktop::RulePlacement,
+        fallback_to_auto: bool,
+    ) -> orbist_engine::desktop::RuleSimulation {
+        orbist_trace::skip!("Service simulates rule without creating tasks or side effects");
+        let rule_id = rule
+            .and_then(|idx| self.kept_rules().into_iter().nth(idx))
+            .map_or(0, |r| r.id);
+        let (device, harness, account, model) = match placement {
+            orbist_engine::desktop::RulePlacement::Auto => (None, None, None, None),
+            orbist_engine::desktop::RulePlacement::Pinned {
+                device,
+                harness,
+                account,
+                model,
+            } => (
+                Some(device.clone()),
+                Some(harness.clone()),
+                account.clone(),
+                model.clone(),
+            ),
+        };
+        let sim_reply = self.link.request(LocalRequest::SimulateRule {
+            rule: rule_id,
+            when: Some(when.to_owned()),
+            what: Some(what.to_owned()),
+            only_if: Some(only_if.to_owned()),
+            zone: Some(zone.to_owned()),
+            project,
+            device,
+            harness,
+            account,
+            model,
+            fallback_to_auto,
+        });
+        if let Ok(LocalReply::Output(val)) = &sim_reply
+            && let Ok(sim) = serde_json::from_value(val.clone())
+        {
+            return sim;
+        }
+        let (offline_warning, warning_codes) = match sim_reply {
+            Err(err) if is_older_home_rule_error(&err) => (older_home_rule_error(err), Vec::new()),
+            _ => (
+                "Could not contact the service to simulate.".to_owned(),
+                vec![orbist_engine::desktop::RuleWarning::SimulationOffline],
+            ),
+        };
+        orbist_engine::desktop::RuleSimulation {
+            valid_schedule: false,
+            next_runs: Vec::new(),
+            declared: crate::sources::sentence(when, what, only_if),
+            placement_summary: "Simulation unavailable".to_owned(),
+            held_reason: None,
+            requires_approval: true,
+            warnings: vec![offline_warning],
+            reason: None,
+            warning_codes,
+        }
+    }
+    fn retry_run(&self, rule: usize, occurrence: &str) -> Result<(), String> {
+        orbist_trace::skip!("Service rechecks one held occurrence under the current policy");
+        let Some(id) = self.kept_rules().into_iter().nth(rule).map(|r| r.id) else {
+            return Err("No such rule".to_owned());
+        };
+        self.link
+            .request(LocalRequest::EditRule {
+                rule: id,
+                edit: RuleEdit::RetryRun(occurrence.to_owned()),
+            })
+            .map_err(|message| match message.as_str() {
+                "Automation paused" => tr!("Paused").to_owned(),
+                "Requires exact-text approval before running" => {
+                    tr!("Requires exact-text approval before running").to_owned()
+                }
+                _ => message,
+            })?;
+        self.settle();
+        Ok(())
+    }
+    fn rule_history_entries(&self, rule: usize) -> Vec<crate::sources::RuleHistoryEntry> {
+        orbist_trace::skip!("Read-only history projection with occurrence IDs and failure status");
+        let Some(id) = self.kept_rules().into_iter().nth(rule).map(|r| r.id) else {
+            return Vec::new();
+        };
+        let home = self.coordinator();
+        let tasks = report(desktop::runs(&home), "load automation task outcomes");
+        report(desktop::rule_runs(&home, id), "load rule history")
+            .into_iter()
+            .map(|run| {
+                let note = run.note.unwrap_or_default();
+                let retryable = run.task.is_none() && !run.missed;
+                let failed = run.task.as_ref().is_some_and(|task| {
+                    tasks
+                        .iter()
+                        .any(|r| r.task == task.0 && r.state == desktop::RunState::Failed)
+                });
+                let day = jiff::Timestamp::from_millisecond(i64::try_from(run.at).unwrap_or(0))
+                    .map_or_else(
+                        |_| run.occurrence.clone(),
+                        |t| t.strftime("%Y-%m-%d %H:%M").to_string(),
+                    );
+                let reason = run
+                    .reason
+                    .or_else(|| orbist_engine::desktop::RuleReason::parse_legacy(&note));
+                crate::sources::RuleHistoryEntry {
+                    missed: run.missed,
+                    retryable,
+                    occurrence: run.occurrence,
+                    day,
+                    note,
+                    failed,
+                    reason,
+                }
+            })
+            .collect()
     }
     fn pause_rule(&self, index: usize, paused: bool) {
         orbist_trace::skip!("Runner records per-rule pause");
@@ -3858,6 +4192,7 @@ impl AutomationSource for Home {
                 let next_run =
                     desktop::next_run(&rule, now_millis()).unwrap_or_else(|| rule.when.clone());
                 Rule {
+                    project_id: rule.project,
                     project: rule
                         .project
                         .and_then(|id| projects.iter().find(|known| known.id.0 == id))
@@ -3872,6 +4207,8 @@ impl AutomationSource for Home {
                     icon: "clock",
                     minutes: rule.minutes,
                     zone: rule.zone,
+                    placement: rule.placement,
+                    fallback_to_auto: rule.fallback_to_auto,
                 }
             })
             .collect()
@@ -3927,15 +4264,11 @@ impl AutomationSource for Home {
     }
 
     fn choose_rule(&self, rule: usize, choice: &RuleChoice) {
+        orbist_trace::skip!("Service records rule edits after resolving the selected project ID");
         let edit = match choice {
             RuleChoice::Frequency(frequency) => RuleEdit::Frequency(frequency.clone()),
             RuleChoice::Zone(zone) => RuleEdit::Zone(zone.clone()),
-            RuleChoice::Project(name) => RuleEdit::Project(
-                self.listed_projects()
-                    .iter()
-                    .find(|known| known.settings.name == *name)
-                    .map(|known| known.id.0),
-            ),
+            RuleChoice::Project(id, _) => RuleEdit::Project(Some(*id)),
         };
         self.edit_kept(rule, edit);
     }

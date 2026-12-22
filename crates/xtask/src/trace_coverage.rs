@@ -94,7 +94,10 @@ pub(super) fn check(root: &Path) -> Result<bool, String> {
     let mut clean = true;
     for (path, blob) in files {
         let file = root.join(path);
-        if matches!(path.split('/').nth(1), Some("sim" | "xtask" | "trace")) || test_module(&file)?
+        if matches!(
+            path.split('/').nth(1),
+            Some("policy" | "sim" | "xtask" | "trace")
+        ) || test_module(&file)?
         {
             continue;
         }

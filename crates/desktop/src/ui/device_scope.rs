@@ -14,6 +14,32 @@ use orbist_protocol::{
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SettingScope {
+    Computer,
+    SharedWithOverride,
+}
+
+fn scope_of_setting(key: SettingKey) -> SettingScope {
+    orbist_trace::skip!("Every typed setting must declare its ADR 0019 scope");
+    match key {
+        SettingKey::Routing | SettingKey::Reference | SettingKey::Permission | SettingKey::Mcp => {
+            SettingScope::SharedWithOverride
+        }
+        SettingKey::Preset | SettingKey::Cap | SettingKey::Diagnostics => SettingScope::Computer,
+    }
+}
+
+fn shared_value(view: &Value, key: SettingKey) -> Option<SettingValue> {
+    orbist_trace::skip!("Read the shared value resolved by the coordinator");
+    if scope_of_setting(key) != SettingScope::SharedWithOverride {
+        return None;
+    }
+    let shared: orbist_protocol::control::Values =
+        serde_json::from_value(view["shared"].clone()).ok()?;
+    shared.get(&key).or_else(|| key.choices().first()).copied()
+}
+
 #[derive(Default)]
 pub(super) struct Scope {
     node: Option<NodeKey>,
@@ -72,11 +98,37 @@ struct Choice {
 }
 
 impl Shell {
+    #[cfg(feature = "snapshot")]
+    pub(crate) fn preview_device_scope(&mut self, menu: bool) {
+        orbist_trace::skip!("Populate the read-only snapshot with an installed reference override");
+        self.scope = Scope {
+            node: Some(NodeKey("studio-mac".into())),
+            menu,
+            checked: Some(Instant::now()),
+            config: Some(DeviceSettings {
+                desired: 2,
+                applied: 2,
+                ..DeviceSettings::default()
+            }),
+            view: serde_json::json!({
+                "settings": { format!("{:?}", SettingKey::Reference): {
+                    "value": format!("{:?}", SettingValue::SystemCodex),
+                    "winner": tr!("Device"),
+                    "desired": format!("{:?}", SettingValue::SystemCodex),
+                }},
+                "shared": {},
+                "references": {format!("{:?}", SettingValue::SystemCodex): true, format!("{:?}", SettingValue::SystemClaude): true}
+            }),
+            ..Scope::default()
+        };
+    }
+
     pub(super) fn clear_scoped_secrets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::skip!("Clear credential drafts without recording their contents");
         for field in [
             &self.forms.api_key,
             &self.forms.secret_value,
+            &self.forms.replacement,
             &self.forms.search_api_key,
         ] {
             field.update(cx, |input, cx| input.set_value("", window, cx));
@@ -117,6 +169,15 @@ impl Shell {
         self.scope.error = None;
         self.scope.write_failed = false;
         self.read_device(cx);
+    }
+
+    pub(super) fn remote_only_unavailable(&self) -> bool {
+        orbist_trace::skip!("Checks whether the current page lacks remote editing support");
+        self.scope.node.is_some()
+            && matches!(
+                self.pages.tab,
+                SettingsTab::Models | SettingsTab::Limits | SettingsTab::Usage
+            )
     }
 
     pub(super) fn remote_scope(&self) -> bool {
@@ -233,6 +294,34 @@ impl Shell {
         cx.notify();
     }
 
+    fn reset_to_shared(&mut self, key: SettingKey, cx: &mut Context<Self>) {
+        orbist_trace::skip!("device_call traces the submitted reset edit");
+        if self.scope.busy {
+            return;
+        }
+        let Some(default) = shared_value(&self.scope.view, key) else {
+            return;
+        };
+        let Some(config) = self.scope.config.as_mut() else {
+            return;
+        };
+        let base_revision = config.desired;
+        config.desired += 1;
+        self.scope.view["settings"][format!("{key:?}")]["desired"] =
+            Value::String(format!("{default:?}"));
+        self.scope.error = None;
+        self.scope.write_failed = false;
+        self.device_call(
+            LocalRequest::SetDeviceSetting {
+                device: self.scope.node.clone(),
+                key,
+                value: default,
+                base_revision,
+            },
+            cx,
+        );
+    }
+
     fn toggle_device(&mut self, key: SettingKey, cx: &mut Context<Self>) {
         orbist_trace::skip!("device_call traces the submitted edit");
         if self.scope.busy {
@@ -288,7 +377,7 @@ fn next_value(key: SettingKey, current: &str, references: &Value) -> Option<Sett
 }
 
 pub(super) fn picker(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
-    orbist_trace::skip!("Render device status in the Settings title bar");
+    orbist_trace::skip!("Render compact computer picker on the On-<computer> group header");
     if title(shell).is_empty() {
         return None;
     }
@@ -301,84 +390,84 @@ pub(super) fn picker(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
     let online = selected.is_some_and(|d| d.online);
     let state = if online { "" } else { tr!("Offline") };
     Some(
-        button("device-scope", tr!("Device"))
-            .aria_label(if online {
-                tr!("Device: {label}", label = name)
-            } else {
-                tr!("Device: {label} · Offline", label = name)
-            })
-            .aria_expanded(shell.scope.menu)
-            .focusable()
-            .tab_stop(true)
-            .focus(|style| style.border_2().border_color(theme::accent()))
-            .on_action(cx.listener(|shell, _: &super::Open, _, cx| {
-                shell.scope.menu = !shell.scope.menu;
-                cx.stop_propagation();
-                cx.notify();
-            }))
-            .p(px(4.))
-            .child(dot(
-                if online {
-                    theme::accent()
+        div()
+            .relative()
+            .flex_none()
+            .child(
+                super::settings_scroll::reveal_tab_stop(
+                    button("device-scope", tr!("Device"))
+                        .aria_label(if online {
+                            tr!("Device: {label}", label = name)
+                        } else {
+                            tr!("Device: {label} · Offline", label = name)
+                        })
+                        .aria_expanded(shell.scope.menu)
+                        .on_action(cx.listener(|shell, _: &super::Open, _, cx| {
+                            shell.scope.menu = !shell.scope.menu;
+                            cx.stop_propagation();
+                            cx.notify();
+                        })),
+                    "device-scope",
+                    cx,
+                )
+                .p(px(4.))
+                .gap(px(6.))
+                .child(dot(
+                    if online {
+                        theme::accent()
+                    } else {
+                        theme::muted()
+                    },
+                    7.,
+                ))
+                .child(if state.is_empty() {
+                    format!("{name} ▾")
                 } else {
-                    theme::muted()
-                },
-                7.,
-            ))
-            .child(tr!("{name}  {state} ▾", name = name, state = state))
-            .on_click(cx.listener(|shell, _, _, cx| {
-                shell.scope.menu = !shell.scope.menu;
-                cx.notify();
-            }))
+                    tr!("{name}  {state} ▾", name = name, state = state)
+                })
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    shell.scope.menu = !shell.scope.menu;
+                    cx.notify();
+                })),
+            )
+            .children(shell.scope.menu.then(|| popover_menu(shell, cx)))
             .into_any_element(),
     )
 }
 
-pub(super) fn menu(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
-    orbist_trace::skip!("Render choices only for scoped pages");
-    if !shell.scope.menu || title(shell).is_empty() || shell.choices().len() < 2 {
-        return None;
-    }
-    Some(
-        div()
-            .absolute()
-            .top(px(40.0))
-            .right(px(16.0))
-            .flex()
-            .flex_col()
-            .items_start()
-            .p(px(8.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(theme::hairline())
-            .bg(theme::surface())
-            .children(shell.choices().into_iter().enumerate().map(|(index, d)| {
-                let label = if d.online {
-                    d.name
-                } else {
-                    tr!("{name} · Offline", name = d.name)
-                };
-                let node = d.node;
-                let action_node = node.clone();
-                button(
-                    ("choose-device", index),
-                    tr!("Device: {label}", label = label),
-                )
-                .p(px(6.))
-                .child(label)
-                .focusable()
-                .tab_stop(true)
-                .focus(|style| style.border_2().border_color(theme::accent()))
-                .on_action(cx.listener(move |shell, _: &super::Open, window, cx| {
-                    shell.select_scoped_device(action_node.clone(), window, cx);
-                    cx.stop_propagation();
-                }))
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.select_scoped_device(node.clone(), window, cx);
-                }))
+fn popover_menu(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!(
+        "Render anchored keyboard-accessible device popover without shifting layout"
+    );
+    super::boards::popup(shell.choices().into_iter().enumerate().map(|(index, d)| {
+        let label = if d.online {
+            d.name
+        } else {
+            tr!("{name} · Offline", name = d.name)
+        };
+        let node = d.node;
+        let action_node = node.clone();
+        super::settings_scroll::reveal_tab_stop(
+            button(
+                ("choose-device", index),
+                tr!("Device: {label}", label = label),
+            )
+            .w_full()
+            .justify_start()
+            .p(px(6.))
+            .child(label)
+            .on_action(cx.listener(move |shell, _: &super::Open, window, cx| {
+                shell.select_scoped_device(action_node.clone(), window, cx);
+                cx.stop_propagation();
             }))
-            .into_any_element(),
-    )
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.select_scoped_device(node.clone(), window, cx);
+            })),
+            ("choose-device", index),
+            cx,
+        )
+        .into_any_element()
+    }))
 }
 
 fn unavailable_page(body: gpui::Div, device: &Choice, cx: &mut Context<Shell>) -> AnyElement {
@@ -389,12 +478,9 @@ fn unavailable_page(body: gpui::Div, device: &Choice, cx: &mut Context<Shell>) -
     );
     body.children((!device.online).then(|| div().child(tr!("Offline"))))
         .child(control("remote-unavailable", Role::Label, message.clone()).child(message))
-        .child(
+        .child(super::settings_scroll::reveal_tab_stop(
             button("choose-local-page", tr!("Choose this computer"))
                 .child(tr!("Choose this computer"))
-                .focusable()
-                .tab_stop(true)
-                .focus(|style| style.border_2().border_color(theme::accent()))
                 .on_action(cx.listener(|shell, _: &super::Open, window, cx| {
                     shell.select_scoped_device(None, window, cx);
                     cx.stop_propagation();
@@ -402,7 +488,28 @@ fn unavailable_page(body: gpui::Div, device: &Choice, cx: &mut Context<Shell>) -
                 .on_click(cx.listener(|shell, _, window, cx| {
                     shell.select_scoped_device(None, window, cx);
                 })),
-        )
+            "choose-local-page",
+            cx,
+        ))
+        .into_any_element()
+}
+
+fn banner_unavailable(body: gpui::Div, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Display fallback when the selected computer is no longer available");
+    body.child(tr!("Device unavailable · no longer available"))
+        .child(super::settings_scroll::reveal_tab_stop(
+            button("reset-device", tr!("Choose this computer"))
+                .child(tr!("Choose this computer"))
+                .on_action(cx.listener(|shell, _: &super::Open, window, cx| {
+                    shell.select_scoped_device(None, window, cx);
+                    cx.stop_propagation();
+                }))
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.select_scoped_device(None, window, cx);
+                })),
+            "reset-device",
+            cx,
+        ))
         .into_any_element()
 }
 
@@ -470,30 +577,89 @@ pub(in crate::ui) fn local_projects_permission_row(
     } else {
         Some(
             super::boards::row(label.clone())
-                .child(
+                .child(super::settings_scroll::reveal_tab_stop(
                     button(id, label)
                         .flex_1()
                         .min_w_0()
                         .justify_start()
                         .text_color(theme::text())
                         .child(super::boards::label(detail.clone()).min_w_0().child(detail))
-                        .focusable()
-                        .tab_stop(true)
-                        .focus(|style| style.border_2().border_color(theme::accent()))
                         .on_action(cx.listener(move |shell, _: &super::Open, _, cx| {
                             shell.toggle_device(key, cx);
                             cx.stop_propagation();
                         }))
                         .on_click(cx.listener(move |shell, _, _, cx| shell.toggle_device(key, cx))),
-                )
+                    id,
+                    cx,
+                ))
                 .into_any_element(),
         )
     }
 }
 
+fn no_local_connection_settings(shell: &Shell) -> bool {
+    orbist_trace::skip!("Hide absent local connection controls without hiding failed writes");
+    if shell.scope.node.is_some() || shell.scope.write_failed {
+        return false;
+    }
+    let key = match shell.pages.tab {
+        SettingsTab::Secrets => SettingKey::Reference,
+        SettingsTab::Integrations => SettingKey::Mcp,
+        _ => return false,
+    };
+    let row = &shell.scope.view["settings"][format!("{key:?}")];
+    shell.scope.error.as_deref() == Some("unsupported")
+        || (shell.scope.error.is_none()
+            && shell
+                .scope
+                .config
+                .as_ref()
+                .is_some_and(|config| !config.failed && !config.pending())
+            && (!row["value"].is_string() || !row["winner"].is_string()))
+}
+
+fn device_error(
+    body: gpui::Div,
+    shell: &Shell,
+    message: &str,
+    cx: &mut Context<Shell>,
+) -> gpui::Div {
+    orbist_trace::skip!("Show recovery instructions without exposing device errors");
+    let message = if matches!(
+        shell.pages.tab,
+        SettingsTab::Secrets | SettingsTab::Integrations
+    ) {
+        if message == "unsupported" {
+            tr!("Update Orbist on this computer to change its settings here.")
+        } else {
+            tr!("Could not load settings. Check the connection and try again.")
+        }
+    } else {
+        label_for(message)
+    };
+    body.child(control("device-error", Role::Alert, message).child(message))
+        .child(super::settings_scroll::reveal_tab_stop(
+            button("retry-device-settings", tr!("Retry"))
+                .self_start()
+                .px(px(12.))
+                .py(px(6.))
+                .child(tr!("Retry"))
+                .on_action(cx.listener(|shell, _: &super::Open, _, cx| {
+                    shell.retry_device_settings(cx);
+                    cx.stop_propagation();
+                }))
+                .on_click(cx.listener(|shell, _, _, cx| shell.retry_device_settings(cx))),
+            "retry-device-settings",
+            cx,
+        ))
+}
+
 pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     orbist_trace::skip!("Display resolved rows without exposing local editors on another computer");
-    if title(shell).is_empty() || single_local_projects_row(shell) {
+    if title(shell).is_empty()
+        || single_local_projects_row(shell)
+        || no_local_connection_settings(shell)
+    {
         return None;
     }
     let choices = shell.choices();
@@ -515,48 +681,33 @@ pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
         .gap(px(8.))
         .p(px(12.))
         .rounded(px(8.))
-        .bg(theme::hover());
+        .border_1()
+        .border_color(theme::hairline())
+        .bg(theme::surface());
     let Some(device) = choices.iter().find(|d| d.node == shell.scope.node) else {
-        return Some(
-            body.child(tr!("Device unavailable · no longer available"))
-                .child(
-                    button("reset-device", tr!("Choose this computer"))
-                        .child(tr!("Choose this computer"))
-                        .focusable()
-                        .tab_stop(true)
-                        .focus(|style| style.border_2().border_color(theme::accent()))
-                        .on_action(cx.listener(|shell, _: &super::Open, window, cx| {
-                            shell.select_scoped_device(None, window, cx);
-                            cx.stop_propagation();
-                        }))
-                        .on_click(cx.listener(|shell, _, window, cx| {
-                            shell.select_scoped_device(None, window, cx);
-                        })),
-                )
-                .into_any_element(),
-        );
+        return Some(banner_unavailable(body, cx));
     };
     let name = &device.name;
-    if choices.len() > 1 || device.node.is_some() {
-        let label = tr!("Editing {name}", name = name);
-        body = body.child(control("editing-device", Role::Label, label.clone()).child(label));
-    }
-    if let Some(message) = &shell.scope.error {
-        let message = label_for(message);
-        body = body
-            .child(control("device-error", Role::Alert, message).child(message))
+    let heading = if choices.len() < 2 {
+        tr!("On this computer").to_owned()
+    } else {
+        tr!("On {name}", name = name)
+    };
+    body = body.child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
             .child(
-                button("retry-device-settings", tr!("Retry"))
-                    .child(tr!("Retry"))
-                    .focusable()
-                    .tab_stop(true)
-                    .focus(|style| style.border_2().border_color(theme::accent()))
-                    .on_action(cx.listener(|shell, _: &super::Open, _, cx| {
-                        shell.retry_device_settings(cx);
-                        cx.stop_propagation();
-                    }))
-                    .on_click(cx.listener(|shell, _, _, cx| shell.retry_device_settings(cx))),
-            );
+                control("device-scope-heading", Role::Heading, heading.clone())
+                    .text_color(theme::muted())
+                    .child(heading),
+            )
+            .children(picker(shell, cx)),
+    );
+    if let Some(message) = &shell.scope.error {
+        body = device_error(body, shell, message, cx);
     }
     if device.node.is_some()
         && matches!(
@@ -657,60 +808,107 @@ fn scoped_keys(tab: SettingsTab, remote: bool) -> &'static [SettingKey] {
     }
 }
 
+fn setting_row(key: SettingKey, view: &Value, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render a single allowlisted device setting row");
+    let row = &view["settings"][format!("{key:?}")];
+    let (Some(value), Some(source)) = (row["value"].as_str(), row["winner"].as_str()) else {
+        return tr!("unsupported").into_any_element();
+    };
+    let limit = row["policy_limit"]
+        .as_str()
+        .map_or_else(String::new, |limit| tr!(" · limit {limit}", limit = limit));
+    let desired = row["desired"].as_str().map_or_else(String::new, |desired| {
+        tr!(
+            " · desired {desired}",
+            desired = setting_label(key, desired)
+        )
+    });
+    let label = tr!(
+        "{key}: {value}",
+        key = key_label(key),
+        value = if key == SettingKey::Cap {
+            value
+        } else {
+            setting_label(key, value)
+        }
+    );
+    let mut detail = tr!(
+        "{label} · {source}{limit}{desired}",
+        label = label,
+        source = label_for(source),
+        limit = limit,
+        desired = desired
+    );
+    let id = ("device-row", key as usize);
+    let current = row["desired"].as_str().unwrap_or(value);
+    let shared = shared_value(view, key)
+        .filter(|shared| row["desired"].is_string() && format!("{shared:?}") != current);
+    if let Some(shared) = shared {
+        detail.push_str(&tr!(
+            " · shared {value}",
+            value = setting_label(key, &format!("{shared:?}"))
+        ));
+    }
+    let mut line = div().flex().items_center().justify_between().gap(px(8.));
+    if next_value(key, current, &view["references"]).is_none() {
+        line = line.child(
+            control(id, Role::Label, label)
+                .flex_1()
+                .min_w_0()
+                .child(detail),
+        );
+    } else {
+        line = line.child(super::settings_scroll::reveal_tab_stop(
+            button(id, label)
+                .flex_1()
+                .min_w_0()
+                .justify_start()
+                .p(px(6.))
+                .child(super::boards::label(detail.clone()).min_w_0().child(detail))
+                .on_action(cx.listener(move |shell, _: &super::Open, _, cx| {
+                    shell.toggle_device(key, cx);
+                    cx.stop_propagation();
+                }))
+                .on_click(cx.listener(move |shell, _, _, cx| shell.toggle_device(key, cx))),
+            id,
+            cx,
+        ));
+    }
+    if shared.is_some() {
+        line = line.child(super::settings_scroll::reveal_tab_stop(
+            button(("reset-shared", key as usize), tr!("Reset to shared"))
+                .flex_none()
+                .p(px(4.))
+                .text_color(theme::muted())
+                .child(tr!("Reset to shared"))
+                .on_action(cx.listener(move |shell, _: &super::Open, _, cx| {
+                    shell.reset_to_shared(key, cx);
+                    cx.stop_propagation();
+                }))
+                .on_click(cx.listener(move |shell, _, _, cx| shell.reset_to_shared(key, cx))),
+            ("reset-shared", key as usize),
+            cx,
+        ));
+    }
+    line.into_any_element()
+}
+
 fn rows(shell: &Shell, device: &Choice, mut body: gpui::Div, cx: &mut Context<Shell>) -> gpui::Div {
     orbist_trace::skip!("Render only allowlisted fields on the selected page");
     let view = &shell.scope.view;
     let name = &device.name;
     for &key in scoped_keys(shell.pages.tab, device.node.is_some()) {
-        let row = &view["settings"][format!("{key:?}")];
-        let (Some(value), Some(source)) = (row["value"].as_str(), row["winner"].as_str()) else {
-            body = body.child(tr!("unsupported"));
-            continue;
-        };
-        let limit = row["policy_limit"]
-            .as_str()
-            .map_or_else(String::new, |limit| tr!(" · limit {limit}", limit = limit));
-        let desired = row["desired"].as_str().map_or_else(String::new, |desired| {
-            tr!(
-                " · desired {desired}",
-                desired = setting_label(key, desired)
-            )
-        });
-        let label = tr!(
-            "{key}: {value}",
-            key = key_label(key),
-            value = if key == SettingKey::Cap {
-                value
-            } else {
-                setting_label(key, value)
+        if matches!(key, SettingKey::Reference | SettingKey::Mcp)
+            && !view["settings"][format!("{key:?}")]["value"].is_string()
+        {
+            if device.node.is_some() {
+                body = body.child(tr!(
+                    "Update Orbist on this computer to change its settings here."
+                ));
             }
-        );
-        let detail = tr!(
-            "{label} · {source}{limit}{desired}",
-            label = label,
-            source = label_for(source),
-            limit = limit,
-            desired = desired
-        );
-        let id = ("device-row", key as usize);
-        let current = row["desired"].as_str().unwrap_or(value);
-        if next_value(key, current, &view["references"]).is_none() {
-            body = body.child(control(id, Role::Label, label).child(detail));
-        } else {
-            body = body.child(
-                button(id, label)
-                    .p(px(6.))
-                    .child(super::boards::label(detail.clone()).child(detail))
-                    .focusable()
-                    .tab_stop(true)
-                    .focus(|style| style.border_2().border_color(theme::accent()))
-                    .on_action(cx.listener(move |shell, _: &super::Open, _, cx| {
-                        shell.toggle_device(key, cx);
-                        cx.stop_propagation();
-                    }))
-                    .on_click(cx.listener(move |shell, _, _, cx| shell.toggle_device(key, cx))),
-            );
+            continue;
         }
+        body = body.child(setting_row(key, view, cx));
     }
     if shell.pages.tab == SettingsTab::Secrets {
         return reference_list(body, view);
@@ -720,12 +918,9 @@ fn rows(shell: &Shell, device: &Choice, mut body: gpui::Div, cx: &mut Context<Sh
     {
         let label = tr!("Sign in on {name}", name = name);
         let action_node = node.clone();
-        body = body.child(
+        body = body.child(super::settings_scroll::reveal_tab_stop(
             button("device-login", label.clone())
                 .child(tr!("Codex · {label}", label = label))
-                .focusable()
-                .tab_stop(true)
-                .focus(|style| style.border_2().border_color(theme::accent()))
                 .on_action(cx.listener(move |shell, _: &super::Open, _, cx| {
                     shell.device_call(
                         LocalRequest::DeviceSignIn {
@@ -743,7 +938,9 @@ fn rows(shell: &Shell, device: &Choice, mut body: gpui::Div, cx: &mut Context<Sh
                         cx,
                     );
                 })),
-        );
+            "device-login",
+            cx,
+        ));
         if let Some(status) = view["sign_in"].as_str() {
             body = body.child(label_for(status));
         }
@@ -854,6 +1051,19 @@ mod tests {
     use super::{SettingKey, SettingValue, Value, next_value};
 
     #[test]
+    fn shared_values_come_from_the_selected_row() {
+        let view = serde_json::json!({"shared": orbist_protocol::control::Values::from([
+            (SettingKey::Permission, SettingValue::Ask),
+            (SettingKey::Cap, SettingValue::Two),
+        ])});
+        assert_eq!(
+            super::shared_value(&view, SettingKey::Permission),
+            Some(SettingValue::Ask)
+        );
+        assert_eq!(super::shared_value(&view, SettingKey::Cap), None);
+    }
+
+    #[test]
     fn references_skip_absent_or_missing_credentials_and_wrap_to_automatic() {
         orbist_trace::skip!("Exercise presence flags without accessing credentials");
         let references = serde_json::json!({
@@ -902,18 +1112,27 @@ mod credential_tests {
                 for field in [
                     &shell.forms.api_key,
                     &shell.forms.secret_value,
+                    &shell.forms.replacement,
                     &shell.forms.search_api_key,
                 ] {
                     field.update(cx, |input, cx| input.set_value("sample-key", window, cx));
                 }
-                shell.clear_scoped_secrets(window, cx);
+                shell.pages.tab = SettingsTab::Secrets;
+                shell.select_scoped_device(Some(NodeKey("removed-worker".into())), window, cx);
+                assert!(shell.remote_scope());
+                assert!(shell.scope.config.is_none());
+                assert!(shell.scope.error.is_some());
+                assert!(banner(shell, cx).is_some());
                 for field in [
                     &shell.forms.api_key,
                     &shell.forms.secret_value,
+                    &shell.forms.replacement,
                     &shell.forms.search_api_key,
                 ] {
                     assert!(field.read(cx).value().is_empty());
                 }
+                shell.select_scoped_device(None, window, cx);
+                assert!(!shell.remote_scope());
             });
         });
     }

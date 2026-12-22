@@ -6,6 +6,7 @@ use orbist_engine::{
     },
 };
 use orbist_fleet::Coordinator;
+use orbist_policy::credentials::{UNUSED, removal_allowed, write_allowed};
 use secrecy::{ExposeSecret, SecretString};
 
 use std::{path::Path, sync::Arc, time::Duration};
@@ -167,6 +168,7 @@ pub(crate) fn store(
     data: &Path,
     name: String,
     value: String,
+    expected_use: Option<&str>,
 ) -> Result<(), String> {
     orbist_trace::event!("vault.store");
     if name.is_empty()
@@ -183,10 +185,29 @@ pub(crate) fn store(
                 .into(),
         );
     }
-    Custodian::backed_by(Arc::new(TaskVault::new(data, "Settings")))
+    let vault = TaskVault::new(data, "Settings");
+    let secrets = desktop::secrets(home).map_err(|_| LOCKED)?;
+    let current = secrets.iter().find(|entry| entry.name == name);
+    if !write_allowed(
+        current.map(|entry| (entry.protected, entry.use_note.as_str())),
+        expected_use,
+        vault.contains(&name).map_err(|_| LOCKED)?,
+    ) {
+        return Err("Review credential availability and affected uses before saving".into());
+    }
+    Custodian::backed_by(Arc::new(vault))
         .keep(&name, SecretString::from(value))
         .map_err(|_| LOCKED)?;
-    metadata(home, name, "not in use".into(), false)
+    if current.is_some() {
+        return Ok(());
+    }
+    save_metadata(
+        home,
+        name,
+        UNUSED.into(),
+        false,
+        Some(desktop::SecretUse::Unused),
+    )
 }
 
 pub(crate) fn metadata(
@@ -196,9 +217,21 @@ pub(crate) fn metadata(
     protected: bool,
 ) -> Result<(), String> {
     orbist_trace::skip!("Credential labels and usage notes stay out of service traces");
+    save_metadata(home, name, use_note, protected, None)
+}
+
+fn save_metadata(
+    home: &mut Coordinator,
+    name: String,
+    use_note: String,
+    protected: bool,
+    usage: Option<desktop::SecretUse>,
+) -> Result<(), String> {
+    orbist_trace::skip!("Persist usage facts alongside the legacy confirmation text");
     desktop::save_secret(
         home,
         &desktop::Secret {
+            usage,
             name,
             use_note,
             protected,
@@ -226,7 +259,7 @@ pub(crate) fn check(data: &Path, name: &str) -> Result<(), String> {
             program,
             &args,
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(|_| "Secret check failed")?;
     if output.status.success() {
         Ok(())
     } else {
@@ -234,10 +267,53 @@ pub(crate) fn check(data: &Path, name: &str) -> Result<(), String> {
     }
 }
 
-pub(crate) fn remove(home: &mut Coordinator, data: &Path, name: &str) -> Result<(), String> {
+pub(crate) fn remove(
+    home: &mut Coordinator,
+    data: &Path,
+    name: &str,
+    expected_use: Option<&str>,
+) -> Result<(), String> {
     orbist_trace::event!("vault.remove");
+    let secrets = desktop::secrets(home).map_err(|_| LOCKED)?;
+    let current = secrets.iter().find(|entry| entry.name == name);
+    if !removal_allowed(
+        current.map(|entry| (entry.protected, entry.use_note.as_str())),
+        expected_use,
+    ) {
+        if let (None, Some(entry)) = (expected_use, current) {
+            let status = if entry.protected {
+                "protected"
+            } else {
+                "in use"
+            };
+            return Err(format!(
+                "Credential is {status}. Affected use: {}. Confirmation requires an updated client.",
+                entry.use_note
+            ));
+        }
+        return Err("Review credential availability and affected uses before removing".into());
+    }
     TaskVault::new(data, "Settings")
         .remove(name)
         .map_err(|_| LOCKED)?;
     desktop::remove_secret(home, name).map_err(|_| "Could not remove secret metadata".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_allowed;
+
+    #[test]
+    fn credential_writes_require_current_consent() {
+        assert!(write_allowed(None, None, false));
+        assert!(!write_allowed(None, None, true));
+        assert!(!write_allowed(None, Some("task"), false));
+        for stored in [false, true] {
+            let current = Some((false, "task"));
+            assert!(!write_allowed(current, None, stored));
+            assert!(!write_allowed(current, Some("other"), stored));
+            assert!(!write_allowed(Some((true, "task")), Some("task"), stored));
+            assert!(write_allowed(current, Some("task"), stored));
+        }
+    }
 }

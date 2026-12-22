@@ -3,18 +3,38 @@ use gpui::{
 };
 
 use super::super::Shell;
-use super::super::common::mark;
+use super::super::common::{glyph, mark};
 use super::super::common::{heading, icon, keycap, mono, size_of};
 use super::{Head, act, card, divided, field, label, outline, row, section, titled};
 use crate::cues::Cue;
 use crate::model::Provider;
-use crate::pages::{Intent, PageState};
-use crate::sources::{Secret, SecretBoard};
+use crate::pages::Intent;
+use crate::sources::{KeyringKind, Secret, SecretBoard};
 use crate::theme;
 
-const UNUSED: &str = "not in use";
+use orbist_engine::desktop::SecretUse;
+
+fn use_label(secret: &Secret) -> String {
+    orbist_trace::skip!("Translate only structured use metadata");
+    match &secret.usage {
+        Some(SecretUse::Unused) => tr!("not in use").into(),
+        Some(SecretUse::Task { harness, task }) => tr!(
+            "{harness} may use it for {task}",
+            harness = harness,
+            task = task
+        ),
+        None => secret.use_note.clone(),
+    }
+}
 
 fn keyring(board: &SecretBoard, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Show keyring availability without disclosing names");
+    let kind = match &board.keyring {
+        KeyringKind::System => tr!("system keyring"),
+        KeyringKind::Sealed => tr!("Secret Service unavailable · sealed device vault"),
+        KeyringKind::Host => tr!("Use the host computer"),
+        KeyringKind::Legacy(legacy) => legacy.as_str(),
+    };
     let state = if board.unlocked {
         tr!("unlocked")
     } else {
@@ -26,45 +46,52 @@ fn keyring(board: &SecretBoard, cx: &mut Context<Shell>) -> AnyElement {
         tr!("Locked")
     };
     card()
-        .border_color(theme::accent().opacity(0.4))
-        .child(
-            row(tr!(
-                "Keyring: {a0} · {state}",
-                a0 = board.keyring,
-                state = state
-            ))
-            .child(
-                div()
-                    .size(px(36.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(10.0))
-                    .bg(theme::accent_fill())
-                    .child(icon("lock", 18.0, theme::accent())),
-            )
-            .child(titled(
-                title,
-                tr!(
-                    "{a0} · {a1} secrets",
-                    a0 = board.keyring,
-                    a1 = board.secrets.len()
-                ),
-            ))
-            .child(if board.unlocked {
-                mark(Cue::Solid, theme::accent(), 8.0)
+        .border_color(
+            if board.unlocked {
+                theme::accent()
             } else {
-                mark(Cue::Ring, theme::ember(), 8.0)
-            })
-            .child(
-                outline(
-                    tr!("Check again"),
-                    tr!("Check again"),
-                    Intent::CheckKeyring,
-                    cx,
+                theme::ember()
+            }
+            .opacity(0.4),
+        )
+        .child(
+            row(tr!("Keyring: {a0} · {state}", a0 = kind, state = state))
+                .child(
+                    div()
+                        .size(px(36.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(10.0))
+                        .bg(if board.unlocked {
+                            theme::accent_fill()
+                        } else {
+                            theme::ember().opacity(0.12)
+                        })
+                        .child(if board.unlocked {
+                            glyph("lock", 18.0, theme::accent())
+                        } else {
+                            glyph("lock-closed", 18.0, theme::ember())
+                        }),
                 )
-                .child(icon("refresh", 13.0, theme::muted())),
-            ),
+                .child(titled(
+                    title,
+                    tr!("{a0} · {a1} secrets", a0 = kind, a1 = board.secrets.len()),
+                ))
+                .child(if board.unlocked {
+                    mark(Cue::Solid, theme::accent(), 8.0)
+                } else {
+                    mark(Cue::Ring, theme::ember(), 8.0)
+                })
+                .child(
+                    outline(
+                        tr!("Check again"),
+                        tr!("Check again"),
+                        Intent::CheckKeyring,
+                        cx,
+                    )
+                    .child(icon("refresh", 13.0, theme::muted())),
+                ),
         )
         .into_any_element()
 }
@@ -99,18 +126,9 @@ fn agent(note: &str) -> &'static str {
         .map_or("marks/codex.svg", Provider::mark_path)
 }
 
-fn secret(secret: &Secret, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
-    orbist_trace::skip!("Render credential labels without values");
-    let used = secret.use_note != UNUSED;
-    let name = secret.name.clone();
-    let menu = format!("end-secret:{name}");
-    let confirming = state.menu.as_deref() == Some(menu.as_str());
-    let warning = tr!(
-        "End access for {name}? Affected use: {use_note}",
-        name = name,
-        use_note = secret.use_note
-    );
-    let line = row(format!("{name}: {}", secret.use_note))
+fn reference(secret: &Secret) -> gpui::Stateful<gpui::Div> {
+    orbist_trace::skip!("Only credential metadata appears in the row");
+    row(format!("{}: {}", secret.name, use_label(secret)))
         .child(icon("secrets", 16.0, theme::quiet()))
         .child(
             div()
@@ -123,9 +141,19 @@ fn secret(secret: &Secret, state: &PageState, cx: &mut Context<Shell>) -> AnyEle
                     div()
                         .flex()
                         .gap(px(12.0))
-                        .child(mono(name.clone(), 13.5))
-                        .child(mono("••••••••", 13.5).text_color(theme::idle())),
+                        .child(mono(secret.name.clone(), 13.5))
+                        .flex_wrap(),
                 )
+                .child(super::quiet(format!(
+                    "{} · {}",
+                    tr!("This computer"),
+                    if secret.available {
+                        tr!("Available")
+                    } else {
+                        tr!("Unavailable")
+                    }
+                )))
+                .child(label(tr!("Expiry unknown")).child(super::quiet(tr!("Expiry unknown"))))
                 .child(
                     div()
                         .flex()
@@ -141,11 +169,70 @@ fn secret(secret: &Secret, state: &PageState, cx: &mut Context<Shell>) -> AnyEle
                             div()
                                 .text_size(size_of(12.5))
                                 .text_color(theme::quiet())
-                                .child(secret.use_note.clone()),
+                                .child(use_label(secret)),
                         ),
                 ),
         )
-        .when(cfg!(unix), |row| {
+}
+
+fn replacement(
+    secret: &Secret,
+    shell: &Shell,
+    replace: String,
+    cx: &mut Context<Shell>,
+) -> gpui::Div {
+    orbist_trace::skip!("Masked entry and confirmation without credential contents");
+    let name = &secret.name;
+    let message = tr!(
+        "Replace {name}? Affected use: {use_note}",
+        name = name,
+        use_note = use_label(secret)
+    );
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .p(px(12.0))
+        .child(label(message.clone()).child(super::quiet(message)))
+        .child(field(tr!("New value"), &shell.forms.replacement))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.0))
+                .child(outline(
+                    tr!("Cancel"),
+                    tr!("Cancel"),
+                    Intent::Menu(replace),
+                    cx,
+                ))
+                .child(outline(
+                    tr!("Confirm replacement"),
+                    tr!("Confirm replacement"),
+                    Intent::ReplaceSecret(name.clone(), secret.use_note.clone()),
+                    cx,
+                )),
+        )
+}
+
+fn secret(secret: &Secret, unlocked: bool, shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render credential labels without values");
+    if !unlocked {
+        return reference(secret).into_any_element();
+    }
+    let used = !matches!(secret.usage, Some(SecretUse::Unused));
+    let name = secret.name.clone();
+    let menu = format!("end-secret:{name}");
+    let replace = format!("replace-secret:{name}");
+    let replacing = shell.pages.menu.as_deref() == Some(replace.as_str());
+    let confirming = shell.pages.menu.as_deref() == Some(menu.as_str());
+    let warning = tr!(
+        "End access for {name}? Affected use: {use_note}",
+        name = name,
+        use_note = use_label(secret)
+    );
+    let line = reference(secret)
+        .when(cfg!(unix) && secret.available, |row| {
             row.child(outline(
                 tr!("{name}: Check secret", name = name),
                 tr!("Check secret"),
@@ -153,15 +240,23 @@ fn secret(secret: &Secret, state: &PageState, cx: &mut Context<Shell>) -> AnyEle
                 cx,
             ))
         })
-        .child(
-            outline(
-                tr!("{name}: Copy value", name = name),
-                tr!("Copy value"),
-                Intent::CopySecret(name.clone()),
-                cx,
+        .when(secret.available, |row| {
+            row.child(
+                outline(
+                    tr!("{name}: Copy value", name = name),
+                    tr!("Copy value"),
+                    Intent::CopySecret(name.clone()),
+                    cx,
+                )
+                .child(icon("copy", 13.0, theme::muted())),
             )
-            .child(icon("copy", 13.0, theme::muted())),
-        )
+        })
+        .child(outline(
+            format!("{name}: {}", tr!("Replace")),
+            tr!("Replace"),
+            Intent::Menu(replace.clone()),
+            cx,
+        ))
         .child(
             outline(
                 tr!("{name}: End access", name = name),
@@ -176,6 +271,7 @@ fn secret(secret: &Secret, state: &PageState, cx: &mut Context<Shell>) -> AnyEle
         .flex()
         .flex_col()
         .child(line)
+        .children(replacing.then(|| replacement(secret, shell, replace, cx)))
         .children(confirming.then(|| {
             div()
                 .flex()
@@ -193,7 +289,7 @@ fn secret(secret: &Secret, state: &PageState, cx: &mut Context<Shell>) -> AnyEle
                 .child(outline(
                     tr!("{name}: Confirm ending access", name = name),
                     tr!("End access"),
-                    Intent::EndAccess(name),
+                    Intent::EndAccess(name, secret.use_note.clone()),
                     cx,
                 ))
         }))
@@ -320,15 +416,34 @@ fn history(confirm: Option<bool>, board: &SecretBoard, cx: &mut Context<Shell>) 
         .into_any_element()
 }
 
-pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
-    orbist_trace::skip!("Render only access metadata");
-    let board = shell.sources().secrets();
-    let open: Vec<_> = board
-        .secrets
-        .iter()
-        .filter(|entry| !entry.protected)
-        .map(|entry| secret(entry, &shell.pages, cx))
-        .collect();
+fn bring(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
+    orbist_trace::skip!("Construct the local import control without credential data");
+    let move_intent = if shell.sources().intelligence().accounts.is_empty() {
+        Intent::NeedsAccount
+    } else {
+        Intent::Menu("move-secret".into())
+    };
+    card().child(
+        row(tr!("Bring your secrets over"))
+            .child(icon("move", 16.0, theme::quiet()))
+            .child(titled(tr!("Bring your secrets over"), ""))
+            .child(outline(tr!("Move"), tr!("Move"), move_intent, cx)),
+    )
+}
+
+fn locked_notice() -> AnyElement {
+    orbist_trace::skip!("Explain locked storage state without exposing credential metadata");
+
+    let locked_note = tr!(
+        "A copy may still be stored. Unlock the keyring or start Secret Service, then select Check again to manage or end access."
+    );
+    label(locked_note)
+        .child(super::quiet(locked_note))
+        .into_any_element()
+}
+
+fn protected_and_sites(board: &SecretBoard, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render protected reference and site labels locally");
     let protected = board
         .secrets
         .iter()
@@ -336,7 +451,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         .map(|entry| {
             (
                 entry.name.clone(),
-                format!("{}: {}", entry.name, entry.use_note),
+                format!("{}: {}", entry.name, use_label(entry)),
             )
         })
         .collect();
@@ -364,59 +479,68 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         tr!("Show the signed-in sites"),
         cx,
     );
-    let pair = div()
+    let column = || div().flex_1().min_w(size_of(180.0));
+    div()
         .flex()
+        .flex_wrap()
         .gap(px(16.0))
-        .child(
-            div()
-                .flex_1()
-                .child(section(tr!("Protected secrets"), guarded)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .child(section(tr!("Signed-in sites"), signed)),
-        )
-        .into_any_element();
-    let move_intent = if shell.sources().intelligence().accounts.is_empty() {
-        Intent::NeedsAccount
-    } else {
-        Intent::Menu("move-secret".into())
-    };
-    let bring = card().child(
-        row(tr!("Bring your secrets over"))
-            .child(icon("move", 16.0, theme::quiet()))
-            .child(titled(tr!("Bring your secrets over"), ""))
-            .child(outline(tr!("Move"), tr!("Move"), move_intent, cx)),
+        .child(column().child(section(tr!("Protected secrets"), guarded)))
+        .child(column().child(section(tr!("Signed-in sites"), signed)))
+        .into_any_element()
+}
+
+pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!("Render only access metadata");
+    let head = Head::new(
+        tr!("Secrets"),
+        tr!("Keys and sign-ins, kept in the keyring and lent for one task."),
     );
-    (
-        Head::new(
-            tr!("Secrets"),
-            tr!("Keys and sign-ins, kept in the keyring and lent for one task."),
-        ),
-        vec![
-            keyring(&board, cx),
-            super::quiet(shell.pages.vault_notice.clone().unwrap_or_default()).into_any_element(),
-            if shell.pages.menu.as_deref() == Some("move-secret") {
-                section(
-                    tr!("Copy one secret into the keyring. The source stays unchanged."),
-                    add(shell, cx),
-                )
-            } else {
-                section(tr!("Add secret"), add(shell, cx))
-            },
-            section(tr!("Secrets"), divided(open)),
-            pair,
-            section(tr!("Move from another tool"), bring),
-            section(
-                tr!("Access, history & recovery"),
-                history(shell.pages.history_confirmation, &board, cx),
-            ),
+    if shell.remote_scope() {
+        return (head, Vec::new());
+    }
+    let board = shell.sources().secrets();
+    let open: Vec<_> = board
+        .secrets
+        .iter()
+        .filter(|entry| !entry.protected)
+        .map(|entry| secret(entry, board.unlocked, shell, cx))
+        .collect();
+    let mut sections = vec![keyring(&board, cx)];
+    if !board.unlocked {
+        sections.push(locked_notice());
+    }
+    if let Some(notice) = shell.pages.vault_notice.as_ref().filter(|s| !s.is_empty()) {
+        sections.push(
+            label(notice.clone())
+                .child(super::quiet(notice.clone()))
+                .into_any_element(),
+        );
+    }
+    if board.unlocked {
+        let heading = if shell.pages.menu.as_deref() == Some("move-secret") {
+            tr!("Copy one secret into the keyring. The source stays unchanged.")
+        } else {
+            tr!("Add secret")
+        };
+        sections.push(section(heading, add(shell, cx)));
+    }
+    sections.push(section(tr!("Secrets"), divided(open)));
+    sections.push(protected_and_sites(&board, cx));
+    if board.unlocked {
+        sections.push(section(tr!("Move from another tool"), bring(shell, cx)));
+    }
+    sections.push(section(
+        tr!("Access, history & recovery"),
+        history(shell.pages.history_confirmation, &board, cx),
+    ));
+    if !board.scopes.is_empty() {
+        sections.push(
             div()
                 .flex()
                 .flex_col()
                 .children(board.scopes.into_iter().map(super::quiet))
                 .into_any_element(),
-        ],
-    )
+        );
+    }
+    (head, sections)
 }

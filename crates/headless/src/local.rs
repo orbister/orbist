@@ -347,6 +347,7 @@ fn restrict_read(operation: LocalOperation, peer: &LocalPeer, reply: &mut LocalR
         }
         LocalReply::Health(health) => {
             *health = orbist_protocol::cloud::HealthView {
+                drained: health.drained,
                 device: health.device,
                 last_contact: health.last_contact,
                 stale: health.stale,
@@ -812,6 +813,7 @@ fn inspection_rebuilds_replies_from_allowed_fields() {
             next: Some(1),
         }),
         LocalReply::Health(HealthView {
+            drained: false,
             device,
             last_contact: Some(1),
             stale: false,
@@ -869,4 +871,133 @@ fn only_fresh_reads_reuse_the_same_process_instance() {
     ] {
         assert!(!hit((7, 9), access, zero));
     }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn legacy_remove_secret_only_revokes_unused_unprotected_credentials() -> io::Result<()> {
+    use orbist_engine::execution::{TaskVault, Vault};
+    use secrecy::ExposeSecret;
+    let folder = tempfile::tempdir()?;
+    let (mut home, mut service) = crate::service::tests::open(folder.path());
+    let vault = TaskVault::new(folder.path(), "Settings");
+    vault.store("TOKEN", &"legacy-canary".into()).unwrap();
+    let (mut client, server) = tokio::io::duplex(1024);
+    let (calls, mut received) = mpsc::channel(1);
+    tokio::spawn(serve(server, calls, None));
+    let legacy = serde_json::json!({"type":"remove_secret","body":{"name":"TOKEN"}});
+    for (protected, usage, refusal) in [
+        (false, "deploy task", Some("in use")),
+        (true, "not in use", Some("protected")),
+        (false, "not in use", None),
+    ] {
+        crate::credentials::metadata(&mut home, "TOKEN".into(), usage.into(), protected).unwrap();
+        write(&mut client, &legacy).await?;
+        let (request, reply, _, _) = received.recv().await.expect("legacy frame was dropped");
+        service.handle(&mut home, request, reply);
+        let response: LocalReply = read(&mut client).await?;
+        if let Some(status) = refusal {
+            assert!(matches!(response, LocalReply::Refused { reason }
+                if reason.contains(status) && reason.contains(usage) && reason.contains("updated client")));
+            assert!(
+                vault
+                    .load("TOKEN")
+                    .unwrap()
+                    .is_some_and(|v| v.expose_secret() == "legacy-canary")
+            );
+        } else {
+            assert_eq!(response, LocalReply::Done);
+            assert!(!vault.contains("TOKEN").unwrap());
+        }
+        assert_eq!(
+            orbist_engine::desktop::secrets(&home).unwrap().is_empty(),
+            refusal.is_none()
+        );
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn adding_a_reference_updates_use_note_and_blocks_legacy_removal() -> io::Result<()> {
+    use orbist_engine::execution::{TaskVault, Vault};
+    use secrecy::ExposeSecret;
+    let folder = tempfile::tempdir()?;
+    let (mut home, mut service) = crate::service::tests::open(folder.path());
+    let (mut client, server) = tokio::io::duplex(2048);
+    let (calls, mut received) = mpsc::channel(1);
+    tokio::spawn(serve(server, calls, None));
+    let store = LocalRequest::StoreCredential {
+        name: "TOKEN".into(),
+        value: orbist_protocol::Credential("ref-canary".into()),
+    };
+    write(&mut client, &store).await?;
+    let (request, reply, _, _) = received.recv().await.unwrap();
+    service.handle(&mut home, request, reply);
+    assert_eq!(read::<LocalReply>(&mut client).await?, LocalReply::Done);
+    let before = orbist_engine::desktop::secrets(&home).unwrap();
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].use_note, "not in use");
+    assert_eq!(
+        before[0].usage,
+        Some(orbist_engine::desktop::SecretUse::Unused)
+    );
+    assert!(!before[0].protected);
+    let save_ref = LocalRequest::SaveSecret {
+        name: "TOKEN".into(),
+        use_note: "deploy task".into(),
+    };
+    write(&mut client, &save_ref).await?;
+    let (request, reply, _, _) = received.recv().await.unwrap();
+    service.handle(&mut home, request, reply);
+    assert_eq!(read::<LocalReply>(&mut client).await?, LocalReply::Done);
+    let after = orbist_engine::desktop::secrets(&home).unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].use_note, "deploy task");
+    assert_eq!(after[0].usage, None);
+    assert!(after[0].protected);
+    let legacy = serde_json::json!({"type":"remove_secret","body":{"name":"TOKEN"}});
+    write(&mut client, &legacy).await?;
+    let (request, reply, _, _) = received.recv().await.unwrap();
+    service.handle(&mut home, request, reply);
+    let response: LocalReply = read(&mut client).await?;
+    assert!(matches!(response, LocalReply::Refused { reason }
+        if reason.contains("protected") && reason.contains("deploy task") && reason.contains("updated client")));
+    let vault = TaskVault::new(folder.path(), "Settings");
+    assert!(
+        vault
+            .load("TOKEN")
+            .unwrap()
+            .is_some_and(|v| v.expose_secret() == "ref-canary")
+    );
+    let pi = LocalRequest::PiKey {
+        provider: "OpenRouter".into(),
+        key: orbist_protocol::Credential("pi-canary".into()),
+    };
+    write(&mut client, &pi).await?;
+    let (request, reply, _, _) = received.recv().await.unwrap();
+    service.handle(&mut home, request, reply);
+    assert_eq!(read::<LocalReply>(&mut client).await?, LocalReply::Done);
+    let pi_name = orbist_engine::execution::pi_reference("OpenRouter");
+    let pi_entry = orbist_engine::desktop::secrets(&home)
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.name == pi_name)
+        .expect("PiKey secret metadata missing");
+    assert_eq!(pi_entry.use_note, "OpenRouter");
+    assert!(pi_entry.protected);
+    let legacy_pi = serde_json::json!({"type":"remove_secret","body":{"name": pi_name}});
+    write(&mut client, &legacy_pi).await?;
+    let (request, reply, _, _) = received.recv().await.unwrap();
+    service.handle(&mut home, request, reply);
+    let response: LocalReply = read(&mut client).await?;
+    assert!(matches!(response, LocalReply::Refused { reason }
+        if reason.contains("protected") && reason.contains("OpenRouter") && reason.contains("updated client")));
+    assert!(
+        vault
+            .load(&pi_name)
+            .unwrap()
+            .is_some_and(|v| v.expose_secret() == "pi-canary")
+    );
+    Ok(())
 }

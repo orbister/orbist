@@ -1,3 +1,4 @@
+use orbist_engine::desktop::SecretUse;
 use orbist_protocol::fleet::{self, Action as FleetAction};
 use std::cell::RefCell;
 
@@ -38,6 +39,11 @@ pub struct FixtureSettings {
     forge: RefCell<crate::sources::ForgeBoard>,
     secrets: RefCell<SecretBoard>,
     pub end_access_error: RefCell<Option<String>>,
+    pub create_rule_calls: std::rc::Rc<std::cell::Cell<usize>>,
+    pub create_rule_error: std::rc::Rc<RefCell<Option<String>>>,
+    pub system_zone: RefCell<Option<Option<String>>>,
+    pub remove_phone_error: RefCell<Option<String>>,
+    pub import_preview: RefCell<Option<serde_json::Value>>,
     pub device_config_supported: std::cell::Cell<bool>,
     pub open_skills_folder_result: RefCell<Option<SkillsFolderResult>>,
     pub skill_sync_errors: RefCell<std::collections::BTreeMap<String, String>>,
@@ -229,6 +235,7 @@ fn integration(
     actions: &[(&str, bool, bool)],
 ) -> Integration {
     orbist_trace::skip!("Fixture integration row for previews");
+    let executable_available = matches!(server, Server::Coordinator { .. }).then_some(true);
     Integration {
         name: name.to_owned(),
         signed_in: signed_in.map(str::to_owned),
@@ -236,6 +243,8 @@ fn integration(
         checked_at: None,
         checked: true,
         paused: false,
+        diagnostic: None,
+        executable_available,
         server,
         actions: actions
             .iter()
@@ -249,6 +258,7 @@ fn integration(
 }
 
 fn integrations() -> Vec<Integration> {
+    orbist_trace::skip!("Synthetic integration health for Settings previews");
     let mut slack = integration(
         "Slack",
         Some("#crew"),
@@ -260,6 +270,7 @@ fn integrations() -> Vec<Integration> {
         ],
     );
     slack.healthy = false;
+    slack.diagnostic = Some(orbist_engine::work::Diagnostic::AuthExpired);
     vec![
         integration(
             "GitHub",
@@ -351,7 +362,9 @@ struct Entry {
 }
 
 fn rule(entry: &Entry, approved: bool) -> Rule {
+    orbist_trace::skip!("Builds an in-memory fixture automation rule");
     let mut rule = Rule {
+        project_id: (entry.project == "orbist").then_some(2),
         name: entry.name.to_owned(),
         project: entry.project.to_owned(),
         when: entry.when.to_owned(),
@@ -363,6 +376,8 @@ fn rule(entry: &Entry, approved: bool) -> Rule {
         icon: entry.icon,
         minutes: 30,
         zone: "Europe/Berlin".to_owned(),
+        placement: orbist_engine::desktop::RulePlacement::Auto,
+        fallback_to_auto: false,
     };
     if approved {
         rule.approved = Some(rule.declared());
@@ -442,6 +457,11 @@ fn feedback() -> Feedback {
 }
 
 impl FixtureSettings {
+    pub fn lock_keyring(&self) {
+        orbist_trace::skip!("Simulate unavailable storage without changing the real vault");
+        self.secrets.borrow_mut().unlocked = false;
+    }
+
     pub fn set_refusals(&self, refusals: &[Constraint]) {
         orbist_trace::skip!("Sets example refusal messages");
         self.devices.borrow_mut().refusals = refusal_rows(refusals);
@@ -504,6 +524,12 @@ fn fleet_view() -> fleet::View {
             name: "studio-mac".into(),
             mode: fleet::Participation::Automatic,
             projects: vec![2],
+            rule_agents: vec![
+                (1, "claude".into(), "work".into()),
+                (1, "codex".into(), "work".into()),
+                (2, "claude".into(), "work".into()),
+                (2, "codex".into(), "work".into()),
+            ],
             last_contact_ms: crate::sources::fleet_time(),
             observed_ms: crate::sources::fleet_time(),
             free_slots: 2,
@@ -560,21 +586,47 @@ fn default_appearance() -> Appearance {
 
 fn default_secrets() -> SecretBoard {
     orbist_trace::skip!("Builds sample secret metadata without values");
-    let secret = |name: &str, use_note: &str, protected| Secret {
+    let secret = |name: &str, usage: SecretUse, protected| Secret {
+        use_note: match &usage {
+            SecretUse::Unused => "not in use".into(),
+            SecretUse::Task { harness, task } => format!("{harness} may use it for {task}"),
+        },
+        usage: Some(usage),
+        available: true,
         name: name.to_owned(),
-        use_note: use_note.to_owned(),
         protected,
     };
     SecretBoard {
-        keyring: "system keyring".to_owned(),
+        keyring: crate::sources::KeyringKind::System,
         unlocked: true,
         secrets: vec![
-            secret("NPM_TOKEN", "codex may use it for FM3K-121", false),
-            secret("STRIPE_TEST_KEY", "codex may use it for FM3K-112", false),
-            secret("SENTRY_DSN", "claude may use it for FM3K-108", false),
-            secret("OPENAI_API_KEY", "not in use", false),
-            secret("DEPLOY_SSH_KEY", "not in use", true),
-            secret("PROD_DB_URL", "not in use", true),
+            secret(
+                "NPM_TOKEN",
+                SecretUse::Task {
+                    harness: "codex".into(),
+                    task: "FM3K-121".into(),
+                },
+                false,
+            ),
+            secret(
+                "STRIPE_TEST_KEY",
+                SecretUse::Task {
+                    harness: "codex".into(),
+                    task: "FM3K-112".into(),
+                },
+                false,
+            ),
+            secret(
+                "SENTRY_DSN",
+                SecretUse::Task {
+                    harness: "claude".into(),
+                    task: "FM3K-108".into(),
+                },
+                false,
+            ),
+            secret("OPENAI_API_KEY", SecretUse::Unused, false),
+            secret("DEPLOY_SSH_KEY", SecretUse::Unused, true),
+            secret("PROD_DB_URL", SecretUse::Unused, true),
         ],
         sites: vec![("linear.app".to_owned(), 2), ("vercel.com".to_owned(), 3)],
         scopes: Vec::new(),
@@ -633,6 +685,11 @@ impl Default for FixtureSettings {
             forge: RefCell::default(),
             secrets: RefCell::new(default_secrets()),
             end_access_error: RefCell::new(None),
+            create_rule_calls: std::rc::Rc::new(std::cell::Cell::new(0)),
+            create_rule_error: std::rc::Rc::new(RefCell::new(None)),
+            system_zone: RefCell::new(None),
+            remove_phone_error: RefCell::new(None),
+            import_preview: RefCell::new(None),
             device_config_supported: std::cell::Cell::new(true),
             open_skills_folder_result: RefCell::new(None),
             skill_sync_errors: RefCell::new(std::collections::BTreeMap::new()),
@@ -832,15 +889,18 @@ fn preview_move(
     Some(())
 }
 
-fn preview_retirement_proposal(
-    view: &mut fleet::View,
-    worker: &orbist_protocol::NodeKey,
-) -> Option<()> {
+fn preview_retirement_proposal(view: &mut fleet::View, worker: &orbist_protocol::NodeKey) {
     orbist_trace::skip!(
         "preview_retirement_proposal only builds view elements from current state and changes nothing"
     );
-    let name = view.workers.iter().find(|w| w.id == *worker)?.name.clone();
-    view.proposals.retain(|p| p.id != worker.0);
+    let name = view
+        .workers
+        .iter()
+        .find(|w| w.id == *worker)
+        .map_or_else(|| worker.0.clone(), |w| w.name.clone());
+    if view.proposals.iter().any(|p| p.id == worker.0) {
+        return;
+    }
     view.proposals.push(fleet::Proposal {
         id: worker.0.clone(),
         title: name,
@@ -850,7 +910,6 @@ fn preview_retirement_proposal(
             worker: worker.clone(),
         },
     });
-    Some(())
 }
 
 impl DeviceSource for FixtureSettings {
@@ -875,6 +934,7 @@ impl DeviceSource for FixtureSettings {
                 "Preset": {"value": "Balanced", "winner": "Default", "policy_limit": null, "desired": null},
                 "Cap": {"value": "2", "winner": "Default", "policy_limit": null, "desired": null},
                 "Routing": {"value": "Automatic", "winner": "Default", "policy_limit": null, "desired": null},
+                "Reference": {"value": "Automatic", "winner": "Default", "policy_limit": null, "desired": null},
                 "Mcp": {"value": "Configured", "winner": "Default", "policy_limit": null, "desired": null},
                 "Diagnostics": {"value": "Normal", "winner": "Default", "policy_limit": null, "desired": null},
             },
@@ -951,8 +1011,12 @@ impl DeviceSource for FixtureSettings {
             FleetAction::PreviewMove { attempt, worker } => {
                 preview_move(&mut view, attempt, worker).ok_or_else(refused)?;
             }
+            FleetAction::TestConnection { worker } => {
+                view.probes
+                    .insert(worker.clone(), fleet::ProbeState::Connected);
+            }
             FleetAction::PreviewRetirement { worker } => {
-                preview_retirement_proposal(&mut view, worker).ok_or_else(refused)?;
+                preview_retirement_proposal(&mut view, worker);
             }
             FleetAction::AbortRetirement { worker } => {
                 view.proposals.retain(|p| p.id != worker.0);
@@ -960,7 +1024,10 @@ impl DeviceSource for FixtureSettings {
             FleetAction::EmergencyRevoke { worker, .. } => {
                 view.proposals.retain(|p| p.id != worker.0);
                 view.workers.retain(|w| w.id != *worker);
-                self.device_action(&worker.0, DeviceAction::Remove);
+                self.devices
+                    .borrow_mut()
+                    .devices
+                    .retain(|d| d.name != worker.0);
             }
             FleetAction::Cancel { id } | FleetAction::ReviewHost { id, allow: false } => {
                 view.proposals.retain(|p| p.id != *id);
@@ -976,7 +1043,10 @@ impl DeviceSource for FixtureSettings {
                 view.proposals.remove(index);
                 if let FleetAction::Retire { worker } = action {
                     view.workers.retain(|w| w.id != *worker);
-                    self.device_action(&worker.0, DeviceAction::Remove);
+                    self.devices
+                        .borrow_mut()
+                        .devices
+                        .retain(|d| d.name != worker.0);
                 }
             }
         }
@@ -1019,7 +1089,45 @@ impl DeviceSource for FixtureSettings {
     }
 
     fn devices(&self) -> DeviceBoard {
-        self.devices.borrow().clone()
+        orbist_trace::skip!("Resolve fixture display text in the current preview language");
+        let mut board = self.devices.borrow().clone();
+        for (mate, (project, action)) in board.mates.iter_mut().zip([
+            ("Studio", tr!("Leave")),
+            ("Home", tr!("Take over")),
+            ("Travel", tr!("Switch")),
+        ]) {
+            mate.name = tr!("{a0} first mate", a0 = project);
+            action.clone_into(&mut mate.action);
+            if mate.here {
+                mate.computer = tr!("this computer").into();
+            }
+        }
+        for device in &mut board.devices {
+            for account in &mut device.accounts {
+                if let Some((provider, profile)) = account.split_once(" · ") {
+                    let translated = match profile {
+                        "Personal" => tr!("Personal"),
+                        "Work" => tr!("Work"),
+                        _ => continue,
+                    };
+                    *account = format!("{provider} · {translated}");
+                }
+            }
+            if device.status == "Up to date" {
+                device.status = tr!("Up to date").into();
+            } else if device.progress == Some(42) {
+                device.status = tr!("Updating {percent}%", percent = 42);
+            } else if device.name == "laptop" {
+                device.status = tr!("Offline").into();
+            }
+            if device.phone {
+                device.role = tr!("Phone").into();
+                device.address = tr!("Connected").into();
+            } else if device.name == "octo-desktop" {
+                device.role = tr!("this computer").into();
+            }
+        }
+        board
     }
     fn set_preset(&self, preset: Workload) {
         self.devices.borrow_mut().placement.choose(preset);
@@ -1027,11 +1135,42 @@ impl DeviceSource for FixtureSettings {
     fn set_enrollment(&self, enrollment: Option<Enrollment>) {
         self.devices.borrow_mut().enrollment = enrollment;
     }
+    fn preview_import_home(
+        &self,
+        _source: &str,
+        _local: bool,
+    ) -> Result<serde_json::Value, String> {
+        orbist_trace::skip!("Fixture import preview returns an injected preview when configured");
+        self.import_preview
+            .borrow()
+            .clone()
+            .ok_or_else(|| "Live home import unavailable in fixture mode".to_owned())
+    }
+    fn remove_phone(&self, name: &str) -> Result<(), crate::sources::PhoneRemovalError> {
+        use crate::sources::PhoneRemovalError;
+        orbist_trace::skip!("Fixture phone removal classifies an injected error when configured");
+        if let Some(reason) = self.remove_phone_error.borrow().clone() {
+            return Err(PhoneRemovalError::classify(&reason));
+        }
+        let exists = self
+            .devices
+            .borrow()
+            .devices
+            .iter()
+            .any(|device| device.phone && device.name == name);
+        if !exists {
+            return Err(PhoneRemovalError::AlreadyGone);
+        }
+        self.device_action(name, DeviceAction::RemovePhone);
+        Ok(())
+    }
     fn device_action(&self, name: &str, action: DeviceAction) {
         orbist_trace::skip!("Fixture device action mutates in-memory preview state only");
         let mut board = self.devices.borrow_mut();
         match action {
-            DeviceAction::Remove => board.devices.retain(|device| device.name != name),
+            DeviceAction::RemovePhone => board
+                .devices
+                .retain(|device| !device.phone || device.name != name),
             DeviceAction::Update | DeviceAction::Restart => {
                 for device in &mut board.devices {
                     if device.name == name {
@@ -1505,31 +1644,56 @@ fn recent_tasks() -> Vec<TaskSpend> {
 
 impl SecretSource for FixtureSettings {
     fn secrets(&self) -> SecretBoard {
-        self.secrets.borrow().clone()
+        orbist_trace::skip!("Return simulated reference availability without credentials");
+        let mut board = self.secrets.borrow().clone();
+        if !board.unlocked {
+            for entry in &mut board.secrets {
+                entry.available = false;
+            }
+        }
+        board
     }
-    fn end_access(&self, name: &str) -> Result<(), String> {
+    fn end_access(&self, name: &str, usage: &str) -> Result<(), String> {
         orbist_trace::skip!("Update fixture metadata without touching credentials");
         if let Some(error) = self.end_access_error.borrow().clone() {
             return Err(error);
         }
         for secret in &mut self.secrets.borrow_mut().secrets {
-            if secret.name == name {
+            if secret.name == name && !secret.protected && secret.use_note == usage {
+                secret.usage = Some(SecretUse::Unused);
                 "not in use".clone_into(&mut secret.use_note);
+                return Ok(());
             }
         }
-        Ok(())
+        Err(tr!("Unavailable").to_owned())
     }
     fn add_secret(&self, name: &str, _: &str) -> Result<(), String> {
         orbist_trace::skip!("Preview saves only the display name");
         let mut board = self.secrets.borrow_mut();
         if board.secrets.iter().all(|secret| secret.name != name) {
             board.secrets.push(Secret {
+                available: true,
                 name: name.to_owned(),
+                usage: Some(SecretUse::Unused),
                 use_note: "not in use".to_owned(),
                 protected: false,
             });
         }
         Ok(())
+    }
+    fn replace_secret(&self, name: &str, usage: &str, _: &str) -> Result<(), String> {
+        orbist_trace::skip!("The preview never retains credentials");
+        let board = self.secrets.borrow();
+        if board.unlocked
+            && board
+                .secrets
+                .iter()
+                .any(|entry| !entry.protected && entry.name == name && entry.use_note == usage)
+        {
+            Ok(())
+        } else {
+            Err(tr!("Unavailable").to_owned())
+        }
     }
     fn secret_value(&self, name: &str) -> Option<String> {
         self.secrets
@@ -2136,6 +2300,13 @@ impl RunbookSource for FixtureSettings {
 }
 
 impl AutomationSource for FixtureSettings {
+    fn system_time_zone(&self) -> (String, bool) {
+        orbist_trace::skip!("Fixture supplies raw system zone data to engine resolver");
+        match self.system_zone.borrow().as_ref() {
+            Some(raw) => orbist_engine::desktop::resolve_default_time_zone(raw.as_deref()),
+            None => orbist_engine::desktop::system_time_zone(),
+        }
+    }
     fn rules(&self) -> Vec<Rule> {
         self.rules.borrow().clone()
     }
@@ -2148,6 +2319,68 @@ impl AutomationSource for FixtureSettings {
             draft.what.clear();
             rules.push(draft);
         }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn create_rule_draft(
+        &self,
+        _request_id: &str,
+        name: &str,
+        project: Option<u64>,
+        draft: &RuleDraft,
+        zone: &str,
+        placement: &orbist_engine::desktop::RulePlacement,
+        fallback_to_auto: bool,
+    ) -> Result<usize, String> {
+        orbist_trace::skip!("In-memory automation draft creation");
+        self.create_rule_calls.set(self.create_rule_calls.get() + 1);
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err("Name is required".to_owned());
+        }
+        if let Some(error) = self.create_rule_error.borrow_mut().take() {
+            return Err(error);
+        }
+        let mut rules = self.rules.borrow_mut();
+        rules.push(Rule {
+            name: trimmed.to_owned(),
+            project_id: project,
+            project: self
+                .projects
+                .borrow()
+                .iter()
+                .find(|p| Some(p.id) == project)
+                .map_or_default(|p| p.project.name.clone()),
+            when: draft.when.clone(),
+            what: draft.what.clone(),
+            only_if: draft.only_if.clone(),
+            next_run: draft.when.clone(),
+            approved: None,
+            paused: false,
+            icon: "clock",
+            minutes: draft.minutes,
+            zone: zone.to_owned(),
+            placement: placement.clone(),
+            fallback_to_auto,
+        });
+        Ok(rules.len() - 1)
+    }
+    fn set_rule_placement(
+        &self,
+        index: usize,
+        placement: &orbist_engine::desktop::RulePlacement,
+        fallback_to_auto: bool,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("In-memory rule placement update clears approval");
+        let mut rules = self.rules.borrow_mut();
+        let Some(rule) = rules.get_mut(index) else {
+            return Err("No such rule".to_owned());
+        };
+        if rule.placement != *placement || rule.fallback_to_auto != fallback_to_auto {
+            rule.placement = placement.clone();
+            rule.fallback_to_auto = fallback_to_auto;
+            rule.approved = None;
+        }
+        Ok(())
     }
     fn pause_rule(&self, index: usize, paused: bool) {
         orbist_trace::skip!("In-memory pause sample");
@@ -2191,6 +2424,7 @@ impl AutomationSource for FixtureSettings {
         }
     }
     fn choose_rule(&self, index: usize, choice: &RuleChoice) {
+        orbist_trace::skip!("Fixture form edits are in memory only");
         if let Some(rule) = self.rules.borrow_mut().get_mut(index) {
             match choice {
                 RuleChoice::Frequency(frequency) => {
@@ -2198,7 +2432,15 @@ impl AutomationSource for FixtureSettings {
                     rule.when = format!("{frequency} at {time}");
                 }
                 RuleChoice::Zone(zone) => zone.clone_into(&mut rule.zone),
-                RuleChoice::Project(project) => project.clone_into(&mut rule.project),
+                RuleChoice::Project(id, project) => {
+                    rule.project_id = Some(*id);
+                    project.clone_into(&mut rule.project);
+                    rule.approved = None;
+                    if !self.rule_pin_fits(Some(*id), &rule.placement) {
+                        rule.placement = orbist_engine::desktop::RulePlacement::Auto;
+                        rule.fallback_to_auto = false;
+                    }
+                }
             }
         }
     }
@@ -2209,7 +2451,12 @@ impl AutomationSource for FixtureSettings {
         }
     }
     fn history(&self, index: usize) -> Vec<(String, String)> {
+        orbist_trace::skip!("Fixture history includes a held occurrence for retry");
         match self.rules.borrow().get(index) {
+            Some(rule) if rule.name == "Dependency sweep" => vec![(
+                "Dec 14".to_owned(),
+                "Waiting for studio-mac: offline".to_owned(),
+            )],
             Some(rule) if rule.approved.is_some() => vec![
                 ("Dec 14".to_owned(), "Ran, opened one card".to_owned()),
                 ("Dec 13".to_owned(), "Skipped, nothing new".to_owned()),

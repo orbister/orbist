@@ -16,14 +16,17 @@ pub struct Forms {
     pub search: Entity<InputState>,
     pub key_search: Entity<InputState>,
     pub settings_search: Entity<InputState>,
+    pub rule_name: Entity<InputState>,
     pub what: Entity<InputState>,
     pub only_if: Entity<InputState>,
     pub time: Entity<InputState>,
+    pub zone_search: Entity<InputState>,
     pub minutes: Entity<InputState>,
     pub base: Entity<InputState>,
     pub account_value: Entity<InputState>,
     pub api_key: Entity<InputState>,
     pub secret_name: Entity<InputState>,
+    pub replacement: Entity<InputState>,
     pub secret_value: Entity<InputState>,
     pub search_provider: Entity<InputState>,
     pub search_endpoint: Entity<InputState>,
@@ -71,14 +74,17 @@ impl Forms {
             search: input(tr!("Search automations"), false),
             key_search: input(tr!("Search keys"), false),
             settings_search: input(tr!("Find a setting"), false),
+            rule_name: input(tr!("Automation name"), false),
             what: input(tr!("What should happen"), false),
             only_if: input(tr!("Optional condition"), false),
             time: input("08:30", false),
+            zone_search: input(tr!("Search time zones"), false),
             minutes: input("30", false),
             base: input("https://example.com/v1", false),
             account_value: input("", false),
             api_key: input(tr!("API key"), true),
             secret_name: input(tr!("NAME"), false),
+            replacement: input(tr!("Value"), true),
             secret_value: input(tr!("Value"), true),
             search_provider: input(tr!("Service name"), false),
             search_endpoint: input(tr!("Endpoint URL (optional)"), false),
@@ -170,6 +176,24 @@ impl Forms {
                 }
             },
         ));
+        subscriptions.push(
+            cx.subscribe_in(&self.zone_search, window, |_, _, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
+        );
+        subscriptions.push(
+            cx.subscribe_in(&self.what, window, |shell, input, event, _, cx| {
+                if matches!(event, InputEvent::Change)
+                    && !input.read(cx).value().trim().is_empty()
+                    && let Some(draft) = &mut shell.pages.rule.draft
+                    && draft.what_error.take().is_some()
+                {
+                    cx.notify();
+                }
+            }),
+        );
         subscriptions.extend(
             [&self.what, &self.only_if, &self.time, &self.minutes].map(|field| {
                 cx.subscribe_in(field, window, |shell, _, event, window, cx| {
@@ -236,6 +260,8 @@ fn rule_preview(draft: &RuleDraft, zone: &str, now: u64) -> String {
             minutes: draft.minutes,
             zone: zone.to_owned(),
             approved: None,
+            placement: orbist_engine::desktop::RulePlacement::Auto,
+            fallback_to_auto: false,
         };
         let runs = orbist_engine::desktop::next_runs(&rule, now, 3);
         if runs.is_empty() {
@@ -380,11 +406,14 @@ impl Shell {
                 Some(Intent::Store(*index, draft))
             }
             Intent::TurnOn(index) => {
+                let rule = self.sources().rules().into_iter().nth(*index)?;
+                if !rule.can_turn_on() {
+                    return None;
+                }
                 let (draft, dirty) = self.rule_draft(*index, cx)?;
                 if dirty {
                     return Some(Intent::Store(*index, draft));
                 }
-                let rule = self.sources().rules().into_iter().nth(*index)?;
                 Some(Intent::Approve(*index, rule.declared()))
             }
             _ => None,
@@ -400,6 +429,46 @@ impl Shell {
             .settings_error
             .is_none()
             .then_some(Intent::CancelAccount)
+    }
+
+    fn save_secret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Submit masked credentials only to local storage");
+        let name = self.forms.secret_name.read(cx).value().trim().to_owned();
+        let value = self.forms.secret_value.read(cx).value().to_string();
+        if name.is_empty() || value.is_empty() {
+            self.pages.settings_error = Some(tr!("Enter a secret name and value.").to_owned());
+            return;
+        }
+        let result = self.sources().add_secret(&name, &value);
+        if result.is_ok() {
+            for field in [&self.forms.secret_name, &self.forms.secret_value] {
+                field.update(cx, |input, cx| input.set_value("", window, cx));
+            }
+        }
+        self.pages.settings_error = result.err();
+    }
+
+    fn replace_secret(
+        &mut self,
+        name: &str,
+        usage: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("The replacement never enters settings actions");
+        let value = self.forms.replacement.read(cx).value();
+        let result = if value.trim().is_empty() {
+            Err(tr!("Enter a secret name and value.").to_owned())
+        } else {
+            self.sources().replace_secret(name, usage, &value)
+        };
+        self.pages.settings_error = result.err();
+        if self.pages.settings_error.is_none() {
+            self.forms
+                .replacement
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            self.pages.vault_notice = Some(tr!("Credential replaced").to_owned());
+        }
     }
 
     pub(super) fn secret_entry(
@@ -451,21 +520,24 @@ impl Shell {
                 );
                 None
             }
-            Intent::SaveSecret => {
-                let name = self.forms.secret_name.read(cx).value().trim().to_owned();
-                let value = self.forms.secret_value.read(cx).value().to_string();
-                if name.is_empty() || value.is_empty() {
-                    self.pages.settings_error =
-                        Some(tr!("Enter a secret name and value.").to_owned());
-                    return None;
-                }
-                let result = self.sources().add_secret(&name, &value);
-                if result.is_ok() {
-                    for field in [&self.forms.secret_name, &self.forms.secret_value] {
-                        field.update(cx, |input, cx| input.set_value("", window, cx));
+            Intent::Menu(menu) if menu.starts_with("replace-secret:") => {
+                let opening = self.pages.menu.as_ref() != Some(menu);
+                self.forms.replacement.update(cx, |input, cx| {
+                    input.set_value("", window, cx);
+                    if opening {
+                        input.focus(window, cx);
                     }
-                }
-                self.pages.settings_error = result.err();
+                });
+                self.pages.vault_notice = None;
+                self.pages.settings_error = None;
+                None
+            }
+            Intent::ReplaceSecret(name, usage) => {
+                self.replace_secret(name, usage, window, cx);
+                None
+            }
+            Intent::SaveSecret => {
+                self.save_secret(window, cx);
                 None
             }
             Intent::SaveSearchService => {
@@ -504,13 +576,19 @@ impl Shell {
         }
     }
 
-    pub(super) fn settings_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn settings_key(
+        &mut self,
+        key: &str,
+        typing: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         orbist_trace::skip!("Settings keyboard shortcut dispatch");
-        if !self.root_focus.is_focused(window) {
+        if typing || !self.root_focus.contains_focused(window, cx) {
             return;
         }
         match (self.pages.tab, key) {
-            (SettingsTab::Automation, "n") => self.run_setting(&Intent::CreateRule, window, cx),
+            (SettingsTab::Automation, "n") => self.run_setting(&Intent::NewRuleDraft, window, cx),
             (SettingsTab::Automation, "/") => {
                 self.forms
                     .search
