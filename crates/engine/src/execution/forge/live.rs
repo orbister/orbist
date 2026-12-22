@@ -205,6 +205,10 @@ impl Release {
             lead,
             risk: None,
             command: None,
+            computer: None,
+            folder: None,
+            rememberable: false,
+            digest: None,
         }
     }
 }

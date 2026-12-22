@@ -478,7 +478,7 @@ pub trait Workspace {
         false
     }
 
-    fn decide(&self, _card: &Card, _answer: &str, _replies: bool) -> Result<(), String> {
+    fn decide(&self, _card: &Card, _answer: &crate::card::DecisionAnswer) -> Result<(), String> {
         Ok(())
     }
 

@@ -57,10 +57,37 @@ fn a_service_runs_an_ask_and_keeps_its_approval_across_a_restart() {
     thread::sleep(Duration::from_millis(500));
     assert_eq!(client.view_after(&LocalRequest::View).approvals.len(), 1);
 
+    let digest = view
+        .cards
+        .iter()
+        .find(|c| c.id == asked.id)
+        .and_then(|c| c.digest.clone());
+    assert!(matches!(
+        client.call(&LocalRequest::Approve {
+            lifetime: orbist_protocol::local::ApprovalLifetime::Once,
+            approval: asked.id.clone(),
+            allow: true,
+            digest: None,
+            message: None,
+        }),
+        LocalReply::Refused { reason } if reason.to_lowercase().contains("update")
+    ));
+    assert!(matches!(
+        client.call(&LocalRequest::Approve {
+            lifetime: orbist_protocol::local::ApprovalLifetime::Once,
+            approval: asked.id.clone(),
+            allow: true,
+            digest: Some("0000".into()),
+            message: None,
+        }),
+        LocalReply::Refused { reason } if reason.to_lowercase().contains("changed")
+    ));
     let approve = LocalRequest::Approve {
         lifetime: orbist_protocol::local::ApprovalLifetime::Once,
         approval: asked.id.clone(),
         allow: true,
+        digest,
+        message: None,
     };
     assert_eq!(client.call(&approve), LocalReply::Done);
     let finished = client.until(|view| {
@@ -150,10 +177,17 @@ fn opposing_clients_spend_one_approval() {
         LocalReply::Accepted { .. }
     ));
     let view = right.until(|v| !v.approvals.is_empty());
+    let digest = view
+        .cards
+        .iter()
+        .find(|c| c.id == view.approvals[0].id)
+        .and_then(|c| c.digest.clone());
     let decision = |allow| LocalRequest::Approve {
         lifetime: orbist_protocol::local::ApprovalLifetime::Once,
         approval: view.approvals[0].id.clone(),
         allow,
+        digest: digest.clone(),
+        message: None,
     };
     left.send(&decision(true));
     right.send(&decision(false));
@@ -205,11 +239,18 @@ fn authorize_worker_during_active_work() {
     });
     assert_eq!(enrolled.machines[0].drivers, ["claude 9.9"]);
     assert_eq!(enrolled.approvals, before.approvals);
+    let digest = before
+        .cards
+        .iter()
+        .find(|c| c.id == before.approvals[0].id)
+        .and_then(|c| c.digest.clone());
     assert_eq!(
         client.call(&LocalRequest::Approve {
             lifetime: orbist_protocol::local::ApprovalLifetime::Once,
             approval: before.approvals[0].id.clone(),
-            allow: true
+            allow: true,
+            digest,
+            message: None,
         }),
         LocalReply::Done
     );

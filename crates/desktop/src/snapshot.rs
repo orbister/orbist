@@ -79,7 +79,7 @@ fn card_state(name: &str) -> Option<State> {
         },
         "cards-conversation" => State {
             prepare: Some(|shell, window, cx| {
-                shell.set_card_clock_for_test(crate::card_guard::CARD_SETTLE_MS + 1);
+                shell.advance_card_clock_for_test(crate::card_guard::CARD_SETTLE_MS + 1);
                 shell.run_card_choice(
                     crate::card_guard::ActionRoute::MouseClick,
                     0,

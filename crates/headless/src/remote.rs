@@ -3459,6 +3459,8 @@ mod tests {
                 lifetime: orbist_protocol::local::ApprovalLifetime::Once,
                 approval: "approval-1".to_owned(),
                 allow: true,
+                digest: None,
+                message: None,
             },
             LocalRequest::Fleet(orbist_protocol::fleet::Action::StopTree {
                 attempt: orbist_domain::tasks::AttemptRef {
@@ -3580,11 +3582,14 @@ fn remote_roles_cannot_manage_grants() {
             LocalRequest::RevokeAlways { id: "test".into() },
             LocalRequest::ApproveAlways {
                 approval: "test".into(),
+                digest: None,
             },
             LocalRequest::Approve {
                 approval: "test".into(),
                 allow: true,
                 lifetime: orbist_protocol::local::ApprovalLifetime::AlwaysV1,
+                digest: None,
+                message: None,
             },
         ] {
             assert!(!allowed(role, &request));
@@ -4005,6 +4010,7 @@ fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
         },
         LocalRequest::ApproveAlways {
             approval: "t1/approval/0".into(),
+            digest: None,
         },
     ] {
         for role in [

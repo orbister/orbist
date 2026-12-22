@@ -213,6 +213,10 @@ pub(super) fn handle(
                     update: format!("{id}/{}", view::millis()),
                     risk: None,
                     command: None,
+                    computer: None,
+                    folder: None,
+                    rememberable: false,
+                    digest: None,
                 },
             )
             .map_err(text)?;

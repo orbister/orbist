@@ -1161,7 +1161,10 @@ fn live_cards_follow_delivery_holds_and_installed_release() {
             .all(|c| matches!(c.chip, Chip::Attention | Chip::Secrets))
     );
     workspace
-        .decide(cards.last().expect("upgrade"), "Dismiss", false)
+        .decide(
+            cards.last().expect("upgrade"),
+            &orbist_desktop::card::DecisionAnswer::Action("Dismiss".into()),
+        )
         .expect("dismiss");
     assert!(
         workspace
@@ -2525,8 +2528,7 @@ fn completion_card_opens_automatically_and_notification_focuses_it(cx: &mut Test
     );
     cx.update(|_, cx| {
         shell.update(cx, |shell, _| {
-            let now = shell.card_now_ms();
-            shell.set_card_clock_for_test(now + orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
+            shell.advance_card_clock_for_test(orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
         });
     });
     click(cx, "Pin to canvas, ⏎");
@@ -2642,8 +2644,7 @@ fn waiting_task_detail_shows_inline_decision_and_resolves_approval(cx: &mut Test
         shell.update(cx, |shell, cx| {
             shell.tick(window, cx);
             shell.open_overlay(Overlay::TaskDetail("t1".into()), window, cx);
-            let now = shell.card_now_ms();
-            shell.set_card_clock_for_test(now + orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
+            shell.advance_card_clock_for_test(orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
         });
     });
     cx.run_until_parked();
@@ -2668,8 +2669,7 @@ fn waiting_task_detail_shows_inline_decision_and_resolves_approval(cx: &mut Test
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             shell.open_overlay(Overlay::TaskDetail("t2".into()), window, cx);
-            let now = shell.card_now_ms();
-            shell.set_card_clock_for_test(now + orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
+            shell.advance_card_clock_for_test(orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
         });
     });
     cx.run_until_parked();

@@ -9,12 +9,14 @@ use super::cards::hotkey_cap;
 use super::common::{button, control, icon, keycap, mono, size_of};
 use crate::card::{Card, mask};
 use crate::card_guard::{
-    self, ActionRoute, CardActionKind, CommandRisk, CommandState, PushTitleKind, RiskState,
+    self, ActionRoute, CardActionKind, CommandRisk, CommandState, CommandVisibility, LocationState,
+    PushTitleKind, Rememberable,
 };
-use crate::keys::labelled;
+use crate::keys::{Command, labelled};
 use crate::theme;
 
 pub const VISIBLE_LINES: usize = 6;
+pub const CHARS_PER_LINE: usize = 56;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RiskDisplay {
@@ -45,20 +47,19 @@ pub fn title(card: &Card) -> &'static str {
 
 #[must_use]
 pub fn risk_label(risk: CommandRisk) -> &'static str {
-    orbist_trace::skip!("Localized display label for each analyzed command risk");
+    orbist_trace::skip!("Localized display label for each additive command risk warning");
     match risk {
         CommandRisk::Secrets => tr!("Reads secrets"),
+        CommandRisk::ElevatedRights => tr!("Uses elevated rights"),
         CommandRisk::Destructive => tr!("Deletes or overwrites files"),
         CommandRisk::Network => tr!("Uses the network"),
-        CommandRisk::Writes => tr!("Writes files"),
-        CommandRisk::UnknownOrProgram => tr!("Can change files and run programs"),
-        CommandRisk::ReadOnly => tr!("Reads only"),
+        CommandRisk::CanChange => tr!("Can change files and run programs"),
     }
 }
 
 #[must_use]
 pub fn risk_display(card: &Card) -> RiskDisplay {
-    orbist_trace::skip!("Pure risk display summary using the most serious risk found");
+    orbist_trace::skip!("Pure risk display summary using the most serious warning found");
     let risks = card_guard::analyze_command_risks(card.command.as_deref(), card.risk.as_deref());
     let Some(first) = risks.first().copied() else {
         return RiskDisplay {
@@ -80,7 +81,7 @@ fn isolate_ltr(text: &str) -> String {
 }
 
 fn meta_parts(card: &Card) -> Vec<String> {
-    orbist_trace::skip!("Collects localized risk labels, computer, and folder in display order");
+    orbist_trace::skip!("Collects localized risk warnings, computer, and folder in display order");
     let risks = card_guard::analyze_command_risks(card.command.as_deref(), card.risk.as_deref());
     let mut parts: Vec<String> = if risks.is_empty() {
         vec![tr!("Risk unknown").to_owned()]
@@ -90,28 +91,30 @@ fn meta_parts(card: &Card) -> Vec<String> {
             .map(|r| risk_label(r).to_owned())
             .collect()
     };
-    if let Some(computer) = card
+    match card
         .computer
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        parts.push(computer.to_owned());
+        Some(computer) => parts.push(computer.to_owned()),
+        None => parts.push(tr!("Computer not provided").to_owned()),
     }
-    if let Some(folder) = card
+    match card
         .folder
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        parts.push(folder.to_owned());
+        Some(folder) => parts.push(folder.to_owned()),
+        None => parts.push(tr!("Folder not provided").to_owned()),
     }
     parts
 }
 
 #[must_use]
 pub fn meta_line(card: &Card) -> String {
-    orbist_trace::skip!("Pure approval metadata line listing every risk most serious first");
+    orbist_trace::skip!("Pure approval metadata line listing every warning most serious first");
     let rtl = &*rust_i18n::locale() == "ar";
     let parts = meta_parts(card);
     if rtl {
@@ -138,16 +141,17 @@ pub fn meta_line(card: &Card) -> String {
 
 #[must_use]
 pub fn command_lines(card: &Card) -> (Vec<String>, usize) {
-    orbist_trace::skip!("Pure command line splitting for approval display");
+    orbist_trace::skip!("Pure wrapped command line calculation for approval display");
     let Some(raw) = card.command.as_deref().filter(|cmd| !cmd.trim().is_empty()) else {
         return (vec![tr!("Command not provided").to_owned()], 0);
     };
     let lines: Vec<String> = raw.lines().map(mask).collect();
-    let hidden = lines.len().saturating_sub(VISIBLE_LINES);
+    let hidden = card_guard::hidden_visual_lines(&lines, VISIBLE_LINES, CHARS_PER_LINE);
     (lines, hidden)
 }
 
-fn command_state(card: &Card) -> CommandState {
+#[must_use]
+pub fn command_state(card: &Card) -> CommandState {
     orbist_trace::skip!("Pure check for whether an approval command is present");
     if card
         .command
@@ -160,19 +164,84 @@ fn command_state(card: &Card) -> CommandState {
     }
 }
 
-fn block_reason(card: &Card) -> Option<&'static str> {
+#[must_use]
+pub fn location_state(card: &Card) -> LocationState {
+    orbist_trace::skip!("Pure check requiring both computer and folder for approvals");
+    let has_computer = card
+        .computer
+        .as_deref()
+        .is_some_and(|value| !value.trim().is_empty());
+    let has_folder = card
+        .folder
+        .as_deref()
+        .is_some_and(|value| !value.trim().is_empty());
+    if has_computer && has_folder {
+        LocationState::Complete
+    } else {
+        LocationState::Missing
+    }
+}
+
+#[must_use]
+pub fn command_visibility(shell: &Shell, card: &Card) -> CommandVisibility {
+    orbist_trace::skip!("Pure check whether every wrapped line of the command has been shown");
+    let (_, hidden) = command_lines(card);
+    if hidden == 0 || shell.is_command_end_seen(&card.id) {
+        CommandVisibility::AllVisible
+    } else {
+        CommandVisibility::Truncated
+    }
+}
+
+fn block_reason(shell: &Shell, card: &Card) -> Option<&'static str> {
     orbist_trace::skip!(
-        "Explains why allow actions are disabled on missing command or unknown risk"
+        "Explains why allow actions are disabled on missing fields, truncation, or non-rememberable commands"
     );
     if command_state(card) == CommandState::Missing {
         Some(tr!("Cannot allow without a command."))
-    } else if card_guard::risk_state_of(card.command.as_deref(), card.risk.as_deref())
-        == RiskState::Unknown
-    {
-        Some(tr!("Always allow is disabled while risk is unknown."))
+    } else if location_state(card) == LocationState::Missing {
+        if card
+            .folder
+            .as_deref()
+            .is_none_or(|value| value.trim().is_empty())
+        {
+            Some(tr!("Folder not provided"))
+        } else {
+            Some(tr!("Computer not provided"))
+        }
+    } else if command_visibility(shell, card) == CommandVisibility::Truncated {
+        Some(tr!("Scroll to the end or show all lines before allowing."))
+    } else if !card.rememberable {
+        Some(tr!(
+            "Always allow is only available when the service allows remembering this command."
+        ))
     } else {
         None
     }
+}
+
+fn command_copy_button(
+    box_id: &SharedString,
+    copy_text: String,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Renders masked clipboard copy button for approval commands");
+    button(
+        SharedString::from(format!("{box_id}-copy")),
+        tr!("Copy command"),
+    )
+    .flex_none()
+    .h(px(24.0))
+    .px(px(8.0))
+    .border_1()
+    .border_color(theme::hairline())
+    .text_size(size_of(11.5))
+    .child(icon("copy", 12.0, theme::muted()))
+    .child(tr!("Copy"))
+    .on_click(cx.listener(move |_, _, _, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+    }))
+    .into_any_element()
 }
 
 fn command_box(
@@ -183,6 +252,7 @@ fn command_box(
 ) -> AnyElement {
     orbist_trace::skip!("Renders the always-open keyboard-scrollable approval command box");
     let (lines, hidden) = command_lines(card);
+    let expanded = shell.is_command_expanded(&card.id);
     let has_command = command_state(card) == CommandState::Present;
     let copy_text = card_guard::command_for_clipboard(card.command.as_deref().unwrap_or_default());
     let line_elements = lines.into_iter().enumerate().map(|(index, text)| {
@@ -210,28 +280,25 @@ fn command_box(
         .track_scroll(&shell.approval_cmd_scroll)
         .w_full()
         .min_w_0()
-        .max_h(px(124.0))
-        .overflow_y_scroll()
+        .when(!expanded, |el| el.max_h(px(124.0)).overflow_y_scroll())
         .flex()
         .flex_col()
         .gap(px(1.0))
         .children(line_elements);
-    let copy_button = has_command.then(|| {
-        button(
-            SharedString::from(format!("{box_id}-copy")),
-            tr!("Copy command"),
-        )
-        .flex_none()
-        .h(px(24.0))
-        .px(px(8.0))
-        .border_1()
-        .border_color(theme::hairline())
-        .text_size(size_of(11.5))
-        .child(icon("copy", 12.0, theme::muted()))
-        .child(tr!("Copy"))
-        .on_click(cx.listener(move |_, _, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
-        }))
+    let copy_button = has_command.then(|| command_copy_button(box_id, copy_text, cx));
+    let show_all_id = card.id.clone();
+    let more_button = (hidden > 0 && !expanded).then(|| {
+        let label = tr!("{count} more lines, show all", count = hidden);
+        button(SharedString::from(format!("{box_id}-more")), label.clone())
+            .justify_start()
+            .h(px(24.0))
+            .px(px(6.0))
+            .text_size(size_of(11.5))
+            .text_color(theme::accent())
+            .child(label)
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.expand_approval_command(&show_all_id, cx);
+            }))
     });
     control(box_id.clone(), Role::Group, tr!("Command to run"))
         .w_full()
@@ -259,21 +326,12 @@ fn command_box(
                 .child(div().flex_1().min_w_0().child(command_scroll))
                 .children(copy_button),
         )
-        .children((hidden > 0).then(|| {
-            control(
-                SharedString::from(format!("{box_id}-more")),
-                Role::Label,
-                tr!("{count} more lines", count = hidden),
-            )
-            .text_size(size_of(11.5))
-            .text_color(theme::quiet())
-            .child(tr!("{count} more lines", count = hidden))
-        }))
+        .children(more_button)
         .into_any_element()
 }
 
 fn meta_row(card: &Card, inline: bool) -> AnyElement {
-    orbist_trace::skip!("Renders risk, computer and folder metadata for an approval card");
+    orbist_trace::skip!("Renders risk warnings, computer and folder metadata for an approval card");
     let risk = risk_display(card);
     let risk_color = if risk.ember {
         theme::ember()
@@ -380,8 +438,13 @@ fn actions_row(shell: &Shell, card: &Card, inline: bool, cx: &mut Context<Shell>
     orbist_trace::skip!("Renders approval action buttons through the single guarded route");
     let armed = shell.is_card_armed(card);
     let missing_cmd = command_state(card) == CommandState::Missing;
-    let unknown_risk = card_guard::risk_state_of(card.command.as_deref(), card.risk.as_deref())
-        == RiskState::Unknown;
+    let missing_loc = location_state(card) == LocationState::Missing;
+    let truncated = command_visibility(shell, card) == CommandVisibility::Truncated;
+    let rememberable = if card.rememberable {
+        Rememberable::Yes
+    } else {
+        Rememberable::No
+    };
     let route = if inline {
         ActionRoute::DetailSheet
     } else {
@@ -390,13 +453,13 @@ fn actions_row(shell: &Shell, card: &Card, inline: bool, cx: &mut Context<Shell>
     let buttons = card_guard::ordered_approval_actions(card)
         .into_iter()
         .map(|(index, action)| {
-            let kind = card_guard::action_kind_of(&action.label);
-            let disabled = (missing_cmd
-                && matches!(
-                    kind,
-                    CardActionKind::AllowOnce | CardActionKind::AlwaysForProject
-                ))
-                || (unknown_risk && kind == CardActionKind::AlwaysForProject);
+            let kind = action.kind;
+            let is_allow = matches!(
+                kind,
+                CardActionKind::AllowOnce | CardActionKind::AlwaysForProject
+            );
+            let disabled = ((missing_cmd || missing_loc || truncated) && is_allow)
+                || (rememberable == Rememberable::No && kind == CardActionKind::AlwaysForProject);
             let label = card.action_label(action).to_owned();
             let show_cap = !action.primary || armed;
             let cap = show_cap.then(|| hotkey_cap(action.hotkey)).flatten();
@@ -442,7 +505,7 @@ fn actions_row(shell: &Shell, card: &Card, inline: bool, cx: &mut Context<Shell>
         .pt(px(8.0))
         .border_t_1()
         .border_color(theme::hairline())
-        .children(block_reason(card).map(|reason| {
+        .children(block_reason(shell, card).map(|reason| {
             control("approval-block-reason", Role::Label, reason)
                 .text_size(size_of(11.5))
                 .text_color(theme::ember())
@@ -459,6 +522,13 @@ fn actions_row(shell: &Shell, card: &Card, inline: bool, cx: &mut Context<Shell>
                 .children(buttons),
         )
         .into_any_element()
+}
+
+#[must_use]
+pub fn interact_hint(shell: &Shell) -> String {
+    orbist_trace::skip!("Formats unarmed interaction hint using the user's current shortcut");
+    let key = shell.keymap.keycap(Command::Cards);
+    tr!("Click, press {key}, or press Tab to interact", key = key)
 }
 
 pub fn render(shell: &Shell, card: &Card, inline: bool, cx: &mut Context<Shell>) -> AnyElement {
@@ -490,8 +560,8 @@ pub fn render(shell: &Shell, card: &Card, inline: bool, cx: &mut Context<Shell>)
                 .border_color(theme::accent().opacity(0.6))
         })
         .children((!armed && !inline).then(|| {
-            let hint = tr!("Press Ctrl+J or Tab to interact");
-            control("approval-unarmed-hint", Role::Label, hint)
+            let hint = interact_hint(shell);
+            control("approval-unarmed-hint", Role::Label, hint.clone())
                 .text_size(size_of(11.5))
                 .text_color(theme::accent())
                 .child(hint)

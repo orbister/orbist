@@ -337,7 +337,12 @@ fn a_failed_run_asks_for_attention_and_retry_launches_again() {
     }
 
     agent(folder.path(), ANSWERS);
-    failed.decide(&card, "Retry", false).expect("retried");
+    failed
+        .decide(
+            &card,
+            &orbist_desktop::card::DecisionAnswer::Action("Retry".into()),
+        )
+        .expect("retried");
     home.settle();
     assert_eq!(crew(&settled(&home)).state, CrewState::Landed);
 }
@@ -353,7 +358,12 @@ fn answer_then_review_checkpoint_on_fourth_interruption() {
     let waiting = LiveWorkspace::new(Rc::clone(&home));
     let question = waiting.deck("global").remove(0);
     assert_eq!(question.chip, Chip::Decision);
-    waiting.decide(&question, "main", true).expect("answer");
+    waiting
+        .decide(
+            &question,
+            &orbist_desktop::card::DecisionAnswer::FreeReply("main".into()),
+        )
+        .expect("answer");
     drop(waiting);
     let recoveries = |home: &Served| {
         home.seed(|home| {
@@ -388,7 +398,12 @@ fn answer_then_review_checkpoint_on_fourth_interruption() {
     assert!(card.lead.contains(&time.to_string()));
     assert_eq!(card.actions[0].label, "Retry");
     agent(folder.path(), ANSWERS);
-    failed.decide(card, "Retry", false).expect("retry");
+    failed
+        .decide(
+            card,
+            &orbist_desktop::card::DecisionAnswer::Action("Retry".into()),
+        )
+        .expect("retry");
     home.settle();
     assert_eq!(crew(&settled(&home)).state, CrewState::Landed);
     assert_eq!(recoveries(&home), 0);
@@ -472,7 +487,10 @@ fn a_permission_request_waits_on_a_card_and_the_answer_reaches_the_agent() {
         );
         assert_eq!(crew(&workspace).state, CrewState::Asking);
         workspace
-            .decide(&card, choice, false)
+            .decide(
+                &card,
+                &orbist_desktop::card::DecisionAnswer::Action(choice.into()),
+            )
             .expect("the answer is taken");
         home.settle();
 
@@ -858,7 +876,7 @@ fn always_reuses_only_the_reviewed_action_until_revoked() {
             .any(|a| a.label == "Always for this project")
     );
     LiveWorkspace::new(Rc::clone(&home))
-        .decide(&first, "Always for this project", false)
+        .decide(&first, &orbist_desktop::card::DecisionAnswer::ApproveAlways)
         .expect("approve");
     let changed = next(&first.id);
     assert_eq!(changed.lead, "Claude wants to run `cargo check`");
@@ -875,12 +893,18 @@ fn always_reuses_only_the_reviewed_action_until_revoked() {
     home.settle();
     assert!(home.permissions().grants[0].ended);
     LiveWorkspace::new(Rc::clone(&home))
-        .decide(&changed, "Deny", false)
+        .decide(
+            &changed,
+            &orbist_desktop::card::DecisionAnswer::Deny { message: None },
+        )
         .expect("deny");
     let again = next(&changed.id);
     assert_eq!(again.lead, first.lead);
     LiveWorkspace::new(Rc::clone(&home))
-        .decide(&again, "Deny", false)
+        .decide(
+            &again,
+            &orbist_desktop::card::DecisionAnswer::Deny { message: None },
+        )
         .expect("deny");
     settled(&home);
 }
@@ -1011,7 +1035,10 @@ fn busy_checkout_offers_a_file_free_rewind() {
         1
     );
     offered
-        .decide(&card, "Rewind conversation only", false)
+        .decide(
+            &card,
+            &orbist_desktop::card::DecisionAnswer::Action("Rewind conversation only".into()),
+        )
         .expect("rewind");
     home.settle();
     assert!(home.seed(|home| desktop::turns(home, "t1").expect("turns").is_empty()));
@@ -1089,7 +1116,12 @@ fn killed_writer_is_reconciled_without_a_second_write() {
     assert_eq!(card.actions[0].label, "Reconcile");
     let path = folder.path().join("result");
     let modified = fs::metadata(&path).expect("file").modified().expect("time");
-    failed.decide(&card, "Reconcile", false).expect("reconcile");
+    failed
+        .decide(
+            &card,
+            &orbist_desktop::card::DecisionAnswer::Action("Reconcile".into()),
+        )
+        .expect("reconcile");
     home.settle();
     assert!(home.seed(|home| {
         execution::effect(&desktop::Journal(home), "save")

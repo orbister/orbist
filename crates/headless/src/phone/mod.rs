@@ -510,6 +510,7 @@ fn write_of(
                 task,
                 question,
                 answer,
+                digest: None,
             },
         ),
         PhoneRequest::Decide {
@@ -523,6 +524,7 @@ fn write_of(
                 card,
                 update,
                 answer,
+                digest: None,
             },
         ),
         PhoneRequest::Message {

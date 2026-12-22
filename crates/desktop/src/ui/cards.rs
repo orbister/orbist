@@ -1254,8 +1254,8 @@ pub fn stack(shell: &Shell, viewport: Size<Pixels>, cx: &mut Context<Shell>) -> 
                 .children(
                     (!shell.is_card_armed(card) && !super::approval::is_approval(card)).then(
                         || {
-                            let hint = tr!("Press Ctrl+J or Tab to interact");
-                            control("card-unarmed-hint", Role::Label, hint)
+                            let hint = super::approval::interact_hint(shell);
+                            control("card-unarmed-hint", Role::Label, hint.clone())
                                 .text_size(size_of(11.5))
                                 .text_color(theme::accent())
                                 .child(hint)

@@ -354,6 +354,7 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
             card: drift_card.id.clone(),
             update: drift_card.update.clone(),
             answer: "Acknowledge".into(),
+            digest: None,
         }),
         LocalReply::Done
     );

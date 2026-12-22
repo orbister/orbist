@@ -178,10 +178,26 @@ fn an_agent_uses_the_declared_actions_over_stdio() {
         pending.approvals[0].summary,
         "Claude wants to use approval_request on push tags"
     );
+    let digest = pending
+        .cards
+        .iter()
+        .find(|c| c.id == pending.approvals[0].id)
+        .and_then(|c| c.digest.clone());
+    assert!(matches!(
+        client.call(&LocalRequest::Decide {
+            card: pending.approvals[0].id.clone(),
+            update: pending.approvals[0].id.clone(),
+            answer: "Allow once".into(),
+            digest: digest.clone(),
+        }),
+        LocalReply::Refused { .. }
+    ));
     let approve = LocalRequest::Approve {
         lifetime: orbist_protocol::local::ApprovalLifetime::Once,
         approval: pending.approvals[0].id.clone(),
         allow: false,
+        digest,
+        message: None,
     };
     assert_eq!(client.call(&approve), LocalReply::Done);
     let decided = actions.response();

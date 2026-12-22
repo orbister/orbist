@@ -53,6 +53,10 @@ pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
             .task(&row.task)
             .risk(row.risk.as_deref())
             .command(row.command.as_deref())
+            .computer(row.computer.as_deref())
+            .folder(row.folder.as_deref())
+            .rememberable(row.rememberable)
+            .digest(row.digest.as_deref())
     };
     match row.kind {
         CardKind::Question => card(Chip::Decision)
@@ -60,7 +64,7 @@ pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
             .action(secondary("Not now", Hotkey::Primary("shift-m"))),
         CardKind::Approval => {
             let mut approval = card(Chip::RequiredAction).action(primary("Allow once"));
-            if !matches!(row.risk.as_deref(), Some("secrets" | "network")) {
+            if row.rememberable {
                 approval =
                     approval.action(secondary("Always for this project", Hotkey::Primary("2")));
             }

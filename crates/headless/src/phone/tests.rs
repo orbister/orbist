@@ -792,7 +792,8 @@ async fn phone_answers_preserve_ownership_and_desktop_resumes_clear_it() {
         home.local(LocalRequest::Answer {
             task: task.clone(),
             question: "desktop".into(),
-            answer: "yes".into()
+            answer: "yes".into(),
+            digest: None,
         })
         .await,
         LocalReply::Done

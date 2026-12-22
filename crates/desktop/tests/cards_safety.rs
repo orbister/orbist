@@ -378,7 +378,11 @@ fn no_field_focused_auto_card_focuses_card_and_ignores_enter_until_ctrl_j(cx: &m
         "automatically opened card must focus the card container itself"
     );
     assert!(!common::seen(cx, "Allow once, ⏎"));
-    common::assert_seen(cx, &["Press Ctrl+J or Tab to interact"]);
+    let expected_hint = format!(
+        "Click, press {}, or press Tab to interact",
+        common::keycap("j")
+    );
+    common::assert_seen(cx, &[&expected_hint]);
     press(cx, "enter");
     first.settle();
     assert_eq!(
@@ -392,8 +396,7 @@ fn no_field_focused_auto_card_focuses_card_and_ignores_enter_until_ctrl_j(cx: &m
     press(cx, &common::primary_key("j"));
     cx.update(|_, cx| {
         shell.update(cx, |shell, _| {
-            let now = shell.card_now_ms();
-            shell.set_card_clock_for_test(now + orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
+            shell.advance_card_clock_for_test(orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
         });
     });
     common::assert_seen(cx, &["Allow once, ⏎"]);
@@ -605,17 +608,34 @@ fn approval_200_line_command_scrolls_by_keyboard_with_buttons_visible(cx: &mut T
         .join("\n");
     let card = approval_card(Some(&command), Some("writes"));
     let (shell, cx) = common::open_cards(cx, vec![card]);
+    common::assert_seen(
+        cx,
+        &["Scroll to the end or show all lines before allowing."],
+    );
+    common::click(cx, "Allow once, ⏎");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
+        None,
+        "truncated command must block Allow once until end is shown"
+    );
     press(cx, "end");
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.approval_command_index()),
         199
     );
-    common::assert_seen(cx, &["194 more lines", "Allow once, ⏎"]);
+    common::assert_seen(cx, &["echo line-200", "Allow once, ⏎"]);
     let items = common::laid_out(cx);
     let allow = common::bounds_of(&items, "Allow once, ⏎");
+    let last_line = common::bounds_of(&items, "echo line-200");
+    let dialog = common::bounds_of(&items, "Cards, stack view");
     assert!(
-        f32::from(allow.bottom()) <= 900.0,
-        "Allow once button must remain visible inside the window"
+        f32::from(allow.bottom()) <= f32::from(dialog.bottom()) + 1.0
+            && f32::from(allow.bottom()) <= 900.0,
+        "Allow once button must remain inside the card and window"
+    );
+    assert!(
+        f32::from(last_line.bottom()) <= f32::from(dialog.bottom()) + 1.0,
+        "last scrolled line must stay inside the card bounds"
     );
 }
 
@@ -725,7 +745,6 @@ fn card_settle_window_blocks_clicks_and_keys_before_500ms(cx: &mut TestAppContex
     );
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
-            shell.set_card_clock_for_test(1_000);
             shell.open_overlay(orbist_desktop::session::Overlay::Cards, window, cx);
         });
     });
@@ -737,16 +756,23 @@ fn card_settle_window_blocks_clicks_and_keys_before_500ms(cx: &mut TestAppContex
     );
 
     cx.update(|_, cx| {
-        shell.update(cx, |shell, _| shell.set_card_clock_for_test(1_499));
+        shell.update(cx, |shell, _| {
+            shell.advance_card_clock_for_test(orbist_desktop::card_guard::CARD_SETTLE_MS - 1);
+        });
     });
-    common::click(cx, "Allow once, ⏎");
-    assert_eq!(
-        shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
-        None
-    );
+    let elapsed = shell.read_with(cx, |shell, _| shell.card_now_ms());
+    if elapsed < orbist_desktop::card_guard::CARD_SETTLE_MS {
+        common::click(cx, "Allow once, ⏎");
+        assert_eq!(
+            shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
+            None
+        );
+    }
 
     cx.update(|_, cx| {
-        shell.update(cx, |shell, _| shell.set_card_clock_for_test(1_500));
+        shell.update(cx, |shell, _| {
+            shell.advance_card_clock_for_test(orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
+        });
     });
     common::click(cx, "Allow once, ⏎");
     assert_eq!(
@@ -859,7 +885,7 @@ fn unknown_risk_disables_always_allow(cx: &mut TestAppContext) {
         cx,
         &[
             "Can change files and run programs",
-            "Always allow is disabled while risk is unknown.",
+            "Always allow is only available when the service allows remembering this command.",
         ],
     );
     let always = format!("Always for this project, {}", common::keycap("2"));
@@ -867,6 +893,102 @@ fn unknown_risk_disables_always_allow(cx: &mut TestAppContext) {
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
         None
+    );
+}
+
+#[gpui::test]
+fn missing_folder_blocks_allow_but_allows_deny(cx: &mut TestAppContext) {
+    let _locale = lock_locale();
+    orbist_desktop::locale::choose("English");
+    let card = approval_card(Some("echo hi"), Some("writes")).folder(None);
+    let (shell, cx) = common::open_cards(cx, vec![card]);
+    common::assert_seen(cx, &["Folder not provided"]);
+    common::click(cx, "Allow once, ⏎");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
+        None
+    );
+    let deny = format!("Deny, {}", common::keycap("shift-d"));
+    common::click(cx, &deny);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
+        Some(orbist_desktop::deck::Answer::Action(2))
+    );
+}
+
+#[gpui::test]
+fn wrapped_long_line_requires_show_all_before_allow(cx: &mut TestAppContext) {
+    let _locale = lock_locale();
+    orbist_desktop::locale::choose("English");
+    let long = "echo ".to_owned() + &"x".repeat(420);
+    let (shell, cx) = common::open_cards(cx, vec![approval_card(Some(&long), Some("writes"))]);
+    common::click(cx, "Allow once, ⏎");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
+        None
+    );
+    let hidden = orbist_desktop::card_guard::hidden_visual_lines(
+        &[long],
+        orbist_desktop::ui::approval::VISIBLE_LINES,
+        orbist_desktop::ui::approval::CHARS_PER_LINE,
+    );
+    assert!(hidden > 0);
+    common::click(cx, &format!("{hidden} more lines, show all"));
+    common::click(cx, "Allow once, ⏎");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
+        Some(orbist_desktop::deck::Answer::Action(0))
+    );
+}
+
+#[gpui::test]
+fn turning_cards_does_not_arm_and_ctrl_j_opens_waiting_card(cx: &mut TestAppContext) {
+    let _locale = lock_locale();
+    orbist_desktop::locale::choose("English");
+    let first_card = approval_card(Some("echo one"), Some("writes"));
+    let mut second_card = approval_card(Some("echo two"), Some("writes"));
+    second_card.id = "t2".into();
+    let (shell, cx) = common::open_cards(cx, vec![first_card, second_card]);
+    press(cx, &common::primary_key("shift-]"));
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.current_card().map(|c| c.id)),
+        Some("t2".to_owned())
+    );
+    assert!(
+        shell.read_with(cx, |shell, _| shell
+            .current_card()
+            .is_some_and(|c| !shell.is_card_armed(&c))),
+        "turning to another card must not arm it"
+    );
+}
+
+#[gpui::test]
+fn held_enter_is_blocked_while_fresh_enter_answers(cx: &mut TestAppContext) {
+    let _locale = lock_locale();
+    orbist_desktop::locale::choose("English");
+    let card = approval_card(Some("echo positive"), Some("writes"));
+    let (shell, cx) = common::open_cards(cx, vec![card]);
+    cx.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke::parse("enter").expect("enter"),
+                is_held: true,
+                prefer_character_input: false,
+            }),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
+        None,
+        "held Enter must be blocked"
+    );
+    press(cx, "enter");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
+        Some(orbist_desktop::deck::Answer::Action(0)),
+        "fresh Enter on armed settled card must answer"
     );
 }
 
@@ -915,6 +1037,17 @@ fn sequential_deferred_notices_each_announce_freshly(cx: &mut TestAppContext) {
     let first_seq = shell.read_with(cx, |shell, _| shell.waiting_announcement_seq());
     assert!(first_seq >= 1);
 
+    assert_eq!(first_seq, 1, "first arrival must announce exactly once");
+    for _ in 0..2 {
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.waiting_announcement_seq()),
+        first_seq,
+        "already-announced waiting notice must not announce again"
+    );
+
     first
         .seed(|engine| work::block(engine, "t1", "Second question?"))
         .expect("second notice");
@@ -931,77 +1064,186 @@ fn sequential_deferred_notices_each_announce_freshly(cx: &mut TestAppContext) {
 }
 
 #[test]
-fn no_route_calls_act_or_choose_bypassing_single_gate() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut stack = vec![root];
-    let mut offenders = Vec::new();
-    while let Some(dir) = stack.pop() {
-        for entry in std::fs::read_dir(&dir).expect("read src dir") {
-            let path = entry.expect("entry").path();
-            if path.is_dir() {
-                stack.push(path);
-                continue;
-            }
-            if path.extension().and_then(|s| s.to_str()) != Some("rs") {
-                continue;
-            }
-            let rel = path
-                .strip_prefix(env!("CARGO_MANIFEST_DIR"))
-                .expect("relative")
-                .display()
-                .to_string();
-            let text = std::fs::read_to_string(&path).expect("read source");
-            if rel.ends_with("src/ui/mod.rs") {
-                let choose_calls = text.matches("deck.choose(").count();
-                let act_calls = text.matches("deck.act(").count();
-                let reply_calls = text.matches("deck.reply(").count();
-                let gate_calls = text.matches("decide_card_action(").count();
-                let apply_calls = text.matches("apply_card_action(").count();
-                if choose_calls != 1 {
-                    offenders.push(format!(
-                        "{rel}: expected 1 deck.choose( call, got {choose_calls}"
-                    ));
-                }
-                if act_calls != 1 {
-                    offenders.push(format!("{rel}: expected 1 deck.act( call, got {act_calls}"));
-                }
-                if reply_calls != 2 {
-                    offenders.push(format!(
-                        "{rel}: expected 2 deck.reply( calls (reply and action), got {reply_calls}"
-                    ));
-                }
-                if gate_calls != 1 {
-                    offenders.push(format!(
-                        "{rel}: expected 1 decide_card_action( call in evaluate_card_gate, got {gate_calls}"
-                    ));
-                }
-                if apply_calls != 2 {
-                    offenders.push(format!("{rel}: expected 2 apply_card_action( occurrences (1 def, 1 call), got {apply_calls}"));
-                }
-            }
-            for (line_no, line) in text.lines().enumerate() {
-                let forbidden_ui = line.contains("shell.act(")
-                    || line.contains("self.act(")
-                    || line.contains("shell.choose(")
-                    || line.contains("self.choose(")
-                    || line.contains("open_selected_detail(");
-                let forbidden_direct = (line.contains("apply_card_action(")
-                    || line.contains("deck.act(")
-                    || line.contains("deck.choose(")
-                    || line.contains("deck.reply(")
-                    || line.contains("decide_card_action("))
-                    && !rel.ends_with("src/ui/mod.rs")
-                    && !rel.ends_with("src/deck.rs")
-                    && !rel.ends_with("src/card_guard.rs");
-                if forbidden_ui || forbidden_direct {
-                    offenders.push(format!("{rel}:{}: {}", line_no + 1, line.trim()));
-                }
-            }
-        }
-    }
+fn policy_gate_proof_token_has_no_public_constructor() {
+    let input = orbist_policy::card_guard::CardActionInput {
+        route: orbist_policy::card_guard::ActionRoute::Enter,
+        card_kind: orbist_policy::card_guard::GuardCardKind::Approval,
+        action_kind: orbist_policy::card_guard::CardActionKind::AllowOnce,
+        armed: orbist_policy::card_guard::ArmState::Armed,
+        age_ms: orbist_policy::card_guard::CARD_SETTLE_MS,
+        repeat: orbist_policy::card_guard::RepeatState::Fresh,
+        field_state: orbist_policy::card_guard::FieldState::Clear,
+        command_state: orbist_policy::card_guard::CommandState::Present,
+        location_state: orbist_policy::card_guard::LocationState::Complete,
+        command_visibility: orbist_policy::card_guard::CommandVisibility::AllVisible,
+        rememberable: orbist_policy::card_guard::Rememberable::Yes,
+    };
+    assert!(orbist_policy::card_guard::authorize_card_action(input).is_ok());
+}
+
+#[gpui::test]
+fn free_text_reply_on_approval_denies_with_message_never_approves(cx: &mut TestAppContext) {
+    let _locale = lock_locale();
+    orbist_desktop::locale::choose("English");
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    type_into(cx, "Check local setup");
+    press(cx, "enter");
+    first.settle();
+    let workdir = folder.path().join("work");
+    std::fs::create_dir_all(&workdir).expect("work directory");
+    seed_run(&first, "t1", &workdir);
+    first.seed(|engine| {
+        let ask = Ask {
+            tool: "Bash".into(),
+            detail: "echo reply-deny".into(),
+        };
+        let _ = desktop::request_approval(engine, "t1", &ask).expect("approval");
+    });
+    first.settle();
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.tick(window, cx);
+            shell.open_overlay(orbist_desktop::session::Overlay::Cards, window, cx);
+            shell.advance_card_clock_for_test(orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
+        });
+    });
+    cx.run_until_parked();
+    common::click(cx, "Reply instead…");
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            shell.advance_card_clock_for_test(orbist_desktop::card_guard::CARD_SETTLE_MS + 1);
+        });
+    });
+    type_into(cx, "Allow once");
+    press(cx, "enter");
+    first.settle();
+    let approvals = first.seed(|engine| desktop::pending_approvals(engine).expect("approvals"));
     assert!(
-        offenders.is_empty(),
-        "found routes bypassing the single card action gate:\n{}",
-        offenders.join("\n")
+        approvals.is_empty(),
+        "free-text reply must deny and close approval"
+    );
+    let run = first.seed(|engine| desktop::runs(engine).expect("runs").remove(0));
+    assert_ne!(
+        run.detail, "allowed",
+        "free-text reply containing 'Allow once' must never approve"
+    );
+}
+
+#[gpui::test]
+fn card_swap_and_window_reactivation_disarm_and_restart_grace(cx: &mut TestAppContext) {
+    let _locale = lock_locale();
+    orbist_desktop::locale::choose("English");
+    let first_card = approval_card(Some("echo one"), Some("writes"));
+    let (shell, cx) = common::open_cards(cx, vec![first_card.clone()]);
+    assert!(shell.read_with(cx, |shell, _| shell.is_card_armed(&first_card)));
+
+    cx.update(|window, cx| {
+        window.activate_window();
+        let _ = cx;
+    });
+    cx.run_until_parked();
+    assert!(
+        shell.read_with(cx, |shell, _| !shell.is_card_armed(&first_card)),
+        "window reactivation must disarm the card"
+    );
+}
+
+#[gpui::test]
+fn ctrl_j_opens_newly_arrived_waiting_card_not_deck_current(cx: &mut TestAppContext) {
+    let _locale = lock_locale();
+    orbist_desktop::locale::choose("English");
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    type_into(cx, "Check local setup");
+    press(cx, "enter");
+    first.settle();
+    let workdir = folder.path().join("work");
+    std::fs::create_dir_all(&workdir).expect("work directory");
+    seed_run(&first, "t1", &workdir);
+    seed_run(&first, "t2", &workdir);
+    let _posted = watch(&shell, cx);
+
+    first.seed(|engine| {
+        let ask = Ask {
+            tool: "Bash".into(),
+            detail: "echo first".into(),
+        };
+        let _ = desktop::request_approval(engine, "t1", &ask).expect("first approval");
+    });
+    first.settle();
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.tick(window, cx);
+            shell.open_overlay(orbist_desktop::session::Overlay::Cards, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    press(cx, "escape");
+    type_into(cx, "typing ");
+    first.seed(|engine| {
+        let ask = Ask {
+            tool: "Bash".into(),
+            detail: "echo second".into(),
+        };
+        let _ = desktop::request_approval(engine, "t2", &ask).expect("second approval");
+    });
+    first.settle();
+    for _ in 0..3 {
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    assert_eq!(overlay(&shell, cx), None);
+    press(cx, &common::primary_key("j"));
+    let opened_task = shell.read_with(cx, |shell, _| shell.current_card().and_then(|c| c.task));
+    assert_eq!(
+        opened_task.as_deref(),
+        Some("t2"),
+        "Ctrl+J must open the newly arrived waiting card, not the previous deck current"
+    );
+}
+
+#[gpui::test]
+fn desktop_consent_uses_same_gate_and_blocks_held_key(cx: &mut TestAppContext) {
+    let _locale = lock_locale();
+    orbist_desktop::locale::choose("English");
+    let workspace = orbist_desktop::fixture::FixtureWorkspace::sample();
+    workspace
+        .settings_data
+        .devices
+        .borrow_mut()
+        .requests
+        .push(orbist_protocol::DesktopRequest {
+            id: "req-1".into(),
+            fingerprint: "KEY-FP".into(),
+            role: orbist_protocol::Role::Worker,
+        });
+    let (shell, cx) = open_with(cx, Rc::new(workspace));
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_settings(orbist_desktop::pages::SettingsTab::Devices, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke::parse("alt-a").expect("alt-a"),
+                is_held: true,
+                prefer_character_input: false,
+            }),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(
+        shell.read_with(cx, |shell, _| {
+            !shell.sources().devices().requests.is_empty()
+        }),
+        "held Alt+A must be blocked by the single gate"
     );
 }

@@ -23,6 +23,7 @@ gpui = { package = "gpui-pre", version = "=0.3.16" }
 gpui-component = "0.13"
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["font-kit", "wayland", "x11"] }
 orbist-domain = { path = "../domain" }
+orbist-policy = { path = "../policy" }
 orbist-trace = { path = "../trace" }
 orbist-engine = { path = "../engine" }
 orbist-headless = { path = "../headless" }
@@ -50,7 +51,6 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 flate2 = "1"
 minisign = "0.11"
 tar = "0.4"
-orbist-policy = { path = "../policy" }
 base64 = "0.22"
 tiny_http = "0.12"
 orbist-headless = { path = "../headless", features = ["testing"] }

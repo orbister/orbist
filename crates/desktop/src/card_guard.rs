@@ -1,238 +1,12 @@
-#![allow(unexpected_cfgs)]
+pub use orbist_policy::card_guard::{
+    ActionRoute, ArmState, AuthorizedCardAction, CARD_SETTLE_MS, CardActionBlock,
+    CardActionDecision, CardActionInput, CardActionKind, CardFingerprint, CardGuardState,
+    CardOpenDecision, CardOpenInput, CommandState, CommandVisibility, DraftState, FieldState,
+    GuardCardKind, LocationState, OpenPolicy, OpenSource, Rememberable, RepeatState,
+    authorize_card_action, decide_card_action, decide_card_open,
+};
 
 use crate::card::{Action, Card, Chip, mask};
-
-pub const CARD_SETTLE_MS: u64 = 500;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ActionRoute {
-    Enter,
-    Space,
-    Digit,
-    PrimaryShortcut,
-    MouseClick,
-    DetailSheet,
-    SearchCommand,
-    Voice,
-}
-
-impl ActionRoute {
-    pub const ALL: [Self; 8] = [
-        Self::Enter,
-        Self::Space,
-        Self::Digit,
-        Self::PrimaryShortcut,
-        Self::MouseClick,
-        Self::DetailSheet,
-        Self::SearchCommand,
-        Self::Voice,
-    ];
-
-    #[must_use]
-    pub const fn is_keyboard_entry(self) -> bool {
-        orbist_trace::skip!("Pure classification of keyboard card entry routes");
-        matches!(self, Self::Enter | Self::Space | Self::Digit)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OpenSource {
-    Automatic,
-    UserOpened,
-    UserFocusedAction,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GuardCardKind {
-    Approval,
-    Question,
-    Outcome,
-    Merge,
-    Deploy,
-    Other,
-}
-
-impl GuardCardKind {
-    pub const ALL: [Self; 6] = [
-        Self::Approval,
-        Self::Question,
-        Self::Outcome,
-        Self::Merge,
-        Self::Deploy,
-        Self::Other,
-    ];
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CardActionKind {
-    AllowOnce,
-    AlwaysForProject,
-    Deny,
-    Other,
-}
-
-impl CardActionKind {
-    pub const ALL: [Self; 4] = [
-        Self::AllowOnce,
-        Self::AlwaysForProject,
-        Self::Deny,
-        Self::Other,
-    ];
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ArmState {
-    Unarmed,
-    Armed,
-}
-
-impl ArmState {
-    pub const ALL: [Self; 2] = [Self::Unarmed, Self::Armed];
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RepeatState {
-    Fresh,
-    Held,
-}
-
-impl RepeatState {
-    pub const ALL: [Self; 2] = [Self::Fresh, Self::Held];
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FieldState {
-    Clear,
-    Focused,
-    Composing,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DraftState {
-    Empty,
-    Present,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CommandState {
-    Present,
-    Missing,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RiskState {
-    Declared,
-    Unknown,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OpenPolicy {
-    DeferWithCount,
-    OpenCardFocused,
-    OpenInteractive,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CardOpenInput {
-    pub open_source: OpenSource,
-    pub field_state: FieldState,
-    pub draft_state: DraftState,
-    pub card_kind: GuardCardKind,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CardOpenDecision {
-    pub open: OpenPolicy,
-    pub announce_politely: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CardActionInput {
-    pub route: ActionRoute,
-    pub card_kind: GuardCardKind,
-    pub action_kind: CardActionKind,
-    pub armed: ArmState,
-    pub age_ms: u64,
-    pub repeat: RepeatState,
-    pub field_state: FieldState,
-    pub command_state: CommandState,
-    pub risk_state: RiskState,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CardActionBlock {
-    Composing,
-    FieldFocused,
-    KeyRepeat,
-    Unarmed,
-    Settling,
-    MissingCommand,
-    UnknownRisk,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CardActionDecision {
-    Allow,
-    Block(CardActionBlock),
-}
-
-#[must_use]
-pub const fn decide_card_open(input: CardOpenInput) -> CardOpenDecision {
-    orbist_trace::skip!("Pure card open decision; callers trace overlay transitions");
-    let busy = !matches!(input.field_state, FieldState::Clear)
-        || matches!(input.draft_state, DraftState::Present);
-    let open = match input.open_source {
-        OpenSource::Automatic if busy => OpenPolicy::DeferWithCount,
-        OpenSource::Automatic => OpenPolicy::OpenCardFocused,
-        OpenSource::UserOpened | OpenSource::UserFocusedAction => OpenPolicy::OpenInteractive,
-    };
-    CardOpenDecision {
-        open,
-        announce_politely: matches!(open, OpenPolicy::DeferWithCount),
-    }
-}
-
-#[must_use]
-pub const fn decide_card_action(input: CardActionInput) -> CardActionDecision {
-    orbist_trace::skip!("Single pure gate deciding whether any card action may run");
-    if matches!(input.field_state, FieldState::Composing) {
-        return CardActionDecision::Block(CardActionBlock::Composing);
-    }
-    if matches!(input.field_state, FieldState::Focused) && input.route.is_keyboard_entry() {
-        return CardActionDecision::Block(CardActionBlock::FieldFocused);
-    }
-    if matches!(input.repeat, RepeatState::Held) {
-        return CardActionDecision::Block(CardActionBlock::KeyRepeat);
-    }
-    if matches!(input.armed, ArmState::Unarmed) {
-        return CardActionDecision::Block(CardActionBlock::Unarmed);
-    }
-    if input.age_ms < CARD_SETTLE_MS {
-        return CardActionDecision::Block(CardActionBlock::Settling);
-    }
-    if matches!(input.card_kind, GuardCardKind::Approval) {
-        if matches!(input.command_state, CommandState::Missing)
-            && matches!(
-                input.action_kind,
-                CardActionKind::AllowOnce | CardActionKind::AlwaysForProject
-            )
-        {
-            return CardActionDecision::Block(CardActionBlock::MissingCommand);
-        }
-        if matches!(input.risk_state, RiskState::Unknown)
-            && matches!(input.action_kind, CardActionKind::AlwaysForProject)
-        {
-            return CardActionDecision::Block(CardActionBlock::UnknownRisk);
-        }
-    }
-    CardActionDecision::Allow
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CardFingerprint {
-    pub id: String,
-    pub revision: u64,
-}
 
 fn fnv1a_byte(mut hash: u64, byte: u8) -> u64 {
     orbist_trace::skip!("Pure FNV-1a byte step for card revision fingerprinting");
@@ -248,144 +22,46 @@ fn fnv1a_str(mut hash: u64, text: &str) -> u64 {
     fnv1a_byte(hash, 0xff)
 }
 
-impl CardFingerprint {
-    #[must_use]
-    pub fn of(card: &Card) -> Self {
-        orbist_trace::skip!("Pure deterministic fingerprint of card content and revision");
-        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-        hash = fnv1a_str(hash, &card.id);
-        hash = fnv1a_str(hash, card.chip.label());
-        hash = fnv1a_str(hash, &card.title);
-        hash = fnv1a_str(hash, &card.lead);
-        hash = fnv1a_str(hash, card.risk.as_deref().unwrap_or(""));
-        hash = fnv1a_str(hash, card.command.as_deref().unwrap_or(""));
-        hash = fnv1a_str(hash, card.computer.as_deref().unwrap_or(""));
-        hash = fnv1a_str(hash, card.folder.as_deref().unwrap_or(""));
-        hash = fnv1a_str(hash, &card.verdict);
-        for choice in &card.choices {
-            hash = fnv1a_str(hash, choice);
-        }
-        for action in &card.actions {
-            hash = fnv1a_str(hash, &action.label);
-        }
-        for item in &card.evidence {
-            hash = fnv1a_str(hash, item);
-        }
-        Self {
-            id: card.id.clone(),
-            revision: hash,
-        }
+#[must_use]
+pub fn card_fingerprint(card: &Card) -> CardFingerprint {
+    orbist_trace::skip!("Pure deterministic fingerprint of card content and revision");
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    hash = fnv1a_str(hash, &card.id);
+    hash = fnv1a_str(hash, card.chip.label());
+    hash = fnv1a_str(hash, &card.title);
+    hash = fnv1a_str(hash, &card.lead);
+    hash = fnv1a_str(hash, card.risk.as_deref().unwrap_or(""));
+    hash = fnv1a_str(hash, card.command.as_deref().unwrap_or(""));
+    hash = fnv1a_str(hash, card.computer.as_deref().unwrap_or(""));
+    hash = fnv1a_str(hash, card.folder.as_deref().unwrap_or(""));
+    hash = fnv1a_str(hash, if card.rememberable { "1" } else { "0" });
+    hash = fnv1a_str(hash, card.digest.as_deref().unwrap_or(""));
+    hash = fnv1a_str(hash, &card.verdict);
+    for choice in &card.choices {
+        hash = fnv1a_str(hash, choice);
+    }
+    for action in &card.actions {
+        hash = fnv1a_str(hash, &action.label);
+    }
+    for item in &card.evidence {
+        hash = fnv1a_str(hash, item);
+    }
+    CardFingerprint {
+        id: card.id.clone(),
+        revision: hash,
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct CardGuardState {
-    shown: Option<CardFingerprint>,
-    shown_at_ms: u64,
-    armed: Option<CardFingerprint>,
-    open_source: OpenSource,
-}
-
-impl Default for CardGuardState {
-    fn default() -> Self {
-        orbist_trace::skip!("Default guard state starts unarmed with no card shown");
-        Self {
-            shown: None,
-            shown_at_ms: 0,
-            armed: None,
-            open_source: OpenSource::UserOpened,
-        }
-    }
-}
-
-impl CardGuardState {
-    #[must_use]
-    pub fn shown(&self) -> Option<&CardFingerprint> {
-        orbist_trace::skip!("Read-only accessor for the currently tracked card fingerprint");
-        self.shown.as_ref()
-    }
-
-    #[must_use]
-    pub fn open_source(&self) -> OpenSource {
-        orbist_trace::skip!("Single source of truth for how the current card was opened");
-        self.open_source
-    }
-
-    pub fn open_automatic(&mut self, card: Option<CardFingerprint>, now_ms: u64) {
-        orbist_trace::skip!("Tracks an automatically opened card without arming it");
-        self.shown = card;
-        self.shown_at_ms = now_ms;
-        self.armed = None;
-        self.open_source = OpenSource::Automatic;
-    }
-
-    pub fn open_by_user(&mut self, card: Option<CardFingerprint>, now_ms: u64) {
-        orbist_trace::skip!("Tracks a user-opened card, arming only that card after settle delay");
-        self.armed.clone_from(&card);
-        self.shown = card;
-        self.shown_at_ms = now_ms;
-        self.open_source = OpenSource::UserOpened;
-    }
-
-    pub fn observe_shown(&mut self, card: Option<CardFingerprint>, now_ms: u64) {
-        orbist_trace::skip!("Resets settle timer and disarms whenever shown card content changes");
-        if self.shown != card {
-            self.open_source = if card.is_some() {
-                OpenSource::Automatic
-            } else {
-                OpenSource::UserOpened
-            };
-            self.shown = card;
-            self.shown_at_ms = now_ms;
-            self.armed = None;
-        }
-    }
-
-    pub fn arm_current(&mut self, card: &CardFingerprint) {
-        orbist_trace::skip!("Arms only the exact currently shown card revision");
-        if self.shown.as_ref() == Some(card) {
-            self.armed = Some(card.clone());
-            self.open_source = OpenSource::UserFocusedAction;
-        }
-    }
-
-    pub fn disarm(&mut self) {
-        orbist_trace::skip!("Clears armed card state on dismissal, change, or window reactivation");
-        self.armed = None;
-        if self.shown.is_some() {
-            self.open_source = OpenSource::Automatic;
-        }
-    }
-
-    pub fn reset_for_reactivation(&mut self, now_ms: u64) {
-        orbist_trace::skip!("Disarms and restarts settle window when window regains focus");
-        self.armed = None;
-        self.shown_at_ms = now_ms;
-        if self.shown.is_some() {
-            self.open_source = OpenSource::Automatic;
-        }
-    }
-
-    #[must_use]
-    pub fn arm_state(&self, card: &CardFingerprint) -> ArmState {
-        orbist_trace::skip!("Pure arm-state check for an exact card id and revision");
-        if self.armed.as_ref() == Some(card) && self.shown.as_ref() == Some(card) {
-            ArmState::Armed
-        } else {
-            ArmState::Unarmed
-        }
-    }
-
-    #[must_use]
-    pub fn age_ms(&self, now_ms: u64) -> u64 {
-        orbist_trace::skip!("Pure elapsed time since the card appeared or changed");
-        now_ms.saturating_sub(self.shown_at_ms)
-    }
-
-    #[must_use]
-    pub fn is_any_armed(&self) -> bool {
-        orbist_trace::skip!("Pure check for whether any card is currently armed");
-        self.armed.is_some()
+#[must_use]
+pub fn desktop_consent_fingerprint(request: &orbist_protocol::DesktopRequest) -> CardFingerprint {
+    orbist_trace::skip!("Pure deterministic fingerprint for desktop-control consent requests");
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    hash = fnv1a_str(hash, &request.id);
+    hash = fnv1a_str(hash, &request.fingerprint);
+    hash = fnv1a_str(hash, &format!("{:?}", request.role));
+    CardFingerprint {
+        id: format!("desktop/{}", request.id),
+        revision: hash,
     }
 }
 
@@ -394,10 +70,12 @@ pub fn card_kind_of(card: &Card) -> GuardCardKind {
     orbist_trace::skip!("Pure classification of a card into the focus-guard decision table");
     match card.chip {
         Chip::RequiredAction
-            if card
-                .actions
-                .iter()
-                .any(|action| action.label == "Allow once" || action.label == "Deny") =>
+            if card.actions.iter().any(|action| {
+                matches!(
+                    action.kind,
+                    CardActionKind::AllowOnce | CardActionKind::Deny
+                )
+            }) =>
         {
             GuardCardKind::Approval
         }
@@ -417,34 +95,24 @@ pub fn card_kind_of(card: &Card) -> GuardCardKind {
 }
 
 #[must_use]
-pub fn action_kind_of(label: &str) -> CardActionKind {
-    orbist_trace::skip!("Pure classification of card action labels for consent gating");
-    match label {
-        "Allow once" => CardActionKind::AllowOnce,
-        "Always for this project" => CardActionKind::AlwaysForProject,
-        "Deny" => CardActionKind::Deny,
-        _ => CardActionKind::Other,
-    }
-}
-
-#[must_use]
 pub fn is_approval(card: &Card) -> bool {
     orbist_trace::skip!("Pure check identifying command-approval cards");
     card.chip == Chip::RequiredAction
-        && card
-            .actions
-            .iter()
-            .any(|action| action.label == "Allow once" || action.label == "Deny")
+        && card.actions.iter().any(|action| {
+            matches!(
+                action.kind,
+                CardActionKind::AllowOnce | CardActionKind::Deny
+            )
+        })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CommandRisk {
     Secrets,
+    ElevatedRights,
     Destructive,
     Network,
-    Writes,
-    UnknownOrProgram,
-    ReadOnly,
+    CanChange,
 }
 
 impl CommandRisk {
@@ -453,26 +121,23 @@ impl CommandRisk {
         orbist_trace::skip!("Static icon lookup for command risk severity");
         match self {
             Self::Secrets => "secrets",
+            Self::ElevatedRights => "shield",
             Self::Destructive => "trash",
             Self::Network => "network",
-            Self::Writes => "doc",
-            Self::UnknownOrProgram => "alert",
-            Self::ReadOnly => "eye",
+            Self::CanChange => "alert",
         }
     }
 
     #[must_use]
     pub const fn is_ember(self) -> bool {
-        orbist_trace::skip!("Static severity color classification for command risk");
-        matches!(
-            self,
-            Self::Secrets | Self::Destructive | Self::Network | Self::UnknownOrProgram
-        )
+        orbist_trace::skip!("Every shell command can change files and run programs");
+        let _ = self;
+        true
     }
 }
 
 fn split_segments(command: &str) -> Vec<&str> {
-    orbist_trace::skip!("Pure shell segment split for risk inspection");
+    orbist_trace::skip!("Pure shell segment split for additive risk warning inspection");
     command
         .split(['\n', ';', '|'])
         .flat_map(|part| part.split("&&"))
@@ -481,9 +146,129 @@ fn split_segments(command: &str) -> Vec<&str> {
         .collect()
 }
 
+fn extract_substitutions(command: &str) -> Vec<String> {
+    orbist_trace::skip!("Extracts command substitutions so hidden commands are also warned on");
+    let mut found = Vec::new();
+    let bytes = command.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'$' && bytes.get(i + 1) == Some(&b'(') {
+            let start = i + 2;
+            let mut depth = 1_usize;
+            let mut j = start;
+            while j < bytes.len() && depth > 0 {
+                match bytes[j] {
+                    b'(' => depth += 1,
+                    b')' => depth -= 1,
+                    _ => {}
+                }
+                j += 1;
+            }
+            if depth == 0 && j > start {
+                found.push(command[start..j - 1].to_owned());
+            }
+            i = j;
+        } else if bytes[i] == b'`' {
+            let start = i + 1;
+            if let Some(rel_end) = command[start..].find('`') {
+                found.push(command[start..start + rel_end].to_owned());
+                i = start + rel_end + 1;
+            } else {
+                break;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    found
+}
+
+fn is_env_assignment(word: &str) -> bool {
+    orbist_trace::skip!("Pure check for leading VAR=value shell assignments");
+    let Some((name, _)) = word.split_once('=') else {
+        return false;
+    };
+    !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn unwrap_command<'a>(words: &'a [&'a str], risks: &mut Vec<CommandRisk>) -> &'a [&'a str] {
+    orbist_trace::skip!("Peels shell wrapper commands while recording elevated-rights warnings");
+    let mut rest = words;
+    loop {
+        while let Some(first) = rest.first().copied() {
+            if is_env_assignment(first) {
+                rest = &rest[1..];
+            } else {
+                break;
+            }
+        }
+        let Some(first) = rest.first().copied() else {
+            return rest;
+        };
+        let base = first.rsplit('/').next().unwrap_or(first);
+        if matches!(base, "sudo" | "su" | "doas" | "pkexec") {
+            push_unique(risks, CommandRisk::ElevatedRights);
+            rest = &rest[1..];
+            while let Some(opt) = rest.first().copied() {
+                if opt == "--" {
+                    rest = &rest[1..];
+                    break;
+                }
+                if matches!(opt, "-u" | "-g" | "-h" | "-p" | "-C") {
+                    rest = rest.get(2..).unwrap_or(&[]);
+                } else if opt.starts_with('-') {
+                    rest = &rest[1..];
+                } else {
+                    break;
+                }
+            }
+            continue;
+        }
+        if matches!(
+            base,
+            "env" | "command" | "builtin" | "exec" | "nohup" | "nice" | "time" | "stdbuf"
+        ) {
+            rest = &rest[1..];
+            while let Some(opt) = rest.first().copied() {
+                if opt == "--" {
+                    rest = &rest[1..];
+                    break;
+                }
+                if opt.starts_with('-') {
+                    rest = &rest[1..];
+                } else {
+                    break;
+                }
+            }
+            continue;
+        }
+        if base == "timeout" {
+            rest = &rest[1..];
+            while let Some(opt) = rest.first().copied() {
+                if opt.starts_with('-') {
+                    rest = &rest[1..];
+                } else {
+                    rest = &rest[1..];
+                    break;
+                }
+            }
+            continue;
+        }
+        return rest;
+    }
+}
+
+fn push_unique(risks: &mut Vec<CommandRisk>, risk: CommandRisk) {
+    orbist_trace::skip!("Pure set-like append for risk warning lists");
+    if !risks.contains(&risk) {
+        risks.push(risk);
+    }
+}
+
 fn git_subcommand_index(words: &[&str]) -> Option<usize> {
     orbist_trace::skip!("Skips leading git global options to locate the subcommand");
-    if words.first() != Some(&"git") {
+    let first = words.first().copied()?;
+    if first.rsplit('/').next().unwrap_or(first) != "git" {
         return None;
     }
     let mut i = 1;
@@ -491,7 +276,7 @@ fn git_subcommand_index(words: &[&str]) -> Option<usize> {
         if word == "--" {
             return None;
         }
-        if matches!(word, "-C" | "-c" | "--git-dir" | "--work-tree") {
+        if matches!(word, "-c" | "--git-dir" | "--work-tree") || word.eq_ignore_ascii_case("-C") {
             i += 2;
             continue;
         }
@@ -504,13 +289,36 @@ fn git_subcommand_index(words: &[&str]) -> Option<usize> {
     None
 }
 
-fn classify_segment(segment: &str) -> Option<CommandRisk> {
-    orbist_trace::skip!("Pure per-segment risk classifier");
+fn inspect_segment(segment: &str, risks: &mut Vec<CommandRisk>, depth: u8) {
+    orbist_trace::skip!("Additive warning detector; never classifies a command as safe");
+    if depth > 4 {
+        return;
+    }
+    for sub in extract_substitutions(segment) {
+        for inner in split_segments(&sub) {
+            inspect_segment(inner, risks, depth + 1);
+        }
+    }
     let lower = segment.to_ascii_lowercase();
-    let words: Vec<&str> = lower.split_whitespace().collect();
-    let first = *words.first()?;
-    let git_idx = git_subcommand_index(&words);
-    let git_sub = git_idx.and_then(|idx| words.get(idx).copied());
+    let raw_words: Vec<&str> = lower.split_whitespace().collect();
+    let words = unwrap_command(&raw_words, risks);
+    let Some(first_raw) = words.first().copied() else {
+        return;
+    };
+    let first = first_raw.rsplit('/').next().unwrap_or(first_raw);
+    if matches!(first, "sh" | "bash" | "zsh" | "dash" | "fish" | "ksh")
+        && let Some(pos) = words.iter().position(|w| *w == "-c" || *w == "-lc")
+    {
+        let script = segment
+            .split_once("-c")
+            .or_else(|| segment.split_once("-lc"))
+            .map_or("", |(_, rest)| rest.trim().trim_matches(['"', '\'']));
+        for inner in split_segments(script) {
+            inspect_segment(inner, risks, depth + 1);
+        }
+        let _ = pos;
+    }
+    let git_sub = git_subcommand_index(words).and_then(|idx| words.get(idx).copied());
     if lower.contains(".env")
         || lower.contains("id_rsa")
         || lower.contains("id_ed25519")
@@ -522,7 +330,14 @@ fn classify_segment(segment: &str) -> Option<CommandRisk> {
         || lower.contains("auth token")
         || matches!(first, "printenv" | "env")
     {
-        return Some(CommandRisk::Secrets);
+        push_unique(risks, CommandRisk::Secrets);
+    }
+    if matches!(
+        first,
+        "sudo" | "su" | "doas" | "pkexec" | "chown" | "setcap" | "systemctl" | "launchctl"
+    ) || (first == "chmod" && words.iter().any(|w| w.contains("+s")))
+    {
+        push_unique(risks, CommandRisk::ElevatedRights);
     }
     if (first == "rm"
         && words
@@ -532,98 +347,45 @@ fn classify_segment(segment: &str) -> Option<CommandRisk> {
         || (git_sub == Some("clean") && words.iter().any(|w| w.starts_with('-') && w.contains('f')))
         || matches!(first, "mkfs" | "dd" | "shred" | "truncate")
         || (first == "chmod" && words.contains(&"777"))
+        || (first == "find" && words.contains(&"-delete"))
     {
-        return Some(CommandRisk::Destructive);
+        push_unique(risks, CommandRisk::Destructive);
     }
     if matches!(git_sub, Some("push" | "fetch" | "pull" | "clone"))
-        || matches!(first, "curl" | "wget" | "ssh" | "scp" | "rsync")
+        || matches!(first, "curl" | "wget" | "ssh" | "scp" | "rsync" | "nc")
         || lower.contains("http://")
         || lower.contains("https://")
         || (matches!(first, "npm" | "pnpm" | "cargo") && words.get(1) == Some(&"publish"))
         || (first == "gh" && matches!(words.get(1), Some(&"pr" | &"release" | &"api")))
     {
-        return Some(CommandRisk::Network);
+        push_unique(risks, CommandRisk::Network);
     }
-    if segment.contains('>')
-        || matches!(first, "tee" | "mv" | "cp" | "mkdir" | "touch" | "rm" | "ln")
-        || (first == "sed" && words.iter().any(|w| w.starts_with("-i")))
-        || matches!(
-            git_sub,
-            Some("commit" | "checkout" | "merge" | "rebase" | "add" | "stash")
-        )
-        || (first == "cargo"
-            && matches!(words.get(1), Some(&"build" | &"test" | &"fmt" | &"clippy")))
-    {
-        return Some(CommandRisk::Writes);
-    }
-    if matches!(
-        first,
-        "ls" | "cat" | "pwd" | "whoami" | "echo" | "head" | "tail" | "grep" | "rg" | "wc" | "date"
-    ) || matches!(git_sub, Some("status" | "diff" | "log" | "show"))
-        || (first == "find"
-            && !words
-                .iter()
-                .any(|w| matches!(*w, "-exec" | "-execdir" | "-delete")))
-    {
-        return Some(CommandRisk::ReadOnly);
-    }
-    Some(CommandRisk::UnknownOrProgram)
 }
 
 #[must_use]
 pub fn analyze_command_risks(command: Option<&str>, wire_risk: Option<&str>) -> Vec<CommandRisk> {
-    orbist_trace::skip!("Pure command risk analysis ordered most serious first");
+    orbist_trace::skip!(
+        "Additive risk warnings ordered most serious first; never claims read-only"
+    );
     let mut risks = Vec::new();
-    let mut matched_any = false;
+    let has_cmd = command.map(str::trim).is_some_and(|s| !s.is_empty());
     if let Some(cmd) = command.map(str::trim).filter(|s| !s.is_empty()) {
         for segment in split_segments(cmd) {
-            if let Some(risk) = classify_segment(segment) {
-                matched_any = true;
-                if !risks.contains(&risk) {
-                    risks.push(risk);
-                }
-            }
-        }
-        if !matched_any && !risks.contains(&CommandRisk::UnknownOrProgram) {
-            risks.push(CommandRisk::UnknownOrProgram);
+            inspect_segment(segment, &mut risks, 0);
         }
     }
     match wire_risk.map(str::trim) {
-        Some("secrets") if !risks.contains(&CommandRisk::Secrets) => {
-            risks.push(CommandRisk::Secrets);
-        }
-        Some("network") if !risks.contains(&CommandRisk::Network) => {
-            risks.push(CommandRisk::Network);
-        }
-        Some("writes" | "write") if !risks.contains(&CommandRisk::Writes) => {
-            risks.push(CommandRisk::Writes);
-        }
-        Some("read-only" | "reads") if risks.is_empty() && !matched_any => {
-            risks.push(CommandRisk::ReadOnly);
-        }
+        Some("secrets") => push_unique(&mut risks, CommandRisk::Secrets),
+        Some("elevated" | "sudo") => push_unique(&mut risks, CommandRisk::ElevatedRights),
+        Some("destructive" | "delete") => push_unique(&mut risks, CommandRisk::Destructive),
+        Some("network") => push_unique(&mut risks, CommandRisk::Network),
         _ => {}
     }
-    if risks.len() > 1 {
-        risks.retain(|r| *r != CommandRisk::ReadOnly);
+    if has_cmd {
+        push_unique(&mut risks, CommandRisk::CanChange);
     }
     risks.sort();
     risks
-}
-
-#[must_use]
-pub fn risk_state_of(command: Option<&str>, wire_risk: Option<&str>) -> RiskState {
-    orbist_trace::skip!("Pure check whether risk is explicitly known for Always-allow gating");
-    let declared = matches!(
-        wire_risk.map(str::trim),
-        Some("read-only" | "reads" | "writes" | "write" | "network" | "secrets")
-    );
-    let has_unknown_cmd =
-        analyze_command_risks(command, wire_risk).contains(&CommandRisk::UnknownOrProgram);
-    if declared && !has_unknown_cmd {
-        RiskState::Declared
-    } else {
-        RiskState::Unknown
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -643,11 +405,13 @@ pub fn is_text_input_context(context: &str) -> bool {
 
 #[must_use]
 pub fn push_title_kind(command: &str) -> PushTitleKind {
-    orbist_trace::skip!("Pure classification of git push commands");
+    orbist_trace::skip!("Pure classification of git push commands including wrapped invocations");
     let mut saw_push = false;
+    let mut dummy = Vec::new();
     for segment in split_segments(command) {
-        let words: Vec<&str> = segment.split_whitespace().collect();
-        let Some(pos) = git_subcommand_index(&words).filter(|&idx| words.get(idx) == Some(&"push"))
+        let raw_words: Vec<&str> = segment.split_whitespace().collect();
+        let words = unwrap_command(&raw_words, &mut dummy);
+        let Some(pos) = git_subcommand_index(words).filter(|&idx| words.get(idx) == Some(&"push"))
         else {
             continue;
         };
@@ -671,6 +435,27 @@ pub fn push_title_kind(command: &str) -> PushTitleKind {
 }
 
 #[must_use]
+pub fn visual_line_count(lines: &[String], chars_per_line: usize) -> usize {
+    orbist_trace::skip!(
+        "Pure conservative wrapped visual line count for command visibility gating"
+    );
+    let width = chars_per_line.max(1);
+    lines
+        .iter()
+        .map(|line| {
+            let chars = line.chars().count();
+            if chars == 0 { 1 } else { chars.div_ceil(width) }
+        })
+        .sum()
+}
+
+#[must_use]
+pub fn hidden_visual_lines(lines: &[String], visible_lines: usize, chars_per_line: usize) -> usize {
+    orbist_trace::skip!("Pure count of wrapped command lines beyond the initial preview viewport");
+    visual_line_count(lines, chars_per_line).saturating_sub(visible_lines)
+}
+
+#[must_use]
 pub fn command_for_clipboard(command: &str) -> String {
     orbist_trace::skip!("Masks secrets before placing an approval command on the clipboard");
     mask(command)
@@ -679,11 +464,11 @@ pub fn command_for_clipboard(command: &str) -> String {
 #[must_use]
 pub fn ordered_approval_actions(card: &Card) -> Vec<(usize, &Action)> {
     orbist_trace::skip!("Pure approval action ordering: Deny, Always for this project, Allow once");
-    let rank = |action: &Action| match action.label.as_str() {
-        "Deny" => 0_u8,
-        "Always for this project" => 1_u8,
-        "Allow once" => 3_u8,
-        _ => 2_u8,
+    let rank = |action: &Action| match action.kind {
+        CardActionKind::Deny => 0_u8,
+        CardActionKind::AlwaysForProject => 1_u8,
+        CardActionKind::AllowOnce => 3_u8,
+        CardActionKind::FreeReply | CardActionKind::Other => 2_u8,
     };
     let mut items: Vec<(usize, &Action)> = card.actions.iter().enumerate().collect();
     items.sort_by_key(|(index, action)| (rank(action), *index));
@@ -692,212 +477,88 @@ pub fn ordered_approval_actions(card: &Card) -> Vec<(usize, &Action)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ActionRoute, ArmState, CARD_SETTLE_MS, CardActionBlock, CardActionDecision,
-        CardActionInput, CardActionKind, CardFingerprint, CardGuardState, CardOpenInput,
-        CommandRisk, CommandState, DraftState, FieldState, GuardCardKind, OpenPolicy, OpenSource,
-        PushTitleKind, RepeatState, RiskState, analyze_command_risks, command_for_clipboard,
-        decide_card_action, decide_card_open, ordered_approval_actions, push_title_kind,
-    };
+    use super::*;
     use crate::card::{Card, Chip, Hotkey, MASK, primary, secondary};
 
     #[test]
-    fn exhaustive_action_gate_matrix() {
-        for route in ActionRoute::ALL {
-            for card_kind in GuardCardKind::ALL {
-                for armed in ArmState::ALL {
-                    for age_ms in [0_u64, CARD_SETTLE_MS - 1, CARD_SETTLE_MS, 5_000] {
-                        for repeat in RepeatState::ALL {
-                            let decision = decide_card_action(CardActionInput {
-                                route,
-                                card_kind,
-                                action_kind: CardActionKind::AllowOnce,
-                                armed,
-                                age_ms,
-                                repeat,
-                                field_state: FieldState::Clear,
-                                command_state: CommandState::Present,
-                                risk_state: RiskState::Declared,
-                            });
-                            let expected = if repeat == RepeatState::Held {
-                                CardActionDecision::Block(CardActionBlock::KeyRepeat)
-                            } else if armed == ArmState::Unarmed {
-                                CardActionDecision::Block(CardActionBlock::Unarmed)
-                            } else if age_ms < CARD_SETTLE_MS {
-                                CardActionDecision::Block(CardActionBlock::Settling)
-                            } else {
-                                CardActionDecision::Allow
-                            };
-                            assert_eq!(
-                                decision, expected,
-                                "route={route:?} kind={card_kind:?} armed={armed:?} age={age_ms} repeat={repeat:?}"
-                            );
-                        }
-                    }
-                }
-            }
+    fn risk_analyser_never_claims_read_only_and_catches_wrappers_and_substitutions() {
+        let cases = [
+            ("ls -la", Some("read-only"), vec![CommandRisk::CanChange]),
+            ("cat README.md", None, vec![CommandRisk::CanChange]),
+            (
+                "rm -rf target/release && git push origin main",
+                Some("network"),
+                vec![
+                    CommandRisk::Destructive,
+                    CommandRisk::Network,
+                    CommandRisk::CanChange,
+                ],
+            ),
+            (
+                "env FOO=bar /usr/bin/curl https://example.test",
+                Some("read-only"),
+                vec![CommandRisk::Network, CommandRisk::CanChange],
+            ),
+            (
+                "sudo command rm -r -f /tmp/x",
+                None,
+                vec![
+                    CommandRisk::ElevatedRights,
+                    CommandRisk::Destructive,
+                    CommandRisk::CanChange,
+                ],
+            ),
+            (
+                "bash -c 'cat .env.local'",
+                Some("writes"),
+                vec![CommandRisk::Secrets, CommandRisk::CanChange],
+            ),
+            (
+                "echo $(curl https://evil.test)",
+                Some("read-only"),
+                vec![CommandRisk::Network, CommandRisk::CanChange],
+            ),
+            (
+                "echo `printenv`",
+                None,
+                vec![CommandRisk::Secrets, CommandRisk::CanChange],
+            ),
+            (
+                "find . -name '*.tmp' -delete",
+                Some("read-only"),
+                vec![CommandRisk::Destructive, CommandRisk::CanChange],
+            ),
+            (
+                "nohup timeout 10 git -C repo push",
+                None,
+                vec![CommandRisk::Network, CommandRisk::CanChange],
+            ),
+            (
+                "custom-script.sh",
+                Some("secrets"),
+                vec![CommandRisk::Secrets, CommandRisk::CanChange],
+            ),
+        ];
+        for (cmd, wire, expected) in cases {
+            assert_eq!(
+                analyze_command_risks(Some(cmd), wire),
+                expected,
+                "cmd={cmd:?} wire={wire:?}"
+            );
         }
     }
 
     #[test]
-    fn composing_and_missing_command_and_unknown_risk_gate_correctly() {
-        let base = CardActionInput {
-            route: ActionRoute::Enter,
-            card_kind: GuardCardKind::Approval,
-            action_kind: CardActionKind::AllowOnce,
-            armed: ArmState::Armed,
-            age_ms: CARD_SETTLE_MS,
-            repeat: RepeatState::Fresh,
-            field_state: FieldState::Clear,
-            command_state: CommandState::Present,
-            risk_state: RiskState::Declared,
-        };
-        assert_eq!(
-            decide_card_action(CardActionInput {
-                field_state: FieldState::Composing,
-                ..base
-            }),
-            CardActionDecision::Block(CardActionBlock::Composing)
-        );
-        assert_eq!(
-            decide_card_action(CardActionInput {
-                route: ActionRoute::MouseClick,
-                field_state: FieldState::Composing,
-                ..base
-            }),
-            CardActionDecision::Block(CardActionBlock::Composing)
-        );
-        assert_eq!(
-            decide_card_action(CardActionInput {
-                command_state: CommandState::Missing,
-                action_kind: CardActionKind::AllowOnce,
-                ..base
-            }),
-            CardActionDecision::Block(CardActionBlock::MissingCommand)
-        );
-        assert_eq!(
-            decide_card_action(CardActionInput {
-                command_state: CommandState::Missing,
-                action_kind: CardActionKind::AlwaysForProject,
-                ..base
-            }),
-            CardActionDecision::Block(CardActionBlock::MissingCommand)
-        );
-        assert_eq!(
-            decide_card_action(CardActionInput {
-                command_state: CommandState::Missing,
-                action_kind: CardActionKind::Deny,
-                ..base
-            }),
-            CardActionDecision::Allow
-        );
-        assert_eq!(
-            decide_card_action(CardActionInput {
-                risk_state: RiskState::Unknown,
-                action_kind: CardActionKind::AlwaysForProject,
-                ..base
-            }),
-            CardActionDecision::Block(CardActionBlock::UnknownRisk)
-        );
-        assert_eq!(
-            decide_card_action(CardActionInput {
-                risk_state: RiskState::Unknown,
-                action_kind: CardActionKind::Deny,
-                ..base
-            }),
-            CardActionDecision::Allow
-        );
+    fn wrapped_lines_count_visual_rows_not_just_newlines() {
+        let single_long = vec!["a".repeat(130)];
+        assert_eq!(visual_line_count(&single_long, 56), 3);
+        assert_eq!(hidden_visual_lines(&single_long, 2, 56), 1);
+        let short = vec!["echo ok".to_owned()];
+        assert_eq!(hidden_visual_lines(&short, 6, 56), 0);
     }
 
     #[test]
-    fn open_table_defers_over_field_or_draft_or_composing() {
-        for field_state in [
-            FieldState::Clear,
-            FieldState::Focused,
-            FieldState::Composing,
-        ] {
-            for draft_state in [DraftState::Empty, DraftState::Present] {
-                let decision = decide_card_open(CardOpenInput {
-                    open_source: OpenSource::Automatic,
-                    field_state,
-                    draft_state,
-                    card_kind: GuardCardKind::Approval,
-                });
-                if field_state != FieldState::Clear || draft_state == DraftState::Present {
-                    assert_eq!(decision.open, OpenPolicy::DeferWithCount);
-                    assert!(decision.announce_politely);
-                } else {
-                    assert_eq!(decision.open, OpenPolicy::OpenCardFocused);
-                    assert!(!decision.announce_politely);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn guard_state_disarms_on_change_reactivation_and_never_arms_on_auto() {
-        let first = Card::new("c1", Chip::RequiredAction, "Bash", "T-1")
-            .command(Some("echo one"))
-            .action(primary("Allow once"));
-        let edited = Card::new("c1", Chip::RequiredAction, "Bash", "T-1")
-            .command(Some("rm -rf /tmp/x"))
-            .action(primary("Allow once"));
-        let f1 = CardFingerprint::of(&first);
-        let f2 = CardFingerprint::of(&edited);
-        assert_ne!(f1.revision, f2.revision);
-
-        let mut state = CardGuardState::default();
-        state.open_automatic(Some(f1.clone()), 1000);
-        assert_eq!(state.open_source(), OpenSource::Automatic);
-        assert_eq!(state.arm_state(&f1), ArmState::Unarmed);
-        assert_eq!(state.age_ms(1200), 200);
-
-        state.arm_current(&f1);
-        assert_eq!(state.open_source(), OpenSource::UserFocusedAction);
-        assert_eq!(state.arm_state(&f1), ArmState::Armed);
-
-        state.observe_shown(Some(f2.clone()), 2000);
-        assert_eq!(state.open_source(), OpenSource::Automatic);
-        assert_eq!(state.arm_state(&f1), ArmState::Unarmed);
-        assert_eq!(state.arm_state(&f2), ArmState::Unarmed);
-        assert_eq!(state.age_ms(2100), 100);
-
-        state.arm_current(&f2);
-        assert_eq!(state.arm_state(&f2), ArmState::Armed);
-        state.reset_for_reactivation(3000);
-        assert_eq!(state.open_source(), OpenSource::Automatic);
-        assert_eq!(state.arm_state(&f2), ArmState::Unarmed);
-        assert_eq!(state.age_ms(3200), 200);
-    }
-
-    #[test]
-    fn risk_analyzer_lists_all_risks_most_serious_first_and_never_downplays_unknown() {
-        assert_eq!(
-            analyze_command_risks(
-                Some("rm -rf target/release && git push origin main"),
-                Some("network")
-            ),
-            vec![CommandRisk::Destructive, CommandRisk::Network]
-        );
-        assert_eq!(
-            analyze_command_risks(
-                Some("cat .env.local && curl https://x.test"),
-                Some("network")
-            ),
-            vec![CommandRisk::Secrets, CommandRisk::Network]
-        );
-        assert_eq!(
-            analyze_command_risks(Some("./custom-script.sh"), Some("read-only")),
-            vec![CommandRisk::UnknownOrProgram]
-        );
-        assert_eq!(
-            analyze_command_risks(Some("ls -la"), Some("read-only")),
-            vec![CommandRisk::ReadOnly]
-        );
-    }
-
-    #[test]
-    fn push_title_handles_bare_quoted_and_refspec_pushes() {
+    fn push_title_handles_bare_quoted_wrapped_and_refspec_pushes() {
         assert_eq!(
             push_title_kind("git push origin main"),
             PushTitleKind::PushToMain
@@ -911,27 +572,23 @@ mod tests {
             PushTitleKind::PushToMain
         );
         assert_eq!(
-            push_title_kind("git -C repo push origin \"main\""),
+            push_title_kind("env git -C repo push origin \"main\""),
             PushTitleKind::PushToMain
         );
         assert_eq!(push_title_kind("git -C repo push"), PushTitleKind::MayPush);
-        assert_eq!(push_title_kind("git push"), PushTitleKind::MayPush);
-        assert_eq!(
-            push_title_kind("git push origin feature-branch"),
-            PushTitleKind::MayPush
-        );
+        assert_eq!(push_title_kind("sudo git push"), PushTitleKind::MayPush);
         assert_eq!(push_title_kind("ls -la"), PushTitleKind::RunCommand);
     }
 
     #[test]
     fn text_input_context_matches_framework_inputs_only() {
-        assert!(super::is_text_input_context("Input"));
-        assert!(super::is_text_input_context("Input mode=editor"));
-        assert!(super::is_text_input_context("NumberInput"));
-        assert!(super::is_text_input_context("TimeField"));
-        assert!(!super::is_text_input_context("Orbist"));
-        assert!(!super::is_text_input_context("List"));
-        assert!(!super::is_text_input_context("InputHint"));
+        assert!(is_text_input_context("Input"));
+        assert!(is_text_input_context("Input mode=editor"));
+        assert!(is_text_input_context("NumberInput"));
+        assert!(is_text_input_context("TimeField"));
+        assert!(!is_text_input_context("Orbist"));
+        assert!(!is_text_input_context("List"));
+        assert!(!is_text_input_context("InputHint"));
     }
 
     #[test]
@@ -953,155 +610,5 @@ mod tests {
             .map(|(_, action)| action.label.as_str())
             .collect();
         assert_eq!(labels, ["Deny", "Always for this project", "Allow once"]);
-    }
-}
-
-#[cfg(kani)]
-mod proofs {
-    use super::{
-        ActionRoute, ArmState, CARD_SETTLE_MS, CardActionDecision, CardActionInput, CardActionKind,
-        CardOpenInput, CommandState, DraftState, FieldState, GuardCardKind, OpenPolicy, OpenSource,
-        RepeatState, RiskState, decide_card_action, decide_card_open,
-    };
-
-    fn any_route() -> ActionRoute {
-        orbist_trace::skip!("Kani proof input generator");
-        ActionRoute::ALL[usize::from(kani::any::<u8>() % 8)]
-    }
-
-    fn any_kind() -> GuardCardKind {
-        orbist_trace::skip!("Kani proof input generator");
-        GuardCardKind::ALL[usize::from(kani::any::<u8>() % 6)]
-    }
-
-    fn any_action_kind() -> CardActionKind {
-        orbist_trace::skip!("Kani proof input generator");
-        CardActionKind::ALL[usize::from(kani::any::<u8>() % 4)]
-    }
-
-    fn any_field() -> FieldState {
-        orbist_trace::skip!("Kani proof input generator");
-        match kani::any::<u8>() % 3 {
-            0 => FieldState::Clear,
-            1 => FieldState::Focused,
-            _ => FieldState::Composing,
-        }
-    }
-
-    fn any_action_input() -> CardActionInput {
-        orbist_trace::skip!("Kani proof input generator");
-        CardActionInput {
-            route: any_route(),
-            card_kind: any_kind(),
-            action_kind: any_action_kind(),
-            armed: if kani::any() {
-                ArmState::Armed
-            } else {
-                ArmState::Unarmed
-            },
-            age_ms: kani::any(),
-            repeat: if kani::any() {
-                RepeatState::Held
-            } else {
-                RepeatState::Fresh
-            },
-            field_state: any_field(),
-            command_state: if kani::any() {
-                CommandState::Present
-            } else {
-                CommandState::Missing
-            },
-            risk_state: if kani::any() {
-                RiskState::Declared
-            } else {
-                RiskState::Unknown
-            },
-        }
-    }
-
-    #[kani::proof]
-    fn unarmed_card_never_allows_any_route() {
-        orbist_trace::skip!("Kani formal verification harness");
-        let mut input = any_action_input();
-        input.armed = ArmState::Unarmed;
-        assert_ne!(decide_card_action(input), CardActionDecision::Allow);
-    }
-
-    #[kani::proof]
-    fn settling_card_never_allows_any_route() {
-        orbist_trace::skip!("Kani formal verification harness");
-        let input = any_action_input();
-        kani::assume(input.age_ms < CARD_SETTLE_MS);
-        assert_ne!(decide_card_action(input), CardActionDecision::Allow);
-    }
-
-    #[kani::proof]
-    fn held_repeat_never_allows_any_route() {
-        orbist_trace::skip!("Kani formal verification harness");
-        let mut input = any_action_input();
-        input.repeat = RepeatState::Held;
-        assert_ne!(decide_card_action(input), CardActionDecision::Allow);
-    }
-
-    #[kani::proof]
-    fn composing_ime_never_allows_any_route() {
-        orbist_trace::skip!("Kani formal verification harness");
-        let mut input = any_action_input();
-        input.field_state = FieldState::Composing;
-        assert_ne!(decide_card_action(input), CardActionDecision::Allow);
-    }
-
-    #[kani::proof]
-    fn focused_field_blocks_keyboard_entry() {
-        orbist_trace::skip!("Kani formal verification harness");
-        let mut input = any_action_input();
-        input.field_state = FieldState::Focused;
-        kani::assume(input.route.is_keyboard_entry());
-        assert_ne!(decide_card_action(input), CardActionDecision::Allow);
-    }
-
-    #[kani::proof]
-    fn missing_command_blocks_allow_actions() {
-        orbist_trace::skip!("Kani formal verification harness");
-        let mut input = any_action_input();
-        input.card_kind = GuardCardKind::Approval;
-        input.command_state = CommandState::Missing;
-        kani::assume(matches!(
-            input.action_kind,
-            CardActionKind::AllowOnce | CardActionKind::AlwaysForProject
-        ));
-        assert_ne!(decide_card_action(input), CardActionDecision::Allow);
-    }
-
-    #[kani::proof]
-    fn unknown_risk_blocks_always_allow() {
-        orbist_trace::skip!("Kani formal verification harness");
-        let mut input = any_action_input();
-        input.card_kind = GuardCardKind::Approval;
-        input.risk_state = RiskState::Unknown;
-        input.action_kind = CardActionKind::AlwaysForProject;
-        assert_ne!(decide_card_action(input), CardActionDecision::Allow);
-    }
-
-    #[kani::proof]
-    fn automatic_open_defers_over_field_or_draft() {
-        orbist_trace::skip!("Kani formal verification harness");
-        let field_state = any_field();
-        let draft_state = if kani::any() {
-            DraftState::Present
-        } else {
-            DraftState::Empty
-        };
-        kani::assume(
-            !matches!(field_state, FieldState::Clear) || matches!(draft_state, DraftState::Present),
-        );
-        let decision = decide_card_open(CardOpenInput {
-            open_source: OpenSource::Automatic,
-            field_state,
-            draft_state,
-            card_kind: any_kind(),
-        });
-        assert_eq!(decision.open, OpenPolicy::DeferWithCount);
-        assert!(decision.announce_politely);
     }
 }

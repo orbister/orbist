@@ -293,11 +293,32 @@ pub enum Hotkey {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DecisionAnswer {
+    ApproveOnce,
+    ApproveAlways,
+    Deny { message: Option<String> },
+    Choice(String),
+    Action(String),
+    FreeReply(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Action {
     pub label: String,
     pub hotkey: Hotkey,
     pub primary: bool,
     pub enabled: bool,
+    pub kind: orbist_policy::card_guard::CardActionKind,
+}
+
+fn infer_action_kind(label: &str) -> orbist_policy::card_guard::CardActionKind {
+    orbist_trace::skip!("Maps built-in card action labels to typed action kinds at construction");
+    match label {
+        "Allow once" => orbist_policy::card_guard::CardActionKind::AllowOnce,
+        "Always for this project" => orbist_policy::card_guard::CardActionKind::AlwaysForProject,
+        "Deny" => orbist_policy::card_guard::CardActionKind::Deny,
+        _ => orbist_policy::card_guard::CardActionKind::Other,
+    }
 }
 
 #[must_use]
@@ -316,21 +337,25 @@ pub fn glyph(label: &str) -> Option<&'static str> {
 
 #[must_use]
 pub fn primary(label: &str) -> Action {
+    orbist_trace::skip!("Pure primary action constructor");
     Action {
         label: label.to_owned(),
         hotkey: Hotkey::Enter,
         primary: true,
         enabled: true,
+        kind: infer_action_kind(label),
     }
 }
 
 #[must_use]
 pub fn secondary(label: &str, hotkey: Hotkey) -> Action {
+    orbist_trace::skip!("Pure secondary action constructor");
     Action {
         label: label.to_owned(),
         hotkey,
         primary: false,
         enabled: true,
+        kind: infer_action_kind(label),
     }
 }
 
@@ -370,6 +395,8 @@ pub struct Card {
     pub command: Option<String>,
     pub computer: Option<String>,
     pub folder: Option<String>,
+    pub rememberable: bool,
+    pub digest: Option<String>,
 }
 
 impl Card {
@@ -396,7 +423,23 @@ impl Card {
             command: None,
             computer: None,
             folder: None,
+            rememberable: false,
+            digest: None,
         }
+    }
+
+    #[must_use]
+    pub fn rememberable(mut self, rememberable: bool) -> Self {
+        orbist_trace::skip!("Pure builder setting whether the service allows Always");
+        self.rememberable = rememberable;
+        self
+    }
+
+    #[must_use]
+    pub fn digest(mut self, digest: Option<&str>) -> Self {
+        orbist_trace::skip!("Pure builder setting the reviewed-fields digest");
+        self.digest = digest.map(str::to_owned);
+        self
     }
 
     #[must_use]

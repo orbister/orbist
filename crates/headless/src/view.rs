@@ -191,6 +191,10 @@ fn push_mcp_cards(home: &mut Coordinator, approvals: &[Approval], cards: &mut Ve
             update: approval.id.clone(),
             risk: Some(approval.risk.clone()),
             command: Some(approval.command.clone()),
+            computer: Some(approval.computer(home)),
+            folder: (!approval.folder().is_empty()).then(|| approval.folder()),
+            rememberable: approval.rememberable && approval.current(home),
+            digest: Some(approval.digest(home)),
         });
     }
 }
@@ -562,7 +566,7 @@ fn mate(
         if let Some(question) = question {
             push_question_card(home, view, &id, &key, question)?;
         } else if let Some(approval) = approval {
-            push_approval_card(view, &id, &key, approval);
+            push_approval_card(home, view, &id, &key, approval);
         } else if matches!(status, CrewStatus::Landed | CrewStatus::Failed)
             && !cards
                 .iter()
@@ -691,14 +695,24 @@ fn push_question_card(
         task: key.to_owned(),
         kind: CardKind::Question,
         lead: question.clone(),
+        digest: Some(orbist_protocol::local::card_digest(&question, "", "", &[])),
         update: question,
         risk: None,
         command: None,
+        computer: None,
+        folder: None,
+        rememberable: false,
     });
     Ok(())
 }
 
-fn push_approval_card(view: &mut LocalView, mate: &str, key: &str, approval: &Approval) {
+fn push_approval_card(
+    home: &Coordinator,
+    view: &mut LocalView,
+    mate: &str,
+    key: &str,
+    approval: &Approval,
+) {
     orbist_trace::skip!("Read-only approval card projection during service refresh");
     view.notices.push(NoticeView {
         id: approval.id.clone(),
@@ -713,6 +727,10 @@ fn push_approval_card(view: &mut LocalView, mate: &str, key: &str, approval: &Ap
         update: approval.id.clone(),
         risk: (!approval.risk.is_empty()).then(|| approval.risk.clone()),
         command: (!approval.command.is_empty()).then(|| approval.command.clone()),
+        computer: Some(approval.computer(home)),
+        folder: (!approval.folder().is_empty()).then(|| approval.folder()),
+        rememberable: approval.rememberable,
+        digest: Some(approval.digest(home)),
     });
 }
 
@@ -739,6 +757,10 @@ fn push_outcome_card(view: &mut LocalView, mate: &str, key: &str, status: CrewSt
         update,
         risk: None,
         command: None,
+        computer: None,
+        folder: None,
+        rememberable: false,
+        digest: None,
     });
 }
 

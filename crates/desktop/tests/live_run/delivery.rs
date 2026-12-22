@@ -159,8 +159,11 @@ fn act(home: &Served, label: &str, evidence: &str) {
             return false;
         };
         assert!(card.lead.contains(evidence), "{}", card.lead);
-        w.decide(&card, label, false)
-            .expect("local delivery action");
+        w.decide(
+            &card,
+            &orbist_desktop::card::DecisionAnswer::Action(label.into()),
+        )
+        .expect("local delivery action");
         true
     });
 }

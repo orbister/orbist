@@ -156,11 +156,15 @@ pub enum LocalRequest {
         task: String,
         question: String,
         answer: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        digest: Option<String>,
     },
     Decide {
         card: String,
         update: String,
         answer: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        digest: Option<String>,
     },
     ReadPermissions,
     RevokeAlways {
@@ -171,6 +175,10 @@ pub enum LocalRequest {
         lifetime: ApprovalLifetime,
         approval: String,
         allow: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        digest: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
     },
     ReconcileEffect {
         task: String,
@@ -747,6 +755,8 @@ pub enum LocalRequest {
     },
     ApproveAlways {
         approval: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        digest: Option<String>,
     },
     StartFreeze {
         threshold_ms: u64,
@@ -1276,6 +1286,32 @@ pub struct CardView {
     pub risk: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rememberable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest: Option<String>,
+}
+
+#[must_use]
+pub fn card_digest(command: &str, folder: &str, computer: &str, options: &[String]) -> String {
+    orbist_trace::skip!("Pure SHA-256 digest of reviewed approval fields");
+    let mut buf = Vec::new();
+    let push_field = |buf: &mut Vec<u8>, s: &str| {
+        buf.extend_from_slice(&(s.len() as u64).to_be_bytes());
+        buf.extend_from_slice(s.as_bytes());
+    };
+    push_field(&mut buf, command);
+    push_field(&mut buf, folder);
+    push_field(&mut buf, computer);
+    buf.extend_from_slice(&(options.len() as u64).to_be_bytes());
+    for option in options {
+        push_field(&mut buf, option);
+    }
+    orbist_remote::handoff::sha256_hex(&buf)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
