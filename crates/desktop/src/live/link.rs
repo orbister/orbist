@@ -665,7 +665,7 @@ struct Worker {
     trace: Option<trace::Subscription>,
     kind: ServiceKind,
     checked_startup: bool,
-    held: bool,
+    held: Option<orbist_store::recovery::OpenFailure>,
     attempted: bool,
     proved_owned: bool,
     watching: Arc<AtomicUsize>,
@@ -742,7 +742,7 @@ impl Worker {
             trace: None,
             kind: ServiceKind::External,
             checked_startup: false,
-            held: false,
+            held: None,
             attempted: false,
             proved_owned: false,
             watching: Arc::default(),
@@ -1081,7 +1081,7 @@ impl Worker {
             stop(&socket);
         }
         self.retry = PeerRetryOwner::new();
-        self.held = false;
+        self.held = None;
         let mut mirror = held(&self.mirror);
         mirror.cards.disconnected();
         if mirror.state != State::Moved {
@@ -1223,7 +1223,7 @@ impl Worker {
     }
 
     fn step(&mut self) -> Duration {
-        if self.socket.is_none() && self.held {
+        if self.socket.is_none() && self.held.is_some() {
             return LONGEST_WAIT;
         }
         if self.socket.is_none() {
@@ -1271,8 +1271,8 @@ impl Worker {
                         });
                     self.held = mirror
                         .store_failure
-                        .is_some_and(orbist_store::recovery::OpenFailure::inspects_data);
-                    if let Some(cause) = mirror.store_failure.filter(|_| self.held) {
+                        .filter(|failure| failure.inspects_data());
+                    if let Some(cause) = self.held {
                         orbist_trace::event!("desktop.service_held", "cause": cause as u8);
                     }
                     mirror.refused = Some(message);
