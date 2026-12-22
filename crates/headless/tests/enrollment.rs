@@ -1208,6 +1208,20 @@ fn desktop_join(state: &Path, command: &str, code: &str) -> anyhow::Result<Outpu
 }
 
 #[cfg(unix)]
+fn check_pairing_traces(trace: &Path, code: &str) -> anyhow::Result<()> {
+    let traces = fs::read_dir(trace)?.collect::<Result<Vec<_>, _>>()?;
+    assert!(!traces.is_empty());
+    for trace in traces {
+        assert!(
+            !fs::read(trace.path())?
+                .windows(code.len())
+                .any(|w| w == code.as_bytes())
+        );
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
 #[test]
 fn desktop_code_is_ephemeral_and_only_the_selected_worker_enrolls() -> anyhow::Result<()> {
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -1237,7 +1251,7 @@ fn desktop_code_is_ephemeral_and_only_the_selected_worker_enrolls() -> anyhow::R
         .stderr(fs::File::create(&log)?)
         .spawn()?;
     let output = running.stdout.take().unwrap();
-    let home = monitor(running, output);
+    let mut home = monitor(running, output);
     home.line_starting("listening ");
     let mut client = support::Client::connect(&state);
     let offer = desktop_invitation(&mut client, &pin);
@@ -1285,16 +1299,13 @@ fn desktop_code_is_ephemeral_and_only_the_selected_worker_enrolls() -> anyhow::R
         .unwrap();
     assert_eq!(paired.status, PairingStatus::Paired);
     assert_eq!(paired.join_command, "");
+    assert_eq!(
+        client.call(&LocalRequest::Shutdown),
+        orbist_protocol::LocalReply::Done
+    );
+    assert!(home.child.wait()?.success());
     drop(home);
-    let traces = fs::read_dir(&trace)?.collect::<Result<Vec<_>, _>>()?;
-    assert!(!traces.is_empty());
-    for trace in traces {
-        assert!(
-            !fs::read(trace.path())?
-                .windows(code.len())
-                .any(|w| w == code.as_bytes())
-        );
-    }
+    check_pairing_traces(&trace, code)?;
     for bytes in [
         fs::read(state.join("orbist.redb"))?,
         fs::read(log)?,
