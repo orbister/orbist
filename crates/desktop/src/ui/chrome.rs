@@ -105,6 +105,7 @@ fn workspace_badge(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::State
     })
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Renders workspace badge, mate tabs, and toolbar buttons");
     let tool = |id: &'static str, label: String, glyph: &str| {

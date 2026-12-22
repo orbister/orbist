@@ -944,6 +944,8 @@ fn reserved_keys_are_rejected_and_cleaned_on_load() {
 
 #[gpui::test]
 fn badges_clear_on_early_release_blur_dispatch_and_reject_ctrl_alt(cx: &mut TestAppContext) {
+    use gpui::Modifiers;
+    use std::time::Duration;
     let (_shell, cx) = open(cx, FixtureWorkspace::every_state());
     let primary = Modifiers {
         control: !cfg!(target_os = "macos"),

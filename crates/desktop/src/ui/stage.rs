@@ -612,6 +612,7 @@ fn composer(
         .into_any_element()
 }
 
+#[allow(clippy::too_many_lines)]
 fn summary(shell: &Shell, crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Render crew summary card using the current keymap");
     let color = state_color(crew.state);

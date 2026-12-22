@@ -311,6 +311,7 @@ fn crew_pod_dot(state: CrewState) -> AnyElement {
     mark(Cue::crew(state), state_color(state), 10.0)
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> {
     orbist_trace::skip!("Render the seven-day completion group");
     let mut members = crew(shell);

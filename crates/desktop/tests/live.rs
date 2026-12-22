@@ -16,6 +16,7 @@ use orbist_desktop::keys::Command;
 use orbist_desktop::live::{Home, LiveWorkspace, save_copy};
 use orbist_desktop::model::Workspace;
 use orbist_desktop::pages::SettingsTab;
+use orbist_desktop::session::Stage;
 use orbist_desktop::sources::{
     AppearanceSource, AutomationSource, CostKind, DeviceSource, IntegrationSource,
     IntelligenceSource, ModelSource, ObserveSource, ProjectSource, RunbookSource, SecretSource,
