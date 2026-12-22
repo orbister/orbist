@@ -4,6 +4,7 @@ run-name: "${{ github.event_name == 'pull_request' && format('PR #{0} {1}', gith
 
 on:
   pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, labeled]
     paths: &android
       - 'android/**'
       - '!android/app/src/androidTest/**'
@@ -69,7 +70,10 @@ jobs:
 
   android:
     needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.verified != 'true' }}
+    if: >-
+      !cancelled() && needs.reuse.outputs.verified != 'true' &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft ||
+       contains(github.event.pull_request.labels.*.name, 'full-ci'))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # Restrict android-signing to main with required reviewers. Store both secrets there only.
