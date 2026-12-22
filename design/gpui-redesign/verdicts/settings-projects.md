@@ -1,11 +1,8 @@
 # settings-projects
 
 Verdict: pass
-Score: 88
+Score: 90
 Majors: 0
-Desktop tree: `04dbba144e2f882139ad80a27247b338f431432d`
+Desktop tree: `c6e3a6bfb8d2f177f786052fe52ff5eecc52f4fd`
 
-1. Header: Close button, title, subtitle and breadcrumb match.
-2. Device scope row: displays `Tool permission: Inherit · Default` with no `unsupported` banner.
-3. Rows: fieldnotes (`Ready`), orbist (`Ready`), apps (`1 issue(s)`); all paths, counts, delivery icons and status dots fit without clipping.
-4. Workspaces, Add project (Find a repo highlighted, Task key `INF`) and section headings all fit cleanly.
+Rows show Ready or "1 issue" beside repository counts and running work without clipping. No "unsupported" row. Workspaces, Add project tiles, the task key field and folder defaults fit.

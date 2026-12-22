@@ -3,6 +3,6 @@
 Verdict: pass
 Score: 90
 Majors: 0
-Desktop tree: `04dbba144e2f882139ad80a27247b338f431432d`
+Desktop tree: `c6e3a6bfb8d2f177f786052fe52ff5eecc52f4fd`
 
-At 1280 × 900 the German search and description placeholders, scope choices, editor actions and risk labels fit. The long navigation label wraps inside its row. Recent results remain visible below the approval warning. The literal command and placeholder are sample inputs.
+In German the scope choices, fields, five actions and the approval labels fit on their rows; the long navigation entry and the subtitle wrap inside their space. The preview keeps the literal command and sample input.

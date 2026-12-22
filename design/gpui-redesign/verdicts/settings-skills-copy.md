@@ -3,6 +3,6 @@
 Verdict: pass
 Score: 90
 Majors: 0
-Desktop tree: `04dbba144e2f882139ad80a27247b338f431432d`
+Desktop tree: `c6e3a6bfb8d2f177f786052fe52ff5eecc52f4fd`
 
-The copy notice and Edit action appear above the populated personal editor. The highlighted copy leads the Yours grid. All toolbar buttons fit, including Delete, and the New skill tile wraps onto its own row.
+After Make your own, a notice names the copy and offers Edit, the editor opens with its text, and the new card is highlighted first under Yours. Fields and all six actions fit.

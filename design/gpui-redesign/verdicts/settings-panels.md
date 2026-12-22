@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 86
 Majors: 0
-Desktop tree: `7f2eb7b83925c7db617b356bc8d1b1fde33fc0ea`
+Desktop tree: `c6e3a6bfb8d2f177f786052fe52ff5eecc52f4fd`
 
 1. Miniature (board: centre block darker, no glow, bar stacks in rails): capture has a brighter glowing centre block and different bar counts. Minor.
 2. Rail contents (board: all Shown): capture shows Collapsed and Hidden pills with dot and text cues, per the Shown/Collapsed/Hidden cycle in design.md Panels. Sample data. Not a defect.
@@ -11,3 +11,5 @@ Desktop tree: `7f2eb7b83925c7db617b356bc8d1b1fde33fc0ea`
 4. Icons for Knowledge, Tasks, Standup notes differ. Minor.
 5. Spacing (board: tighter title block, rails closer to the miniature). Minor.
 6. Matches: left and right rails with Top/Bottom slots, dashed empty slot "Drag a panel here", state pills, lava Reset to defaults row.
+
+Since the last review only the navigation entry changed from Runbooks to Skills. Compared the changed area with main at full size.

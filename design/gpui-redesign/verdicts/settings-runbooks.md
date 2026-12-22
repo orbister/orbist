@@ -1,10 +1,8 @@
 # settings-runbooks
 
 Verdict: pass
-Score: 92
+Score: 88
 Majors: 0
-Desktop tree: `04dbba144e2f882139ad80a27247b338f431432d`
+Desktop tree: `c6e3a6bfb8d2f177f786052fe52ff5eecc52f4fd`
 
-1. Renamed to Skills (`18 built in · 2 yours`) with Built in, Yours, New skill dashed tile and Folder (`~/.local/state/orbist/skills`, `Open folder`).
-2. Three-column tile grid, switch per tile, ember experimental badges, View/Make your own/Edit links all fit cleanly with no overflow or clipping.
-3. Title block count sits level with title. Minor.
+The page is titled Skills and says that runbooks now live here. Eighteen built-in cards show View and Make your own; two own skills show View and Edit; New skill and the skills folder with Open folder fit. Cards with an experimental tag place it under the actions. Severity: none.

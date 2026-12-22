@@ -3,6 +3,6 @@
 Verdict: pass
 Score: 90
 Majors: 0
-Desktop tree: `04dbba144e2f882139ad80a27247b338f431432d`
+Desktop tree: `c6e3a6bfb8d2f177f786052fe52ff5eecc52f4fd`
 
-The editor shows the sample value and both rendered steps. The network step retains its approval warning. Actions and recent results fit the column. The scroll viewport ends partway through the shelf below the editor.
+The preview says that no side effects ran and lists each step with its risk and "requires approval". A reading step is marked as writing, which errs on the safe side. Severity: minor. Recent results sit below; everything fits.
