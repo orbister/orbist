@@ -403,6 +403,82 @@ mod tests {
 mod proofs {
     use super::*;
 
+    use std::fmt::{Display, Write};
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn git_loss_fmt__names_loss() {
+        let loss = if kani::any() {
+            GitLoss::Stashes
+        } else {
+            GitLoss::UntrackedFiles
+        };
+        let message = fmt::from_fn(|f| GitLoss::fmt(&loss, f));
+        let mut output = String::new();
+        assert!(write!(&mut output, "{message}").is_ok());
+        assert_eq!(
+            output,
+            if loss == GitLoss::Stashes {
+                "stashed changes"
+            } else {
+                "untracked files"
+            }
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn git_refusal_fmt__empty_command() {
+        let message = fmt::from_fn(|f| GitRefusal::fmt(&GitRefusal::Empty, f));
+        let mut output = String::new();
+        assert!(write!(&mut output, "{message}").is_ok());
+        assert_eq!(output, "name a Git subcommand");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(10)]
+    fn long_name__drops_value() {
+        assert_eq!(long_name("--a=b=c"), Some("a"));
+        assert_eq!(long_name("-a"), None);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(10)]
+    fn is_long__nonempty_prefix() {
+        assert!(is_long("--ha", "hard"));
+        assert!(!is_long("--", "hard"));
+        assert!(!is_long("--harder", "hard"));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn short_cluster__single_dash() {
+        assert_eq!(short_cluster("-ix"), Some("ix"));
+        assert_eq!(short_cluster("-"), None);
+        assert_eq!(short_cluster("--ix"), None);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn has_short__cluster_membership() {
+        let flag = if kani::any() { 'x' } else { 'f' };
+        assert_eq!(has_short("-ix", flag), flag == 'x');
+        assert!(!has_short("--fx", flag));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(32)]
+    fn classify_git__program_boundary() {
+        assert!(matches!(
+            classify_git(&["log", "--out=x"]),
+            Err(GitRefusal::ProgramOption(_))
+        ));
+        assert_eq!(
+            classify_git(&["log", "--", "--out=x"]),
+            Ok(GitEffect::Keeps)
+        );
+    }
+
     const WORDS: &[&str] = &[
         "status",
         "reset",
@@ -417,8 +493,8 @@ mod proofs {
     ];
 
     #[kani::proof]
-    #[kani::unwind(6)]
-    fn admitted_git_never_starts_with_an_option_or_skips_confirmation() {
+    #[kani::unwind(32)]
+    fn admit_git__never_starts_with_an_option_or_skips_confirmation() {
         orbist_trace::skip!("Bounded proof harness; it records nothing");
         let length: usize = kani::any();
         kani::assume(length <= 3);
@@ -431,6 +507,7 @@ mod proofs {
         let arguments = &arguments[..length];
         let changes: bool = kani::any();
         if admit_git(arguments, changes, false).is_ok() {
+            kani::cover!(length == 3);
             assert!(!arguments[0].starts_with('-'));
             assert!(matches!(
                 classify_git(arguments),

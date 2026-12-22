@@ -958,7 +958,7 @@ fn unavailable(failure: OpenFailure, supported: u64) -> RecoveryReport {
 }
 
 #[cfg(kani)]
-mod kani_proofs {
+mod proofs {
     use super::*;
 
     fn any_facts() -> RecoveryFacts {
@@ -976,7 +976,7 @@ mod kani_proofs {
 
     #[kani::proof]
     #[kani::unwind(10)]
-    fn recovery_refuses_unsafe_restore_and_export() {
+    fn decide_recovery__refuses_unsafe_restore_and_export() {
         orbist_trace::skip!("Symbolic recovery inputs exist only during Kani verification");
         let facts = any_facts();
         let plan = decide_recovery(facts);
@@ -1003,7 +1003,7 @@ mod kani_proofs {
 
     #[kani::proof]
     #[kani::unwind(10)]
-    fn decide_recovery_main_action_is_always_safe_and_consistent() {
+    fn decide_recovery__safe_main_action() {
         orbist_trace::skip!("Symbolic recovery inputs exist only during Kani verification");
         let facts = any_facts();
         let plan = decide_recovery(facts);

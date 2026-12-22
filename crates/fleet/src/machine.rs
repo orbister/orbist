@@ -355,7 +355,7 @@ mod proofs {
     use super::*;
 
     #[kani::proof]
-    fn a_receipt_applies_only_the_exact_pending_revision() {
+    fn decide_receipt__exact_pending_revision() {
         orbist_trace::skip!("Kani proof harness");
         let desired: u64 = kani::any();
         let applied: u64 = kani::any();
@@ -373,7 +373,7 @@ mod proofs {
     }
 
     #[kani::proof]
-    fn an_entry_is_confirmed_only_by_its_machine_revision() {
+    fn entry_matches_receipt__machine_revision() {
         orbist_trace::skip!("Kani proof harness");
         let entry_desired: u64 = kani::any();
         let entry_applied: u64 = kani::any();
@@ -387,12 +387,13 @@ mod proofs {
     }
 
     #[kani::proof]
-    fn reconcile_never_confirms() {
+    fn in_step__reconcile_never_confirms() {
         orbist_trace::skip!("Kani proof harness");
         let desired: u64 = kani::any();
         let applied: u64 = kani::any();
         let reported: u64 = kani::any();
         kani::assume(applied <= desired && desired < MACHINE_BIT);
+        kani::cover!(reported > desired);
         match in_step(desired, applied, reported) {
             Step::Ahead(next) => assert!(next > desired && next < MACHINE_BIT),
             Step::Lost(held) => assert!(held < applied),

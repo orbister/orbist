@@ -72,73 +72,97 @@ pub fn key_conflict(
 }
 
 #[cfg(kani)]
-#[kani::proof]
-fn upgrade_scale_is_bounded_and_idempotent() {
-    let scale: u16 = kani::any();
-    let scaled_rem: bool = kani::any();
-    let after_first = upgrade_scale(scaled_rem, scale);
-    if scaled_rem || scale == 100 {
-        assert_eq!(after_first, scale);
-    } else {
-        assert!((64..=120).contains(&after_first));
-        assert_eq!(after_first, scale.clamp(80, 150) * 4 / 5);
-    }
-    assert_eq!(upgrade_scale(true, after_first), after_first);
-}
-
-#[cfg(kani)]
-#[kani::proof]
-fn show_names_matches_57_rem_threshold() {
-    let width: f32 = kani::any();
-    let rem: f32 = kani::any();
-    let collapsed: bool = kani::any();
-    kani::assume(width.is_finite() && width >= 0.0 && width <= 10_000.0);
-    kani::assume(rem.is_finite() && rem > 0.0 && rem <= 100.0);
-    let shown = show_names(width, rem, collapsed);
-    if collapsed || width < rem * 57.0 {
-        assert!(!shown);
-    } else {
-        assert!(shown);
-    }
-}
-
-#[cfg(kani)]
-#[kani::proof]
-fn key_conflict_blocks_reserved_and_voice_commands() {
-    let key: u8 = kani::any();
-    kani::assume(key.is_ascii_digit() || matches!(key, b'm' | b'b' | b'y'));
-    let alt = [b'a', b'l', b't', b'-', key];
-    if let Ok(text) = std::str::from_utf8(&alt) {
-        let expected = match key {
-            b'm' => Some(ReservedKey::Talk),
-            b'b' => Some(ReservedKey::Abandon),
-            b'1'..=b'9' => Some(ReservedKey::CardPick),
-            _ => None,
-        };
-        assert_eq!(reserved_key(text), expected);
-        assert_eq!(is_reserved_stroke(text), expected.is_some());
+mod proofs {
+    use super::*;
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn reserved_key__card_range() {
+        let stroke = if kani::any() { "ctrl-4" } else { "ctrl-5" };
         assert_eq!(
-            key_conflict(false, text, false),
-            expected.map(ConflictOwner::Reserved)
-        );
-        assert_eq!(
-            key_conflict(true, text, false),
-            Some(expected.map_or(ConflictOwner::SelfReserved, ConflictOwner::Reserved))
+            reserved_key(stroke),
+            (stroke == "ctrl-4").then_some(ReservedKey::CardPick)
         );
     }
-    if key.is_ascii_digit() {
-        let ctrl = [b'c', b't', b'r', b'l', b'-', key];
-        let cmd = [b'c', b'm', b'd', b'-', key];
-        let expected = matches!(key, b'1'..=b'4').then_some(ReservedKey::CardPick);
-        if let Ok(text) = std::str::from_utf8(&ctrl) {
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn is_reserved_stroke__voice_keys() {
+        assert!(is_reserved_stroke("alt-m"));
+        assert!(is_reserved_stroke("alt-b"));
+        assert!(!is_reserved_stroke("alt-y"));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn upgrade_scale__is_bounded_and_idempotent() {
+        let scale: u16 = kani::any();
+        let scaled_rem: bool = kani::any();
+        let after_first = upgrade_scale(scaled_rem, scale);
+        if scaled_rem || scale == 100 {
+            assert_eq!(after_first, scale);
+        } else {
+            assert!((64..=120).contains(&after_first));
+            assert_eq!(after_first, scale.clamp(80, 150) * 4 / 5);
+        }
+        assert_eq!(upgrade_scale(true, after_first), after_first);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn show_names__matches_57_rem_threshold() {
+        let width: f32 = kani::any();
+        let rem: f32 = kani::any();
+        let collapsed: bool = kani::any();
+        kani::assume(width.is_finite() && width >= 0.0 && width <= 10_000.0);
+        kani::assume(rem.is_finite() && rem > 0.0 && rem <= 100.0);
+        kani::cover!(!collapsed && width == rem * 57.0);
+        let shown = show_names(width, rem, collapsed);
+        if collapsed || width < rem * 57.0 {
+            assert!(!shown);
+        } else {
+            assert!(shown);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn key_conflict__blocks_reserved_and_voice_commands() {
+        let key: u8 = kani::any();
+        kani::assume(key.is_ascii_digit() || matches!(key, b'm' | b'b' | b'y'));
+        kani::cover!(key == b'm');
+        let alt = [b'a', b'l', b't', b'-', key];
+        if let Ok(text) = std::str::from_utf8(&alt) {
+            let expected = match key {
+                b'm' => Some(ReservedKey::Talk),
+                b'b' => Some(ReservedKey::Abandon),
+                b'1'..=b'9' => Some(ReservedKey::CardPick),
+                _ => None,
+            };
             assert_eq!(reserved_key(text), expected);
+            assert_eq!(is_reserved_stroke(text), expected.is_some());
             assert_eq!(
                 key_conflict(false, text, false),
                 expected.map(ConflictOwner::Reserved)
             );
+            assert_eq!(
+                key_conflict(true, text, false),
+                Some(expected.map_or(ConflictOwner::SelfReserved, ConflictOwner::Reserved))
+            );
         }
-        if let Ok(text) = std::str::from_utf8(&cmd) {
-            assert_eq!(reserved_key(text), expected);
+        if key.is_ascii_digit() {
+            let ctrl = [b'c', b't', b'r', b'l', b'-', key];
+            let cmd = [b'c', b'm', b'd', b'-', key];
+            let expected = matches!(key, b'1'..=b'4').then_some(ReservedKey::CardPick);
+            if let Ok(text) = std::str::from_utf8(&ctrl) {
+                assert_eq!(reserved_key(text), expected);
+                assert_eq!(
+                    key_conflict(false, text, false),
+                    expected.map(ConflictOwner::Reserved)
+                );
+            }
+            if let Ok(text) = std::str::from_utf8(&cmd) {
+                assert_eq!(reserved_key(text), expected);
+            }
         }
     }
 }
