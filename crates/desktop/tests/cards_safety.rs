@@ -482,7 +482,10 @@ fn approval_with_command_renders_command_risk_computer_and_folder_in_both_places
     let card = approval_card(Some(command), Some("network"));
     let (shell, cx) = common::open_cards(cx, vec![card.clone()]);
     let deny = format!("Deny, {}", common::keycap("shift-d"));
-    assert!(!common::seen(cx, &format!("Always for this project, {}", common::keycap("2"))));
+    assert!(!common::seen(
+        cx,
+        &format!("Always for this project, {}", common::keycap("2"))
+    ));
     common::assert_seen(
         cx,
         &[
@@ -888,7 +891,10 @@ fn unknown_risk_disables_always_allow(cx: &mut TestAppContext) {
     let always = format!("Always for this project, {}", common::keycap("2"));
     assert!(!common::seen(cx, &always));
     press(cx, &common::primary_key("2"));
-    assert_eq!(shell.read_with(cx, |shell, _| shell.deck().answer("t1")), None);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
+        None
+    );
 }
 
 #[gpui::test]
@@ -1207,11 +1213,13 @@ fn ctrl_j_opens_newly_arrived_waiting_card_not_deck_current(cx: &mut TestAppCont
 fn desktop_consent_uses_same_gate_and_blocks_held_key(cx: &mut TestAppContext) {
     let _locale = lock_locale();
     orbist_desktop::locale::choose("English");
-    let workspace = orbist_desktop::fixture::FixtureWorkspace::with_desktop_request(orbist_protocol::DesktopRequest {
+    let workspace = orbist_desktop::fixture::FixtureWorkspace::with_desktop_request(
+        orbist_protocol::DesktopRequest {
             id: "req-1".into(),
             fingerprint: "KEY-FP".into(),
             role: orbist_protocol::Role::Worker,
-        });
+        },
+    );
     let (shell, cx) = open_with(cx, Rc::new(workspace));
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {

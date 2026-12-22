@@ -1299,7 +1299,8 @@ impl Service {
                 answer,
                 digest,
             } => {
-                if let Err(error) = validate_reply(home, &task, &question, digest.as_deref(), true) {
+                if let Err(error) = validate_reply(home, &task, &question, digest.as_deref(), true)
+                {
                     return refused(&error);
                 }
                 done(desktop::answer(home, &task, &question, &answer))
@@ -1625,8 +1626,11 @@ impl Service {
         if allow && message.is_some() {
             return refused(&"A reply can only deny a command.");
         }
-        if allow && (approval.command.trim().is_empty() || approval.folder().trim().is_empty()
-            || approval.computer(home).trim().is_empty()) {
+        if allow
+            && (approval.command.trim().is_empty()
+                || approval.folder().trim().is_empty()
+                || approval.computer(home).trim().is_empty())
+        {
             return refused(&"Command, computer and folder are required for approval.");
         }
         let allow = match home.check_caller(&approval.task) {
@@ -1642,9 +1646,11 @@ impl Service {
                 return refused(&"Command revision or scope changed. Review the new request.");
             }
         }
-        if !allow && let Some(text) = message.filter(|text| !text.trim().is_empty())
-            && let Err(error) = desktop::record_decision(home, id, id, text) {
-                return refused(&error);
+        if !allow
+            && let Some(text) = message.filter(|text| !text.trim().is_empty())
+            && let Err(error) = desktop::record_decision(home, id, id, text)
+        {
+            return refused(&error);
         }
         match self.waiting.remove(id) {
             Some(waiters) => done(
@@ -1715,11 +1721,17 @@ fn validate_reply(
     if current.approvals.iter().any(|a| a.id == id) {
         return Err("Free-text answers cannot approve commands. Use Deny or Approve.".into());
     }
-    if digest.is_some() && !current.cards.iter().any(|card| {
-        card.id == id && card.update == update && card.digest.as_deref() == digest
-            && (!question || card.kind == orbist_protocol::CardKind::Question)
-    }) {
-        return Err("This card changed before your answer arrived. Review the updated card.".into());
+    if digest.is_some()
+        && !current.cards.iter().any(|card| {
+            card.id == id
+                && card.update == update
+                && card.digest.as_deref() == digest
+                && (!question || card.kind == orbist_protocol::CardKind::Question)
+        })
+    {
+        return Err(
+            "This card changed before your answer arrived. Review the updated card.".into(),
+        );
     }
     Ok(())
 }

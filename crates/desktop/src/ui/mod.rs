@@ -1840,7 +1840,7 @@ impl Shell {
         orbist_trace::skip!("Routes desktop-control consent through the same single armed gate");
         let now = self.card_now_ms();
         if !self.sources().devices().requests.contains(&request) {
-            orbist_trace::event!("desktop.card_action_blocked", "reason": "RequestChanged");
+            orbist_trace::event!("desktop.card_action_blocked", "reason": "request_changed");
             return;
         }
         let fp = crate::card_guard::desktop_consent_fingerprint(&request);
@@ -3342,8 +3342,17 @@ impl Shell {
     ) {
         orbist_trace::skip!("Routes every card keyboard input through the single armed gate");
         if let Ok(number @ 1..=4) = stroke.parse::<usize>()
-            && self.active_card().is_some_and(|card| !card.choices.is_empty()) {
-            self.run_card_choice(crate::card_guard::ActionRoute::Digit, number - 1, event.is_held, window, cx);
+            && self
+                .active_card()
+                .is_some_and(|card| !card.choices.is_empty())
+        {
+            self.run_card_choice(
+                crate::card_guard::ActionRoute::Digit,
+                number - 1,
+                event.is_held,
+                window,
+                cx,
+            );
             return;
         }
         if matches!(stroke, "tab" | "shift-tab")
@@ -3751,11 +3760,18 @@ impl Render for Shell {
             .as_ref()
             .map(crate::card_guard::card_fingerprint);
         let active_fp = if self.session.overlay() == Some(&Overlay::Settings)
-            && self.pages.tab == SettingsTab::Devices {
+            && self.pages.tab == SettingsTab::Devices
+        {
             let requests = self.sources().devices().requests;
-            let selected = requests.iter().map(crate::card_guard::desktop_consent_fingerprint)
+            let selected = requests
+                .iter()
+                .map(crate::card_guard::desktop_consent_fingerprint)
                 .find(|fp| self.card_guard.shown() == Some(fp));
-            selected.or_else(|| requests.first().map(crate::card_guard::desktop_consent_fingerprint))
+            selected.or_else(|| {
+                requests
+                    .first()
+                    .map(crate::card_guard::desktop_consent_fingerprint)
+            })
         } else {
             active_fp
         };

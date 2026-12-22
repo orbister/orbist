@@ -334,7 +334,12 @@ impl FixtureWorkspace {
     pub fn with_desktop_request(request: orbist_protocol::DesktopRequest) -> Self {
         orbist_trace::skip!("Seed a pending request for the devices view");
         let workspace = Self::sample();
-        workspace.settings_data.devices.borrow_mut().requests.push(request);
+        workspace
+            .settings_data
+            .devices
+            .borrow_mut()
+            .requests
+            .push(request);
         workspace
     }
 

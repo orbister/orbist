@@ -181,7 +181,12 @@ fn finalize_cards(cards: &mut [CardView]) {
                 card.command.as_deref().unwrap_or_default(),
                 card.folder.as_deref().unwrap_or_default(),
                 card.computer.as_deref().unwrap_or_default(),
-                &[card.id.clone(), card.update.clone(), card.lead.clone(), format!("{:?}", card.kind)],
+                &[
+                    card.id.clone(),
+                    card.update.clone(),
+                    card.lead.clone(),
+                    format!("{:?}", card.kind),
+                ],
             ));
         }
     }
