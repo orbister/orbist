@@ -1317,6 +1317,9 @@ fn route_launch(
     mode: &str,
 ) -> Result<Option<(execution::AgentLaunch, Option<execution::Decision>)>, ReplicaError> {
     orbist_trace::skip!("The agent and refusal paths record the selected login or hold");
+    if mode == "Auto" {
+        super::routes::prepare_auto_route(home, &run.task)?;
+    }
     let Some(chosen) = launch_login(home, &run.task, mode)? else {
         if let Ok(login) = execution::resolve_mode(&Journal(home), mode) {
             let reading =

@@ -365,6 +365,15 @@ fn route_decisions_use_the_selected_models_tier() {
     add_route_option(
         &mut db,
         RouteOption {
+            account: "local".into(),
+            model: "cheap-a".into(),
+            local: true,
+        },
+    )
+    .unwrap();
+    add_route_option(
+        &mut db,
+        RouteOption {
             local: false,
             account: "work".into(),
             model: "premium".into(),
@@ -396,9 +405,14 @@ fn route_decisions_use_the_selected_models_tier() {
     for mode in ["Active", "Preview", "Off"] {
         keep_route_job(&mut db, "task", &job(mode)).unwrap();
         let decision = decide_route(&db, "task").unwrap().unwrap();
-        assert_eq!(decision.model, "premium");
-        assert_eq!(decision.tier.as_deref(), Some("high"));
-        assert!(!decision.tier_reason.unwrap().contains("System 1"));
+        let (model, tier) = if mode == "Active" {
+            ("cheap-a", "low")
+        } else {
+            ("premium", "high")
+        };
+        assert_eq!(decision.model, model);
+        assert_eq!(decision.tier.as_deref(), Some(tier));
+        assert!(decision.tier_reason.unwrap().contains("System 1 tiers off"));
     }
 }
 

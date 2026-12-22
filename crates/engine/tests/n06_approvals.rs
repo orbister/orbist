@@ -280,6 +280,91 @@ mod recovery {
     }
 
     #[test]
+    fn budget_preview_matches_auto_provider_arguments_on_resume() {
+        with_run("route-native", |setup, mut coord, task| {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            execution::set_price(&mut Journal(&mut coord), "system-claude", 1).unwrap();
+            desktop::observation(&mut coord, task, &execution::limits::Observation::Input(42))
+                .unwrap();
+            desktop::settle_run(
+                &mut coord,
+                setup,
+                task,
+                Ok(execution::Turn {
+                    session: "saved".into(),
+                    reply: "done".into(),
+                    tokens: 1,
+                }),
+            )
+            .unwrap();
+            queue_run(&mut coord, task).unwrap();
+            let db = &mut Journal(&mut coord);
+            for (account, model, local) in [
+                ("empty", "exhausted", true),
+                ("outside", "restricted", true),
+                ("other", "cold", true),
+                ("system-claude", "warm", true),
+                ("upstream", "fallback", false),
+            ] {
+                execution::add_route_option(
+                    db,
+                    execution::RouteOption {
+                        account: account.into(),
+                        model: model.into(),
+                        local,
+                    },
+                )
+                .unwrap();
+            }
+            execution::set_use_on(db, "outside", &["999"]).unwrap();
+            execution::apply_reading(
+                db,
+                "empty",
+                Ok(Some(execution::Reading {
+                    window: 1,
+                    remaining: 0,
+                    limit: Some(100),
+                    resets_at: None,
+                    window_ms: None,
+                    percentage: false,
+                })),
+                now * 1000,
+            )
+            .unwrap();
+            execution::spend_reported_at(db, "prior", &format!("{task}/prior"), 1, 100, now)
+                .unwrap();
+            let preview = |home: &mut Coordinator| {
+                desktop::simulate_task_route(home, Some(task), "Build", "Medium", "Build").unwrap()
+            };
+            budget(&mut coord, None, Some(100));
+            assert!(preview(&mut coord).model.is_none());
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            budget(&mut coord, None, Some(1000));
+            let sim = preview(&mut coord);
+            assert!(sim.rejected.iter().any(|(_, why)| why.contains("project")));
+            assert!(
+                sim.rejected
+                    .iter()
+                    .any(|(_, why)| why.contains("exhausted"))
+            );
+            assert_eq!(sim.model.as_deref(), Some("warm"));
+            let orders = desktop::prepare_runs(&mut coord, setup).unwrap();
+            assert_eq!(orders.len(), 1);
+            assert!(
+                orders[0]
+                    .launch()
+                    .arguments
+                    .windows(2)
+                    .any(|a| a == ["--model", "warm"])
+            );
+            assert_eq!(desktop::runs(&coord).unwrap()[0].account, "system-claude");
+        });
+    }
+
+    #[test]
     fn budget_reserves_the_family_until_the_active_turn_settles() {
         with_run("budget-reserve", |setup, mut coord, parent| {
             let child = submit(&mut coord, "child");
@@ -374,6 +459,26 @@ mod recovery {
         );
     }
 
+    fn set_scope_budget(home: &mut Coordinator, scope: &str, task: &str, limit: u64) {
+        match scope {
+            "account" => execution::set_account_metric(
+                &mut Journal(home),
+                "system-claude",
+                "budget",
+                &limit.to_string(),
+            )
+            .unwrap(),
+            "project" => {
+                let mut project = desktop::projects(home).unwrap().remove(0);
+                project.settings.cost_limit = 1;
+                project.settings.cap = Some(limit);
+                desktop::save_project(home, project.id, &project.settings).unwrap();
+            }
+            "task" => budget(home, Some(task), Some(limit)),
+            _ => budget(home, None, Some(limit)),
+        }
+    }
+
     #[test]
     fn scoped_budgets_hold_reloaded_work_and_interrupt_continuations() {
         for scope in ["machine", "task", "account", "project"] {
@@ -403,23 +508,8 @@ mod recovery {
                         NavigationTarget::Global
                     };
                     let task = submit_to(&mut coord, "scoped", target);
-                    let set = |home: &mut Coordinator, limit: u64| match scope {
-                        "account" => execution::set_account_metric(
-                            &mut Journal(home),
-                            "system-claude",
-                            "budget",
-                            &limit.to_string(),
-                        )
-                        .unwrap(),
-                        "project" => {
-                            let mut project = desktop::projects(home).unwrap().remove(0);
-                            project.settings.cost_limit = 1;
-                            project.settings.cap = Some(limit);
-                            desktop::save_project(home, project.id, &project.settings).unwrap();
-                        }
-                        "task" => budget(home, Some(&task), Some(limit)),
-                        _ => budget(home, None, Some(limit)),
-                    };
+                    let set =
+                        |home: &mut Coordinator, limit| set_scope_budget(home, scope, &task, limit);
                     execution::spend_reported_at(
                         &mut Journal(&mut coord),
                         "system-claude",

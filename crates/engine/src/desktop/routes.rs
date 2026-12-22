@@ -294,15 +294,15 @@ fn route_in_scope(
 ) -> Result<bool, ReplicaError> {
     use orbist_domain::projects::NavigationTarget;
     orbist_trace::skip!("Apply persisted project restrictions to all saved options");
-    if let Some(task) = task {
-        execution::in_scope(&Journal(home), id, task)
-    } else {
-        let project = match crate::work::selected(home, "local")? {
-            Some(NavigationTarget::Project(id)) => id.0.to_string(),
-            _ => "global".into(),
-        };
-        execution::allows_project(&Journal(home), id, Some(&project))
-    }
+    let target = match task {
+        Some(task) => host::task_of(home, task)?.map(|t| t.target),
+        None => crate::work::selected(home, "local")?,
+    };
+    let project = match target {
+        Some(NavigationTarget::Project(id)) => id.0.to_string(),
+        _ => "global".into(),
+    };
+    execution::allows_project(&Journal(home), id, Some(&project))
 }
 
 fn capacity_rejection(
@@ -397,6 +397,33 @@ fn route_choices(
         options = kept;
     }
     Ok(RouteChoices { options, rejected })
+}
+
+pub(super) fn prepare_auto_route(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Persist a default build job only for configured automatic routes");
+    if execution::route_job(&Journal(home), task)?.is_none()
+        && (!execution::route_options(&Journal(home))?.is_empty()
+            || super::slots(home)?.iter().any(|slot| {
+                !slot.vanished
+                    && ["build", "medium", "medium-fallback"]
+                        .iter()
+                        .any(|name| slot.name.eq_ignore_ascii_case(name))
+            }))
+    {
+        let mode = execution::routing_mode(&Journal(home))?.unwrap_or_else(|| "Active".into());
+        execution::keep_route_job(
+            &mut Journal(home),
+            task,
+            &execution::RouteJob {
+                mode,
+                level: "medium".into(),
+                stage: "build".into(),
+                budget: None,
+                estimate: 0,
+            },
+        )?;
+    }
+    Ok(())
 }
 
 pub(super) fn dispatch_route(

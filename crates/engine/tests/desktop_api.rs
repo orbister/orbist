@@ -1136,6 +1136,15 @@ fn route_card_labels_the_selected_level_without_a_judge() {
     add_route_option(
         journal,
         RouteOption {
+            account: "local".into(),
+            model: "selected".into(),
+            local: true,
+        },
+    )
+    .unwrap();
+    add_route_option(
+        journal,
+        RouteOption {
             account: "work".into(),
             model: "baseline".into(),
             local: false,

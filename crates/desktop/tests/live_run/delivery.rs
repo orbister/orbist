@@ -360,10 +360,9 @@ fn quick_checks_then_stops_at_missing_merge_grant_and_priced_cap() {
     assert_eq!(home.projects()[0].cap, Some(10));
     assert!(LiveWorkspace::new(Rc::clone(&home)).ask("project/1", "another task"));
     await_state(&home, |w| {
-        w.first_mates()
+        w.deck("project/1")
             .iter()
-            .flat_map(|m| &m.crew)
-            .any(|c| c.note.contains("Project cost limit reached"))
+            .any(|c| c.id == "held/t2" && c.lead.contains("Project cost limit reached"))
     });
     assert!(!dir.path().join("home/copies/t2").exists());
 }

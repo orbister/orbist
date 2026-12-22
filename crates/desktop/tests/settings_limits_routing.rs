@@ -319,8 +319,20 @@ fn saved_route_budget_never_becomes_a_machine_dollar_limit(cx: &mut TestAppConte
     assert_seen(cx, &["Ask before spending more than: Not configured"]);
     shell.read_with(cx, |s, _| {
         s.sources().set_budget("2.75").expect("set dollars");
+    });
+    served.settle();
+    served.seed(|home| {
+        assert_eq!(
+            execution::limits::policy(&desktop::Journal(home), "")
+                .expect("saved")
+                .ask_above_micros,
+            Some(2_750_000)
+        );
+    });
+    shell.read_with(cx, |s, _| {
         s.sources().set_budget("").expect("clear dollars");
     });
+    served.settle();
     served.seed(|home| {
         let journal = desktop::Journal(home);
         assert_eq!(
