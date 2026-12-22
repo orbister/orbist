@@ -2,10 +2,11 @@
 mod common;
 
 use common::{assert_seen, center_of, click, open_settings, seen};
-use gpui::TestAppContext;
+use gpui::{Modifiers, TestAppContext, px, size};
 use orbist_desktop::fixture::FixtureWorkspace;
+use orbist_desktop::flows::Scale;
 use orbist_desktop::pages::SettingsTab;
-use orbist_desktop::session::Panel;
+use orbist_desktop::session::{Panel, Stage};
 
 use std::sync::{Mutex, MutexGuard};
 
@@ -15,7 +16,9 @@ struct LocaleGuard(#[allow(dead_code)] MutexGuard<'static, ()>);
 
 impl LocaleGuard {
     fn lock(language: &str) -> Self {
-        let guard = LOCALE.lock().unwrap_or_else(|e| e.into_inner());
+        let guard = LOCALE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         orbist_desktop::locale::choose(language);
         Self(guard)
     }
@@ -87,8 +90,6 @@ fn batches_can_open_and_hide(cx: &mut TestAppContext) {
 #[gpui::test]
 fn independent_rails_follow_window_size_and_keep_the_conversation(cx: &mut TestAppContext) {
     let _locale = LocaleGuard::lock("English");
-    use gpui::{px, size};
-    use orbist_desktop::flows::Scale;
     let (shell, cx) = common::open(cx, FixtureWorkspace::every_state());
     for percent in [80, 100, 150] {
         cx.update(|window, cx| {
@@ -268,8 +269,6 @@ fn right_rail_remove_controls_fit_when_sidebar_appears(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn german_shell_at_150_percent_and_1000px_keeps_composer_and_settings(cx: &mut TestAppContext) {
-    use gpui::{Modifiers, px, size};
-    use orbist_desktop::flows::Scale;
     let _locale = LocaleGuard::lock("English");
     let (shell, cx) = common::open(cx, FixtureWorkspace::every_state());
     orbist_desktop::locale::choose("Deutsch");
@@ -343,7 +342,6 @@ fn german_shell_at_150_percent_and_1000px_keeps_composer_and_settings(cx: &mut T
 fn narrow_sidebar_toggle_reflects_shown_state_without_changing_saved_choice(
     cx: &mut TestAppContext,
 ) {
-    use gpui::{px, size};
     let _locale = LocaleGuard::lock("English");
     let (_shell, cx) = common::open(cx, FixtureWorkspace::every_state());
     cx.simulate_resize(size(px(1440.0), px(900.0)));
@@ -375,8 +373,6 @@ fn narrow_sidebar_toggle_reflects_shown_state_without_changing_saved_choice(
 
 #[gpui::test]
 fn german_open_panels_scale_and_contain_text_at_150_percent(cx: &mut TestAppContext) {
-    use gpui::{px, size};
-    use orbist_desktop::flows::Scale;
     let _locale = LocaleGuard::lock("English");
     let (shell, cx) = common::open(cx, FixtureWorkspace::every_state());
     orbist_desktop::locale::choose("Deutsch");
@@ -447,7 +443,6 @@ fn german_open_panels_scale_and_contain_text_at_150_percent(cx: &mut TestAppCont
 
 #[gpui::test]
 fn knowledge_rail_entry_and_panel_link_open_knowledge_stage(cx: &mut TestAppContext) {
-    use orbist_desktop::session::Stage;
     let _locale = LocaleGuard::lock("English");
     let (shell, cx) = common::open(cx, FixtureWorkspace::every_state());
     click(cx, "Knowledge");
