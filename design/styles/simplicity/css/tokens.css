@@ -1,0 +1,76 @@
+/* Values come from stablyai/orca 42c50570, src/renderer/src/assets/main.css.
+   The token table on the Components page and in README.md names each source. */
+@font-face { font-family: Geist; src: url(../fonts/Geist-Variable.woff2) format("woff2"); font-weight: 100 900; }
+@font-face { font-family: "Geist Mono"; src: url(../fonts/GeistMono-LatinExt.woff2) format("woff2"); font-weight: 100 900; }
+@font-face { font-family: "Geist Mono"; src: url(../fonts/GeistMono-Latin.woff2) format("woff2"); font-weight: 100 900; unicode-range: U+0000-00FF, U+2000-206F, U+2190-2199, U+2212; }
+@font-face { font-family: "Noto Sans Arabic"; src: url(../fonts/NotoSansArabic-Variable.woff2) format("woff2"); font-weight: 100 900; }
+
+:root {
+  --sans: Geist, "Noto Sans Arabic", system-ui, sans-serif;
+  --mono: "Geist Mono", "Noto Sans Arabic", monospace;
+  --title: 1.25rem;
+  --body: .875rem;
+  --small: .78125rem;
+  --r-control: .5rem;
+  --r-box: .875rem;
+  --r-full: 99rem;
+  --s1: .25rem; --s2: .5rem; --s3: .75rem; --s4: 1rem; --s5: 1.5rem; --s6: 2rem;
+  --quick: 120ms;
+  --settle: 200ms;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --frame: #2a2a2a;
+  --canvas: #171717;
+  --surface: #262626;
+  --raised: #353535;
+  --fill: #404040;
+  --tab: #404040;
+  --fg: #f0f0f0;
+  --muted: #acacac;
+  --line: rgb(255 255 255 / .07);
+  --line-strong: rgb(255 255 255 / .14);
+  --edge: #71717a;
+  --ring: #999999;
+  --primary: #e5e5e5;
+  --primary-hover: #cfcfcf;
+  --on-primary: #171717;
+  --need: #ffb86a;
+  --fail: #ff6568;
+  --ok: #86efac;
+  --added: #a2c9a9;
+  --removed: #d37f70;
+  --added-bg: #2f3831;
+  --removed-bg: #3a2a27;
+  --shadow: 0 10px 24px rgb(0 0 0 / .42);
+  --scrim: rgb(0 0 0 / .5);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --frame: #eaeaea;
+  --canvas: #f5f5f5;
+  --surface: #ffffff;
+  --raised: #eaeaea;
+  --fill: #d4d4d8;
+  --tab: #ffffff;
+  --fg: #0a0a0a;
+  --muted: #696969;
+  --line: #e5e5e5;
+  --line-strong: #d4d4d8;
+  --edge: #868690;
+  --ring: #686868;
+  --primary: #171717;
+  --primary-hover: #333333;
+  --on-primary: #fafafa;
+  --need: #ca3500;
+  --fail: #ca0113;
+  --ok: #147638;
+  --added: #415a0b;
+  --removed: #7c0808;
+  --added-bg: #e9eee0;
+  --removed-bg: #f6e4e4;
+  --shadow: 0 10px 24px rgb(0 0 0 / .18);
+  --scrim: rgb(0 0 0 / .3);
+}
