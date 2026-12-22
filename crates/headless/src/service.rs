@@ -575,7 +575,9 @@ impl Service {
             self.cloud.sample_health(home, self.stops.len());
             self.sampled = Instant::now();
         }
-        if let Some(rx) = &self.discovery_scan {
+        if !self.network_gate().allows_network() {
+            self.discovery_scan = None;
+        } else if let Some(rx) = &self.discovery_scan {
             match rx.try_recv() {
                 Ok(found) => {
                     let now_ms = view::millis();

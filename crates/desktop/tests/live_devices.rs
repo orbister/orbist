@@ -1175,9 +1175,8 @@ fn same_name_workers_require_fingerprint_confirmation(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn pairing_empty_manual_entry_reason_codes_and_too_many_attempts(cx: &mut TestAppContext) {
+    use common::type_into;
     use orbist_desktop::flows::{Enrollment, Pairing, Profile};
-    use orbist_desktop::pages::Intent;
-    use orbist_desktop::sources::SettingsSources as _;
 
     let folder = tempfile::tempdir().expect("tempdir");
     let served = Served::new(folder.path(), Programs::none());
@@ -1199,15 +1198,11 @@ fn pairing_empty_manual_entry_reason_codes_and_too_many_attempts(cx: &mut TestAp
     assert!(served.devices().pairing.is_none());
     assert_seen(cx, &["Confirm the fingerprint on the other computer."]);
 
-    cx.update(|window, cx| {
-        shell.update(cx, |shell, cx| {
-            shell.run_setting(
-                &Intent::ConfirmManualPairing("192.168.1.50".to_owned(), "bad-key".to_owned()),
-                window,
-                cx,
-            );
-        });
-    });
+    click(cx, "Address (for example 192.168.1.20)");
+    type_into(cx, "192.168.1.50");
+    click(cx, "Fingerprint from the other computer");
+    type_into(cx, "bad-key");
+    click(cx, "Confirm manual entry");
     assert_seen(cx, &["Enter both an address and a valid fingerprint."]);
 
     let fp = "8EFWkwRUSVi7RgBFS1yFCW4IYc7WecS4kVEHjiuVShA".to_owned();
@@ -1224,16 +1219,13 @@ fn pairing_empty_manual_entry_reason_codes_and_too_many_attempts(cx: &mut TestAp
             });
         }
     });
-    cx.update(|window, cx| {
-        shell.update(cx, |shell, cx| {
-            shell.run_setting(
-                &Intent::ConfirmManualPairing("192.168.1.50".to_owned(), fp.clone()),
-                window,
-                cx,
-            );
-        });
-    });
     show_settings(&shell, cx, SettingsTab::Devices);
+    click(cx, "Fingerprint from the other computer");
+    for _ in 0.."bad-key".len() {
+        press(cx, "backspace");
+    }
+    type_into(cx, &fp);
+    click(cx, "Confirm manual entry");
     assert_seen(cx, &["Manual entry confirmed: 8EFW kwRU SVi7"]);
 
     let (pair, _) = served.seed(move |home| {
@@ -1264,13 +1256,14 @@ fn pairing_empty_manual_entry_reason_codes_and_too_many_attempts(cx: &mut TestAp
 #[gpui::test]
 fn pairing_german_150_containment_for_confirm_waiting_and_empty(cx: &mut TestAppContext) {
     use orbist_desktop::flows::{Enrollment, Pairing, Profile};
-    use orbist_desktop::pages::Intent;
-    use orbist_desktop::sources::SettingsSources as _;
+    use orbist_desktop::sources::AppearanceSource as _;
 
     let folder = tempfile::tempdir().expect("tempdir");
     let served = Served::new(folder.path(), Programs::none());
     let (shell, cx) = window(cx, &served);
     press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::General);
+    click(cx, "Size: 150%");
     let mut appearance = served.appearance();
     "Deutsch".clone_into(&mut appearance.language);
     served.set_appearance(appearance);
@@ -1279,11 +1272,6 @@ fn pairing_german_150_containment_for_confirm_waiting_and_empty(cx: &mut TestApp
     let key_b = "O1XcK5_uLQyZHJXpuA1FrudxRXxUvD9jX-AmxNDMdrQ".to_owned();
 
     served.set_enrollment(Some(Enrollment::default()));
-    cx.update(|window, cx| {
-        shell.update(cx, |shell, cx| {
-            shell.run_setting(&Intent::Size(150), window, cx);
-        });
-    });
     show_settings(&shell, cx, SettingsTab::Devices);
     let empty_problems = common::containment_problems(cx, "pairing-empty-de-150");
     assert!(empty_problems.is_empty(), "empty: {empty_problems:?}");
@@ -1316,7 +1304,7 @@ fn pairing_german_150_containment_for_confirm_waiting_and_empty(cx: &mut TestApp
     assert_seen(
         cx,
         &[
-            "Bestätige 8EFW kwRU SVi7",
+            "Bestätigen 8EFW kwRU SVi7",
             "Adresse und Fingerabdruck manuell eingeben",
         ],
     );
@@ -1339,7 +1327,57 @@ fn pairing_german_150_containment_for_confirm_waiting_and_empty(cx: &mut TestApp
     show_settings(&shell, cx, SettingsTab::Devices);
     let waiting_problems = common::containment_problems(cx, "pairing-waiting-de-150");
     assert!(waiting_problems.is_empty(), "waiting: {waiting_problems:?}");
-    assert_seen(cx, &["Kopplung", "Wartet auf den anderen Computer"]);
+    assert_seen(cx, &["Kopplung", "Warten auf den anderen Computer"]);
+    assert!(served.devices().pairing.is_some());
+    served.cancel_open_pairing();
+    assert!(served.devices().pairing.is_none());
+}
+
+#[gpui::test]
+fn pairing_waiting_code_row_fits_in_german_150(cx: &mut TestAppContext) {
+    use orbist_desktop::fixture::FixtureWorkspace;
+    use orbist_desktop::flows::{Enrollment, Pairing, Profile};
+    use orbist_desktop::model::Workspace as _;
+
+    let workspace = FixtureWorkspace::sample();
+    let mut appearance = workspace.sources().appearance();
+    "Deutsch".clone_into(&mut appearance.language);
+    workspace.sources().set_appearance(appearance);
+    workspace.settings_data.set_enrollment(Some(Enrollment {
+        state: Pairing::Waiting,
+        chosen: Some(Profile::Worker),
+    }));
+    workspace
+        .settings_data
+        .seed_pairing(Some(orbist_protocol::fleet::PairingView {
+            offer_id: "sample-offer".to_owned(),
+            device_name: "Studio".to_owned(),
+            profile: orbist_protocol::cloud::Profile::Worker,
+            status: orbist_protocol::fleet::PairingStatus::Waiting,
+            expires_at_ms: u64::MAX,
+            join_command: "orbist --headless worker --join -".to_owned(),
+            join_code: Some(orbist_protocol::Credential(
+                "L.8EFWkwRUSVi7RgBFS1yFCW4IYc7Wec".to_owned(),
+            )),
+            compare_phrase: "amber harbor".to_owned(),
+            progress: "Waiting for Studio".to_owned(),
+            last_error: None,
+        }));
+    let (shell, cx) = open_with(cx, Rc::new(workspace));
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::General);
+    click(cx, "Size: 150%");
+    show_settings(&shell, cx, SettingsTab::Devices);
+    let problems = common::containment_problems(cx, "pairing-waiting-code-de-150");
+    assert!(problems.is_empty(), "waiting code: {problems:?}");
+    assert_seen(
+        cx,
+        &[
+            "Warten auf den anderen Computer",
+            "Diesen Code an der Eingabeaufforderung einfügen",
+            "L.8EFW kwRU SVi7",
+        ],
+    );
 }
 
 #[gpui::test]

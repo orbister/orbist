@@ -55,8 +55,33 @@ pub fn is_valid_lan_code_format(raw: &str) -> bool {
 }
 
 #[must_use]
-pub fn is_allowed_pairing_frame_len(len: usize, max_bytes: usize) -> bool {
-    len <= max_bytes
+pub fn display_join_code(raw: &str) -> String {
+    let Some(payload) = raw.strip_prefix("L.") else {
+        return group_fingerprint(raw, raw.len());
+    };
+    let grouped = group_fingerprint(payload, payload.len());
+    if grouped.is_empty() {
+        "L.".to_owned()
+    } else {
+        format!("L.{grouped}")
+    }
+}
+
+#[must_use]
+pub fn normalize_join_code(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(payload) = trimmed.strip_prefix("L.") {
+        let mut out = String::with_capacity(trimmed.len());
+        out.push_str("L.");
+        for ch in payload.chars() {
+            if !ch.is_ascii_whitespace() {
+                out.push(ch);
+            }
+        }
+        out
+    } else {
+        trimmed.to_owned()
+    }
 }
 
 #[must_use]
@@ -143,7 +168,7 @@ pub fn choose_discovered_index(
 pub enum DiscoveryAdmission {
     Replace,
     Insert,
-    Full,
+    EvictOldest,
 }
 
 #[must_use]
@@ -162,7 +187,7 @@ pub const fn decide_discovery_admission(
     } else if live_count < max_entries {
         DiscoveryAdmission::Insert
     } else {
-        DiscoveryAdmission::Full
+        DiscoveryAdmission::EvictOldest
     }
 }
 
@@ -292,6 +317,16 @@ mod tests {
     }
 
     #[test]
+    fn join_code_display_and_normalize_handle_spaces() {
+        let raw = format!("L.{}", "A".repeat(30));
+        let shown = display_join_code(&raw);
+        assert!(shown.starts_with("L.AAAA "));
+        assert_eq!(normalize_join_code(&shown), raw);
+        assert_eq!(normalize_join_code(&format!("  {shown}  ")), raw);
+        assert_eq!(normalize_join_code("opaque-token"), "opaque-token");
+    }
+
+    #[test]
     fn discovery_admission_and_expiry_bounds() {
         assert!(is_discovery_expired(
             100,
@@ -313,7 +348,7 @@ mod tests {
         );
         assert_eq!(
             decide_discovery_admission(false, MAX_DISCOVERED, MAX_DISCOVERED),
-            DiscoveryAdmission::Full
+            DiscoveryAdmission::EvictOldest
         );
     }
 }
@@ -418,12 +453,5 @@ mod proofs {
             }
             _ => panic!("unexpected selection outcome"),
         }
-    }
-
-    #[kani::proof]
-    fn kani_pairing_frame_len_is_bounded() {
-        let len: usize = kani::any();
-        let max: usize = kani::any();
-        assert_eq!(is_allowed_pairing_frame_len(len, max), len <= max);
     }
 }

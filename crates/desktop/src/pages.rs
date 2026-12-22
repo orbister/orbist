@@ -1094,7 +1094,6 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::RenameDevice(..)
         | Intent::AddressDevice(..)
         | Intent::ManualPairing(..)
-        | Intent::ConfirmManualPairing(..)
         | Intent::RunHeavy(..)
         | Intent::OpenSignInUrl(_)
         | Intent::CopySignIn(_)

@@ -223,8 +223,8 @@ mod tests {
 
     fn peer() -> PeerIdentity {
         PeerIdentity {
-            node_key: NodeKey("A".repeat(43)),
-            tailnet_id: TailnetId("local".to_owned()),
+            node_key: orbist_protocol::NodeKey("A".repeat(43)),
+            tailnet_id: orbist_protocol::TailnetId("local".to_owned()),
             device_name: "peer".to_owned(),
         }
     }

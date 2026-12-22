@@ -1342,7 +1342,7 @@ fn desktop_code_is_ephemeral_and_only_the_selected_worker_enrolls() -> anyhow::R
     assert!(home.child.wait()?.success());
     drop(home);
 
-    let restart = coordinator(&state, &[]);
+    let mut restart = coordinator(&state, &[]);
     restart.line_starting("listening ");
     assert_eq!(restart.line_starting("session builder.local: "), "ok");
 
@@ -1379,6 +1379,19 @@ fn desktop_code_is_ephemeral_and_only_the_selected_worker_enrolls() -> anyhow::R
         }),
         orbist_protocol::LocalReply::Done
     );
+    let live_revoke_until = Instant::now() + Duration::from_millis(1600);
+    while let Some(remaining) = live_revoke_until.checked_duration_since(Instant::now()) {
+        match restart.lines.as_ref().unwrap().recv_timeout(remaining) {
+            Ok(line) => {
+                assert!(
+                    !line.starts_with("session builder.local: ok"),
+                    "revoked worker must not reconnect before restart: {line}"
+                );
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
     assert_eq!(
         restarted_client.call(&LocalRequest::Shutdown),
         orbist_protocol::LocalReply::Done
@@ -1386,7 +1399,7 @@ fn desktop_code_is_ephemeral_and_only_the_selected_worker_enrolls() -> anyhow::R
     assert!(restart.child.wait()?.success());
     drop(restart);
 
-    let after_revoke = coordinator(&state, &[]);
+    let mut after_revoke = coordinator(&state, &[]);
     after_revoke.line_starting("listening ");
     let mut after_client = support::Client::connect(&state);
     let restored = after_client.view_after(&LocalRequest::View);

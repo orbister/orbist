@@ -793,6 +793,13 @@ fn preview_retirement_proposal(
     Some(())
 }
 
+impl FixtureSettings {
+    pub fn seed_pairing(&self, pairing: Option<orbist_protocol::fleet::PairingView>) {
+        orbist_trace::skip!("Seeds static pairing preview state for fixture containment tests");
+        self.devices.borrow_mut().pairing = pairing;
+    }
+}
+
 impl DeviceSource for FixtureSettings {
     fn fleet(&self) -> fleet::View {
         orbist_trace::skip!(

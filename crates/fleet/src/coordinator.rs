@@ -768,6 +768,15 @@ impl Coordinator {
     }
 
     pub fn report_discovered_at(&mut self, candidate: DiscoveredDevice, now_ms: u64) {
+        self.report_discovered_keeping_at(candidate, now_ms, None);
+    }
+
+    pub fn report_discovered_keeping_at(
+        &mut self,
+        candidate: DiscoveredDevice,
+        now_ms: u64,
+        selected_id: Option<&str>,
+    ) {
         orbist_trace::event!("fleet.candidate_discovered", "transport": candidate.transport.clone());
         self.prune_discovered(now_ms);
         if self.members.values().any(|member| {
@@ -796,8 +805,22 @@ impl Coordinator {
                 self.discovered_seen.insert(candidate.id.clone(), now_ms);
                 self.discovered.push(candidate);
             }
-            orbist_policy::pairing::DiscoveryAdmission::Full => {
-                orbist_trace::event!("fleet.discovery_capped");
+            orbist_policy::pairing::DiscoveryAdmission::EvictOldest => {
+                if let Some((evict_idx, _)) = self
+                    .discovered
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| Some(entry.id.as_str()) != selected_id)
+                    .min_by_key(|(_, entry)| {
+                        self.discovered_seen.get(&entry.id).copied().unwrap_or(0)
+                    })
+                {
+                    let removed = self.discovered.remove(evict_idx);
+                    self.discovered_seen.remove(&removed.id);
+                    orbist_trace::event!("fleet.discovery_evicted_oldest");
+                }
+                self.discovered_seen.insert(candidate.id.clone(), now_ms);
+                self.discovered.push(candidate);
             }
         }
     }
@@ -1419,10 +1442,11 @@ mod discovery_tests {
         assert_eq!(home.discovered().len(), 2);
         assert!(home.discovered().iter().any(|d| d.id == "real-id"));
 
-        for index in 0..(orbist_policy::pairing::MAX_DISCOVERED + 10) {
-            home.report_discovered_at(
+        for index in 0..orbist_policy::pairing::MAX_DISCOVERED {
+            home.report_discovered_keeping_at(
                 candidate(&format!("fill-{index}"), &format!("192.168.2.{index}")),
-                1_002,
+                1_002 + u64::try_from(index).unwrap_or(0),
+                Some("real-id"),
             );
         }
         assert_eq!(
@@ -1430,6 +1454,8 @@ mod discovery_tests {
             orbist_policy::pairing::MAX_DISCOVERED
         );
         assert!(home.discovered().iter().any(|d| d.id == "real-id"));
+        assert!(!home.discovered().iter().any(|d| d.id == "spoof-id"));
+        assert!(home.discovered().iter().any(|d| d.id == "fill-63"));
 
         home.prune_discovered(1_002 + orbist_policy::pairing::DISCOVERED_TTL_MS);
         assert!(home.discovered().is_empty());

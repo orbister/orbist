@@ -256,7 +256,7 @@ pub fn view(home: &Coordinator, now_ms: u64) -> Result<Option<PairingView>, Repl
         (PairingStatus::Revoked, "Access revoked".to_owned())
     } else if record.too_many_attempts {
         (
-            PairingStatus::TooManyAttempts,
+            PairingStatus::Expired,
             "pairing_too_many_attempts".to_owned(),
         )
     } else if paired_node.is_some() {
@@ -379,7 +379,7 @@ mod tests {
 
         mark_too_many_attempts(&mut home, &view.offer_id)?;
         let ended = super::view(&home, 12)?.unwrap();
-        assert_eq!(ended.status, PairingStatus::TooManyAttempts);
+        assert_eq!(ended.status, PairingStatus::Expired);
         assert_eq!(
             ended.last_error.as_deref(),
             Some("pairing_too_many_attempts")

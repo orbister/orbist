@@ -147,7 +147,6 @@ pub enum PairingStatus {
     Paired,
     Revoked,
     Expired,
-    TooManyAttempts,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -332,5 +331,46 @@ impl View {
     pub fn is_empty(&self) -> bool {
         orbist_trace::skip!("Pure serde predicate over an in-memory view");
         *self == Self::default()
+    }
+}
+
+#[cfg(test)]
+mod pairing_compat_tests {
+    use super::*;
+
+    #[test]
+    fn older_desktop_deserializes_too_many_attempts_pairing_view() {
+        #[derive(Debug, PartialEq, Eq, Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum LegacyPairingStatus {
+            Waiting,
+            Paired,
+            Revoked,
+            Expired,
+        }
+
+        #[derive(Debug, Deserialize)]
+        struct LegacyPairingView {
+            offer_id: String,
+            status: LegacyPairingStatus,
+        }
+
+        let view = PairingView {
+            offer_id: "abc123".to_owned(),
+            device_name: "Studio".to_owned(),
+            profile: crate::cloud::Profile::Worker,
+            status: PairingStatus::Expired,
+            expires_at_ms: 99,
+            join_command: String::new(),
+            join_code: None,
+            compare_phrase: "amber harbor".to_owned(),
+            progress: "pairing_too_many_attempts".to_owned(),
+            last_error: Some("pairing_too_many_attempts".to_owned()),
+        };
+        let encoded = serde_json::to_vec(&view).unwrap_or_default();
+        let legacy: LegacyPairingView = serde_json::from_slice(&encoded)
+            .unwrap_or_else(|err| panic!("older desktop failed to decode: {err}"));
+        assert_eq!(legacy.offer_id, "abc123");
+        assert_eq!(legacy.status, LegacyPairingStatus::Expired);
     }
 }

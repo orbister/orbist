@@ -2,26 +2,30 @@ use std::{
     fs, io,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
 use aws_lc_rs::hmac;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use futures_util::{StreamExt as _, future::BoxFuture, stream};
+use futures_util::future::BoxFuture;
 use orbist_engine::desktop::fleet::pairing as desktop;
 use orbist_fleet::{Coordinator, Device, Liveness};
 use orbist_net::{Connection, Direct, FramedConnection, KeyedTransport, Roster, Stream, Transport};
 use orbist_policy::pairing::{
     AuthorizeDecision, AuthorizeInput, MAX_PAIRING_FRAME_BYTES, MAX_PAIRING_TAG_BYTES,
     PAIRING_CONCURRENT, PAIRING_MAX_ATTEMPTS, decide_pairing_attempt, group_fingerprint,
-    is_valid_lan_code_format, is_valid_node_key,
+    is_valid_lan_code_format, is_valid_node_key, normalize_join_code,
 };
 use orbist_protocol::{LocalRequest, NodeKey, PairingOffer, Role, Timestamp, fleet::PairingView};
 use qrcodegen::{QrCode, QrCodeEcc};
 use serde::{Deserialize, Serialize};
 use tokio::{
-    sync::mpsc,
+    sync::{Notify, Semaphore, mpsc},
+    task::JoinSet,
     time::{Instant, timeout, timeout_at},
 };
 
@@ -31,11 +35,12 @@ use crate::phone;
 const EXCHANGE: Duration = Duration::from_secs(10);
 const WORKER_PORT_FILE: &str = "pairing-worker-port.json";
 const MISMATCH_MSG: &str = "The fingerprint did not match, or this is an invalid, expired, or used pairing code; compare the fingerprints on both computers and create a new code.";
+const PIN_MISMATCH_MSG: &str = "This computer's fingerprint did not match the one confirmed on the coordinator; compare both screens and start pairing again.";
 const HOME_MISMATCH_MSG: &str = "The coordinator's fingerprint did not match; stop pairing, check the fingerprint on the coordinator, and create a new code.";
 const ALREADY_PAIRED_MSG: &str =
     "This computer is already paired; revoke it in Settings → Devices before pairing again.";
 const SELF_PAIR_MSG: &str = "This computer is the coordinator and cannot pair with itself.";
-const TOO_MANY_MSG: &str = "Pairing offer ended after too many attempts. Create a new code.";
+const TOO_MANY_MSG: &str = "Pairing offer ended after too many attempts. Run `orbist --headless pairing-code --state DIR` or cancel pairing in Settings → Devices to create a new code without restarting.";
 
 type Channel = FramedConnection<Stream>;
 
@@ -56,7 +61,7 @@ struct PairingWireError {
 }
 
 pub(super) struct Listener {
-    tls: KeyedTransport<Direct>,
+    tls: Arc<KeyedTransport<Direct>>,
     roster: Roster,
 }
 
@@ -79,7 +84,10 @@ pub(super) async fn listen(
         SocketAddr::new(address.ip(), 0),
     )
     .await?;
-    Ok(Some(Listener { tls, roster }))
+    Ok(Some(Listener {
+        tls: Arc::new(tls),
+        roster,
+    }))
 }
 
 pub(super) struct Handle {
@@ -189,7 +197,7 @@ fn desktop_wait(
     orbist_trace::skip!("Owns the pairing listener so use, expiry, or drop closes it");
     Box::pin(async move {
         let on_mismatch = mismatch_tx.map(|tx| (tx, offer_id.clone()));
-        match accept_proven(&tls, &key, expires, pin.as_ref(), on_mismatch.as_ref()).await {
+        match accept_proven(Arc::new(tls), key, expires, pin, on_mismatch).await {
             Ok(channel) => DesktopOutcome::Accepted(Request {
                 channel,
                 desktop_offer: Some((offer, ip, profile)),
@@ -285,45 +293,79 @@ fn verify(key: &hmac::Key, side: &str, home: &str, worker: &str, tag: &[u8]) -> 
         .map_err(|_| io::Error::other(MISMATCH_MSG))
 }
 
-fn authorize(
-    key: &hmac::Key,
-    home: &str,
-    worker: &str,
-    tag: &[u8],
+struct OfferState {
+    used: AtomicBool,
+    attempts_used: AtomicUsize,
+    started: Instant,
     expires: Instant,
-    at: Instant,
-) -> bool {
-    orbist_trace::skip!("Check freshness and the worker proof without recording the code");
-    let proof_valid = verify(key, "worker", home, worker, tag).is_ok();
-    let expired = at >= expires;
-    let decision = decide_pairing_attempt(AuthorizeInput {
-        now_ms: u64::from(expired),
-        expires_at_ms: 1,
-        attempts_used: 0,
-        max_attempts: PAIRING_MAX_ATTEMPTS,
-        used: false,
-        pinned: false,
-        pin_matches: true,
-        proof_valid,
-    });
-    decision == AuthorizeDecision::Accept
 }
 
-async fn exchange(
+impl OfferState {
+    fn new(expires: Instant) -> Self {
+        Self {
+            used: AtomicBool::new(false),
+            attempts_used: AtomicUsize::new(0),
+            started: Instant::now(),
+            expires,
+        }
+    }
+
+    fn evaluate(
+        &self,
+        attempt_index: usize,
+        pinned: bool,
+        pin_matches: bool,
+        proof_valid: bool,
+        at: Instant,
+    ) -> AuthorizeDecision {
+        let now_ms = u64::try_from(at.saturating_duration_since(self.started).as_millis())
+            .unwrap_or(u64::MAX);
+        let expires_at_ms = u64::try_from(
+            self.expires
+                .saturating_duration_since(self.started)
+                .as_millis(),
+        )
+        .unwrap_or(u64::MAX);
+        decide_pairing_attempt(AuthorizeInput {
+            now_ms,
+            expires_at_ms,
+            attempts_used: attempt_index,
+            max_attempts: PAIRING_MAX_ATTEMPTS,
+            used: self.used.load(Ordering::Acquire),
+            pinned,
+            pin_matches,
+            proof_valid,
+        })
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn exchange_connected(
     tls: &KeyedTransport<Direct>,
+    stream: Stream,
+    address: SocketAddr,
     key: &hmac::Key,
-    expires: Instant,
+    state: &OfferState,
+    attempt_index: usize,
     pin: Option<&NodeKey>,
     mismatch: Option<&(mpsc::UnboundedSender<String>, String)>,
 ) -> Option<Channel> {
     orbist_trace::skip!("TLS identities and proof tags must stay out of diagnostics");
-    let mut channel = timeout(EXCHANGE, tls.accept_unverified())
+    let mut channel = timeout(EXCHANGE, tls.finish_unverified(stream, address))
         .await
         .ok()?
         .ok()?;
     let home = &tls.local_identity().node_key.0;
     let worker = channel.peer().node_key.0.clone();
-    if pin.is_some_and(|expected| expected.0 != worker) {
+    let pin_matches = pin.is_none_or(|expected| expected.0 == worker);
+    if state.evaluate(
+        attempt_index,
+        pin.is_some(),
+        pin_matches,
+        true,
+        Instant::now(),
+    ) == AuthorizeDecision::PinMismatch
+    {
         orbist_trace::err!(
             "The other computer's fingerprint ({}) did not match the one you confirmed; check both screens and start pairing again.",
             group_fingerprint(&worker, 12)
@@ -331,6 +373,7 @@ async fn exchange(
         if let Some((tx, offer_id)) = mismatch {
             tx.send(offer_id.clone()).ok();
         }
+        send_error_and_close(channel, "pairing_fingerprint_mismatch");
         return None;
     }
     let tag = timeout(EXCHANGE, async {
@@ -345,28 +388,88 @@ async fn exchange(
     .await
     .ok()?
     .ok()?;
-    authorize(key, home, &worker, &tag, expires, Instant::now()).then_some(channel)
+    let proof_valid = verify(key, "worker", home, &worker, &tag).is_ok();
+    let decision = state.evaluate(
+        attempt_index,
+        pin.is_some(),
+        pin_matches,
+        proof_valid,
+        Instant::now(),
+    );
+    if decision == AuthorizeDecision::Accept && !state.used.swap(true, Ordering::AcqRel) {
+        Some(channel)
+    } else {
+        None
+    }
 }
 
 async fn accept_proven(
-    tls: &KeyedTransport<Direct>,
-    key: &hmac::Key,
+    tls: Arc<KeyedTransport<Direct>>,
+    key: hmac::Key,
     expires: Instant,
-    pin: Option<&NodeKey>,
-    mismatch: Option<&(mpsc::UnboundedSender<String>, String)>,
+    pin: Option<NodeKey>,
+    mismatch: Option<(mpsc::UnboundedSender<String>, String)>,
 ) -> Result<Channel, OfferEnd> {
     orbist_trace::skip!(
-        "Only the first valid proof survives. Dropping the rest cancels all handshakes"
+        "Waits without timing out when idle; only real connections start EXCHANGE and count"
     );
-    let mut attempts = stream::iter(0..PAIRING_MAX_ATTEMPTS)
-        .map(|_| exchange(tls, key, expires, pin, mismatch))
-        .buffer_unordered(PAIRING_CONCURRENT)
-        .filter_map(std::future::ready);
-    match timeout_at(expires, attempts.next()).await {
-        Ok(Some(channel)) => Ok(channel),
-        Ok(None) => Err(OfferEnd::TooManyAttempts),
-        Err(_) => Err(OfferEnd::Expired),
-    }
+    let state = Arc::new(OfferState::new(expires));
+    let slots = Arc::new(Semaphore::new(PAIRING_CONCURRENT));
+    let mut tasks = JoinSet::new();
+    let run = async {
+        loop {
+            let exhausted = state.attempts_used.load(Ordering::Acquire) >= PAIRING_MAX_ATTEMPTS;
+            if exhausted {
+                while let Some(joined) = tasks.join_next().await {
+                    if let Ok(Some(channel)) = joined {
+                        return Ok(channel);
+                    }
+                }
+                return Err(OfferEnd::TooManyAttempts);
+            }
+            tokio::select! {
+                accepted = tls.accept_raw() => {
+                    let Ok((stream, address)) = accepted else {
+                        continue;
+                    };
+                    let Ok(permit) = Arc::clone(&slots).try_acquire_owned() else {
+                        continue;
+                    };
+                    let attempt_index = state.attempts_used.fetch_add(1, Ordering::AcqRel);
+                    if attempt_index >= PAIRING_MAX_ATTEMPTS {
+                        continue;
+                    }
+                    let tls = Arc::clone(&tls);
+                    let key = key.clone();
+                    let state = Arc::clone(&state);
+                    let pin = pin.clone();
+                    let mismatch = mismatch.clone();
+                    tasks.spawn(async move {
+                        let _permit = permit;
+                        exchange_connected(
+                            &tls,
+                            stream,
+                            address,
+                            &key,
+                            &state,
+                            attempt_index,
+                            pin.as_ref(),
+                            mismatch.as_ref(),
+                        )
+                        .await
+                    });
+                }
+                Some(joined) = tasks.join_next(), if !tasks.is_empty() => {
+                    if let Ok(Some(channel)) = joined {
+                        return Ok(channel);
+                    }
+                }
+            }
+        }
+    };
+    timeout_at(expires, run)
+        .await
+        .unwrap_or(Err(OfferEnd::Expired))
 }
 
 pub(super) struct Request {
@@ -374,18 +477,19 @@ pub(super) struct Request {
     desktop_offer: Option<(PairingOffer, IpAddr, orbist_protocol::cloud::Profile)>,
 }
 
-pub(super) async fn next(listener: Option<&Listener>) -> Result<Request, RunError> {
+pub(super) async fn next(listener: Option<&Listener>, rearm: &Notify) -> Result<Request, RunError> {
     orbist_trace::skip!("Only the headless LAN coordinator continuously advertises codes");
     let Some(listener) = listener else {
         return std::future::pending().await;
     };
+    let mut secret = [0; 16];
+    let tls_shared = Arc::clone(&listener.tls);
     loop {
-        let mut secret = [0; 16];
         getrandom::fill(&mut secret).map_err(io::Error::other)?;
         let key = hmac::Key::new(hmac::HMAC_SHA256, &secret);
         let expires = Instant::now() + OFFER_LIFETIME;
         advertise(listener.tls.local_address(), secret)?;
-        match accept_proven(&listener.tls, &key, expires, None, None).await {
+        match accept_proven(Arc::clone(&tls_shared), key, expires, None, None).await {
             Ok(channel) => {
                 return Ok(Request {
                     channel,
@@ -395,7 +499,7 @@ pub(super) async fn next(listener: Option<&Listener>) -> Result<Request, RunErro
             Err(OfferEnd::TooManyAttempts) => {
                 orbist_trace::event!("pairing.offer_ended", "reason": "too_many_attempts");
                 orbist_trace::err!("{TOO_MANY_MSG}");
-                return std::future::pending().await;
+                rearm.notified().await;
             }
             Err(OfferEnd::Expired) => {
                 orbist_trace::event!("pairing.offer_ended", "reason": "expired");
@@ -410,11 +514,27 @@ fn worker_port_path(directory: &Path) -> PathBuf {
 }
 
 fn save_worker_port(directory: &Path, address: SocketAddr) -> io::Result<()> {
-    orbist_trace::skip!("Saves the non-secret coordinator worker listener address");
+    orbist_trace::skip!("Saves the non-secret coordinator worker listener address privately");
     let path = worker_port_path(directory);
     let temp = directory.join(format!("{WORKER_PORT_FILE}.tmp"));
     let payload = serde_json::to_vec(&SavedWorkerPort { address }).map_err(io::Error::other)?;
-    fs::write(&temp, payload)?;
+    #[cfg(unix)]
+    {
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&temp)?;
+        file.write_all(&payload)?;
+        file.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    {
+        fs::write(&temp, payload)?;
+    }
     fs::rename(&temp, &path)?;
     Ok(())
 }
@@ -503,6 +623,7 @@ fn roster_from_coordinator(coordinator: &Coordinator) -> Roster {
 pub(super) async fn rebuild_worker_port(
     directory: &Path,
     coordinator: &Coordinator,
+    fallback_ip: IpAddr,
 ) -> Result<Option<WorkerPort>, RunError> {
     orbist_trace::skip!(
         "Rebuilds the saved worker endpoint when the coordinator starts or reopens"
@@ -524,30 +645,35 @@ pub(super) async fn rebuild_worker_port(
     .await
     {
         Ok(tls) => tls,
-        Err(error)
-            if matches!(
-                &error,
-                orbist_net::NetError::Bind { source, .. }
-                    | orbist_net::NetError::Io(source)
-                    if source.kind() == io::ErrorKind::AddrInUse
-            ) =>
-        {
-            orbist_trace::event!("pairing.worker_port_in_use", "port": saved.port());
+        Err(error) => {
+            orbist_trace::event!("pairing.worker_port_fallback", "error": error.to_string());
             orbist_trace::err!(
-                "Saved worker port {saved} is already in use ({error}); binding a new port so paired workers can rediscover this coordinator."
+                "Saved worker port {saved} cannot be bound ({error}); binding a new port so paired workers can rediscover this coordinator."
             );
-            let rebound = KeyedTransport::bind(
+            let same_ip = KeyedTransport::bind(
                 Direct,
-                identity,
-                key,
-                roster,
+                identity.clone(),
+                key.clone(),
+                roster.clone(),
                 SocketAddr::new(saved.ip(), 0),
             )
-            .await?;
+            .await;
+            let rebound = match same_ip {
+                Ok(tls) => tls,
+                Err(_) => {
+                    KeyedTransport::bind(
+                        Direct,
+                        identity,
+                        key,
+                        roster,
+                        SocketAddr::new(fallback_ip, 0),
+                    )
+                    .await?
+                }
+            };
             save_worker_port(directory, rebound.local_address())?;
             rebound
         }
-        Err(error) => return Err(error.into()),
     };
     orbist_trace::event!("pairing.worker_port_ready", "port": tls.local_address().port());
     Ok(Some(WorkerPort::from_transport(tls)))
@@ -632,11 +758,22 @@ fn send_error_and_close(mut channel: Channel, code: &'static str) {
         drop(
             timeout(
                 EXCHANGE,
-                channel.send_frame_bounded(&payload, MAX_PAIRING_FRAME_BYTES),
+                channel.send_frame_bounded(&payload, MAX_PAIRING_TAG_BYTES),
             )
             .await,
         );
     });
+}
+
+fn parse_wire_error(bytes: &[u8]) -> Option<&'static str> {
+    orbist_trace::skip!("Maps pairing error codes to clear sentences without leaking secrets");
+    let err = serde_json::from_slice::<PairingWireError>(bytes).ok()?;
+    Some(match err.error.as_str() {
+        "pairing_fingerprint_mismatch" => PIN_MISMATCH_MSG,
+        "pairing_already_paired" => ALREADY_PAIRED_MSG,
+        "pairing_self" => SELF_PAIR_MSG,
+        _ => MISMATCH_MSG,
+    })
 }
 
 impl Request {
@@ -673,7 +810,7 @@ impl Request {
                 listener.roster.clone()
             } else {
                 if workers.is_none() {
-                    *workers = rebuild_worker_port(directory, coordinator).await?;
+                    *workers = rebuild_worker_port(directory, coordinator, ip).await?;
                 }
                 if workers.is_none() {
                     let key = remote::device_key(directory)?;
@@ -731,11 +868,12 @@ impl Request {
 
 pub(super) async fn resolve(node: &mut NodeArgs, input: &str) -> Result<PairingOffer, RunError> {
     orbist_trace::skip!("Join input and returned credentials must never be traced");
-    let Some(code) = input.strip_prefix("L.") else {
-        return Ok(input.parse()?);
+    let normalized = normalize_join_code(input);
+    let Some(code) = normalized.strip_prefix("L.") else {
+        return Ok(normalized.parse()?);
     };
     let invalid = || io::Error::other("invalid LAN pairing code");
-    if !is_valid_lan_code_format(input) {
+    if !is_valid_lan_code_format(&normalized) {
         return Err(invalid().into());
     }
     let payload = URL_SAFE_NO_PAD.decode(code).map_err(|_| invalid())?;
@@ -771,6 +909,9 @@ pub(super) async fn resolve(node: &mut NodeArgs, input: &str) -> Result<PairingO
     let home = channel.peer().node_key.0.clone();
     let exchange = async {
         let tag = channel.receive_frame_bounded(MAX_PAIRING_TAG_BYTES).await?;
+        if let Some(message) = parse_wire_error(&tag) {
+            return Err(io::Error::other(message).into());
+        }
         verify(&key, "home", &home, &worker, &tag)?;
         channel
             .send_frame_bounded(
@@ -781,12 +922,7 @@ pub(super) async fn resolve(node: &mut NodeArgs, input: &str) -> Result<PairingO
         let bytes = channel
             .receive_frame_bounded(MAX_PAIRING_FRAME_BYTES)
             .await?;
-        if let Ok(err) = serde_json::from_slice::<PairingWireError>(&bytes) {
-            let message = match err.error.as_str() {
-                "pairing_already_paired" => ALREADY_PAIRED_MSG,
-                "pairing_self" => SELF_PAIR_MSG,
-                _ => MISMATCH_MSG,
-            };
+        if let Some(message) = parse_wire_error(&bytes) {
             return Err(io::Error::other(message).into());
         }
         let offer: PairingOffer = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
@@ -812,20 +948,104 @@ mod tests {
         let key = hmac::Key::new(hmac::HMAC_SHA256, &[7; 16]);
         let at = Instant::now();
         let expires = at + OFFER_LIFETIME;
+        let state = OfferState::new(expires);
         let tag = proof(&key, "worker", "desk", "box");
-        assert!(authorize(&key, "desk", "box", tag.as_ref(), expires, at));
-        assert!(!authorize(
-            &key,
-            "desk",
-            "box",
-            tag.as_ref(),
-            expires,
-            expires
-        ));
-        assert!(!authorize(&key, "desk", "other", tag.as_ref(), expires, at));
+        assert_eq!(
+            state.evaluate(
+                0,
+                true,
+                true,
+                verify(&key, "worker", "desk", "box", tag.as_ref()).is_ok(),
+                at
+            ),
+            AuthorizeDecision::Accept
+        );
+        assert_eq!(
+            state.evaluate(
+                0,
+                true,
+                true,
+                verify(&key, "worker", "desk", "box", tag.as_ref()).is_ok(),
+                expires
+            ),
+            AuthorizeDecision::Expired
+        );
+        assert_eq!(
+            state.evaluate(0, true, false, true, at),
+            AuthorizeDecision::PinMismatch
+        );
+        assert_eq!(
+            state.evaluate(PAIRING_MAX_ATTEMPTS, true, true, true, at),
+            AuthorizeDecision::TooManyAttempts
+        );
+        state.used.store(true, Ordering::Release);
+        assert_eq!(
+            state.evaluate(0, true, true, true, at),
+            AuthorizeDecision::AlreadyUsed
+        );
         let reply = proof(&key, "home", "desk", "box");
         assert!(verify(&key, "home", "other", "box", reply.as_ref()).is_err());
-        assert!(!authorize(&key, "desk", "box", reply.as_ref(), expires, at));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn idle_offer_stays_open_past_120s_until_real_expiry() -> Result<(), RunError> {
+        let dir = tempfile::tempdir()?;
+        let tls =
+            ensure_for_desktop(dir.path(), ([127, 0, 0, 1], 0).into(), Some("127.0.0.1")).await?;
+        let key = hmac::Key::new(hmac::HMAC_SHA256, &[4; 16]);
+        let expires = Instant::now() + Duration::from_secs(300);
+        let handle = tokio::spawn(accept_proven(Arc::new(tls), key, expires, None, None));
+        tokio::time::advance(Duration::from_secs(120)).await;
+        tokio::task::yield_now().await;
+        assert!(!handle.is_finished(), "idle offer closed before 120s");
+        tokio::time::advance(Duration::from_secs(181)).await;
+        let outcome = handle.await.map_err(io::Error::other)?;
+        assert!(matches!(outcome, Err(OfferEnd::Expired)));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn unusable_or_taken_saved_port_falls_back_and_saves_private_file() -> Result<(), RunError>
+    {
+        let dir = tempfile::tempdir()?;
+        let store = orbist_store::Store::open(&dir.path().join("home.redb"))?;
+        let key = remote::device_key(dir.path())?;
+        let identity = orbist_protocol::PeerIdentity {
+            node_key: NodeKey(key.fingerprint()?),
+            tailnet_id: orbist_protocol::TailnetId("local".into()),
+            device_name: "home".into(),
+        };
+        let home = Coordinator::restore(identity, ([127, 0, 0, 1], 0).into(), store)?;
+
+        let occupied = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let taken_addr = occupied.local_addr()?;
+        save_worker_port(dir.path(), taken_addr)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = fs::metadata(worker_port_path(dir.path()))?
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let port = rebuild_worker_port(dir.path(), &home, IpAddr::V4(Ipv4Addr::LOCALHOST))
+            .await?
+            .expect("rebuilt worker port");
+        assert_ne!(port.local_address().port(), taken_addr.port());
+        drop(port);
+        drop(occupied);
+
+        let unusable: SocketAddr = "203.0.113.1:47624".parse().expect("addr");
+        save_worker_port(dir.path(), unusable)?;
+        let fallback = rebuild_worker_port(dir.path(), &home, IpAddr::V4(Ipv4Addr::LOCALHOST))
+            .await?
+            .expect("fallback worker port");
+        assert_eq!(
+            fallback.local_address().ip(),
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        );
+        Ok(())
     }
 
     #[tokio::test]
@@ -883,8 +1103,7 @@ mod tests {
         let address = tls.local_address();
         let key = hmac::Key::new(hmac::HMAC_SHA256, &[5; 16]);
         let expires = Instant::now() + Duration::from_secs(15);
-        let server =
-            tokio::spawn(async move { accept_proven(&tls, &key, expires, None, None).await });
+        let server = tokio::spawn(accept_proven(Arc::new(tls), key, expires, None, None));
         let worker_dir = dir.path().join("junk");
         let worker_key = remote::device_key(&worker_dir)?;
         let worker_fp = worker_key.fingerprint()?;
@@ -922,6 +1141,70 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn worker_receives_pin_mismatch_message_and_spaced_code_works() -> Result<(), RunError> {
+        let dir = tempfile::tempdir()?;
+        let tls =
+            ensure_for_desktop(dir.path(), ([127, 0, 0, 1], 0).into(), Some("127.0.0.1")).await?;
+        let address = tls.local_address();
+        let secret = [8u8; 16];
+        let key = hmac::Key::new(hmac::HMAC_SHA256, &secret);
+        let expires = Instant::now() + Duration::from_secs(5);
+        let expected_pin = NodeKey("A".repeat(43));
+        let server = tokio::spawn(accept_proven(
+            Arc::new(tls),
+            key,
+            expires,
+            Some(expected_pin),
+            None,
+        ));
+        let code = orbist_policy::pairing::display_join_code(&encode_join_code(address, secret));
+        let mut node = NodeArgs {
+            kind: NodeKind::System,
+            name: None,
+            tailnet: None,
+            port: None,
+            bind: None,
+            pins: Vec::new(),
+            ssh: crate::args::SshArgs {
+                server: None,
+                user: None,
+                ssh_key: None,
+                host_key: None,
+            },
+            state: Some(dir.path().join("wrong-worker")),
+            confine_programs: None,
+            update: crate::args::UpdateArgs {
+                channel: "stable".to_owned(),
+                manifest: None,
+                key: None,
+                automatic: false,
+                interval: 21600,
+                installed: None,
+            },
+            phone_listen: None,
+            phone_relay: None,
+            remote_listen: None,
+            remote_relays: Vec::new(),
+            enroll_listen: None,
+        };
+        let err = resolve(&mut node, &code).await.expect_err("mismatch fails");
+        assert!(err.to_string().contains("did not match"), "{err}");
+        server.abort();
+        Ok(())
+    }
+
+    #[test]
+    fn wire_error_messages_explain_already_paired_self_and_mismatch() {
+        let already = parse_wire_error(br#"{"error":"pairing_already_paired"}"#).expect("msg");
+        assert!(already.contains("already paired"), "{already}");
+        let self_pair = parse_wire_error(br#"{"error":"pairing_self"}"#).expect("msg");
+        assert!(self_pair.contains("cannot pair with itself"), "{self_pair}");
+        let mismatch =
+            parse_wire_error(br#"{"error":"pairing_fingerprint_mismatch"}"#).expect("msg");
+        assert!(mismatch.contains("did not match"), "{mismatch}");
+    }
+
+    #[tokio::test]
     async fn large_and_partial_frames_are_rejected_on_pairing_exchange() -> Result<(), RunError> {
         let dir = tempfile::tempdir()?;
         let tls =
@@ -929,8 +1212,11 @@ mod tests {
         let address = tls.local_address();
         let key = hmac::Key::new(hmac::HMAC_SHA256, &[3; 16]);
         let expires = Instant::now() + Duration::from_secs(5);
+        let state = OfferState::new(expires);
         let server = tokio::spawn(async move {
-            let result = exchange(&tls, &key, expires, None, None).await;
+            let (stream, peer_addr) = tls.accept_raw().await.ok()?;
+            let result =
+                exchange_connected(&tls, stream, peer_addr, &key, &state, 0, None, None).await;
             assert!(result.is_none());
             result
         });

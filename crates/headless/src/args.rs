@@ -119,6 +119,14 @@ pub(crate) enum Command {
         #[arg(long, value_parser = role, default_value = "worker")]
         role: Role,
     },
+    #[command(about = "Request a new LAN pairing code from a running headless coordinator")]
+    PairingCode {
+        #[arg(
+            help = "State directory (default: orbist/coordinator under $XDG_STATE_HOME, ~/.local/state or %LOCALAPPDATA%)"
+        )]
+        #[arg(long)]
+        state: Option<PathBuf>,
+    },
     #[command(about = "Remove an allowed desktop by key fingerprint")]
     ForgetDesktop {
         #[arg(

@@ -1070,7 +1070,7 @@ fn pairing(
         }
         Pairing::Waiting => {
             let ended_too_many = board.pairing.as_ref().is_some_and(|pair| {
-                pair.status == orbist_protocol::fleet::PairingStatus::TooManyAttempts
+                pair.last_error.as_deref() == Some("pairing_too_many_attempts")
             });
             let expired = board
                 .pairing
@@ -1169,7 +1169,7 @@ fn pairing(
                     );
                 }
                 if let Some(code) = &pair.join_code {
-                    let shown = orbist_policy::pairing::group_fingerprint(&code.0, code.0.len());
+                    let shown = orbist_policy::pairing::display_join_code(&code.0);
                     rows.push(
                         line(
                             tr!("Paste this code at the prompt").to_owned(),

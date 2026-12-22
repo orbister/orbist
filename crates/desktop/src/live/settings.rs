@@ -1259,9 +1259,7 @@ fn pairing_enrollment(
     orbist_trace::skip!("Projects current pairing and discovery state into Devices");
     if let Some(pair) = pairing {
         let state = match pair.status {
-            PairingStatus::Waiting | PairingStatus::Expired | PairingStatus::TooManyAttempts => {
-                crate::flows::Pairing::Waiting
-            }
+            PairingStatus::Waiting | PairingStatus::Expired => crate::flows::Pairing::Waiting,
             PairingStatus::Paired => crate::flows::Pairing::Paired,
             PairingStatus::Revoked => crate::flows::Pairing::Revoked,
         };
@@ -1361,6 +1359,22 @@ impl Home {
             }
             Ok(LocalReply::Refused { reason }) | Err(reason) => reason,
             Ok(_) => tr!("The heavy job did not start").to_owned(),
+        }
+    }
+}
+
+impl Home {
+    pub fn cancel_open_pairing(&self) {
+        orbist_trace::skip!("Best-effort cancellation of any open pairing offer on app close");
+        let open_id = {
+            let ui = self.fleet_ui.borrow();
+            let fleet = self.fleet();
+            ui.current_pairing(&fleet)
+                .filter(|pair| pair.status == PairingStatus::Waiting)
+                .map(|pair| pair.offer_id.clone())
+        };
+        if let Some(offer_id) = open_id {
+            drop(self.send(&LocalRequest::CancelPairing { offer_id }));
         }
     }
 }
@@ -1838,20 +1852,6 @@ impl DeviceSource for Home {
             }
             LocalReply::Refused { reason } => Err(reason),
             _ => Err("Unexpected pairing response".to_owned()),
-        }
-    }
-
-    pub fn cancel_open_pairing(&self) {
-        orbist_trace::skip!("Best-effort cancellation of any open pairing offer on app close");
-        let open_id = {
-            let ui = self.fleet_ui.borrow();
-            let fleet = self.fleet();
-            ui.current_pairing(&fleet)
-                .filter(|pair| pair.status == PairingStatus::Waiting)
-                .map(|pair| pair.offer_id.clone())
-        };
-        if let Some(offer_id) = open_id {
-            drop(self.send(&LocalRequest::CancelPairing { offer_id }));
         }
     }
 
