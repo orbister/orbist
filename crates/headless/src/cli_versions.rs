@@ -349,7 +349,6 @@ pub(crate) fn recheck(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use orbist_engine::execution::Reading;
 
     struct FakeTransport {
         result: Result<HarnessSnapshot, String>,
@@ -393,7 +392,7 @@ mod tests {
         let programs = Programs::confined(dir.path(), dir.path());
         let transport = Arc::new(FakeTransport {
             result: Ok(HarnessSnapshot {
-                reading: Reading(None),
+                reading: None,
                 windows: Vec::new(),
                 balances: Vec::new(),
                 models: vec![Model {
@@ -401,6 +400,7 @@ mod tests {
                     reasoning: None,
                     speed: None,
                 }],
+                observed_identity: None,
             }),
         });
         let ops = RealCliHost::new(programs, transport, true, true);
