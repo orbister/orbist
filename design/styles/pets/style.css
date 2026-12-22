@@ -157,3 +157,4 @@ dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .375rem 1.2
 .phoneframe { position: fixed !important; inset: 0; margin: auto; width: 390px; height: min(100%, 844px); overflow: hidden; } body.framed { background: #111; }
 @media print { #demo { display: none; } }
 .phone .sheet .row.wrap > .plain { order: 9; flex-basis: 100%; }
+.atlas { position: absolute; }

@@ -38,7 +38,7 @@ CREW.crowd = [
   TASK("ORB-37", "muse", "Redraw three icons", "tired", 26), TASK("ORB-38", "claude", "Publish the change log", "asking", 12),
   TASK("ORB-39", "codex", "Test a slow network", "queued", 0), TASK("ORB-40", "antigravity", "Measure memory use", "queued", 0),
   TASK("ORB-41", "claude", "Clean up old branches", "queued", 0), TASK("ORB-42", "gemini", "Find dead links", "finished", 7),
-  TASK("ORB-43", "opencode", "Pack the Linux build", "failed", 18, { note: "The disk of the build host is full." }), TASK("ORB-44", "kimi", "Count the test gaps", "stopped", 10)
+  TASK("ORB-43", "opencode", "Pack the Linux build", "failed", 18, { note: "The disk of the build host is full.", place: "Build host" }), TASK("ORB-44", "kimi", "Count the test gaps", "stopped", 10)
 ];
 CREW.states = Object.keys(Pets.states).map((state, i) => TASK("ORB-" + (51 + i), Object.keys(AGENTS)[i % 8], Pets.states[state].label, state, i + 1));
 
@@ -53,7 +53,7 @@ const CARDS = {
     folder: "~/work/orbist/.worktrees/orb-27", computer: "Studio (this computer)", target: "github.com/example/orbist", why: "The tests pass here. A draft pull request lets the checks run."
   },
   "ORB-26": {
-    kind: "merge", title: "Merge the checkpoint fix?", answer: "Saved approvals now survive a restart.", files: 7, added: 184, removed: 39, checks: [6, 6], risk: "Low",
+    kind: "merge", title: "Merge the checkpoint fix?", answer: "Saved approvals now survive a restart.", files: 7, added: 184, removed: 39, checks: [6, 6], into: "main",
     changed: [["crates/store/src/replay.rs", 96, 21], ["crates/store/tests/replay.rs", 71, 0], ["docs/recovery.md", 12, 9], ["4 more files", 5, 9]],
     after: "Restart Orbist once on every computer.", branch: "orb-26-replay → main"
   },

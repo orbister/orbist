@@ -241,7 +241,7 @@ const Pets = (() => {
       for (const eye in faces) out += `<symbol id="p-${id}-${eye}" overflow="visible"><path fill-rule="evenodd" transform="translate(${-gap})" d="${faces[eye](size * 1.1)}"/><path fill-rule="evenodd" transform="translate(${gap})" d="${faces[eye](size * 1.1)}"/></symbol>`;
     }
     const holder = document.createElement("div");
-    holder.innerHTML = `<svg width="0" height="0" style="position:absolute" aria-hidden="true">${out}</svg>`;
+    holder.innerHTML = `<svg class="atlas" width="0" height="0" aria-hidden="true">${out}</svg>`;
     document.body.prepend(holder.firstChild);
   }
 
@@ -285,7 +285,7 @@ const Pets = (() => {
     const a11y = label ? `role="img" aria-label="${label}"` : 'aria-hidden="true"';
     const box = small ? "6 0 112 112" : "0 -8 120 128", ring = id === "orbist" ? orbistRing() : ["", ""];
     const badge = small && states[state] ? `<g class="pet-badge s-${state}" transform="translate(70 66)"><rect width="46" height="46" rx="15"/><g transform="translate(7 7) scale(2)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${signs[states[state].sign]}</g></g>` : "";
-    return `<svg class="pet ${cls}" data-pet="${id}" data-state="${state}"${small ? " data-small" : ""} viewBox="${box}" style="width:${size / 16}rem;height:${size / 16 * (small ? 1 : 128 / 120)}rem" ${a11y}>${ring[0]}${markup(id, state, { small })}${ring[1]}${badge}</svg>`;
+    return `<svg class="pet ${cls}" data-pet="${id}" data-state="${state}"${small ? " data-small" : ""} viewBox="${box}" data-css="width:${size / 16}rem;height:${size / 16 * (small ? 1 : 128 / 120)}rem" ${a11y}>${ring[0]}${markup(id, state, { small })}${ring[1]}${badge}</svg>`;
   }
   const orbistRing = () => [
     `<g transform="rotate(-14 60 74)"><path d="M4 74a56 15 0 0 1 112 0" fill="none" stroke="var(--mate-deep)" stroke-width="5" stroke-linecap="round"/></g>`,

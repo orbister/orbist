@@ -2,6 +2,8 @@
 
 Open `index.html` by double-click. It needs no server and no network. The black **Demo** button in the corner changes scene, theme, text size, motion, pets, language and window. It is not part of the app. All data is invented.
 
+It also runs from a web address, in any folder, under a strict content policy: `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'`. It needs these files: `index.html`, `style.css`, `pets.js`, `icons.js`, `data.js`, `settings.js`, `app.js`, `fonts/*.woff2` and `icons/*.png`. Ship the license texts in `fonts/` and `licenses/` with them.
+
 ## The idea
 
 1. Orbist sits in the middle of a quiet lawn, and every coding agent is a small fluffy animal that runs around it while it works.
