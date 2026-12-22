@@ -81,8 +81,8 @@ xcodebuild test \
     -only-testing:InfinitaryUITests/ConversationSampleTests \
     -only-testing:InfinitaryTests/ApprovalCardViewTests 2>&1 | awk '
     BEGIN {
-        n_ui = split("testConversationOpensBeforeFirstSendAndLeadsToTheWaitingQuestion testSearchFindsALoadedRoundSaysNoMatchesAndClears testEachProjectKeepsItsOwnDraft testEachProjectSearchFindsOnlyItsRoundsOnItsSideAtLargeText", ui_methods, " ")
-        n_unit = split("testApprovalCardNodeAccessibilityOrderAndNoTextField testApprovalCardWithoutTimeOmitsAgeOnRealNode testArabicApprovalTitlesIsolateComputerNameAndTaskTitle", unit_methods, " ")
+        n_ui = split("testConversationOpensBeforeFirstSendAndLeadsToTheWaitingQuestion testSearchFindsALoadedRoundSaysNoMatchesAndClears testEachProjectKeepsItsOwnDraft testEachProjectSearchFindsOnlyItsRoundsOnItsSideAtLargeText testApprovalCardNodeAccessibilityOrderAndNoTextField testApprovalCardWithoutTimeOmitsAgeOnRealNode", ui_methods, " ")
+        n_unit = split("testConversationTimeHandlesMissingTimestamps testArabicApprovalTitlesIsolateComputerNameAndTaskTitle", unit_methods, " ")
     }
     { print }
     /^Test [Cc]ase '\''([^'\'']*[^[:alnum:]_])?ConversationSampleTests[ .][^'\'']*'\'' passed (\(|on )/ {

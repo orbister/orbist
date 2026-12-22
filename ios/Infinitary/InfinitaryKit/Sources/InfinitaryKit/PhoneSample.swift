@@ -30,6 +30,14 @@ final class PhoneSampleHome: @unchecked Sendable {
         let at = now.timeIntervalSince1970 * 1000
         let minute = 60_000.0
         cards = Self.cards(at: at, minute: minute)
+        #if targetEnvironment(simulator)
+        let environment = ProcessInfo.processInfo.environment
+        if environment["INFINITARY_ISOLATED_PHONE_TEST"] == "1",
+           let json = environment["INFINITARY_SAMPLE_CARD"],
+           let card = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] {
+            cards = [card]
+        }
+        #endif
         tasks = Self.tasks(at: at, minute: minute)
         feed = Self.feed(at: at, minute: minute)
     }
