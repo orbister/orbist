@@ -2041,7 +2041,7 @@ fn collect_descendants(leader_pid: i32) -> Vec<i32> {
         return Vec::new();
     };
     let mut system = System::new();
-    system.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::nothing());
+    system.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
     let mut by_parent: HashMap<i32, Vec<i32>> = HashMap::new();
     for (pid, process) in system.processes() {
         let Some(parent) = process.parent() else {
@@ -2164,6 +2164,34 @@ impl Driver {
         Ok(None)
     }
 
+    #[cfg(target_os = "linux")]
+    fn stop_supervised(&mut self, leader: i32, grace: Duration) -> Vec<i32> {
+        use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+        orbist_trace::event!("driver.stop_supervised", "pid": leader);
+        let children: Vec<_> = collect_descendants(leader)
+            .into_iter()
+            .filter_map(|pid| {
+                let fd = pidfd_open(Pid::from_raw(pid)?, PidfdFlags::empty()).ok()?;
+                Some((pid, fd))
+            })
+            .collect();
+        let current = collect_descendants(leader);
+        for (pid, fd) in children.into_iter().rev() {
+            if current.contains(&pid) {
+                let _ = pidfd_send_signal(fd, Signal::TERM);
+            }
+        }
+        if !wait_inner_bounded(&mut *self.child, grace) {
+            super::supervisor::stop(self);
+            if !wait_inner_bounded(&mut *self.child, WINDOWS_STOP_WAIT_LIMIT) {
+                let mut survivors = collect_descendants(leader);
+                survivors.push(leader);
+                return survivors;
+            }
+        }
+        Vec::new()
+    }
+
     pub(crate) fn stop_politely(&mut self, grace: Duration) -> Vec<i32> {
         #[cfg(unix)]
         {
@@ -2176,6 +2204,10 @@ impl Driver {
                 drop(self.child.wait());
                 return Vec::new();
             };
+            #[cfg(target_os = "linux")]
+            if self.child.stderr().is_some() && super::supervisor::enabled() {
+                return self.stop_supervised(leader_pid, grace);
+            }
             let mut tracked = collect_descendants(leader_pid);
             orbist_trace::event!(
                 "driver.stop_polite",
@@ -2253,6 +2285,7 @@ pub struct Process {
     warning: Option<&'static str>,
     observer: Box<dyn Fn(Observation) + Send>,
     driver: Driver,
+    _managed: super::peers::ManagedRun,
     input: SyncSender<Vec<u8>>,
     written: Receiver<io::Result<()>>,
     output: Receiver<io::Result<Vec<u8>>>,
@@ -2270,6 +2303,16 @@ fn read_frame(reader: &mut impl BufRead) -> io::Result<Vec<u8>> {
         return Err(io::ErrorKind::InvalidData.into());
     }
     Ok(frame)
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Process {
+    fn drop(&mut self) {
+        orbist_trace::skip!("The driver remains registered until its supervisor has finished");
+        if !self.driver.stopped {
+            super::supervisor::stop(&mut self.driver);
+        }
+    }
 }
 
 impl Process {
@@ -2302,13 +2345,17 @@ impl Process {
             },
         )?;
         let mut command = launch.command(programs)?;
+        command.stderr(Stdio::null());
+        #[cfg(target_os = "linux")]
+        let mut command = super::supervisor::wrap(command)?;
         command
+            .env("ORBIST_MANAGED_RUN", "1")
             .current_dir(directory)
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stdout(Stdio::piped());
         check()?;
         let mut driver = Driver::spawn(command)?;
+        let managed = super::peers::ManagedRun::register(driver.child.id(), run);
         let (Some(mut input), Some(output)) =
             (driver.child.stdin().take(), driver.child.stdout().take())
         else {
@@ -2336,6 +2383,7 @@ impl Process {
         })?;
         Ok(Self {
             driver,
+            _managed: managed,
             started: Instant::now(),
             progress: Instant::now(),
             heard: Instant::now(),
@@ -2670,6 +2718,53 @@ mod cutoff_tests {
     use std::collections::VecDeque;
 
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_run_job_stops_the_provider_and_its_child() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use winsafe::co::{PROCESS, WAIT};
+        let mut command = Command::new(env::current_exe()?);
+        command.args([
+            "--exact",
+            "execution::native::cutoff_tests::windows_run_job_stops_the_provider_and_its_child",
+            "--nocapture",
+        ]);
+        match env::var("ORBIST_JOB_TEST").as_deref() {
+            Ok("child") => {
+                io::stdin().read_exact(&mut [0])?;
+                return Ok(());
+            }
+            Ok("parent") => {
+                let mut child = command.env("ORBIST_JOB_TEST", "child").spawn()?;
+                writeln!(io::stderr(), "{}", child.id())?;
+                child.wait()?;
+                return Ok(());
+            }
+            _ => {}
+        }
+        command
+            .env("ORBIST_JOB_TEST", "parent")
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut driver = Driver::spawn(command)?;
+        let mut pid = String::new();
+        BufReader::new(
+            driver
+                .child
+                .stderr()
+                .take()
+                .ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?,
+        )
+        .read_line(&mut pid)?;
+        let child =
+            winsafe::HPROCESS::OpenProcess(PROCESS::SYNCHRONIZE, false, pid.trim().parse()?)?;
+        assert_eq!(child.WaitForSingleObject(Some(0)), Ok(WAIT::TIMEOUT));
+        let _input = driver.child.stdin().take();
+        drop(driver);
+        assert_eq!(child.WaitForSingleObject(Some(5000)), Ok(WAIT::OBJECT_0));
+        Ok(())
+    }
 
     struct Script(VecDeque<Value>);
 

@@ -109,7 +109,10 @@ pub struct Client(UnixStream);
 
 impl Client {
     pub fn connect(state: &Path) -> Self {
-        let stream = UnixStream::connect(state.join("local.sock")).unwrap();
+        Self::from_stream(UnixStream::connect(state.join("local.sock")).unwrap())
+    }
+
+    pub fn from_stream(stream: UnixStream) -> Self {
         stream.set_read_timeout(Some(PATIENCE)).unwrap();
         Self(stream)
     }

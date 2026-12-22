@@ -1,13 +1,8 @@
 # settings-observe
 
 Verdict: pass
-Score: 90
+Score: 84
 Majors: 0
-Desktop tree: `7f2eb7b83925c7db617b356bc8d1b1fde33fc0ea`
+Desktop tree: `c6e3a6bfb8d2f177f786052fe52ff5eecc52f4fd`
 
-1. Page width (board: wider column nearer the tab column): capture column starts further right. Minor.
-2. Detail header (board: quiet grey token counts): 41k in and 9.8k out in bright white. Minor.
-3. Session box (board: tall box with empty space below): ends at last row. Minor.
-4. Tool call icon (board: wrench): diamond. Minor.
-5. Observe sits last under Developer, as on the board; Intelligence icon slightly different. Minor.
-6. Matches: dev-builds banner with chevron, session list with agent marks and Mono ids, durations, selection outline, detail header, three turns with tool calls, lava failure with X cue and text, Done line with check (design.md Observe).
+The computer row now shows contact and health readings instead of "unsupported". Sessions and the turn list fit. The row uses larger centered text than the cards below. Severity: minor, reworked in #341.

@@ -1394,12 +1394,32 @@ fn append_inventory(
         context.push('\n');
         context.push_str(work::ORBIST_CONFIG);
     }
-    for book in work::built_in_runbooks(home)?
+    let project_id = match target {
+        NavigationTarget::Project(id) => Some(id.0),
+        NavigationTarget::Global => None,
+    };
+    for skill in work::list_skills(home, data, project_id)?
         .into_iter()
-        .filter(|book| book.enabled)
+        .filter(|skill| {
+            let source = if let Some(id) = skill.project {
+                if Some(id) != project_id || skill.origin == work::SkillOrigin::MigratedRunbook {
+                    return false;
+                }
+                work::Source::Project
+            } else if skill.origin == work::SkillOrigin::BuiltIn {
+                work::Source::BuiltIn
+            } else {
+                work::Source::Personal
+            };
+            skill.enabled
+                && skill.slug != "orbist-config"
+                && skills
+                    .iter()
+                    .any(|selected| selected.name == skill.slug && selected.source == source)
+        })
     {
         context.push('\n');
-        context.push_str(&book.steps);
+        context.push_str(&skill.body);
     }
     Ok(())
 }
@@ -1810,6 +1830,7 @@ fn prepare(
         started,
         ..run
     };
+    work::clear_command_success(home, &task.id)?;
     save_started(home, &working, messages)?;
     Ok(Some(Order {
         limits,

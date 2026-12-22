@@ -375,7 +375,88 @@ pub fn delegate(
         .map_err(|_| ReplicaError::Unreplicated)
 }
 
-pub(super) fn delegated(home: &Coordinator, task: &str) -> Result<bool, ReplicaError> {
+fn directs(own: bool, child: bool, mate: bool) -> bool {
+    orbist_trace::skip!("Pure task scope decision for steering and assignment");
+    own || child || mate
+}
+
+fn covers(given: Option<NavigationTarget>, target: NavigationTarget) -> bool {
+    orbist_trace::skip!("Pure match of the owner-given target against a task target");
+    given.is_some_and(|given| given == NavigationTarget::Global || given == target)
+}
+
+pub fn may_direct(home: &Coordinator, agent: &str, task: &str) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Resolve roles from durable task origins before tool dispatch");
+    let Some(target) = super::task_of(home, task)? else {
+        return Ok(false);
+    };
+    let child = may_relaunch(home, agent, task)?;
+    Ok(directs(
+        agent == task,
+        child,
+        mate_over(home, agent, &target)?,
+    ))
+}
+
+pub fn mate_over(
+    home: &Coordinator,
+    agent: &str,
+    target: &work::Task,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only check that the owner gave the caller the task's target");
+    Ok(match super::task_of(home, agent)? {
+        Some(source) if source.workspace == target.workspace && !delegated(home, agent)? => {
+            covers(work::owner_given(home, &source.id)?, target.target)
+        }
+        _ => false,
+    })
+}
+
+pub fn may_relaunch(home: &Coordinator, agent: &str, task: &str) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only lookup of the delegating parent");
+    Ok(origin(home, task)?.is_some_and(|link| link.parent == agent))
+}
+
+pub fn awaits_owner_message(home: &Coordinator, agent: &str) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only lookup of a task the owner has not yet confirmed");
+    let Some(task) = super::task_of(home, agent)? else {
+        return Ok(false);
+    };
+    Ok(!delegated(home, agent)? && work::owner_given(home, &task.id)?.is_none())
+}
+
+pub fn record_owner_message(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
+    if !awaits_owner_message(home, task)? {
+        return Ok(());
+    }
+    let Some(held) = super::task_of(home, task)? else {
+        return Ok(());
+    };
+    orbist_trace::event!("task.owner_confirmed", "task": task);
+    home.commit_with(
+        None,
+        &[journal::put(work::owner_given_key(&held.id), &held.target)?],
+    )
+    .map_err(|_| ReplicaError::Unreplicated)
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn crew_direct_only_self_and_children() {
+    orbist_trace::skip!("Bounded delegation policy");
+    let own = kani::any();
+    let child = kani::any();
+    assert_eq!(directs(own, child, false), own || child);
+    let project = NavigationTarget::Project(ProjectId(kani::any()));
+    let other = NavigationTarget::Project(ProjectId(kani::any()));
+    kani::assume(project != other);
+    assert!(!covers(None, project));
+    assert!(!covers(Some(project), other));
+    assert!(!covers(Some(project), NavigationTarget::Global));
+    assert!(covers(Some(NavigationTarget::Global), other));
+}
+
+pub fn delegated(home: &Coordinator, task: &str) -> Result<bool, ReplicaError> {
     orbist_trace::skip!("Read-only role lookup from durable task delegation");
     Ok(origin(home, task)?.is_some())
 }

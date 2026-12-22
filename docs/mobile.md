@@ -73,7 +73,7 @@ On Unix, run `cargo test -p orbist-headless --test phone` for the [coordinator j
 
 For fast real-device automation, manual QA control and screenshot analysis on Android (Redmi Note 14 via USB or Tailscale/Wi-Fi ADB) and future iOS devices (via `agent-device` + CoreDevice/Xcode on macOS), see the [`mobile-test` skill](../.agents/skills/mobile-test/SKILL.md): check readiness with `.agents/skills/mobile-test/scripts/doctor`, configure devices with `setup-device`, run journeys `M01`–`M07` with `run` (saving per-step PNGs, UI snapshots, `report.md` and `index.html` under `.agents/skills/mobile-test/state/runs/<ts>/`), and diff runs with `analyze`.
 
-- [iOS CI](../.github/workflows/mobile-ios.yml) uses the `xcode-27` runner with macOS 27, Xcode 27.1 and Go 1.27.4. Run `swift test --package-path ios/Infinitary/InfinitaryKit` for [trust](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/TrustTests.swift) and [takeover](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/PhoneTakeOverTests.swift). Follow the workflow for the unsigned Release device build with embedded Tailscale. The [sample UI test](../ios/Infinitary/InfinitaryUITests/PhoneJourney+Sample.swift) and other `PHONE_TEST_HOME` journeys rely on the upstream desktop test server and keyboard harness, absent here.
+- [iOS CI](../.github/workflows/mobile-ios.yml) runs on GitHub-hosted `xcode-27`, selects Xcode 27+ dynamically from the image (preferring `/Applications/Xcode_27.1.app`), and uses Go 1.27.4. Signed device builds and TestFlight uploads are skipped visibly until Apple signing secrets are configured (#368); the `device` job builds an unsigned Release device app only. Run `swift test --package-path ios/Infinitary/InfinitaryKit` for [trust](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/TrustTests.swift) and [takeover](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/PhoneTakeOverTests.swift). Follow the workflow for the unsigned Release device build with embedded Tailscale. The [sample UI test](../ios/Infinitary/InfinitaryUITests/PhoneJourney+Sample.swift) and other `PHONE_TEST_HOME` journeys rely on the upstream desktop test server and keyboard harness, absent here.
 - [Android CI](../.github/workflows/mobile-android.yml) uses JDK 21, Go from [go.mod](../android/tailscale/go.mod), SDK platform `android-37.2` and the NDK reported by `scripts/build-android-tailscale.sh --print-ndk-version`. Run `cd android && ./gradlew :kit:test :app:testDebugUnitTest :app:assembleDebug` for JVM and Robolectric tests including [trust](../android/kit/src/test/kotlin/com/orbist/kit/TrustTest.kt) and [takeover](../android/kit/src/test/kotlin/com/orbist/kit/PhoneTakeOverTest.kt), plus a debug APK. Run the [sample journey](../android/app/src/androidTest/kotlin/com/orbist/app/journeys/SampleJourney.kt) on a fresh emulator with a hardware keyboard.
 
 Connected alert tests cover [Swift](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/LiveCardAlertTests.swift) and [Kotlin](../android/app/src/test/kotlin/com/orbist/app/LiveCardAlertsTest.kt). See also [iOS sample replies](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/PhoneSampleTests.swift), [Android annotations](../android/app/src/test/kotlin/com/orbist/app/CardNotesTest.kt) and [Android screen tests](../android/app/src/test/kotlin/com/orbist/app/PhoneScreensTest.kt).
@@ -127,11 +127,35 @@ scripts/test-android-workspace --serial "${ANDROID_SERIAL:?}" --disposable-phone
 
 Run `python3 -B -m unittest scripts/android_workspace_tools_test.py` to check relay timing and screen measurements without an emulator.
 
-## Dedicated Android phone
+## Dedicated Android phone (manual-only)
 
-[Android device](../.github/workflows/android-device.yml) runs nightly at 02:23 UTC, manually, on Android or workflow changes pushed to main and on same-repository PRs labelled `device-test`. Create that label and leave the check optional. Review every labelled branch update. Builds run on GitHub-hosted Ubuntu, separate from the phone.
+[Android device](../.github/workflows/android-device.yml) is **manual-only** (`workflow_dispatch`). No GitHub runner carries the `android-phone` label, so scheduled, push and PR triggers were removed to stop runs from hanging. Do **not** register a personal workstation phone as a GitHub runner on this public repository.
 
-Use an isolated, disposable Linux runner with labels `self-hosted,linux,android-phone`, preferably ephemeral or JIT, running under a dedicated non-root service account. Install Android platform-tools (`adb`) and GNU coreutils. Restrict its [runner group](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/manage-access) to this repository, explicitly allowing public repositories. In Settings → Actions → General enable **Require approval for all outside collaborators**. Never approve fork workflow changes that could target the runner. Labels alone cannot protect a public runner.
+Run the real-device checks manually on a workstation with an unlocked, USB-authorized Android phone (wrap every phone sequence in `orbist-phone.lock` if shared, and never commit serials, IPs, account names or uncropped status bars). The `mobile-test` scripts change only the Orbist packages (`dev.orbist.android` and `dev.orbist.android.test`) and save and restore any modified phone settings (`accelerometer_rotation`, `user_rotation`, `stay_on_while_plugged_in` and `uimode night`) plus `adb reverse` tunnels on exit:
+
+```sh
+flock -w 1800 "$XDG_RUNTIME_DIR/orbist-phone.lock" .agents/skills/mobile-test/scripts/doctor
+flock -w 1800 "$XDG_RUNTIME_DIR/orbist-phone.lock" .agents/skills/mobile-test/scripts/run
+```
+
+To run the same instrumentation journeys as `.github/workflows/android-device.yml` on an unlocked phone (affecting only `dev.orbist.android` and `dev.orbist.android.test`):
+
+```sh
+android/gradlew -p android :app:assembleDebug :app:assembleDebugAndroidTest
+flock -w 1800 "$XDG_RUNTIME_DIR/orbist-phone.lock" bash -euo pipefail -c '
+  adb install -r -t android/app/build/outputs/apk/debug/app-debug.apk
+  adb install -r -t android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+  adb shell am instrument -w -e class com.orbist.app.journeys.SampleJourney \
+    dev.orbist.android.test/androidx.test.runner.AndroidJUnitRunner
+  adb shell am instrument -w -e class com.orbist.app.journeys.ConversationSampleJourney \
+    dev.orbist.android.test/androidx.test.runner.AndroidJUnitRunner
+  adb uninstall dev.orbist.android.test
+'
+```
+
+Separately, [`scripts/android-device-test`](../scripts/android-device-test) runs offline without a phone to verify the workflow's `am instrument` result parsing against a mock `adb`.
+
+If an isolated, disposable Linux runner is ever dedicated solely to CI with labels `self-hosted,linux,android-phone` (ephemeral/JIT, dedicated non-root account, no personal data), restrict its [runner group](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/manage-access) to this repository, enable **Require approval for all outside collaborators** in Settings → Actions → General, and trigger the workflow manually via `workflow_dispatch`.
 
 Connect one dedicated Android 10+ phone with no personal accounts or secrets. Both packages and their data are removed after each run and logcat is uploaded. Enable Developer options, USB debugging, Stay awake while charging and battery protection around 80–85% where available. Disable the screen lock and enable USB installs if required by the vendor.
 

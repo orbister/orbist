@@ -152,6 +152,44 @@ fn stopping_a_running_task_kills_its_provider_process_and_keeps_work() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn stop_reaps_adopted_children_and_leaves_unrelated_processes_alive() {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path();
+    let state = dir.join("home");
+    let orphan = dir.join("orphan");
+    let late = dir.join("late");
+    let script = format!(
+        r#"
+trap '(/usr/bin/setsid /bin/sleep 60 & echo $! > "{late}"); exit 0' TERM
+(trap "" TERM; /usr/bin/setsid /bin/sleep 60 & echo $! > "{orphan}")
+read line
+echo '{{"type":"system","subtype":"init","session_id":"adopted","model":"test-model"}}'
+while :; do /bin/sleep 1; done
+"#,
+        orphan = orphan.display(),
+        late = late.display(),
+    );
+    let bin = agent(dir, &script);
+    let (_service, _) = coordinator(&state, &bin, &[]);
+    let mut client = Client::connect(&state);
+    let independent = std::process::Command::new(sleep_bin())
+        .arg("60")
+        .spawn()
+        .unwrap();
+    let independent_pid = Pid::from_child(&independent);
+    let _independent = support::Running::from(independent);
+    let task = ask(&mut client, "stop-adopted", "long work");
+    let adopted = read_pid(&orphan);
+    assert!(test_kill_process(adopted).is_ok());
+    assert_eq!(client.call(&LocalRequest::Stop { task }), LocalReply::Done);
+    let during_stop = read_pid(&late);
+    assert!(process_gone(adopted, Duration::from_secs(10)));
+    assert!(process_gone(during_stop, Duration::from_secs(10)));
+    assert!(test_kill_process(independent_pid).is_ok());
+}
+
 #[test]
 fn stale_attempt_stop_never_affects_a_newer_attempt() {
     let folder = tempfile::tempdir().unwrap();
@@ -452,4 +490,115 @@ fn stop_all_reports_typed_reason_code_for_running_task() {
             .iter()
             .any(|run| run.task == task && run.status == CrewStatus::Failed && run.stopped)
     });
+}
+
+fn managed_stop_client(state: &Path) {
+    let other = state.join("other");
+    let mut client = Client::connect(state);
+    fs::write(state.join("ready"), "").unwrap();
+    client.until(|_| other.is_file());
+    let other = fs::read_to_string(other).unwrap();
+    let replies: Vec<LocalReply> = [
+        LocalRequest::StopAll,
+        LocalRequest::ResumeAll,
+        LocalRequest::StopAttempt {
+            task: other.clone(),
+            attempt: "1".into(),
+            tree: false,
+            confirm_checkpoint: false,
+        },
+        LocalRequest::StopAttempt {
+            task: other,
+            attempt: "1".into(),
+            tree: true,
+            confirm_checkpoint: true,
+        },
+    ]
+    .iter()
+    .map(|request| client.call(request))
+    .collect();
+    let output = state.join("replies.tmp");
+    fs::write(&output, serde_json::to_vec(&replies).unwrap()).unwrap();
+    fs::rename(output, state.join("replies")).unwrap();
+}
+
+#[test]
+fn managed_runs_cannot_stop_everything_or_another_task() {
+    if let Some(state) = std::env::var_os("ORBIST_STOP_CLIENT") {
+        managed_stop_client(Path::new(&state));
+        return;
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path();
+    let state = dir.join("home");
+    let client_cmd = format!(
+        "ORBIST_STOP_CLIENT='{}' '{}' --exact managed_runs_cannot_stop_everything_or_another_task </dev/null >/dev/null",
+        state.display(),
+        std::env::current_exe().unwrap().display()
+    );
+    let script = format!(
+        r#"
+read line
+if [ ! -f '{ready}' ]; then (unset ORBIST_MANAGED_RUN; {client_cmd}); fi
+echo '{{"type":"system","subtype":"init","session_id":"stop-caller","model":"test-model"}}'
+'{sleep}' 60
+"#,
+        ready = state.join("ready").display(),
+        sleep = sleep_bin(),
+    );
+    let bin = agent(dir, &script);
+    let (_service, _) = coordinator(&state, &bin, &[]);
+    let mut client = Client::connect(&state);
+
+    let own = ask(&mut client, "stop-caller", "managed caller");
+    client.until(|_| state.join("ready").is_file());
+    let other = ask(&mut client, "stop-other", "other");
+    fs::write(state.join("other.tmp"), &other).unwrap();
+    fs::rename(state.join("other.tmp"), state.join("other")).unwrap();
+    client.until(|_| state.join("replies").is_file());
+    let replies: Vec<LocalReply> =
+        serde_json::from_slice(&fs::read(state.join("replies")).unwrap()).unwrap();
+    assert_eq!(replies.len(), 4);
+    assert!(
+        replies.iter().all(
+            |reply| matches!(reply, LocalReply::Refused { reason } if reason.contains("Orbist app"))
+        ),
+        "{replies:?}"
+    );
+
+    let view = client.until(|view| {
+        view.runs.iter().any(|run| {
+            run.task == own && run.status == CrewStatus::Working && run.attempt.is_some()
+        })
+    });
+    let attempt = view
+        .runs
+        .iter()
+        .find(|run| run.task == own)
+        .unwrap()
+        .attempt
+        .clone()
+        .unwrap();
+    assert_eq!(
+        client.call(&LocalRequest::StopAttempt {
+            task: own.clone(),
+            attempt,
+            tree: false,
+            confirm_checkpoint: false,
+        }),
+        LocalReply::Done
+    );
+    client.until(|view| {
+        view.runs
+            .iter()
+            .any(|run| run.task == own && run.status == CrewStatus::Failed)
+    });
+    let LocalReply::StopReport(report) = client.call(&LocalRequest::StopAll) else {
+        panic!("the owner may stop all");
+    };
+    assert!(
+        report.tasks.iter().any(|item| item.task == other),
+        "{report:?}"
+    );
+    assert_eq!(client.call(&LocalRequest::ResumeAll), LocalReply::Done);
 }

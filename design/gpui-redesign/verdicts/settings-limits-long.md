@@ -1,13 +1,8 @@
 # settings-limits-long
 
 Verdict: pass
-Score: 90
+Score: 88
 Majors: 0
-Desktop tree: `9c7e5318563c9c9c354032c12305970df2d6f1e5`
+Desktop tree: `c6e3a6bfb8d2f177f786052fe52ff5eecc52f4fd`
 
-Judged against design.md Intelligence > Limits with 30 skills. Issue #276 changed this page on purpose, so items that differ from the older board follow design.md.
-
-1. Skills wrap as separate labels inside the card, with a count and an Edit action. Nothing leaves the card. Severity: none.
-2. Every limit has its own icon. Severity: none.
-3. Title and intro describe this page. Severity: none.
-4. Times are in seconds, which is hard to read for large values. Severity: minor.
+The "unsupported" banner with Retry is gone and the page starts with its limits. Thirty long skill names stay in two columns inside the card; every segmented control fits.
