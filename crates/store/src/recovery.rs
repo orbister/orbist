@@ -16,8 +16,90 @@ const META: TableDefinition<&str, u64> = TableDefinition::new("meta");
 const SCHEMA_KEY: &str = "schema";
 const BACKUPS_DIR: &str = "backups";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[repr(u8)]
+pub enum OpenFailure {
+    #[error("The store is already in use")]
+    Locked = 91,
+    #[error("The data folder is missing")]
+    MissingFolder,
+    #[error("Cannot read or write saved data")]
+    Permission,
+    #[error("The disk is full")]
+    Full,
+    #[error("A newer version is required")]
+    Newer,
+    #[error("The upgrade did not finish")]
+    Migration,
+    #[error("The data could not be read")]
+    Damaged,
+    #[error("Try opening the data again")]
+    Retry,
+}
+
+impl OpenFailure {
+    pub const SERVICE_ENV: &'static str = "ORBIST_REPORT_STORE_FAILURE";
+
+    #[must_use]
+    pub fn from_exit(code: i32) -> Option<Self> {
+        orbist_trace::skip!("Decodes only reserved service startup exit statuses");
+        [
+            Self::Locked,
+            Self::MissingFolder,
+            Self::Permission,
+            Self::Full,
+            Self::Newer,
+            Self::Migration,
+            Self::Damaged,
+            Self::Retry,
+        ]
+        .into_iter()
+        .find(|cause| *cause as i32 == code)
+    }
+
+    #[must_use]
+    pub fn from_io(error: &io::Error) -> Self {
+        orbist_trace::skip!("Classifies filesystem errors by kind, never by localized text");
+        match error.kind() {
+            io::ErrorKind::NotFound => Self::MissingFolder,
+            io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => Self::Permission,
+            io::ErrorKind::StorageFull
+            | io::ErrorKind::QuotaExceeded
+            | io::ErrorKind::FileTooLarge => Self::Full,
+            io::ErrorKind::WouldBlock => Self::Locked,
+            io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof => Self::Damaged,
+            _ => Self::Retry,
+        }
+    }
+}
+
+impl From<&StoreError> for OpenFailure {
+    fn from(error: &StoreError) -> Self {
+        orbist_trace::skip!("Preserves the typed store cause across the service boundary");
+        match error {
+            StoreError::Locked => Self::Locked,
+            StoreError::Newer { .. } => Self::Newer,
+            StoreError::Migration { .. } => Self::Migration,
+            StoreError::Unconfirmed => Self::Retry,
+            StoreError::Damaged(_) => Self::Damaged,
+            StoreError::Io(source) => Self::from_io(source),
+            StoreError::Database(error) => match error.as_ref() {
+                redb::Error::DatabaseAlreadyOpen | redb::Error::LockProtocolMismatch => {
+                    Self::Locked
+                }
+                redb::Error::Io(source) => Self::from_io(source),
+                redb::Error::Corrupted(_)
+                | redb::Error::TableDoesNotExist(_)
+                | redb::Error::TableTypeMismatch(_) => Self::Damaged,
+                _ => Self::Retry,
+            },
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecoveryCause {
+    Blocked(OpenFailure),
     NewerSchema { found: u64, supported: u64 },
     UnfinishedUpgrade { from: u64, to: u64 },
     Damaged,
@@ -25,6 +107,7 @@ pub enum RecoveryCause {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecoveryAction {
+    CreateFolder,
     CheckForUpdates,
     TryAgain,
     RestoreBackup,
@@ -36,7 +119,7 @@ pub enum RecoveryAction {
 pub struct RecoveryFacts {
     pub schema_found: Option<u64>,
     pub schema_supported: u64,
-    pub migration_error: bool,
+    pub failure: OpenFailure,
 
     pub verified_backup_count: usize,
     pub readable_record_count: usize,
@@ -55,6 +138,23 @@ pub struct RecoveryPlan {
 #[must_use]
 pub fn decide_recovery(facts: RecoveryFacts) -> RecoveryPlan {
     orbist_trace::skip!("Pure decision mapping store facts to safe recovery actions");
+    if !matches!(
+        facts.failure,
+        OpenFailure::Newer | OpenFailure::Damaged | OpenFailure::Migration
+    ) {
+        let mut plan = RecoveryPlan {
+            cause: RecoveryCause::Blocked(facts.failure),
+            main_action: RecoveryAction::TryAgain,
+            secondary_action: RecoveryAction::TryAgain,
+            can_restore: false,
+            can_export_readable: false,
+        };
+        if facts.failure == OpenFailure::MissingFolder {
+            plan.main_action = RecoveryAction::CreateFolder;
+            plan.secondary_action = RecoveryAction::CreateFolder;
+        }
+        return plan;
+    }
     if let Some(found) = facts.schema_found
         && found > facts.schema_supported
     {
@@ -69,9 +169,11 @@ pub fn decide_recovery(facts: RecoveryFacts) -> RecoveryPlan {
             can_export_readable: false,
         };
     }
-    let can_restore = facts.verified_backup_count > 0 && facts.folder_writable;
+    let can_restore = facts.failure == OpenFailure::Damaged
+        && facts.verified_backup_count > 0
+        && facts.folder_writable;
     let can_export_readable = facts.readable_record_count > 0 && facts.folder_writable;
-    if facts.migration_error {
+    if facts.failure == OpenFailure::Migration {
         let from = facts
             .schema_found
             .unwrap_or(facts.schema_supported.saturating_sub(1));
@@ -102,6 +204,7 @@ pub fn decide_recovery(facts: RecoveryFacts) -> RecoveryPlan {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BackupInfo {
+    replicated: bool,
     pub path: PathBuf,
     pub name: String,
     pub schema: u64,
@@ -114,15 +217,13 @@ pub struct BackupInfo {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecoveryReport {
     pub plan: RecoveryPlan,
-    pub detail: String,
+    pub kind: OpenFailure,
     pub schema_found: Option<u64>,
     pub schema_supported: u64,
     pub backups: Vec<BackupInfo>,
     pub readable_records: usize,
     pub folder_writable: bool,
     pub disk_full: bool,
-
-    pub staging_blocked: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,6 +250,8 @@ pub enum RestoreStep {
     CreateStaging,
     CopyBackupToStaging,
     VerifyStaging,
+    ResetAccess,
+    SyncAccess,
     SyncStaging,
     ReplaceOriginal,
     SyncDir,
@@ -195,35 +298,6 @@ struct ReadableExportFile {
     exported: usize,
     skipped: usize,
     records: Vec<crate::Record>,
-}
-
-#[must_use]
-pub fn is_disk_full_error(error: &io::Error) -> bool {
-    orbist_trace::skip!("Pure classification of disk-full and quota I/O errors");
-    if matches!(
-        error.kind(),
-        io::ErrorKind::StorageFull | io::ErrorKind::FileTooLarge
-    ) {
-        return true;
-    }
-    #[cfg(unix)]
-    if matches!(error.raw_os_error(), Some(28 | 122)) {
-        return true;
-    }
-    let text = error.to_string().to_lowercase();
-    text.contains("no space left") || text.contains("disk quota") || text.contains("file too large")
-}
-
-#[must_use]
-pub fn is_disk_full_text(reason: &str) -> bool {
-    orbist_trace::skip!("Pure check for disk-full error text in service logs");
-    let text = reason.to_lowercase();
-    text.contains("no space left")
-        || text.contains("disk quota")
-        || text.contains("file too large")
-        || text.contains("storage full")
-        || text.contains("no space")
-        || text.contains("not enough space")
 }
 
 fn data_dir(store_path: &Path) -> &Path {
@@ -317,39 +391,23 @@ fn read_schema_readonly(path: &Path) -> Result<u64, StoreError> {
         .ok_or_else(|| StoreError::Damaged("schema version is missing".to_owned()))
 }
 
-fn scan_readable(path: &Path) -> (Option<u64>, usize, usize, bool) {
-    orbist_trace::skip!("Performs read-only inspection of schema and readable records");
+fn scan_readable(path: &Path) -> (usize, usize) {
+    orbist_trace::skip!("Counts only records that can also be exported without repair");
     let Ok(db) = ReadOnlyDatabase::open(path) else {
-        return (None, 0, 0, true);
+        return (0, 0);
     };
     let Ok(read) = db.begin_read() else {
-        return (None, 0, 0, true);
+        return (0, 0);
     };
-    let schema = read.open_table(META).ok().and_then(|table| {
-        table
-            .get(SCHEMA_KEY)
-            .ok()
-            .flatten()
-            .map(|entry| entry.value())
-    });
     let mut readable = 0usize;
     let mut skipped = 0usize;
-    let mut failed = schema.is_none();
     for scope in Scope::ALL {
-        match records::read_lossy(&read, scope) {
-            Ok((rows, bad)) => {
-                readable = readable.saturating_add(rows.len());
-                skipped = skipped.saturating_add(bad);
-                if bad > 0 {
-                    failed = true;
-                }
-            }
-            Err(_) => {
-                failed = true;
-            }
+        if let Ok((rows, bad)) = records::read_lossy(&read, scope) {
+            readable = readable.saturating_add(rows.len());
+            skipped = skipped.saturating_add(bad);
         }
     }
-    (schema, readable, skipped, failed)
+    (readable, skipped)
 }
 
 pub fn verify_backup(path: &Path, supported: u64) -> Result<BackupInfo, RestoreError> {
@@ -373,9 +431,11 @@ pub fn verify_backup(path: &Path, supported: u64) -> Result<BackupInfo, RestoreE
         .begin_read()
         .map_err(|error| RestoreError::InvalidBackup(error.to_string()))?;
     let mut record_count = 0usize;
+    let mut replicated = false;
     for scope in Scope::ALL {
         let rows = records::read(&read, scope)
             .map_err(|error| RestoreError::InvalidBackup(error.to_string()))?;
+        replicated |= !rows.is_empty() && matches!(scope, Scope::Consensus | Scope::Log);
         record_count = record_count.saturating_add(rows.len());
     }
     let name = path
@@ -395,6 +455,7 @@ pub fn verify_backup(path: &Path, supported: u64) -> Result<BackupInfo, RestoreE
         digest.update(&block[..count]);
     }
     let info = BackupInfo {
+        replicated,
         digest: digest.finalize().into(),
         path: path.to_path_buf(),
         name,
@@ -449,6 +510,7 @@ pub fn discover_backups(store_path: &Path, supported: u64) -> Vec<BackupInfo> {
     let mut verified: Vec<BackupInfo> = candidates
         .into_iter()
         .filter_map(|path| verify_backup(&path, supported).ok())
+        .filter(|backup| !backup.replicated)
         .collect();
     verified.sort_by(|a, b| {
         b.modified_unix_secs
@@ -471,6 +533,96 @@ fn at<T>(
         .map_err(|source| RestoreError::Io { step, source })
 }
 
+fn temp_prefix(store: &Path) -> String {
+    orbist_trace::skip!("Names private restore scratch files for one store");
+    format!(
+        ".{}.restore-",
+        store.file_name().unwrap_or_default().to_string_lossy()
+    )
+}
+
+fn restore_temp(store: &Path, dir: &Path) -> io::Result<tempfile::NamedTempFile> {
+    orbist_trace::skip!("Creates exclusive scratch files in the destination filesystem");
+    tempfile::Builder::new()
+        .prefix(&temp_prefix(store))
+        .tempfile_in(dir)
+}
+
+pub(crate) fn finish_restore(store: &Path) -> io::Result<()> {
+    orbist_trace::skip!(
+        "Under the exclusive lease, finish a pending rename and discard only abandoned scratch files"
+    );
+    let parent = data_dir(store);
+    let backups = parent.join(BACKUPS_DIR);
+    if !fs::symlink_metadata(&backups).is_ok_and(|meta| meta.is_dir()) {
+        return Ok(());
+    }
+    sync_dir(parent)?;
+    let prefix = temp_prefix(store);
+    for dir in [parent, backups.as_path()] {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .strip_prefix(&prefix)
+                .is_some_and(|suffix| {
+                    suffix.len() == 6 && suffix.bytes().all(|c| c.is_ascii_alphanumeric())
+                })
+                && is_regular_file(&entry.path())
+            {
+                drop(fs::remove_file(entry.path()));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn revoke_restored_access(staging: &Path) -> Result<usize, StoreError> {
+    orbist_trace::skip!(
+        "Drops pairing grants only on verified restore staging, never on the source copy"
+    );
+    let changes = {
+        let db = ReadOnlyDatabase::open(staging).map_err(StoreError::database)?;
+        let read = db.begin_read().map_err(StoreError::database)?;
+        let mut changes = Vec::new();
+        for scope in [Scope::Devices, Scope::Credentials, Scope::Engine] {
+            for row in records::read(&read, scope)? {
+                if scope != Scope::Engine
+                    || matches!(
+                        row.key.as_str(),
+                        "desktop/pairing" | "personal-cloud/mobile"
+                    )
+                    || [
+                        "enroll/request/",
+                        "remote/desktop/",
+                        "remote/request/",
+                        "phone/device/",
+                        "phone/invite/",
+                    ]
+                    .iter()
+                    .any(|prefix| row.key.starts_with(prefix))
+                {
+                    changes.push(crate::Change::Delete {
+                        scope,
+                        key: row.key,
+                    });
+                }
+            }
+        }
+        changes
+    };
+    if !changes.is_empty() {
+        let db = redb::Database::open(staging).map_err(StoreError::database)?;
+        let transaction = db.begin_write().map_err(StoreError::database)?;
+        records::apply(&transaction, &changes)?;
+        transaction.commit().map_err(StoreError::database)?;
+    }
+    Ok(changes.len())
+}
+
 fn preserve_original(
     store: &Path,
     label: &str,
@@ -489,7 +641,7 @@ fn preserve_original(
     let dest = unique_backup_path(&dir, &store_stem(store), label).map_err(StoreError::Io)?;
     let mut tmp = at(
         RestoreStep::CreateOriginalCopy,
-        tempfile::NamedTempFile::new_in(&dir),
+        restore_temp(store, &dir),
         hook,
     )?;
     let mut original = File::open(store).map_err(StoreError::Io)?;
@@ -557,6 +709,11 @@ fn restore_backup_with_hook(
         return Err(StoreError::Newer { found, supported }.into());
     }
     let backup = verify_backup(backup_path, supported)?;
+    if backup.replicated {
+        return Err(RestoreError::InvalidBackup(
+            "replicated state requires fleet recovery".into(),
+        ));
+    }
     if digest != backup.digest {
         return Err(RestoreError::Unconfirmed);
     }
@@ -565,7 +722,7 @@ fn restore_backup_with_hook(
     let preserved = preserve_original(store_path, "before-restore", &mut hook)?;
     let mut staging = at(
         RestoreStep::CreateStaging,
-        tempfile::NamedTempFile::new_in(parent),
+        restore_temp(store_path, parent),
         &mut hook,
     )?;
     let mut source = File::open(backup_path).map_err(StoreError::Io)?;
@@ -585,6 +742,22 @@ fn restore_backup_with_hook(
         return Err(RestoreError::InvalidBackup("staged copy changed".into()));
     }
     at(RestoreStep::VerifyStaging, Ok(()), &mut hook)?;
+    let removed = revoke_restored_access(&staging)?;
+    at(RestoreStep::ResetAccess, Ok(()), &mut hook)?;
+    at(
+        RestoreStep::SyncAccess,
+        File::options()
+            .write(true)
+            .open(&staging)
+            .and_then(|file| file.sync_all()),
+        &mut hook,
+    )?;
+    let restored_records = backup.record_count.saturating_sub(removed);
+    if removed > 0 && verify_backup(&staging, supported)?.record_count != restored_records {
+        return Err(RestoreError::InvalidBackup(
+            "unexpected restored record count".into(),
+        ));
+    }
     staging
         .persist(store_path)
         .map_err(|err| RestoreError::Io {
@@ -603,7 +776,7 @@ fn restore_backup_with_hook(
         restored_from: backup.path,
         preserved_original: Some(preserved),
         backup_schema: backup.schema,
-        restored_records: backup.record_count,
+        restored_records,
     })
 }
 
@@ -686,76 +859,99 @@ pub fn default_export_path(store_path: &Path) -> io::Result<PathBuf> {
 }
 
 #[must_use]
-pub fn inspect(store_path: &Path, supported: u64, error_hint: Option<&str>) -> RecoveryReport {
+pub fn inspect(store_path: &Path, supported: u64, failure: OpenFailure) -> RecoveryReport {
     let dir = data_dir(store_path);
+    if failure == OpenFailure::Locked {
+        return unavailable(failure, supported);
+    }
+    let _lease = match acquire(&sibling(store_path, "lock")) {
+        Ok(lease) => lease,
+        Err(error) => return unavailable(OpenFailure::from(&error), supported),
+    };
+    if matches!(
+        failure,
+        OpenFailure::Permission | OpenFailure::Full | OpenFailure::MissingFolder
+    ) {
+        return unavailable(failure, supported);
+    }
+    if let Err(error) = probe_folder(dir) {
+        return unavailable(OpenFailure::from_io(&error), supported);
+    }
     let staging = sibling(store_path, "migrating");
-    let staging_meta = fs::symlink_metadata(&staging).ok();
-    let has_staging = staging_meta.is_some();
-    let staging_blocked = staging_meta.as_ref().is_some_and(|meta| !meta.is_file());
-    let hint = error_hint.unwrap_or_default();
-    let hint_newer = hint.contains("is newer than the supported schema");
-    let hint_migration = hint.contains("migration from schema")
-        || (hint.contains(".migrating") && !hint.contains("the store is damaged"));
-    let hint_damaged = hint.contains("the store is damaged")
-        || hint.contains("store database error")
-        || hint.contains("manual recovery");
-    let probe = probe_folder(dir);
-    let disk_full = is_disk_full_text(hint) || probe.as_ref().is_err_and(is_disk_full_error);
-    let folder_writable = probe.is_ok() && !disk_full;
-    let (schema_found_disk, readable_records, skipped_records, scan_failed) =
-        scan_readable(store_path);
-    let schema_found = schema_found_disk.or_else(|| parse_newer_schema(hint));
-    let backups = discover_backups(store_path, supported);
-    let damaged_error = hint_damaged
-        || skipped_records > 0
-        || (scan_failed && !hint_newer && !hint_migration && !staging_blocked);
-    let facts = RecoveryFacts {
-        schema_found,
-        schema_supported: supported,
-        migration_error: hint_migration || staging_blocked || (has_staging && !damaged_error),
-        verified_backup_count: backups.len(),
-        readable_record_count: readable_records,
-        folder_writable,
-    };
-    let plan = decide_recovery(facts);
-    let detail = if hint.is_empty() {
-        match plan.cause {
-            RecoveryCause::NewerSchema { found, supported } => format!(
-                "store schema {found} is newer than the supported schema {supported}. Open with a compatible Orbist version"
-            ),
-            RecoveryCause::UnfinishedUpgrade { from, to, .. } => {
-                format!("migration from schema {from} to {to} did not finish")
-            }
-            RecoveryCause::Damaged => "the store is damaged. Check a known-good backup".to_owned(),
-        }
+    let blocked = fs::symlink_metadata(&staging).is_ok_and(|meta| !meta.is_file());
+    let version = crate::migration::version(store_path);
+    let schema_found = version.as_ref().ok().copied();
+    let (readable_records, skipped) = if schema_found.is_some_and(|found| found > supported) {
+        (0, 0)
     } else {
-        hint.to_owned()
+        scan_readable(store_path)
     };
-    let report = RecoveryReport {
-        plan,
-        detail,
+    let kind = match version {
+        Ok(found) if found > supported => OpenFailure::Newer,
+        Ok(_) if blocked || failure == OpenFailure::Migration => OpenFailure::Migration,
+        Ok(_) if skipped > 0 => OpenFailure::Damaged,
+        Ok(_) => OpenFailure::Retry,
+        Err(error) => match OpenFailure::from(&error) {
+            OpenFailure::MissingFolder if dir.is_dir() => OpenFailure::Retry,
+            cause => cause,
+        },
+    };
+    if kind == OpenFailure::Damaged {
+        let destination = dir.join(BACKUPS_DIR);
+        match fs::symlink_metadata(&destination) {
+            Ok(meta) if !meta.is_dir() => return unavailable(OpenFailure::Retry, supported),
+            Ok(_) => {
+                if let Err(error) = probe_folder(&destination) {
+                    return unavailable(OpenFailure::from_io(&error), supported);
+                }
+            }
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                return unavailable(OpenFailure::from_io(&error), supported);
+            }
+            Err(_) => {}
+        }
+    }
+    let backups = if kind == OpenFailure::Damaged {
+        discover_backups(store_path, supported)
+    } else {
+        Vec::new()
+    };
+    let mut report = unavailable(kind, supported);
+    report.schema_found = schema_found;
+    report.readable_records = readable_records;
+    report.backups = backups;
+    report.folder_writable = true;
+    report.plan = decide_recovery(RecoveryFacts {
         schema_found,
         schema_supported: supported,
-        backups,
-        readable_records,
-        folder_writable,
-        disk_full,
-        staging_blocked,
-    };
-    orbist_trace::event!(
-        "store.recovery_inspected",
-        "backups": report.backups.len(),
-        "readable": report.readable_records,
-        "writable": report.folder_writable,
-        "disk_full": report.disk_full
-    );
+        failure: kind,
+        verified_backup_count: report.backups.len(),
+        readable_record_count: readable_records,
+        folder_writable: true,
+    });
+    orbist_trace::event!("store.recovery_inspected", "backups": report.backups.len(), "readable":readable_records);
     report
 }
 
-fn parse_newer_schema(hint: &str) -> Option<u64> {
-    orbist_trace::skip!("Extracts the schema version number from StoreError::Newer text");
-    let rest = hint.split("store schema ").nth(1)?;
-    rest.split_whitespace().next()?.parse::<u64>().ok()
+fn unavailable(failure: OpenFailure, supported: u64) -> RecoveryReport {
+    orbist_trace::event!("store.open_blocked","cause":failure as u8);
+    RecoveryReport {
+        plan: decide_recovery(RecoveryFacts {
+            schema_found: None,
+            schema_supported: supported,
+            failure,
+            verified_backup_count: 0,
+            readable_record_count: 0,
+            folder_writable: false,
+        }),
+        schema_found: None,
+        schema_supported: supported,
+        backups: vec![],
+        readable_records: 0,
+        folder_writable: false,
+        disk_full: failure == OpenFailure::Full,
+        kind: failure,
+    }
 }
 
 #[cfg(kani)]
@@ -767,7 +963,8 @@ mod kani_proofs {
         RecoveryFacts {
             schema_found: if kani::any() { Some(kani::any()) } else { None },
             schema_supported: kani::any(),
-            migration_error: kani::any(),
+            failure: OpenFailure::from_exit(i32::from(kani::any::<u8>()))
+                .unwrap_or(OpenFailure::Retry),
             verified_backup_count: kani::any(),
             readable_record_count: kani::any(),
             folder_writable: kani::any(),
@@ -775,6 +972,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
+    #[kani::unwind(10)]
     fn recovery_refuses_unsafe_restore_and_export() {
         orbist_trace::skip!("Symbolic recovery inputs exist only during Kani verification");
         let facts = any_facts();
@@ -789,6 +987,10 @@ mod kani_proofs {
         }
         if let Some(found) = facts.schema_found
             && found > facts.schema_supported
+            && matches!(
+                facts.failure,
+                OpenFailure::Newer | OpenFailure::Damaged | OpenFailure::Migration
+            )
         {
             assert!(matches!(plan.cause, RecoveryCause::NewerSchema { .. }));
             assert!(!plan.can_restore);
@@ -797,6 +999,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
+    #[kani::unwind(10)]
     fn decide_recovery_main_action_is_always_safe_and_consistent() {
         orbist_trace::skip!("Symbolic recovery inputs exist only during Kani verification");
         let facts = any_facts();
@@ -804,6 +1007,17 @@ mod kani_proofs {
         kani::cover!(matches!(plan.cause, RecoveryCause::NewerSchema { .. }));
         kani::cover!(matches!(plan.main_action, RecoveryAction::OpenDataFolder));
         match plan.cause {
+            RecoveryCause::Blocked(reason) => {
+                assert!(!plan.can_restore && !plan.can_export_readable);
+                assert_eq!(
+                    plan.main_action,
+                    if reason == OpenFailure::MissingFolder {
+                        RecoveryAction::CreateFolder
+                    } else {
+                        RecoveryAction::TryAgain
+                    }
+                );
+            }
             RecoveryCause::NewerSchema { .. } => {
                 assert_eq!(plan.main_action, RecoveryAction::CheckForUpdates);
                 assert!(!plan.can_restore);
@@ -854,7 +1068,7 @@ mod tests {
         let newer = decide_recovery(RecoveryFacts {
             schema_found: Some(2),
             schema_supported: 1,
-            migration_error: true,
+            failure: OpenFailure::Migration,
             verified_backup_count: 3,
             readable_record_count: 10,
             folder_writable: true,
@@ -873,7 +1087,7 @@ mod tests {
         let upgrade = decide_recovery(RecoveryFacts {
             schema_found: Some(1),
             schema_supported: 2,
-            migration_error: true,
+            failure: OpenFailure::Migration,
             verified_backup_count: 0,
             readable_record_count: 2,
             folder_writable: true,
@@ -889,7 +1103,7 @@ mod tests {
         let damaged_with_backup = decide_recovery(RecoveryFacts {
             schema_found: None,
             schema_supported: 1,
-            migration_error: false,
+            failure: OpenFailure::Damaged,
             verified_backup_count: 1,
             readable_record_count: 0,
             folder_writable: true,
@@ -904,7 +1118,7 @@ mod tests {
         let damaged_without_backup = decide_recovery(RecoveryFacts {
             schema_found: None,
             schema_supported: 1,
-            migration_error: false,
+            failure: OpenFailure::Damaged,
             verified_backup_count: 0,
             readable_record_count: 0,
             folder_writable: true,
@@ -918,7 +1132,7 @@ mod tests {
         let damaged_readonly = decide_recovery(RecoveryFacts {
             schema_found: None,
             schema_supported: 1,
-            migration_error: false,
+            failure: OpenFailure::Damaged,
             verified_backup_count: 2,
             readable_record_count: 5,
             folder_writable: false,
@@ -942,6 +1156,8 @@ mod tests {
         RestoreStep::CopyBackupToStaging,
         RestoreStep::SyncStaging,
         RestoreStep::VerifyStaging,
+        RestoreStep::ResetAccess,
+        RestoreStep::SyncAccess,
         RestoreStep::ReplaceOriginal,
         RestoreStep::SyncDir,
     ];
@@ -975,11 +1191,23 @@ mod tests {
         } else {
             assert_eq!(fs::read(store).unwrap(), CORRUPT);
             let error = Store::open(store).err().unwrap();
-            let report = inspect(store, 1, Some(&error.to_string()));
+            let report = inspect(store, 1, OpenFailure::from(&error));
             assert_eq!(report.plan.cause, RecoveryCause::Damaged);
             assert_eq!(report.plan.main_action, RecoveryAction::RestoreBackup);
             assert!(report.backups.iter().any(|info| info.path == backup));
             assert_eq!(fs::read(store).unwrap(), CORRUPT);
+        }
+        for folder in [dir.to_owned(), dir.join(BACKUPS_DIR)] {
+            assert!(
+                !fs::read_dir(folder)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .any(|entry| entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(&temp_prefix(store)))
+            );
         }
     }
 
@@ -1106,7 +1334,7 @@ mod tests {
                 },
             );
             assert!(
-                matches!(result, Err(RestoreError::Io {step: RestoreStep::CopyOriginal, source}) if is_disk_full_error(&source))
+                matches!(result, Err(RestoreError::Io {step: RestoreStep::CopyOriginal, source}) if OpenFailure::from_io(&source) == OpenFailure::Full)
             );
             return;
         }
@@ -1123,9 +1351,9 @@ mod tests {
         assert!(output.status.success(), "{output:?}");
         assert_eq!(fs::read(&store).unwrap(), original);
         assert_eq!(fs::read(&backup).unwrap(), bytes);
-        let report = inspect(&store, 1, Some("store I/O error: File too large"));
+        let report = inspect(&store, 1, OpenFailure::Full);
         assert!(report.disk_full && !report.plan.can_restore);
-        assert_eq!(report.plan.main_action, RecoveryAction::OpenDataFolder);
+        assert_eq!(report.plan.main_action, RecoveryAction::TryAgain);
     }
 
     #[test]
@@ -1221,11 +1449,11 @@ mod tests {
         let original_mode = fs::metadata(dir.path()).unwrap().permissions().mode();
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
 
-        let report = inspect(&store_path, 1, Some("the store is damaged: invalid header"));
+        let report = inspect(&store_path, 1, OpenFailure::Damaged);
         if !report.folder_writable {
             assert!(!report.plan.can_restore);
             assert!(!report.plan.can_export_readable);
-            assert_eq!(report.plan.main_action, RecoveryAction::OpenDataFolder);
+            assert_eq!(report.plan.main_action, RecoveryAction::TryAgain);
             let err = restore_backup(
                 &store_path,
                 &backup.path,
@@ -1241,5 +1469,237 @@ mod tests {
         }
 
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(original_mode)).unwrap();
+    }
+
+    #[test]
+    fn all_store_errors_keep_their_typed_cause() {
+        for (error, expected) in [
+            (StoreError::Locked, OpenFailure::Locked),
+            (
+                StoreError::Newer {
+                    found: 3,
+                    supported: 1,
+                },
+                OpenFailure::Newer,
+            ),
+            (
+                StoreError::Migration {
+                    from: 1,
+                    to: 2,
+                    reason: "damaged".into(),
+                },
+                OpenFailure::Migration,
+            ),
+            (StoreError::Unconfirmed, OpenFailure::Retry),
+            (
+                StoreError::Damaged("permission denied".into()),
+                OpenFailure::Damaged,
+            ),
+            (
+                StoreError::Io(io::Error::new(io::ErrorKind::PermissionDenied, "damaged")),
+                OpenFailure::Permission,
+            ),
+            (
+                StoreError::database(redb::Error::DatabaseAlreadyOpen),
+                OpenFailure::Locked,
+            ),
+            (
+                StoreError::database(redb::Error::Corrupted("locked".into())),
+                OpenFailure::Damaged,
+            ),
+        ] {
+            assert_eq!(OpenFailure::from(&error), expected);
+            assert_eq!(OpenFailure::from_exit(expected as i32), Some(expected));
+        }
+        assert_eq!(OpenFailure::from_exit(1), None);
+    }
+
+    #[test]
+    fn held_lease_precedes_backup_discovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("orbist.redb");
+        drop(seed_store(&path));
+        create_backup(&path, 1).unwrap();
+        let _holder = Store::open(&path).unwrap();
+        let error = Store::open(&path).unwrap_err();
+        assert_eq!(OpenFailure::from(&error), OpenFailure::Locked);
+        assert_eq!(
+            inspect(&path, 1, OpenFailure::Damaged).kind,
+            OpenFailure::Locked
+        );
+        let report = inspect(&path, 1, OpenFailure::from(&error));
+        assert!(report.backups.is_empty());
+        assert_eq!(report.plan.main_action, RecoveryAction::TryAgain);
+        assert!(!report.plan.can_restore && !report.plan.can_export_readable);
+    }
+
+    #[test]
+    fn missing_data_folder_is_not_damage() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("gone/orbist.redb");
+        let error = Store::open(&path).unwrap_err();
+        let report = inspect(&path, 1, OpenFailure::from(&error));
+        assert_eq!(report.plan.main_action, RecoveryAction::CreateFolder);
+    }
+
+    #[test]
+    fn permission_denied_is_not_damage() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("orbist.redb");
+        drop(seed_store(&path));
+        let error = StoreError::Io(io::ErrorKind::PermissionDenied.into());
+        let report = inspect(&path, 1, OpenFailure::from(&error));
+        assert_eq!(report.kind, OpenFailure::Permission);
+    }
+
+    #[test]
+    fn restart_cleans_only_owned_restore_temps() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("orbist.redb");
+        drop(seed_store(&path));
+        let backup = create_backup(&path, 1).unwrap();
+        let kept = root.path().join("backups/.tmp-unrelated");
+        fs::write(&kept, b"mine").unwrap();
+        for folder in [root.path().to_owned(), root.path().join("backups")] {
+            let tmp = folder.join(".orbist.redb.restore-123456");
+            fs::write(&tmp, b"interrupted").unwrap();
+            drop(Store::open(&path).unwrap());
+            assert!(!tmp.exists());
+        }
+        assert!(backup.path.exists() && kept.exists());
+    }
+
+    #[test]
+    fn killed_writer_needs_retry_not_restore() {
+        const KEY: &str = "ORBIST_KILLED_WRITER";
+        if let Some(path) = std::env::var_os(KEY) {
+            let store = Store::open(Path::new(&path)).unwrap();
+            let _write = store.database.begin_write().unwrap();
+            std::process::exit(73);
+        }
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("orbist.redb");
+        drop(seed_store(&path));
+        create_backup(&path, 1).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "recovery::tests::killed_writer_needs_retry_not_restore",
+            ])
+            .env(KEY, &path)
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(73));
+        let report = inspect(&path, 1, OpenFailure::Retry);
+        assert_eq!(report.plan.main_action, RecoveryAction::TryAgain);
+        assert!(!report.plan.can_restore);
+        assert_eq!(
+            Store::open(&path)
+                .unwrap()
+                .records(Scope::Engine)
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn restoring_a_copy_requires_pairing_again() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("orbist.redb");
+        let store = seed_store(&path);
+        let grants = [
+            (Scope::Devices, "old member"),
+            (Scope::Credentials, "spent code"),
+            (Scope::Engine, "enroll/request/pending"),
+            (Scope::Engine, "desktop/pairing"),
+            (Scope::Engine, "remote/desktop/key"),
+            (Scope::Engine, "remote/request/pending"),
+            (Scope::Engine, "phone/device/old"),
+            (Scope::Engine, "phone/invite/code"),
+            (Scope::Engine, "personal-cloud/mobile"),
+        ];
+        for (scope, key) in grants {
+            store
+                .apply(&[Change::Put(Record {
+                    scope,
+                    key: key.into(),
+                    updated_at: 1,
+                    value: json!({"revoked":false,"counter":1}),
+                })])
+                .unwrap();
+        }
+        drop(store);
+        let backup = create_backup(&path, 1).unwrap();
+        fs::write(&path, CORRUPT).unwrap();
+        let receipt = restore_backup(
+            &path,
+            &backup.path,
+            1,
+            RestoreConfirmation::Confirmed {
+                store: &path,
+                backup: &backup.path,
+                digest: backup.digest,
+            },
+        )
+        .unwrap();
+        let reopened = Store::open(&path).unwrap();
+        for (scope, key) in grants {
+            assert!(reopened.lookup(scope, key).unwrap().is_none(), "{key}");
+        }
+        assert_eq!(reopened.records(Scope::Engine).unwrap().len(), 2);
+        assert_eq!(verify_backup(&backup.path, 1).unwrap(), backup);
+        assert_eq!(
+            fs::read(receipt.preserved_original.unwrap()).unwrap(),
+            CORRUPT
+        );
+    }
+
+    #[test]
+    fn replication_history_is_never_replayed_by_local_restore() {
+        for scope in [Scope::Log, Scope::Consensus] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("orbist.redb");
+            let store = seed_store(&path);
+            store
+                .apply(&[Change::Put(Record {
+                    scope,
+                    key: "old".into(),
+                    updated_at: 1,
+                    value: json!({"revoked":false}),
+                })])
+                .unwrap();
+            drop(store);
+            let backup = create_backup(&path, 1).unwrap();
+            fs::write(&path, CORRUPT).unwrap();
+            assert!(discover_backups(&path, 1).is_empty());
+            assert!(matches!(
+                restore_backup(
+                    &path,
+                    &backup.path,
+                    1,
+                    RestoreConfirmation::Confirmed {
+                        store: &path,
+                        backup: &backup.path,
+                        digest: backup.digest
+                    }
+                ),
+                Err(RestoreError::InvalidBackup(_))
+            ));
+            assert_eq!(fs::read(&path).unwrap(), CORRUPT);
+        }
+    }
+
+    #[test]
+    fn blocked_backup_directory_never_offers_restore() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("orbist.redb");
+        drop(seed_store(&path));
+        fs::copy(&path, sibling(&path, "bak")).unwrap();
+        fs::write(root.path().join("backups"), b"keep").unwrap();
+        fs::write(&path, CORRUPT).unwrap();
+        let report = inspect(&path, 1, OpenFailure::Damaged);
+        assert!(!report.plan.can_restore);
+        assert_eq!(fs::read(root.path().join("backups")).unwrap(), b"keep");
     }
 }

@@ -857,6 +857,45 @@ props = {showKey=false}
 state = {sel=""}
 
 [[state]]
+name = "store-recovery-locked"
+width = 1440
+height = 900
+design = "Store recovery when saved data is in use"
+
+[[state.board]]
+file = "Main.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "store-recovery-missing"
+width = 1440
+height = 900
+design = "Store recovery when saved data is missing its directory"
+
+[[state.board]]
+file = "Main.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "store-recovery-permission"
+width = 1440
+height = 900
+design = "Store recovery when saved data needs read and write access"
+
+[[state.board]]
+file = "Main.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
 name = "store-recovery-newer"
 width = 1440
 height = 900

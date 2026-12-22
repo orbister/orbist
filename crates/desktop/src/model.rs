@@ -298,12 +298,7 @@ fn review_reminders_only_announce_after_a_separate_completion_refresh() {
     assert_eq!(later, [notice("Review t2 · 3")]);
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StoreRecoveryKind {
-    Newer,
-    Migration,
-    Damaged,
-}
+pub use orbist_store::recovery::OpenFailure as StoreRecoveryKind;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecoveryBackup {
@@ -318,6 +313,7 @@ pub struct RecoveryBackup {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoreRecovery {
+    pub current_modified: Option<u64>,
     pub kind: StoreRecoveryKind,
     pub detail: String,
     pub preserved: String,
@@ -342,7 +338,7 @@ impl StoreRecovery {
                 _ => self.schema_found,
             },
             schema_supported: self.schema_supported,
-            migration_error: self.kind == StoreRecoveryKind::Migration,
+            failure: self.kind,
             verified_backup_count: self.backups.len(),
             readable_record_count: self.readable_records,
             folder_writable: self.folder_writable,
@@ -564,6 +560,16 @@ pub trait Workspace {
     fn store_recovery(&self) -> Option<StoreRecovery> {
         orbist_trace::skip!("Workspaces without a local store failure have no recovery screen");
         None
+    }
+
+    fn can_open_data_folder(&self) -> bool {
+        orbist_trace::skip!("Workspaces without a local data folder cannot open one");
+        false
+    }
+
+    fn create_recovery_folder(&self) -> Result<(), String> {
+        orbist_trace::skip!("A workspace without a local data folder cannot create it");
+        Err(tr!("The data folder is missing").to_owned())
     }
 
     fn open_recovery_folder(&self) -> Result<(), String> {

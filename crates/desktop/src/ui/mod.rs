@@ -18,6 +18,7 @@ mod settings_figures;
 mod settings_page;
 mod stage;
 mod stages;
+pub mod startup;
 pub(crate) mod top_bar;
 mod updates;
 mod views;

@@ -94,7 +94,7 @@ fn create(path: &Path, version: u64) -> Result<(), StoreError> {
     transaction.commit().map_err(StoreError::database)
 }
 
-fn version(path: &Path) -> Result<u64, StoreError> {
+pub(crate) fn version(path: &Path) -> Result<u64, StoreError> {
     orbist_trace::skip!(
         "Probes a private copy when redb needs writable recovery to read the schema"
     );

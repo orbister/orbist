@@ -113,6 +113,7 @@ fn general_start_over_shows_confirmation_and_cancel_changes_nothing(cx: &mut Tes
 #[gpui::test]
 fn recovery_screen_shows_per_cause_titles_actions_and_details(cx: &mut TestAppContext) {
     let newer = std::rc::Rc::new(FixtureWorkspace::sample().with_store_recovery(StoreRecovery {
+            current_modified: Some(1_766_086_400),
         kind: StoreRecoveryKind::Newer,
         detail: "store schema 2 is newer than the supported schema 1. Open with a compatible Orbist version".into(),
         preserved: "/tmp/orbist.redb".into(),
@@ -155,6 +156,7 @@ fn recovery_screen_shows_per_cause_titles_actions_and_details(cx: &mut TestAppCo
 fn recovery_screen_migration_and_damaged_backup_confirmation(cx: &mut TestAppContext) {
     let migration = std::rc::Rc::new(FixtureWorkspace::sample().with_store_recovery(
         StoreRecovery {
+            current_modified: Some(1_766_086_400),
             kind: StoreRecoveryKind::Migration,
             detail: "migration from schema 1 to 2 failed and can be retried: interrupted".into(),
             preserved: "/tmp/orbist.redb".into(),
@@ -185,6 +187,7 @@ fn recovery_screen_migration_and_damaged_backup_confirmation(cx: &mut TestAppCon
 
     let no_backup = std::rc::Rc::new(FixtureWorkspace::sample().with_store_recovery(
         StoreRecovery {
+            current_modified: Some(1_766_086_400),
             kind: StoreRecoveryKind::Damaged,
             detail: "the store is damaged: corrupt header".into(),
             preserved: "/tmp/orbist.redb".into(),
@@ -207,6 +210,7 @@ fn recovery_screen_migration_and_damaged_backup_confirmation(cx: &mut TestAppCon
 
     let with_backup = std::rc::Rc::new(FixtureWorkspace::sample().with_store_recovery(
         StoreRecovery {
+            current_modified: Some(1_766_086_400),
             kind: StoreRecoveryKind::Damaged,
             detail: "the store is damaged: corrupt header".into(),
             preserved: "/tmp/orbist.redb".into(),
@@ -261,6 +265,11 @@ fn recovery_screen_bounds_at_100_and_150_in_en_de_ar(cx: &mut TestAppContext) {
         for language in ["English", "Deutsch", "العربية"] {
             for scale in [100u16, 150u16] {
                 for (kind, with_backup) in [
+                    (StoreRecoveryKind::Locked, false),
+                    (StoreRecoveryKind::Permission, false),
+                    (StoreRecoveryKind::MissingFolder, false),
+                    (StoreRecoveryKind::Retry, false),
+                    (StoreRecoveryKind::Full, false),
                     (StoreRecoveryKind::Newer, false),
                     (StoreRecoveryKind::Migration, true),
                     (StoreRecoveryKind::Damaged, true),
@@ -280,6 +289,7 @@ fn recovery_screen_bounds_at_100_and_150_in_en_de_ar(cx: &mut TestAppContext) {
                         Vec::new()
                     };
                     let workspace = FixtureWorkspace::sample().with_store_recovery(StoreRecovery {
+                        current_modified: Some(1_766_086_400),
                         kind,
                         detail: "the store is damaged: invalid database header".into(),
                         preserved: "/home/user/.local/state/orbist/coordinator/orbist.redb".into(),
@@ -516,6 +526,7 @@ fn live_unfinished_upgrade_and_damaged_restore_end_to_end(cx: &mut TestAppContex
     let size_kb = backup.byte_len.div_ceil(1024);
     let backup_label = format!("{} · 1 records · {size_kb} KB", backup.name);
     click(cx, &backup_label);
+    assert_restore_consequences(cx, &data);
     assert_eq!(std::fs::read(&store_path).expect("still corrupt"), corrupt);
     click(cx, "Confirm restore");
     let preserved = std::fs::read_dir(data.join("backups"))
@@ -638,9 +649,30 @@ printf '%s' "$1" > "$1/opened"
     }
     let data = root.path();
     fs::write(data.join("orbist.redb"), b"broken").expect("invalid store");
+    let lock = data.join("orbist.redb.lock");
+    fs::write(&lock, b"").expect("lock");
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o400)).expect("deny writes");
+    let denied = fs::OpenOptions::new().write(true).open(&lock).is_err();
     let (live, _service) = supervised_recovery(data);
     let (shell, cx) = open_with(cx, live);
     let deadline = Instant::now() + Duration::from_secs(60);
+    if denied {
+        while !common::seen(cx, "Orbist needs permission to open your data") {
+            cx.update(|window, cx| shell.update(cx, |shell, cx| shell.tick(window, cx)));
+            cx.run_until_parked();
+            assert!(Instant::now() < deadline, "missing permission guidance");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!common::seen(cx, "Restore a backup…"));
+        click(cx, "Open data folder");
+        assert_eq!(
+            fs::read_to_string(data.join("opened")).expect("permission opener"),
+            data.to_string_lossy()
+        );
+        fs::remove_file(data.join("opened")).expect("reset receipt");
+        fs::set_permissions(&lock, fs::Permissions::from_mode(0o600)).expect("allow writes");
+        click(cx, "Try again");
+    }
     while !common::seen(cx, "Orbist can't read its saved data") {
         cx.update(|window, cx| shell.update(cx, |shell, cx| shell.tick(window, cx)));
         cx.run_until_parked();
@@ -672,4 +704,105 @@ fn assert_live_export(cx: &mut gpui::VisualTestContext, data: &std::path::Path) 
     let records: serde_json::Value =
         serde_json::from_slice(&std::fs::read(export.path()).expect("export file")).expect("JSON");
     assert_eq!(records["records"][0]["key"], "recovery-test/keep");
+}
+
+#[cfg(unix)]
+#[gpui::test]
+#[allow(clippy::expect_used)]
+fn held_coordinator_lease_never_offers_destructive_recovery(cx: &mut TestAppContext) {
+    use orbist_store::{Store, recovery};
+    use std::time::{Duration, Instant};
+    let root = tempfile::tempdir().expect("data folder");
+    let path = root.path().join("orbist.redb");
+    drop(Store::open(&path).expect("store"));
+    recovery::create_backup(&path, 1).expect("verified copy");
+    let _owner = Store::open(&path).expect("first service");
+    let (live, _service) = supervised_recovery(root.path());
+    let (shell, cx) = open_with(cx, live);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !common::seen(cx, "Orbist is already running with this data") {
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.tick(window, cx)));
+        cx.run_until_parked();
+        assert!(!common::seen(cx, "Orbist can't read its saved data"));
+        assert!(Instant::now() < deadline, "missing locked state");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_seen(cx, &["Try again"]);
+    assert!(!common::seen(cx, "Restore a backup…"));
+    assert!(!common::seen(cx, "Export readable data"));
+}
+
+#[cfg(unix)]
+fn assert_restore_consequences(cx: &mut gpui::VisualTestContext, data: &std::path::Path) {
+    let labels = common::laid_out(cx);
+    for (prefix, count) in [("Current file", 0), ("Backup", 1)] {
+        assert!(
+            labels.iter().any(|(label, _)| label.starts_with(prefix)
+                && label.contains("min ago")
+                && label.ends_with(&format!("{count} readable records"))),
+            "{labels:?}"
+        );
+    }
+    assert!(
+        labels
+            .iter()
+            .any(|(label, _)| label.contains("Work, answers and settings")
+                && label.contains("Pair devices again")
+                && label.contains(&data.join("backups").display().to_string()))
+    );
+}
+
+#[test]
+#[allow(clippy::expect_used)]
+fn second_window_can_signal_the_lease_holder() {
+    use orbist_desktop::live::{self, Home};
+    let root = tempfile::tempdir().expect("data");
+    let folder = root.path();
+    let first =
+        Home::supervised(folder, Box::new(|| anyhow::bail!("offline"))).expect("first window");
+    let listener = first.window_listener().expect("activation listener");
+    let error = Home::open(folder).err().expect("held desktop store");
+    assert!(matches!(
+        error.downcast_ref::<orbist_store::StoreError>(),
+        Some(orbist_store::StoreError::Locked)
+    ));
+    live::show_running_window(folder).expect("activate");
+    assert!(first.take_window_request());
+    assert!(!first.take_window_request());
+    drop(listener);
+    assert!(!live::running_window_available(folder));
+}
+
+#[gpui::test]
+#[allow(clippy::expect_used)]
+fn missing_folder_action_creates_private_data_directory(cx: &mut TestAppContext) {
+    use orbist_desktop::live::{Home, LiveWorkspace};
+    let root = tempfile::tempdir().expect("root");
+    let data = root.path().join("data");
+    let home = Home::supervised(
+        &data,
+        Box::new(|| Err(StoreRecoveryKind::MissingFolder.into())),
+    )
+    .expect("home");
+    let live = std::rc::Rc::new(LiveWorkspace::new(home));
+    #[cfg(unix)]
+    std::fs::rename(&data, root.path().join("moved")).expect("folder moved");
+    let (shell, cx) = open_with(cx, live);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !common::seen(cx, "Create data folder") {
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.tick(window, cx)));
+        cx.run_until_parked();
+        assert!(std::time::Instant::now() < deadline);
+    }
+    assert!(!common::seen(cx, "Open data folder"));
+    click(cx, "Create data folder");
+    assert!(data.is_dir());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(
+            data.metadata().expect("created").permissions().mode() & 0o077,
+            0
+        );
+    }
 }

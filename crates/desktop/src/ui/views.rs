@@ -751,6 +751,14 @@ fn recovery_action_button(
 ) -> AnyElement {
     orbist_trace::skip!("Binds a pure recovery plan action to its real desktop handler");
     match action {
+        orbist_store::recovery::RecoveryAction::CreateFolder => {
+            recovery_button("store-recovery-create", tr!("Create data folder"), primary)
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    shell.recovery_ui.status = shell.workspace.create_recovery_folder().err();
+                    cx.notify();
+                }))
+                .into_any_element()
+        }
         orbist_store::recovery::RecoveryAction::CheckForUpdates => {
             let label = tr!("Check for updates");
             recovery_button("store-recovery-check-updates", label, primary)
@@ -891,11 +899,7 @@ fn recovery_backups(
         && recovery.backups.contains(backup)
     {
         let selected = backup.clone();
-        let selected_line = tr!(
-            "Selected backup: {name} ({count} records)",
-            name = backup.name,
-            count = backup.record_count
-        );
+        let summary = restore_summary(recovery, backup);
         return Some(
             div()
                 .flex()
@@ -921,24 +925,7 @@ fn recovery_backups(
                     .text_color(theme::text())
                     .child(tr!("Restore this backup?")),
                 )
-                .child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .text_size(size_of(12.5))
-                        .text_color(theme::muted())
-                        .child(tr!(
-                            "Changes saved after this backup will be moved out of the way. Your current file will be kept in the backups folder before anything is replaced."
-                        )),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .text_size(size_of(12.5))
-                        .text_color(theme::text())
-                        .child(selected_line),
-                )
+                .child(summary)
                 .child(
                     div()
                         .flex()
@@ -951,9 +938,11 @@ fn recovery_backups(
                                 tr!("Confirm restore"),
                                 true,
                             )
-                            .on_click(cx.listener(move |shell, _, _, cx| {
-                                shell.restore_recovery_backup(&selected, cx);
-                            })),
+                            .on_click(cx.listener(
+                                move |shell, _, _, cx| {
+                                    shell.restore_recovery_backup(&selected, cx);
+                                },
+                            )),
                         )
                         .child(
                             recovery_button("store-recovery-cancel-restore", tr!("Cancel"), false)
@@ -1174,6 +1163,19 @@ fn recovery_actions(
             cx,
         ));
     }
+    if matches!(
+        plan.cause,
+        orbist_store::recovery::RecoveryCause::Blocked(
+            orbist_store::recovery::OpenFailure::Permission
+        )
+    ) && shell.workspace.can_open_data_folder()
+    {
+        actions.push(recovery_action_button(
+            orbist_store::recovery::RecoveryAction::OpenDataFolder,
+            false,
+            cx,
+        ));
+    }
     if shell.recovery_ui.update_check == Some(super::RecoveryCheck::Finished) {
         actions.push(
             recovery_button("store-recovery-releases", tr!("Open releases"), false)
@@ -1218,6 +1220,10 @@ fn recovery_text(
 ) -> (&'static str, &'static str, Option<String>, String) {
     orbist_trace::skip!("Localizes the recovery reason and announcement");
     let title = match plan.cause {
+        orbist_store::recovery::RecoveryCause::Blocked(reason) => {
+            let (title, lead) = blocked_copy(reason);
+            return (title, lead, None, format!("{title}. {lead}"));
+        }
         orbist_store::recovery::RecoveryCause::NewerSchema { .. } => {
             tr!("Update Orbist to open this data")
         }
@@ -1251,4 +1257,77 @@ fn recovery_text(
         None => format!("{title}. {lead}"),
     };
     (title, lead, note, announcement)
+}
+
+pub(super) fn blocked_copy(
+    failure: orbist_store::recovery::OpenFailure,
+) -> (&'static str, &'static str) {
+    use orbist_store::recovery::OpenFailure;
+    orbist_trace::skip!("Localized guidance shared by desktop and coordinator startup");
+    let unchanged = tr!("Your files are unchanged. No tasks will start until this is fixed.");
+    match failure {
+        OpenFailure::Locked => (
+            tr!("Orbist is already running with this data"),
+            tr!("Switch to the running window or close it and try again."),
+        ),
+        OpenFailure::MissingFolder => (tr!("The data folder is missing"), unchanged),
+        OpenFailure::Permission => (
+            tr!("Orbist needs permission to open your data"),
+            tr!("Allow Orbist to read and write the data folder and its files, then try again."),
+        ),
+        OpenFailure::Full => (
+            tr!("Try opening your data again"),
+            tr!("This disk appears to be full. Free space before trying again."),
+        ),
+        _ => (tr!("Try opening your data again"), unchanged),
+    }
+}
+
+fn restore_summary(
+    recovery: &crate::model::StoreRecovery,
+    backup: &crate::model::RecoveryBackup,
+) -> impl IntoElement {
+    orbist_trace::skip!("Shows the rollback window and preserved directory before confirmation");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let age = |seconds: u64| {
+        if seconds == 0 {
+            return tr!("Unknown").to_owned();
+        }
+        let minutes = now.saturating_sub(seconds) / 60;
+        format!(
+            "{} ({})",
+            super::boards::cloud::time(seconds),
+            tr!("{minutes} min ago", minutes = minutes)
+        )
+    };
+    let current = tr!(
+        "Current file · {age} · {count} readable records",
+        age = age(recovery.current_modified.unwrap_or_default()),
+        count = recovery.readable_records
+    );
+    let copy = tr!(
+        "Backup · {age} · {count} readable records",
+        age = age(backup.modified_unix_secs),
+        count = backup.record_count
+    );
+    let warning = tr!(
+        "Work, answers and settings saved since this backup will be missing. Pair devices again. Your current file will be kept in {folder}.",
+        folder = std::path::Path::new(&recovery.data_dir)
+            .join("backups")
+            .display()
+    );
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .min_w_0()
+        .w_full()
+        .text_size(size_of(12.5))
+        .child(backup.name.clone())
+        .child(control("current-summary", Role::Label, current.clone()).child(current))
+        .child(control("copy-summary", Role::Label, copy.clone()).child(copy))
+        .child(control("loss-warning", Role::Alert, warning.clone()).child(warning))
 }

@@ -239,6 +239,7 @@ pub(super) struct Mirror {
     pub remote: bool,
     pub trace_notice: Option<(String, bool)>,
     pub refused: Option<String>,
+    pub store_failure: Option<orbist_store::recovery::OpenFailure>,
     pub failures: Vec<Failure>,
     pub version: u64,
     pub starting: Option<String>,
@@ -1235,6 +1236,7 @@ impl Worker {
                     mirror.remote = remote;
                     mirror.local_data = (!remote).then_some(found.directory);
                     mirror.refused = None;
+                    mirror.store_failure = None;
                     if changed {
                         mirror.version += 1;
                     }
@@ -1245,6 +1247,22 @@ impl Worker {
                     let message = format!("{error:#}");
                     self.log_once(format!("Cannot reach the Orbist service: {message}"));
                     let mut mirror = held(&self.mirror);
+                    mirror.store_failure = error
+                        .downcast_ref::<orbist_store::recovery::OpenFailure>()
+                        .copied()
+                        .or_else(|| {
+                            error
+                                .downcast_ref::<orbist_store::StoreError>()
+                                .map(orbist_store::recovery::OpenFailure::from)
+                        })
+                        .or_else(|| {
+                            error
+                                .downcast_ref::<std::io::Error>()
+                                .filter(|error| {
+                                    error.kind() == std::io::ErrorKind::PermissionDenied
+                                })
+                                .map(orbist_store::recovery::OpenFailure::from_io)
+                        });
                     mirror.refused = Some(message);
                     mirror.version += 1;
                     drop(mirror);
@@ -1471,6 +1489,7 @@ impl Link {
             remote: false,
             trace_notice: None,
             refused: None,
+            store_failure: None,
             failures: Vec::new(),
             version: 0,
             starting: None,
@@ -1668,6 +1687,7 @@ mod tests {
             remote: false,
             trace_notice: None,
             refused: None,
+            store_failure: None,
             failures: Vec::new(),
             version: 0,
             starting: None,

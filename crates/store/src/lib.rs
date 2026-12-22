@@ -81,6 +81,7 @@ impl Store {
     pub fn open_with(path: &Path, migrations: &'static [Migration]) -> Result<Self, StoreError> {
         orbist_trace::event!("store.open_requested");
         let lease = acquire(&sibling(path, "lock"))?;
+        recovery::finish_restore(path)?;
         let staging = sibling(path, "migrating");
         migration::prepare(path, &staging, migrations)?;
         Ok(Self {

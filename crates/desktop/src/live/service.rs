@@ -15,6 +15,7 @@ use anyhow::Context as _;
 
 use super::link;
 pub use super::link::{Found, ServiceKind};
+use orbist_store::recovery::OpenFailure;
 
 const DESKTOP_STARTED: &str = "--desktop-started";
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -86,6 +87,7 @@ fn spawn(
     let from = log.metadata()?.len();
     let mut command = Command::new(program);
     command
+        .env(OpenFailure::SERVICE_ENV, "1")
         .args(prefix)
         .args(node)
         .args(["--name", "This computer", "--state"])
@@ -106,6 +108,9 @@ fn spawn(
         if let Some(status) = child.try_wait()? {
             orbist_trace::event!("service.exited", "pid": child.id(), "exit_code": status.code());
             let reason = reason(&mut log, from).unwrap_or_else(|| status.to_string());
+            if let Some(failure) = status.code().and_then(OpenFailure::from_exit) {
+                return Err(anyhow::Error::new(failure).context(reason));
+            }
             anyhow::bail!("{reason}");
         }
         if Instant::now() >= deadline {
@@ -132,7 +137,8 @@ pub fn launch(
     nodes: &[&[&str]],
     extra: &[&str],
 ) -> anyhow::Result<Launched> {
-    fs::create_dir_all(folder).with_context(|| format!("cannot create {}", folder.display()))?;
+    fs::create_dir_all(folder)
+        .map_err(|error| anyhow::Error::new(OpenFailure::from_io(&error)).context(error))?;
     let marker = folder.join(FALLBACK);
     if link::answers(folder) {
         let fallback = fs::read_to_string(marker).ok();
@@ -168,6 +174,7 @@ pub fn launch(
                     fallback,
                 });
             }
+            Err(error) if error.is::<OpenFailure>() => return Err(error),
             Err(error) => {
                 orbist_trace::event!(
                     "service.start_failed",

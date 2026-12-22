@@ -464,6 +464,8 @@ def store_recovery(page):
     expect(page.locator("[data-sr-pick]").first).to_contain_text("UTC")
     page.locator("[data-sr-pick]").first.click()
     expect(page.locator("#sr-confirm")).to_be_visible()
+    expect(page.locator("#sr-confirm")).to_contain_text("42 readable records")
+    expect(page.locator("#sr-confirm")).to_contain_text("Pair devices again")
     page.click("#sr-confirm-yes")
     expect(page.locator("#sr-status")).to_contain_text("Restored backup")
 

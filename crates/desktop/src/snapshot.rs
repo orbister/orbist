@@ -321,6 +321,7 @@ fn recovery_fixture(kind: crate::model::StoreRecoveryKind, with_backups: bool) -
             None,
             if with_backups { 18 } else { 0 },
         ),
+        _ => ("Store unavailable", None, 0),
     };
     let backups = if with_backups {
         vec![
@@ -347,6 +348,7 @@ fn recovery_fixture(kind: crate::model::StoreRecoveryKind, with_backups: bool) -
         Vec::new()
     };
     FixtureWorkspace::sample().with_store_recovery(crate::model::StoreRecovery {
+        current_modified: Some(1_766_086_400),
         kind,
         detail: detail.to_owned(),
         preserved: "/home/user/.local/state/orbist/coordinator/orbist.redb".to_owned(),
@@ -363,12 +365,24 @@ fn recovery_fixture(kind: crate::model::StoreRecoveryKind, with_backups: bool) -
 fn recovery_state(name: &str) -> Option<State> {
     orbist_trace::skip!("Selects a saved data recovery snapshot fixture");
     Some(match name {
+        "store-recovery-locked" => State {
+            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Locked, false),
+            ..main_state()
+        },
+        "store-recovery-missing" => State {
+            workspace: recovery_fixture(crate::model::StoreRecoveryKind::MissingFolder, false),
+            ..main_state()
+        },
+        "store-recovery-permission" => State {
+            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Permission, false),
+            ..main_state()
+        },
         "store-recovery-newer" => State {
             workspace: recovery_fixture(crate::model::StoreRecoveryKind::Newer, false),
             ..main_state()
         },
         "store-recovery-migration" => State {
-            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Migration, true),
+            workspace: recovery_fixture(crate::model::StoreRecoveryKind::Migration, false),
             ..main_state()
         },
         "store-recovery-damaged" => State {

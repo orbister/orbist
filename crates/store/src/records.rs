@@ -149,7 +149,14 @@ pub(crate) fn read_prefix(
         if entry_scope != scope.name() || !entry_key.starts_with(prefix) {
             break;
         }
-        records.push(serde_json::from_slice(value.value()).map_err(|error| damaged(&error))?);
+        let record: Record =
+            serde_json::from_slice(value.value()).map_err(|error| damaged(&error))?;
+        if record.scope != scope || record.key != entry_key {
+            return Err(StoreError::Damaged(
+                "record identity does not match its storage key".into(),
+            ));
+        }
+        records.push(record);
     }
     Ok(records)
 }
