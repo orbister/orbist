@@ -83,31 +83,33 @@ fn relay_trace(reader: io::PipeReader, program: String) -> Option<mpsc::Receiver
         .map(|_| done_rx)
 }
 
-fn reap_in_background(mut child: Child) -> io::Result<()> {
+fn reap_in_background(mut child: Child, opener: Option<super::peers::Opener>) -> io::Result<()> {
     orbist_trace::skip!("Reaps a detached opener child without blocking the caller");
     thread::Builder::new()
         .name("orbist-opener-wait".into())
         .stack_size(64 * 1024)
         .spawn(move || {
             drop(child.wait());
+            drop(opener);
         })
         .map(|_| ())
 }
 
 fn wait_detached(mut child: Child) -> io::Result<Option<ExitStatus>> {
     orbist_trace::skip!("Observes a detached opener briefly so missing handlers fall back");
+    let opener = super::peers::register_opener(child.id());
     let start = Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return Ok(Some(status)),
             Err(error) => {
-                drop(reap_in_background(child));
+                drop(reap_in_background(child, opener));
                 return Err(error);
             }
             Ok(None) => {
                 let remaining = DETACH_WINDOW.saturating_sub(start.elapsed());
                 if remaining.is_zero() {
-                    reap_in_background(child)?;
+                    reap_in_background(child, opener)?;
                     return Ok(None);
                 }
                 thread::sleep(remaining.min(POLL_STEP));
@@ -190,6 +192,7 @@ fn run_opener_command(mut command: Command, trace_output: bool) -> io::Result<bo
     let mut child = command.spawn()?;
     drop(command);
     let drained = reader.and_then(|reader| relay_trace(reader, program));
+    let _opener = super::peers::register_opener(child.id());
     let status = child.wait()?;
     if let Some(drained) = drained {
         let _drained = drained.recv_timeout(TRACE_DRAIN_WAIT);

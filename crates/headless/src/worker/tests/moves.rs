@@ -29,7 +29,7 @@ impl Journey {
         let repo = root.join("repo");
         let project = work::register(&mut fleet.coordinator, &repo, std::slice::from_ref(&repo))?;
         work::create_project(&mut fleet.coordinator, project, "app")?;
-        let task = work::submit(
+        let task = work::submit_by_owner(
             &mut fleet.coordinator,
             "captain",
             &Request::Ask {
@@ -37,6 +37,7 @@ impl Journey {
                 target: NavigationTarget::Project(project),
                 capture: Capture::Typed("build".into()),
             },
+            None,
         )?
         .ok_or("missing task")?
         .task;
@@ -298,6 +299,24 @@ async fn transfer_refuses_gitlinks_lfs_and_folders_before_reassignment() -> Test
     Ok(())
 }
 
+fn owner_task(
+    j: &mut Journey,
+    target: NavigationTarget,
+    id: &str,
+) -> Result<String, Box<dyn Error>> {
+    let ask = Request::Ask {
+        request: RequestId(id.into()),
+        target,
+        capture: Capture::Typed(id.into()),
+    };
+    Ok(
+        work::submit_by_owner(&mut j.fleet.coordinator, "captain", &ask, None)?
+            .ok_or("missing task")?
+            .task
+            .0,
+    )
+}
+
 #[tokio::test]
 async fn transfer_first_mate_preview_excludes_ignored_files_and_expires_on_instructions()
 -> TestResult {
@@ -306,10 +325,11 @@ async fn transfer_first_mate_preview_excludes_ignored_files_and_expires_on_instr
     let src = j.source.workspace(&j.order.attempt)?;
     fs::write(src.join(".gitignore"), "*.log\n")?;
     fs::write(src.join("secret.log"), "ignored")?;
+    let global = owner_task(&mut j, NavigationTarget::Global, "global")?;
     let task = &j.order.attempt.task_id;
     let reply = crate::tools::act(
         &mut j.fleet.coordinator,
-        "global",
+        &global,
         "task_assign",
         serde_json::json!({"task":task.0, "worker":j.target.node.0}),
     )?;
@@ -373,6 +393,31 @@ async fn transfer_refuses_a_busy_import_checkout() -> TestResult {
     assert!(j.card()?.detail.contains("busy"));
     assert!(!target.exists());
     j.unchanged()
+}
+
+fn authority_moves_with_the_task(j: &mut Journey) -> TestResult {
+    let mate = j.order.attempt.task_id.0.clone();
+    let live: Vec<_> = j
+        .fleet
+        .coordinator
+        .assignments()
+        .filter(|(id, a)| id.task_id.0 == mate && !a.state.is_final())
+        .map(|(_, a)| a.node.clone())
+        .collect();
+    assert_eq!(live, std::slice::from_ref(&j.target.node));
+    let target = orbist_engine::desktop::task_of(&j.fleet.coordinator, &mate)?
+        .ok_or("missing task")?
+        .target;
+    let peer = owner_task(j, target, "peer")?;
+    let other = owner_task(j, NavigationTarget::Global, "other")?;
+    let home = &j.fleet.coordinator;
+    assert_eq!(
+        work::owner_given(home, &j.order.attempt.task_id)?,
+        Some(target)
+    );
+    assert!(fleet::may_direct(home, &mate, &peer)?);
+    assert!(!fleet::may_direct(home, &mate, &other)?);
+    Ok(())
 }
 
 #[tokio::test]
@@ -471,7 +516,9 @@ async fn transfer_rechecks_readiness_after_confirmation_restart() -> TestResult 
                 .join("worker-proof.txt")
         )?
     );
-    j.finish_successor(temp.path(), order.clone(), &path).await
+    let order = order.clone();
+    authority_moves_with_the_task(&mut j)?;
+    j.finish_successor(temp.path(), order, &path).await
 }
 
 #[tokio::test]
