@@ -18,9 +18,13 @@ fn started(home: &mut Coordinator) -> String {
 }
 
 fn submit(home: &mut Coordinator, request: &str) -> String {
+    submit_to(home, request, NavigationTarget::Global)
+}
+
+fn submit_to(home: &mut Coordinator, request: &str, target: NavigationTarget) -> String {
     let command = Command::Ask {
         request: RequestId(request.into()),
-        target: NavigationTarget::Global,
+        target,
         capture: Capture::Typed("publish".into()),
     };
     let task = work::submit(home, "view", &command)
@@ -304,6 +308,113 @@ mod recovery {
                 second
             );
         });
+    }
+
+    fn assert_budget_card(home: &mut Coordinator, task: &str, reason: &str) {
+        let held = desktop::runs(home)
+            .unwrap()
+            .into_iter()
+            .find(|run| run.task == task)
+            .unwrap();
+        assert_eq!(held.state, RunState::Waiting, "{held:?}");
+        let cards = desktop::task_cards(home, &TaskId(task.into()), Some(&held)).unwrap();
+        assert!(
+            cards.iter().any(|card| card.lead.contains(reason)),
+            "{held:?} {cards:?}"
+        );
+    }
+
+    #[test]
+    fn scoped_budgets_hold_reloaded_work_and_interrupt_continuations() {
+        for scope in ["machine", "task", "account", "project"] {
+            with_run(
+                &format!("budget-{scope}-scope"),
+                |setup, mut coord, first| {
+                    completed(&mut coord, setup, first);
+                    let target = if scope == "project" {
+                        let folder = setup.data.join("rail");
+                        fs::create_dir_all(&folder).unwrap();
+                        let id = work::register(&mut coord, &folder, &[]).unwrap();
+                        work::finish_setup(&mut coord, id).unwrap();
+                        work::create_project(&mut coord, id, "Ship").unwrap();
+                        NavigationTarget::Project(id)
+                    } else {
+                        NavigationTarget::Global
+                    };
+                    let task = submit_to(&mut coord, "scoped", target);
+                    let set = |home: &mut Coordinator, limit: u64| match scope {
+                        "account" => execution::set_account_metric(
+                            &mut Journal(home),
+                            "system-claude",
+                            "budget",
+                            &limit.to_string(),
+                        )
+                        .unwrap(),
+                        "project" => {
+                            let mut project = desktop::projects(home).unwrap().remove(0);
+                            project.settings.cost_limit = 1;
+                            project.settings.cap = Some(limit);
+                            desktop::save_project(home, project.id, &project.settings).unwrap();
+                        }
+                        "task" => budget(home, Some(&task), Some(limit)),
+                        _ => budget(home, None, Some(limit)),
+                    };
+                    execution::spend_reported_at(
+                        &mut Journal(&mut coord),
+                        "system-claude",
+                        &format!("{task}/prior"),
+                        10,
+                        80,
+                        1,
+                    )
+                    .unwrap();
+                    set(&mut coord, 80);
+                    drop(coord);
+                    let mut coord = reopen(setup);
+                    let reason = match scope {
+                        "project" => "Project cost limit",
+                        "account" => "Account spending budget",
+                        _ => "Budget reached",
+                    };
+                    assert!(
+                        desktop::prepare_runs(&mut coord, setup).unwrap().is_empty(),
+                        "{scope}"
+                    );
+                    assert_budget_card(&mut coord, &task, reason);
+                    set(&mut coord, 100);
+                    assert_eq!(
+                        desktop::prepare_runs(&mut coord, setup).unwrap()[0].task,
+                        task
+                    );
+                    assert!(!desktop::monitor_budget(&mut coord, &task).unwrap());
+                    set(&mut coord, 80);
+                    assert!(
+                        desktop::monitor_budget(&mut coord, &task).unwrap(),
+                        "{scope}"
+                    );
+                    desktop::settle_run(
+                        &mut coord,
+                        setup,
+                        &task,
+                        Err(execution::DriveError::Io(std::io::Error::other("stopped"))),
+                    )
+                    .unwrap();
+                    drop(coord);
+                    let mut coord = reopen(setup);
+                    assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+                    assert_budget_card(&mut coord, &task, reason);
+                    set(&mut coord, 100);
+                    assert_eq!(
+                        desktop::prepare_runs(&mut coord, setup).unwrap()[0].task,
+                        task
+                    );
+                    if scope != "task" {
+                        submit_to(&mut coord, "competing", target);
+                    }
+                    assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+                },
+            );
+        }
     }
 
     #[test]

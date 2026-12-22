@@ -1957,3 +1957,38 @@ fn worker_budget_reads_its_own_limit_and_receipts_after_restart() -> TestResult 
     assert!(other.pool_available(&profile)?);
     Ok(())
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn worker_budget_stops_the_provider_and_blocks_restart_until_raised() -> TestResult {
+    let (mut crash, mut worker, mut device) =
+        CrashLoop::launched_with(counting_blocking_claude_script).await?;
+    crash.await_session(&mut worker, &mut device)?;
+    ack(&mut worker, &mut device, &crash.order.attempt, 1)?;
+    execution::spend_reported_at(&mut worker.pools, "other", "prior", 10, 80, 1)?;
+    let set = |worker: &mut Worker, limit| {
+        execution::limits::configure(
+            &mut worker.pools,
+            None,
+            &execution::limits::Limits {
+                ask_above_micros: Some(limit),
+                ..Default::default()
+            },
+        )
+    };
+    set(&mut worker, 80)?;
+    let held = wait_for_event(&mut worker, &mut device, 2000)?;
+    assert_eq!(held.report.status, Status::Blocked);
+    assert!(held.report.summary.contains("Budget reached"));
+    drop(worker);
+    drop(device);
+    let (mut device, mut worker) = crash.restart().await?;
+    assert_eq!(worker.poll(&mut device, 3000)?.profiles, []);
+    assert_eq!(crash.launches()?.len(), 1);
+    set(&mut worker, 100)?;
+    assert_eq!(
+        worker.poll(&mut device, 4000)?.profiles,
+        [crash.order.profile]
+    );
+    Ok(())
+}

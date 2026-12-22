@@ -31,6 +31,7 @@ pub(super) enum RunUpdate {
 }
 
 pub(super) struct ActiveRun {
+    pub budget_hold: Option<&'static str>,
     pub stop: Arc<AtomicBool>,
     pub handle: Option<JoinHandle<()>>,
 }
@@ -178,6 +179,7 @@ pub(super) fn spawn_native(
     Ok((
         pid,
         ActiveRun {
+            budget_hold: None,
             stop,
             handle: Some(handle),
         },

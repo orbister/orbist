@@ -648,26 +648,56 @@ pub fn account_token_totals(
 
 pub(super) fn spent_micros(journal: &impl Durable) -> Result<Option<u64>, ReplicaError> {
     orbist_trace::skip!("Read local usage receipts without exposing account identifiers");
+    Ok(total_spend(
+        journal::scan::<Ledger>(journal, "quota/")?,
+        |_| true,
+    ))
+}
+
+pub(crate) fn account_spend(
+    journal: &impl Durable,
+    account: &str,
+) -> Result<Option<u64>, ReplicaError> {
+    orbist_trace::skip!("Read one account's receipts at admission and continuation");
+    Ok(total_spend([ledger(journal, account)?], |_| true))
+}
+
+pub(crate) fn project_spend(
+    home: &orbist_fleet::Coordinator,
+    tasks: &std::collections::HashSet<String>,
+) -> Result<Option<u64>, ReplicaError> {
+    orbist_trace::skip!("Restrict recorded and unresolved receipts to the project's tasks");
+    Ok(total_spend(
+        journal::list::<Ledger>(home, "quota/")?,
+        |id| {
+            id.split_once('/')
+                .is_some_and(|(task, _)| tasks.contains(task))
+        },
+    ))
+}
+
+fn total_spend(
+    ledgers: impl IntoIterator<Item = Ledger>,
+    includes: impl Fn(&str) -> bool,
+) -> Option<u64> {
+    orbist_trace::skip!("Unknown or unpriced receipts cannot establish remaining budget");
     let mut total = 0_u64;
-    for ledger in journal::scan::<Ledger>(journal, "quota/")? {
-        if !ledger.unresolved.is_empty() {
-            return Ok(None);
+    for ledger in ledgers {
+        if ledger.unresolved.iter().any(|id| includes(id)) {
+            return None;
         }
         for charge in &ledger.charges {
-            if charge.starts_with(r#"["shared","#) {
+            if !includes(charge) || charge.starts_with(r#"["shared","#) {
                 continue;
             }
-            let Some(money) = ledger
+            let money = ledger
                 .stamps
                 .get(charge)
-                .and_then(|stamp| stamp.reported_money().or_else(|| stamp.estimated_money()))
-            else {
-                return Ok(None);
-            };
+                .and_then(|stamp| stamp.reported_money().or_else(|| stamp.estimated_money()))?;
             total = total.saturating_add(money);
         }
     }
-    Ok(Some(total))
+    Some(total)
 }
 
 pub(crate) fn costs(journal: &impl Durable, account: &str) -> Result<Vec<u64>, ReplicaError> {

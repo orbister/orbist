@@ -120,7 +120,6 @@ pub(crate) use pools::{disarm_switched_pool, fast_failure, resume_pool, switch_h
 pub use profile::{Profile, payload};
 pub use programs::Programs;
 pub use provision::{Dependency, ProvisionError, provision, provisioned};
-pub(crate) use quota::Stamp;
 pub(crate) use quota::shared_run_charged;
 pub use quota::{
     Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing,
@@ -129,6 +128,7 @@ pub use quota::{
     report_quota, reset_allowance, set_price, spend, spend_at, spend_reported_at, standing,
     take_reading, token_breakdown, unresolved_usage,
 };
+pub(crate) use quota::{Stamp, account_spend, project_spend};
 pub use quota_readers::{
     HarnessQuotaReader, HarnessQuotaTransport, HarnessSnapshot, QuotaTransport,
 };

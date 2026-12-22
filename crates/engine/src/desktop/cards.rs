@@ -122,7 +122,7 @@ fn hold_cards(
     if let Some(run) = run.filter(|r| {
         r.detail.starts_with("Parent unavailable")
             || r.detail.starts_with("Allowance ")
-            || (r.state == RunState::Waiting && r.detail.starts_with("Budget "))
+            || (r.state == RunState::Waiting && super::host::budget_detail(&r.detail))
     }) {
         add(CardKind::Attention, "held", run.detail.clone());
     }

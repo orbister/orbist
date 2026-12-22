@@ -808,16 +808,8 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
                 continue;
             }
         }
-        if let Some(NavigationTarget::Project(id)) =
-            task_of(home, &run.task)?.map(|task| task.target)
-            && let Some(project) = super::all_projects(home)?.into_iter().find(|p| p.id == id)
-            && project.at_limit(home)?
-        {
-            refuse(
-                home,
-                run,
-                "Project cost limit reached. Edit the cap before retrying.",
-            )?;
+        if let Some(reason) = project_hold(home, &run.task, true)? {
+            super::fleet::hold(home, &run, reason)?;
             continue;
         }
         if super::fleet::place(home, &run, local_ready, home.now().0)? {
@@ -1279,13 +1271,11 @@ pub(super) fn account_capacity(
         }
     }
     if let Some(limit) = metrics.get("budget").and_then(|v| v.parse::<u64>().ok()) {
-        let spent = super::spends(home)?
-            .into_iter()
-            .filter(|s| s.account == account)
-            .filter_map(|s| s.money)
-            .fold(0u64, u64::saturating_add);
-        if spent >= limit {
+        if account_at_limit(home, account, limit)? {
             return Ok(Capacity::Spent);
+        }
+        if local_busy(home)?.iter().any(|run| run.account == account) {
+            return Ok(Capacity::Busy);
         }
     }
     Ok(Capacity::Ready)
@@ -1395,7 +1385,7 @@ fn route_launch(
         match account_capacity(home, account, None)? {
             Capacity::Busy => return Ok(None),
             Capacity::Spent => {
-                return refuse(home, run.clone(), "Account spending budget reached").map(|()| None);
+                return super::fleet::hold(home, run, ACCOUNT_HOLD).map(|_| None);
             }
             Capacity::Ready => {}
         }
@@ -1671,7 +1661,7 @@ fn prepare(
         state: RunState::Working,
         detail: if budget == BudgetStatus::Warn {
             BUDGET_WARNING.to_owned()
-        } else if run.detail.starts_with("Budget ") {
+        } else if budget_detail(&run.detail) {
             String::new()
         } else {
             run.detail
@@ -1970,6 +1960,55 @@ fn settle_failed(
     super::approvals::forget_approvals(home, task)
 }
 
+const ACCOUNT_HOLD: &str = "Account spending budget reached or usage unknown. Review usage or raise the budget in Accounts.";
+const PROJECT_HOLD: &str =
+    "Project cost limit reached or usage unknown. Review usage or raise the project cap.";
+
+fn project_hold(
+    home: &Coordinator,
+    task: &str,
+    admission: bool,
+) -> Result<Option<&'static str>, ReplicaError> {
+    orbist_trace::skip!("Check the current project cap before placement and during execution");
+    let Some(target @ NavigationTarget::Project(id)) = task_of(home, task)?.map(|task| task.target)
+    else {
+        return Ok(None);
+    };
+    let Some(project) = super::all_projects(home)?
+        .into_iter()
+        .find(|p| p.id == id && p.settings.cost_limit == 1)
+    else {
+        return Ok(None);
+    };
+    if project.at_limit(home)? {
+        return Ok(Some(PROJECT_HOLD));
+    }
+    if admission {
+        for other in local_busy(home)? {
+            if task_of(home, &other.task)?.is_some_and(|t| t.target == target) {
+                return Ok(Some(
+                    "Budget reserved by another project task. Waiting for usage.",
+                ));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn account_at_limit(
+    home: &mut Coordinator,
+    account: &str,
+    limit: u64,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Unpriced usage cannot establish account headroom");
+    Ok(execution::account_spend(&Journal(home), account)?.is_none_or(|spent| spent >= limit))
+}
+
+pub(super) fn budget_detail(detail: &str) -> bool {
+    orbist_trace::skip!("Identify only spending notices on a run");
+    detail.starts_with("Budget ") || matches!(detail, ACCOUNT_HOLD | PROJECT_HOLD)
+}
+
 const BUDGET_WARNING: &str =
     "Approaching run limit: 80% of budget spent. Review Limits & safeguards.";
 
@@ -1979,7 +2018,16 @@ pub fn monitor_budget(home: &mut Coordinator, task: &str) -> Result<bool, Replic
     let Some(mut run) = run_of(home, task)?.filter(|r| r.state == RunState::Working) else {
         return Ok(false);
     };
-    let reason = budget.hold_reason();
+    let mut reason = budget.hold_reason().or(project_hold(home, task, false)?);
+    if reason.is_none()
+        && let Some(limit) = execution::pool_account(&Journal(home), &run.account)?
+            .metrics
+            .get("budget")
+            .and_then(|v| v.parse().ok())
+        && account_at_limit(home, &run.account, limit)?
+    {
+        reason = Some(ACCOUNT_HOLD);
+    }
     let detail = if let Some(reason) = reason {
         reason
     } else if budget == BudgetStatus::Warn {
@@ -2007,6 +2055,9 @@ pub fn observation(
         return Ok(());
     };
     if let Observation::Warning(reason) = event {
+        if budget_detail(&run.detail) {
+            return Ok(());
+        }
         run.detail = reason.map_or_else(String::new, |reason| {
             format!("Approaching run limit: {reason}")
         });
@@ -2040,7 +2091,7 @@ fn interrupt(
     run.ended = now();
     run.state = RunState::Failed;
     let mut retry = false;
-    if timeout {
+    if timeout || budget_detail(&run.detail) {
         let state = recovery_state(home, &task)?;
         if !execution::unreconciled(&Journal(home), &task)?
             && execution::pending_effects(&Journal(home), &task)?.is_empty()
@@ -2079,7 +2130,7 @@ pub fn settle_run(
     let Some(run) = run_of(home, task)? else {
         return Ok(());
     };
-    if outcome.is_err() && run.detail.starts_with("Budget ") {
+    if outcome.is_err() && budget_detail(&run.detail) {
         let reason = run.detail.clone();
         return interrupt(home, setup, run, reason, false);
     }

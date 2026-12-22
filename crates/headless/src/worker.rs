@@ -286,6 +286,17 @@ impl Worker {
         let mut dirty = self.reconcile_orphans(device)?;
         dirty |= self.drain_updates(device)?;
         dirty |= self.check_withdrawals(device);
+        for (attempt, active) in &mut self.active {
+            if !active.stop.load(Ordering::SeqCst)
+                && let Some(reason) =
+                    execution::limits::budget_status(&self.pools, &attempt.task_id.0)
+                        .map_err(io::Error::other)?
+                        .hold_reason()
+            {
+                active.budget_hold = Some(reason);
+                active.stop.store(true, Ordering::SeqCst);
+            }
+        }
         if dirty {
             self.save()?;
         }
@@ -874,6 +885,9 @@ impl Worker {
                     )?;
                 }
                 Lifecycle::Running => {
+                    if !stop_requested && self.budget_hold(&attempt.task_id.0)?.is_some() {
+                        continue;
+                    }
                     let failure = if stop_requested {
                         Some("stopped before worker restart")
                     } else {
@@ -935,6 +949,10 @@ impl Worker {
         outcome: Result<Turn, DriveError>,
     ) -> io::Result<()> {
         orbist_trace::event!("worker.attempt_settled", "cancelled": cancelled);
+        let budget_hold = self
+            .active
+            .get(attempt)
+            .and_then(|active| active.budget_hold);
         if let Some(mut active) = self.active.remove(attempt)
             && let Some(handle) = active.handle.take()
         {
@@ -981,16 +999,28 @@ impl Worker {
             {
                 execution::spend(&mut self.pools, &profile.account, &charge, turn.tokens)
                     .map_err(io::Error::other)?;
-            } else if execution::limits::policy(&self.pools, &attempt.task_id.0)
-                .map_err(io::Error::other)?
-                .ask_above_micros
-                .is_some()
+            } else if budget_hold.is_none()
+                && execution::limits::policy(&self.pools, &attempt.task_id.0)
+                    .map_err(io::Error::other)?
+                    .ask_above_micros
+                    .is_some()
             {
                 execution::record_usage(&mut self.pools, &profile.account, &charge, None)
                     .map_err(io::Error::other)?;
             }
         }
-        let (attempt_state, status, summary, tokens) = classify_outcome(stopped, outcome);
+        let (attempt_state, status, summary, tokens) = if let Some(reason) = budget_hold {
+            (
+                AttemptState::Failed {
+                    reason: reason.to_owned(),
+                },
+                Status::Blocked,
+                reason.to_owned(),
+                0,
+            )
+        } else {
+            classify_outcome(stopped, outcome)
+        };
         self.finish_order(device, attempt, digest, attempt_state)?;
         if let Some(entry) = self.runs.get_mut(attempt) {
             entry.tokens = tokens;
