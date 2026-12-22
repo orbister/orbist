@@ -116,7 +116,7 @@ impl StopWorkspace {
         self
     }
 
-    fn as_remote(mut self) -> Self {
+    fn with_remote_mode(mut self) -> Self {
         self.remote = true;
         self
     }
@@ -467,6 +467,7 @@ fn live_stop_all_stops_two_tasks_holds_work_across_restart_until_resume(cx: &mut
     assert!(!seen(cx, "All work held after Stop all"));
 }
 
+#[allow(clippy::too_many_lines)]
 #[gpui::test]
 fn live_stop_parent_with_offline_paired_child_reports_device_and_delivers_on_reconnect(
     cx: &mut TestAppContext,
@@ -587,16 +588,16 @@ fn live_stop_parent_with_offline_paired_child_reports_device_and_delivers_on_rec
                     &[],
                 )
                 .unwrap();
-            let serve2 = async {
+            let accept_child = async {
                 let mut conn = home_net.accept().await.unwrap();
                 drop(orbist_fleet::serve(coord, &mut conn, Timestamp(stale_ms)).await);
             };
             let sync2 = async {
                 let _ = dev.sync_work(&worker_net, Some(&poll)).await.unwrap();
             };
-            tokio::join!(serve2, sync2);
+            tokio::join!(accept_child, sync2);
             *peer_slot_seed.lock().unwrap() = Some((home_net, worker_net, dev, profile));
-        })
+        });
     });
 
     wait_live(&shell, &home, cx, |w| {
@@ -968,7 +969,7 @@ fn paired_desktop_hold_banner_shows_where_to_resume_instead_of_failing_button(
     locale::choose("English");
     let ws = StopWorkspace::new(FixtureWorkspace::sample())
         .with_hold()
-        .as_remote();
+        .with_remote_mode();
     let (_shell, cx) = open_with(cx, Rc::new(ws));
     assert_seen(
         cx,

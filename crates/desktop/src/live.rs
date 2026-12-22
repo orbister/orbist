@@ -1907,6 +1907,49 @@ impl Workspace for LiveWorkspace {
     }
 }
 
+#[must_use]
+pub fn stop_protocol_supported(version: u32) -> bool {
+    orbist_trace::skip!("Pure protocol version check for stop compatibility");
+    version >= orbist_protocol::LOCAL_API_VERSION
+}
+
+fn stop_too_old_message() -> String {
+    orbist_trace::skip!("Pure translated message for older local API services");
+    tr!(
+        "This Orbist service is too old to support this stop action. Update or restart the service."
+    )
+    .to_owned()
+}
+
+pub fn stop_request_for_version(
+    task: &str,
+    attempt: Option<&str>,
+    tree: bool,
+    confirm_checkpoint: bool,
+    service_too_old: bool,
+) -> Result<LocalRequest, String> {
+    orbist_trace::skip!("Pure protocol-version request selector for stop actions");
+    if service_too_old {
+        if tree {
+            return Err(stop_too_old_message());
+        }
+        return Ok(LocalRequest::Stop {
+            task: task.to_owned(),
+        });
+    }
+    Ok(match attempt {
+        Some(attempt) => LocalRequest::StopAttempt {
+            task: task.to_owned(),
+            attempt: attempt.to_owned(),
+            tree,
+            confirm_checkpoint,
+        },
+        None => LocalRequest::Stop {
+            task: task.to_owned(),
+        },
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use orbist_domain::projects::NavigationTarget;
@@ -2056,47 +2099,4 @@ mod tests {
             })
         );
     }
-}
-
-#[must_use]
-pub fn stop_protocol_supported(version: u32) -> bool {
-    orbist_trace::skip!("Pure protocol version check for stop compatibility");
-    version >= orbist_protocol::LOCAL_API_VERSION
-}
-
-fn stop_too_old_message() -> String {
-    orbist_trace::skip!("Pure translated message for older local API services");
-    tr!(
-        "This Orbist service is too old to support this stop action. Update or restart the service."
-    )
-    .to_owned()
-}
-
-pub fn stop_request_for_version(
-    task: &str,
-    attempt: Option<&str>,
-    tree: bool,
-    confirm_checkpoint: bool,
-    service_too_old: bool,
-) -> Result<LocalRequest, String> {
-    orbist_trace::skip!("Pure protocol-version request selector for stop actions");
-    if service_too_old {
-        if tree {
-            return Err(stop_too_old_message());
-        }
-        return Ok(LocalRequest::Stop {
-            task: task.to_owned(),
-        });
-    }
-    Ok(match attempt {
-        Some(attempt) => LocalRequest::StopAttempt {
-            task: task.to_owned(),
-            attempt: attempt.to_owned(),
-            tree,
-            confirm_checkpoint,
-        },
-        None => LocalRequest::Stop {
-            task: task.to_owned(),
-        },
-    })
 }
