@@ -217,6 +217,14 @@ def journeys_required(metadata, paths):
     return bool(rust and affected_packages(metadata, rust) & {"orbist-desktop", "orbist-headless"})
 
 
+def captures_required(paths):
+    """Pull requests that can change how the interface looks, or how it is captured."""
+    return any(path.startswith(("crates/desktop/src/", "crates/desktop/locales/", "crates/desktop/assets/",
+                                "design/gpui-redesign/verdicts/", "crates/xtask/src/"))
+               or path in {"crates/desktop/Cargo.toml", "Cargo.lock", ".github/workflows/ci.yml",
+                           "design/gpui-redesign/visual-states.toml"} for path in paths)
+
+
 def selection(metadata, paths):
     affected = affected_packages(metadata, paths)
     suites = [suite for suite, packages in SUITES.items() if affected.intersection(packages)]
@@ -236,6 +244,7 @@ def selection(metadata, paths):
         "run_proofs": "core" in suites,
         "proof_groups": list(proof_groups()) if "core" in suites else [],
         "run_journeys": journeys_required(metadata, paths),
+        "run_captures": captures_required(paths),
     }
 
 

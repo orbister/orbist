@@ -1,4 +1,6 @@
 #[cfg(not(kani))]
+mod captures;
+#[cfg(not(kani))]
 mod layout_tests;
 #[cfg(not(kani))]
 mod locales;
@@ -51,6 +53,24 @@ fn run(args: &[OsString]) -> Result<bool, String> {
             scenarios::check(&root, require_all, no_pending)
         }
         [command] if command == "engine-plan" => scenarios::engine_plan(&root),
+        [command, flag] if command == "snapshot" && flag == "--pending" => {
+            let names: Vec<_> = verdicts::pending(&root)?
+                .into_iter()
+                .map(OsString::from)
+                .collect();
+            if names.is_empty() {
+                println!("Every state has a current verdict.");
+                return Ok(true);
+            }
+            snapshot::capture(&root, &names)
+        }
+        [command, flag, output] if command == "snapshot" && flag == "--all" => {
+            snapshot::capture_all(&root, Path::new(output))
+        }
+        #[cfg(not(kani))]
+        [command, main, branch] if command == "compare-captures" => {
+            captures::compare(&root, Path::new(main), Path::new(branch))
+        }
         [command, names @ ..] if command == "snapshot" => snapshot::capture(&root, names),
         #[cfg(not(kani))]
         [command] if command == "layout-tests" => layout_tests::check(&root),
@@ -67,7 +87,7 @@ fn run(args: &[OsString]) -> Result<bool, String> {
         [command] if command == "reuse" => reuse::check(&root, &root),
         [command, checkout] if command == "reuse" => reuse::check(&root, Path::new(checkout)),
         _ => Err(
-            "Usage: cargo xtask [--root checkout] no-comments | scenarios [--require-all] [--no-pending] | engine-plan | snapshot [STATE ...] | layout-tests | locales | verdicts | release-boundary [--release-bin PATH] | trace-coverage | wire-compat | proofs [--list [GROUP] | --all-functions] | reuse [checkout]"
+            "Usage: cargo xtask [--root checkout] no-comments | scenarios [--require-all] [--no-pending] | engine-plan | snapshot [--pending | --all FOLDER | STATE ...] | compare-captures MAIN BRANCH | layout-tests | locales | verdicts | release-boundary [--release-bin PATH] | trace-coverage | wire-compat | proofs [--list [GROUP] | --all-functions] | reuse [checkout]"
                 .to_owned(),
         ),
     }
@@ -217,7 +237,7 @@ mod tests {
     }
 
     #[test]
-    fn modules_that_use_the_lexer_are_left_out_of_kani_builds() -> Result<(), String> {
+    fn modules_with_host_only_dependencies_are_left_out_of_kani_builds() -> Result<(), String> {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let main = read_text(&dir.join("main.rs"))?;
         let lines: Vec<&str> = main.lines().collect();
@@ -229,11 +249,14 @@ mod tests {
                 continue;
             };
             let source = read_text(&dir.join(format!("{module}.rs")))?;
-            if source.contains("ra_ap_rustc_lexer") || source.contains("rust_tokens") {
+            if ["ra_ap_rustc_lexer", "rust_tokens", "image::"]
+                .iter()
+                .any(|dependency| source.contains(dependency))
+            {
                 assert_eq!(
                     at.checked_sub(1).map(|before| lines[before]),
                     Some("#[cfg(not(kani))]"),
-                    "mod {module} uses the lexer, which Kani builds leave out"
+                    "mod {module} uses a dependency that Kani builds leave out"
                 );
             }
         }
