@@ -32,6 +32,7 @@
 
 #### Features
 
+- **Review missed notifications** — Press Alt+T to focus the stack or open the title-bar bell for recent events. Closing a notification keeps unsent work and service recovery available.
 - **Skills replace Runbooks with safe dry-run previews** — Runbooks migrate once into skills preserving enabled states (keeping legacy records readable for older peers). View, copy (with duplicate notice instead of a role refusal), create, edit, delete, validate, dry-run preview steps without side effects, and open the skills folder without needing a connected account.
 - **Project readiness validation** — Settings → Projects shows readiness inline, validates folder/repository/account/cap/computer health with one-click recovery actions, and isolates unsaved drafts per project.
 - **Preview and restore appearance defaults** — Settings → Appearance expands the live preview and adds a reversible Restore defaults button that keeps language and sound settings intact. (#296)

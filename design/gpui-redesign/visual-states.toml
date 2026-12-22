@@ -721,6 +721,110 @@ width = 1280
 height = 1580
 
 [[state]]
+name = "notification-single"
+width = 1440
+height = 900
+design = "Desktop notifications"
+
+[[state.board]]
+file = "Stg-Service.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "notification-dismissed"
+width = 1440
+height = 900
+design = "Desktop notifications"
+
+[[state.board]]
+file = "Stg-Service.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "notification-expired"
+width = 1440
+height = 900
+design = "Desktop notifications"
+
+[[state.board]]
+file = "Stg-Service.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "notification-collapsed"
+width = 1440
+height = 900
+design = "Desktop notifications"
+
+[[state.board]]
+file = "Stg-Service.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "notification-expanded"
+width = 1440
+height = 900
+design = "Desktop notifications"
+
+[[state.board]]
+file = "Stg-Service.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "notification-context"
+width = 1440
+height = 900
+design = "Desktop notifications"
+
+[[state.board]]
+file = "Stg-Service.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "notification-review"
+width = 1440
+height = 900
+design = "Desktop notifications"
+
+[[state.board]]
+file = "Stg-Service.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "notification-translated"
+width = 1280
+height = 800
+design = "Desktop notifications"
+
+[[state.board]]
+file = "Stg-Service.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
 name = "settings-schedule-preview"
 width = 1280
 height = 1080

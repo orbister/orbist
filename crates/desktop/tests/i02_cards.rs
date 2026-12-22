@@ -715,7 +715,7 @@ fn first_run_is_a_standalone_step_without_workspace_chrome(cx: &mut TestAppConte
     let (_, cx) = open(cx, FixtureWorkspace::first_run());
     assert!(seen(cx, "Continue with GitHub"));
     assert!(!seen(cx, "Add project"));
-    assert!(!seen(cx, "Computer this computer"));
+    assert!(!seen(cx, "Computer This computer"));
 }
 
 #[gpui::test]

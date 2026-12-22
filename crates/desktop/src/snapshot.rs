@@ -371,6 +371,42 @@ fn settings_state(name: &str) -> Option<State> {
     None
 }
 
+fn notification_state(name: &str) -> anyhow::Result<State> {
+    orbist_trace::skip!("Selects only synthetic notification fixtures");
+    Ok(match name {
+        "notification-single" => {
+            prepared(|shell, window, cx| shell.preview_notifications("single", window, cx))
+        }
+        "notification-dismissed" => {
+            prepared(|shell, window, cx| shell.preview_notifications("dismissed", window, cx))
+        }
+        "notification-expired" => {
+            prepared(|shell, window, cx| shell.preview_notifications("expired", window, cx))
+        }
+        "notification-collapsed" => {
+            prepared(|shell, window, cx| shell.preview_notifications("collapsed", window, cx))
+        }
+        "notification-expanded" => {
+            prepared(|shell, window, cx| shell.preview_notifications("expanded", window, cx))
+        }
+        "notification-context" => State {
+            prepare: Some(|shell, window, cx| shell.preview_notifications("context", window, cx)),
+            ..state("service-notice")?
+        },
+        "notification-review" => State {
+            prepare: Some(|shell, window, cx| shell.preview_notifications("review", window, cx)),
+            ..state("service-notice")?
+        },
+        "notification-translated" => State {
+            prepare: Some(|shell, window, cx| {
+                shell.preview_notifications("translated", window, cx);
+            }),
+            ..state("service-notice")?
+        },
+        _ => bail!("unknown notification state {name}"),
+    })
+}
+
 fn state(name: &str) -> anyhow::Result<State> {
     orbist_trace::skip!("Selects a static snapshot fixture without network access");
     if let Some(state) = card_state(name)
@@ -380,6 +416,7 @@ fn state(name: &str) -> anyhow::Result<State> {
         return Ok(state);
     }
     Ok(match name {
+        name if name.starts_with("notification-") => notification_state(name)?,
         "main-rest" => main_state(),
         "top-bar" => prepared(|shell, window, cx| {
             shell.open_toolbar(crate::ui::top_bar::Menu::Mates, window, cx);
@@ -470,6 +507,9 @@ fn state(name: &str) -> anyhow::Result<State> {
 
 pub fn capture(name: &str, output: &Path, width: f32, height: f32) -> anyhow::Result<()> {
     orbist_trace::skip!("Render an isolated offscreen fixture without live workspace data");
+    if name == "notification-translated" {
+        crate::locale::choose("Deutsch");
+    }
     let state = state(name)?;
     let platform = gpui_platform::current_platform(true);
     let mut cx = HeadlessAppContext::with_platform(
@@ -499,6 +539,9 @@ pub fn capture(name: &str, output: &Path, width: f32, height: f32) -> anyhow::Re
                 view.open_overlay(overlay, window, cx);
             } else {
                 view.sync_focus(window, cx);
+            }
+            if name == "notification-translated" {
+                crate::locale::choose("Deutsch");
             }
             if let Some(prepare) = state.prepare {
                 prepare(view, window, cx);

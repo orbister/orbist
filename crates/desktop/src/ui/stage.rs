@@ -3,8 +3,9 @@ use std::f32::consts::{PI, TAU};
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, BoxShadow, Context, Hsla, IntoElement, ParentElement,
-    Role, StatefulInteractiveElement, Styled, WeakEntity, canvas, div, point, px, svg,
+    Animation, AnimationExt, AnyElement, BoxShadow, Context, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Role, StatefulInteractiveElement, Styled, WeakEntity, canvas, div, point, px,
+    svg,
 };
 
 use super::common::{button, control, icon, keycap, mono, size_of};
@@ -240,6 +241,7 @@ fn needs_you_badge(key: &str, diameter: f32) -> AnyElement {
     .left(px(-14.0))
     .px(px(6.0))
     .py(px(1.5))
+    .whitespace_nowrap()
     .rounded(px(999.0))
     .bg(theme::raised())
     .border_1()
@@ -586,10 +588,28 @@ fn composer(
         .shadow(glow(theme::accent_glow().opacity(0.12), 10.0))
         .child(mark(provider, false, 14.0, theme::accent()))
     });
+    let room = shell.notifications.composer.clone();
+    let watcher = cx.entity().downgrade();
+    super::probe::note("composer");
     div()
+        .id("composer")
+        .debug_selector(|| "composer".to_owned())
+        .relative()
         .flex_none()
-        .w(px(COMPOSER_WIDTH))
+        .min_w(px(COMPOSER_WIDTH))
         .h(px(COMPOSER_HEIGHT))
+        .child(
+            canvas(
+                move |bounds, _, cx| {
+                    if room.replace(Some(bounds)) != Some(bounds) {
+                        watcher.update(cx, |_, cx| cx.notify()).ok();
+                    }
+                },
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        )
         .rounded_full()
         .border_1()
         .border_color(theme::hairline_strong())

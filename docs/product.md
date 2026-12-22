@@ -57,6 +57,16 @@ Preserve teach/learn workflows, task commands, skills (including migrated runboo
 
 Use the durable completion time for [review age](../crates/headless/src/view.rs). Show oldest pending outcomes first on desktop and mobile. Remind once per result after four hours (ORBIST_REVIEW_REMINDER_SECONDS). Never auto-accept or merge. Repeat Stop against the same checkpoint to confirm after seeing the affected work.
 
+**[Desktop notifications](https://github.com/orbister/orbist/issues/304)**
+
+Show the newest notification above the status bar without moving focus. Close one by pointer, keyboard or swipe without activating it. Give each eight visible seconds, excluding queued time and time under the pointer or keyboard focus. A redraw cannot revive a closed condition.
+
+Show how many more are waiting. Expand on hover, focus or activation to review up to three, with View all for overflow. Alt+T focuses notifications. Escape collapses them and restores focus. Respect reduced motion.
+
+Pair each icon with a localized severity, affected object and impact or recovery step. Wrap long text and put diagnostics behind Details. Announce new events once, politely unless urgent. Keep credentials, private URLs and message bodies out of history, system announcements and traces.
+
+Use the title-bar bell to review the latest 50 events this session, newest first, including closed and expired notices. Show unread count, time, source, severity, repeat count and current actions. Filter by status, change read state or mark all read. Update progress in place by event and target. Retire stale actions on resolution and notify again on recurrence. Pin unresolved service failures and unsent work separately until resolved. Reading or closing leaves drafts, approvals, retry confirmations, reconnect, card links and the task inbox intact.
+
 Reach cards, task board, task detail, browser, file and image viewer, knowledge, project focus, search, Settings and panels from their normal entry points.
 Exercise stack/list/conversation views, card threads, evidence, questions, plans, results, risk and merge, attention, ended and past cards, and required actions.
 Record exactly which card update a view saw and which decision it made across reconnect. Order visible pending decisions by urgency, then oldest first with ID as the tie-breaker. Approvals, consent holds and account attention are urgent. Questions and merge reviews follow. Evidence, outcomes and installed-release notes are informational. Acknowledging a hold or merge review records the update seen without granting consent, releasing the hold or merging. Wrap keyboard navigation and advance focus after resolution.

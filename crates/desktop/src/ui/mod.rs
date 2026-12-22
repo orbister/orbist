@@ -11,6 +11,7 @@ mod figures;
 mod first_run;
 mod forms;
 mod general_page;
+mod notifications;
 pub mod probe;
 mod provider;
 mod search_panel;
@@ -37,6 +38,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Theme, ThemeMode};
 
 use self::forms::Forms;
+use self::notifications::{Severity, Topic};
 use crate::cloud::Action as CloudAction;
 use crate::sources::{AccountChange, ProjectChange, Visibility};
 use orbist_protocol::cloud::SignInChoice;
@@ -260,6 +262,7 @@ pub struct Shell {
     scale: Scale,
     inbox: Inbox,
     notice: Option<String>,
+    notifications: notifications::Stack,
     zoom: u16,
     missing: HashSet<String>,
     expanded_commands: HashSet<String>,
@@ -398,6 +401,7 @@ impl Shell {
             scale: Scale::Percent(100),
             inbox: Inbox::default(),
             notice: None,
+            notifications: notifications::Stack::new(window, cx),
             zoom: 100,
             missing: HashSet::new(),
             expanded_commands: HashSet::new(),
@@ -1225,10 +1229,11 @@ impl Shell {
                 self.workspace.discard(&key);
             }
         }
-        self.set_notice(Some(failure.text), cx);
+        self.outcome(failure.text, Severity::Error, Topic::Service, cx);
     }
 
     pub fn retry_service(&mut self, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Service and outbox handlers record confirmed retries");
         let Some(service) = self.workspace.service().filter(|service| service.retry) else {
             self.resend(cx);
             return;
@@ -1243,6 +1248,7 @@ impl Shell {
         );
         if ask {
             self.pages.confirming_retry = true;
+            self.show_retry_confirmation();
         } else {
             self.pages.confirming_retry = false;
             self.workspace.retry_service();
@@ -1273,10 +1279,25 @@ impl Shell {
     }
 
     pub fn discard_unsent(&mut self, cx: &mut Context<Self>) {
+        orbist_trace::skip!(
+            "The workspace discard is the recorded step; the first click only asks"
+        );
         if let Some(unsent) = self.workspace.unsent() {
-            self.workspace.discard(&unsent.key);
+            if self.pages.confirming_discard {
+                self.pages.confirming_discard = false;
+                self.workspace.discard(&unsent.key);
+            } else {
+                self.pages.confirming_discard = true;
+                self.show_discard_confirmation();
+            }
             cx.notify();
         }
+    }
+
+    pub fn keep_unsent(&mut self, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Cancelling the question changes no stored data");
+        self.pages.confirming_discard = false;
+        cx.notify();
     }
 
     pub fn keep_running(&mut self, cx: &mut Context<Self>) {
@@ -1458,6 +1479,7 @@ impl Shell {
     }
 
     fn record(&mut self, card: &Card) {
+        orbist_trace::skip!("Card decisions and failures can contain private text");
         let Some(answer) = self.deck.answer(&card.id) else {
             return;
         };
@@ -1471,7 +1493,10 @@ impl Shell {
         };
         let answer = answer.unwrap_or_default();
         if let Err(error) = self.workspace.decide(card, &answer, replies) {
-            self.notice = Some(tr!("That card has changed: {error}", error = error));
+            let text = tr!("That card has changed: {error}", error = error);
+            self.notifications
+                .message(text.clone(), Severity::Error, Topic::Task);
+            self.notice = Some(text);
         }
     }
 
@@ -1665,13 +1690,16 @@ impl Shell {
         else {
             return;
         };
-        self.notice = Some(
-            match self.workspace.save_artifact(self.session.active(), &name) {
-                Ok(path) => tr!("Saved to {path}", path = path.display()),
-                Err(error) => error,
-            },
-        );
-        cx.notify();
+        orbist_trace::skip!("Saved paths are private");
+        match self.workspace.save_artifact(self.session.active(), &name) {
+            Ok(path) => self.outcome(
+                tr!("Saved to {path}", path = path.display()),
+                Severity::Success,
+                Topic::Save,
+                cx,
+            ),
+            Err(error) => self.outcome(error, Severity::Error, Topic::Save, cx),
+        }
     }
 
     #[must_use]
@@ -1883,7 +1911,7 @@ impl Shell {
                     .update(cx, |field, cx| field.set_value("", window, cx));
                 cx.notify();
             }
-            Err(reason) => self.set_notice(Some(reason), cx),
+            Err(reason) => self.outcome(reason, Severity::Error, Topic::Task, cx),
         }
     }
 
@@ -1961,13 +1989,28 @@ impl Shell {
         current
     }
 
+    fn outcome(&mut self, text: String, severity: Severity, topic: Topic, cx: &mut Context<Self>) {
+        orbist_trace::skip!("The stack records only a sequence number for private shell events");
+        self.notifications.message(text.clone(), severity, topic);
+        self.notice = Some(text);
+        cx.notify();
+    }
+
     pub fn set_notice(&mut self, notice: Option<String>, cx: &mut Context<Self>) {
+        orbist_trace::skip!("The stack records arrivals without their contents");
+        if let Some(text) = &notice {
+            self.notifications
+                .message(text.clone(), Severity::Info, Topic::General);
+        }
         self.notice = notice;
         cx.notify();
     }
 
     pub fn receive(&mut self, event: Event, cx: &mut Context<Self>) {
+        orbist_trace::skip!("The notification feed records arrivals without inbox contents");
+        let previous_urgent = self.inbox.urgent.len();
         self.inbox.receive(event);
+        self.sync_inbox(previous_urgent);
         cx.notify();
     }
 
@@ -2342,7 +2385,7 @@ impl Shell {
             }
             Intent::General(choice) => {
                 if let Err(error) = self.workspace.sources().set_general(*choice) {
-                    self.set_notice(Some(error), cx);
+                    self.outcome(error, Severity::Error, Topic::Settings, cx);
                 }
                 cx.notify();
                 true
@@ -2360,9 +2403,14 @@ impl Shell {
                 {
                     Ok(_) => {
                         self.pages.destructive = None;
-                        self.set_notice(Some(tr!("Task data purged.").to_owned()), cx);
+                        self.outcome(
+                            tr!("Task data purged.").to_owned(),
+                            Severity::Success,
+                            Topic::Purge,
+                            cx,
+                        );
                     }
-                    Err(error) => self.set_notice(Some(error), cx),
+                    Err(error) => self.outcome(error, Severity::Error, Topic::Settings, cx),
                 }
                 self.refresh(window, cx);
                 cx.notify();
@@ -2384,7 +2432,9 @@ impl Shell {
                     }
                     match settings_page::remove_after_exit(*uninstall) {
                         Ok(()) => cx.quit(),
-                        Err(error) => self.set_notice(Some(error.to_string()), cx),
+                        Err(error) => {
+                            self.outcome(error.to_string(), Severity::Error, Topic::Settings, cx);
+                        }
                     }
                 }
                 true
@@ -2402,9 +2452,14 @@ impl Shell {
                 match self.workspace.reset_data(&scopes, &scopes) {
                     Ok(()) => {
                         self.pages.destructive = None;
-                        self.set_notice(Some(tr!("Local data deleted.").to_owned()), cx);
+                        self.outcome(
+                            tr!("Local data deleted.").to_owned(),
+                            Severity::Success,
+                            Topic::Delete,
+                            cx,
+                        );
                     }
-                    Err(error) => self.set_notice(Some(error), cx),
+                    Err(error) => self.outcome(error, Severity::Error, Topic::Settings, cx),
                 }
                 self.refresh(window, cx);
                 cx.notify();
@@ -3610,6 +3665,29 @@ impl Shell {
         lost
     }
 
+    fn navigate_input(
+        &mut self,
+        stroke: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        orbist_trace::skip!("Navigation must not log recalled drafts or query text");
+        if matches!(stroke, "up" | "down") {
+            let older = stroke == "up";
+            if self.query.focus_handle(cx).is_focused(window) {
+                self.move_result(if older { -1 } else { 1 }, cx);
+                cx.stop_propagation();
+                return true;
+            }
+            if self.composer_is_focused(window, cx) {
+                self.recall_message(older, window, cx);
+                cx.stop_propagation();
+                return true;
+            }
+        }
+        false
+    }
+
     fn shortcut(
         &mut self,
         event: &gpui::KeystrokeEvent,
@@ -3666,21 +3744,17 @@ impl Shell {
             }
             return;
         }
-        if event.input_preference == gpui::InputPreference::CharacterInput {
+        if self.notification_key(&stroke, window, cx) {
+            cx.stop_propagation();
             return;
         }
-        if matches!(stroke.as_str(), "up" | "down") {
-            let older = stroke == "up";
-            if self.query.focus_handle(cx).is_focused(window) {
-                self.move_result(if older { -1 } else { 1 }, cx);
-                cx.stop_propagation();
-                return;
-            }
-            if self.composer_is_focused(window, cx) {
-                self.recall_message(older, window, cx);
-                cx.stop_propagation();
-                return;
-            }
+        if self.notification_focused(window, cx)
+            || event.input_preference == gpui::InputPreference::CharacterInput
+        {
+            return;
+        }
+        if self.navigate_input(&stroke, window, cx) {
+            return;
         }
         let keymap = if self.session.overlay() == Some(&Overlay::Settings)
             && self.pages.tab == SettingsTab::Keyboard
@@ -3873,15 +3947,22 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.pages.menu = None;
+        orbist_trace::skip!("Account identity stays out of shell notification traces");
         match self.workspace.choose_login(self.session.active(), mode) {
             Ok(()) => {
+                self.outcome(
+                    tr!("First mate login changed. Existing tasks are kept.").to_owned(),
+                    Severity::Success,
+                    Topic::Account,
+                    cx,
+                );
                 if let Some(account) = account {
                     self.workspace
                         .sources()
                         .change_account(account, AccountChange::FirstMate);
                 }
             }
-            Err(error) => self.set_notice(Some(error), cx),
+            Err(error) => self.outcome(error, Severity::Error, Topic::Settings, cx),
         }
         self.refresh(window, cx);
         cx.notify();
@@ -3896,7 +3977,12 @@ impl Shell {
             }
             let address = stages::BROWSER_ADDRESS;
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(address.to_owned()));
-            self.set_notice(Some(tr!("Copied {command}", command = address)), cx);
+            self.outcome(
+                tr!("Copied {command}", command = address),
+                Severity::Success,
+                Topic::Copy,
+                cx,
+            );
             return;
         }
         self.composer.focus_handle(cx).focus(window, cx);
@@ -3911,6 +3997,7 @@ impl Render for Shell {
         if cx.reduce_motion() {
             self.changes.clear();
         }
+        self.sync_notifications();
         let body = if let Some(recovery) = self.workspace.store_recovery() {
             views::store_recovery(self, &recovery, cx)
         } else if self.session.in_first_run() {
@@ -3964,7 +4051,7 @@ impl Render for Shell {
                 Stage::Viewer(index) => Some(stages::viewer(self, *index, cx)),
                 _ => None,
             })
-            .children(views::notices(self, cx))
+            .children(self.render_notifications(window, cx))
             .children(self.toolbar_popup(cx))
     }
 }
