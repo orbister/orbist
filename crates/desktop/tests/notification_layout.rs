@@ -100,7 +100,7 @@ fn problems(
         }
     }
     let label = shown("Needs you");
-    let chip = find(&items, &label);
+    let chip = find(&items, label);
     match chip {
         None => found.push(format!("{what}: the {label:?} chip is not drawn")),
         Some(chip) => {

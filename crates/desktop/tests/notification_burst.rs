@@ -56,7 +56,10 @@ fn surface_urgent_events_and_review_a_resized_burst(cx: &mut TestAppContext) {
     assert!(composer_focused(&shell, cx));
 
     press(cx, "alt-t");
-    assert_seen(cx, &[shown("View all"), close_label(&german_notice(6)).as_str()]);
+    assert_seen(
+        cx,
+        &[shown("View all"), close_label(&german_notice(6)).as_str()],
+    );
     let order: Vec<f32> = (6..9)
         .map(|n| top_of(cx, &close_label(&german_notice(n))))
         .collect();
