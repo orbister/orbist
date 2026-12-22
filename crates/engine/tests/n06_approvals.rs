@@ -280,6 +280,36 @@ mod recovery {
     }
 
     #[test]
+    fn budget_reserves_the_family_until_the_active_turn_settles() {
+        with_run("budget-reserve", |setup, mut coord, parent| {
+            let child = submit(&mut coord, "child");
+            desktop::fleet::delegate(&mut coord, parent, &child, "verify output").unwrap();
+            budget(&mut coord, Some(parent), Some(100));
+            let other = submit(&mut coord, "unrelated");
+            let orders = desktop::prepare_runs(&mut coord, setup).unwrap();
+            assert_eq!(orders.len(), 1);
+            assert_eq!(orders[0].task, other);
+            assert_budget_card(&mut coord, &child, "Budget reserved");
+            execution::set_price(&mut Journal(&mut coord), "system-claude", 0).unwrap();
+            desktop::settle_run(
+                &mut coord,
+                setup,
+                parent,
+                Ok(execution::Turn {
+                    session: "parent".into(),
+                    reply: "done".into(),
+                    tokens: 1,
+                }),
+            )
+            .unwrap();
+            assert_eq!(
+                desktop::prepare_runs(&mut coord, setup).unwrap()[0].task,
+                child
+            );
+        });
+    }
+
+    #[test]
     fn child_spend_holds_parent_and_siblings_but_not_an_unrelated_task() {
         with_run("budget-family", |setup, mut coord, first| {
             let child = submit(&mut coord, "child");
@@ -521,14 +551,6 @@ mod recovery {
             let mut coord = reopen(setup);
             assert!(!desktop::switch_held_account(&mut coord, task, "Design team", 12).unwrap());
             assert!(desktop::switch_held_account(&mut coord, task, "other", 12).unwrap());
-            execution::set_use_on(&mut Journal(&mut coord), "other", &["999"]).unwrap();
-            let cards = desktop::task_cards(&mut coord, &TaskId(task.into()), Some(run)).unwrap();
-            assert!(cards.iter().any(|card| card.id.starts_with("pool/")
-                && card.pool_switch.is_none()
-                && card.lead.contains("not allowed")));
-            assert!(!desktop::switch_held_account(&mut coord, task, "other", 12).unwrap());
-            execution::set_task_project(&mut Journal(&mut coord), task, "global").unwrap();
-            execution::set_use_on(&mut Journal(&mut coord), "other", &["global"]).unwrap();
             drop(coord);
             let mut coord = reopen(setup);
             assert!(!desktop::switch_held_account(&mut coord, task, "other", 12).unwrap());

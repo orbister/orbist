@@ -1970,8 +1970,24 @@ pub fn spending_hold(
     task: &str,
 ) -> Result<Option<&'static str>, ReplicaError> {
     orbist_trace::skip!("Shared admission before local, worker and independent review dispatch");
-    if let Some(reason) = limits::budget_status(&Journal(home), task)?.hold_reason() {
-        return Ok(Some(reason));
+    if let Some(budget) = limits::budget(&Journal(home), task)? {
+        if let Some(reason) = budget.status().hold_reason() {
+            return Ok(Some(reason));
+        }
+        let sibling = |other: &str| other != task && budget.family.contains(other);
+        if runs(home)?.iter().any(|run| {
+            sibling(&run.task)
+                && (run.state == RunState::Working || super::fleet::assigned(home, &run.task))
+        }) || execution::forge::live::releases(home)?
+            .iter()
+            .any(|release| {
+                release.pending && !release.reviewing.is_empty() && sibling(&release.task.0)
+            })
+        {
+            return Ok(Some(
+                "Budget reserved by another family task. Waiting for usage.",
+            ));
+        }
     }
     project_hold(home, task, true)
 }

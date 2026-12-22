@@ -80,6 +80,7 @@ pub struct Budget {
     pub task: String,
     pub spent: Option<u64>,
     pub limit: u64,
+    pub(crate) family: BTreeSet<String>,
 }
 
 impl Budget {
@@ -136,12 +137,16 @@ pub fn budget(journal: &impl Durable, task: &str) -> Result<Option<Budget>, Repl
                 task: current.clone(),
                 spent,
                 limit,
+                family: BTreeSet::new(),
             };
             if result
                 .as_ref()
                 .is_none_or(|b| candidate.remaining() < b.remaining())
             {
                 result = Some(candidate);
+            }
+            if let Some(held) = &mut result {
+                held.family = family;
             }
         }
         let Some(parent) = journal::read::<Parent>(journal, &format!("{prefix}{current}"))? else {
