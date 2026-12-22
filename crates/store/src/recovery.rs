@@ -1528,7 +1528,7 @@ mod tests {
             OpenFailure::Locked
         );
         let report = inspect(&path, 1, OpenFailure::from(&error));
-        assert!(report.backups.is_empty());
+        assert_eq!(report.backups, Vec::<BackupInfo>::new());
         assert_eq!(report.plan.main_action, RecoveryAction::TryAgain);
         assert!(!report.plan.can_restore && !report.plan.can_export_readable);
     }
@@ -1672,7 +1672,7 @@ mod tests {
             drop(store);
             let backup = create_backup(&path, 1).unwrap();
             fs::write(&path, CORRUPT).unwrap();
-            assert!(discover_backups(&path, 1).is_empty());
+            assert_eq!(discover_backups(&path, 1), Vec::<BackupInfo>::new());
             assert!(matches!(
                 restore_backup(
                     &path,
