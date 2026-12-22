@@ -13,6 +13,7 @@ import sys
 from typing import Any, Sequence
 
 ANDROID_PACKAGE = "dev.orbist.android"
+ALLOWED_ANDROID_PACKAGES = frozenset({ANDROID_PACKAGE, f"{ANDROID_PACKAGE}.test"})
 ANDROID_ACTIVITY = "com.orbist.app.MainActivity"
 IOS_BUNDLE_ID = "dev.orbist.ios"
 PHONE_ADDR_DEFAULT = "100.91.255.106:5555"
@@ -98,6 +99,7 @@ def run_cmd(
             cwd=str(cwd) if cwd else None,
             env=env,
             input=input_text,
+            stdin=subprocess.DEVNULL if input_text is None else None,
             text=True,
             capture_output=True,
             timeout=timeout,
@@ -142,18 +144,30 @@ def find_android_sdk() -> Path | None:
     return None
 
 
+def _is_box_adb_shim(path: str) -> bool:
+    try:
+        return Path(path).resolve().name == "box-adb"
+    except OSError:
+        return False
+
+
 def find_adb() -> str | None:
-    for cand in (
-        shutil.which("adb"),
-        str(Path.home() / ".local" / "bin" / "adb"),
-    ):
-        if cand and Path(cand).is_file() and os.access(cand, os.X_OK):
-            return cand
+    override = os.environ.get("ADB")
+    if override and Path(override).is_file() and os.access(override, os.X_OK):
+        return override
+    which_adb = shutil.which("adb")
+    if which_adb and Path(which_adb).is_file() and os.access(which_adb, os.X_OK) and not _is_box_adb_shim(which_adb):
+        return which_adb
     sdk = find_android_sdk()
     if sdk:
         p = sdk / "platform-tools" / "adb"
         if p.is_file() and os.access(p, os.X_OK):
             return str(p)
+    local_adb = str(Path.home() / ".local" / "bin" / "adb")
+    if Path(local_adb).is_file() and os.access(local_adb, os.X_OK) and not _is_box_adb_shim(local_adb):
+        return local_adb
+    if which_adb and Path(which_adb).is_file() and os.access(which_adb, os.X_OK):
+        return which_adb
     return None
 
 
@@ -182,14 +196,42 @@ def find_java_home() -> Path | None:
     return None
 
 
+def find_go_bin() -> Path | None:
+    which_go = shutil.which("go")
+    if (
+        which_go
+        and Path(which_go).is_file()
+        and os.access(which_go, os.X_OK)
+        and "mise/shims" not in Path(which_go).as_posix()
+    ):
+        return Path(which_go).parent
+    mise = shutil.which("mise")
+    if mise:
+        for spec in ("go@1.27.4", "go"):
+            res = run_cmd([mise, "where", spec], timeout=5)
+            if res["exit_code"] == 0:
+                p = Path(res["stdout"].strip()) / "bin"
+                if (p / "go").is_file():
+                    return p
+    mise_root = Path.home() / ".local" / "share" / "mise" / "installs" / "go"
+    if mise_root.is_dir():
+        for entry in sorted(mise_root.iterdir(), reverse=True):
+            if (entry / "bin" / "go").is_file():
+                return entry / "bin"
+    return Path(which_go).parent if which_go else None
+
+
 def android_build_env() -> dict[str, str]:
     env = dict(os.environ)
     sdk = find_android_sdk()
     java_home = find_java_home()
+    go_bin = find_go_bin()
     path_parts: list[str] = []
     if java_home:
         env["JAVA_HOME"] = str(java_home)
         path_parts.append(str(java_home / "bin"))
+    if go_bin:
+        path_parts.append(str(go_bin))
     if sdk:
         env["ANDROID_HOME"] = str(sdk)
         env["ANDROID_SDK_ROOT"] = str(sdk)

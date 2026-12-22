@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import os
 import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zlib
 
 _SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
@@ -286,6 +288,112 @@ class MobileTestUnitTests(unittest.TestCase):
             removed = github_report.remove_local_runs(base)
             self.assertEqual(removed, [str(rd)])
             self.assertFalse(rd.exists())
+
+    def test_android_driver_saves_and_restores_settings_on_close(self) -> None:
+        calls: list[list[str]] = []
+
+        def fake_run(argv, **kwargs):
+            cmd = list(argv)
+            calls.append(cmd)
+            joined = " ".join(cmd)
+            if "settings get system accelerometer_rotation" in joined:
+                return {"exit_code": 0, "stdout": "0\n", "stderr": "", "timed_out": False}
+            if "settings get system user_rotation" in joined:
+                return {"exit_code": 0, "stdout": "2\n", "stderr": "", "timed_out": False}
+            if "settings get global stay_on_while_plugged_in" in joined:
+                return {"exit_code": 0, "stdout": "0\n", "stderr": "", "timed_out": False}
+            if joined.endswith("cmd uimode night"):
+                return {"exit_code": 0, "stdout": "Night mode: no\n", "stderr": "", "timed_out": False}
+            return {"exit_code": 0, "stdout": "", "stderr": "", "timed_out": False}
+
+        with patch.object(config, "run_cmd", side_effect=fake_run), patch.object(driver.time, "sleep"):
+            drv = driver.AndroidDriver("usb-serial", "/usr/bin/adb")
+            drv.wake_and_keep_awake()
+            drv.set_orientation("landscape")
+            drv.set_orientation("portrait")
+            drv.set_dark_mode(True)
+            drv.set_dark_mode(False)
+            drv.reverse_port(8443)
+            calls.clear()
+            drv.close()
+            # Second close must be idempotent.
+            after_first = list(calls)
+            drv.close()
+
+        self.assertEqual(calls, after_first)
+        joined_restore = [" ".join(c) for c in calls]
+        self.assertTrue(any("reverse --remove tcp:8443" in c for c in joined_restore), joined_restore)
+        self.assertTrue(any("settings put system accelerometer_rotation 0" in c for c in joined_restore), joined_restore)
+        self.assertTrue(any("settings put system user_rotation 2" in c for c in joined_restore), joined_restore)
+        self.assertTrue(any("settings put global stay_on_while_plugged_in 0" in c for c in joined_restore), joined_restore)
+        self.assertTrue(any("cmd uimode night no" in c for c in joined_restore), joined_restore)
+        self.assertFalse(any("accelerometer_rotation 1" in c for c in joined_restore), joined_restore)
+
+    def test_agent_device_driver_close_restores_saved_settings(self) -> None:
+        calls: list[list[str]] = []
+
+        def fake_run(argv, **kwargs):
+            cmd = list(argv)
+            calls.append(cmd)
+            joined = " ".join(cmd)
+            if "settings get system accelerometer_rotation" in joined:
+                return {"exit_code": 0, "stdout": "0\n", "stderr": "", "timed_out": False}
+            if "settings get system user_rotation" in joined:
+                return {"exit_code": 0, "stdout": "0\n", "stderr": "", "timed_out": False}
+            if joined.endswith("cmd uimode night"):
+                return {"exit_code": 0, "stdout": "Night mode: auto\n", "stderr": "", "timed_out": False}
+            return {"exit_code": 0, "stdout": "", "stderr": "", "timed_out": False}
+
+        with patch.object(config, "run_cmd", side_effect=fake_run), patch.object(driver.time, "sleep"):
+            sidecar = driver.AndroidDriver("usb-serial", "/usr/bin/adb")
+            ad = driver.AgentDeviceDriver(
+                platform="android",
+                serial="usb-serial",
+                agent_device_bin="/usr/bin/agent-device",
+                adb_sidecar=sidecar,
+            )
+            ad.set_orientation("landscape")
+            ad.set_dark_mode(True)
+            calls.clear()
+            ad.close()
+
+        joined_restore = [" ".join(c) for c in calls]
+        self.assertTrue(any("settings put system accelerometer_rotation 0" in c for c in joined_restore), joined_restore)
+        self.assertTrue(any("cmd uimode night auto" in c for c in joined_restore), joined_restore)
+        self.assertFalse(any("accelerometer_rotation 1" in c for c in joined_restore), joined_restore)
+
+    def test_android_driver_restricts_mutations_to_orbist_packages(self) -> None:
+        with self.assertRaises(ValueError):
+            driver.AndroidDriver("usb-serial", "/usr/bin/adb", package="com.example.other")
+        ok_main = driver.AndroidDriver("usb-serial", "/usr/bin/adb", package=config.ANDROID_PACKAGE)
+        ok_test = driver.AndroidDriver("usb-serial", "/usr/bin/adb", package=f"{config.ANDROID_PACKAGE}.test")
+        self.assertEqual(ok_main.package, "dev.orbist.android")
+        self.assertEqual(ok_test.package, "dev.orbist.android.test")
+
+    def test_find_adb_skips_box_adb_shim_when_sdk_adb_exists(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            shim_dir = root / "bin"
+            shim_dir.mkdir()
+            box_adb = shim_dir / "box-adb"
+            box_adb.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            box_adb.chmod(0o755)
+            (shim_dir / "adb").symlink_to(box_adb)
+
+            sdk_dir = root / "sdk"
+            pt = sdk_dir / "platform-tools"
+            pt.mkdir(parents=True)
+            real_adb = pt / "adb"
+            real_adb.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            real_adb.chmod(0o755)
+
+            env = {
+                "PATH": str(shim_dir),
+                "ANDROID_HOME": str(sdk_dir),
+                "HOME": str(root),
+            }
+            with patch.dict(os.environ, env, clear=True):
+                self.assertEqual(config.find_adb(), str(real_adb))
 
 
 if __name__ == "__main__":

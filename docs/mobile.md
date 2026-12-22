@@ -131,13 +131,29 @@ Run `python3 -B -m unittest scripts/android_workspace_tools_test.py` to check re
 
 [Android device](../.github/workflows/android-device.yml) is **manual-only** (`workflow_dispatch`). No GitHub runner carries the `android-phone` label, so scheduled, push and PR triggers were removed to stop runs from hanging. Do **not** register a personal workstation phone as a GitHub runner on this public repository.
 
-Run the checks manually on a workstation with an unlocked, USB-authorized Android phone (wrap every phone sequence in `orbist-phone.lock` if shared, and never commit serials, IPs, account names or uncropped status bars):
+Run the real-device checks manually on a workstation with an unlocked, USB-authorized Android phone (wrap every phone sequence in `orbist-phone.lock` if shared, and never commit serials, IPs, account names or uncropped status bars). The `mobile-test` scripts change only the Orbist packages (`dev.orbist.android` and `dev.orbist.android.test`) and save and restore any modified phone settings (`accelerometer_rotation`, `user_rotation`, `stay_on_while_plugged_in` and `uimode night`) plus `adb reverse` tunnels on exit:
 
 ```sh
-scripts/android-device-test
 flock -w 1800 "$XDG_RUNTIME_DIR/orbist-phone.lock" .agents/skills/mobile-test/scripts/doctor
-flock -w 1800 "$XDG_RUNTIME_DIR/orbist-phone.lock" .agents/skills/mobile-test/scripts/run --from-ci
+flock -w 1800 "$XDG_RUNTIME_DIR/orbist-phone.lock" .agents/skills/mobile-test/scripts/run
 ```
+
+To run the same instrumentation journeys as `.github/workflows/android-device.yml` on an unlocked phone (affecting only `dev.orbist.android` and `dev.orbist.android.test`):
+
+```sh
+android/gradlew -p android :app:assembleDebug :app:assembleDebugAndroidTest
+flock -w 1800 "$XDG_RUNTIME_DIR/orbist-phone.lock" bash -euo pipefail -c '
+  adb install -r -t android/app/build/outputs/apk/debug/app-debug.apk
+  adb install -r -t android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+  adb shell am instrument -w -e class com.orbist.app.journeys.SampleJourney \
+    dev.orbist.android.test/androidx.test.runner.AndroidJUnitRunner
+  adb shell am instrument -w -e class com.orbist.app.journeys.ConversationSampleJourney \
+    dev.orbist.android.test/androidx.test.runner.AndroidJUnitRunner
+  adb uninstall dev.orbist.android.test
+'
+```
+
+Separately, [`scripts/android-device-test`](../scripts/android-device-test) runs offline without a phone to verify the workflow's `am instrument` result parsing against a mock `adb`.
 
 If an isolated, disposable Linux runner is ever dedicated solely to CI with labels `self-hosted,linux,android-phone` (ephemeral/JIT, dedicated non-root account, no personal data), restrict its [runner group](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/manage-access) to this repository, enable **Require approval for all outside collaborators** in Settings → Actions → General, and trigger the workflow manually via `workflow_dispatch`.
 

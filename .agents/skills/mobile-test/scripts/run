@@ -74,38 +74,39 @@ def main(argv: list[str] | None = None) -> None:
         addr=args.addr,
         use_agent_device=not args.no_agent_device,
     )
-    dev_info = drv.info()
-    config.log(f"Connected {dev_info.get('platform')} device {drv.serial} via {drv.backend}/{drv.transport}")
-
-    apk_meta: dict[str, Any] = {"source": "skipped", "fingerprint": apk_cache.compute_android_fingerprint()}
-    if drv.platform == "android" and not args.no_install:
-        apk_meta = apk_cache.ensure_debug_apk(
-            explicit_apk=args.apk,
-            rebuild=args.rebuild,
-            from_ci=args.from_ci,
-        )
-        config.log(f"Installing APK ({apk_meta['source']}, fp={apk_meta['fingerprint']}): {apk_meta['apk']}")
-        drv.install(Path(apk_meta["apk"]))
-
-    # Wake Android screen & prepare isolated companion binary if any live journey is selected
-    adb_sidecar = drv if isinstance(drv, driver.AndroidDriver) else (drv.adb_sidecar if isinstance(drv, driver.AgentDeviceDriver) else None)
-    if adb_sidecar:
-        adb_sidecar.wake_and_keep_awake()
-
-    needs_companion = any(j.id in ("M02", "M03", "M05", "M06") for j in selected)
-    comp_bin = companion.ensure_companion_binary() if needs_companion else None
-
-    ctx = journeys.JourneyContext(
-        driver=drv,
-        run_dir=run_dir,
-        companion_bin=comp_bin,
-        include_manual=args.include_manual,
-        export_traces_dir=args.export_traces,
-    )
-
+    ctx: journeys.JourneyContext | None = None
     journey_records: list[dict[str, Any]] = []
     any_failed = False
     try:
+        dev_info = drv.info()
+        config.log(f"Connected {dev_info.get('platform')} device {drv.serial} via {drv.backend}/{drv.transport}")
+
+        apk_meta: dict[str, Any] = {"source": "skipped", "fingerprint": apk_cache.compute_android_fingerprint()}
+        if drv.platform == "android" and not args.no_install:
+            apk_meta = apk_cache.ensure_debug_apk(
+                explicit_apk=args.apk,
+                rebuild=args.rebuild,
+                from_ci=args.from_ci,
+            )
+            config.log(f"Installing APK ({apk_meta['source']}, fp={apk_meta['fingerprint']}): {apk_meta['apk']}")
+            drv.install(Path(apk_meta["apk"]))
+
+        # Wake Android screen & prepare isolated companion binary if any live journey is selected
+        adb_sidecar = drv if isinstance(drv, driver.AndroidDriver) else (drv.adb_sidecar if isinstance(drv, driver.AgentDeviceDriver) else None)
+        if adb_sidecar:
+            adb_sidecar.wake_and_keep_awake()
+
+        needs_companion = any(j.id in ("M02", "M03", "M05", "M06") for j in selected)
+        comp_bin = companion.ensure_companion_binary() if needs_companion else None
+
+        ctx = journeys.JourneyContext(
+            driver=drv,
+            run_dir=run_dir,
+            companion_bin=comp_bin,
+            include_manual=args.include_manual,
+            export_traces_dir=args.export_traces,
+        )
+
         for spec in selected:
             ctx.begin_journey(spec.id)
             config.log(f"==> Running {spec.id}: {spec.title}")
@@ -152,7 +153,8 @@ def main(argv: list[str] | None = None) -> None:
             )
             config.log(f"  {status.upper()} {spec.id} ({journey_records[-1]['duration_s']}s)")
     finally:
-        ctx.stop_companion()
+        if ctx is not None:
+            ctx.stop_companion()
         try:
             drv.collect_logs(run_dir / "logs" / "final-device.log")
         except Exception:

@@ -428,29 +428,50 @@ class AndroidDriver(DeviceDriver):
     platform = "android"
     backend = "adb"
 
-    def __init__(self, serial: str, adb_bin: str | None = None, *, package: str = config.ANDROID_PACKAGE) -> None:
+    def __init__(
+        self,
+        serial: str,
+        adb_bin: str | None = None,
+        *,
+        package: str = config.ANDROID_PACKAGE,
+        restore_on_close: bool = True,
+    ) -> None:
+        if package not in config.ALLOWED_ANDROID_PACKAGES:
+            raise ValueError(
+                f"Refusing to target non-Orbist package {package!r}; "
+                f"allowed: {sorted(config.ALLOWED_ANDROID_PACKAGES)}"
+            )
         self.adb = adb_bin or config.find_adb()
         if not self.adb:
             raise RuntimeError("adb not found. Run `.agents/skills/mobile-test/scripts/doctor`.")
         self.serial = serial
         self.package = package
+        self.restore_on_close = restore_on_close
         self.transport = "tcpip" if ":" in serial else "usb"
         self._reversed_ports: list[int] = []
+        self._saved_settings: dict[tuple[str, str], str | None] = {}
+        self._saved_night_mode: str | None = None
 
     @classmethod
-    def connect_auto(cls, *, serial: str | None = None, addr: str | None = None) -> "AndroidDriver":
+    def connect_auto(
+        cls,
+        *,
+        serial: str | None = None,
+        addr: str | None = None,
+        restore_on_close: bool = True,
+    ) -> "AndroidDriver":
         adb = config.find_adb()
         if not adb:
             raise RuntimeError("adb not found in PATH or ~/.local/share/android-sdk/platform-tools.")
         if serial:
-            return cls(serial, adb)
+            return cls(serial, adb, restore_on_close=restore_on_close)
         devices = list_adb_devices(adb)
         usb_ready = [d for d in devices if d["state"] == "device" and d["transport"] == "usb"]
         if usb_ready:
-            return cls(usb_ready[0]["serial"], adb)
+            return cls(usb_ready[0]["serial"], adb, restore_on_close=restore_on_close)
         tcp_ready = [d for d in devices if d["state"] == "device" and d["transport"] == "tcpip"]
         if tcp_ready:
-            return cls(tcp_ready[0]["serial"], adb)
+            return cls(tcp_ready[0]["serial"], adb, restore_on_close=restore_on_close)
         target = (addr or config.phone_addr()).strip()
         res = config.run_cmd([adb, "connect", target], timeout=12)
         if res["exit_code"] == 0 and (
@@ -458,7 +479,7 @@ class AndroidDriver(DeviceDriver):
         ):
             state = config.run_cmd([adb, "-s", target, "get-state"], timeout=8)
             if state["exit_code"] == 0 and state["stdout"].strip() == "device":
-                return cls(target, adb)
+                return cls(target, adb, restore_on_close=restore_on_close)
         unauth = [d for d in devices if d["state"] == "unauthorized"]
         if unauth:
             raise RuntimeError(
@@ -566,7 +587,28 @@ class AndroidDriver(DeviceDriver):
             self._run("reverse", "--remove", f"tcp:{port}", timeout=8, check=False)
         self._reversed_ports.clear()
 
+    def _save_setting(self, namespace: str, key: str) -> None:
+        token = (namespace, key)
+        if token in self._saved_settings:
+            return
+        res = self._run("shell", "settings", "get", namespace, key, timeout=8, check=False)
+        if res["exit_code"] != 0:
+            return
+        raw = res["stdout"].strip()
+        self._saved_settings[token] = None if raw in ("", "null") else raw
+
+    def _save_night_mode(self) -> None:
+        if self._saved_night_mode is not None:
+            return
+        res = self._run("shell", "cmd", "uimode", "night", timeout=8, check=False)
+        if res["exit_code"] != 0:
+            return
+        m = re.search(r"Night mode:\s*(\S+)", res["stdout"])
+        if m:
+            self._saved_night_mode = m.group(1)
+
     def wake_and_keep_awake(self) -> None:
+        self._save_setting("global", "stay_on_while_plugged_in")
         self._shell("input", "keyevent", "KEYCODE_WAKEUP", timeout=8, check=False)
         self._shell("wm", "dismiss-keyguard", timeout=8, check=False)
         self._shell("svc", "power", "stayon", "usb", timeout=8, check=False)
@@ -600,6 +642,7 @@ class AndroidDriver(DeviceDriver):
         else:
             self._shell("uiautomator", "dump", "/sdcard/orbist-ui-dump.xml", timeout=20)
             xml_text = self._shell("cat", "/sdcard/orbist-ui-dump.xml", timeout=15)
+            self._shell("rm", "-f", "/sdcard/orbist-ui-dump.xml", timeout=8, check=False)
         vp, density = self._display_metrics()
         rot = self._current_rotation()
         orientation = "landscape" if rot in (1, 3) else "portrait"
@@ -640,16 +683,34 @@ class AndroidDriver(DeviceDriver):
         self._shell("input", "swipe", str(x1), str(y1), str(x2), str(y2), str(duration_ms), timeout=15)
 
     def set_orientation(self, orientation: str) -> None:
+        self._save_setting("system", "accelerometer_rotation")
+        self._save_setting("system", "user_rotation")
         self._shell("settings", "put", "system", "accelerometer_rotation", "0", timeout=8)
         self._shell("settings", "put", "system", "user_rotation", "1" if orientation.lower() == "landscape" else "0", timeout=8)
         time.sleep(0.6)
 
-    def restore_auto_rotation(self) -> None:
-        self._shell("settings", "put", "system", "accelerometer_rotation", "1", timeout=8, check=False)
-
     def set_dark_mode(self, dark: bool) -> None:
+        self._save_night_mode()
         self._shell("cmd", "uimode", "night", "yes" if dark else "no", timeout=10)
         time.sleep(0.4)
+
+    def restore_settings(self) -> None:
+        saved = dict(self._saved_settings)
+        self._saved_settings.clear()
+        for (namespace, key), value in saved.items():
+            if value is None:
+                self._shell("settings", "delete", namespace, key, timeout=8, check=False)
+            else:
+                self._shell("settings", "put", namespace, key, value, timeout=8, check=False)
+        night_mode = self._saved_night_mode
+        self._saved_night_mode = None
+        if night_mode is not None:
+            self._shell("cmd", "uimode", "night", night_mode, timeout=10, check=False)
+
+    def close(self) -> None:
+        self.clear_reverses()
+        if self.restore_on_close:
+            self.restore_settings()
 
     def notifications_dump(self) -> str:
         return self._shell("dumpsys", "notification", "--noredact", timeout=15, check=False)
@@ -884,8 +945,7 @@ class AgentDeviceDriver(DeviceDriver):
                 pass
             self._opened = False
         if self.adb_sidecar:
-            self.adb_sidecar.clear_reverses()
-            self.adb_sidecar.restore_auto_rotation()
+            self.adb_sidecar.close()
 
 
 def probe_ios_devices(*, mac_host: str | None = None) -> list[dict[str, Any]]:
@@ -928,11 +988,12 @@ def connect_driver(
     serial: str | None = None,
     addr: str | None = None,
     use_agent_device: bool = True,
+    restore_on_close: bool = True,
 ) -> DeviceDriver:
     """Auto-select and connect the fastest available driver for Android or iOS."""
     if platform in ("auto", "android"):
         try:
-            adb_drv = AndroidDriver.connect_auto(serial=serial, addr=addr)
+            adb_drv = AndroidDriver.connect_auto(serial=serial, addr=addr, restore_on_close=restore_on_close)
             if use_agent_device and find_agent_device():
                 return AgentDeviceDriver(
                     platform="android",
