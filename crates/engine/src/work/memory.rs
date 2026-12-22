@@ -17,6 +17,14 @@ pub struct Runbook {
 pub enum MemoryError {
     #[error("no such runbook")]
     Unknown,
+    #[error("{0} already exists")]
+    AlreadyExists(String),
+    #[error("{0} changed on disk; reload before saving")]
+    ChangedOnDisk(String),
+    #[error("saved SKILL.md for {0}, but saving its enabled state failed: {1}")]
+    EnabledStateSaveFailed(String, String),
+    #[error("{0}")]
+    Invalid(String),
     #[error(transparent)]
     Refused(#[from] Refusal),
     #[error(transparent)]
@@ -152,6 +160,11 @@ pub const BUILT_IN: [(&str, &str, &str, bool, bool); 18] = [
     ),
 ];
 
+pub(super) fn runbook_key_pub(project: ProjectId, name: &str) -> String {
+    orbist_trace::skip!("Shared journal key builder for runbook-to-skill migration");
+    runbook_key(project, name)
+}
+
 pub fn built_in_runbooks(home: &Coordinator) -> Result<Vec<Runbook>, ReplicaError> {
     orbist_trace::skip!("Read-only overlay of switches on the bundled guidance");
     BUILT_IN
@@ -249,7 +262,7 @@ pub fn copy_runbook(
     if from == ProjectId(0) {
         book.name = format!("My {name}");
         if journal::get::<Runbook>(home, &runbook_key(to, &book.name))?.is_some() {
-            return Err(Refusal::OutOfScope.into());
+            return Err(MemoryError::AlreadyExists(book.name));
         }
     }
     save(home, to, &book)
@@ -269,14 +282,19 @@ pub fn enable_runbook(
 }
 
 pub fn applicable(home: &Coordinator, project: ProjectId) -> Result<Vec<String>, ReplicaError> {
+    orbist_trace::skip!("Read-only lookup of private lessons and migrated project guidance");
     let mut known: Vec<String> = journal::get(home, &lessons_key(project))?.unwrap_or_default();
-    let books = journal::list::<Runbook>(home, &runbook_prefix(project))?;
-    known.extend(
-        books
-            .into_iter()
-            .filter(|book| book.enabled)
-            .map(|book| format!("{}: {}", book.name, book.steps)),
-    );
+    for (key, book) in journal::entries::<Runbook>(home, &runbook_prefix(project))? {
+        let marker = format!("{}/{key}", super::skills::MIGRATED_RUNBOOKS_KEY);
+        if book.enabled && journal::get::<String>(home, &marker)?.is_none() {
+            known.push(format!("{}: {}", book.name, book.steps));
+        }
+    }
+    for skill in super::skills::enabled_journal_skills(home, project)? {
+        if skill.origin == super::SkillOrigin::MigratedRunbook {
+            known.push(format!("{}: {}", skill.name, skill.body));
+        }
+    }
     Ok(known)
 }
 

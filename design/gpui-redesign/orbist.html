@@ -1097,7 +1097,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     ["You", "keyboard", "Keyboard", "task", "Showing cards over other apps is unavailable. Shortcuts work only in Orbist.", []],
     ["You", "panels", "Panels", "board", "Move panels and change their visibility on this computer.", []],
     ["Work", "projects", "Projects", "folder", "One line each. Open a project for its settings.", [
-      ["Your projects", [["orbist", "~/work/orbist · 1 repo", "Pull request"], ["fieldnotes", "~/notes · no repo", "Folder"]]], ["Add project", [["Find a repo, clone a URL or pick a folder", "", "Add"], ["Migrate a Firstmate setup", "Register an existing folder", "Add"], ["Task key", "Card prefix", "ORB"], ["New projects go in", "Relative paths", "~/work"]]]]],
+      ["Your projects", [["orbist", "~/work/orbist · 1 repo · Ready", "Pull request"], ["fieldnotes", "~/notes · no repo · 1 issue(s)", "Folder"]]], ["Add project", [["Find a repo, clone a URL or pick a folder", "", "Add"], ["Migrate a Firstmate setup", "Register an existing folder", "Add"], ["Task key", "Card prefix", "ORB"], ["New projects go in", "Relative paths", "~/work"]]]]],
     ["Work", "intelligence", "Intelligence", "pulse", "Your AI subscriptions, by computer.", [
       ["Accounts", [
         ["Claude · Personal", "Subscription · CLI 2.1 · Held by laptop · Use on laptop, studio", "75% used · 56% expected · behind"],
@@ -1105,8 +1105,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         ["Claude placement", "Concurrent crew", "<select aria-label='Claude placement'><option>Spread</option><option>One at a time</option></select>"],
         ["<span id='quota-time'>As of 09:40</span>", "Last confirmed reading", "<button id='quota-refresh'>Refresh</button>"]]],
       ["First mate", [["Model", "Which model does what, and when to ask you", "Claude"]]], ["Limits", [["Spend limit", "", "None"]]]]],
-    ["Work", "runbooks", "Runbooks", "history", "Written guidance your first mate follows. Turn off what you do not want.", [
-      ["Runbooks", [["Rigor levels", "Make your own", "On"], ["Delivery judgment", "Make your own", "On"]]]]],
+    ["Work", "runbooks", "Skills", "history", "Reusable guidance and workflows your first mate follows. Runbooks now live here.", [
+      ["Skills", [["Rigor levels", "View · Make your own", "On"], ["Delivery judgment", "View · Make your own", "On"], ["New skill", "Edit, Validate, Preview steps (dry run only)", "Open folder"]]]]],
     ["Work", "automation", "Automation", "pulse", "Work your first mate starts on its own.", [
       ["Automations", [["Nightly dependency check", "Every night", "Active"], ["Weekly summary", "Every Monday", "Paused"], ["Heavy tasks", "Allowed commands · hook outcome", "Host load"], ["Registered processes", "Command and start time", "Check"]]],
       ["Inbox", [["east · Issue", "Fix checkout", "Awaiting triage"], ["west · Pull request", "Update dependencies", "Refused · no active approved intake rule"]]]]],
@@ -1139,6 +1139,80 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   const settingsOrder = ["intelligence", "routing", "models", "usage", "limits", "general", "appearance", "keyboard", "panels", "projects", "runbooks", "automation", "devices", "integrations", "secrets", "observe"];
   settingsPages.sort((a, b) => settingsOrder.indexOf(a[1]) - settingsOrder.indexOf(b[1]));
   let settingsPage = "general";
+  const previewSkills = [
+    {name: "Rigor levels", body: "What Quick, Default and Careful ask of a change", builtIn: true},
+    {name: "Delivery judgment", body: "Check the delivery target before publishing", builtIn: true}
+  ];
+  function bindSkills() {
+    const editor = $("skill-editor"), status = $("skill-status"), list = $("skill-list");
+    const name = $("skill-name"), body = $("skill-body"), sample = $("skill-sample");
+    let editing;
+    const open = skill => {
+      editing = skill;
+      editor.hidden = false;
+      name.value = skill?.name || "";
+      body.value = skill?.body || "";
+      sample.value = "";
+      name.readOnly = body.readOnly = !!skill?.builtIn;
+      $("skill-save").hidden = !!skill?.builtIn;
+      $("skill-delete").hidden = !skill || skill.builtIn;
+      status.textContent = skill?.builtIn ? "Built in · Read only" : "Personal";
+      name.focus();
+    };
+    function draw() {
+      list.replaceChildren();
+      for (const skill of previewSkills) {
+        const line = document.createElement("div");
+        line.className = "list-row";
+        const title = document.createElement("span");
+        title.className = "grow";
+        title.textContent = skill.name;
+        const view = document.createElement("button");
+        view.textContent = skill.builtIn ? "View" : "Edit";
+        view.onclick = () => open(skill);
+        line.append(title, view);
+        if (skill.builtIn) {
+          const copy = document.createElement("button");
+          copy.textContent = "Make your own";
+          copy.onclick = () => {
+            const label = "My " + skill.name;
+            const existing = previewSkills.find(item => item.name === label);
+            const mine = existing || {name: label, body: skill.body};
+            if (!existing) previewSkills.push(mine);
+            draw();
+            open(mine);
+            status.textContent = existing ? label + " already exists · Open" : "Copied as " + label;
+          };
+          line.append(copy);
+        }
+        list.append(line);
+      }
+    }
+    draw();
+    $("skill-new").onclick = () => open();
+    $("skill-folder").onclick = () => { status.textContent = "Personal skills folder · Preview only"; };
+    $("skill-preview").onclick = () => {
+      status.textContent = !body.value.trim() ? "Add at least one step" :
+        body.value.includes("{{input}}") && !sample.value.trim() ? "Sample input required · Retry preview" :
+        body.value.replaceAll("{{input}}", sample.value) + " · No side effects ran";
+    };
+    $("skill-save").onclick = () => {
+      if (!name.value.trim() || !body.value.trim()) { status.textContent = "Enter a name and steps"; return; }
+      if (previewSkills.some(item => item !== editing && item.name === name.value.trim())) { status.textContent = "Skill already exists"; return; }
+      if (!editing) { editing = {}; previewSkills.push(editing); }
+      Object.assign(editing, {name: name.value.trim(), body: body.value});
+      draw();
+      $("skill-delete").hidden = false;
+      status.textContent = "Saved " + editing.name;
+    };
+    $("skill-delete").onclick = () => {
+      if (!editing || editing.builtIn || !confirm("Delete this skill?")) return;
+      previewSkills.splice(previewSkills.indexOf(editing), 1);
+      draw();
+      editor.hidden = true;
+      status.textContent = "Skill deleted";
+    };
+  }
   let keyboardQuery = "";
   const bindings = new Map();
   const keyLabel = ([name, keys]) => bindings.get(name) ?? keys.replace("⌘", keyPrefix).replace("⇧", "Shift+").replace("⌥", "Alt+");
@@ -1148,7 +1222,22 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   const visibility = ["Shown", "Collapsed", "Hidden"];
   let routeMode = "Active";
   let previewTheme = state.previewTheme || "Dark", previousTheme = null;
-  const applyPreviewTheme = () => { document.documentElement.dataset.light = String(previewTheme === "Light" || (previewTheme === "System" && matchMedia("(prefers-color-scheme: light)").matches)); };
+  const themeTokens = {
+    "Dark": { light: false, bg: "#05070d", surface: "#0a0e18", text: "#e9eef8", accent: "#7fdcff" },
+    "Light": { light: true, bg: "#f2f5fb", surface: "#e9eef8", text: "#141b2d", accent: "#1a6f95" },
+    "Tokyo Night": { light: false, bg: "#1a1b26", surface: "#24283b", text: "#c0caf5", accent: "#7aa2f7" },
+    "Dracula": { light: false, bg: "#282a36", surface: "#303341", text: "#f8f8f2", accent: "#bd93f9" },
+    "Catppuccin Mocha": { light: false, bg: "#1e1e2e", surface: "#262637", text: "#cdd6f4", accent: "#89b4fa" }
+  };
+  const applyPreviewTheme = () => {
+    const resolved = previewTheme === "System" ? (matchMedia("(prefers-color-scheme: light)").matches ? "Light" : "Dark") : previewTheme;
+    const t = themeTokens[resolved] || themeTokens["Dark"];
+    document.documentElement.dataset.light = String(t.light);
+    document.documentElement.style.setProperty("--bg-0", t.bg);
+    document.documentElement.style.setProperty("--bg-1", t.surface);
+    document.documentElement.style.setProperty("--fg-1", t.text);
+    document.documentElement.style.setProperty("--accent", t.accent);
+  };
   applyPreviewTheme();
 
   const updateVersion = "v0.2.0";
@@ -1159,7 +1248,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       `<select class="select" id="release-channel" aria-label="Release channel">${options(["Stable", "Nightly"], state.releaseChannel)}</select>`) +
       setting("shield", "Install updates automatically", "You choose when to restart.",
         `<input type="checkbox" role="switch" aria-label="Install updates automatically" id="auto-update"${state.autoUpdate ? " checked" : ""}>`) +
-      setting("orbit", "Orbist", updated ? updateVersion : updateFailure || "v0.1.0",
+      setting("orbit", "Orbist", updated ? updateVersion : updateFailure || "v0.1.0 · Application updates only. Provider updates live in Accounts.",
         '<button class="button" type="button" id="check-updates">Check for updates</button>') +
       (updated ? setting("orbit", "Update history", updateVersion + " · " + state.releaseChannel,
         '<a class="button" href="https://orbister.github.io/orbist/docs/whats-new/">Release notes</a>') : "");
@@ -1261,7 +1350,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   }
   function filterSettingsPages() {
     const query = $("settings-search").value.trim().toLowerCase();
-    const aliases = {intelligence:"providers subscriptions", routing:"models assignments reasoning", models:"models system 1 decisions savings", usage:"usage quotas spend", limits:"limits budgets approvals", general:"startup notifications updates files dictation", appearance:"theme fonts color size motion", keyboard:"shortcuts keys bindings", panels:"layout rails visibility", projects:"folders repositories access", runbooks:"workflows guidance steps", automation:"schedules triggers rules", devices:"computers pairing workers", integrations:"services mcp tools", secrets:"credentials keys vault"};
+    const aliases = {intelligence:"providers subscriptions", routing:"models assignments reasoning", models:"models system 1 decisions savings", usage:"usage quotas spend", limits:"limits budgets approvals", general:"startup notifications updates files dictation", appearance:"theme fonts color size motion", keyboard:"shortcuts keys bindings", panels:"layout rails visibility", projects:"folders repositories access", runbooks:"runbooks skills workflows guidance steps", automation:"schedules triggers rules", devices:"computers pairing workers", integrations:"services mcp tools", secrets:"credentials keys vault"};
     let shown = 0;
     $("settings-pages").querySelectorAll("button[data-settings-page]").forEach(button => {
       const key = button.dataset.settingsPage;
@@ -1330,8 +1419,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       return row([label, hint, value]);
     };
     let html = (sections || []).map(([heading, rows]) => panel(heading, heading === "Updates" ? updateRows() : heading === "Dictation" ? dictation : rows.map(id === "general" ? generalRow : row).join(""))).join("");
-    if (id === "appearance") html = panel("Preview", `<div class="list-row"><span class="grow"><strong>Review is ready</strong><br><span class="small quiet">Sample task · Your changes appear here as you adjust appearance.</span></span><span class="badge">Ready</span><span class="mono">ORB-123 · 2m</span></div>`) + html;
-    if (id === "appearance") html += panel("Theme preview", `<label class="list-row">Theme <select id="preview-theme" aria-label="Theme">${["Dark", "Light", "Tokyo Night", "Dracula", "Catppuccin Mocha", "System"].map(name => `<option>${name}</option>`).join("")}</select></label><button id="undo-appearance" type="button"${previousTheme === null ? " hidden" : ""}>Undo appearance change</button>`);
+    if (id === "appearance") html = panel("Preview", `<div class="list-row"><span class="grow"><strong>Review is ready</strong><br><span class="small quiet">Sample task · Your changes appear here as you adjust appearance.</span></span><span class="badge">Ready</span><span class="mono">ORB-123 · 2m</span><button id="restore-appearance" type="button">Restore defaults</button></div>`) + html;
+    if (id === "appearance") html += panel("Theme preview", `<label class="list-row">Theme <select id="preview-theme" aria-label="Theme">${["Dark", "Light", "Tokyo Night", "Dracula", "Catppuccin Mocha", "System"].map(name => `<option>${name}</option>`).join("")}</select></label><div class="list-row"><button id="undo-appearance" type="button"${previousTheme === null ? " hidden" : ""}>Undo appearance change</button><button id="make-my-own-theme" type="button">Make my own</button><span id="theme-builder-note" class="small quiet" role="status"></span></div>`);
     if (id === "appearance") html += panel("Motion", `<label class="list-row"><input id="motion-control" type="checkbox"${state.motion ? " checked" : ""}><span class="grow">Reduce motion<br><span class="small quiet">Keep orbit state cues still</span></span></label>`);
     if (id === "panels") {
       const preview = zones.map((zone, index) => {
@@ -1369,7 +1458,18 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <label id="import-risk" class="list-row" hidden><input type="checkbox" id="import-ack"> I understand the privacy risks</label>
       <div class="list-row"><button id="import-preview">Preview</button><button id="import-cancel" hidden>Cancel</button><button id="import-apply" disabled>Import</button></div>
       <div role="status" id="import-result"></div>`);
+    if (id === "runbooks") html = panel("Skills", `
+      <div id="skill-list"></div>
+      <div class="list-row"><button id="skill-new">New skill</button><button id="skill-folder">Open folder</button></div>
+      <p id="skill-status" role="status">Preview only</p>
+      <div id="skill-editor" hidden>
+        <label class="list-row">Skill name <input id="skill-name"></label>
+        <label class="list-row">Steps or instructions <textarea id="skill-body" rows="4"></textarea></label>
+        <label class="list-row">Sample input <input id="skill-sample"></label>
+        <div class="list-row"><button id="skill-preview">Preview steps</button><button id="skill-save">Save</button><button id="skill-delete">Delete</button></div>
+      </div>`);
     $("settings-page").innerHTML = html;
+    if (id === "runbooks") bindSkills();
     if (id === "panels") {
       const refresh = id => { renderSettings(); $(id).focus(); };
       layoutRows.forEach((row, i) => {
@@ -1379,10 +1479,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       $("layout-reset").onclick = () => { layoutRows = structuredClone(layoutDefaults); refresh("layout-reset"); };
     }
     if (id === "appearance") {
-      const theme = $("preview-theme"), undo = $("undo-appearance");
+      const theme = $("preview-theme"), undo = $("undo-appearance"), restore = $("restore-appearance"), makeOwn = $("make-my-own-theme");
       theme.value = previewTheme;
       theme.onchange = () => { previousTheme = previewTheme; previewTheme = theme.value; state.previewTheme = previewTheme; save(); undo.hidden = false; applyPreviewTheme(); };
       undo.onclick = () => { previewTheme = previousTheme; previousTheme = null; state.previewTheme = previewTheme; save(); theme.value = previewTheme; undo.hidden = true; applyPreviewTheme(); };
+      restore.onclick = () => { previousTheme = previewTheme; previewTheme = "Dark"; state.previewTheme = previewTheme; save(); theme.value = previewTheme; undo.hidden = false; applyPreviewTheme(); };
+      makeOwn.onclick = () => { $("theme-builder-note").textContent = "Custom themes are saved to ~/Orbist/themes/<name>.toml with live preview and WCAG AA contrast checks in the desktop app."; };
       applyPreviewTheme();
     }
     if (id === "routing") {

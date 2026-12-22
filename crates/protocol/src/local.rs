@@ -85,7 +85,17 @@ impl std::fmt::Debug for Credential {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, strum_macros::IntoStaticStr)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    strum_macros::IntoStaticStr,
+    strum_macros::EnumDiscriminants,
+)]
+#[strum_discriminants(name(LocalOperation), derive(strum_macros::VariantArray))]
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
 pub enum LocalRequest {
@@ -309,6 +319,36 @@ pub enum LocalRequest {
         name: String,
         enabled: bool,
     },
+    ListSkills {
+        project: Option<u64>,
+    },
+    SaveSkill {
+        project: u64,
+        #[serde(default)]
+        slug: Option<String>,
+        name: String,
+        description: String,
+        body: String,
+        enabled: bool,
+        #[serde(default)]
+        expected_disk_hash: Option<String>,
+    },
+    DeleteSkill {
+        project: u64,
+        slug: String,
+        #[serde(default)]
+        expected_disk_hash: Option<String>,
+    },
+    CopySkill {
+        name: String,
+        project: u64,
+    },
+    ToggleSkill {
+        project: u64,
+        slug: String,
+        enabled: bool,
+    },
+    OpenSkillsFolder,
     ApproveProposal {
         name: String,
         wording: Option<String>,
@@ -756,6 +796,247 @@ pub enum LocalRequest {
     ExportCorpus {
         path: String,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalAccess {
+    Read,
+    OwnRun,
+    Granted,
+    OwnerOnly,
+}
+
+impl LocalOperation {
+    #[must_use]
+    #[allow(clippy::too_many_lines)]
+    pub fn access(self) -> LocalAccess {
+        orbist_trace::skip!("Pure classification of local requests before dispatch");
+        match self {
+            Self::View
+            | Self::Watch
+            | Self::Status
+            | Self::ContextUsage
+            | Self::DeviceHealth
+            | Self::DeviceHistory
+            | Self::HeavyStatus
+            | Self::ServiceReport
+            | Self::ListKnowledge
+            | Self::RecallLessons => LocalAccess::Read,
+            Self::Tools
+            | Self::Tool
+            | Self::Steer
+            | Self::SteerRun
+            | Self::Stop
+            | Self::Retry
+            | Self::RecordEvidence
+            | Self::RunCommand
+            | Self::CommandRecord => LocalAccess::OwnRun,
+            Self::System1Hook => LocalAccess::Granted,
+            Self::Browser
+            | Self::Fleet
+            | Self::MachinePolicy
+            | Self::CloudStatus
+            | Self::PlanCloud
+            | Self::ApplyCloud
+            | Self::ResumeMove
+            | Self::RollbackMove
+            | Self::CleanupSource
+            | Self::UpgradeService
+            | Self::SignIn
+            | Self::ApproveDevice
+            | Self::RevokeDevice
+            | Self::SetSync
+            | Self::RetrySync
+            | Self::ResolveSync
+            | Self::SyncConflicts
+            | Self::ResolveConflicts
+            | Self::SetNetworkMode
+            | Self::RequestKitExport
+            | Self::ExportAccountKit
+            | Self::RetireAccountKit
+            | Self::UnlockWorkspace
+            | Self::PreviewRestore
+            | Self::ConfirmRestore
+            | Self::ScanMachine
+            | Self::EditInventory
+            | Self::ConfigureInventory
+            | Self::StartSetup
+            | Self::ResumeSetup
+            | Self::RollbackSetup
+            | Self::SetPower
+            | Self::Maintain
+            | Self::QueueMobile
+            | Self::ReadSystem1
+            | Self::EditSystem1
+            | Self::RequerySystem1
+            | Self::Submit
+            | Self::Select
+            | Self::Answer
+            | Self::Decide
+            | Self::ReadPermissions
+            | Self::RevokeAlways
+            | Self::Approve
+            | Self::ReconcileEffect
+            | Self::RestoreCheckpoint
+            | Self::RewindConversation
+            | Self::RequestDesktop
+            | Self::DecideDesktop
+            | Self::AllowDesktop
+            | Self::ForgetDesktop
+            | Self::InvitePhone
+            | Self::RevokeInvites
+            | Self::RemovePhone
+            | Self::ChooseLogin
+            | Self::Shutdown
+            | Self::ShutdownIfIdle
+            | Self::Keyed
+            | Self::Records
+            | Self::ExportData
+            | Self::PreviewRetain
+            | Self::ConfirmRetain
+            | Self::ResetData
+            | Self::AddProject
+            | Self::RemoveProject
+            | Self::EditProject
+            | Self::SetRunLimits
+            | Self::SetRoutingMode
+            | Self::SetProviderMode
+            | Self::DecideRoute
+            | Self::SelectModel
+            | Self::EditRule
+            | Self::RemoveRule
+            | Self::CopyRunbook
+            | Self::EnableRunbook
+            | Self::ApproveProposal
+            | Self::DismissProposal
+            | Self::RemoveJob
+            | Self::CheckProcess
+            | Self::SetHeavyConfig
+            | Self::RunHeavy
+            | Self::RunServiceAction
+            | Self::Follow
+            | Self::Revoke
+            | Self::DeviceUpdate
+            | Self::DeviceRestart
+            | Self::RenameDevice
+            | Self::ChangeDeviceAddress
+            | Self::DiscoverDevices
+            | Self::AuthorizeDevice
+            | Self::CancelPairing
+            | Self::RevokePairing
+            | Self::MachineConfiguration
+            | Self::EditMachineSetting
+            | Self::ResolveSettingConflict
+            | Self::SetStandaloneHomes
+            | Self::PreviewImportHome
+            | Self::ImportHome
+            | Self::CorrectInventory
+            | Self::SetInventoryPush
+            | Self::StoreCredential
+            | Self::PiKey
+            | Self::CustomEndpoint
+            | Self::CheckSecret
+            | Self::SaveSecret
+            | Self::RemoveSecret
+            | Self::ConfigureAccount
+            | Self::AdmitSharedRun
+            | Self::ChangeAccount
+            | Self::RefreshQuota
+            | Self::StartAccountSignIn
+            | Self::AccountSignInCode
+            | Self::CancelAccountSignIn
+            | Self::StartForgeSignIn
+            | Self::CancelForgeSignIn
+            | Self::Deliver
+            | Self::DisconnectForge
+            | Self::ConfigureIntegration
+            | Self::CheckIntegration
+            | Self::SetIntegrationPolicy
+            | Self::InvokeIntegration
+            | Self::EnableIntegration
+            | Self::EnableAction
+            | Self::RemoveIntegration
+            | Self::StartHomeMove
+            | Self::CancelHomeMove
+            | Self::RetryHomeMove
+            | Self::ManualTakeover
+            | Self::PlannedTakeover
+            | Self::AppointStandby
+            | Self::AppointWitness
+            | Self::SetPhoneApprover
+            | Self::ConfigureMediaProvider
+            | Self::WithdrawMediaProvider
+            | Self::InvokeMediaProvider
+            | Self::ExpireSession
+            | Self::TeachLesson
+            | Self::SaveRunbook
+            | Self::AllowCommands
+            | Self::WithdrawCommands
+            | Self::DeviceConfig
+            | Self::SetDeviceSetting
+            | Self::DeviceSignIn
+            | Self::ApplySetting
+            | Self::AppliedSettings
+            | Self::StartHeavy
+            | Self::StopHeavy
+            | Self::PinTask
+            | Self::CloseTask
+            | Self::RetainTasks
+            | Self::ExportHistory
+            | Self::SetCopyRetention
+            | Self::CreateWorkspace
+            | Self::SwitchWorkspace
+            | Self::AddRepository
+            | Self::RemoveRepository
+            | Self::MoveRepository
+            | Self::SelectRepository
+            | Self::RunGit
+            | Self::SaveKnowledge
+            | Self::RemoveKnowledge
+            | Self::EnableKnowledgeCollection
+            | Self::NoteKnowledgeUsed
+            | Self::ShareArtifact
+            | Self::OpenArtifact
+            | Self::SetSpecLocation
+            | Self::PublishSpec
+            | Self::SaveInstructions
+            | Self::CheckDrift
+            | Self::NoteCorrection
+            | Self::NoteFailure
+            | Self::ApproveSuggestion
+            | Self::DismissSuggestion
+            | Self::UndoPreference
+            | Self::PromotePreference
+            | Self::PinNote
+            | Self::UnpinNote
+            | Self::ApproveAlways
+            | Self::StartFreeze
+            | Self::StopFreeze
+            | Self::ExportCorpus
+            | Self::ListSkills
+            | Self::SaveSkill
+            | Self::DeleteSkill
+            | Self::CopySkill
+            | Self::ToggleSkill
+            | Self::OpenSkillsFolder => LocalAccess::OwnerOnly,
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn every_local_operation_has_an_explicit_access_class() {
+    use strum::VariantArray;
+    let mut counts = [0; 4];
+    for operation in LocalOperation::VARIANTS {
+        match operation.access() {
+            LocalAccess::Read => counts[0] += 1,
+            LocalAccess::OwnRun => counts[1] += 1,
+            LocalAccess::Granted => counts[2] += 1,
+            LocalAccess::OwnerOnly => counts[3] += 1,
+        }
+    }
+    assert_eq!(counts, [10, 9, 1, 187]);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

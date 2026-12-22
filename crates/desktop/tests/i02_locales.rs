@@ -9,15 +9,22 @@ fn root(path: &str) -> PathBuf {
 }
 
 fn locale(code: &str) -> BTreeMap<String, String> {
-    fs::read_to_string(root(&format!("locales/{code}.yml")))
+    let mut found = BTreeMap::new();
+    for line in fs::read_to_string(root(&format!("locales/{code}.yml")))
         .expect("locale file")
         .lines()
         .filter(|line| line.starts_with('"'))
-        .flat_map(|line| {
-            serde_json::from_str::<BTreeMap<String, String>>(&format!("{{{line}}}"))
-                .expect("a quoted key and value per line")
-        })
-        .collect()
+    {
+        let entry = serde_json::from_str::<BTreeMap<String, String>>(&format!("{{{line}}}"))
+            .expect("a quoted key and value per line");
+        for (key, value) in entry {
+            assert!(
+                found.insert(key.clone(), value).is_none(),
+                "{code}: duplicate key {key:?}"
+            );
+        }
+    }
+    found
 }
 
 fn placeholders(text: &str) -> Vec<&str> {
@@ -65,5 +72,20 @@ fn settings_labels_and_distinct_weekdays_exist_in_every_locale() {
         }
         let days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(|key| &messages[key]);
         assert_eq!(days.into_iter().collect::<BTreeSet<_>>().len(), 7, "{code}");
+    }
+}
+
+#[test]
+fn locale_strings_avoid_parenthetical_plurals() {
+    for &(_, code) in orbist_desktop::locale::LOCALES {
+        let messages = locale(code);
+        for (key, value) in messages {
+            for pattern in ["(s)", "(e)"] {
+                assert!(
+                    !key.contains(pattern) && !value.contains(pattern),
+                    "{code}: {key:?} => {value:?} uses {pattern}"
+                );
+            }
+        }
     }
 }

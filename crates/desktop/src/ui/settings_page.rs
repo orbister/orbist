@@ -38,7 +38,7 @@ const GROUPS: [(&str, &[(&str, &str)]); 4] = [
         "Workspace",
         &[
             ("Projects", "projects"),
-            ("Runbooks", "runbooks"),
+            ("Skills", "runbooks"),
             ("Automation", "automation"),
         ],
     ),
@@ -63,7 +63,7 @@ const PLAIN_TABS: [(&str, SettingsTab); 16] = [
     ("Keyboard", SettingsTab::Keyboard),
     ("Panels", SettingsTab::Panels),
     ("Projects", SettingsTab::Projects),
-    ("Runbooks", SettingsTab::Runbooks),
+    ("Skills", SettingsTab::Runbooks),
     ("Automation", SettingsTab::Automation),
     ("Devices", SettingsTab::Devices),
     ("Integrations", SettingsTab::Integrations),
@@ -238,7 +238,7 @@ fn navigation(shell: &Shell, title: &str, narrow: bool, cx: &mut Context<Shell>)
                         "Keyboard" => tr!("shortcuts keys bindings"),
                         "Panels" => tr!("layout rails visibility"),
                         "Projects" => tr!("folders repositories access"),
-                        "Runbooks" => tr!("workflows guidance steps"),
+                        "Skills" => tr!("runbooks skills workflows guidance steps"),
                         "Automation" => tr!("schedules triggers rules"),
                         "Devices" => tr!("computers pairing workers"),
                         "Integrations" => tr!("services mcp tools"),
@@ -466,12 +466,7 @@ fn setting(row: &SettingsRow, first: bool, cx: &mut Context<Shell>) -> AnyElemen
                         .text_color(if danger { theme::lava() } else { theme::text() })
                         .child(row.label.clone()),
                 )
-                .children(row.hint.clone().map(|hint| {
-                    div()
-                        .text_size(size_of(12.5))
-                        .text_color(theme::quiet())
-                        .child(hint)
-                })),
+                .children(row.hint.clone().map(boards::quiet)),
         )
         .children(row.keycap.clone().map(keycap));
     if !first {
@@ -1022,9 +1017,9 @@ fn confirmation_labels(
         crate::pages::DestructivePrompt::Reset => (
             tr!("Delete all local data?"),
             tr!(
-                "Removes saved tasks, settings and history on this computer. Your project folders are kept."
+                "Removes engine state, attempts, requests, approvals, effects and checkpoints on this computer. Desktop settings, devices, credentials, history and project folders are kept."
             ),
-            "engine, attempts, requests, approvals, effects, checkpoints",
+            crate::pages::RESET_SCOPES_TEXT,
             tr!("Confirm delete"),
             Intent::ConfirmReset,
         ),
@@ -1142,7 +1137,10 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         SettingsRow {
             icon: "trash",
             label: tr!("Purge task data").to_owned(),
-            hint: None,
+            hint: Some(
+                tr!("Erases saved task attempts. Keeps settings, other service data, history and project folders.")
+                    .to_owned(),
+            ),
             keycap: None,
             control: Control::Button {
                 action: tr!("Purge").to_owned(),
@@ -1152,7 +1150,10 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         SettingsRow {
             icon: "drop",
             label: tr!("Delete all local data").to_owned(),
-            hint: None,
+            hint: Some(
+                tr!("Erases engine state, attempts, requests, approvals, effects and checkpoints. Keeps desktop settings, devices, credentials, history and project folders.")
+                    .to_owned(),
+            ),
             keycap: None,
             control: Control::Button {
                 action: tr!("Delete").to_owned(),
@@ -1162,7 +1163,10 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         SettingsRow {
             icon: "reset",
             label: tr!("Reset this computer").to_owned(),
-            hint: None,
+            hint: Some(
+                tr!("Erases local data, settings, traces, checkout leases, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.")
+                    .to_owned(),
+            ),
             keycap: None,
             control: Control::Button {
                 action: tr!("Reset Orbist…").to_owned(),
@@ -1172,7 +1176,10 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         SettingsRow {
             icon: "close",
             label: tr!("Remove the app").to_owned(),
-            hint: None,
+            hint: Some(
+                tr!("Erases local data, settings, traces, checkout leases, Orbist credentials, autostart, app, launcher and icons, then quits. Keeps projects, checkouts and provider logins.")
+                    .to_owned(),
+            ),
             keycap: None,
             control: Control::Button {
                 action: tr!("Uninstall Orbist…").to_owned(),
@@ -1197,12 +1204,43 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 fn general(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
-    orbist_trace::skip!("Composes General settings from current preferences");
+    orbist_trace::skip!(
+        "Composes General settings with shared preferences before the local computer group"
+    );
     let mut rows = super::general_page::sections(shell, &shell.sources().general(), cx);
     rows.extend(permissions(shell, cx));
-    rows.push(shell.dictation.settings(cx));
-    rows.push(shell.update_settings(cx));
-    rows.push(live_start_over(shell, cx));
+    let scope_heading = super::device_scope::local_group_heading(shell);
+    rows.push(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .pt(px(8.0))
+            .border_t_1()
+            .border_color(theme::hairline_faint())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        control(
+                            "general-computer-scope",
+                            Role::Heading,
+                            scope_heading.clone(),
+                        )
+                        .pl(px(4.0))
+                        .child(heading(&scope_heading)),
+                    )
+                    .child(div().pl(px(4.0)).child(boards::quiet(tr!(
+                        "Settings that stay on this computer and do not sync."
+                    )))),
+            )
+            .child(shell.dictation.settings(cx))
+            .child(shell.update_settings(cx))
+            .child(live_start_over(shell, cx))
+            .into_any_element(),
+    );
     rows
 }
 
@@ -1347,6 +1385,7 @@ pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyE
         .child(
             div()
                 .id("settings-scroll")
+                .track_scroll(&shell.settings_scroll)
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()

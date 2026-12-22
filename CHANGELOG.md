@@ -10,6 +10,9 @@
 
 #### Fixes
 
+- Orbist blocks managed agents from using owner privileges directly through their processes, children, tools or connections, but does not isolate programs outside its supervision under the same system user. Callers whose session cannot be confirmed are told to use a system terminal, an SSH session or the Orbist app. Local inspection shows only allowed fields. Agent evidence counts only for a designated command that succeeded, and never cancels an owner's confirmed check. Agents create tasks only in their own project, relaunch only their own children and plan only tasks they direct. Only the Global task the owner gave creates tasks in other projects or adds projects.
+- The service recognizes systemd user sessions and offers recovery advice for unverified launches. Crew steering and assignment follow task delegation. Linux preserves provider exit signals, and only run supervisors reap orphaned processes.
+
 - Independent reviews wait for an eligible account and recheck project access before sending a patch.
 - Delegated work uses its own project account binding. Shared accounts count each workspace run once across restarts.
 
@@ -19,19 +22,24 @@
 
 ### Desktop
 
+#### Fixes
+
+- **Named themes now apply their real palettes** — Tokyo Night, Dracula and Catppuccin Mocha each apply distinct surface, text, accent and hairline colors across the app instead of falling back to Dark. Theme preview tiles read from the same palette table. (#322)
+- **“Make my own” opens an inline theme builder** — Edit base colors with a live preview and WCAG AA contrast checks, save custom themes to `~/Orbist/themes/<name>.toml`, reload changes without restarting, fall back to Dark on invalid files and show a clear notice when asking a crewmate without an account. (#322)
 - Keyboard settings name shortcut conflicts and let you reassign a key or test it safely. Panels previews changes on this computer and adapts to narrow windows.
 - Settings search, automation tabs, draft status, conditions and weekday labels follow the selected language.
+- **Show composer placement labels** — The Device, Cloud · Claude and Cloud · Codex placement buttons above the composer now display their visible labels with the selected choice highlighted in the accent colour, wrap cleanly for longer translations and reveal the provider sandbox summary without overlapping crew badges or the composer.
 
 #### Features
 
 - **Review missed notifications** — Press Alt+T to focus the stack or open the title-bar bell for recent events. Closing a notification keeps unsent work and service recovery available.
+- **Skills replace Runbooks with safe dry-run previews** — Runbooks migrate once into skills preserving enabled states (keeping legacy records readable for older peers). View, copy (with duplicate notice instead of a role refusal), create, edit, delete, validate, dry-run preview steps without side effects, and open the skills folder without needing a connected account.
+- **Project readiness validation** — Settings → Projects shows readiness inline, validates folder/repository/account/cap/computer health with one-click recovery actions, and isolates unsaved drafts per project.
+- **Preview and restore appearance defaults** — Settings → Appearance expands the live preview and adds a reversible Restore defaults button that keeps language and sound settings intact. (#296)
+- **Clearer app update status and recovery** — Settings → General clarifies that provider updates live in Accounts, surfaces available updates and restart prompts inline, notes manual downloads when automatic install is unavailable and adds inline Try again and Dismiss controls after failure. (#295)
 - **Import an existing agent-home** — Preview files, profiles, tools and exclusions in Settings → Projects before copying to a new folder.
 - **Dictate requests on the desktop** — Connect an OpenAI-compatible transcription endpoint and speak your request.
 - **Switch first mates and motion from the toolbar** — Open the first-mate switcher, motion controls and shortcut help by mouse or keyboard. Pause all in the tray pauses automation until you resume it.
-
-#### Fixes
-
-- **Show composer placement labels** — The Device, Cloud · Claude and Cloud · Codex placement buttons above the composer now display their visible labels with the selected choice highlighted in the accent colour, wrap cleanly for longer translations and reveal the provider sandbox summary without overlapping crew badges or the composer.
 
 ### Devices
 

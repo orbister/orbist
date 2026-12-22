@@ -193,12 +193,46 @@ jobs:
     environment: mobile-release
     if: ${{ !inputs.dry_run && inputs.platform != 'android' && github.run_attempt == 1 && github.ref_protected }}
     runs-on: xcode-27
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Select Xcode 27+
+        shell: bash
+        run: |
+          candidates=()
+          if [[ -d /Applications/Xcode_27.1.app/Contents/Developer ]]; then
+            candidates+=("/Applications/Xcode_27.1.app/Contents/Developer")
+          fi
+          while IFS= read -r app; do
+            dir="$app/Contents/Developer"
+            if [[ -d "$dir" && "$dir" != /Applications/Xcode_27.1.app/Contents/Developer ]]; then
+              candidates+=("$dir")
+            fi
+          done < <(find /Applications -maxdepth 1 -name 'Xcode_27*.app' | sort -r)
+          active="$(xcode-select -p 2>/dev/null || true)"
+          if [[ -n "$active" && -d "$active" ]]; then
+            candidates+=("$active")
+          fi
+          if [[ -d /Applications/Xcode.app/Contents/Developer ]]; then
+            candidates+=("/Applications/Xcode.app/Contents/Developer")
+          fi
+          selected=""
+          for dir in "${candidates[@]}"; do
+            ver="$(DEVELOPER_DIR="$dir" xcodebuild -version 2>/dev/null | head -n1 || true)"
+            if [[ "$ver" =~ ^Xcode\ ([0-9]+) ]] && (( BASH_REMATCH[1] >= 27 )); then
+              selected="$dir"
+              break
+            fi
+          done
+          if [[ -z "$selected" ]]; then
+            echo "::error::No Xcode 27+ installation found on $RUNNER_OS runner."
+            ls -d /Applications/Xcode*.app 2>/dev/null || echo "(no /Applications/Xcode*.app bundles found)"
+            exit 1
+          fi
+          echo "DEVELOPER_DIR=$selected" >> "$GITHUB_ENV"
+          echo "Selected DEVELOPER_DIR=$selected"
+          DEVELOPER_DIR="$selected" xcodebuild -version
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: mobile-notes

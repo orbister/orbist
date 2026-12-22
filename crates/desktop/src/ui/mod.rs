@@ -235,6 +235,7 @@ pub struct Shell {
     toolbar: top_bar::Toolbar,
     selected_result: usize,
     results_scroll: ScrollHandle,
+    settings_scroll: ScrollHandle,
     deck: Deck,
     reply: Entity<InputState>,
     keymap: Keymap,
@@ -248,11 +249,15 @@ pub struct Shell {
     new_folder: Entity<InputState>,
     new_goal: Entity<InputState>,
     wording: Entity<InputState>,
-    forms: Forms,
+    pub(crate) forms: Forms,
     recording: Option<Command>,
     key_test_mode: bool,
     key_test_result: Option<String>,
     appearance_undo: Option<(Intent, crate::sources::Appearance)>,
+    pub(super) themes_dir_override: Option<std::path::PathBuf>,
+    pub(super) themes_catalog: crate::themes::ThemeCatalog,
+    pub(super) theme_notice: Option<String>,
+    theme_builder: Option<boards::ThemeBuilder>,
     collision: Option<(Command, String, Option<Command>)>,
     scale: Scale,
     inbox: Inbox,
@@ -341,6 +346,11 @@ impl Shell {
             cx.subscribe_in(&composer, window, Self::composer_event),
             cx.subscribe_in(&query, window, Self::query_event),
         ]);
+        let themes_dir_override = workspace.sources().themes_dir();
+        let initial_themes_dir = themes_dir_override
+            .clone()
+            .unwrap_or_else(crate::themes::themes_dir);
+        let themes_catalog = crate::themes::load_dir(&initial_themes_dir);
         let (session, resumed) = restored(workspace.as_ref(), &composer, window, cx);
         let mut shell = Self {
             talk: voice::Talk::default(),
@@ -365,6 +375,7 @@ impl Shell {
             toolbar: top_bar::Toolbar::new(cx),
             selected_result: 0,
             results_scroll: ScrollHandle::new(),
+            settings_scroll: ScrollHandle::new(),
             deck: Deck::default(),
             reply,
             recall: None,
@@ -382,6 +393,10 @@ impl Shell {
             key_test_mode: false,
             key_test_result: None,
             appearance_undo: None,
+            themes_dir_override,
+            themes_catalog,
+            theme_notice: None,
+            theme_builder: None,
             collision: None,
             scale: Scale::Percent(100),
             inbox: Inbox::default(),
@@ -398,6 +413,7 @@ impl Shell {
             _subscriptions: subscriptions,
         };
         shell.apply_appearance(window, cx);
+        shell.start_theme_watcher(cx);
         shell
     }
 
@@ -430,6 +446,7 @@ impl Shell {
     }
 
     fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Applies active built-in or custom palette and font look");
         let appearance = self.sources().appearance();
         let chosen = appearance.theme;
         theme::set_look(theme::Look {
@@ -442,10 +459,355 @@ impl Shell {
             window.appearance(),
             WindowAppearance::Light | WindowAppearance::VibrantLight
         );
-        theme::set_light(theme::light_for(chosen, system_light));
+        let (palette, notice) = match appearance.custom_theme.as_deref() {
+            Some(slug) => {
+                if let Some(custom) = self.themes_catalog.find(slug) {
+                    (custom.palette, None)
+                } else if let Some(err) = self.themes_catalog.error_for(slug) {
+                    (
+                        crate::themes::DARK_PALETTE,
+                        Some(tr!(
+                            "Theme '{name}' is invalid ({reason}). Using Dark instead.",
+                            name = err.slug,
+                            reason = err.reason
+                        )),
+                    )
+                } else {
+                    (
+                        crate::themes::DARK_PALETTE,
+                        Some(tr!(
+                            "Theme '{name}' was not found. Using Dark instead.",
+                            name = slug
+                        )),
+                    )
+                }
+            }
+            None => (crate::themes::resolve_built_in(chosen, system_light), None),
+        };
+        self.theme_notice = notice;
+        theme::set_palette(palette);
         dress(Some(window), cx);
         window.refresh();
         cx.notify();
+    }
+
+    pub(super) fn themes_dir(&self) -> std::path::PathBuf {
+        orbist_trace::skip!("Resolves active themes folder with optional test override");
+        self.themes_dir_override
+            .clone()
+            .unwrap_or_else(crate::themes::themes_dir)
+    }
+
+    pub fn set_themes_dir(
+        &mut self,
+        dir: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("Configures an isolated themes directory and reloads it");
+        self.themes_dir_override = Some(dir);
+        self.reload_themes(window, cx);
+    }
+
+    pub fn reload_themes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Reloads theme files from disk without restarting");
+        let dir = self.themes_dir();
+        self.themes_catalog = crate::themes::load_dir(&dir);
+        self.apply_theme(window, cx);
+    }
+
+    fn start_theme_watcher(&self, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Polls theme folder signature so hand-edited themes reload live");
+        let dir = self.themes_dir();
+        cx.spawn(async move |shell, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(2))
+                    .await;
+                let keep_going = shell
+                    .update(cx, |shell, cx| {
+                        let current_dir = shell.themes_dir();
+                        let target_dir = if current_dir == dir {
+                            &dir
+                        } else {
+                            &current_dir
+                        };
+                        let sig = crate::themes::dir_signature(target_dir);
+                        if sig != shell.themes_catalog.signature {
+                            shell.themes_catalog = crate::themes::load_dir(target_dir);
+                            let appearance = shell.sources().appearance();
+                            if let Some(slug) = appearance.custom_theme.as_deref() {
+                                if let Some(custom) = shell.themes_catalog.find(slug) {
+                                    theme::set_palette(custom.palette);
+                                    shell.theme_notice = None;
+                                } else if let Some(err) = shell.themes_catalog.error_for(slug) {
+                                    theme::set_palette(crate::themes::DARK_PALETTE);
+                                    shell.theme_notice = Some(tr!(
+                                        "Theme '{name}' is invalid ({reason}). Using Dark instead.",
+                                        name = err.slug,
+                                        reason = err.reason
+                                    ));
+                                } else {
+                                    theme::set_palette(crate::themes::DARK_PALETTE);
+                                    shell.theme_notice = Some(tr!(
+                                        "Theme '{name}' was not found. Using Dark instead.",
+                                        name = slug
+                                    ));
+                                }
+                                dress(None, cx);
+                            }
+                            cx.notify();
+                        }
+                    })
+                    .is_ok();
+                if !keep_going {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn sync_theme_draft(&mut self, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Mirrors theme builder input fields into the live draft preview");
+        let Some(builder) = &mut self.theme_builder else {
+            return;
+        };
+        builder.draft.name = self.forms.theme_name.read(cx).value().to_string();
+        builder.draft.background = self.forms.theme_bg.read(cx).value().to_string();
+        builder.draft.surface = self.forms.theme_surface.read(cx).value().to_string();
+        builder.draft.raised = self.forms.theme_raised.read(cx).value().to_string();
+        builder.draft.text = self.forms.theme_text.read(cx).value().to_string();
+        builder.draft.muted = self.forms.theme_muted.read(cx).value().to_string();
+        builder.draft.accent = self.forms.theme_accent.read(cx).value().to_string();
+        builder.draft.danger = self.forms.theme_danger.read(cx).value().to_string();
+        builder.draft.hairline = self.forms.theme_hairline.read(cx).value().to_string();
+        builder.error = None;
+        cx.notify();
+    }
+
+    fn load_theme_into_forms(
+        &self,
+        seed: &crate::themes::ThemeSeed,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("Fills theme builder form inputs from a ThemeSeed");
+        let pairs = [
+            (&self.forms.theme_name, &seed.name),
+            (&self.forms.theme_bg, &seed.background),
+            (&self.forms.theme_surface, &seed.surface),
+            (&self.forms.theme_raised, &seed.raised),
+            (&self.forms.theme_text, &seed.text),
+            (&self.forms.theme_muted, &seed.muted),
+            (&self.forms.theme_accent, &seed.accent),
+            (&self.forms.theme_danger, &seed.danger),
+            (&self.forms.theme_hairline, &seed.hairline),
+        ];
+        for (field, value) in pairs {
+            let value = value.clone();
+            field.update(cx, |input, cx| input.set_value(value, window, cx));
+        }
+    }
+
+    fn save_custom_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Validates and saves the custom theme draft to disk");
+        let Some(builder) = self.theme_builder.clone() else {
+            return;
+        };
+        let dir = self.themes_dir();
+        let name = builder.draft.name.clone();
+        let result = match builder.editing_slug.as_deref() {
+            Some(old_slug) => match crate::themes::sanitize_slug(&name) {
+                Ok(slug) if slug == old_slug => {
+                    crate::themes::save_theme(&dir, &name, &builder.draft).map(|(saved, _)| saved)
+                }
+                Ok(_) => {
+                    crate::themes::save_theme(&dir, &name, &builder.draft).map(|(saved, _)| {
+                        if let Err(err) = crate::themes::delete_theme(&dir, old_slug) {
+                            orbist_trace::err!("Could not remove renamed theme: {err}");
+                        }
+                        saved
+                    })
+                }
+                Err(err) => Err(err),
+            },
+            None => crate::themes::save_theme(&dir, &name, &builder.draft).map(|(saved, _)| saved),
+        };
+        match result {
+            Ok(slug) => {
+                self.themes_catalog = crate::themes::load_dir(&dir);
+                let mut appearance = self.sources().appearance();
+                appearance.custom_theme = Some(slug);
+                self.sources().set_appearance(appearance);
+                self.theme_builder = None;
+                self.apply_theme(window, cx);
+            }
+            Err(err) => {
+                if let Some(state) = &mut self.theme_builder {
+                    state.error = Some(err);
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    fn delete_custom_theme(&mut self, slug: &str, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Deletes a custom theme file and falls back to Dark if active");
+        let dir = self.themes_dir();
+        match crate::themes::delete_theme(&dir, slug) {
+            Ok(()) => {
+                self.themes_catalog = crate::themes::load_dir(&dir);
+                let mut appearance = self.sources().appearance();
+                if appearance.custom_theme.as_deref() == Some(slug) {
+                    appearance.custom_theme = None;
+                    appearance.theme = 0;
+                    self.sources().set_appearance(appearance);
+                }
+                if self
+                    .theme_builder
+                    .as_ref()
+                    .and_then(|b| b.editing_slug.as_deref())
+                    == Some(slug)
+                {
+                    self.theme_builder = None;
+                }
+                self.apply_theme(window, cx);
+            }
+            Err(err) => {
+                self.theme_notice = Some(err);
+                cx.notify();
+            }
+        }
+    }
+
+    fn ask_edit_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Sends the active theme file path through ask_setting");
+        let path_hint = self
+            .theme_builder
+            .as_ref()
+            .and_then(|b| b.editing_slug.as_deref())
+            .map_or_else(
+                || self.themes_dir().display().to_string(),
+                |slug| {
+                    self.themes_dir()
+                        .join(format!("{slug}.toml"))
+                        .display()
+                        .to_string()
+                },
+            );
+        let prompt = tr!("Edit the theme file at {path}", path = path_hint);
+        let intent = self.ask_setting(prompt);
+        if matches!(intent, Intent::NeedsAccount) {
+            let message =
+                tr!("Connect an account in Intelligence → Accounts to ask a crewmate.").to_owned();
+            self.notice = Some(message.clone());
+            if let Some(state) = &mut self.theme_builder {
+                state.error = Some(message);
+            }
+            cx.notify();
+        } else {
+            self.apply_setting(&intent, window, cx);
+        }
+    }
+
+    fn handle_theme_intent(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        orbist_trace::skip!("Handles theme builder and custom theme actions");
+        match intent {
+            Intent::OpenThemeBuilder(editing) => {
+                let (slug, seed) = match editing
+                    .as_deref()
+                    .and_then(|slug| self.themes_catalog.find(slug))
+                {
+                    Some(custom) => (Some(custom.slug.clone()), custom.seed.clone()),
+                    None => (
+                        None,
+                        crate::themes::seed_from_palette(tr!("My Theme"), theme::active_palette()),
+                    ),
+                };
+                self.load_theme_into_forms(&seed, window, cx);
+                self.theme_builder = Some(boards::ThemeBuilder {
+                    editing_slug: slug,
+                    draft: seed,
+                    error: None,
+                });
+                cx.notify();
+                true
+            }
+            Intent::CloseThemeBuilder => {
+                self.theme_builder = None;
+                cx.notify();
+                true
+            }
+            Intent::ToggleThemeBase => {
+                if let Some(builder) = &mut self.theme_builder {
+                    builder.draft.light = !builder.draft.light;
+                    cx.notify();
+                }
+                true
+            }
+            Intent::SaveCustomTheme => {
+                self.save_custom_theme(window, cx);
+                true
+            }
+            Intent::RenameCustomTheme(slug) => {
+                if let Some(custom) = self.themes_catalog.find(slug).cloned() {
+                    self.load_theme_into_forms(&custom.seed, window, cx);
+                    self.theme_builder = Some(boards::ThemeBuilder {
+                        editing_slug: Some(custom.slug),
+                        draft: custom.seed,
+                        error: None,
+                    });
+                    cx.notify();
+                }
+                true
+            }
+            Intent::DuplicateCustomTheme(slug) => {
+                let dir = self.themes_dir();
+                match crate::themes::duplicate_theme(&dir, slug) {
+                    Ok(copy_slug) => {
+                        self.themes_catalog = crate::themes::load_dir(&dir);
+                        let mut appearance = self.sources().appearance();
+                        appearance.custom_theme = Some(copy_slug);
+                        self.sources().set_appearance(appearance);
+                        self.apply_theme(window, cx);
+                    }
+                    Err(err) => {
+                        self.theme_notice = Some(err);
+                        cx.notify();
+                    }
+                }
+                true
+            }
+            Intent::DeleteCustomTheme(slug) => {
+                self.delete_custom_theme(slug, window, cx);
+                true
+            }
+            Intent::OpenThemesFolder => {
+                let dir = self.themes_dir();
+                if let Err(err) = std::fs::create_dir_all(&dir) {
+                    orbist_trace::err!("Could not create themes folder: {err}");
+                }
+                open_url(format!("file://{}", dir.display()), cx);
+                true
+            }
+            Intent::AskEditTheme => {
+                self.ask_edit_theme(window, cx);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn refresh_locale(&self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Refreshes cached placeholders after a locale change");
+        self.forms.translate_placeholders(window, cx);
+        self.dictation.refresh_locale(window, cx);
     }
 
     fn apply_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -877,7 +1239,14 @@ impl Shell {
             return;
         };
         let pauses = !service.pauses.is_empty();
-        if pauses && !self.pages.confirming_retry {
+        let ask =
+            pauses && self.sources().general().confirm_before_retry && !self.pages.confirming_retry;
+        orbist_trace::event!(
+            "desktop.retry_service",
+            "pauses": pauses,
+            "confirm": ask
+        );
+        if ask {
             self.pages.confirming_retry = true;
             self.show_retry_confirmation();
         } else {
@@ -1998,21 +2367,6 @@ impl Shell {
         .detach();
     }
 
-    fn reset_scopes() -> Vec<String> {
-        orbist_trace::skip!("Static list of scopes for the confirmed reset");
-        [
-            "engine",
-            "attempts",
-            "requests",
-            "approvals",
-            "effects",
-            "checkpoints",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
-    }
-
     fn handle_data_intent(
         &mut self,
         intent: &Intent,
@@ -2088,7 +2442,10 @@ impl Shell {
                 true
             }
             Intent::ConfirmReset => {
-                let scopes = Self::reset_scopes();
+                let scopes: Vec<String> = crate::pages::RESET_SCOPES
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect();
                 match self.workspace.reset_data(&scopes, &scopes) {
                     Ok(()) => {
                         self.pages.destructive = None;
@@ -2286,6 +2643,529 @@ impl Shell {
         true
     }
 
+    fn clear_project_drafts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Clears per-project drafts on scope switch so edits never leak");
+        for field in [
+            &self.forms.rename,
+            &self.forms.tag,
+            &self.forms.cap,
+            &self.forms.spec_path,
+            &self.forms.shared_instructions,
+            &self.forms.private_instructions,
+            &self.forms.repo,
+            &self.forms.move_repo,
+        ] {
+            field.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+    }
+
+    fn record_skill_result(
+        &mut self,
+        slug: String,
+        name: String,
+        ok: bool,
+        summary: String,
+        failed_step: Option<usize>,
+    ) {
+        orbist_trace::skip!("Records dry-run skill test result in session state");
+        self.pages.skill.recent_results.retain(|r| r.slug != slug);
+        self.pages.skill.recent_results.insert(
+            0,
+            crate::pages::SkillTestResult {
+                slug,
+                name,
+                ok,
+                summary,
+                failed_step,
+            },
+        );
+        self.pages.skill.recent_results.truncate(6);
+    }
+
+    fn skill_unavailable(&mut self) {
+        orbist_trace::event!("desktop.skill_unavailable");
+        self.pages.skill.notice = Some(crate::pages::SkillNotice {
+            message: tr!("Unavailable").to_owned(),
+            is_error: true,
+            action_label: None,
+            action_slug: None,
+            open_editor: false,
+            reload: false,
+        });
+    }
+
+    fn open_skill_editor(
+        &mut self,
+        slug: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        orbist_trace::skip!("Populates the skill editor from current skill state");
+        let Some(skill) = self
+            .sources()
+            .skill_items()
+            .into_iter()
+            .find(|s| s.slug == slug || s.name == slug)
+        else {
+            self.skill_unavailable();
+            return true;
+        };
+        let (name, description, body, disk_hash) =
+            (skill.name, skill.description, skill.body, skill.disk_hash);
+        self.forms
+            .skill_name
+            .update(cx, |input, cx| input.set_value(&name, window, cx));
+        self.forms
+            .skill_description
+            .update(cx, |input, cx| input.set_value(&description, window, cx));
+        self.forms
+            .skill_body
+            .update(cx, |input, cx| input.set_value(&body, window, cx));
+        self.pages.skill.viewing = None;
+        self.pages.skill.last_validation = None;
+        self.pages.skill.last_preview = None;
+        self.pages.skill.editing = Some(crate::pages::SkillEditor {
+            is_new: false,
+            project: skill.project,
+            original_slug: Some(skill.slug.clone()),
+            loaded_name: name,
+            enabled: skill.on,
+            confirm_delete: false,
+            disk_hash,
+            changed_on_disk: false,
+        });
+        self.pages.skill.highlight = Some(skill.slug);
+        true
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn handle_skill_intent(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match intent {
+            Intent::Open(SettingsTab::ProjectPage(index)) => {
+                if self.pages.draft_project != Some(*index) {
+                    self.clear_project_drafts(window, cx);
+                    self.pages.draft_project = Some(*index);
+                    self.pages.validated_project = None;
+                }
+                false
+            }
+            Intent::ValidateProject(index) => {
+                orbist_trace::event!("desktop.project_validated", "project": *index);
+                self.pages.validated_project = Some(*index);
+                true
+            }
+            Intent::ProjectRecovery(index, target) => {
+                orbist_trace::event!("desktop.project_recovery", "project": *index, "target": *target);
+                let sources = self.workspace.sources();
+                match *target {
+                    "accounts" => self.pages.open(SettingsTab::Intelligence, sources),
+                    "devices" => self.pages.open(SettingsTab::Devices, sources),
+                    "folder" => {
+                        self.pages.open(SettingsTab::Projects, sources);
+                        self.pages.menu = Some(boards::projects::FOLDER_FORM.to_owned());
+                    }
+                    "repository" | "cap" => {
+                        self.pages.open(SettingsTab::ProjectPage(*index), sources);
+                    }
+                    _ => {}
+                }
+                true
+            }
+            Intent::ViewSkill(slug) => {
+                orbist_trace::event!("desktop.skill_viewed", "slug": slug);
+                self.pages.skill.editing = None;
+                if !self
+                    .sources()
+                    .skill_items()
+                    .iter()
+                    .any(|item| item.slug == *slug)
+                {
+                    self.skill_unavailable();
+                    return true;
+                }
+                self.pages.skill.viewing = Some(slug.clone());
+                self.pages.skill.highlight = Some(slug.clone());
+                true
+            }
+            Intent::CloseSkillView => {
+                self.pages.skill.viewing = None;
+                true
+            }
+            Intent::NewSkill => {
+                orbist_trace::event!("desktop.skill_new");
+                for field in [
+                    &self.forms.skill_name,
+                    &self.forms.skill_description,
+                    &self.forms.skill_sample,
+                ] {
+                    field.update(cx, |input, cx| input.set_value("", window, cx));
+                }
+                self.forms.skill_body.update(cx, |input, cx| {
+                    input.set_value("", window, cx);
+                });
+                self.pages.skill.viewing = None;
+                self.pages.skill.last_validation = None;
+                self.pages.skill.last_preview = None;
+                self.pages.skill.notice = None;
+                self.pages.skill.editing = Some(crate::pages::SkillEditor {
+                    is_new: true,
+                    project: 0,
+                    original_slug: None,
+                    loaded_name: String::new(),
+                    enabled: true,
+                    confirm_delete: false,
+                    disk_hash: None,
+                    changed_on_disk: false,
+                });
+                true
+            }
+            Intent::EditSkill(slug) => {
+                orbist_trace::event!("desktop.skill_edit", "slug": slug);
+                self.open_skill_editor(slug, window, cx)
+            }
+            Intent::ReloadSkill(slug) => {
+                orbist_trace::event!("desktop.skill_reloaded", "slug": slug);
+                let typed_name = self.pages.skill.editing.as_ref().and_then(|e| {
+                    let current = self.forms.skill_name.read(cx).value().to_string();
+                    (e.original_slug.as_deref() == Some(slug.as_str()) && current != e.loaded_name)
+                        .then_some(current)
+                });
+                self.pages.skill.notice = None;
+                let handled = self.open_skill_editor(slug, window, cx);
+                if let Some(name) = typed_name {
+                    self.forms
+                        .skill_name
+                        .update(cx, |input, cx| input.set_value(&name, window, cx));
+                }
+                handled
+            }
+            Intent::CancelSkillEdit => {
+                self.pages.skill.editing = None;
+                self.pages.skill.last_validation = None;
+                self.pages.skill.last_preview = None;
+                true
+            }
+            Intent::SkillScope(project) => {
+                if let Some(editing) = &mut self.pages.skill.editing {
+                    editing.project = *project;
+                }
+                true
+            }
+            Intent::CopyRunbook(name) => {
+                orbist_trace::event!("desktop.skill_copied");
+                match self.sources().copy_runbook_result(name) {
+                    Ok(copy_name) => {
+                        let slug = orbist_engine::work::runbook_to_skill_slug(&copy_name);
+                        self.pages.skill.highlight = Some(slug.clone());
+                        self.pages.skill.notice = Some(crate::pages::SkillNotice {
+                            message: tr!("Copied as {name}", name = copy_name),
+                            is_error: false,
+                            action_label: Some(tr!("Edit").to_owned()),
+                            action_slug: Some(slug.clone()),
+                            open_editor: true,
+                            reload: false,
+                        });
+                        let _ = self.open_skill_editor(&slug, window, cx);
+                    }
+                    Err(err) => {
+                        let copy_name = orbist_engine::work::copy_skill_name(name);
+                        let slug = orbist_engine::work::runbook_to_skill_slug(&copy_name);
+                        let exists = err
+                            == orbist_engine::work::MemoryError::AlreadyExists(copy_name.clone())
+                                .to_string();
+                        self.pages.skill.notice = Some(crate::pages::SkillNotice {
+                            message: if exists {
+                                tr!("{name} already exists", name = copy_name)
+                            } else {
+                                err
+                            },
+                            is_error: true,
+                            action_label: exists.then(|| tr!("Open").to_owned()),
+                            action_slug: exists.then_some(slug),
+                            open_editor: false,
+                            reload: false,
+                        });
+                    }
+                }
+                true
+            }
+            Intent::ToggleSkill(project, slug, enabled) => {
+                orbist_trace::event!("desktop.skill_toggled", "slug": slug, "enabled": *enabled);
+                if let Err(err) = self.sources().toggle_skill(*project, slug, *enabled) {
+                    self.pages.skill.notice = Some(crate::pages::SkillNotice {
+                        message: err,
+                        is_error: true,
+                        action_label: None,
+                        action_slug: None,
+                        open_editor: false,
+                        reload: false,
+                    });
+                }
+                true
+            }
+            Intent::SaveSkill => {
+                let name = self.forms.skill_name.read(cx).value().to_string();
+                let description = self.forms.skill_description.read(cx).value().to_string();
+                let body = self.forms.skill_body.read(cx).value().to_string();
+                let (project, enabled, expected_disk_hash, original_slug) = self
+                    .pages
+                    .skill
+                    .editing
+                    .as_ref()
+                    .map_or((0, true, None, None), |e| {
+                        (
+                            e.project,
+                            e.enabled,
+                            e.disk_hash.clone(),
+                            e.original_slug.clone(),
+                        )
+                    });
+                let validation = orbist_engine::work::validate_skill(&name, &description, &body);
+                if !validation.ok {
+                    self.pages.skill.last_validation = Some(validation.clone());
+                    self.pages.skill.notice = Some(crate::pages::SkillNotice {
+                        message: validation
+                            .errors
+                            .into_iter()
+                            .map(|e| e.message)
+                            .collect::<Vec<_>>()
+                            .join("; "),
+                        is_error: true,
+                        action_label: None,
+                        action_slug: None,
+                        open_editor: false,
+                        reload: false,
+                    });
+                    return true;
+                }
+                match self.sources().save_skill_checked(
+                    project,
+                    original_slug.as_deref(),
+                    &name,
+                    &description,
+                    &body,
+                    enabled,
+                    expected_disk_hash.as_deref(),
+                ) {
+                    Ok(saved) => {
+                        orbist_trace::event!("desktop.skill_saved", "slug": saved.slug);
+                        self.pages.skill.highlight = Some(saved.slug.clone());
+                        self.pages.skill.editing = Some(crate::pages::SkillEditor {
+                            is_new: false,
+                            project: saved.project,
+                            original_slug: Some(saved.slug.clone()),
+                            loaded_name: saved.name.clone(),
+                            enabled: saved.on,
+                            confirm_delete: false,
+                            disk_hash: saved.disk_hash,
+                            changed_on_disk: false,
+                        });
+                        self.pages.skill.last_validation = Some(validation);
+                        self.pages.skill.notice = Some(crate::pages::SkillNotice {
+                            message: tr!("Saved {name}", name = saved.name),
+                            is_error: false,
+                            action_label: Some(tr!("View").to_owned()),
+                            action_slug: Some(saved.slug),
+                            open_editor: false,
+                            reload: false,
+                        });
+                    }
+                    Err(err) if err.starts_with("changed_on_disk:") => {
+                        if let Some(editing) = &mut self.pages.skill.editing {
+                            editing.changed_on_disk = true;
+                        }
+                        let slug = original_slug.unwrap_or(validation.slug);
+                        self.pages.skill.notice = Some(crate::pages::SkillNotice {
+                            message: tr!("This skill changed on disk. Reload it before saving.")
+                                .to_owned(),
+                            is_error: true,
+                            action_label: Some(tr!("Reload").to_owned()),
+                            action_slug: Some(slug),
+                            open_editor: false,
+                            reload: true,
+                        });
+                    }
+                    Err(err) => {
+                        self.pages.skill.notice = Some(crate::pages::SkillNotice {
+                            message: err,
+                            is_error: true,
+                            action_label: None,
+                            action_slug: None,
+                            open_editor: false,
+                            reload: false,
+                        });
+                    }
+                }
+                true
+            }
+            Intent::ValidateSkill => {
+                let name = self.forms.skill_name.read(cx).value().to_string();
+                let description = self.forms.skill_description.read(cx).value().to_string();
+                let body = self.forms.skill_body.read(cx).value().to_string();
+                let validation = orbist_engine::work::validate_skill(&name, &description, &body);
+                let ok = validation.ok;
+                let failed_step = validation.errors.first().and_then(|e| e.step_index);
+                let summary = if ok {
+                    tr!("Validation passed").to_owned()
+                } else {
+                    validation.errors.first().map_or_else(
+                        || tr!("Validation failed").to_owned(),
+                        |e| e.message.clone(),
+                    )
+                };
+                let slug = validation.slug.clone();
+                self.pages.skill.last_validation = Some(validation);
+                self.record_skill_result(slug, name, ok, summary, failed_step);
+                true
+            }
+            Intent::PreviewSkill => {
+                let name = self.forms.skill_name.read(cx).value().to_string();
+                let description = self.forms.skill_description.read(cx).value().to_string();
+                let body = self.forms.skill_body.read(cx).value().to_string();
+                let sample = self.forms.skill_sample.read(cx).value().to_string();
+                let mut preview =
+                    orbist_engine::work::preview_skill(&name, &description, &body, &sample);
+                let outcome = if preview.ok {
+                    tr!("Passed")
+                } else {
+                    tr!("Failed")
+                };
+                preview.summary = tr!(
+                    "{outcome} · {count} steps · No side effects ran",
+                    outcome = outcome,
+                    count = preview.steps.len()
+                );
+                let ok = preview.ok;
+                let failed_step = preview.errors.first().and_then(|e| e.step_index);
+                let summary = preview.summary.clone();
+                let slug = orbist_engine::work::runbook_to_skill_slug(&name);
+                orbist_trace::event!("desktop.skill_previewed", "ok": ok, "steps": preview.steps.len());
+                self.pages.skill.last_preview = Some(preview);
+                self.record_skill_result(slug, name, ok, summary, failed_step);
+                true
+            }
+            Intent::PromptDeleteSkill => {
+                if let Some(editing) = &mut self.pages.skill.editing {
+                    editing.confirm_delete = true;
+                }
+                true
+            }
+            Intent::CancelDeleteSkill => {
+                if let Some(editing) = &mut self.pages.skill.editing {
+                    editing.confirm_delete = false;
+                }
+                true
+            }
+            Intent::ConfirmDeleteSkill(project, slug) => {
+                orbist_trace::event!("desktop.skill_deleted", "slug": slug);
+                let expected_disk_hash = self
+                    .pages
+                    .skill
+                    .editing
+                    .as_ref()
+                    .and_then(|e| e.disk_hash.as_deref());
+                match self
+                    .sources()
+                    .delete_skill(*project, slug, expected_disk_hash)
+                {
+                    Ok(()) => {
+                        self.pages.skill.editing = None;
+                        self.pages.skill.viewing = None;
+                        self.pages.skill.highlight = None;
+                        self.pages.skill.notice = Some(crate::pages::SkillNotice {
+                            message: tr!("Skill deleted").to_owned(),
+                            is_error: false,
+                            action_label: None,
+                            action_slug: None,
+                            open_editor: false,
+                            reload: false,
+                        });
+                    }
+                    Err(err) if err.starts_with("changed_on_disk:") => {
+                        if let Some(editing) = &mut self.pages.skill.editing {
+                            editing.changed_on_disk = true;
+                        }
+                        self.pages.skill.notice = Some(crate::pages::SkillNotice {
+                            message: tr!("This skill changed on disk. Reload it before saving.")
+                                .to_owned(),
+                            is_error: true,
+                            action_label: Some(tr!("Reload").to_owned()),
+                            action_slug: Some(slug.clone()),
+                            open_editor: false,
+                            reload: true,
+                        });
+                    }
+                    Err(err) => {
+                        self.pages.skill.notice = Some(crate::pages::SkillNotice {
+                            message: err,
+                            is_error: true,
+                            action_label: None,
+                            action_slug: None,
+                            open_editor: false,
+                            reload: false,
+                        });
+                    }
+                }
+                true
+            }
+            Intent::OpenSkillsFolder => {
+                orbist_trace::event!("desktop.skills_folder_opened");
+                match self.sources().open_skills_folder() {
+                    Ok(outcome) => {
+                        let path = outcome.path;
+                        let opened = outcome.opened;
+                        let message = if opened {
+                            tr!("Opened {path}", path = path)
+                        } else if let Some(note) = outcome.note {
+                            let note = match note {
+                                crate::sources::SkillsFolderNote::Ready => {
+                                    tr!("Folder ready").to_owned()
+                                }
+                                crate::sources::SkillsFolderNote::OpenerFailed {
+                                    program,
+                                    error,
+                                } => tr!(
+                                    "Could not open file manager ({program}): {error}",
+                                    program = program,
+                                    error = error
+                                ),
+                                crate::sources::SkillsFolderNote::Message(text) => text,
+                            };
+                            tr!("{note}: {path}", note = note, path = path)
+                        } else {
+                            tr!("Skills folder: {path}", path = path)
+                        };
+                        self.pages.skill.notice = Some(crate::pages::SkillNotice {
+                            message,
+                            is_error: !opened,
+                            action_label: None,
+                            action_slug: None,
+                            open_editor: false,
+                            reload: false,
+                        });
+                    }
+                    Err(err) => {
+                        self.pages.skill.notice = Some(crate::pages::SkillNotice {
+                            message: err,
+                            is_error: true,
+                            action_label: None,
+                            action_slug: None,
+                            open_editor: false,
+                            reload: false,
+                        });
+                    }
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn project_form(
         &mut self,
         intent: &Intent,
@@ -2328,6 +3208,8 @@ impl Shell {
         if matches!(
             intent,
             Intent::Theme(_)
+                | Intent::CustomTheme(_)
+                | Intent::ResetAppearance
                 | Intent::CardSize(_)
                 | Intent::NextFont(_)
                 | Intent::NextStyle
@@ -2335,6 +3217,9 @@ impl Shell {
                 | Intent::Wash(_)
         ) {
             self.appearance_undo = Some((intent.clone(), self.sources().appearance()));
+        }
+        if self.handle_theme_intent(intent, window, cx) {
+            return;
         }
         if matches!(intent, Intent::Open(_)) {
             self.recording = None;
@@ -2360,6 +3245,15 @@ impl Shell {
             self.forms.media_draft_kind = *kind;
         }
         if self.mcp_setting(intent, window, cx) {
+            cx.notify();
+            return;
+        }
+        if self.handle_skill_intent(intent, window, cx) {
+            if self.pages.tab == SettingsTab::Runbooks
+                && !matches!(intent, Intent::ToggleSkill(..) | Intent::SkillScope(_))
+            {
+                self.settings_scroll.set_offset(gpui::Point::default());
+            }
             cx.notify();
             return;
         }
@@ -2416,6 +3310,9 @@ impl Shell {
             }
             Effect::None => {}
         }
+        if matches!(intent, Intent::NextLanguage) {
+            self.refresh_locale(window, cx);
+        }
         if workspace_changed && self.pages.settings_error.is_none() {
             self.clear_scoped_secrets(window, cx);
         }
@@ -2465,9 +3362,6 @@ impl Shell {
             self.sync_focus(window, cx);
         }
         self.restyle(intent, window, cx);
-        if matches!(intent, Intent::NextLanguage) {
-            self.forms.translate_placeholders(window, cx);
-        }
         if matches!(intent, Intent::Open(_)) {
             self.fill_forms(window, cx);
         }
@@ -2492,7 +3386,21 @@ impl Shell {
         };
         let mut current = self.sources().appearance();
         match intent {
-            Intent::Theme(_) => current.theme = previous.theme,
+            Intent::Theme(_) | Intent::CustomTheme(_) => {
+                current.theme = previous.theme;
+                current.custom_theme = previous.custom_theme;
+            }
+            Intent::ResetAppearance => {
+                let language = current.language;
+                let volume = current.volume;
+                let pause_when_away = current.pause_when_away;
+                let notice_sound = current.notice_sound;
+                current = previous;
+                current.language = language;
+                current.volume = volume;
+                current.pause_when_away = pause_when_away;
+                current.notice_sound = notice_sound;
+            }
             Intent::Size(_) => current.scale = previous.scale,
             Intent::Wash(_) => current.wash = previous.wash,
             Intent::CardSize(_) => current.card_size = previous.card_size,
@@ -2514,12 +3422,23 @@ impl Shell {
         orbist_trace::skip!("Applies an appearance choice run_setting already traced");
         if matches!(
             intent,
-            Intent::Theme(_) | Intent::NextFont(_) | Intent::NextStyle
+            Intent::Theme(_)
+                | Intent::CustomTheme(_)
+                | Intent::ResetAppearance
+                | Intent::NextFont(_)
+                | Intent::NextStyle
         ) {
             self.apply_theme(window, cx);
         }
-        if matches!(intent, Intent::CardSize(_)) {
+        if matches!(intent, Intent::CardSize(_) | Intent::ResetAppearance) {
             self.apply_card_size();
+        }
+        if matches!(intent, Intent::ResetAppearance) {
+            let scale = self.sources().appearance().scale;
+            self.set_scale(Scale::clamped(scale), window, cx);
+            cx.set_reduce_motion(
+                self.toolbar.system_reduced || self.sources().appearance().reduced_motion,
+            );
         }
     }
 

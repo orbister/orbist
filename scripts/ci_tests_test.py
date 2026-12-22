@@ -1,3 +1,4 @@
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -18,8 +19,20 @@ class Runners(unittest.TestCase):
             workflow = path.read_text()
             if path.name != "release.yml":
                 self.assertNotIn("blacksmith-", workflow, path)
-            allowed = r"DAT_1\b|DAT_HOME\b|MACOS_ARM\b" if path.name == "ci.yml" else r"DAT_1\b|DAT_HOME\b"
+            allowed = r"DAT_1\b|DAT_HOME\b"
+            if extra := {"ci.yml": "MACOS_ARM", "targeted-test.yml": "TARGETED", "clean-machine-install.yml": "MACOS_ARM"}.get(path.name):
+                allowed += rf"|{extra}\b"
             self.assertNotRegex(workflow, rf"vars\.ORBIST_RUNNER_(?!{allowed})", path)
+            if path.name == "clean-machine-install.yml":
+                for line in workflow.splitlines():
+                    if "runs-on:" in line and "vars.ORBIST_RUNNER_MACOS_ARM" in line:
+                        self.assertIn("(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)", line, path)
+            if path.name in {"mobile-ios.yml", "mobile-release.yml"}:
+                self.assertIn("runs-on: xcode-27", workflow, path)
+        targeted = (workflows / "targeted-test.yml").read_text()
+        triggers = targeted.split("\non:\n")[1].split("\npermissions:")[0]
+        self.assertEqual(re.findall(r"^  (\w+):", triggers, re.M), ["workflow_dispatch"])
+        self.assertIn("if: vars.ORBIST_RUNNER_TARGETED == 'dat-home' && github.repository == 'orbister/orbist'", targeted)
         self.assertNotIn("ORBIST_RUNNER_", (workflows.parents[1] / "scripts/release-setup").read_text())
         routes = [line for line in ci.splitlines() if "runs-on:" in line and "vars." in line]
         self.assertEqual(len(routes), 3)
@@ -82,6 +95,231 @@ class Runners(unittest.TestCase):
                 self.assertEqual(actual, expected)
 
 
+DOCUMENTED_INSTALLER_URLS = frozenset({
+    "https://orbister.github.io/orbist/install.sh",
+    "https://orbister.github.io/orbist/install.ps1",
+})
+_DOWNLOAD_RE = re.compile(
+    r"(?:^|[;&|(\s])(?:curl|wget|Invoke-WebRequest|iwr|irm|Invoke-RestMethod)\b",
+    re.IGNORECASE,
+)
+_PIPE_EXEC_RE = re.compile(
+    r"\|\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:\"[^\"]*\"|'[^']*'|[^\s]+)\s+)*"
+    r"(?:sh|bash|zsh|dash|pwsh|powershell|iex|Invoke-Expression)\b",
+    re.IGNORECASE,
+)
+_UNPACK_OR_EXEC_RE = re.compile(
+    r"(?:\bExpand-Archive\b|\bunzip\b|\btar\s+-[a-zA-Z]*x|\bchmod\s+\+x|\bStart-Process\b|"
+    r"\bmsiexec\b|\bInvoke-Expression\b|\biex\b|(?:^|[;&\s])&\s*\$|"
+    r"(?:^|[;&\s])(?:sh|bash|zsh|dash|pwsh|powershell)\s+(?!-c\b)|(?:^|[;&\s])\./)",
+    re.IGNORECASE,
+)
+_SHA256_VERIFY_RE = re.compile(
+    r"(?:Get-FileHash\b[^\n]*-Algorithm\s+SHA256|\bsha256sum\b|\bshasum\s+-a\s+256\b|"
+    r"\bhashlib\.sha256\b|\bopenssl\s+dgst\s+-sha256\b)",
+    re.IGNORECASE,
+)
+_SHA256_LITERAL_RE = re.compile(r"\b[0-9a-fA-F]{64}\b")
+_URL_RE = re.compile(r"https?://[^\s'\"`)]+")
+
+
+def _workflow_run_blocks(workflow: str) -> list[tuple[int, str]]:
+    blocks: list[tuple[int, str]] = []
+    lines = workflow.splitlines()
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        m = re.match(r"^(\s*(?:-\s+)?)run:\s*(.*)$", line)
+        if not m:
+            i += 1
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        rest = m.group(2).strip()
+        start_line = i + 1
+        if rest in ("|", "|-", "|+", ">", ">-", ">+"):
+            i += 1
+            body: list[str] = []
+            while i < len(lines):
+                cur = lines[i]
+                if cur.strip() == "":
+                    body.append("")
+                    i += 1
+                    continue
+                cur_indent = len(cur) - len(cur.lstrip(" "))
+                if cur_indent <= indent:
+                    break
+                body.append(cur)
+                i += 1
+            blocks.append((start_line, dedent("\n".join(body))))
+        else:
+            blocks.append((start_line, rest))
+            i += 1
+    return blocks
+
+
+def _unverified_workflow_downloads(workflow: str) -> list[str]:
+    violations: list[str] = []
+    for start_line, block in _workflow_run_blocks(workflow):
+        stripped = "\n".join(
+            line for line in block.splitlines() if not line.lstrip().startswith("#")
+        )
+        dl_match = _DOWNLOAD_RE.search(stripped)
+        if not dl_match:
+            continue
+        urls = [u.rstrip(".,;:") for u in _URL_RE.findall(stripped)]
+        if not urls:
+            continue
+        if all(u in DOCUMENTED_INSTALLER_URLS for u in urls):
+            continue
+        non_installer = [u for u in urls if u not in DOCUMENTED_INSTALLER_URLS]
+        pipe_exec = _PIPE_EXEC_RE.search(stripped)
+        unpack_exec = _UNPACK_OR_EXEC_RE.search(stripped)
+        if not pipe_exec and not unpack_exec:
+            continue
+        if pipe_exec:
+            violations.append(
+                f"line {start_line}: pipes downloaded content to shell without hash check ({non_installer[0]})"
+            )
+            continue
+        has_hash_literal = bool(_SHA256_LITERAL_RE.search(stripped))
+        verify_match = _SHA256_VERIFY_RE.search(stripped)
+        if not has_hash_literal or not verify_match:
+            violations.append(
+                f"line {start_line}: downloads and runs/extracts {non_installer[0]} without pinned SHA-256 verification"
+            )
+            continue
+        assert unpack_exec is not None
+        if verify_match.start() > unpack_exec.start():
+            violations.append(
+                f"line {start_line}: verifies SHA-256 after extracting/running {non_installer[0]}"
+            )
+    return violations
+
+
+class WorkflowSupplyChain(unittest.TestCase):
+    def test_workflows_pin_downloaded_executables_by_sha256(self):
+        workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
+        for path in sorted(workflows.glob("*.yml")):
+            with self.subTest(workflow=path.name):
+                self.assertEqual(_unverified_workflow_downloads(path.read_text()), [], path.name)
+
+    def test_download_verifier_catches_unpinned_and_allows_pinned_or_installer(self):
+        unpinned_zip = dedent("""\
+            steps:
+              - run: |
+                  Invoke-WebRequest -Uri 'https://example.com/tool.zip' -OutFile $zip
+                  Expand-Archive -Path $zip -DestinationPath $dest -Force
+        """)
+        self.assertTrue(_unverified_workflow_downloads(unpinned_zip))
+
+        pipe_shell = dedent("""\
+            steps:
+              - run: |
+                  curl -fsSL https://example.com/setup.sh | sh
+        """)
+        self.assertTrue(_unverified_workflow_downloads(pipe_shell))
+
+        save_and_run = dedent("""\
+            steps:
+              - run: |
+                  curl -fsSL https://example.com/setup.sh -o /tmp/setup.sh
+                  sh /tmp/setup.sh
+        """)
+        self.assertTrue(_unverified_workflow_downloads(save_and_run))
+
+        verify_after_extract = dedent("""\
+            steps:
+              - run: |
+                  Invoke-WebRequest -Uri 'https://example.com/tool.zip' -OutFile $zip
+                  Expand-Archive -Path $zip -DestinationPath $dest -Force
+                  $expected = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+                  Get-FileHash -LiteralPath $zip -Algorithm SHA256
+        """)
+        self.assertTrue(_unverified_workflow_downloads(verify_after_extract))
+
+        pinned_zip = dedent("""\
+            steps:
+              - run: |
+                  Invoke-WebRequest -Uri 'https://example.com/tool.zip' -OutFile $zip
+                  $expected = '37b600344e20c19314b2e82813db2bfdcc408b77b876f7727889dbd46d539479'
+                  $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+                  if ($actual -ne $expected) { throw 'mismatch' }
+                  Expand-Archive -Path $zip -DestinationPath $dest -Force
+        """)
+        self.assertEqual(_unverified_workflow_downloads(pinned_zip), [])
+
+        documented_installer = dedent("""\
+            steps:
+              - run: |
+                  curl -fsSL https://orbister.github.io/orbist/install.sh | sh -s -- --yes
+              - run: |
+                  Invoke-WebRequest -Uri 'https://orbister.github.io/orbist/install.ps1' -OutFile $script
+                  & $script -Yes
+        """)
+        self.assertEqual(_unverified_workflow_downloads(documented_installer), [])
+
+    def test_clean_machine_install_hardening(self):
+        workflow = (
+            Path(__file__).resolve().parents[1] / ".github/workflows/clean-machine-install.yml"
+        ).read_text()
+        self.assertNotIn("sleep 3", workflow)
+        self.assertNotIn("Start-Sleep -Seconds 3", workflow)
+        macos_job = workflow.split("\n  macos:\n", 1)[1].split("\n  windows:\n", 1)[0]
+        windows_job = workflow.split("\n  windows:\n", 1)[1]
+        self.assertNotIn("|| true", macos_job)
+        self.assertIn("clean-install (coordinator): connected", macos_job)
+        self.assertIn("clean-install \\(coordinator\\): connected", windows_job)
+
+        for label, job in (("macos", macos_job), ("windows", windows_job)):
+            with self.subTest(job=label):
+                self.assertIn(".claude", job)
+                self.assertIn(".codex", job)
+                self.assertIn(".gemini", job)
+                self.assertIn("orbist-kept-project", job)
+                self.assertIn("checkout-leases", job)
+                self.assertIn("traces", job)
+                self.assertIn("coordinator", job)
+                self.assertIn("worker", job)
+        self.assertIn("--modify-path", macos_job)
+        self.assertIn("orbist PATH", macos_job)
+        self.assertIn("LaunchAgents", macos_job)
+        self.assertIn("Orbist.app", macos_job)
+        self.assertIn("schtasks", windows_job)
+        self.assertIn("Start Menu", windows_job)
+        self.assertIn("GetEnvironmentVariable('Path'", windows_job)
+        self.assertIn("minisign-win64", windows_job)
+
+        resolve_job = workflow.split("\n  resolve:\n", 1)[1].split("\n  macos:\n", 1)[0]
+        self.assertIn("more than 3 days old", resolve_job)
+        py_match = re.search(r"python3 - <<'PY'\n(.*?)\n\s+PY", resolve_job, re.DOTALL)
+        self.assertIsNotNone(py_match, "resolve job must check nightly age with python3")
+        assert py_match is not None
+        checker = dedent(py_match.group(1))
+        stale = subprocess.run(
+            ["python3", "-c", checker],
+            env={
+                "TAG": "v0.1.1-nightly.20261215.1",
+                "PUBLISHED_AT": "2026-12-15T08:00:00Z",
+                "NOW_UTC": "2026-12-19T08:01:00Z",
+            },
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(stale.returncode, 0)
+        self.assertIn("2026-12-15", stale.stdout + stale.stderr)
+        fresh = subprocess.run(
+            ["python3", "-c", checker],
+            env={
+                "TAG": "v0.1.1-nightly.20261218.1",
+                "PUBLISHED_AT": "2026-12-18T08:00:00Z",
+                "NOW_UTC": "2026-12-19T08:01:00Z",
+            },
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(fresh.returncode, 0, fresh.stdout + fresh.stderr)
+
+
 class Scope(unittest.TestCase):
     def setUp(self):
         edges = {
@@ -135,7 +373,7 @@ class Scope(unittest.TestCase):
         selected = self.select("crates/headless/src/lib.rs", "crates/sim/tests/a.rs")
         self.assertEqual(selected["suites"], ["core", "app"])
         self.assertEqual([job["suite"] for job in selected["platform"]], ["app", "app"])
-        self.assertFalse(any(self.select("docs/development.md").values()))
+        self.assertEqual([key for key, value in self.select("docs/development.md").items() if value], ["full"])
 
     def test_shared_unknown_or_unavailable_inputs_run_everything(self):
         def tests(*paths):
@@ -152,6 +390,42 @@ class Scope(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(tests("crates/sim/src/lib.rs", path), full)
 
+    def test_a_draft_runs_only_the_fast_jobs_and_check_rejects_it(self):
+        ready = self.select("crates/desktop/src/lib.rs")
+        draft = ci_tests.draft_selection(ready)
+        self.assertEqual({key for key in draft if draft[key] != ready[key]},
+                         {"platform", "full", "run_platform", "run_windows", "run_model", "run_release", "run_journeys"}
+                         & {key for key in ready if ready[key]})
+        self.assertEqual((draft["run_linux"], draft["run_captures"], draft["suites"]), (True, True, ready["suites"]))
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
+        script = dedent(workflow.split("Verify required job results\n        run: |\n")[1].split("\n\n")[0])
+        for key, value in draft.items():
+            script = script.replace("${{ needs.scope.outputs." + key + " }}", str(value).lower())
+        for job in ("scope", "lint", "linux"):
+            script = script.replace("${{ needs." + job + ".result }}", "success")
+        script = re.sub(r"\$\{\{ needs\.[a-z-]+\.result }}", "skipped", script)
+        for state in ("true", "false", ""):
+            check = script.replace("${{ github.event.pull_request.draft }}", state)
+            self.assertNotIn("${{", check)
+            self.assertNotEqual(subprocess.run(["bash", "-ec", check], stdout=subprocess.DEVNULL).returncode, 0, state)
+
+    def test_pull_request_workflows_cancel_old_runs_and_restart_when_ready(self):
+        full = "!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-ci')"
+        for path in (Path(__file__).resolve().parents[1] / ".github/workflows").glob("*.yml"):
+            workflow = path.read_text()
+            if "\n  pull_request:" not in workflow:
+                continue
+            with self.subTest(path=path.name):
+                block = workflow.split("\nconcurrency:\n", 1)[1].split("\n\n", 1)[0]
+                self.assertRegex(block, r"github\.ref\b|pull_request\.number")
+                self.assertRegex(block, r"cancel-in-progress: (true|\$\{\{ github\.event_name == 'pull_request' }})")
+                if path.name in {"android-device.yml", "pr-body.yml"}:
+                    continue
+                types = workflow.split("\n  pull_request:", 1)[1].split("types: [", 1)[1].split("]", 1)[0].split(", ")
+                self.assertEqual(set(types), {"opened", "reopened", "synchronize", "ready_for_review",
+                                              "converted_to_draft", "labeled"})
+                self.assertIn(full, " ".join(workflow.split()))
+
     def test_check_requires_the_selected_jobs_and_rejects_missing_flags(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
         script = workflow.split("Verify required job results\n        run: |\n")[1].split("\n\n")[0]
@@ -166,6 +440,10 @@ class Scope(unittest.TestCase):
                              "release-build": "run_release", "release-boundary": "run_release"}.items():
                 result = "success" if not key or flags[key] else "skipped"
                 check = check.replace("${{ needs." + job + ".result }}", result)
+            draft = check.replace("${{ github.event.pull_request.draft }}", "true")
+            self.assertNotEqual(subprocess.run(["bash", "-ec", draft], stdout=subprocess.DEVNULL).returncode, 0)
+            check = check.replace("${{ github.event.pull_request.draft }}", "false")
+            self.assertNotIn("${{", check)
             subprocess.run(["bash", "-ec", check], check=True)
             for invalid in (check.replace("success", "skipped", 1),
                             check.replace('verify_result "true" "success"', 'verify_result "true" "skipped"'),

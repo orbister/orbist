@@ -2011,10 +2011,10 @@ impl Driver {
 impl Drop for Driver {
     fn drop(&mut self) {
         orbist_trace::skip!("Drop-time child cleanup; the owner records why the driver ended");
-        if self.0.kill().is_err() {
-            drop(self.0.inner_mut().kill());
-            drop(self.0.wait());
+        if self.0.start_kill().is_err() {
+            drop(self.0.inner_mut().start_kill());
         }
+        drop(self.0.inner_mut().wait());
     }
 }
 
@@ -2026,6 +2026,7 @@ pub struct Process {
     warning: Option<&'static str>,
     observer: Box<dyn Fn(Observation) + Send>,
     driver: Driver,
+    _managed: super::peers::ManagedRun,
     input: SyncSender<Vec<u8>>,
     written: Receiver<io::Result<()>>,
     output: Receiver<io::Result<Vec<u8>>>,
@@ -2043,6 +2044,14 @@ fn read_frame(reader: &mut impl BufRead) -> io::Result<Vec<u8>> {
         return Err(io::ErrorKind::InvalidData.into());
     }
     Ok(frame)
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Process {
+    fn drop(&mut self) {
+        orbist_trace::skip!("The driver remains registered until its supervisor has finished");
+        super::supervisor::stop(&mut self.driver);
+    }
 }
 
 impl Process {
@@ -2075,13 +2084,17 @@ impl Process {
             },
         )?;
         let mut command = launch.command(programs)?;
+        command.stderr(Stdio::null());
+        #[cfg(target_os = "linux")]
+        let mut command = super::supervisor::wrap(command)?;
         command
+            .env("ORBIST_MANAGED_RUN", "1")
             .current_dir(directory)
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stdout(Stdio::piped());
         check()?;
         let mut driver = Driver::spawn(command)?;
+        let managed = super::peers::ManagedRun::register(driver.0.id(), run);
         let (Some(mut input), Some(output)) = (driver.0.stdin().take(), driver.0.stdout().take())
         else {
             return Err(io::ErrorKind::BrokenPipe.into());
@@ -2108,6 +2121,7 @@ impl Process {
         })?;
         Ok(Self {
             driver,
+            _managed: managed,
             started: Instant::now(),
             progress: Instant::now(),
             heard: Instant::now(),
@@ -2426,6 +2440,53 @@ mod cutoff_tests {
 
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_run_job_stops_the_provider_and_its_child() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use winsafe::co::{PROCESS, WAIT};
+        let mut command = Command::new(env::current_exe()?);
+        command.args([
+            "--exact",
+            "execution::native::cutoff_tests::windows_run_job_stops_the_provider_and_its_child",
+            "--nocapture",
+        ]);
+        match env::var("ORBIST_JOB_TEST").as_deref() {
+            Ok("child") => {
+                io::stdin().read_exact(&mut [0])?;
+                return Ok(());
+            }
+            Ok("parent") => {
+                let mut child = command.env("ORBIST_JOB_TEST", "child").spawn()?;
+                writeln!(io::stderr(), "{}", child.id())?;
+                child.wait()?;
+                return Ok(());
+            }
+            _ => {}
+        }
+        command
+            .env("ORBIST_JOB_TEST", "parent")
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut driver = Driver::spawn(command)?;
+        let mut pid = String::new();
+        BufReader::new(
+            driver
+                .0
+                .stderr()
+                .take()
+                .ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?,
+        )
+        .read_line(&mut pid)?;
+        let child =
+            winsafe::HPROCESS::OpenProcess(PROCESS::SYNCHRONIZE, false, pid.trim().parse()?)?;
+        assert_eq!(child.WaitForSingleObject(Some(0)), Ok(WAIT::TIMEOUT));
+        let _input = driver.0.stdin().take();
+        drop(driver);
+        assert_eq!(child.WaitForSingleObject(Some(5000)), Ok(WAIT::OBJECT_0));
+        Ok(())
+    }
+
     struct Script(VecDeque<Value>);
 
     impl Wire for Script {
@@ -2517,6 +2578,39 @@ mod limits_tests {
                 &serde_json::json!({"usage":{"input_tokens":10,"cache_read_input_tokens":9}})
             ),
             Some(19)
+        );
+    }
+}
+
+#[cfg(test)]
+mod driver_tests {
+    use super::*;
+
+    #[test]
+    fn dropping_a_finished_driver_never_waits_for_a_consumed_job_message() {
+        let mut command = Command::new(env::current_exe().unwrap());
+        command
+            .args(["--list", "--format", "terse"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut driver = Driver::spawn(command).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while driver.success().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "the probe child never exited");
+            thread::sleep(Duration::from_millis(5));
+        }
+        for _ in 0..16 {
+            driver.success().unwrap();
+        }
+        let (dropped, done) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            drop(driver);
+            dropped.send(()).ok();
+        });
+        assert!(
+            done.recv_timeout(Duration::from_secs(30)).is_ok(),
+            "dropping a finished driver hung"
         );
     }
 }
