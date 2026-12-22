@@ -124,8 +124,9 @@ fn changing_the_language_translates_the_screen_and_comes_back(cx: &mut TestAppCo
     assert_seen(cx, &["Back to the workspace", "Language: English"]);
     click(cx, "Size: 150%");
     let mut problems = Vec::new();
+    let mut locale = common::LocaleGuard::choose("Deutsch");
     for language in ["Deutsch", "العربية"] {
-        orbist_desktop::locale::choose(language);
+        locale.set(language);
         for tab in [
             SettingsTab::Intelligence,
             SettingsTab::Routing,
@@ -161,7 +162,7 @@ fn changing_the_language_translates_the_screen_and_comes_back(cx: &mut TestAppCo
             ));
         }
     }
-    orbist_desktop::locale::choose("English");
+    drop(locale);
     assert!(problems.is_empty(), "{problems:#?}");
 
     let (_shell, cx) = open(cx, FixtureWorkspace::every_state());

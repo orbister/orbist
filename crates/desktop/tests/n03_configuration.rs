@@ -1,6 +1,6 @@
 mod common;
 
-use common::{assert_seen, assert_spoken, click, open_cards, open_rows, open_settings, seen};
+use common::{assert_seen, assert_spoken, open_cards, open_rows, open_settings, seen};
 use gpui::TestAppContext;
 use orbist_desktop::card::{Card, Chip, Hotkey, fact, primary, secondary};
 use orbist_desktop::fixture::FixtureWorkspace;
@@ -69,9 +69,11 @@ fn devices_show_where_each_setting_comes_from(cx: &mut TestAppContext) {
     let workspace = FixtureWorkspace::sample();
     let rows = workspace.settings_data.devices().configuration.rows();
     let (_, cx) = open_settings(cx, workspace, SettingsTab::Devices);
-    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(4000.0)));
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(900.0)));
     assert!(!seen(cx, &rows[0].spoken()));
-    click(cx, "Advanced");
+    common::tab_to(cx, "Advanced");
+    common::press(cx, "enter");
+    cx.run_until_parked();
     assert_spoken(cx, &rows);
 }
 

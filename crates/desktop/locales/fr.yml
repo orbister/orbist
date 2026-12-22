@@ -2072,3 +2072,8 @@ _version: 1
 "Erases engine state, attempts, requests, approvals, effects and checkpoints. Keeps desktop settings, devices, credentials, history and project folders.": "Efface l'état du moteur, les tentatives, requêtes, approbations, effets et points de contrôle. Conserve les réglages du bureau, appareils, identifiants, l'historique et les dossiers de projets."
 "Erases local data, settings, traces, checkout leases, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.": "Efface les données locales, réglages, traces, baux de checkout, identifiants Orbist et démarrage automatique, puis quitte. Conserve les projets, checkouts et connexions aux fournisseurs."
 "Erases local data, settings, traces, checkout leases, Orbist credentials, autostart, app, launcher and icons, then quits. Keeps projects, checkouts and provider logins.": "Efface les données locales, réglages, traces, baux de checkout, identifiants Orbist, démarrage automatique, l'application, le lanceur et les icônes, puis quitte. Conserve les projets, checkouts et connexions aux fournisseurs."
+"This phone was already removed.": "Ce téléphone a déjà été supprimé."
+"The home could not record removing this phone.": "Le poste principal n’a pas pu enregistrer la suppression de ce téléphone."
+"This home is no longer current. Refresh and try again.": "Ce poste principal n’est plus à jour. Actualisez et réessayez."
+"This computer is not allowed to remove that phone.": "Cet ordinateur n’est pas autorisé à supprimer ce téléphone."
+"Could not remove this phone. Try again.": "Impossible de supprimer ce téléphone. Réessayez."

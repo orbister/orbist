@@ -1,6 +1,9 @@
-use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div};
-use gpui_component::checkbox::Checkbox;
+use gpui::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Role,
+    StatefulInteractiveElement, Styled, Toggled, div, px,
+};
 
+use super::super::common::{control, icon, size_of};
 use super::{Shell, card, field, label, outline, quiet, row, section, segmented, titled};
 use crate::pages::{ImportPreview, Intent};
 use crate::theme;
@@ -79,17 +82,58 @@ pub(super) fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         body = body.child(review(preview));
         if import.local {
             let ack = tr!("I understand the privacy risks");
-            body = body.child(
-                row(format!("{title} · {ack}")).child(
-                    Checkbox::new("import-ack")
-                        .debug_selector(move || ack.to_owned())
-                        .label(ack)
-                        .checked(import.acknowledged)
-                        .on_change(cx.listener(|shell, _, window, cx| {
-                            shell.run_setting(&Intent::ToggleImportAck, window, cx);
-                        })),
-                ),
+            let checked = import.acknowledged;
+            let checkbox = super::super::settings_scroll::reveal_tab_stop(
+                control("import-ack", Role::CheckBox, ack)
+                    .aria_toggled(if checked {
+                        Toggled::True
+                    } else {
+                        Toggled::False
+                    })
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .cursor_pointer()
+                    .rounded(px(6.0))
+                    .p(px(4.0))
+                    .child(
+                        div()
+                            .size(px(16.0))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.0))
+                            .border_1()
+                            .border_color(if checked {
+                                theme::accent()
+                            } else {
+                                theme::hairline_strong()
+                            })
+                            .bg(if checked {
+                                theme::accent_fill()
+                            } else {
+                                theme::surface()
+                            })
+                            .children(checked.then(|| icon("check", 12.0, theme::accent()))),
+                    )
+                    .child(
+                        div()
+                            .text_size(size_of(13.0))
+                            .text_color(theme::text())
+                            .child(ack),
+                    )
+                    .on_action(cx.listener(|shell, _: &super::super::Open, window, cx| {
+                        shell.run_setting(&Intent::ToggleImportAck, window, cx);
+                        cx.stop_propagation();
+                    }))
+                    .on_click(cx.listener(|shell, _, window, cx| {
+                        shell.run_setting(&Intent::ToggleImportAck, window, cx);
+                    })),
+                "import-ack",
+                cx,
             );
+            body = body.child(row(format!("{title} · {ack}")).child(checkbox));
         }
     }
     let mut actions = row(format!("{title} · {}", tr!("Preview"))).child(outline(

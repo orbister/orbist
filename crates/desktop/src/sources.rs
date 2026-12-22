@@ -339,6 +339,49 @@ pub struct HeavyGate {
     pub notice: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhoneRemovalError {
+    AlreadyGone,
+    StorageUnavailable,
+    StaleGeneration,
+    NotAllowed,
+    Failed,
+}
+
+impl PhoneRemovalError {
+    #[must_use]
+    pub fn classify(reason: &str) -> Self {
+        use orbist_protocol::Refusal;
+        orbist_trace::skip!("Pure classification of phone removal refusal strings");
+        let reason = reason.trim();
+        if reason.is_empty() || reason == "unknown phone" || reason == Refusal::Revoked.to_string()
+        {
+            Self::AlreadyGone
+        } else if reason == Refusal::StorageUnavailable.to_string() {
+            Self::StorageUnavailable
+        } else if reason == Refusal::StaleGeneration.to_string() {
+            Self::StaleGeneration
+        } else if reason == Refusal::OutOfScope.to_string()
+            || reason == Refusal::Unauthenticated.to_string()
+        {
+            Self::NotAllowed
+        } else {
+            Self::Failed
+        }
+    }
+
+    #[must_use]
+    pub const fn message_key(self) -> &'static str {
+        match self {
+            Self::AlreadyGone => "This phone was already removed.",
+            Self::StorageUnavailable => "The home could not record removing this phone.",
+            Self::StaleGeneration => "This home is no longer current. Refresh and try again.",
+            Self::NotAllowed => "This computer is not allowed to remove that phone.",
+            Self::Failed => "Could not remove this phone. Try again.",
+        }
+    }
+}
+
 pub trait DeviceSource {
     fn heavy_gate(&self) -> Option<HeavyGate> {
         orbist_trace::skip!("Fixtures and remote views have no local service");
@@ -466,7 +509,7 @@ pub trait DeviceSource {
         orbist_trace::skip!("Default action for sources without live fleet controls");
     }
     fn device_action(&self, name: &str, action: DeviceAction);
-    fn remove_phone(&self, name: &str) -> Result<(), String> {
+    fn remove_phone(&self, name: &str) -> Result<(), PhoneRemovalError> {
         orbist_trace::skip!("Default removal for sources whose device actions cannot fail");
         self.device_action(name, DeviceAction::RemovePhone);
         Ok(())

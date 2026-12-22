@@ -2053,3 +2053,8 @@ _version: 1
 "Erases engine state, attempts, requests, approvals, effects and checkpoints. Keeps desktop settings, devices, credentials, history and project folders.": "清除引擎狀態、嘗試、請求、核准、效果和檢查點。保留桌面設定、裝置、認證、歷史記錄和專案資料夾。"
 "Erases local data, settings, traces, checkout leases, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.": "清除本機資料、設定、追蹤、簽出租約、Orbist 認證和自動啟動，然後退出。保留專案、簽出副本和供應商登入。"
 "Erases local data, settings, traces, checkout leases, Orbist credentials, autostart, app, launcher and icons, then quits. Keeps projects, checkouts and provider logins.": "清除本機資料、設定、追蹤、簽出租約、Orbist 認證、自動啟動、應用程式、啟動器和圖示，然後退出。保留專案、簽出副本和供應商登入。"
+"This phone was already removed.": "此手機已被移除。"
+"The home could not record removing this phone.": "主節點無法記錄移除此手機。"
+"This home is no longer current. Refresh and try again.": "此主節點已不是最新狀態。請重新整理後再試。"
+"This computer is not allowed to remove that phone.": "此電腦無權移除該手機。"
+"Could not remove this phone. Try again.": "無法移除此手機。請再試一次。"

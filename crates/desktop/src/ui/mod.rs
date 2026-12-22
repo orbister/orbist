@@ -1000,6 +1000,9 @@ impl Shell {
             return;
         }
         if let Some(overlay) = self.session.overlay() {
+            if *overlay == Overlay::Settings {
+                settings_scroll::clear_page(cx);
+            }
             orbist_trace::event!(
                 "desktop.overlay_dismissed",
                 "overlay": overlay.as_ref()

@@ -1952,22 +1952,31 @@ impl DeviceSource for Home {
         }
     }
 
-    fn remove_phone(&self, name: &str) -> Result<(), String> {
+    fn remove_phone(&self, name: &str) -> Result<(), crate::sources::PhoneRemovalError> {
+        use crate::sources::PhoneRemovalError;
         orbist_trace::event!("desktop.phone_removal_requested");
         let Some((_, phone)) = self
             .paired_phones()
             .into_iter()
             .find(|(label, _)| label == name)
         else {
-            return Ok(());
+            self.link.refresh();
+            return Err(PhoneRemovalError::AlreadyGone);
         };
-        match self
+        let reply = self
             .link
-            .request(LocalRequest::RemovePhone { device: phone.pin })?
-        {
+            .request(LocalRequest::RemovePhone { device: phone.pin })
+            .map_err(|reason| PhoneRemovalError::classify(&reason))?;
+        match reply {
             LocalReply::Done => Ok(()),
-            LocalReply::Refused { reason } => Err(reason),
-            _ => Err("Unexpected phone removal response".to_owned()),
+            LocalReply::Refused { reason } => {
+                let err = PhoneRemovalError::classify(&reason);
+                if err == PhoneRemovalError::AlreadyGone {
+                    self.link.refresh();
+                }
+                Err(err)
+            }
+            _ => Err(PhoneRemovalError::Failed),
         }
     }
 

@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
@@ -9,23 +9,68 @@ use gpui::{
 };
 use gpui_component::input::InputState;
 
+use crate::pages::SettingsTab;
 use crate::theme;
 
 const MARGIN: f32 = 16.0;
 
 #[derive(Default)]
 struct FocusRegistry {
-    handles: HashMap<ElementId, FocusHandle>,
+    page: Option<SettingsTab>,
+    handles: HashMap<(ElementId, usize), FocusHandle>,
+    seen: HashMap<ElementId, usize>,
+    used: HashSet<(ElementId, usize)>,
 }
 
 impl Global for FocusRegistry {}
 
+pub(super) fn begin_page(tab: SettingsTab, cx: &mut App) {
+    orbist_trace::skip!("Resets per-page tab stop disambiguation and prunes on page change");
+    let registry = cx.default_global::<FocusRegistry>();
+    if registry.page != Some(tab) {
+        registry.handles.clear();
+        registry.page = Some(tab);
+    }
+    registry.seen.clear();
+    registry.used.clear();
+}
+
+pub(super) fn end_page(cx: &mut App) {
+    orbist_trace::skip!("Prunes focus handles for collapsed or removed controls");
+    let registry = cx.default_global::<FocusRegistry>();
+    let used = std::mem::take(&mut registry.used);
+    if !used.is_empty() {
+        registry.handles.retain(|key, _| used.contains(key));
+    }
+    registry.seen.clear();
+}
+
+pub(super) fn clear_page(cx: &mut App) {
+    orbist_trace::skip!("Drops cached settings focus handles when closing settings");
+    let registry = cx.default_global::<FocusRegistry>();
+    registry.page = None;
+    registry.handles.clear();
+    registry.seen.clear();
+    registry.used.clear();
+}
+
 pub(super) fn tab_stop_handle(id: &ElementId, cx: &mut App) -> FocusHandle {
-    orbist_trace::skip!("Pure UI focus handle lookup for settings scroll reveal");
+    orbist_trace::skip!("Pure UI focus handle lookup disambiguated per occurrence on a page");
+    let key = {
+        let registry = cx.default_global::<FocusRegistry>();
+        let occurrence = registry
+            .seen
+            .entry(id.clone())
+            .and_modify(|count| *count += 1)
+            .or_insert(0);
+        let key = (id.clone(), *occurrence);
+        registry.used.insert(key.clone());
+        key
+    };
     if let Some(handle) = cx
         .default_global::<FocusRegistry>()
         .handles
-        .get(id)
+        .get(&key)
         .cloned()
     {
         return handle;
@@ -33,8 +78,34 @@ pub(super) fn tab_stop_handle(id: &ElementId, cx: &mut App) -> FocusHandle {
     let handle = cx.focus_handle().tab_stop(true);
     cx.default_global::<FocusRegistry>()
         .handles
-        .insert(id.clone(), handle.clone());
+        .insert(key, handle.clone());
     handle
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn duplicate_labels_get_distinct_handles_and_prune_with_page(cx: &mut gpui::TestAppContext) {
+        let (first, second, third) = cx.update(|cx| {
+            begin_page(SettingsTab::Devices, cx);
+            let a = tab_stop_handle(&ElementId::from("Reset"), cx);
+            let b = tab_stop_handle(&ElementId::from("Reset"), cx);
+            end_page(cx);
+            assert_eq!(cx.default_global::<FocusRegistry>().handles.len(), 2);
+            begin_page(SettingsTab::Devices, cx);
+            let c = tab_stop_handle(&ElementId::from("Reset"), cx);
+            end_page(cx);
+            assert_eq!(cx.default_global::<FocusRegistry>().handles.len(), 1);
+            begin_page(SettingsTab::Appearance, cx);
+            assert!(cx.default_global::<FocusRegistry>().handles.is_empty());
+            end_page(cx);
+            (a, b, c)
+        });
+        assert_ne!(first, second);
+        assert_eq!(first, third);
+    }
 }
 
 pub(super) fn reveal_probe(handle: FocusHandle) -> impl IntoElement {

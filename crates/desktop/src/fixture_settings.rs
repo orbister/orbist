@@ -37,6 +37,7 @@ pub struct FixtureSettings {
     secrets: RefCell<SecretBoard>,
     pub end_access_error: RefCell<Option<String>>,
     pub remove_phone_error: RefCell<Option<String>>,
+    pub import_preview: RefCell<Option<serde_json::Value>>,
     integrations: RefCell<Vec<Integration>>,
     panels: RefCell<Vec<PanelEntry>>,
     runbooks: RefCell<Vec<Runbook>>,
@@ -596,6 +597,7 @@ impl Default for FixtureSettings {
             }),
             end_access_error: RefCell::new(None),
             remove_phone_error: RefCell::new(None),
+            import_preview: RefCell::new(None),
             integrations: RefCell::new(integrations()),
             panels: RefCell::new(default_panels()),
             runbooks: RefCell::new(runbooks()),
@@ -989,10 +991,31 @@ impl DeviceSource for FixtureSettings {
     fn set_enrollment(&self, enrollment: Option<Enrollment>) {
         self.devices.borrow_mut().enrollment = enrollment;
     }
-    fn remove_phone(&self, name: &str) -> Result<(), String> {
-        orbist_trace::skip!("Fixture phone removal returns an injected error when configured");
-        if let Some(error) = self.remove_phone_error.borrow().clone() {
-            return Err(error);
+    fn preview_import_home(
+        &self,
+        _source: &str,
+        _local: bool,
+    ) -> Result<serde_json::Value, String> {
+        orbist_trace::skip!("Fixture import preview returns an injected preview when configured");
+        self.import_preview
+            .borrow()
+            .clone()
+            .ok_or_else(|| "Live home import unavailable in fixture mode".to_owned())
+    }
+    fn remove_phone(&self, name: &str) -> Result<(), crate::sources::PhoneRemovalError> {
+        use crate::sources::PhoneRemovalError;
+        orbist_trace::skip!("Fixture phone removal classifies an injected error when configured");
+        if let Some(reason) = self.remove_phone_error.borrow().clone() {
+            return Err(PhoneRemovalError::classify(&reason));
+        }
+        let exists = self
+            .devices
+            .borrow()
+            .devices
+            .iter()
+            .any(|device| device.phone && device.name == name);
+        if !exists {
+            return Err(PhoneRemovalError::AlreadyGone);
         }
         self.device_action(name, DeviceAction::RemovePhone);
         Ok(())

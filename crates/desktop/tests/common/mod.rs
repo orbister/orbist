@@ -288,15 +288,28 @@ pub fn repeated_glyphs(items: &[(String, gpui::Bounds<gpui::Pixels>)]) -> Vec<St
         .collect()
 }
 
+static LOCALE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub struct LocaleGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
     previous: String,
 }
 
 impl LocaleGuard {
     pub fn choose(language: &str) -> Self {
+        let lock = LOCALE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let previous = rust_i18n::locale().to_string();
         orbist_desktop::locale::choose(language);
-        Self { previous }
+        Self {
+            _lock: lock,
+            previous,
+        }
+    }
+
+    pub fn set(&mut self, language: &str) {
+        orbist_desktop::locale::choose(language);
     }
 }
 

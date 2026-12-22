@@ -1,13 +1,14 @@
 mod common;
 
 use common::{
-    MINIMUM_WINDOW, assert_seen, center_of, click, escaping, laid_out, open_settings, overlay,
-    press, repeated_glyphs, seen,
+    MINIMUM_WINDOW, assert_seen, center_of, click, escaping, laid_out, open, open_settings,
+    overlay, press, repeated_glyphs, seen,
 };
 use gpui::{Bounds, Modifiers, MouseButton, TestAppContext, point, px, size};
 use orbist_desktop::fixture::FixtureWorkspace;
 use orbist_desktop::pages::{Crumb, SettingsTab};
 use orbist_desktop::session::Overlay;
+use orbist_desktop::sources::AutomationSource;
 
 fn depth(tab: SettingsTab) -> usize {
     match tab {
@@ -480,12 +481,12 @@ fn the_schedule_preview_stays_inside_its_card(cx: &mut TestAppContext) {
         SettingsTab::AutomationRule(0),
     );
     let mut problems = Vec::new();
-    let _locale = common::LocaleGuard::choose("English");
+    let mut _locale = common::LocaleGuard::choose("English");
     for (language, preview_button, preview_prefix, next_prefix) in [
         ("English", "Preview", "Preview: ", "Next: "),
         ("Deutsch", "Vorschau", "Vorschau: ", "Als Nächstes: "),
     ] {
-        orbist_desktop::locale::choose(language);
+        _locale.set(language);
         common::show_settings(&shell, cx, SettingsTab::AutomationRule(0));
         click(cx, preview_button);
         cx.run_until_parked();
@@ -599,20 +600,67 @@ fn health_actions_follow_confirmed_drain_and_connectivity(cx: &mut TestAppContex
     assert!(seen(cx, "studio-mac · Connected"));
 }
 
-#[gpui::test]
-fn failing_phone_removal_keeps_review_open_with_reason(cx: &mut TestAppContext) {
+fn german_workspace() -> FixtureWorkspace {
     let workspace = FixtureWorkspace::sample();
+    let mut appearance =
+        orbist_desktop::sources::AppearanceSource::appearance(&workspace.settings_data);
+    "Deutsch".clone_into(&mut appearance.language);
+    orbist_desktop::sources::AppearanceSource::set_appearance(&workspace.settings_data, appearance);
+    workspace
+}
+
+#[gpui::test]
+fn failing_phone_removal_translates_known_reason_in_german(cx: &mut TestAppContext) {
+    let _locale = common::LocaleGuard::choose("Deutsch");
+    let workspace = german_workspace();
     *workspace.settings_data.remove_phone_error.borrow_mut() =
-        Some("Phone is unreachable".to_owned());
+        Some(orbist_protocol::Refusal::StorageUnavailable.to_string());
     let (_shell, cx) = open_settings(cx, workspace, SettingsTab::Devices);
-    click(cx, "iPhone: Phone details");
-    click(cx, "iPhone: Remove");
-    assert_seen(cx, &["Review removal", "iPhone: Confirm"]);
-    click(cx, "iPhone: Confirm");
+    click(cx, "iPhone: Telefondetails");
+    click(cx, "iPhone: Entfernen");
+    assert_seen(cx, &["Entfernung prüfen", "iPhone: Bestätigen"]);
+    click(cx, "iPhone: Bestätigen");
     assert_seen(
         cx,
-        &["Review removal", "iPhone: Confirm", "Phone is unreachable"],
+        &[
+            "Entfernung prüfen",
+            "iPhone: Bestätigen",
+            "Die Zentrale konnte das Entfernen dieses Telefons nicht speichern.",
+        ],
     );
+    assert!(!seen(cx, "the home could not record the change"));
+}
+
+#[gpui::test]
+fn failing_phone_removal_translates_unknown_reason_in_german(cx: &mut TestAppContext) {
+    let _locale = common::LocaleGuard::choose("Deutsch");
+    let workspace = german_workspace();
+    *workspace.settings_data.remove_phone_error.borrow_mut() = Some("disk exploded".to_owned());
+    let (_shell, cx) = open_settings(cx, workspace, SettingsTab::Devices);
+    click(cx, "iPhone: Telefondetails");
+    click(cx, "iPhone: Entfernen");
+    click(cx, "iPhone: Bestätigen");
+    assert_seen(
+        cx,
+        &[
+            "Entfernung prüfen",
+            "iPhone: Bestätigen",
+            "Dieses Telefon konnte nicht entfernt werden. Erneut versuchen.",
+        ],
+    );
+    assert!(!seen(cx, "disk exploded"));
+}
+
+#[gpui::test]
+fn removing_already_gone_phone_reports_it_in_german(cx: &mut TestAppContext) {
+    let _locale = common::LocaleGuard::choose("Deutsch");
+    let workspace = german_workspace();
+    *workspace.settings_data.remove_phone_error.borrow_mut() = Some("unknown phone".to_owned());
+    let (_shell, cx) = open_settings(cx, workspace, SettingsTab::Devices);
+    click(cx, "iPhone: Telefondetails");
+    click(cx, "iPhone: Entfernen");
+    click(cx, "iPhone: Bestätigen");
+    assert_seen(cx, &["Dieses Telefon wurde bereits entfernt."]);
 }
 
 #[gpui::test]
@@ -634,6 +682,104 @@ fn settings_search_shows_icon_hint_and_focuses_on_slash(cx: &mut TestAppContext)
     assert!(!seen(cx, "Appearance"));
 }
 
+#[gpui::test]
+fn slash_in_text_fields_stays_character(cx: &mut TestAppContext) {
+    let _locale = common::LocaleGuard::choose("English");
+    let (shell, cx) = open(cx, FixtureWorkspace::sample());
+    cx.simulate_keystrokes("/");
+    cx.run_until_parked();
+    assert_eq!(
+        shell.read_with(cx, |shell, cx| shell.composer_text(cx)),
+        "/",
+        "composer should receive '/' as text"
+    );
+
+    common::show_settings(&shell, cx, SettingsTab::General);
+    click(cx, "Find a setting");
+    cx.simulate_keystrokes("/");
+    cx.run_until_parked();
+    assert!(
+        laid_out(cx)
+            .iter()
+            .any(|(label, _)| label == "text:No matching pages. Try another search."),
+        "typing '/' in settings search should insert '/' and show no matching pages"
+    );
+
+    common::show_settings(&shell, cx, SettingsTab::Keyboard);
+    click(cx, "Search keys");
+    cx.simulate_keystrokes("/");
+    cx.run_until_parked();
+    assert!(
+        laid_out(cx)
+            .iter()
+            .any(|(label, _)| label == "text:No matching shortcuts. Try another search."),
+        "typing '/' in Search keys should insert '/' and show no matching shortcuts"
+    );
+}
+
+#[gpui::test]
+fn automation_n_ignores_text_fields_and_acts_on_button_focus(cx: &mut TestAppContext) {
+    let workspace = FixtureWorkspace::sample();
+    let initial_rules = workspace.settings_data.rules().len();
+    let (shell, cx) = open_settings(cx, workspace, SettingsTab::Automation);
+    click(cx, "Search automations");
+    cx.simulate_keystrokes("n");
+    cx.run_until_parked();
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().rules().len()),
+        initial_rules,
+        "typing 'n' inside a text field must not create a rule"
+    );
+
+    common::tab_to(cx, "Automation");
+    common::press(cx, "n");
+    cx.run_until_parked();
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().rules().len()),
+        initial_rules + 1,
+        "pressing 'n' while a button (not a text field) is focused should create a rule"
+    );
+}
+
+#[gpui::test]
+fn tab_scrolls_import_checkbox_into_view(cx: &mut TestAppContext) {
+    let workspace = FixtureWorkspace::sample();
+    *workspace.settings_data.import_preview.borrow_mut() = Some(serde_json::json!({
+        "warning": "Review carefully.",
+        "files": ["a.md", "b.md", "c.md", "d.md", "e.md", "f.md", "g.md"],
+        "profiles": ["default"],
+        "tools": {"codex": "1.0"},
+        "omitted": 1
+    }));
+    let (shell, cx) = open_settings(cx, workspace, SettingsTab::Projects);
+    click(cx, "Import agent-home: Mixed local installation");
+    click(cx, "Preview");
+    cx.simulate_resize(size(px(1000.0), px(700.0)));
+    cx.run_until_parked();
+    common::tab_to(cx, "I understand the privacy risks");
+    let (_, bounds) = focused_bounds(cx).expect("import checkbox bounds");
+    let (_, viewport) = shell.read_with(cx, |shell, _| shell.settings_scroll_state());
+    assert!(
+        bounds.top() >= viewport.top() - px(1.0) && bounds.bottom() <= viewport.bottom() + px(1.0),
+        "import checkbox {bounds:?} should be inside viewport {viewport:?}"
+    );
+}
+
+#[gpui::test]
+fn tab_scrolls_appearance_with_theme_builder_open(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Appearance);
+    click(cx, "Theme: Make my own");
+    cx.simulate_resize(size(px(1000.0), px(700.0)));
+    cx.run_until_parked();
+    common::tab_to(cx, "Ask a crewmate to edit this theme");
+    let (_, bounds) = focused_bounds(cx).expect("theme builder button bounds");
+    let (_, viewport) = shell.read_with(cx, |shell, _| shell.settings_scroll_state());
+    assert!(
+        bounds.top() >= viewport.top() - px(1.0) && bounds.bottom() <= viewport.bottom() + px(1.0),
+        "theme builder action {bounds:?} should be inside viewport {viewport:?}"
+    );
+}
+
 fn focused_bounds(
     cx: &mut gpui::VisualTestContext,
 ) -> Option<(String, gpui::Bounds<gpui::Pixels>)> {
@@ -652,25 +798,17 @@ fn focused_bounds(
 #[gpui::test]
 fn tab_scrolls_focused_control_into_view_on_devices_and_appearance(cx: &mut TestAppContext) {
     let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Devices);
-    cx.simulate_accessibility_activation();
-    cx.update(|window, cx| {
-        shell.update(cx, |shell, cx| {
-            shell.run_setting(
-                &orbist_desktop::pages::Intent::ToggleDeviceDetails,
-                window,
-                cx,
-            );
-        });
-    });
+    cx.simulate_resize(size(px(1440.0), px(900.0)));
+    common::tab_to(cx, "Advanced");
+    common::press(cx, "enter");
+    cx.run_until_parked();
     for (width, height) in [(1440.0, 900.0), (1000.0, 700.0)] {
         for scale in [100, 150] {
+            common::show_settings(&shell, cx, SettingsTab::Appearance);
+            cx.simulate_resize(size(px(1440.0), px(2400.0)));
+            click(cx, &format!("Size: {scale}%"));
             for tab in [SettingsTab::Devices, SettingsTab::Appearance] {
-                cx.update(|window, cx| {
-                    shell.update(cx, |shell, cx| {
-                        shell.run_setting(&orbist_desktop::pages::Intent::Size(scale), window, cx);
-                        shell.run_setting(&orbist_desktop::pages::Intent::Open(tab), window, cx);
-                    });
-                });
+                common::show_settings(&shell, cx, tab);
                 cx.simulate_resize(size(px(width), px(height)));
                 cx.run_until_parked();
                 cx.update(|window, cx| window.draw(cx).clear(cx));

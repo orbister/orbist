@@ -1371,6 +1371,7 @@ fn heading_of(head: Head, tab: SettingsTab, cx: &mut Context<Shell>) -> gpui::Di
 
 pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Settings render only reads current controls");
+    super::settings_scroll::begin_page(shell.pages.tab, cx);
     let narrow = window.viewport_size().width < px(900.0);
     let drawn = if shell.remote_only_unavailable() {
         Some((Head::new(super::device_scope::title(shell), ""), Vec::new()))
@@ -1426,7 +1427,7 @@ pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyE
     let dialog = (shell.pages.tab == SettingsTab::Devices)
         .then(|| boards::phone_dialog(shell, cx))
         .flatten();
-    div()
+    let element = div()
         .size_full()
         .relative()
         .flex()
@@ -1456,5 +1457,7 @@ pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyE
                 )),
         )
         .children(dialog)
-        .into_any_element()
+        .into_any_element();
+    super::settings_scroll::end_page(cx);
+    element
 }

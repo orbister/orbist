@@ -800,7 +800,10 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
                 && d.node.as_ref().map_or(&d.name, |n| &n.0) == key
             {
                 if d.phone {
-                    state.settings_error = sources.remove_phone(&d.name).err();
+                    state.settings_error = sources
+                        .remove_phone(&d.name)
+                        .err()
+                        .map(|err| err.message_key().to_owned());
                 } else if let Some(proposal) = sources.fleet().proposals.iter().find(|p| !p.blocked && matches!(&p.action, orbist_protocol::fleet::Action::Retire {worker} if worker.0 == *key)) {
                     state.settings_error = sources.fleet_action(&proposal.action).err();
                 } else {

@@ -2072,3 +2072,8 @@ _version: 1
 "Erases engine state, attempts, requests, approvals, effects and checkpoints. Keeps desktop settings, devices, credentials, history and project folders.": "Xóa trạng thái engine, các lần thử, yêu cầu, phê duyệt, tác động và điểm lưu. Giữ lại cài đặt ứng dụng, thiết bị, thông tin đăng nhập, lịch sử và thư mục dự án."
 "Erases local data, settings, traces, checkout leases, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.": "Xóa dữ liệu cục bộ, cài đặt, trace, bản thuê checkout, thông tin đăng nhập Orbist và tự khởi động rồi thoát. Giữ lại dự án, bản checkout và đăng nhập nhà cung cấp."
 "Erases local data, settings, traces, checkout leases, Orbist credentials, autostart, app, launcher and icons, then quits. Keeps projects, checkouts and provider logins.": "Xóa dữ liệu cục bộ, cài đặt, trace, bản thuê checkout, thông tin đăng nhập Orbist, tự khởi động, ứng dụng, trình khởi chạy và biểu tượng rồi thoát. Giữ lại dự án, bản checkout và đăng nhập nhà cung cấp."
+"This phone was already removed.": "Điện thoại này đã được gỡ bỏ trước đó."
+"The home could not record removing this phone.": "Máy chủ chính không thể lưu thao tác gỡ điện thoại này."
+"This home is no longer current. Refresh and try again.": "Máy chủ chính này không còn là bản mới nhất. Hãy làm mới và thử lại."
+"This computer is not allowed to remove that phone.": "Máy tính này không có quyền gỡ điện thoại đó."
+"Could not remove this phone. Try again.": "Không thể gỡ điện thoại này. Hãy thử lại."

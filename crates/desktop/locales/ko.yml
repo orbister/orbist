@@ -2072,3 +2072,8 @@ _version: 1
 "Erases engine state, attempts, requests, approvals, effects and checkpoints. Keeps desktop settings, devices, credentials, history and project folders.": "엔진 상태, 시도, 요청, 승인, 효과 및 체크포인트를 지웁니다. 데스크톱 설정, 기기, 자격 증명, 기록 및 프로젝트 폴더는 유지됩니다."
 "Erases local data, settings, traces, checkout leases, Orbist credentials and autostart, then quits. Keeps projects, checkouts and provider logins.": "로컬 데이터, 설정, 추적, 체크아웃 임대, Orbist 자격 증명 및 자동 시작을 지우고 종료합니다. 프로젝트, 체크아웃 및 공급자 로그인은 유지됩니다."
 "Erases local data, settings, traces, checkout leases, Orbist credentials, autostart, app, launcher and icons, then quits. Keeps projects, checkouts and provider logins.": "로컬 데이터, 설정, 추적, 체크아웃 임대, Orbist 자격 증명, 자동 시작, 앱, 실행기 및 아이콘을 지우고 종료합니다. 프로젝트, 체크아웃 및 공급자 로그인은 유지됩니다."
+"This phone was already removed.": "이 휴대전화는 이미 제거되었습니다."
+"The home could not record removing this phone.": "홈에서 이 휴대전화의 제거를 기록하지 못했습니다."
+"This home is no longer current. Refresh and try again.": "이 홈은 더 이상 최신 상태가 아닙니다. 새로 고친 후 다시 시도하세요."
+"This computer is not allowed to remove that phone.": "이 컴퓨터는 해당 휴대전화를 제거할 권한이 없습니다."
+"Could not remove this phone. Try again.": "이 휴대전화를 제거하지 못했습니다. 다시 시도하세요."
