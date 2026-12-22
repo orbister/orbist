@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 96
 Majors: 0
-Desktop tree: `eabb89806304bef946f6d9b838a25a537214178d`
+Desktop tree: `e59dae535d595a7ab330debfbcca98627887a1a7`
 
 Judged against Set-Devices-Discover and design.md Settings > Devices. Issue #259 adds explicit fingerprint confirmation and keeps the pairing code out of the displayed command.
 
