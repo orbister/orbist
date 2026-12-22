@@ -1210,6 +1210,7 @@ fn desktop_join(state: &Path, command: &str, code: &str) -> anyhow::Result<Outpu
 #[cfg(unix)]
 #[test]
 fn desktop_code_is_ephemeral_and_only_the_selected_worker_enrolls() -> anyhow::Result<()> {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use orbist_protocol::{LocalRequest, fleet::PairingStatus};
     let dir = tempfile::tempdir()?;
     let worker = dir.path().join("worker");
@@ -1257,6 +1258,15 @@ fn desktop_code_is_ephemeral_and_only_the_selected_worker_enrolls() -> anyhow::R
         String::from_utf8_lossy(&joined.stderr)
     );
     assert!(String::from_utf8_lossy(&joined.stderr).contains(&pin[..12]));
+    let payload = URL_SAFE_NO_PAD.decode(code.strip_prefix("L.").unwrap())?;
+    let listener_addr = SocketAddr::from((
+        [127, 0, 0, 1],
+        u16::from_be_bytes([payload[16], payload[17]]),
+    ));
+    assert!(
+        std::net::TcpStream::connect(listener_addr).is_err(),
+        "pairing listener must close after the code is used"
+    );
     assert!(
         !desktop_join(&worker, &offer.join_command, code)?
             .status

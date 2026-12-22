@@ -113,16 +113,29 @@ pub(super) async fn arm_desktop_offer(
     let key = hmac::Key::new(hmac::HMAC_SHA256, &secret);
     let handle = Handle {
         offer_id: view.offer_id.clone(),
-        waiting: Box::pin(async move {
-            let channel = accept_proven(&tls, &key, expires, pin.as_ref()).await?;
-            Some(Request {
-                channel,
-                desktop_offer: Some((offer, local.ip(), profile)),
-            })
-        }),
+        waiting: desktop_wait(tls, key, expires, pin, offer, local.ip(), profile),
     };
     orbist_trace::event!("pairing.desktop_offer_armed", "pinned": fingerprint.is_some());
     Ok((handle, view))
+}
+
+fn desktop_wait(
+    tls: KeyedTransport<Direct>,
+    key: hmac::Key,
+    expires: Instant,
+    pin: Option<NodeKey>,
+    offer: PairingOffer,
+    ip: IpAddr,
+    profile: orbist_protocol::cloud::Profile,
+) -> BoxFuture<'static, Option<Request>> {
+    orbist_trace::skip!("Owns the pairing listener so use, expiry, or drop closes it");
+    Box::pin(async move {
+        let channel = accept_proven(&tls, &key, expires, pin.as_ref()).await?;
+        Some(Request {
+            channel,
+            desktop_offer: Some((offer, ip, profile)),
+        })
+    })
 }
 
 fn route_ip_for(target: IpAddr) -> Option<IpAddr> {
@@ -461,14 +474,38 @@ mod tests {
     #[tokio::test]
     async fn desktop_deadline_drops_pending_handshakes() -> Result<(), RunError> {
         let dir = tempfile::tempdir()?;
+        let store = orbist_store::Store::open(&dir.path().join("home.redb"))?;
+        let identity = orbist_protocol::PeerIdentity {
+            node_key: NodeKey("A".repeat(43)),
+            tailnet_id: orbist_protocol::TailnetId("local".into()),
+            device_name: "home".into(),
+        };
+        let mut home = Coordinator::restore(identity, ([127, 0, 0, 1], 0).into(), store)?;
+        let (_, offer) = desktop::authorize_with_transport(
+            &mut home,
+            "worker",
+            orbist_protocol::cloud::Profile::Worker,
+            Some("127.0.0.1"),
+            None,
+            1,
+        )
+        .map_err(io::Error::other)?;
         let tls =
             ensure_for_desktop(dir.path(), ([127, 0, 0, 1], 0).into(), Some("127.0.0.1")).await?;
         let address = tls.local_address();
         let _stalled = tokio::net::TcpStream::connect(address).await?;
         let key = hmac::Key::new(hmac::HMAC_SHA256, &[9; 16]);
         let expires = Instant::now() + Duration::from_millis(50);
-        assert!(accept_proven(&tls, &key, expires, None).await.is_none());
-        drop(tls);
+        let mut waiting = desktop_wait(
+            tls,
+            key,
+            expires,
+            None,
+            offer,
+            address.ip(),
+            orbist_protocol::cloud::Profile::Worker,
+        );
+        assert!(waiting.as_mut().await.is_none());
         assert!(tokio::net::TcpStream::connect(address).await.is_err());
         Ok(())
     }

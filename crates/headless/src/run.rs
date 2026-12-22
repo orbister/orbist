@@ -227,6 +227,28 @@ fn announce_worker(
     Ok(announced)
 }
 
+async fn prepare_worker(
+    mut node: NodeArgs,
+    join: Option<String>,
+    join_file: Option<PathBuf>,
+    once: bool,
+) -> Result<(NodeArgs, Task), RunError> {
+    orbist_trace::skip!("Pairing code and offer stay out of diagnostics");
+    let announced = announce_worker(&node, join.as_deref())?;
+    let token = token::resolve(join, join_file.as_deref(), node.name.as_deref())?;
+    drop(announced);
+    let via_code = token.starts_with("L.");
+    let offer = Box::new(pairing::resolve(&mut node, &token).await?);
+    Ok((
+        node,
+        Task::Work {
+            offer,
+            once,
+            via_code,
+        },
+    ))
+}
+
 pub(crate) async fn run(
     cli: Cli,
     service_prefix: &[&str],
@@ -320,25 +342,11 @@ pub(crate) async fn run(
             (follower.node, Task::Follow { home, peers })
         }
         Command::Worker {
-            mut node,
+            node,
             join,
             join_file,
             once,
-        } => {
-            let announced = announce_worker(&node, join.as_deref())?;
-            let token = token::resolve(join, join_file.as_deref(), node.name.as_deref())?;
-            drop(announced);
-            let via_code = token.starts_with("L.");
-            let offer = Box::new(pairing::resolve(&mut node, &token).await?);
-            (
-                node,
-                Task::Work {
-                    offer,
-                    once,
-                    via_code,
-                },
-            )
-        }
+        } => prepare_worker(node, join, join_file, once).await?,
     };
     Box::pin(start_node(node, task, service_prefix, restart, open_cloud)).await
 }

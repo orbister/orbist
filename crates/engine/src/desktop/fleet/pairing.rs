@@ -265,6 +265,17 @@ mod tests {
             None,
             1,
         )?;
+        assert!(
+            authorize_with_transport(
+                &mut home,
+                "worker",
+                Profile::Worker,
+                Some("127.0.0.1"),
+                Some("orbist-1234._orbist._tcp.local."),
+                1,
+            )
+            .is_err()
+        );
         let mut record = journal::get::<serde_json::Value>(&home, PAIRING_KEY)?.unwrap();
         assert!(record.get("join_command").is_none());
         record["join_command"] = "orbist worker --join L.legacy-secret".into();
