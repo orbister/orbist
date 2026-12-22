@@ -2177,8 +2177,11 @@ impl Driver {
             .collect();
         let current = collect_descendants(leader);
         for (pid, fd) in children.into_iter().rev() {
-            if current.contains(&pid) {
-                let _ = pidfd_send_signal(fd, Signal::TERM);
+            if current.contains(&pid)
+                && let Err(error) = pidfd_send_signal(fd, Signal::TERM)
+                && error != rustix::io::Errno::SRCH
+            {
+                orbist_trace::event!("driver.stop_signal_failed", "pid": pid, "errno": error.raw_os_error());
             }
         }
         if !wait_inner_bounded(&mut *self.child, grace) {

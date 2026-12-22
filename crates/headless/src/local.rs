@@ -233,6 +233,10 @@ fn restricted_run(run: &RunView, own: Option<&str>) -> RunView {
         tools,
         tool_limit,
         tools_held,
+        stop_requested,
+        stopped,
+        has_checkpoint,
+        pending_children,
         ..
     } = run;
     RunView {
@@ -254,6 +258,12 @@ fn restricted_run(run: &RunView, own: Option<&str>) -> RunView {
         tools_held: *tools_held,
         recovery: None,
         directory: None,
+        attempt: None,
+        device: None,
+        stop_requested: *stop_requested,
+        stopped: *stopped,
+        has_checkpoint: *has_checkpoint,
+        pending_children: *pending_children,
     }
 }
 
@@ -261,6 +271,7 @@ fn restrict_view(view: &mut LocalView, peer: &LocalPeer) {
     orbist_trace::skip!("Pure projection of local run progress for inspection");
     let own = own_run(peer);
     *view = progress(
+        view.local_api_version,
         view.runs
             .iter()
             .map(|run| restricted_run(run, own))
@@ -268,9 +279,10 @@ fn restrict_view(view: &mut LocalView, peer: &LocalPeer) {
     );
 }
 
-fn progress(runs: Vec<RunView>) -> LocalView {
+fn progress(local_api_version: u32, runs: Vec<RunView>) -> LocalView {
     orbist_trace::skip!("Pure view holding only run progress");
     LocalView {
+        local_api_version,
         runs,
         selected: orbist_domain::projects::NavigationTarget::Global,
         fleet: orbist_protocol::fleet::View::default(),
@@ -780,8 +792,14 @@ fn inspection_rebuilds_replies_from_allowed_fields() {
         tools_held: false,
         recovery: None,
         directory: Some(secret.into()),
+        attempt: Some(secret.into()),
+        device: Some(secret.into()),
+        stop_requested: true,
+        stopped: true,
+        has_checkpoint: true,
+        pending_children: 3,
     };
-    let mut view = progress(vec![run("own"), run("sibling")]);
+    let mut view = progress(7, vec![run("own"), run("sibling")]);
     view.workspace = secret.into();
     let own = LocalPeer::Managed(Some("own".into()));
     let mut reply = LocalReply::View(Box::new(view.clone()));
@@ -791,6 +809,15 @@ fn inspection_rebuilds_replies_from_allowed_fields() {
     };
     let tasks: Vec<_> = seen.runs.iter().map(|run| run.task.as_str()).collect();
     assert_eq!(tasks, ["own", ""]);
+    assert_eq!(seen.local_api_version, 7);
+    for run in &seen.runs {
+        assert_eq!(run.attempt, None);
+        assert_eq!(run.device, None);
+        assert!(run.stop_requested);
+        assert!(run.stopped);
+        assert!(run.has_checkpoint);
+        assert_eq!(run.pending_children, 3);
+    }
     assert_eq!(
         (
             seen.runs[0].tools,
