@@ -919,6 +919,7 @@ mod proof {
     #[cfg(kani)]
     #[kani::proof]
     fn only_latest_approved_hold_can_wait() {
+        orbist_trace::skip!("Bounded proof of pending occurrence eligibility");
         let lost: bool = kani::any();
         let latest: u8 = kani::any();
         let first: u8 = kani::any();
