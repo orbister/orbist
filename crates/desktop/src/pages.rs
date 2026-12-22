@@ -156,6 +156,17 @@ pub enum Intent {
     ReviewConfiguration(String, crate::configuration::Operation),
     Configuration(String, crate::configuration::Operation),
     Theme(usize),
+    CustomTheme(String),
+    OpenThemeBuilder(Option<String>),
+    CloseThemeBuilder,
+    ToggleThemeBase,
+    SaveCustomTheme,
+    RenameCustomTheme(String),
+    DuplicateCustomTheme(String),
+    DeleteCustomTheme(String),
+    OpenThemesFolder,
+    AskEditTheme,
+    ResetAppearance,
     CardSize(usize),
     NextFont(usize),
     NextStyle,
@@ -344,6 +355,17 @@ pub enum Intent {
     },
     WithdrawMedia(orbist_protocol::MediaKind),
 }
+
+pub const RESET_SCOPES: [&str; 6] = [
+    "engine",
+    "attempts",
+    "requests",
+    "approvals",
+    "effects",
+    "checkpoints",
+];
+
+pub const RESET_SCOPES_TEXT: &str = "engine, attempts, requests, approvals, effects, checkpoints";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DestructivePrompt {
@@ -624,7 +646,14 @@ fn view(intent: &Intent, state: &mut PageState) {
 fn look(intent: &Intent, sources: &dyn SettingsSources) -> Effect {
     orbist_trace::skip!("Appearance choices trace where the setting is applied");
     match intent {
-        Intent::Theme(theme) => change(sources, |appearance| appearance.theme = *theme),
+        Intent::Theme(theme) => change(sources, |appearance| {
+            appearance.theme = *theme;
+            appearance.custom_theme = None;
+        }),
+        Intent::CustomTheme(slug) => change(sources, |appearance| {
+            appearance.custom_theme = Some(slug.clone());
+        }),
+        Intent::ResetAppearance => change(sources, crate::sources::Appearance::reset_display),
         Intent::CardSize(size) => change(sources, |appearance| appearance.card_size = *size),
         Intent::NextFont(slot) => change(sources, |appearance| match slot {
             0 => appearance.app_font = (appearance.app_font + 1) % APP_FONTS.len(),
@@ -702,6 +731,8 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         Intent::Cloud(action) => state.cloud.apply(action, sources),
         Intent::Open(tab) => state.open(*tab, sources),
         Intent::Theme(..)
+        | Intent::CustomTheme(..)
+        | Intent::ResetAppearance
         | Intent::CardSize(..)
         | Intent::NextFont(..)
         | Intent::NextStyle
@@ -1043,7 +1074,16 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::PromptRemoval(_)
         | Intent::ConfirmRemoval(_)
         | Intent::CancelDestructive
-        | Intent::ToggleRecoveryGuide => {}
+        | Intent::ToggleRecoveryGuide
+        | Intent::OpenThemeBuilder(_)
+        | Intent::CloseThemeBuilder
+        | Intent::ToggleThemeBase
+        | Intent::SaveCustomTheme
+        | Intent::RenameCustomTheme(_)
+        | Intent::DuplicateCustomTheme(_)
+        | Intent::DeleteCustomTheme(_)
+        | Intent::OpenThemesFolder
+        | Intent::AskEditTheme => {}
     }
     Effect::None
 }

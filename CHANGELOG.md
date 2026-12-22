@@ -19,18 +19,21 @@
 
 ### Desktop
 
+#### Fixes
+
+- **Named themes now apply their real palettes** — Tokyo Night, Dracula and Catppuccin Mocha each apply distinct surface, text, accent and hairline colors across the app instead of falling back to Dark. Theme preview tiles read from the same palette table. (#322)
+- **“Make my own” opens an inline theme builder** — Edit base colors with a live preview and WCAG AA contrast checks, save custom themes to `~/Orbist/themes/<name>.toml`, reload changes without restarting, fall back to Dark on invalid files and show a clear notice when asking a crewmate without an account. (#322)
 - Keyboard settings name shortcut conflicts and let you reassign a key or test it safely. Panels previews changes on this computer and adapts to narrow windows.
 - Settings search, automation tabs, draft status, conditions and weekday labels follow the selected language.
+- **Show composer placement labels** — The Device, Cloud · Claude and Cloud · Codex placement buttons above the composer now display their visible labels with the selected choice highlighted in the accent colour, wrap cleanly for longer translations and reveal the provider sandbox summary without overlapping crew badges or the composer.
 
 #### Features
 
+- **Preview and restore appearance defaults** — Settings → Appearance expands the live preview and adds a reversible Restore defaults button that keeps language and sound settings intact. (#296)
+- **Clearer app update status and recovery** — Settings → General clarifies that provider updates live in Accounts, surfaces available updates and restart prompts inline, notes manual downloads when automatic install is unavailable and adds inline Try again and Dismiss controls after failure. (#295)
 - **Import an existing agent-home** — Preview files, profiles, tools and exclusions in Settings → Projects before copying to a new folder.
 - **Dictate requests on the desktop** — Connect an OpenAI-compatible transcription endpoint and speak your request.
 - **Switch first mates and motion from the toolbar** — Open the first-mate switcher, motion controls and shortcut help by mouse or keyboard. Pause all in the tray pauses automation until you resume it.
-
-#### Fixes
-
-- **Show composer placement labels** — The Device, Cloud · Claude and Cloud · Codex placement buttons above the composer now display their visible labels with the selected choice highlighted in the accent colour, wrap cleanly for longer translations and reveal the provider sandbox summary without overlapping crew badges or the composer.
 
 ### Devices
 
