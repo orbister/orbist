@@ -6,6 +6,7 @@ use orbist_engine::{
     },
 };
 use orbist_fleet::Coordinator;
+use orbist_policy::credentials::{UNUSED, removal_allowed, write_allowed};
 use secrecy::{ExposeSecret, SecretString};
 
 use std::{path::Path, sync::Arc, time::Duration};
@@ -162,8 +163,6 @@ fn register_pi(home: &mut Coordinator, name: String, method: Method) -> Result<(
     .map_err(|e| e.to_string())
 }
 
-const UNUSED: &str = "not in use";
-
 pub(crate) fn store(
     home: &mut Coordinator,
     data: &Path,
@@ -300,20 +299,6 @@ pub(crate) fn remove(
     desktop::remove_secret(home, name).map_err(|_| "Could not remove secret metadata".into())
 }
 
-fn removal_allowed(current: Option<(bool, &str)>, expected: Option<&str>) -> bool {
-    orbist_trace::skip!("Legacy clients can confirm only an unused reference");
-    write_allowed(current, Some(expected.unwrap_or(UNUSED)), true)
-}
-
-fn write_allowed(current: Option<(bool, &str)>, confirmed: Option<&str>, stored: bool) -> bool {
-    orbist_trace::skip!("Never trace the credential reference or its affected uses");
-    match (current, confirmed) {
-        (None, None) => !stored,
-        (Some((false, usage)), Some(expected)) => usage == expected,
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::write_allowed;
@@ -330,32 +315,5 @@ mod tests {
             assert!(!write_allowed(Some((true, "task")), Some("task"), stored));
             assert!(write_allowed(current, Some("task"), stored));
         }
-    }
-}
-
-#[cfg(kani)]
-#[kani::proof]
-fn credential_write_consent() {
-    orbist_trace::skip!("Bounded proof over synthetic credential metadata");
-    let existing: bool = kani::any();
-    let protected: bool = kani::any();
-    let stored: bool = kani::any();
-    let confirmed: bool = kani::any();
-    let changed: bool = kani::any();
-    let unused: bool = kani::any();
-    let usage = if unused { UNUSED } else { "a" };
-    let current = existing.then_some((protected, usage));
-    let expected = confirmed.then_some(if changed { "b" } else { usage });
-    assert_eq!(
-        removal_allowed(current, expected),
-        existing && !protected && if confirmed { !changed } else { unused }
-    );
-    if write_allowed(current, expected, stored) {
-        assert_eq!(existing, confirmed);
-        assert!(if existing {
-            !protected && !changed
-        } else {
-            !stored
-        });
     }
 }

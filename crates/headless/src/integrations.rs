@@ -6,6 +6,7 @@ use orbist_engine::{
     work::{self, Diagnostic, Integration, Reachable},
 };
 use orbist_fleet::Coordinator;
+use orbist_policy::credentials::unauthorized_status;
 use orbist_policy::{Lifetime, Operation, Permission, Review};
 use orbist_protocol::control::{SettingKey, SettingValue};
 use orbist_store::Store;
@@ -47,22 +48,6 @@ impl ProbeError {
             Self::Unreachable => "MCP discovery failed",
         }
     }
-}
-
-fn unauthorized_status(code: i64) -> bool {
-    orbist_trace::skip!("Classifies only the numeric response code");
-    matches!(code, 401 | 403)
-}
-
-#[cfg(kani)]
-#[kani::proof]
-fn only_authentication_status_codes() {
-    orbist_trace::skip!("Bounded proof over response codes");
-    let code: u16 = kani::any();
-    assert_eq!(
-        unauthorized_status(i64::from(code)),
-        code == 401 || code == 403
-    );
 }
 
 fn is_auth_error(error: &Value) -> bool {
