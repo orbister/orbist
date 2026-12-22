@@ -3988,6 +3988,7 @@ impl AutomationSource for Home {
     }
 
     fn choose_rule(&self, rule: usize, choice: &RuleChoice) {
+        orbist_trace::skip!("Service records rule edits after resolving the selected project ID");
         let edit = match choice {
             RuleChoice::Frequency(frequency) => RuleEdit::Frequency(frequency.clone()),
             RuleChoice::Zone(zone) => RuleEdit::Zone(zone.clone()),
