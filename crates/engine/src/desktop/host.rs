@@ -743,6 +743,7 @@ mod escape_kani {
 
     #[kani::proof]
     fn escaped_single_scalar_never_retains_disguised_control() {
+        orbist_trace::skip!("Bounded Kani proof harness for pure character escaping");
         let ch: char = kani::any();
         let mut buf = [0_u8; 4];
         let input = ch.encode_utf8(&mut buf);
