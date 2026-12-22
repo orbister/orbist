@@ -1458,7 +1458,10 @@ mod discovery_tests {
         assert!(!home.discovered().iter().any(|d| d.id == "spoof-id"));
         assert!(home.discovered().iter().any(|d| d.id == "fill-63"));
 
-        home.prune_discovered(1_002 + orbist_policy::pairing::DISCOVERED_TTL_MS);
+        let last_expiry = 1_002 + 63 + orbist_policy::pairing::DISCOVERED_TTL_MS;
+        home.prune_discovered(last_expiry - 1);
+        assert_eq!(home.discovered(), [candidate("fill-63", "192.168.2.63")]);
+        home.prune_discovered(last_expiry);
         assert_eq!(home.discovered(), []);
     }
 }

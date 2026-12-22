@@ -59,6 +59,7 @@ zbus = "5.19"
 
 [dev-dependencies]
 orbist-cloud = { path = "../cloud", features = ["legacy-fixtures"] }
+tokio = { version = "1", features = ["test-util"] }
 tokio-tungstenite = "0.29"
 flate2 = "1"
 minisign = "0.11"
