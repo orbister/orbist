@@ -14,7 +14,7 @@ import lib  # noqa: E402
 
 
 def phone_addr() -> str:
-    return os.environ.get("ORBIST_PHONE_ADDR", lib.PHONE_ADDR_DEFAULT).strip()
+    return (lib.load_phone_addr() or lib.PHONE_ADDR_DEFAULT).strip()
 
 
 def _require_adb() -> str:
@@ -109,6 +109,8 @@ def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     adb = _require_adb()
     addr = phone_addr()
+    if not addr:
+        lib.fail_json(lib.PHONE_ADDR_MISSING_MSG)
 
     if args.command == "connect":
         res = _adb_run(adb, ["connect", addr], timeout=15)

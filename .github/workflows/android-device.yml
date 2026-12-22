@@ -1,35 +1,21 @@
+# Manual-only: no GitHub runner carries the `android-phone` label, and the
+# owner's phone is connected to a local workstation (must never be registered
+# as a runner on a public repo). See docs/acceptance.md and
+# .agents/skills/mobile-test/SKILL.md for the workstation commands.
 name: Android device
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'android/**'
-      - '!android/app/src/test/**'
-      - '!android/kit/src/test/**'
-      - 'scripts/build-android-tailscale.sh'
-      - 'scripts/ci-android/**'
-      - 'scripts/ci-go/**'
-      - '.github/workflows/android-device.yml'
-  schedule:
-    - cron: '23 2 * * *'
   workflow_dispatch:
-  pull_request:
-    types: [opened, reopened, synchronize, labeled]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   build-apks:
-    if: >-
-      github.event_name != 'pull_request' ||
-      (github.event.pull_request.head.repo.full_name == github.repository &&
-       contains(github.event.pull_request.labels.*.name, 'device-test'))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
