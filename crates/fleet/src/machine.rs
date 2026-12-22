@@ -242,8 +242,9 @@ pub enum Step {
 #[must_use]
 pub fn in_step(desired_rev: u64, applied_rev: u64, reported: u64) -> Step {
     orbist_trace::skip!("Pure comparison of a device's installed revision");
-    if reported > desired_rev {
-        Step::Ahead(reported.saturating_add(1).min(MACHINE_BIT - 1))
+    let next = reported.saturating_add(1).min(MACHINE_BIT - 1);
+    if reported > desired_rev && next > desired_rev {
+        Step::Ahead(next)
     } else if reported < applied_rev {
         Step::Lost(reported)
     } else {
@@ -336,6 +337,7 @@ mod tests {
         assert_eq!(in_step(4, 2, 3), Step::InStep);
         assert_eq!(in_step(4, 4, 9), Step::Ahead(10));
         assert_eq!(in_step(4, 4, 0), Step::Lost(0));
+        assert_eq!(in_step(MACHINE_BIT - 1, 0, MACHINE_BIT), Step::InStep);
     }
 
     #[test]
@@ -394,10 +396,13 @@ mod proofs {
         let reported: u64 = kani::any();
         kani::assume(applied <= desired && desired < MACHINE_BIT);
         kani::cover!(reported > desired);
+        kani::cover!(desired == MACHINE_BIT - 1 && reported > desired);
         match in_step(desired, applied, reported) {
             Step::Ahead(next) => assert!(next > desired && next < MACHINE_BIT),
             Step::Lost(held) => assert!(held < applied),
-            Step::InStep => assert!(reported >= applied && reported <= desired),
+            Step::InStep => {
+                assert!(reported >= applied && (reported <= desired || desired == MACHINE_BIT - 1))
+            }
         }
     }
 }
