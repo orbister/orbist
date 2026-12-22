@@ -769,19 +769,13 @@ fn inspection_omits_private_payloads() {
     );
 }
 
-#[test]
-fn inspection_rebuilds_replies_from_allowed_fields() {
-    use orbist_protocol::{
-        CrewStatus, Role,
-        cloud::{HealthView, HistoryPage, Id, PowerChange},
-        local::{MemberHealth, MemberHealthView, StatusView},
-    };
-    let secret = "private-example";
-    let run = |task: &str| RunView {
+#[cfg(test)]
+fn inspection_run(task: &str, secret: &str) -> RunView {
+    RunView {
         steer_target: Some(secret.into()),
         steer_delivered: true,
         task: task.into(),
-        status: CrewStatus::Working,
+        status: orbist_protocol::CrewStatus::Working,
         detail: secret.into(),
         account: secret.into(),
         provider: secret.into(),
@@ -798,7 +792,18 @@ fn inspection_rebuilds_replies_from_allowed_fields() {
         stopped: true,
         has_checkpoint: true,
         pending_children: 3,
+    }
+}
+
+#[test]
+fn inspection_rebuilds_replies_from_allowed_fields() {
+    use orbist_protocol::{
+        CrewStatus, Role,
+        cloud::{HealthView, HistoryPage, Id, PowerChange},
+        local::{MemberHealth, MemberHealthView, StatusView},
     };
+    let secret = "private-example";
+    let run = |task| inspection_run(task, secret);
     let mut view = progress(7, vec![run("own"), run("sibling")]);
     view.workspace = secret.into();
     let own = LocalPeer::Managed(Some("own".into()));
