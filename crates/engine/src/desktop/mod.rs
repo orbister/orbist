@@ -26,9 +26,9 @@ pub use approvals::{
 };
 pub use cards::{pin_note, pinned_notes, project_cards, task_cards, unpin_note, upgrade_card};
 pub use catalog::{
-    Account, AccountChange, Listed, Rule, Runbook, Secret, Slot, accounts, change_account,
-    integrations, refresh_account_versions, remove_integration, remove_rule, remove_secret, rules,
-    runbooks, save_rule, save_rule_at, save_secret, secrets, slots,
+    Account, AccountChange, Listed, Rule, RulePlacement, Runbook, Secret, Slot, accounts,
+    change_account, integrations, refresh_account_versions, remove_integration, remove_rule,
+    remove_secret, rules, runbooks, save_rule, save_rule_at, save_secret, secrets, slots,
 };
 pub use checkpoints::{
     CaptureError, RecoveryView, capture_run, capture_runs, checkpoint_result, recovery_summary,
@@ -57,8 +57,11 @@ pub use records::{
 };
 pub use restore::restore_checkpoint;
 pub use runner::{
-    RuleEvent, RuleRun, RunnerError, declaration_matches, default_branch, next_run, next_runs,
-    note_run, pause_runner_rule, rule_paused, rule_runs, run_rules,
+    PinnedTargetState, RuleEvent, RulePlacementDecision, RulePlacementInput, RuleReason, RuleRun,
+    RuleSimulation, RuleWarning, RunnerError, decide_rule_placement, declaration_matches,
+    default_branch, next_run, next_runs, note_run, pause_runner_rule, resolve_default_time_zone,
+    retry_rule_run, rule_paused, rule_runs, rule_simulation, run_rules, simulate_rule,
+    system_time_zone, time_zone_offset_label, time_zone_options,
 };
 
 pub fn install_revision(

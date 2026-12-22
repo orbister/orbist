@@ -182,6 +182,70 @@ fn record_state(name: &str) -> State {
     state
 }
 
+fn automation_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Builds automation snapshots from editor actions");
+    if name == "settings-automation-new"
+        || name == "settings-automation-discard"
+        || name == "settings-automation-refused"
+    {
+        return Some(State {
+            workspace: FixtureWorkspace::every_state(),
+            prepare: Some(match name {
+                "settings-automation-discard" => |shell, window, cx| {
+                    shell.show_settings(SettingsTab::Automation, window, cx);
+                    shell.run_setting(&Intent::NewRuleDraft, window, cx);
+                    shell.run_setting(&Intent::SetRuleAuto(usize::MAX, false), window, cx);
+                    shell.run_setting(&Intent::BackFromRuleDraft, window, cx);
+                },
+                "settings-automation-refused" => |shell, window, cx| {
+                    shell.show_settings(SettingsTab::Automation, window, cx);
+                    shell.run_setting(&Intent::NewRuleDraft, window, cx);
+                    shell.run_setting(&Intent::SaveRuleDraft, window, cx);
+                },
+                _ => |shell, window, cx| {
+                    shell.show_settings(SettingsTab::Automation, window, cx);
+                    shell.run_setting(&Intent::NewRuleDraft, window, cx);
+                },
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    if name == "settings-automation-draft" || name == "settings-automation-draft-long" {
+        let long = name.ends_with("-long");
+        return Some(State {
+            workspace: if long {
+                let workspace = FixtureWorkspace::crowded();
+                let mut appearance = workspace.settings_data.appearance();
+                "Deutsch".clone_into(&mut appearance.language);
+                workspace.settings_data.set_appearance(appearance);
+                workspace
+            } else {
+                FixtureWorkspace::every_state()
+            },
+            prepare: Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Automation, window, cx);
+                shell.run_setting(&Intent::NewRuleDraft, window, cx);
+                shell.run_setting(&Intent::SetRuleAuto(usize::MAX, false), window, cx);
+                shell.run_setting(&Intent::SimulateRule(usize::MAX), window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    if name == "settings-automation-150" {
+        return Some(State {
+            workspace: FixtureWorkspace::every_state(),
+            prepare: Some(|shell, window, cx| {
+                shell.set_scale(crate::flows::Scale::Percent(150), window, cx);
+                shell.show_settings(SettingsTab::AutomationRule(4), window, cx);
+                shell.run_setting(&Intent::SetRuleAuto(4, false), window, cx);
+                shell.run_setting(&Intent::SimulateRule(4), window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
+    None
+}
+
 fn preview_skill(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>, german: bool) {
     orbist_trace::skip!("Prepares a static workflow preview for offscreen rendering");
     shell.show_settings(SettingsTab::Runbooks, window, cx);
@@ -303,6 +367,9 @@ fn settings_state(name: &str) -> Option<State> {
             }),
             ..open(Overlay::Settings)
         });
+    }
+    if let Some(state) = automation_state(name) {
+        return Some(state);
     }
     if matches!(
         name,

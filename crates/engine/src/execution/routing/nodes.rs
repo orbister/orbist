@@ -8,6 +8,20 @@ use super::{Blocked, Judge, Launch, Machine, PlacementReview, Station, review_pl
 
 struct Preview(Vec<Record>);
 
+pub(crate) fn account_preview(
+    home: &Coordinator,
+    account: &str,
+) -> Result<impl Durable, ReplicaError> {
+    orbist_trace::skip!(
+        "Snapshot only the selected profile's allowance and lease for read-only routing"
+    );
+    let mut records = Vec::new();
+    for prefix in ["lease/", "pool-account/", "quota/"] {
+        records.extend(home.lookup(Scope::Engine, &format!("{prefix}{account}"))?);
+    }
+    Ok(Preview(records))
+}
+
 impl Durable for Preview {
     fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
         orbist_trace::skip!("Read-only record listing for the preview journal");

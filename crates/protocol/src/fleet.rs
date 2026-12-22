@@ -88,6 +88,8 @@ pub struct Worker {
     pub name: String,
     pub mode: Participation,
     pub projects: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rule_agents: Vec<(u64, String, String)>,
     pub last_contact_ms: u64,
     pub observed_ms: u64,
     pub free_slots: u32,

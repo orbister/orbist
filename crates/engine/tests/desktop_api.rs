@@ -8,12 +8,13 @@ use std::path::PathBuf;
 
 use orbist_domain::{projects::ProjectId, tasks::TaskId};
 use orbist_engine::desktop::{
-    AccountChange, Author, Call, CostKind, Journal, Proposal, Rule, RuleEvent, Secret, Settings,
-    Turn, accounts, answer, approve_proposal, assign, change_account, decisions, dismiss_proposal,
-    identity_of, integrations, jobs, members, note_run, pause_runner_rule, pending_proposals,
-    projects, propose_runbook, record_decision, record_turn, remove_integration, remove_job,
-    remove_rule, remove_secret, rule_runs, rules, run_rules, runbooks, save_identity, save_project,
-    save_rule, save_secret, secrets, slots, spends, traces, turns, usage_by_day,
+    AccountChange, Author, Call, CostKind, Journal, Proposal, Rule, RuleEvent, RulePlacement,
+    Secret, Settings, Turn, accounts, answer, approve_proposal, assign, change_account, decisions,
+    dismiss_proposal, identity_of, integrations, jobs, members, note_run, pause_runner_rule,
+    pending_proposals, projects, propose_runbook, record_decision, record_turn, remove_integration,
+    remove_job, remove_rule, remove_secret, retry_rule_run, rule_runs, rules, run_rules, runbooks,
+    save_identity, save_project, save_rule, save_rule_at, save_secret, secrets, simulate_rule,
+    slots, spends, traces, turns, usage_by_day,
 };
 use orbist_engine::execution::{
     Authentication, Authority, Harness, Host, Lease, Method, Model, Probe, Request, Scrubber,
@@ -349,6 +350,8 @@ fn secrets_are_references_and_rules_survive_a_restart() {
         minutes: 5,
         zone: "UTC".into(),
         approved: None,
+        placement: RulePlacement::Auto,
+        fallback_to_auto: false,
     };
     let saved = save_rule(&mut engine, &rule).unwrap();
     save_rule(
@@ -587,6 +590,8 @@ fn approved_rules_run_on_time_and_on_events_once() {
         minutes: 8 * 60 + 30,
         zone: "Europe/Berlin".to_owned(),
         approved: approved.then(|| format!("When {when}, Do {name}")),
+        placement: RulePlacement::Auto,
+        fallback_to_auto: false,
     };
     let morning = save_rule(&mut engine, &rule("review", "every day at 08:30", true)).unwrap();
     let unsupported = rule(
@@ -602,6 +607,7 @@ fn approved_rules_run_on_time_and_on_events_once() {
         run_rules(engine, now, events)
             .unwrap()
             .into_iter()
+            .filter(|run| run.task.is_some())
             .map(|run| (run.rule, run.at))
             .collect::<Vec<_>>()
     };
@@ -631,7 +637,13 @@ fn approved_rules_run_on_time_and_on_events_once() {
     assert_eq!(ran(&mut engine, later, &written), [(reply, later)]);
     assert_eq!(ran(&mut engine, later + 1, &written), []);
 
-    assert_eq!(rule_runs(&engine, blocked).unwrap(), []);
+    let history = rule_runs(&engine, blocked).unwrap();
+    assert_eq!(history.len(), 3);
+    assert!(history.iter().all(|run| run.task.is_none()));
+    assert_eq!(
+        history[2].note,
+        simulate_rule(&engine, &unsupported, later).held_reason
+    );
     note_run(&mut engine, morning, first, "nothing landed").unwrap();
     let history: Vec<_> = rule_runs(&engine, morning)
         .unwrap()
@@ -648,6 +660,214 @@ fn approved_rules_run_on_time_and_on_events_once() {
                 true
             ),
         ]
+    );
+}
+
+#[test]
+fn save_rule_at_clears_approval_when_placement_or_fallback_changes() {
+    let path = scratch("desktop-rule-save-clears-approval");
+    let mut engine = home(&path);
+    let now = 1_767_571_200_000;
+    let base = Rule {
+        id: 0,
+        name: "Daily audit".to_owned(),
+        project: None,
+        when: "every day at 08:30".to_owned(),
+        what: "Audit repo".to_owned(),
+        only_if: String::new(),
+        minutes: 30,
+        zone: "UTC".to_owned(),
+        approved: Some("When every day at 08:30, Audit repo".to_owned()),
+        placement: RulePlacement::Auto,
+        fallback_to_auto: false,
+    };
+    let id = save_rule_at(&mut engine, &base, Some(now)).unwrap();
+    let saved = rules(&engine)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == id)
+        .unwrap();
+    assert!(saved.approved.is_some());
+
+    save_rule_at(&mut engine, &saved, Some(now)).unwrap();
+    let unchanged = rules(&engine)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == id)
+        .unwrap();
+    assert!(unchanged.approved.is_some());
+
+    let pinned = Rule {
+        placement: RulePlacement::Pinned {
+            device: "workstation".to_owned(),
+            harness: "codex".to_owned(),
+            account: Some("acct".to_owned()),
+            model: None,
+        },
+        ..unchanged
+    };
+    save_rule_at(&mut engine, &pinned, Some(now)).unwrap();
+    let after_pin = rules(&engine)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == id)
+        .unwrap();
+    assert!(
+        after_pin.approved.is_none(),
+        "changing rule placement must clear approval"
+    );
+
+    let reapproved = Rule {
+        approved: Some(after_pin.declared()),
+        ..after_pin
+    };
+    save_rule_at(&mut engine, &reapproved, Some(now)).unwrap();
+    let reapproved_saved = rules(&engine)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == id)
+        .unwrap();
+    assert!(reapproved_saved.approved.is_some());
+
+    let toggled_fallback = Rule {
+        fallback_to_auto: true,
+        ..reapproved_saved
+    };
+    save_rule_at(&mut engine, &toggled_fallback, Some(now)).unwrap();
+    let after_fallback = rules(&engine)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == id)
+        .unwrap();
+    assert!(
+        after_fallback.approved.is_none(),
+        "changing fallback_to_auto must clear approval"
+    );
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn simulate_rule_has_no_side_effects_and_pinned_removed_holds_without_firing() {
+    let path = scratch("desktop-rule-placement");
+    let mut engine = home(&path);
+    let monday = 1_767_571_200_000;
+    let pinned_rule = Rule {
+        id: 0,
+        name: "Nightly".to_owned(),
+        project: None,
+        when: "every day at 08:30".to_owned(),
+        what: "Audit repo".to_owned(),
+        only_if: String::new(),
+        minutes: 30,
+        zone: "UTC".to_owned(),
+        approved: Some("When every day at 08:30, Audit repo".to_owned()),
+        placement: RulePlacement::Pinned {
+            device: "missing-box".to_owned(),
+            harness: "codex".to_owned(),
+            account: None,
+            model: None,
+        },
+        fallback_to_auto: true,
+    };
+    let id = save_rule(&mut engine, &pinned_rule).unwrap();
+    let saved = rules(&engine)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == id)
+        .unwrap();
+
+    let sim = simulate_rule(&engine, &saved, monday);
+    assert!(sim.valid_schedule);
+    assert_eq!(sim.next_runs.len(), 3);
+    assert_eq!(
+        sim.held_reason.as_deref(),
+        Some("Pinned computer removed: choose another or switch to Auto")
+    );
+    assert_eq!(rule_runs(&engine, id).unwrap(), []);
+
+    let bad = Rule {
+        when: "every day at 99:99".to_owned(),
+        ..saved.clone()
+    };
+    let bad_sim = simulate_rule(&engine, &bad, monday);
+    assert!(!bad_sim.valid_schedule);
+    assert_eq!(bad_sim.next_runs, Vec::<String>::new());
+
+    let _ = run_rules(&mut engine, monday, &[]).unwrap();
+    let due_time = monday + 9 * 3_600_000;
+    let runs = run_rules(&mut engine, due_time, &[]).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0].task.is_none());
+    assert_eq!(
+        runs[0].note.as_deref(),
+        Some("Pinned computer removed: choose another or switch to Auto")
+    );
+
+    retry_rule_run(&mut engine, id, &runs[0].occurrence).unwrap();
+    assert_eq!(rule_runs(&engine, id).unwrap(), runs);
+    pause_runner_rule(&mut engine, id, true).unwrap();
+    assert!(
+        retry_rule_run(&mut engine, id, &runs[0].occurrence)
+            .unwrap_err()
+            .to_string()
+            .contains("paused")
+    );
+    pause_runner_rule(&mut engine, id, false).unwrap();
+    assert_eq!(run_rules(&mut engine, due_time + 1, &[]).unwrap(), []);
+    let tomorrow = due_time + 86_400_000;
+    assert!(rule_runs(&engine, id).unwrap()[0].missed);
+    let runs = run_rules(&mut engine, tomorrow, &[]).unwrap();
+    let [held] = runs.as_slice() else {
+        panic!("expected one held occurrence, got {runs:?}");
+    };
+    assert!(held.task.is_none());
+    assert_eq!(held.note, sim.held_reason);
+    let edited = Rule {
+        placement: RulePlacement::Auto,
+        ..saved
+    };
+    save_rule_at(&mut engine, &edited, Some(tomorrow)).unwrap();
+    let after_edit = rules(&engine)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == id)
+        .unwrap();
+    assert!(
+        after_edit.approved.is_none(),
+        "editing placement must clear approval"
+    );
+    assert!(
+        retry_rule_run(&mut engine, id, &held.occurrence)
+            .unwrap_err()
+            .to_string()
+            .contains("approval")
+    );
+    let approved = Rule {
+        approved: Some(after_edit.declared()),
+        ..after_edit
+    };
+    save_rule_at(&mut engine, &approved, Some(tomorrow)).unwrap();
+    let reloaded = rules(&engine)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == id)
+        .unwrap();
+    assert_eq!(reloaded.approved, Some(approved.declared()));
+    assert_eq!(run_rules(&mut engine, tomorrow + 1, &[]).unwrap(), []);
+    retry_rule_run(&mut engine, id, &held.occurrence).unwrap();
+    assert!(
+        rule_runs(&engine, id)
+            .unwrap()
+            .iter()
+            .all(|run| run.task.is_none()),
+        "retrying a discarded occurrence after re-approval must not start it"
+    );
+    let day_after = tomorrow + 86_400_000;
+    let started = run_rules(&mut engine, day_after, &[]).unwrap();
+    assert_eq!(started.len(), 1);
+    assert!(
+        started[0].task.is_some(),
+        "next scheduled run after re-approval must start"
     );
 }
 

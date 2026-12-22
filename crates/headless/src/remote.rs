@@ -366,7 +366,10 @@ fn local_context_request(request: &LocalRequest) -> bool {
     orbist_trace::skip!("Pure classification of local workspace and knowledge operations");
     matches!(
         request,
-        LocalRequest::CreateWorkspace { .. }
+        LocalRequest::EditRule { .. }
+            | LocalRequest::SimulateRule { .. }
+            | LocalRequest::RemoveRule { .. }
+            | LocalRequest::CreateWorkspace { .. }
             | LocalRequest::SwitchWorkspace { .. }
             | LocalRequest::AddRepository { .. }
             | LocalRequest::RemoveRepository { .. }
@@ -470,9 +473,7 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
             role.access() == Access::Work && key.choices().contains(value)
         }
         LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. } => true,
-        LocalRequest::EditRule { .. }
-        | LocalRequest::RemoveRule { .. }
-        | LocalRequest::Shutdown
+        LocalRequest::Shutdown
         | LocalRequest::ShutdownIfIdle { .. }
         | LocalRequest::ReadPermissions
         | LocalRequest::RevokeAlways { .. }
@@ -574,6 +575,9 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
 pub(crate) fn for_peer(view: &mut LocalView, caller: &Caller) {
     orbist_trace::skip!("Pure view redaction on every remote view");
     view.cloud = None;
+    for worker in &mut view.fleet.workers {
+        worker.rule_agents.clear();
+    }
     view.sign_ins.retain_mut(|login| {
         if !login
             .session

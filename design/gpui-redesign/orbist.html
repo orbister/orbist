@@ -939,7 +939,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     ["Work", "runbooks", "Skills", "history", "Reusable guidance and workflows your first mate follows. Runbooks now live here.", [
       ["Skills", [["Rigor levels", "View · Make your own", "On"], ["Delivery judgment", "View · Make your own", "On"], ["New skill", "Edit, Validate, Preview steps (dry run only)", "Open folder"]]]]],
     ["Work", "automation", "Automation", "pulse", "Work your first mate starts on its own.", [
-      ["Automations", [["Nightly dependency check", "Every night", "Active"], ["Weekly summary", "Every Monday", "Paused"], ["Heavy tasks", "Allowed commands · hook outcome", "Host load"], ["Registered processes", "Command and start time", "Check"]]],
+      ["Upcoming & failed", [["Nightly dependency check", "Next: tomorrow 02:00 UTC · Auto", "Active"], ["Weekly summary", "Paused · Pinned to studio (codex)", "Paused"]]],
+      ["Automations", [["<button id=rule-new>New automation</button>", "", "<kbd>N</kbd>"], ["Heavy tasks", "Allowed commands · hook outcome", "Host load"], ["Registered processes", "Command and start time", "Check"]]],
       ["Inbox", [["east · Issue", "Fix checkout", "Awaiting triage"], ["west · Pull request", "Update dependencies", "Refused · no active approved intake rule"]]]]],
     ["Intelligence", "models", "Models and routing", "pulse", "System 1 uses smaller models and local rules to reduce token use. Provider calls may incur costs.", $("system1")],
     ["Connections", "integrations", "Integrations", "switch", "What Orbist can reach, and what it may do there.", [
@@ -1276,6 +1277,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <div id="account-edit" hidden><select aria-label="Account setting" id="account-setting">${["Rename","Use on","Bind first mate","Bind crewmate","Share account","Model slot","Token price","Spending budget","Reserve for interactive","Concurrency cap","Cooldown","Pause","Resume","Disconnect"].map(name => `<option>${name}</option>`).join("")}</select>
       <input id="account-value" aria-label="Setting value"><button id="account-save">Save</button><button id="account-cancel">Cancel</button></div>
       <div role="status" id="account-status">Preview only · Never enter a real key</div>`) + html;
+    if (id === "automation") html += `<form id="rule-editor" hidden>
+      <label class="list-row">Name <input name="title" required></label>
+      <label class="list-row">When <input name="when" value="every day at 09:00"> UTC</label>
+      <label class="list-row">What happens <input name="action"></label>
+      <label class="list-row"><input name="auto" type="checkbox" checked> Auto (let Orbist decide)</label>
+      <fieldset hidden><label>Computer <select name="computer"><option>studio</option><option>laptop</option></select></label>
+        <label>Agent <select name="agent"><option>Codex</option></select></label>
+        <label><input type="checkbox" name="fallback"> Use project placement if unavailable</label></fieldset>
+      <button type="button" id="rule-back">Back</button><button type="button" id="rule-simulate">Simulate</button>
+      <button id="rule-save">Save draft</button><button type="button" id="rule-transition" hidden>Turn on</button><p role="status" id="rule-result"></p></form>`;
     if (id === "automation") html += panel("Schedule preview", `<div class="list-row"><span class="grow">Example · every day at 08:30 · UTC</span><button id="automation-preview" type="button">Preview</button></div><p id="automation-preview-result" role="status">Sample only · No work will run.</p>`);
     if (id === "secrets") html = panel("Secrets", `
       <div class="list-row"><span class="grow">EXAMPLE_KEY · Available · used by a sample task</span><button id="secret-end">End access</button></div>
@@ -1398,6 +1409,56 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       update();
     }
     if (id === "automation") {
+      const form = $("rule-editor"), fields = form.elements, result = $("rule-result");
+      const transition = $("rule-transition");
+      let dirty = false, saved = "";
+      const showRule = state => {
+        saved = fields.namedItem("title").value + " · " + state + " · " + target();
+        result.textContent = saved;
+        transition.textContent = state === "On" ? "Pause" : state === "Paused" ? "Resume" : "Turn on";
+        transition.hidden = false;
+      };
+      $("rule-new").onclick = () => {
+        form.hidden = false;
+        $("rule-new").disabled = true;
+        fields.namedItem("title").focus();
+      };
+      form.oninput = () => {
+        dirty = true;
+        transition.hidden = true;
+        $("rule-save").disabled = false;
+        result.textContent = "";
+      };
+      fields.auto.onchange = () => { form.querySelector("fieldset").hidden = fields.auto.checked; };
+      fields.computer.onchange = () => {
+        fields.agent.replaceChildren(new Option(fields.computer.value === "studio" ? "Codex" : "Claude"));
+      };
+      const target = () => fields.auto.checked ? "Auto" : fields.computer.value + " · " + fields.agent.value;
+      $("rule-simulate").onclick = () => {
+        result.textContent = "Sample · " + fields.when.value + " UTC · " + target() + " · Approval required · No work will run.";
+      };
+      form.onsubmit = event => {
+        event.preventDefault();
+        if (saved && !dirty) return;
+        dirty = false;
+        $("rule-save").disabled = true;
+        showRule("Draft");
+      };
+      transition.onclick = () => {
+        if (transition.textContent === "Turn on" && !confirm("When " + fields.when.value + ", " + fields.action.value)) return;
+        showRule(transition.textContent === "Pause" ? "Paused" : "On");
+      };
+      $("rule-back").onclick = () => {
+        if (dirty && !confirm("Discard draft?")) return;
+        if (saved) $("rule-new").closest(".list-row").after(Object.assign(document.createElement("p"), {textContent: saved}));
+        form.reset();
+        form.hidden = form.querySelector("fieldset").hidden = transition.hidden = true;
+        fields.computer.onchange();
+        saved = "";
+        dirty = $("rule-new").disabled = $("rule-save").disabled = false;
+        result.textContent = "";
+        $("rule-new").focus();
+      };
       $("automation-preview").onclick = () => {
         $("automation-preview-result").textContent = "Sample · Next: 2025-01-01 08:30 UTC, 2025-01-02 08:30 UTC, 2025-01-03 08:30 UTC · No work will run.";
       };
@@ -3021,6 +3082,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   $("open-switcher").setAttribute("aria-label", "Switch first mate " + keyPrefix + ".");
   document.addEventListener("keydown", event => {
     if (event.defaultPrevented || event.isComposing) return;
+    if (inSettings && settingsPage === "automation" && !overlay.open && $("rule-editor")) {
+      if (event.key === "Escape" && !$("rule-editor").hidden) {
+        event.preventDefault();
+        $("rule-back").click();
+        return;
+      }
+      if (event.key.toLowerCase() === "n" && !event.ctrlKey && !event.metaKey && !event.altKey &&
+          !event.target.closest("input, textarea, select")) $("rule-new").click();
+    }
     if (event.altKey && event.code === "KeyR" && serviceState === "fallback") {
       event.preventDefault();
       retryService();

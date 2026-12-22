@@ -1141,6 +1141,39 @@ impl Service {
         }
     }
 
+    fn replay_key(
+        &mut self,
+        home: &mut Coordinator,
+        request: LocalRequest,
+        existing: &Record,
+        draft: bool,
+        digest: Option<&str>,
+    ) -> LocalReply {
+        orbist_trace::skip!("Keyed request replay returns only the saved result");
+        let Some(digest) = digest else {
+            return LocalReply::Done;
+        };
+        if draft
+            && existing.value["digest"].as_str() == Some(digest)
+            && let Some(id) = existing.value["rule"].as_u64()
+        {
+            return LocalReply::Output(serde_json::json!({"id": id}));
+        }
+        match existing.value.as_str() {
+            Some(held) if held == digest => LocalReply::Done,
+            None if existing.value.is_null() => match request {
+                LocalRequest::Submit(Command::Ask {
+                    request: ref req_id,
+                    ..
+                }) if matches!(work::receipt_exists(home, PRINCIPAL, req_id), Ok(true)) => {
+                    self.answer(home, request)
+                }
+                _ => refused(&"this key already names another request"),
+            },
+            Some(_) | None => refused(&"this key already names another request"),
+        }
+    }
+
     pub(crate) fn once(
         &mut self,
         home: &mut Coordinator,
@@ -1176,7 +1209,15 @@ impl Service {
         {
             return steering::deliver(home, &self.batch, key, task, target, message);
         }
-        let digest = if caller.is_some() {
+        let draft = caller.is_none()
+            && matches!(
+                request,
+                LocalRequest::EditRule {
+                    edit: orbist_protocol::RuleEdit::CreateDraft { .. },
+                    ..
+                }
+            );
+        let digest = if caller.is_some() || draft {
             let Ok(encoded) = serde_json::to_vec(&request) else {
                 return refused(&"the request could not be encoded");
             };
@@ -1196,22 +1237,7 @@ impl Service {
             Err(error) => return refused(&error),
         };
         if let Some(existing) = applied.iter().find(|record| record.key == key) {
-            let Some(digest) = digest.as_deref() else {
-                return LocalReply::Done;
-            };
-            return match existing.value.as_str() {
-                Some(held) if held == digest => LocalReply::Done,
-                None if existing.value.is_null() => match request {
-                    LocalRequest::Submit(Command::Ask {
-                        request: ref req_id,
-                        ..
-                    }) if matches!(work::receipt_exists(home, PRINCIPAL, req_id), Ok(true)) => {
-                        self.answer(home, request)
-                    }
-                    _ => refused(&"this key already names another request"),
-                },
-                Some(_) | None => refused(&"this key already names another request"),
-            };
+            return self.replay_key(home, request, existing, draft, digest.as_deref());
         }
         let (reply, mut changes) = self.staged_answer(home, request, caller);
         crash_point();
@@ -1232,7 +1258,12 @@ impl Service {
                 scope: Scope::Engine,
                 key,
                 updated_at: next,
-                value: digest.map_or(Value::Null, Value::String),
+                value: match &reply {
+                    LocalReply::Output(value) if draft => {
+                        serde_json::json!({"digest":digest, "rule":value["id"]})
+                    }
+                    _ => digest.map_or(Value::Null, Value::String),
+                },
             }));
         }
         match home.commit_with(None, &changes) {

@@ -474,7 +474,7 @@ height = 1720
 [[state]]
 name = "settings-automation"
 width = 1280
-height = 880
+height = 1640
 design = "Settings"
 
 [[state.board]]
@@ -485,7 +485,7 @@ height = 880
 [[state]]
 name = "settings-automation-rule"
 width = 1280
-height = 940
+height = 1200
 design = "Settings"
 
 [[state.board]]
@@ -855,6 +855,72 @@ width = 1440
 height = 900
 props = {showKey=false}
 state = {sel=""}
+
+[[state]]
+name = "settings-automation-draft"
+width = 1280
+height = 1200
+design = "Settings"
+
+[[state.board]]
+file = "Set-AutomationRule.dc.html"
+width = 1280
+height = 940
+
+[[state]]
+name = "settings-automation-draft-long"
+width = 1280
+height = 1450
+design = "Settings"
+
+[[state.board]]
+file = "Set-AutomationRule.dc.html"
+width = 1280
+height = 940
+
+[[state]]
+name = "settings-automation-150"
+width = 1280
+height = 2150
+design = "Settings"
+
+[[state.board]]
+file = "Set-AutomationRule.dc.html"
+width = 1280
+height = 940
+
+[[state]]
+name = "settings-automation-new"
+width = 1280
+height = 1080
+design = "Settings"
+
+[[state.board]]
+file = "Set-AutomationRule.dc.html"
+width = 1280
+height = 940
+
+[[state]]
+name = "settings-automation-discard"
+width = 1280
+height = 1080
+design = "Settings"
+
+[[state.board]]
+file = "Set-AutomationRule.dc.html"
+width = 1280
+height = 940
+
+[[state]]
+name = "settings-automation-refused"
+width = 1280
+height = 1080
+design = "Settings"
+
+[[state.board]]
+file = "Set-AutomationRule.dc.html"
+width = 1280
+height = 940
 
 [[state]]
 name = "settings-skills-preview"

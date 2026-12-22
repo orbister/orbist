@@ -141,6 +141,7 @@ class JourneyDefinitionsTest(unittest.TestCase):
             "worker-remote-key": "B" * 44 + "\n",
             "start-coordinator-with-offer": "offer c3 tok_j07_abc\nlistening 172.18.0.2:14060\n",
             "add-project-on-coordinator": "PROJECT_ID=1\n",
+            "declare-worker-rule": "RULE_CLOCK=09:17\n",
         }
         for step in j07_def["steps"]:
             if step["action"] != "exec":
@@ -215,6 +216,50 @@ class JourneyDefinitionsTest(unittest.TestCase):
 
 
 class ProbeJ07Tests(unittest.TestCase):
+    def test_rule_bytes_and_default_branch_match_on_both_hosts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            heads = []
+            for host in ("worker", "home"):
+                repo = Path(tmp) / host
+                j07.init_deterministic_repo(repo)
+                declared = j07.declare_rule(str(repo), "09:17")
+                self.assertEqual(declared, "When every day at 09:17, Run the scheduled J07 check")
+                self.assertEqual(subprocess.check_output(
+                    ["git", "show", "main:.orbist/rules/1.txt"], cwd=repo
+                ), declared.encode())
+                heads.append(subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo))
+            self.assertEqual(heads[0], heads[1])
+
+    def test_pinned_rule_uses_the_advertised_worker_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            j07.init_deterministic_repo(repo)
+            worker = {"id": "node", "name": "c3", "rule_agents": [[1, "claude", "system-claude"]]}
+            attempts = [{"id": {"task_id": "old"}}]
+
+            def handler(req: dict[str, Any]) -> dict[str, Any]:
+                if req["type"] == "view":
+                    return {"type": "view", "body": {"fleet": {"workers": [worker], "attempts": attempts}}}
+                if req["type"] == "edit_rule":
+                    if req["body"]["edit"]["type"] == "create_draft":
+                        return {"type": "output", "body": {"id": 1}}
+                    attempts.append({
+                        "id": {"task_id": "new"}, "project": 1, "worker": "node",
+                        "state": "Completed", "started": {"driver": "claude"},
+                    })
+                return {"type": "done"}
+
+            server = FakeWireServer(Path(tmp), handler)
+            server.start()
+            try:
+                self.assertEqual(j07.run_pinned_rule(tmp, str(repo), "1", "c3", "09:17"), 0)
+            finally:
+                server.stop()
+            self.assertEqual(server.requests[1]["body"]["placement"], "here")
+            pin = server.requests[2]["body"]["edit"]["body"]
+            self.assertEqual((pin["device"], pin["harness"], pin["account"]), ("node", "claude", "system-claude"))
+            self.assertEqual(server.requests[3]["body"]["edit"]["body"], (repo / ".orbist/rules/1.txt").read_text())
+
     def test_deterministic_repos_match_root_commit_and_fake_worker_harness(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

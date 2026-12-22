@@ -83,6 +83,9 @@ struct PhoneAutomationView: View {
             HStack(alignment: .center, spacing: PhoneTheme.space3) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(rule.when).foregroundStyle(PhoneTheme.secondary)
+                    if let target = settings.automationPlacement(rule.id) {
+                        Text(target).foregroundStyle(PhoneTheme.secondary)
+                    }
                     next(rule.next)
                 }
                 .font(PhoneFont.caption).fixedSize(horizontal: false, vertical: true)

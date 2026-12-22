@@ -311,6 +311,8 @@ fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
                 minutes: 5,
                 zone: "UTC".into(),
                 approved: None,
+                placement: desktop::RulePlacement::Auto,
+                fallback_to_auto: false,
             },
         )
         .expect("a rule");

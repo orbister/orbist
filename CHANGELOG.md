@@ -32,6 +32,7 @@
 
 #### Features
 
+- **Automation unsaved drafts, placement and dry-run simulation** — `New automation` (`N`) opens an unsaved draft editor with Name focused and discard confirmation. Rules support `Auto` vs `Pinned` computer/agent placement with optional fallback to the project target or Auto (reusing `fleet::place` and enforcing rule pin → project pin → Auto precedence, Pause holds, Explicit-only pins, and removed-computer holds). Automation leads with upcoming & failed runs, warns on invalid schedules, simulates rules without side effects, and lets you retry held occurrences without losing their history. Only the latest waiting occurrence can start on reconnect. Phones show the selected target.
 - **Skills replace Runbooks with safe dry-run previews** — Runbooks migrate once into skills preserving enabled states (keeping legacy records readable for older peers). View, copy (with duplicate notice instead of a role refusal), create, edit, delete, validate, dry-run preview steps without side effects, and open the skills folder without needing a connected account.
 - **Project readiness validation** — Settings → Projects shows readiness inline, validates folder/repository/account/cap/computer health with one-click recovery actions, and isolates unsaved drafts per project.
 - **Preview and restore appearance defaults** — Settings → Appearance expands the live preview and adds a reversible Restore defaults button that keeps language and sound settings intact. (#296)

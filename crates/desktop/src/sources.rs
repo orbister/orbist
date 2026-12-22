@@ -1237,6 +1237,7 @@ pub trait RunbookSource {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rule {
+    pub project_id: Option<u64>,
     pub name: String,
     pub project: String,
     pub when: String,
@@ -1248,9 +1249,26 @@ pub struct Rule {
     pub icon: &'static str,
     pub minutes: u16,
     pub zone: String,
+    pub placement: orbist_engine::desktop::RulePlacement,
+    pub fallback_to_auto: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuleHistoryEntry {
+    pub missed: bool,
+    pub retryable: bool,
+    pub occurrence: String,
+    pub day: String,
+    pub note: String,
+    pub failed: bool,
+    pub reason: Option<orbist_engine::desktop::RuleReason>,
 }
 
 impl Rule {
+    pub(crate) const CHANGED: &str = "Changed, approve again";
+    pub(crate) const AUTO_SUMMARY: &str = "Auto (Orbist decides)";
+    pub(crate) const PIN_PREFIX: &str = "Pinned to ";
+
     #[must_use]
     pub fn declared(&self) -> String {
         sentence(&self.when, &self.what, &self.only_if)
@@ -1258,12 +1276,19 @@ impl Rule {
 
     #[must_use]
     pub fn state(&self) -> &'static str {
+        orbist_trace::skip!("Approval determines whether a pause applies");
         match &self.approved {
-            _ if self.paused => "Paused",
-            Some(text) if *text == self.declared() => "On",
-            Some(_) => "Changed, approve again",
             None => "Draft",
+            Some(text) if *text != self.declared() => Self::CHANGED,
+            Some(_) if self.paused => "Paused",
+            Some(_) => "On",
         }
+    }
+
+    #[must_use]
+    pub(crate) fn can_turn_on(&self) -> bool {
+        orbist_trace::skip!("Only drafts and changed rules need exact-text approval");
+        matches!(self.state(), "Draft" | Self::CHANGED)
     }
 
     #[must_use]
@@ -1293,6 +1318,8 @@ pub fn sentence(when: &str, what: &str, only_if: &str) -> String {
     }
 }
 
+pub type RuleDevice = (String, String, Vec<(String, Option<String>)>);
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuleDraft {
     pub when: String,
@@ -1305,7 +1332,7 @@ pub struct RuleDraft {
 pub enum RuleChoice {
     Frequency(String),
     Zone(String),
-    Project(String),
+    Project(u64, String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1339,10 +1366,165 @@ pub const FREQUENCIES: [&str; 5] = [
     "issue",
     "pull_request",
 ];
-pub const ZONES: [&str; 3] = ["Europe/Berlin", "UTC", "America/New_York"];
 
-pub trait AutomationSource {
+pub trait AutomationSource: DeviceSource {
+    fn system_time_zone(&self) -> (String, bool) {
+        orbist_trace::skip!("Read this computer's IANA time zone via the engine");
+        orbist_engine::desktop::system_time_zone()
+    }
     fn create_rule(&self);
+    #[allow(clippy::too_many_arguments)]
+    fn create_rule_draft(
+        &self,
+        _request_id: &str,
+        _name: &str,
+        _project: Option<u64>,
+        _draft: &RuleDraft,
+        _zone: &str,
+        _placement: &orbist_engine::desktop::RulePlacement,
+        _fallback_to_auto: bool,
+    ) -> Result<usize, String> {
+        orbist_trace::skip!("Default draft creation delegates to create_rule");
+        self.create_rule();
+        Ok(self.rules().len().saturating_sub(1))
+    }
+    fn set_rule_placement(
+        &self,
+        _rule: usize,
+        _placement: &orbist_engine::desktop::RulePlacement,
+        _fallback_to_auto: bool,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("Default automation source stores no rule placement");
+        Ok(())
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn simulate_rule(
+        &self,
+        _rule: Option<usize>,
+        when: &str,
+        what: &str,
+        only_if: &str,
+        zone: &str,
+        project: Option<u64>,
+        placement: &orbist_engine::desktop::RulePlacement,
+        fallback_to_auto: bool,
+    ) -> orbist_engine::desktop::RuleSimulation {
+        use orbist_engine::desktop::{
+            PinnedTargetState as State, RulePlacement, RulePlacementInput, decide_rule_placement,
+            rule_simulation,
+        };
+        orbist_trace::skip!("Pure fixture simulation with zero side effects");
+        let temp = orbist_engine::desktop::Rule {
+            id: 0,
+            name: "Draft".to_owned(),
+            project,
+            when: when.to_owned(),
+            what: what.to_owned(),
+            only_if: only_if.to_owned(),
+            minutes: 30,
+            zone: zone.to_owned(),
+            approved: None,
+            placement: placement.clone(),
+            fallback_to_auto,
+        };
+        let fleet = self.fleet();
+        let project_pinned = fleet.projects.iter().any(|p| {
+            Some(p.id) == project && p.placement != orbist_protocol::fleet::Placement::Auto
+        });
+        let target_state = match placement {
+            RulePlacement::Auto => State::Ready,
+            RulePlacement::Pinned { device, .. } => {
+                match fleet.workers.iter().find(|w| &w.id.0 == device) {
+                    None => State::Removed,
+                    Some(worker)
+                        if worker.mode == orbist_protocol::fleet::Participation::Paused =>
+                    {
+                        State::Paused
+                    }
+                    Some(worker) if worker.reason.as_deref() == Some("offline") => State::Offline,
+                    Some(worker) if worker.reason.as_deref() == Some("quota") => State::OutOfQuota,
+                    Some(worker) if worker.free_slots == 0 => State::Workload,
+                    Some(_) if !self.rule_pin_fits(project, placement) => State::Unavailable,
+                    Some(_) => State::Ready,
+                }
+            }
+        };
+        let decision = decide_rule_placement(&RulePlacementInput {
+            rule_placement: placement,
+            fallback_to_auto,
+            project_pinned,
+            target_state,
+        });
+        rule_simulation(&temp, fleet_time(), decision, true)
+    }
+    fn retry_run(&self, _rule: usize, _occurrence: &str) -> Result<(), String> {
+        orbist_trace::skip!("Default automation source cannot retry runs");
+        Ok(())
+    }
+    fn rule_history_entries(&self, rule: usize) -> Vec<RuleHistoryEntry> {
+        orbist_trace::skip!("Default projection of history tuples");
+        self.history(rule)
+            .into_iter()
+            .enumerate()
+            .map(|(i, (day, note))| {
+                let lower = note.to_ascii_lowercase();
+                RuleHistoryEntry {
+                    missed: false,
+                    retryable: lower.contains("wait")
+                        || lower.contains("removed")
+                        || lower.contains("held"),
+                    occurrence: format!("run-{i}"),
+                    day,
+                    failed: lower.contains("fail"),
+                    reason: orbist_engine::desktop::RuleReason::parse_legacy(&note),
+                    note,
+                }
+            })
+            .collect()
+    }
+    fn available_rule_devices(&self, project: Option<u64>) -> Vec<crate::sources::RuleDevice> {
+        orbist_trace::skip!("Lists advertised worker agents for the rule project");
+        let Some(project) = project else {
+            return Vec::new();
+        };
+        self.fleet()
+            .workers
+            .into_iter()
+            .filter_map(|w| {
+                let agents: Vec<_> = w
+                    .rule_agents
+                    .into_iter()
+                    .filter(|(id, _, _)| *id == project)
+                    .map(|(_, driver, account)| (driver, Some(account)))
+                    .collect();
+                (!agents.is_empty()).then_some((w.id.0, w.name, agents))
+            })
+            .collect()
+    }
+    fn rule_pin_fits(
+        &self,
+        project: Option<u64>,
+        pin: &orbist_engine::desktop::RulePlacement,
+    ) -> bool {
+        orbist_trace::skip!("Read advertised profiles for the chosen project");
+        let orbist_engine::desktop::RulePlacement::Pinned {
+            device,
+            harness,
+            account,
+            ..
+        } = pin
+        else {
+            return true;
+        };
+        self.available_rule_devices(project)
+            .iter()
+            .any(|(node, _, agents)| {
+                node == device
+                    && agents.iter().any(|(driver, login)| {
+                        driver == harness && (account.is_none() || account == login)
+                    })
+            })
+    }
     fn pause_rule(&self, index: usize, paused: bool);
     fn all_paused(&self) -> bool {
         orbist_trace::skip!("Read fixture pause state");

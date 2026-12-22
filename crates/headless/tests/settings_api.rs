@@ -74,6 +74,57 @@ fn no_request_writes_a_named_record() {
 }
 
 #[test]
+fn draft_retry_returns_original_id_after_restart_and_invalid_pins_are_refused() {
+    let dir = scratch("settings-rule-keyed");
+    let bin = agent(&dir, "exit 0");
+    let state = dir.join("home");
+    let create = |harness, model| LocalRequest::EditRule {
+        rule: 0,
+        edit: orbist_protocol::RuleEdit::CreateDraft {
+            name: "Daily".into(),
+            project: None,
+            when: "every day at 09:00".into(),
+            what: "Summarize".into(),
+            only_if: String::new(),
+            minutes: 30,
+            zone: "UTC".into(),
+            device: Some("worker".into()),
+            harness,
+            account: None,
+            model,
+            fallback_to_auto: false,
+        },
+    };
+    let request = LocalRequest::Keyed {
+        key: "draft-1".into(),
+        request: Box::new(create(Some("codex".into()), None)),
+    };
+    let original = {
+        let (_home, _) = coordinator(&state, &bin, &[]);
+        let mut client = Client::connect(&state);
+        assert!(matches!(
+            client.call(&create(None, None)),
+            LocalReply::Refused { .. }
+        ));
+        assert!(matches!(
+            client.call(&create(Some("codex".into()), Some("model".into()))),
+            LocalReply::Refused { .. }
+        ));
+        let reply = client.call(&request);
+        assert_eq!(reply, LocalReply::Output(json!({"id": 1})));
+        assert_eq!(client.call(&request), reply);
+        reply
+    };
+    let (_home, _) = coordinator(&state, &bin, &[]);
+    let mut client = Client::connect(&state);
+    assert_eq!(client.call(&request), original);
+    assert_eq!(
+        client.call(&create(Some("codex".into()), None)),
+        LocalReply::Output(json!({"id": 2}))
+    );
+}
+
+#[test]
 fn a_keyed_request_applies_once_however_often_it_is_sent() {
     let dir = scratch("settings-keyed");
     let bin = agent(&dir, "exit 0");

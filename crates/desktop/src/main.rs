@@ -127,6 +127,10 @@ fn run_window(home: Rc<Home>) {
                 let (post, clicked) = announce::notifier();
                 shell.watch_notices(orbist_desktop::audio::chime, post, clicked, window, cx);
             });
+            let guarded = shell.clone();
+            window.on_window_should_close(cx, move |window, cx| {
+                guarded.update(cx, |shell, cx| shell.request_quit(window, cx))
+            });
             cx.new(|cx| Root::new(shell, window, cx))
         });
         match tray(&automation) {

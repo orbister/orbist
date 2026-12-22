@@ -344,6 +344,8 @@ fn rule_approval_requires_exact_bytes() {
         minutes: 5,
         zone: "UTC".into(),
         approved: None,
+        placement: orbist_engine::desktop::RulePlacement::Auto,
+        fallback_to_auto: false,
     };
     let text = rule.declared();
     rule.approved = Some(text.clone());

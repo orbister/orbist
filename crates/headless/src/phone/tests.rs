@@ -2519,6 +2519,8 @@ async fn advertised_phone_channels_check_grants_and_pause_durably() {
                     minutes: 60,
                     zone: "UTC".into(),
                     approved: None,
+                    placement: desktop::RulePlacement::Auto,
+                    fallback_to_auto: false,
                 },
             )
             .unwrap();
@@ -2555,6 +2557,8 @@ async fn advertised_phone_channels_check_grants_and_pause_durably() {
     );
     let rules = invoke(&mut ws, 9, "inf:automation:list", json!([])).await;
     assert_eq!(rules["value"]["rules"][0]["name"], "Morning");
+    assert_eq!(rules["value"]["rules"][0]["placement"]["kind"], "auto");
+    assert_eq!(rules["value"]["rules"][0]["fallbackToAuto"], false);
     assert!(!rules.to_string().contains("private"));
     for id in [5, 6] {
         assert_eq!(
