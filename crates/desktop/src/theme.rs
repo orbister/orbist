@@ -3,9 +3,10 @@ use std::cell::Cell;
 use gpui::{Hsla, rgb, rgba};
 
 use crate::sources::THEMES;
+use crate::themes::{DARK_PALETTE, LIGHT_PALETTE, Palette, built_in_palette, resolve_built_in};
 
 thread_local! {
-    static LIGHT: Cell<bool> = const { Cell::new(false) };
+    static ACTIVE: Cell<Palette> = const { Cell::new(DARK_PALETTE) };
     static LOOK: Cell<Look> = const { Cell::new(Look { app: 0, reading: 0, code: 0, style: 0 }) };
 }
 
@@ -18,11 +19,13 @@ pub struct Look {
 }
 
 pub fn set_look(look: Look) {
+    orbist_trace::skip!("Updates thread-local look tokens");
     LOOK.set(look);
 }
 
 #[must_use]
 pub fn sans() -> &'static str {
+    orbist_trace::skip!("Reads selected app font family");
     match LOOK.get().app {
         0 => "Space Grotesk",
         _ => ".SystemUIFont",
@@ -31,6 +34,7 @@ pub fn sans() -> &'static str {
 
 #[must_use]
 pub fn reading() -> &'static str {
+    orbist_trace::skip!("Reads selected reading font family");
     match LOOK.get().reading {
         1 => "Source Serif 4",
         2 => ".SystemUIFont",
@@ -40,6 +44,7 @@ pub fn reading() -> &'static str {
 
 #[must_use]
 pub fn mono() -> &'static str {
+    orbist_trace::skip!("Reads selected code font family");
     match LOOK.get().code {
         0 => "JetBrains Mono",
         1 => "Fira Code",
@@ -47,84 +52,129 @@ pub fn mono() -> &'static str {
     }
 }
 
+fn shift_rgb(color: u32, delta: i8) -> u32 {
+    orbist_trace::skip!("Pure subtle brightness shift for ambient window style");
+    let [_, r, g, b] = color.to_be_bytes();
+    u32::from_be_bytes([
+        0,
+        r.saturating_add_signed(delta),
+        g.saturating_add_signed(delta),
+        b.saturating_add_signed(delta),
+    ])
+}
+
 #[must_use]
 pub fn void() -> Hsla {
-    let tint = match LOOK.get().style {
-        1 => 0x0002_0308,
-        2 => 0x0007_0d16,
-        _ => 0x0005_070d,
+    orbist_trace::skip!("Reads active theme background token with ambient style tint");
+    let palette = ACTIVE.get();
+    if palette.light {
+        return rgb(palette.void).into();
+    }
+    let tint = match (palette.void == DARK_PALETTE.void, LOOK.get().style) {
+        (true, 1) => 0x0002_0308,
+        (true, 2) => 0x0007_0d16,
+        (false, 1) => shift_rgb(palette.void, -4),
+        (false, 2) => shift_rgb(palette.void, 5),
+        _ => palette.void,
     };
-    rgb(if is_light() { 0x00f2_f5fb } else { tint }).into()
+    rgb(tint).into()
 }
 
 pub const SYSTEM: usize = THEMES.len() - 1;
 
+pub fn set_palette(palette: Palette) {
+    orbist_trace::skip!("Applies full color palette to thread-local theme state");
+    ACTIVE.set(palette);
+}
+
+#[must_use]
+pub fn active_palette() -> Palette {
+    orbist_trace::skip!("Reads currently applied color palette");
+    ACTIVE.get()
+}
+
+pub fn set_theme(theme: usize, system_light: bool) {
+    orbist_trace::skip!("Selects built-in palette by index");
+    ACTIVE.set(resolve_built_in(theme, system_light));
+}
+
 pub fn set_light(light: bool) {
-    LIGHT.set(light);
+    orbist_trace::skip!("Switches between built-in Dark and Light palettes");
+    ACTIVE.set(if light { LIGHT_PALETTE } else { DARK_PALETTE });
 }
 
 #[must_use]
 pub fn is_light() -> bool {
-    LIGHT.get()
+    orbist_trace::skip!("Reads light flag of active palette");
+    ACTIVE.get().light
 }
 
 #[must_use]
 pub fn light_for(theme: usize, system_light: bool) -> bool {
-    theme == 1 || theme == SYSTEM && system_light
+    orbist_trace::skip!("Resolves light flag for a built-in theme index");
+    resolve_built_in(theme, system_light).light
+}
+
+#[must_use]
+pub fn swatches(index: usize) -> Option<(u32, u32)> {
+    orbist_trace::skip!("Reads tile swatch colors straight from the palette table");
+    built_in_palette(index).map(|palette| (palette.void, palette.accent))
 }
 
 macro_rules! tokens {
-    ($($name:ident = $dark:literal / $light:literal),* $(,)?) => {
+    ($($name:ident),* $(,)?) => {
         $(
             #[must_use]
             pub fn $name() -> Hsla {
-                rgb(if is_light() { $light } else { $dark }).into()
+                orbist_trace::skip!("Reads active RGB theme token");
+                rgb(ACTIVE.get().$name).into()
             }
         )*
     };
 }
 
 macro_rules! veils {
-    ($($name:ident = $dark:literal / $light:literal),* $(,)?) => {
+    ($($name:ident),* $(,)?) => {
         $(
             #[must_use]
             pub fn $name() -> Hsla {
-                rgba(if is_light() { $light } else { $dark }).into()
+                orbist_trace::skip!("Reads active RGBA veil theme token");
+                rgba(ACTIVE.get().$name).into()
             }
         )*
     };
 }
 
 tokens! {
-    surface = 0x000a_0e18 / 0x00e9_eef8,
-    raised = 0x000f_1424 / 0x00ff_ffff,
-    hover = 0x0016_1c30 / 0x00e1_e8f4,
-    text = 0x00e9_eef8 / 0x0014_1b2d,
-    muted = 0x0098_a4bd / 0x003a_4560,
-    quiet = 0x007a_86a0 / 0x0055_617c,
-    idle = 0x005d_6884 / 0x005f_6b85,
-    track = 0x0016_1c30 / 0x0076_829c,
-    accent = 0x007f_dcff / 0x001a_6f95,
-    core = 0x00e9_f8ff / 0x000b_4f73,
-    ember = 0x00ff_a257 / 0x00a8_5410,
-    lava = 0x00ff_6b52 / 0x00bd_3620,
-    violet = 0x00b9_9cff / 0x006a_4cc0,
+    surface,
+    raised,
+    hover,
+    text,
+    muted,
+    quiet,
+    idle,
+    track,
+    accent,
+    core,
+    ember,
+    lava,
+    violet,
 }
 
 veils! {
-    hairline = 0x96b4_ff1f / 0x3c50_804d,
-    hairline_strong = 0x96b4_ff3d / 0x3c50_8073,
-    hairline_faint = 0x96b4_ff1a / 0x3c50_8029,
-    ring_front = 0x96b4_ff38 / 0x3c50_8052,
-    accent_wash = 0x7fdc_ff12 / 0x2b8f_c01a,
-    accent_fill = 0x7fdc_ff1f / 0x2b8f_c02e,
-    accent_glow = 0x7fdc_ff59 / 0x2b8f_c066,
-    accent_halo = 0x7fdc_ff0b / 0x2b8f_c012,
-    ember_glow = 0xff94_4242 / 0xa854_1042,
-    composer = 0x0a0e_18b3 / 0xffff_ffcc,
-    scrim = 0x0507_0dc4 / 0xe1e8_f4cc,
-    danger_edge = 0xff6b_5266 / 0xbd36_2066,
-    edge = 0x96b4_ff3d / 0x7682_9cff,
-    queued = 0x7fdc_ff80 / 0x0b4f_73ff,
-    clear = 0x0000_0000 / 0x0000_0000,
+    hairline,
+    hairline_strong,
+    hairline_faint,
+    ring_front,
+    accent_wash,
+    accent_fill,
+    accent_glow,
+    accent_halo,
+    ember_glow,
+    composer,
+    scrim,
+    danger_edge,
+    edge,
+    queued,
+    clear,
 }
