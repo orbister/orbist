@@ -463,6 +463,36 @@ fn prepare_connection_preview(name: &str, workspace: &FixtureWorkspace) {
     }
 }
 
+fn skills_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Builds a static skills snapshot state");
+    if matches!(
+        name,
+        "settings-skills-preview" | "settings-skills-long" | "settings-skills-copy"
+    ) {
+        let mut state = open(Overlay::Settings);
+        state.prepare = Some(match name {
+            "settings-skills-long" => {
+                state.workspace = FixtureWorkspace::crowded();
+                let mut appearance = state.workspace.settings_data.appearance();
+                "Deutsch".clone_into(&mut appearance.language);
+                state.workspace.settings_data.set_appearance(appearance);
+                |shell, window, cx| preview_skill(shell, window, cx, true)
+            }
+            "settings-skills-copy" => |shell, window, cx| {
+                shell.show_settings(SettingsTab::Runbooks, window, cx);
+                shell.run_setting(
+                    &Intent::CopyRunbook("Delivery judgment".to_owned()),
+                    window,
+                    cx,
+                );
+            },
+            _ => |shell, window, cx| preview_skill(shell, window, cx, false),
+        });
+        return Some(state);
+    }
+    None
+}
+
 fn settings_state(name: &str) -> Option<State> {
     orbist_trace::skip!("Builds a static settings snapshot state");
     if let Some(state) = appearance_or_general_state(name) {
@@ -494,29 +524,7 @@ fn settings_state(name: &str) -> Option<State> {
     if let Some(state) = automation_state(name) {
         return Some(state);
     }
-    if matches!(
-        name,
-        "settings-skills-preview" | "settings-skills-long" | "settings-skills-copy"
-    ) {
-        let mut state = open(Overlay::Settings);
-        state.prepare = Some(match name {
-            "settings-skills-long" => {
-                state.workspace = FixtureWorkspace::crowded();
-                let mut appearance = state.workspace.settings_data.appearance();
-                "Deutsch".clone_into(&mut appearance.language);
-                state.workspace.settings_data.set_appearance(appearance);
-                |shell, window, cx| preview_skill(shell, window, cx, true)
-            }
-            "settings-skills-copy" => |shell, window, cx| {
-                shell.show_settings(SettingsTab::Runbooks, window, cx);
-                shell.run_setting(
-                    &Intent::CopyRunbook("Delivery judgment".to_owned()),
-                    window,
-                    cx,
-                );
-            },
-            _ => |shell, window, cx| preview_skill(shell, window, cx, false),
-        });
+    if let Some(state) = skills_state(name) {
         return Some(state);
     }
     if name == "settings-projects-150" {
@@ -806,27 +814,19 @@ pub fn capture(name: &str, output: &Path, width: f32, height: f32) -> anyhow::Re
         cx.set_reduce_motion(state.reduce_motion);
         anyhow::Ok(())
     })?;
-    if matches!(
-        name,
+    let language = match name {
         "settings-schedule-preview-long"
-            | "settings-keyboard-de"
-            | "settings-panels-de"
-            | "store-recovery-damaged-de"
-            | "card-merge-de"
-    ) {
+        | "settings-keyboard-de"
+        | "settings-panels-de"
+        | "store-recovery-damaged-de"
+        | "card-merge-de" => Some("Deutsch"),
+        "store-recovery-damaged-ar" | "card-merge-ar" => Some("العربية"),
+        _ => None,
+    };
+    if let Some(language) = language {
         let sources = state.workspace.sources();
         let mut appearance = sources.appearance();
-        "Deutsch".clone_into(&mut appearance.language);
-        sources.set_appearance(appearance);
-    } else if name == "store-recovery-damaged-ar" {
-        let sources = state.workspace.sources();
-        let mut appearance = sources.appearance();
-        "العربية".clone_into(&mut appearance.language);
-        sources.set_appearance(appearance);
-    } else if name == "card-merge-ar" {
-        let sources = state.workspace.sources();
-        let mut appearance = sources.appearance();
-        "العربية".clone_into(&mut appearance.language);
+        language.clone_into(&mut appearance.language);
         sources.set_appearance(appearance);
     }
     let window = cx.open_window(size(px(width), px(height)), |window, cx| {

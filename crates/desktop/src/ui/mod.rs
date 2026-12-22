@@ -338,6 +338,14 @@ impl Joining {
     }
 }
 
+fn load_themes(folder: Option<&std::path::Path>) -> crate::themes::ThemeCatalog {
+    orbist_trace::skip!("Reads the theme folder; choosing a theme records the change");
+    folder.map_or_else(
+        || crate::themes::load_dir(&crate::themes::themes_dir()),
+        crate::themes::load_dir,
+    )
+}
+
 fn hinted(text: &'static str, window: &mut Window, cx: &mut Context<Shell>) -> Entity<InputState> {
     cx.new(|cx| InputState::new(window, cx).placeholder(text))
 }
@@ -377,10 +385,6 @@ impl Shell {
             cx.subscribe_in(&query, window, Self::query_event),
         ]);
         let themes_dir_override = workspace.sources().themes_dir();
-        let initial_themes_dir = themes_dir_override
-            .clone()
-            .unwrap_or_else(crate::themes::themes_dir);
-        let key_cleaned_notice = workspace.take_keymap_notice();
         let (session, resumed) = restored(workspace.as_ref(), &composer, window, cx);
         let mut shell = Self {
             talk: voice::Talk::default(),
@@ -391,6 +395,7 @@ impl Shell {
             keymap: workspace.keymap(),
             hint_timer: None,
             revealed: gpui::Modifiers::none(),
+            key_cleaned_notice: workspace.take_keymap_notice(),
             workspace,
             session,
             motion,
@@ -428,11 +433,10 @@ impl Shell {
             recording: None,
             key_test_mode: false,
             key_test_result: None,
-            key_cleaned_notice,
             key_cleaned_shown: false,
             appearance_undo: None,
+            themes_catalog: load_themes(themes_dir_override.as_deref()),
             themes_dir_override,
-            themes_catalog: crate::themes::load_dir(&initial_themes_dir),
             theme_notice: None,
             theme_builder: None,
             collision: None,
@@ -3659,6 +3663,20 @@ impl Shell {
         false
     }
 
+    fn start_page(&mut self, tab: SettingsTab) {
+        orbist_trace::skip!("Clears page-only state; run_setting records the page change");
+        self.recording = None;
+        self.key_test_mode = false;
+        self.key_test_result = None;
+        self.collision = None;
+        if tab == SettingsTab::Keyboard {
+            self.key_cleaned_shown = true;
+        } else if self.key_cleaned_shown {
+            self.key_cleaned_notice = None;
+        }
+        self.settings_scroll.set_offset(gpui::Point::default());
+    }
+
     pub(crate) fn run_setting(
         &mut self,
         intent: &Intent,
@@ -3686,16 +3704,7 @@ impl Shell {
             return;
         }
         if let Intent::Open(tab) = intent {
-            self.recording = None;
-            self.key_test_mode = false;
-            self.key_test_result = None;
-            self.collision = None;
-            if *tab == SettingsTab::Keyboard {
-                self.key_cleaned_shown = true;
-            } else if self.key_cleaned_shown {
-                self.key_cleaned_notice = None;
-            }
-            self.settings_scroll.set_offset(gpui::Point::default());
+            self.start_page(*tab);
         }
         if let Intent::MediaForm(kind) = intent {
             if kind.is_none()

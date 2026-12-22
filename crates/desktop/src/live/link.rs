@@ -1620,7 +1620,7 @@ impl Link {
 
     pub(super) fn refresh(&self) {
         orbist_trace::skip!("Signals the link worker to re-sync device state");
-        let _ = self.jobs.send(Job::Changed);
+        let _closed = self.jobs.send(Job::Changed).is_err();
     }
 
     pub(super) fn unsent(&self) -> Option<(String, String)> {
