@@ -208,17 +208,6 @@ width = 1440
 height = 1400
 
 [[state]]
-name = "card-merge-radar"
-width = 1440
-height = 900
-design = "Cards and notes"
-
-[[state.board]]
-file = "Crd-Merge.dc.html"
-width = 1440
-height = 1400
-
-[[state]]
 name = "card-merge-de"
 width = 1440
 height = 900

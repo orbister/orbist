@@ -1725,7 +1725,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   document.querySelectorAll(".quota-switch").forEach(button => button.addEventListener("click", () => openAccounts(button.dataset.provider)));
   function openCards() {
     const summary = state.active === "global" ? (state.summary || []).map(line=>`<article class="list-row">${escape(line)}</article>`).join("") : "";
-    const mergeNote = '<p class="small muted">Merge cards show only recorded delivery facts (Not reported when missing). Risk radar appears only when all five axes are reported; before/after appears only with two decoded images. Viewer decodes real files or shows Preview not available · Open file.</p>';
+    const mergeNote = '<p class="small muted">Merge cards show only recorded delivery facts for the current revision (Not reported or No checks when missing; git diff --check is excluded from check counts). PR mode uses the PR base branch and files; held, failed, pending, skipped, or stale checks demote Merge from primary and show the hold reason above actions. Risk radar is omitted because live data does not produce it; before/after appears only with two decoded images. Viewer caches real files safely or shows Preview not available · Open file.</p>';
     const rows = summary + setupRow() + openCardKeys().map(taskRow).join("");
     modal("Cards", rows ? mergeNote + '<div class="list">' + rows + "</div>" : '<p class="muted">No decisions or results to review.</p>', { label: project().name, kind: "cards" });
   }

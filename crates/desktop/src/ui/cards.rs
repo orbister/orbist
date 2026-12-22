@@ -141,11 +141,6 @@ fn pill(chip: Chip) -> gpui::Div {
 }
 
 fn head(card: &Card) -> gpui::Div {
-    let risk_radar = card
-        .merge
-        .as_ref()
-        .and_then(|merge| merge.risk.as_ref())
-        .map(figures::radar);
     div()
         .flex()
         .flex_wrap()
@@ -166,7 +161,6 @@ fn head(card: &Card) -> gpui::Div {
             .child(div().text_size(size_of(16.0)).child(card.title.clone()))
             .child(mono(card.byline.clone(), 11.5).text_color(theme::quiet())),
         )
-        .children(risk_radar)
         .child(if card.verdict.is_empty() {
             pill(card.chip)
         } else {
@@ -398,14 +392,17 @@ fn merge_columns(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> gpui::D
             .child(
                 div()
                     .min_w_0()
-                    .truncate()
                     .text_size(size_of(12.0))
                     .text_color(theme::muted())
                     .child(mask(&fact.value)),
             )
     });
     let changed_rows = figure_body(shell, &card.figure, cx);
-    let what_changed = if changed_rows.is_empty() {
+    let truncated = card
+        .merge
+        .as_ref()
+        .map_or(0, crate::merge_card::MergeData::truncated_files);
+    let mut what_changed = if changed_rows.is_empty() {
         vec![
             line("what-changed-empty", tr!("Not reported").to_owned())
                 .text_color(theme::quiet())
@@ -414,6 +411,13 @@ fn merge_columns(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> gpui::D
     } else {
         changed_rows
     };
+    if truncated > 0 {
+        what_changed.push(
+            line("what-changed-more", tr!("and {n} more", n = truncated))
+                .text_color(theme::quiet())
+                .into_any_element(),
+        );
+    }
     let comparison = card
         .merge
         .as_ref()
@@ -845,6 +849,52 @@ fn body(
     };
     let details = details(shell, card, cx);
     let answering = !inert && takes_reply(card);
+    let hold_banner = card.merge.as_ref().and_then(|merge| {
+        let hold = merge.hold.as_deref();
+        let failed = merge.failed_check_names();
+        if hold.is_none() && failed.is_empty() {
+            return None;
+        }
+        let mut lines = Vec::new();
+        if let Some(reason) = hold {
+            let text = tr!("Held: {reason}", reason = reason);
+            lines.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(icon("alert", 13.0, theme::lava()))
+                    .child(
+                        line("merge-hold", text)
+                            .flex_1()
+                            .min_w_0()
+                            .text_color(theme::lava()),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if !failed.is_empty() {
+            let text = tr!("Failed: {names}", names = failed.join(", "));
+            lines.push(
+                line("merge-failed-checks", text)
+                    .min_w_0()
+                    .text_color(theme::lava())
+                    .into_any_element(),
+            );
+        }
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .p(px(10.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(theme::lava().opacity(0.6))
+                .bg(theme::lava().opacity(0.08))
+                .children(lines),
+        )
+    });
     let footer = footer(shell, card, inert, cx);
     div()
         .id("card-body")
@@ -871,6 +921,7 @@ fn body(
             line("inert", tr!("Nothing more to do on this card").to_owned())
                 .text_color(theme::quiet())
         }))
+        .children(hold_banner)
         .child(footer)
         .children(merge.then(|| strips(card, cx)).into_iter().flatten())
 }

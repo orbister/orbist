@@ -109,16 +109,6 @@ fn card_state(name: &str) -> Option<State> {
                 None,
             )
         }
-        "card-merge-radar" => {
-            let mut card = cases::merge();
-            if let Some(merge) = card.merge.as_mut() {
-                merge.risk = crate::merge_card::RiskProfile::validated(
-                    "Codex",
-                    [Some(0.25), Some(0.45), Some(0.30), Some(0.80), Some(0.15)],
-                );
-            }
-            cards(vec![card], None)
-        }
         "card-merge-de" => cards(vec![cases::merge()], None),
         "card-merge-ar" => cards(vec![cases::merge()], None),
         "card-merge-150" => cards(

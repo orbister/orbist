@@ -1264,6 +1264,62 @@ mod card_kind {
     }
 }
 
+pub const MAX_MERGE_FILES: usize = 20;
+pub const MAX_FAILED_CHECK_NAMES: usize = 10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckOutcome {
+    Passed,
+    Failed,
+    Pending,
+    Skipped,
+    Cancelled,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeCheckView {
+    pub name: String,
+    pub outcome: CheckOutcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MergeChecksView {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub revision: String,
+    #[serde(default)]
+    pub reported: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<MergeCheckView>,
+    #[serde(default)]
+    pub passed: u32,
+    #[serde(default)]
+    pub failed: u32,
+    #[serde(default)]
+    pub pending: u32,
+    #[serde(default)]
+    pub skipped: u32,
+    #[serde(default)]
+    pub cancelled: u32,
+    #[serde(default)]
+    pub unknown: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed_names: Vec<String>,
+}
+
+impl MergeChecksView {
+    #[must_use]
+    pub const fn total(&self) -> u32 {
+        self.passed
+            .saturating_add(self.failed)
+            .saturating_add(self.pending)
+            .saturating_add(self.skipped)
+            .saturating_add(self.cancelled)
+            .saturating_add(self.unknown)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct MergeFileView {
     pub path: String,
@@ -1271,6 +1327,24 @@ pub struct MergeFileView {
     pub added: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removed: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MergeFilesView {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub revision: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<MergeFileView>,
+    #[serde(default)]
+    pub total_files: u32,
+    #[serde(default)]
+    pub binary_files: u32,
+    #[serde(default)]
+    pub truncated: u32,
+    #[serde(default)]
+    pub total_added: u32,
+    #[serde(default)]
+    pub total_removed: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1290,11 +1364,11 @@ pub struct MergeCardView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_revision: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub checks_passed: Option<u32>,
+    pub hold: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub checks_total: Option<u32>,
+    pub checks: Option<MergeChecksView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub files: Option<Vec<MergeFileView>>,
+    pub files: Option<MergeFilesView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

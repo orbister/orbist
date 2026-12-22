@@ -1,63 +1,11 @@
 use std::path::PathBuf;
 
-use orbist_protocol::{MergeCardView, MergeFileView};
+use orbist_engine::execution::forge::live::{
+    all_checks_clear, can_merge_be_primary as engine_can_merge_be_primary, is_current_revision,
+};
+use orbist_protocol::{MergeCardView, MergeChecksView, MergeFileView, MergeFilesView};
 
 use crate::card::{Fact, Tone, fact};
-
-pub const RISK_AXES: [&str; 5] = ["Behavior", "Blast radius", "Reversibility", "Tests", "Data"];
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct RiskProfile {
-    pub reporter: String,
-    /// One value per axis in [`RISK_AXES`], each finite and within `0.0..=1.0`.
-    pub axes: [f32; 5],
-}
-
-impl RiskProfile {
-    /// Constructs a risk profile only when the reporter is named and every axis is reported
-    /// as a finite value in `0.0..=1.0`. Missing or invalid values return `None` so no
-    /// invented radar shape can ever be drawn.
-    #[must_use]
-    pub fn validated(reporter: impl Into<String>, axes: [Option<f32>; 5]) -> Option<Self> {
-        orbist_trace::skip!("Pure validation over self-reported risk axes");
-        let reporter = reporter.into();
-        let reporter = reporter.trim().to_owned();
-        if reporter.is_empty() {
-            return None;
-        }
-        let mut values = [0.0_f32; 5];
-        for (slot, raw) in values.iter_mut().zip(axes) {
-            let value = raw?;
-            if !value.is_finite() || !(0.0..=1.0).contains(&value) {
-                return None;
-            }
-            *slot = value;
-        }
-        Some(Self {
-            reporter,
-            axes: values,
-        })
-    }
-
-    #[must_use]
-    pub fn spoken(&self) -> String {
-        orbist_trace::skip!("Formats screen reader text for a validated risk profile");
-        let summary = RISK_AXES
-            .iter()
-            .zip(self.axes)
-            .map(|(axis, value)| {
-                let pct = format!("{:.0}%", value * 100.0);
-                format!("{} {pct}", crate::locale::shown(axis))
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        tr!(
-            "Risk radar, reported by {reporter}: {summary}",
-            reporter = self.reporter,
-            summary = summary
-        )
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ComparisonImages {
@@ -86,7 +34,7 @@ impl MergeFile {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MergeData {
     pub task_title: Option<String>,
     pub target_branch: Option<String>,
@@ -95,10 +43,10 @@ pub struct MergeData {
     pub pr: Option<String>,
     pub reviewer: Option<String>,
     pub review_revision: Option<String>,
-    pub checks_passed: Option<u32>,
-    pub checks_total: Option<u32>,
-    pub files: Option<Vec<MergeFile>>,
-    pub risk: Option<RiskProfile>,
+    pub hold: Option<String>,
+    pub checks: Option<MergeChecksView>,
+    pub files: Option<MergeFilesView>,
+    pub is_review: bool,
     pub comparison: Option<ComparisonImages>,
 }
 
@@ -113,16 +61,6 @@ impl MergeData {
         let Some(view) = view else {
             return Self::default();
         };
-        let files = view.files.as_ref().map(|items| {
-            items
-                .iter()
-                .map(|file: &MergeFileView| MergeFile {
-                    path: file.path.clone(),
-                    added: file.added,
-                    removed: file.removed,
-                })
-                .collect()
-        });
         Self {
             task_title: clean(view.task_title.clone()),
             target_branch: clean(view.target_branch.clone()),
@@ -131,22 +69,29 @@ impl MergeData {
             pr: clean(view.pr.clone()),
             reviewer: clean(view.reviewer.clone()),
             review_revision: clean(view.review_revision.clone()),
-            checks_passed: view.checks_passed,
-            checks_total: view.checks_total,
-            files,
-            risk: None,
+            hold: clean(view.hold.clone()),
+            checks: view.checks.clone(),
+            files: view.files.clone(),
+            is_review: false,
             comparison: None,
         }
     }
 
     #[must_use]
     pub fn title_for(&self, fallback_title: &str) -> String {
-        orbist_trace::skip!("Pure merge card question title builder");
+        orbist_trace::skip!("Pure merge or review card title builder");
         let title = self
             .task_title
             .as_deref()
             .filter(|value| !value.trim().is_empty())
             .unwrap_or(fallback_title);
+        if self.is_review {
+            return if title.trim().is_empty() {
+                tr!("Independent review").to_owned()
+            } else {
+                tr!("Independent review of \"{title}\"", title = title)
+            };
+        }
         match self
             .target_branch
             .as_deref()
@@ -162,59 +107,138 @@ impl MergeData {
     }
 
     #[must_use]
-    pub fn totals(&self) -> Option<(usize, u32, u32, bool)> {
-        orbist_trace::skip!("Pure sum over recorded changed files");
-        let files = self.files.as_ref()?;
-        let mut added = 0_u32;
-        let mut removed = 0_u32;
-        let mut binary = false;
-        for file in files {
-            match (file.added, file.removed) {
-                (Some(a), Some(r)) => {
-                    added = added.saturating_add(a);
-                    removed = removed.saturating_add(r);
-                }
-                _ => binary = true,
-            }
+    pub fn can_merge_be_primary(&self) -> bool {
+        orbist_trace::skip!("Delegates merge primary-action safety gate to engine rule");
+        engine_can_merge_be_primary(
+            self.hold.as_deref(),
+            self.checks.as_ref(),
+            self.revision.as_deref(),
+        )
+    }
+
+    #[must_use]
+    pub fn checks_stale(&self) -> bool {
+        orbist_trace::skip!("Detects check results belonging to an earlier revision");
+        self.checks.as_ref().is_some_and(|checks| {
+            checks.reported
+                && !is_current_revision(Some(checks.revision.as_str()), self.revision.as_deref())
+        })
+    }
+
+    #[must_use]
+    pub fn files_stale(&self) -> bool {
+        orbist_trace::skip!("Detects file summaries belonging to an earlier revision");
+        self.files.as_ref().is_some_and(|files| {
+            !is_current_revision(Some(files.revision.as_str()), self.revision.as_deref())
+        })
+    }
+
+    #[must_use]
+    pub fn truncated_files(&self) -> u32 {
+        orbist_trace::skip!("Reads truncated file count for the merge card");
+        self.files.as_ref().map_or(0, |files| files.truncated)
+    }
+
+    #[must_use]
+    pub fn failed_check_names(&self) -> &[String] {
+        orbist_trace::skip!("Reads failed check names for display and screen readers");
+        self.checks
+            .as_ref()
+            .map_or(&[], |checks| checks.failed_names.as_slice())
+    }
+
+    fn format_checks(&self) -> (String, Tone) {
+        orbist_trace::skip!("Pure formatter for recorded forge check outcomes");
+        let not_reported = || (tr!("Not reported").to_owned(), Tone::Plain);
+        let Some(checks) = &self.checks else {
+            return not_reported();
+        };
+        if !checks.reported {
+            return not_reported();
         }
-        Some((files.len(), added, removed, binary))
+        let stale = !is_current_revision(Some(checks.revision.as_str()), self.revision.as_deref());
+        let label = if checks.total() == 0 {
+            tr!("No checks").to_owned()
+        } else {
+            let mut parts = Vec::new();
+            if checks.passed > 0 {
+                parts.push(tr!("{n} passed", n = checks.passed));
+            }
+            if checks.failed > 0 {
+                parts.push(tr!("{n} failed", n = checks.failed));
+            }
+            if checks.pending > 0 {
+                parts.push(tr!("{n} pending", n = checks.pending));
+            }
+            if checks.skipped > 0 {
+                parts.push(tr!("{n} skipped", n = checks.skipped));
+            }
+            if checks.cancelled > 0 {
+                parts.push(tr!("{n} cancelled", n = checks.cancelled));
+            }
+            if checks.unknown > 0 {
+                parts.push(tr!("{n} unknown", n = checks.unknown));
+            }
+            parts.join(" · ")
+        };
+        if stale {
+            return (
+                tr!("{label} (for an earlier revision)", label = label),
+                Tone::Ember,
+            );
+        }
+        let tone = if checks.failed > 0 || checks.cancelled > 0 {
+            Tone::Lava
+        } else if checks.pending > 0 || checks.unknown > 0 {
+            Tone::Ember
+        } else if all_checks_clear(checks) {
+            Tone::Accent
+        } else {
+            Tone::Plain
+        };
+        (label, tone)
     }
 
     #[must_use]
     pub fn stats_facts(&self) -> Vec<Fact> {
         orbist_trace::skip!("Pure builder for merge card summary facts");
         let not_reported = || tr!("Not reported").to_owned();
-        let (files_value, lines_value) = match self.totals() {
-            Some((count, added, removed, binary)) => {
-                let lines = if count == 0 {
+        let (files_value, lines_value) = match &self.files {
+            Some(files) => {
+                let stale =
+                    !is_current_revision(Some(files.revision.as_str()), self.revision.as_deref());
+                let mut count_label = files.total_files.to_string();
+                let mut line_label = if files.total_files == 0 {
                     "+0 -0".to_owned()
-                } else if binary && added == 0 && removed == 0 {
-                    tr!("binary").to_owned()
+                } else if files.binary_files > 0
+                    && files.total_added == 0
+                    && files.total_removed == 0
+                {
+                    tr!("{n} binary", n = files.binary_files)
+                } else if files.binary_files > 0 {
+                    format!(
+                        "+{} -{} · {}",
+                        files.total_added,
+                        files.total_removed,
+                        tr!("{n} binary", n = files.binary_files)
+                    )
                 } else {
-                    format!("+{added} -{removed}")
+                    format!("+{} -{}", files.total_added, files.total_removed)
                 };
-                (count.to_string(), lines)
+                if stale {
+                    count_label = tr!("{label} (for an earlier revision)", label = count_label);
+                    line_label = tr!("{label} (for an earlier revision)", label = line_label);
+                }
+                (count_label, line_label)
             }
             None => (not_reported(), not_reported()),
         };
-        let checks = match (self.checks_passed, self.checks_total) {
-            (Some(passed), Some(total)) => (
-                format!("{passed} / {total}"),
-                if total > 0 && passed == total {
-                    Tone::Accent
-                } else if passed < total {
-                    Tone::Lava
-                } else {
-                    Tone::Plain
-                },
-            ),
-            _ => (not_reported(), Tone::Plain),
-        };
+        let (checks_label, checks_tone) = self.format_checks();
         let target = self.target_branch.clone().unwrap_or_else(not_reported);
         vec![
             fact(tr!("Files"), &files_value),
             fact(tr!("Lines"), &lines_value),
-            fact(tr!("Checks"), &checks.0).tone(checks.1),
+            fact(tr!("Checks"), &checks_label).tone(checks_tone),
             fact(tr!("Target"), &target),
         ]
     }
@@ -226,7 +250,19 @@ impl MergeData {
         let revision = self.revision.clone().unwrap_or_else(not_reported);
         let author = self.commit_author.clone().unwrap_or_else(not_reported);
         let reviewer = match (&self.reviewer, &self.review_revision) {
-            (Some(reviewer), Some(rev)) => format!("{reviewer} · {rev}"),
+            (Some(reviewer), Some(rev)) => {
+                if self.revision.is_some()
+                    && !is_current_revision(Some(rev.as_str()), self.revision.as_deref())
+                {
+                    tr!(
+                        "{reviewer} · {rev} (for an earlier revision)",
+                        reviewer = reviewer,
+                        rev = rev
+                    )
+                } else {
+                    format!("{reviewer} · {rev}")
+                }
+            }
             (Some(reviewer), None) => reviewer.clone(),
             (None, Some(rev)) => tr!("{rev} (reviewer not reported)", rev = rev),
             (None, None) => not_reported(),
@@ -249,17 +285,34 @@ impl MergeData {
             return Vec::new();
         };
         files
+            .items
             .iter()
-            .map(|file| fact(&file.path, &file.line_label()))
+            .map(|file: &MergeFileView| {
+                let item = MergeFile {
+                    path: file.path.clone(),
+                    added: file.added,
+                    removed: file.removed,
+                };
+                fact(&item.path, &item.line_label())
+            })
             .collect()
     }
 
     #[must_use]
     pub fn spoken_extras(&self) -> Vec<String> {
-        orbist_trace::skip!("Builds screen reader lines for merge provenance and reported risk");
-        let mut lines: Vec<String> = self.metadata_facts().iter().map(Fact::spoken).collect();
-        if let Some(risk) = &self.risk {
-            lines.push(risk.spoken());
+        orbist_trace::skip!("Builds screen reader lines for merge provenance and hold reasons");
+        let mut lines = Vec::new();
+        if let Some(hold) = &self.hold {
+            lines.push(tr!("Held: {reason}", reason = hold));
+        }
+        let failed = self.failed_check_names();
+        if !failed.is_empty() {
+            lines.push(tr!("Failed: {names}", names = failed.join(", ")));
+        }
+        lines.extend(self.metadata_facts().iter().map(Fact::spoken));
+        let truncated = self.truncated_files();
+        if truncated > 0 {
+            lines.push(tr!("and {n} more", n = truncated));
         }
         lines
     }

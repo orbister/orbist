@@ -1,16 +1,14 @@
-use std::f32::consts::TAU;
 use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, AnyElement, Context, IntoElement, ObjectFit, ParentElement, Role,
-    StatefulInteractiveElement, Styled, canvas, div, img, px, relative,
+    StatefulInteractiveElement, Styled, div, img, px, relative,
 };
 
 use super::common::{button, control, mono, size_of};
-use super::draw::Brush;
 use super::{Motion, Shell};
 use crate::card::{Card, Fact, Tone, mask};
-use crate::merge_card::{ComparisonImages, RISK_AXES, RiskProfile};
+use crate::merge_card::ComparisonImages;
 use crate::picture_viewer::decode_image_file;
 use crate::theme;
 
@@ -40,66 +38,6 @@ fn caps(text: &str) -> gpui::Div {
         .text_size(size_of(10.5))
         .text_color(theme::quiet())
         .child(text.to_uppercase())
-}
-
-fn corner(index: u16, reach: f32) -> (f32, f32) {
-    let angle = TAU * f32::from(index) / 5.0 - TAU / 4.0;
-    (100.0 + reach * angle.cos(), 62.0 + reach * angle.sin())
-}
-
-pub fn radar(profile: &RiskProfile) -> AnyElement {
-    let axes = profile.axes;
-    let shape = canvas(
-        |_, _, _| (),
-        move |bounds, (), window, _| {
-            let ring = |reach: f32| (0..5).map(|index| corner(index, reach)).collect::<Vec<_>>();
-            let web = Brush::solid(bounds.origin, 1.0, theme::hairline_strong());
-            web.polyline(&ring(40.0), true, window);
-            web.polyline(&ring(20.0), true, window);
-            for index in 0..5 {
-                web.polyline(&[(100.0, 62.0), corner(index, 40.0)], false, window);
-            }
-            let points: Vec<_> = (0..5)
-                .zip(axes)
-                .map(|(index, value)| corner(index, 40.0 * value.clamp(0.0, 1.0)))
-                .collect();
-            Brush::solid(bounds.origin, 2.0, theme::accent()).polyline(&points, true, window);
-        },
-    )
-    .absolute()
-    .size_full();
-    let labels = (0..5).zip(RISK_AXES).map(|(index, name)| {
-        let (x, y) = corner(index, 57.0);
-        mono(crate::locale::shown(name), 9.0)
-            .absolute()
-            .left(px(x - match index {
-                1 => 14.0,
-                4 => 46.0,
-                _ => 30.0,
-            }))
-            .top(px(y - 6.0))
-            .w(px(60.0))
-            .flex()
-            .justify_center()
-            .text_color(theme::quiet())
-    });
-    let reported = tr!("Reported by {reporter}", reporter = profile.reporter);
-    control("radar", Role::Figure, profile.spoken())
-        .flex_none()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(2.0))
-        .child(
-            div()
-                .relative()
-                .w(px(200.0))
-                .h(px(124.0))
-                .child(shape)
-                .children(labels),
-        )
-        .child(mono(reported, 9.5).text_color(theme::quiet()))
-        .into_any_element()
 }
 
 fn meter(fact: &Fact) -> AnyElement {
@@ -159,16 +97,13 @@ pub fn stats(card: &Card) -> AnyElement {
             .px(px(12.0))
             .py(px(8.0))
             .child(caps(&fact.label))
-            .child(
-                mono(mask(&fact.value), 14.0)
-                    .min_w_0()
-                    .truncate()
-                    .text_color(if fact.tone == Tone::Plain {
-                        theme::text()
-                    } else {
-                        tone_color(fact.tone)
-                    }),
-            )
+            .child(mono(mask(&fact.value), 13.0).min_w_0().text_color(
+                if fact.tone == Tone::Plain {
+                    theme::text()
+                } else {
+                    tone_color(fact.tone)
+                },
+            ))
             .child(meter(fact));
         if index == 0 {
             cell

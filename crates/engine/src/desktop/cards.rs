@@ -139,7 +139,7 @@ pub fn task_cards(
         "Read-only projection of existing holds and delivery records on every refresh"
     );
     let mut cards = Vec::new();
-    let mut add = |kind, key: &str, lead: String| {
+    let push_card = |cards: &mut Vec<CardView>, kind, key: &str, lead: String| {
         cards.push(CardView {
             id: format!("{key}/{}", task.0),
             task: task.0.clone(),
@@ -152,45 +152,67 @@ pub fn task_cards(
         });
     };
 
-    recovery_cards(home, task, run, &mut add)?;
-    let journal = Journal(home);
-    hold_cards(&journal, task, run, &mut add)?;
-    if let Some(run) = run.filter(|run| run.state == RunState::Failed) {
-        if let Some(attempt) = execution::tracked_attempt(&journal, &task.0)?
-            && !attempt.finished
-            && attempt.recovery_state == orbist_domain::recovery::RecoveryState::Interrupted
-            && attempt.consecutive_recoveries >= orbist_domain::recovery::MAX_AUTO_RECOVERIES
-        {
-            let point = super::checkpoints::latest(home, run)?
-                .and_then(|last| i64::try_from(last.captured_at).ok())
-                .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
-                .map_or_else(
-                    || "No confirmed checkpoint.".into(),
-                    |at| format!("Review checkpoint {at}."),
+    {
+        let mut add = |kind, key: &str, lead: String| push_card(&mut cards, kind, key, lead);
+        recovery_cards(home, task, run, &mut add)?;
+        let journal = Journal(home);
+        hold_cards(&journal, task, run, &mut add)?;
+        if let Some(run) = run.filter(|run| run.state == RunState::Failed) {
+            if let Some(attempt) = execution::tracked_attempt(&journal, &task.0)?
+                && !attempt.finished
+                && attempt.recovery_state == orbist_domain::recovery::RecoveryState::Interrupted
+                && attempt.consecutive_recoveries >= orbist_domain::recovery::MAX_AUTO_RECOVERIES
+            {
+                let point = super::checkpoints::latest(home, run)?
+                    .and_then(|last| i64::try_from(last.captured_at).ok())
+                    .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+                    .map_or_else(
+                        || "No confirmed checkpoint.".into(),
+                        |at| format!("Review checkpoint {at}."),
+                    );
+                add(
+                    CardKind::Attention,
+                    "checkpoint",
+                    format!(
+                        "Interrupted after {} automatic recoveries. {point} Retry to continue.",
+                        attempt.consecutive_recoveries
+                    ),
                 );
-            add(
-                CardKind::Attention,
-                "checkpoint",
-                format!(
-                    "Interrupted after {} automatic recoveries. {point} Retry to continue.",
-                    attempt.consecutive_recoveries
-                ),
-            );
-        } else if run.detail == AgentError::NoLogin.to_string() {
-            add(
-                CardKind::Attention,
-                "login",
-                "Sign in to an available account.".into(),
-            );
-        } else if run.detail == "Account exhausted. No eligible sibling." {
-            add(CardKind::Attention, "exhausted", run.detail.clone());
+            } else if run.detail == AgentError::NoLogin.to_string() {
+                add(
+                    CardKind::Attention,
+                    "login",
+                    "Sign in to an available account.".into(),
+                );
+            } else if run.detail == "Account exhausted. No eligible sibling." {
+                add(CardKind::Attention, "exhausted", run.detail.clone());
+            }
+        }
+        if let Some(reason) = work::command_record(home, task)?.notice {
+            add(CardKind::Attention, "command-limit", reason);
         }
     }
-    if let Some(reason) = work::command_record(home, task)?.notice {
-        add(CardKind::Attention, "command-limit", reason);
-    }
+    let delivery_read = execution::forge::live::release(home, task);
+    let unreadable_hold = "Delivery record could not be read";
+    let task_title = super::task_of(home, &task.0)?
+        .and_then(|row| row.input.lines().next().map(super::scrubbed))
+        .filter(|title| !title.is_empty());
     if let Ok(head) = work::mergeable(home, task) {
-        let mut card = CardView {
+        let merge = match &delivery_read {
+            Ok(Some(delivery)) => delivery.card().merge,
+            Ok(None) => Some(MergeCardView {
+                task_title: task_title.clone(),
+                revision: Some(head.clone()),
+                ..MergeCardView::default()
+            }),
+            Err(_) => Some(MergeCardView {
+                task_title: task_title.clone(),
+                revision: Some(head.clone()),
+                hold: Some(unreadable_hold.to_owned()),
+                ..MergeCardView::default()
+            }),
+        };
+        cards.push(CardView {
             id: format!("merge/{}", task.0),
             task: task.0.clone(),
             kind: CardKind::Merge,
@@ -198,15 +220,8 @@ pub fn task_cards(
             lead: format!("Ready to merge {head}"),
             risk: None,
             command: None,
-            merge: Some(MergeCardView {
-                revision: Some(head),
-                ..MergeCardView::default()
-            }),
-        };
-        if let Some(delivery) = execution::forge::live::release(home, task)? {
-            card.merge = delivery.card().merge;
-        }
-        cards.push(card);
+            merge,
+        });
     }
     if let Some(review) = work::review_view(home, task)?
         && let Some(evidence) = review.evidence
@@ -224,6 +239,7 @@ pub fn task_cards(
             risk: None,
             command: None,
             merge: Some(MergeCardView {
+                task_title,
                 review_revision: Some(review.revision.to_string()),
                 ..MergeCardView::default()
             }),
@@ -231,10 +247,32 @@ pub fn task_cards(
     }
     let checks = work::evidence(home, task)?;
     if checks.len() > work::criteria(home, task)?.len() {
-        add(CardKind::Evidence, "evidence", checks.join("\n"));
+        push_card(
+            &mut cards,
+            CardKind::Evidence,
+            "evidence",
+            checks.join("\n"),
+        );
     }
-    if let Some(delivery) = execution::forge::live::release(home, task)? {
-        cards.push(delivery.card());
+    match delivery_read {
+        Ok(Some(delivery)) => cards.push(delivery.card()),
+        Ok(None) => {}
+        Err(_) => {
+            cards.push(CardView {
+                id: format!("delivery/{}", task.0),
+                task: task.0.clone(),
+                kind: CardKind::Merge,
+                lead: "Delivery record could not be read. Work is held until it is readable."
+                    .to_owned(),
+                update: "unreadable".to_owned(),
+                risk: None,
+                command: None,
+                merge: Some(MergeCardView {
+                    hold: Some(unreadable_hold.to_owned()),
+                    ..MergeCardView::default()
+                }),
+            });
+        }
     }
     Ok(cards)
 }

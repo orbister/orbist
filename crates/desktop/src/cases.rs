@@ -221,35 +221,67 @@ pub fn plan() -> Card {
 
 #[must_use]
 pub fn merge() -> Card {
-    use crate::merge_card::{MergeData, MergeFile};
+    use crate::merge_card::MergeData;
+    use orbist_protocol::{
+        CheckOutcome, MergeCheckView, MergeChecksView, MergeFileView, MergeFilesView,
+    };
+    let rev = "a1b2c3d4e5f6";
     let merge = MergeData {
         task_title: Some("iOS framework search path fix".to_owned()),
         target_branch: Some("main".to_owned()),
-        revision: Some("a1b2c3d4e5f6".to_owned()),
+        revision: Some(rev.to_owned()),
         commit_author: Some("codex-bot <codex@example.com>".to_owned()),
         pr: Some("#115".to_owned()),
         reviewer: Some("claude-reviewer".to_owned()),
-        review_revision: Some("a1b2c3d4e5f6".to_owned()),
-        checks_passed: Some(12),
-        checks_total: Some(12),
-        files: Some(vec![
-            MergeFile {
-                path: "embed-frameworks.sh".to_owned(),
-                added: Some(88),
-                removed: Some(0),
-            },
-            MergeFile {
-                path: "project.pbxproj".to_owned(),
-                added: Some(12),
-                removed: Some(4),
-            },
-            MergeFile {
-                path: "bundle-search.test.ts".to_owned(),
-                added: Some(36),
-                removed: Some(0),
-            },
-        ]),
-        risk: None,
+        review_revision: Some(rev.to_owned()),
+        hold: None,
+        checks: Some(MergeChecksView {
+            revision: rev.to_owned(),
+            reported: true,
+            items: vec![
+                MergeCheckView {
+                    name: "unit".to_owned(),
+                    outcome: CheckOutcome::Passed,
+                },
+                MergeCheckView {
+                    name: "widget-journey".to_owned(),
+                    outcome: CheckOutcome::Passed,
+                },
+            ],
+            passed: 2,
+            failed: 0,
+            pending: 0,
+            skipped: 0,
+            cancelled: 0,
+            unknown: 0,
+            failed_names: Vec::new(),
+        }),
+        files: Some(MergeFilesView {
+            revision: rev.to_owned(),
+            items: vec![
+                MergeFileView {
+                    path: "embed-frameworks.sh".to_owned(),
+                    added: Some(88),
+                    removed: Some(0),
+                },
+                MergeFileView {
+                    path: "project.pbxproj".to_owned(),
+                    added: Some(12),
+                    removed: Some(4),
+                },
+                MergeFileView {
+                    path: "bundle-search.test.ts".to_owned(),
+                    added: Some(36),
+                    removed: Some(0),
+                },
+            ],
+            total_files: 3,
+            binary_files: 0,
+            truncated: 0,
+            total_added: 136,
+            total_removed: 4,
+        }),
+        is_review: false,
         comparison: None,
     };
     let title = merge.title_for("iOS framework search path fix");
@@ -262,7 +294,7 @@ pub fn merge() -> Card {
         .merge_data(merge)
         .detail(
             "Review evidence",
-            &["12 of 12 checks passed", "Widget journey recorded"],
+            &["2 passed checks", "Widget journey recorded"],
         )
         .detail(
             "After merging, you need to",

@@ -21,10 +21,11 @@ pub use error::{ProtocolError, Refusal, version_skew_detail};
 pub use identity::{DeviceKey, IdentityProof, NodeKey, PeerIdentity, TailnetId, Transcript, nonce};
 pub use local::{
     AccountAction, AccountSignInState, AccountSignInView, ApprovalView, ArtifactView, CardKind,
-    CardView, Credential, CrewStatus, CrewView, DecisionView, DesktopRequest,
+    CardView, CheckOutcome, Credential, CrewStatus, CrewView, DecisionView, DesktopRequest,
     KnowledgeCollectionView, KnowledgeKind, KnowledgeNodeView, LocalReply, LocalRequest, LocalView,
-    LoginView, MachineView, MateView, MediaKind, MemberHealth, MemberHealthView, MergeCardView,
-    MergeFileView, NoticeView, PinnedNoteView, PlanStepState, PlanStepView, PreferenceView,
+    LoginView, MAX_FAILED_CHECK_NAMES, MAX_MERGE_FILES, MachineView, MateView, MediaKind,
+    MemberHealth, MemberHealthView, MergeCardView, MergeCheckView, MergeChecksView, MergeFileView,
+    MergeFilesView, NoticeView, PinnedNoteView, PlanStepState, PlanStepView, PreferenceView,
     ProjectEdit, RecoveryView, RuleEdit, RunView, StatusView, SuggestionView, TaskTraceView,
     TurnView, WorkspaceView,
 };

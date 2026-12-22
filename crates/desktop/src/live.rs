@@ -1461,20 +1461,13 @@ impl Workspace for LiveWorkspace {
     }
 
     fn artifact_path(&self, mate: &str, name: &str) -> Option<PathBuf> {
-        orbist_trace::skip!("Read-only local artifact lookup with path traversal guard");
-        let inside = Path::new(name)
-            .components()
-            .all(|part| matches!(part, Component::Normal(_)));
-        if !inside {
-            return None;
-        }
+        orbist_trace::skip!("Read-only local artifact lookup with symlink containment guard");
         let folder = self
             .first_mates
             .iter()
             .find(|known| known.id == mate)
             .and_then(|known| known.folder.as_deref())?;
-        let candidate = Path::new(folder).join(name);
-        candidate.is_file().then_some(candidate)
+        crate::picture_viewer::resolve_contained_path(Path::new(folder), name)
     }
 
     fn decide(&self, card: &Card, answer: &str, replies: bool) -> Result<(), String> {

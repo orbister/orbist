@@ -12,14 +12,16 @@ use orbist_desktop::fixture::FixtureWorkspace;
 use orbist_desktop::flows::Scale;
 use orbist_desktop::live::render_card;
 use orbist_desktop::locale::{choose, shown};
-use orbist_desktop::merge_card::{ComparisonImages, RiskProfile};
+use orbist_desktop::merge_card::{ComparisonImages, MergeData};
 use orbist_desktop::model::Workspace;
-use orbist_desktop::picture_viewer::decode_image_file;
+use orbist_desktop::picture_viewer::{decode_image_file, resolve_contained_path};
 use orbist_desktop::session::Stage;
 use orbist_desktop::ui::Shell;
 use orbist_domain::{projects::ProjectId, tasks::TaskId};
-use orbist_engine::execution::forge::live::{Release, Step};
-use orbist_protocol::{CardKind, CardView, MergeCardView, MergeFileView};
+use orbist_engine::execution::forge::live::{Release, Step, summarize_checks, summarize_files};
+use orbist_protocol::{
+    CardKind, CardView, CheckOutcome, MAX_MERGE_FILES, MergeCardView, MergeCheckView, MergeFileView,
+};
 
 fn write_solid_png(dir: &Path, name: &str, width: u32, height: u32, color: [u8; 4]) -> PathBuf {
     let path = dir.join(name);
@@ -28,7 +30,17 @@ fn write_solid_png(dir: &Path, name: &str, width: u32, height: u32, color: [u8; 
     path
 }
 
-fn sample_release(files: Option<Vec<MergeFileView>>, checks: Option<(u32, u32)>) -> Release {
+fn drawn_texts(cx: &mut VisualTestContext) -> Vec<String> {
+    laid_out(cx)
+        .into_iter()
+        .filter_map(|(label, _)| label.strip_prefix("text:").map(str::to_owned))
+        .collect()
+}
+
+fn sample_release(
+    files: Option<orbist_protocol::MergeFilesView>,
+    checks: Option<orbist_protocol::MergeChecksView>,
+) -> Release {
     Release {
         task: TaskId("task-pairing".to_owned()),
         project: ProjectId(1),
@@ -46,8 +58,7 @@ fn sample_release(files: Option<Vec<MergeFileView>>, checks: Option<(u32, u32)>)
         review_revision: "abcdef1234567890".to_owned(),
         reviewing: String::new(),
         merged: String::new(),
-        checks_passed: checks.map(|(passed, _)| passed),
-        checks_total: checks.map(|(_, total)| total),
+        checks,
         files,
         step: Step::Merge,
         pending: false,
@@ -77,8 +88,7 @@ fn empty_release() -> Release {
         review_revision: String::new(),
         reviewing: String::new(),
         merged: String::new(),
-        checks_passed: None,
-        checks_total: None,
+        checks: None,
         files: None,
         step: Step::Open,
         pending: false,
@@ -104,8 +114,9 @@ fn open_sized(
 
 #[gpui::test]
 fn full_delivery_record_renders_real_facts_and_no_invented_figures(cx: &mut TestAppContext) {
-    let release = sample_release(
-        Some(vec![
+    let files = summarize_files(
+        "abcdef1234567890",
+        vec![
             MergeFileView {
                 path: "crates/a.rs".to_owned(),
                 added: Some(40),
@@ -116,16 +127,42 @@ fn full_delivery_record_renders_real_facts_and_no_invented_figures(cx: &mut Test
                 added: Some(10),
                 removed: Some(2),
             },
-        ]),
-        Some((11, 12)),
+            MergeFileView {
+                path: "assets/icon.png".to_owned(),
+                added: None,
+                removed: None,
+            },
+        ],
     );
+    let checks = summarize_checks(
+        "abcdef1234567890",
+        vec![
+            MergeCheckView {
+                name: "ci-linux".to_owned(),
+                outcome: CheckOutcome::Passed,
+            },
+            MergeCheckView {
+                name: "lint".to_owned(),
+                outcome: CheckOutcome::Passed,
+            },
+        ],
+    );
+    let release = sample_release(Some(files), Some(checks));
     let row = release.card();
+    assert!(
+        !row.lead.contains("Checks passed"),
+        "Release::card must never hard-code Checks passed"
+    );
     let card = render_card(&row, "Fallback title", "task-pairing · codex");
     assert_eq!(card.title, "Merge \"Choose pairing scope\" into main?");
+    assert_eq!(
+        card.primary_action().map(|action| action.label.as_str()),
+        Some("Merge")
+    );
     let spoken = card.spoken().join("\n");
-    assert!(spoken.contains("Files: 2"), "spoken={spoken}");
-    assert!(spoken.contains("Lines: +50 -7"), "spoken={spoken}");
-    assert!(spoken.contains("Checks: 11 / 12"), "spoken={spoken}");
+    assert!(spoken.contains("Files: 3"), "spoken={spoken}");
+    assert!(spoken.contains("+50 -7 · 1 binary"), "spoken={spoken}");
+    assert!(spoken.contains("Checks: 2 passed"), "spoken={spoken}");
     assert!(spoken.contains("Target: main"), "spoken={spoken}");
     assert!(
         spoken.contains("Revision: abcdef1234567890"),
@@ -141,15 +178,19 @@ fn full_delivery_record_renders_real_facts_and_no_invented_figures(cx: &mut Test
     );
 
     let (_, cx) = open_cards(cx, vec![card]);
+    let texts = drawn_texts(cx);
+    assert!(
+        texts
+            .iter()
+            .any(|text| text == "Merge \"Choose pairing scope\" into main?")
+    );
+    assert!(texts.iter().any(|text| text == "2 passed"));
+    assert!(texts.iter().any(|text| text == "+50 -7 · 1 binary"));
+    assert!(texts.iter().any(|text| text == "main"));
     let items = laid_out(cx);
-    assert!(seen(cx, "Merge \"Choose pairing scope\" into main?"));
-    assert!(seen(cx, "Files: 2"));
-    assert!(seen(cx, "Lines: +50 -7"));
-    assert!(seen(cx, "Checks: 11 / 12"));
-    assert!(seen(cx, "Target: main"));
     assert!(
         !items.iter().any(|(label, _)| label.contains("Risk radar")),
-        "missing risk must not draw a radar"
+        "no radar may be drawn"
     );
     assert!(
         !items
@@ -160,37 +201,98 @@ fn full_delivery_record_renders_real_facts_and_no_invented_figures(cx: &mut Test
 }
 
 #[gpui::test]
-fn partial_delivery_record_marks_missing_fields_not_reported(cx: &mut TestAppContext) {
-    let mut release = sample_release(
-        Some(vec![MergeFileView {
-            path: "src/lib.rs".to_owned(),
-            added: Some(7),
-            removed: Some(1),
-        }]),
-        None,
+fn held_failed_pending_skipped_and_stale_cards_demote_merge(cx: &mut TestAppContext) {
+    // 1. Failed check => shows failed count & name, hold banner above actions, Merge NOT primary.
+    let failed_checks = summarize_checks(
+        "abcdef1234567890",
+        vec![
+            MergeCheckView {
+                name: "unit".to_owned(),
+                outcome: CheckOutcome::Passed,
+            },
+            MergeCheckView {
+                name: "ci-macos".to_owned(),
+                outcome: CheckOutcome::Failed,
+            },
+            MergeCheckView {
+                name: "e2e".to_owned(),
+                outcome: CheckOutcome::Pending,
+            },
+            MergeCheckView {
+                name: "docs".to_owned(),
+                outcome: CheckOutcome::Skipped,
+            },
+        ],
     );
-    release.target_branch.clear();
-    release.reviewer.clear();
-    release.review_revision.clear();
-    release.pr.clear();
+    let mut release = sample_release(None, Some(failed_checks));
+    release.hold = "PR checks failed or cancelled".to_owned();
     let card = render_card(&release.card(), "Fallback", "task-pairing");
-    assert_eq!(card.title, "Merge \"Choose pairing scope\"?");
-    let spoken = card.spoken().join("\n");
-    assert!(spoken.contains("Files: 1"), "spoken={spoken}");
-    assert!(spoken.contains("Lines: +7 -1"), "spoken={spoken}");
-    assert!(spoken.contains("Checks: Not reported"), "spoken={spoken}");
-    assert!(spoken.contains("Target: Not reported"), "spoken={spoken}");
-    assert!(spoken.contains("Reviewer: Not reported"), "spoken={spoken}");
+    assert_eq!(
+        card.primary_action(),
+        None,
+        "held Merge must not be primary"
+    );
+    let (_, cx_failed) = open_cards(cx, vec![card]);
+    let texts = drawn_texts(cx_failed);
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains("Held: PR checks failed or cancelled")),
+        "missing hold banner in {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.contains("Failed: ci-macos")),
+        "missing failed check name in {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.contains("1 failed")),
+        "missing failed count in {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.contains("1 pending")),
+        "missing pending count in {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.contains("1 skipped")),
+        "missing skipped count in {texts:?}"
+    );
 
-    let (_, cx) = open_cards(cx, vec![card]);
-    assert!(seen(cx, "Checks: Not reported"));
-    assert!(seen(cx, "Target: Not reported"));
-    assert!(seen(cx, "Reviewer: Not reported"));
-    assert!(!seen(cx, "Risk radar"));
+    // 2. Earlier revision => marked "(for an earlier revision)", Merge NOT primary.
+    let stale_checks = summarize_checks(
+        "0000000000000000",
+        vec![MergeCheckView {
+            name: "unit".to_owned(),
+            outcome: CheckOutcome::Passed,
+        }],
+    );
+    let mut stale_release = sample_release(None, Some(stale_checks));
+    stale_release.hold.clear();
+    let stale_card = render_card(&stale_release.card(), "Fallback", "task-pairing");
+    assert_eq!(
+        stale_card.primary_action(),
+        None,
+        "stale checks must not make Merge primary"
+    );
+    let (_, cx_stale) = open_cards(cx, vec![stale_card]);
+    assert!(
+        drawn_texts(cx_stale)
+            .iter()
+            .any(|t| t.contains("for an earlier revision")),
+        "stale check must say for an earlier revision"
+    );
+
+    // 3. No checks reported (empty rollup) => says "No checks", Merge NOT primary.
+    let empty_checks = summarize_checks("abcdef1234567890", Vec::new());
+    let no_checks_release = sample_release(None, Some(empty_checks));
+    let no_checks_card = render_card(&no_checks_release.card(), "Fallback", "task-pairing");
+    assert_eq!(no_checks_card.primary_action(), None);
+    let (_, cx_none) = open_cards(cx, vec![no_checks_card]);
+    assert!(drawn_texts(cx_none).iter().any(|t| t == "No checks"));
 }
 
 #[gpui::test]
-fn empty_merge_card_shows_not_reported_everywhere_and_no_figures(cx: &mut TestAppContext) {
+fn empty_merge_card_and_file_cap_and_review_title(cx: &mut TestAppContext) {
+    // Empty card
     let row = empty_release().card();
     assert!(matches!(row.kind, CardKind::Merge));
     let card = render_card(&row, "Untitled change", "task-empty");
@@ -206,72 +308,65 @@ fn empty_merge_card_shows_not_reported_everywhere_and_no_figures(cx: &mut TestAp
     ] {
         assert!(spoken.contains(expected), "missing {expected} in {spoken}");
     }
+    let (_, cx_empty) = open_cards(cx, vec![card]);
+    assert!(!drawn_texts(cx_empty).iter().any(|t| t.contains("into ")));
 
-    let (_, cx) = open_cards(cx, vec![card]);
-    let items = laid_out(cx);
-    assert!(seen(cx, "Files: Not reported"));
-    assert!(seen(cx, "Lines: Not reported"));
-    assert!(seen(cx, "Checks: Not reported"));
-    assert!(seen(cx, "Target: Not reported"));
-    assert!(!items.iter().any(|(label, _)| label.contains("Risk radar")));
-    assert!(
-        !items
-            .iter()
-            .any(|(label, _)| label == "Before" || label == "After")
+    // File cap (> MAX_MERGE_FILES) shows "and N more"
+    let many_files = summarize_files(
+        "rev1",
+        (0..(MAX_MERGE_FILES + 4))
+            .map(|i| MergeFileView {
+                path: format!("src/file_{i}.rs"),
+                added: Some(1),
+                removed: Some(0),
+            })
+            .collect(),
     );
-
-    let bare = CardView {
-        id: "merge/none".to_owned(),
+    assert_eq!(many_files.truncated, 4);
+    let capped_row = CardView {
+        id: "delivery/capped".to_owned(),
         task: "t".to_owned(),
         kind: CardKind::Merge,
-        lead: "Ready".to_owned(),
-        update: "u".to_owned(),
+        lead: String::new(),
+        update: "rev1:1:Merge".to_owned(),
         risk: None,
         command: None,
-        merge: Some(MergeCardView::default()),
+        merge: Some(MergeCardView {
+            task_title: Some("Many files".to_owned()),
+            revision: Some("rev1".to_owned()),
+            files: Some(many_files),
+            ..MergeCardView::default()
+        }),
     };
-    let rendered = render_card(&bare, "Bare", "t");
-    assert!(rendered.spoken().join("\n").contains("Not reported"));
-}
+    let capped_card = render_card(&capped_row, "Many files", "t");
+    let (_, cx_cap) = open_cards(cx, vec![capped_card]);
+    assert!(drawn_texts(cx_cap).iter().any(|t| t == "and 4 more"));
 
-#[gpui::test]
-fn radar_renders_only_when_every_axis_is_reported(cx: &mut TestAppContext) {
+    // Independent review card must NOT ask "Merge ...?"
+    let review_row = CardView {
+        id: "review/t1".to_owned(),
+        task: "t1".to_owned(),
+        kind: CardKind::Merge,
+        lead: "Reviewer notes".to_owned(),
+        update: "rev1".to_owned(),
+        risk: None,
+        command: None,
+        merge: Some(MergeCardView {
+            task_title: Some("Pairing scope".to_owned()),
+            review_revision: Some("1".to_owned()),
+            ..MergeCardView::default()
+        }),
+    };
+    let review_card = render_card(&review_row, "Pairing scope", "t1");
     assert!(
-        RiskProfile::validated("Codex", [Some(0.2), Some(0.4), None, Some(0.6), Some(0.8)])
-            .is_none()
+        !review_card.title.starts_with("Merge"),
+        "review card must not ask Merge ...?, got {:?}",
+        review_card.title
     );
-    assert!(RiskProfile::validated("", [Some(0.2); 5]).is_none());
-    assert!(
-        RiskProfile::validated(
-            "Codex",
-            [Some(1.2), Some(0.2), Some(0.2), Some(0.2), Some(0.2)]
-        )
-        .is_none()
-    );
-    assert!(
-        RiskProfile::validated(
-            "Codex",
-            [Some(f32::NAN), Some(0.2), Some(0.2), Some(0.2), Some(0.2)]
-        )
-        .is_none()
-    );
-
-    let mut card = cases::merge();
-    let merge = card.merge.as_mut().expect("fixture merge data");
-    merge.risk = RiskProfile::validated(
-        "Codex",
-        [Some(0.2), Some(0.4), Some(0.3), Some(0.7), Some(0.1)],
-    );
-    assert!(merge.risk.is_some());
-
-    let (_, cx) = open_cards(cx, vec![card]);
-    let items = laid_out(cx);
-    assert!(
-        items
-            .iter()
-            .any(|(label, _)| label.contains("Reported by Codex")),
-        "expected radar labelled Reported by Codex; got {:?}",
-        items.iter().map(|(l, _)| l).collect::<Vec<_>>()
+    assert!(review_card.title.contains("Independent review"));
+    assert_eq!(
+        review_card.primary_action().map(|a| a.label.as_str()),
+        Some("Acknowledge")
     );
 }
 
@@ -283,7 +378,6 @@ fn comparison_renders_only_with_two_valid_images(cx: &mut TestAppContext) {
     let corrupt = dir.path().join("corrupt.png");
     std::fs::write(&corrupt, b"not a valid png").expect("write corrupt");
 
-    // Corrupt second image => omitted
     let mut bad = cases::merge();
     bad.merge.as_mut().expect("merge").comparison = Some(ComparisonImages {
         before: before.clone(),
@@ -293,7 +387,6 @@ fn comparison_renders_only_with_two_valid_images(cx: &mut TestAppContext) {
     assert!(!seen(cx_bad, "Before"));
     assert!(!seen(cx_bad, "After"));
 
-    // Valid pair => rendered
     let mut good = cases::merge();
     good.merge.as_mut().expect("merge").comparison = Some(ComparisonImages { before, after });
     let (_, cx_good) = open_cards(cx, vec![good]);
@@ -302,13 +395,14 @@ fn comparison_renders_only_with_two_valid_images(cx: &mut TestAppContext) {
 }
 
 #[test]
-fn card_figures_require_card_values_source_guard() {
+fn card_figures_require_card_values_and_no_radar_remains() {
     let figures = include_str!("../src/ui/figures.rs");
     let stages = include_str!("../src/ui/stages.rs");
     let cards = include_str!("../src/ui/cards.rs");
+    let engine_live = include_str!("../../engine/src/execution/forge/live.rs");
     assert!(
-        figures.contains("pub fn radar(profile: &RiskProfile)"),
-        "radar must require a validated RiskProfile"
+        !figures.contains("pub fn radar"),
+        "radar code must stay removed until live data produces it"
     );
     assert!(
         !figures.contains("[1.0, 0.8, 0.9, 0.55, 0.45]"),
@@ -323,12 +417,46 @@ fn card_figures_require_card_values_source_guard() {
         "stages.rs must not draw fake wire_window checks for PNGs"
     );
     assert!(
-        !cards.contains("figures::radar(card)"),
-        "cards.rs must not call radar unconditionally on Chip::Merge"
+        !cards.contains("figures::radar"),
+        "cards.rs must not reference radar"
     );
     assert!(
         !cards.contains("figures::before_after()"),
         "cards.rs must not call before_after() without real images"
+    );
+    assert!(
+        !engine_live.contains("Checks passed"),
+        "Release::card must not hard-code Checks passed"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn artifact_path_refuses_symlink_escape() {
+    let root = tempfile::tempdir().expect("root");
+    let outside = tempfile::tempdir().expect("outside");
+    let secret = write_solid_png(outside.path(), "outside.png", 4, 4, [10, 20, 30, 255]);
+    let inside = write_solid_png(root.path(), "inside.png", 4, 4, [40, 50, 60, 255]);
+    std::os::unix::fs::symlink(&secret, root.path().join("escape.png")).expect("symlink");
+
+    assert!(resolve_contained_path(root.path(), "inside.png").is_some());
+    assert!(resolve_contained_path(root.path(), "escape.png").is_none());
+    assert!(resolve_contained_path(root.path(), "../outside/outside.png").is_none());
+    assert_eq!(
+        resolve_contained_path(root.path(), "inside.png"),
+        Some(std::fs::canonicalize(inside).expect("canon"))
+    );
+}
+
+#[test]
+fn image_decoder_caches_by_path_and_mtime() {
+    let dir = tempfile::tempdir().expect("dir");
+    let png = write_solid_png(dir.path(), "cached.png", 8, 8, [100, 120, 140, 255]);
+    let first = decode_image_file(&png).expect("decode first");
+    let second = decode_image_file(&png).expect("decode cached");
+    assert_eq!(
+        first.render.id, second.render.id,
+        "unchanged file must reuse cached RenderImage"
     );
 }
 
@@ -351,8 +479,7 @@ impl Workspace for SeededArtifactWorkspace {
         self.inner.needs_first_run()
     }
     fn artifact_path(&self, _mate: &str, name: &str) -> Option<PathBuf> {
-        let candidate = self.dir.join(name);
-        candidate.is_file().then_some(candidate)
+        resolve_contained_path(&self.dir, name)
     }
     fn sources(&self) -> &dyn orbist_desktop::sources::SettingsSources {
         self.inner.sources()
@@ -365,7 +492,6 @@ fn viewer_decodes_seeded_png_and_falls_back_for_corrupt_file(cx: &mut TestAppCon
     let png = write_solid_png(dir.path(), "real.png", 16, 12, [220, 60, 40, 255]);
     let decoded = decode_image_file(&png).expect("decode valid png");
     assert_eq!((decoded.width, decoded.height), (16, 12));
-    // GPUI RenderImage stores BGRA; red=220 should be at byte offset 2, blue=40 at offset 0.
     let bytes = decoded.render.as_bytes(0).expect("frame bytes");
     assert_eq!(&bytes[..4], &[40, 60, 220, 255]);
 
@@ -391,13 +517,11 @@ fn viewer_decodes_seeded_png_and_falls_back_for_corrupt_file(cx: &mut TestAppCon
     assert!(!seen(cx, "Preview not available"));
     assert!(seen(cx, "16 × 12"));
 
-    // Fit and Actual size must set distinct zoom modes.
     common::click(cx, "Fit, 0");
     shell.read_with(cx, |shell, _| assert_eq!(shell.zoom(), 0));
     common::click(cx, "Actual size, 1");
     shell.read_with(cx, |shell, _| assert_eq!(shell.zoom(), 100));
 
-    // Switch to corrupt file => explicit fallback with Open file.
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             shell.show_stage(Stage::Viewer(1), window, cx);
@@ -410,35 +534,111 @@ fn viewer_decodes_seeded_png_and_falls_back_for_corrupt_file(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn merge_card_stays_within_bounds_across_scales_locales_and_sizes(cx: &mut TestAppContext) {
+fn merge_card_stays_within_bounds_across_variants_scales_locales_and_sizes(
+    cx: &mut TestAppContext,
+) {
+    let variants = [
+        ("empty", MergeData::default()),
+        (
+            "long-fields",
+            MergeData {
+                task_title: Some(
+                    "Refactor coordinator lease renewal and reconciliation across every remote peer"
+                        .to_owned(),
+                ),
+                target_branch: Some("release/2026-12-very-long-integration-branch".to_owned()),
+                revision: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
+                commit_author: Some(
+                    "Alexandra Bartholomew-Smith <alexandra.bartholomew@example.org>".to_owned(),
+                ),
+                pr: Some("https://github.com/orbister/orbist/pull/12345".to_owned()),
+                reviewer: Some(
+                    "independent-reviewer-account-with-a-very-long-identifier".to_owned(),
+                ),
+                review_revision: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
+                hold: Some("PR checks failed or cancelled while waiting for verification".to_owned()),
+                checks: Some(summarize_checks(
+                    "0123456789abcdef0123456789abcdef01234567",
+                    vec![
+                        MergeCheckView {
+                            name: "very-long-ci-check-name-linux-app-tests".to_owned(),
+                            outcome: CheckOutcome::Failed,
+                        },
+                        MergeCheckView {
+                            name: "pending-ios-simulator-suite".to_owned(),
+                            outcome: CheckOutcome::Pending,
+                        },
+                    ],
+                )),
+                files: Some(summarize_files(
+                    "0123456789abcdef0123456789abcdef01234567",
+                    vec![MergeFileView {
+                        path: "crates/desktop/src/very/deeply/nested/module/merge_card_presentation.rs"
+                            .to_owned(),
+                        added: Some(120),
+                        removed: Some(45),
+                    }],
+                )),
+                is_review: false,
+                comparison: None,
+            },
+        ),
+    ];
+
     for language in ["English", "Deutsch", "العربية"] {
         choose(language);
-        for (width, height) in [(1440.0, 900.0), (1000.0, 700.0)] {
-            for scale in [100_u16, 150_u16] {
-                let mut card = cases::merge();
-                card.merge.as_mut().expect("merge").risk = RiskProfile::validated(
-                    "Codex",
-                    [Some(0.2), Some(0.5), Some(0.3), Some(0.8), Some(0.1)],
-                );
-                let (shell, cx) = open_sized(cx, vec![card], width, height);
-                cx.update(|window, cx| {
-                    shell.update(cx, |shell, cx| {
-                        shell.set_scale(Scale::Percent(scale), window, cx);
+        for (variant, merge) in &variants {
+            let title = merge.title_for("Fallback");
+            let facts = merge.stats_facts();
+            let rows = merge.file_rows();
+            let mut card = Card::new(
+                "merge-bounds",
+                orbist_desktop::card::Chip::Merge,
+                &title,
+                "t1",
+            )
+            .facts(facts)
+            .merge_data(merge.clone());
+            if !rows.is_empty() {
+                card = card.rows("What changed", rows);
+            }
+            for (width, height) in [(1440.0, 900.0), (1000.0, 700.0)] {
+                for scale in [100_u16, 150_u16] {
+                    let (shell, cx) = open_sized(cx, vec![card.clone()], width, height);
+                    cx.update(|window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.set_scale(Scale::Percent(scale), window, cx);
+                        });
                     });
-                });
-                cx.run_until_parked();
-                let items = laid_out(cx);
-                let container = items
-                    .iter()
-                    .find(|(label, _)| label == shown("Cards, stack view"))
-                    .or_else(|| items.iter().find(|(label, _)| label.starts_with("Cards,")))
-                    .map(|(_, bounds)| *bounds)
-                    .expect("card dialog bounds");
-                let escaping = common::escaping(&items, container);
-                assert!(
-                    escaping.is_empty(),
-                    "{language} {width}x{height} @{scale}% escaped: {escaping:?}"
-                );
+                    cx.run_until_parked();
+                    let items = laid_out(cx);
+                    let container = items
+                        .iter()
+                        .find(|(label, _)| label == shown("Cards, stack view"))
+                        .or_else(|| items.iter().find(|(label, _)| label.starts_with("Cards,")))
+                        .map(|(_, bounds)| *bounds)
+                        .expect("card dialog bounds");
+                    let escaping: Vec<_> =
+                        common::escaping(&items, container).into_iter().collect();
+                    assert!(
+                        escaping.is_empty(),
+                        "{language} {variant} {width}x{height} @{scale}% escaped: {escaping:?}"
+                    );
+                    let unlabelled_outside: Vec<_> = items
+                        .iter()
+                        .filter(|(label, bounds)| {
+                            label.starts_with("text:")
+                                && container.contains(&bounds.origin)
+                                && (bounds.right() > container.right() + px(1.0)
+                                    || bounds.bottom() > container.bottom() + px(1.0))
+                        })
+                        .map(|(label, _)| label.clone())
+                        .collect();
+                    assert!(
+                        unlabelled_outside.is_empty(),
+                        "{language} {variant} {width}x{height} @{scale}% unlabelled text outside: {unlabelled_outside:?}"
+                    );
+                }
             }
         }
     }

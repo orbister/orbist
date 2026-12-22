@@ -65,13 +65,17 @@ pub(super) fn stage(home: &mut Coordinator, task: &str) -> Result<(), ReplicaErr
         return Ok(());
     }
     let repo = github::repository(&project.folder).unwrap_or_default();
-    let target_branch =
-        git(&project.folder, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default();
-    let files = git(
-        &run.directory,
-        &["diff", "--numstat", &format!("{base}...{head}")],
-    )
-    .map(|out| live::parse_numstat(&out));
+    let (target_branch, files) = if project.settings.delivery == 1 {
+        let branch = git(&project.folder, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default();
+        let files = git(
+            &run.directory,
+            &["diff", "--numstat", &format!("{base}...{head}")],
+        )
+        .map(|out| live::summarize_files(&head, live::parse_numstat(&out)));
+        (branch, files)
+    } else {
+        (String::new(), None)
+    };
     let author =
         git(&run.directory, &["show", "-s", "--format=%an <%ae>", &head]).unwrap_or_default();
     Release::stage_with_diff(
@@ -192,13 +196,20 @@ struct Job {
     reviewer: Option<SignIn>,
 }
 
+#[derive(Default)]
+struct StepEvidence {
+    target_branch: Option<String>,
+    files: Option<orbist_protocol::MergeFilesView>,
+    checks: Option<orbist_protocol::MergeChecksView>,
+}
+
 enum ResultOfStep {
     Open(String),
-    Checked(u32, u32),
+    Checked(StepEvidence),
     Reviewed(String, bool, u64),
-    Merged(String, u32, u32),
+    Merged(String, StepEvidence),
     Deployed,
-    Held(&'static str, Option<(u32, u32)>),
+    Held(&'static str, StepEvidence),
     Uncertain,
 }
 
@@ -234,7 +245,7 @@ impl Job {
             },
         );
         if denied {
-            return Some(ResultOfStep::Held(WAITING, None));
+            return Some(ResultOfStep::Held(WAITING, StepEvidence::default()));
         }
         let mut process = process.ok()?;
         let prompt = format!(
@@ -261,10 +272,16 @@ impl Job {
             && (git(&self.copy, &["rev-parse", "HEAD"]).as_ref() != Some(&r.head)
                 || git(&self.copy, &["status", "--porcelain"]).as_deref() != Some(""))
         {
-            return Held("Commit changes and verify the new revision", None);
+            return Held(
+                "Commit changes and verify the new revision",
+                StepEvidence::default(),
+            );
         }
         if (r.mode != 1 || r.step == Step::Deploy) && !self.authenticated(r) {
-            return Held("Connect GitHub for this repository", None);
+            return Held(
+                "Connect GitHub for this repository",
+                StepEvidence::default(),
+            );
         }
         match r.step {
             Step::Open => self.open(r).map_or(Uncertain, ResultOfStep::Open),
@@ -274,44 +291,79 @@ impl Job {
                     &["diff", "--check", &format!("{}...{}", r.base, r.head)],
                 )
                 .is_some();
-                let (pr_ok, passed, total) = if r.mode == 1 {
-                    (true, u32::from(diff_ok), 1)
-                } else {
-                    match self.check_rollup(r) {
-                        Some((ok, pr_passed, pr_total)) => {
-                            let base_passed = u32::from(diff_ok);
-                            (
-                                ok,
-                                pr_passed.saturating_add(base_passed),
-                                pr_total.saturating_add(1),
-                            )
-                        }
-                        None => (false, u32::from(diff_ok), 1),
+                if r.mode == 1 {
+                    if !diff_ok {
+                        return Held("Local diff check failed", StepEvidence::default());
                     }
-                };
-                if !diff_ok || !pr_ok {
+                    let evidence = StepEvidence {
+                        target_branch: (!r.target_branch.is_empty())
+                            .then(|| r.target_branch.clone()),
+                        files: r.files.clone(),
+                        checks: None,
+                    };
+                    if r.step == Step::Check {
+                        return ResultOfStep::Checked(evidence);
+                    }
+                    return self
+                        .merge(r)
+                        .map_or(Uncertain, |sha| ResultOfStep::Merged(sha, evidence));
+                }
+                let Some(pr) = self.pr_snapshot(r) else {
                     return Held(
-                        "Checks failed, pending, or PR head changed",
-                        Some((passed, total)),
+                        "Forge unavailable; checks not reported",
+                        StepEvidence::default(),
                     );
+                };
+                if !pr.open {
+                    return Held("PR is no longer open", StepEvidence::default());
+                }
+                if pr.head_oid != r.head {
+                    return Held("PR head changed", StepEvidence::default());
+                }
+                let evidence = StepEvidence {
+                    target_branch: pr.base_branch,
+                    files: pr.files,
+                    checks: Some(pr.checks),
+                };
+                if !diff_ok {
+                    return Held("Local diff check failed", evidence);
+                }
+                let Some(checks) = evidence.checks.as_ref() else {
+                    return Held("Checks not reported", evidence);
+                };
+                if checks.total() == 0 {
+                    return Held("No checks reported on PR", evidence);
+                }
+                if checks.failed > 0 || checks.cancelled > 0 {
+                    return Held("PR checks failed or cancelled", evidence);
+                }
+                if checks.pending > 0 || checks.unknown > 0 {
+                    return Held("PR checks pending or unknown", evidence);
+                }
+                if !live::all_checks_clear(checks) {
+                    return Held("No passing checks recorded", evidence);
                 }
                 if r.step == Step::Check {
-                    return ResultOfStep::Checked(passed, total);
+                    return ResultOfStep::Checked(evidence);
                 }
                 self.merge(r)
-                    .map_or(Uncertain, |sha| ResultOfStep::Merged(sha, passed, total))
+                    .map_or(Uncertain, |sha| ResultOfStep::Merged(sha, evidence))
             }
-            Step::Review => self
-                .review(r)
-                .unwrap_or(Held("Independent reviewer unavailable", None)),
+            Step::Review => self.review(r).unwrap_or(Held(
+                "Independent reviewer unavailable",
+                StepEvidence::default(),
+            )),
             Step::Deploy => {
                 if !self.workflow(r) {
-                    return Held("Configure orbist-deploy.yml at the merged revision", None);
+                    return Held(
+                        "Configure orbist-deploy.yml at the merged revision",
+                        StepEvidence::default(),
+                    );
                 }
                 self.deploy(r)
                     .map_or(Uncertain, |()| ResultOfStep::Deployed)
             }
-            Step::Complete | Step::Cancelled => Held("Delivery ended", None),
+            Step::Complete | Step::Cancelled => Held("Delivery ended", StepEvidence::default()),
         }
     }
 }
@@ -419,6 +471,17 @@ impl Queue {
     }
 }
 
+fn apply_evidence(r: &mut Release, evidence: StepEvidence) {
+    orbist_trace::skip!("Copies verified delivery evidence onto the durable release record");
+    if let Some(branch) = evidence.target_branch {
+        r.target_branch = branch;
+    }
+    if evidence.files.is_some() {
+        r.files = evidence.files;
+    }
+    r.checks = evidence.checks;
+}
+
 fn settle(home: &mut Coordinator, mut r: Release, result: ResultOfStep) -> anyhow::Result<()> {
     orbist_trace::skip!("Release::save traces durable settlement");
     if live::release(home, &r.task)?
@@ -436,9 +499,8 @@ fn settle(home: &mut Coordinator, mut r: Release, result: ResultOfStep) -> anyho
             r.pr = pr;
             r.step = Step::Check;
         }
-        ResultOfStep::Checked(passed, total) => {
-            r.checks_passed = Some(passed);
-            r.checks_total = Some(total);
+        ResultOfStep::Checked(evidence) => {
+            apply_evidence(&mut r, evidence);
             work::record_verification(home, &r.task, &r.head, true)?;
             if r.rigor == 0 && !r.manual_merge {
                 r.step = Step::Merge;
@@ -463,21 +525,26 @@ fn settle(home: &mut Coordinator, mut r: Release, result: ResultOfStep) -> anyho
                 r.hold = format!("Rejected by {account}");
             }
         }
-        ResultOfStep::Merged(sha, passed, total) => {
-            r.checks_passed = Some(passed);
-            r.checks_total = Some(total);
+        ResultOfStep::Merged(sha, evidence) => {
+            apply_evidence(&mut r, evidence);
             r.merged = sha;
             r.step = Step::Deploy;
         }
         ResultOfStep::Deployed => r.step = Step::Complete,
-        ResultOfStep::Held(reason, counts) => {
-            if let Some((passed, total)) = counts {
-                r.checks_passed = Some(passed);
-                r.checks_total = Some(total);
+        ResultOfStep::Held(reason, evidence) => {
+            if evidence.checks.is_none() {
+                r.checks = None;
+            }
+            if evidence.target_branch.is_some()
+                || evidence.files.is_some()
+                || evidence.checks.is_some()
+            {
+                apply_evidence(&mut r, evidence);
             }
             r.hold = reason.into();
         }
         ResultOfStep::Uncertain => {
+            r.checks = None;
             r.pending = true;
             r.hold = "Confirm the external outcome before continuing".into();
         }
