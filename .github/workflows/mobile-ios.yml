@@ -4,6 +4,7 @@ run-name: "${{ github.event_name == 'pull_request' && format('PR #{0} {1}', gith
 
 on:
   pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, labeled]
     paths: &ios
       - 'ios/Infinitary/**'
       - 'scripts/ci-ios-device'
@@ -78,7 +79,9 @@ jobs:
     needs: reuse
     if: >-
       !cancelled() && needs.reuse.outputs.verified != 'true' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft ||
+       contains(github.event.pull_request.labels.*.name, 'full-ci'))
     runs-on: &macos ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.ORBIST_RUNNER_MACOS_ARM || 'xcode-27' }}
     timeout-minutes: 60
     env: &xcode
@@ -228,7 +231,9 @@ jobs:
     if: &verify >-
       !cancelled() && needs.reuse.outputs.verified != 'true' &&
       ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
-       (github.event_name == 'push' && github.ref_type == 'branch'))
+       (github.event_name == 'push' && github.ref_type == 'branch')) &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft ||
+       contains(github.event.pull_request.labels.*.name, 'full-ci'))
     runs-on: *macos
     timeout-minutes: 60
     env: *xcode
@@ -358,7 +363,11 @@ jobs:
     steps: *device
 
   ios:
-    if: always() && needs.reuse.outputs.verified != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: >-
+      always() && needs.reuse.outputs.verified != 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft ||
+       contains(github.event.pull_request.labels.*.name, 'full-ci'))
     needs: [reuse, host, simulator, device, device-after-host]
     runs-on: ubuntu-24.04
     steps:
