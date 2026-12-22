@@ -105,7 +105,7 @@ fn until(
     cx: &mut VisualTestContext,
     ready: impl Fn(&mut VisualTestContext) -> bool,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(300);
+    let deadline = Instant::now() + Duration::from_secs(200);
     loop {
         cx.update(|window, cx| shell.update(cx, |shell, cx| shell.tick(window, cx)));
         cx.run_until_parked();
@@ -328,7 +328,16 @@ fn seen_in_the_stack(cx: &mut VisualTestContext, notice: &str) -> bool {
     {
         common::click(cx, &count);
     }
-    common::seen(cx, notice)
+    let found = common::seen(cx, notice);
+    if !found {
+        cx.simulate_mouse_move(
+            gpui::point(gpui::px(1.0), gpui::px(1.0)),
+            None,
+            gpui::Modifiers::default(),
+        );
+        cx.run_until_parked();
+    }
+    found
 }
 
 #[gpui::test]
