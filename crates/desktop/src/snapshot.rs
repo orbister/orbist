@@ -222,19 +222,11 @@ fn automation_state(name: &str) -> Option<State> {
             } else {
                 FixtureWorkspace::every_state()
             },
-            prepare: Some(if long {
-                |shell, window, cx| {
-                    shell.show_settings(SettingsTab::Automation, window, cx);
-                    shell.run_setting(&Intent::NewRuleDraft, window, cx);
-                    shell.run_setting(&Intent::SetRuleAuto(usize::MAX, false), window, cx);
-                }
-            } else {
-                |shell, window, cx| {
-                    shell.show_settings(SettingsTab::Automation, window, cx);
-                    shell.run_setting(&Intent::NewRuleDraft, window, cx);
-                    shell.run_setting(&Intent::SetRuleAuto(usize::MAX, false), window, cx);
-                    shell.run_setting(&Intent::SimulateRule(usize::MAX), window, cx);
-                }
+            prepare: Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Automation, window, cx);
+                shell.run_setting(&Intent::NewRuleDraft, window, cx);
+                shell.run_setting(&Intent::SetRuleAuto(usize::MAX, false), window, cx);
+                shell.run_setting(&Intent::SimulateRule(usize::MAX), window, cx);
             }),
             ..open(Overlay::Settings)
         });

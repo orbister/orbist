@@ -548,3 +548,48 @@ fn automation_draft_and_simulation_fit_scaled_and_translated_cards(cx: &mut Test
     orbist_desktop::locale::choose("English");
     assert!(problems.is_empty(), "{problems:#?}");
 }
+
+#[gpui::test]
+fn automation_default_branch_stays_inline_and_contained(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(
+        cx,
+        FixtureWorkspace::every_state(),
+        SettingsTab::AutomationRule(4),
+    );
+    let mut problems = Vec::new();
+    for (scale_label, scaled) in [("100%", false), ("150%", true)] {
+        if scaled {
+            common::show_settings(&shell, cx, SettingsTab::Appearance);
+            click(cx, "Size: 150%");
+            common::show_settings(&shell, cx, SettingsTab::AutomationRule(4));
+        }
+        cx.simulate_resize(size(px(1280.0), px(2200.0)));
+        cx.run_until_parked();
+        problems.extend(common::containment_problems(
+            cx,
+            &format!("Automation rule default branch at {scale_label}"),
+        ));
+        let items = laid_out(cx);
+        let branch_label = items
+            .iter()
+            .find(|(label, _)| label == "text:Default branch")
+            .map(|(_, bounds)| *bounds)
+            .expect("Default branch label");
+        let branch_value = items
+            .iter()
+            .find(|(label, _)| label == "text:main")
+            .map(|(_, bounds)| *bounds)
+            .expect("main branch value");
+        let label_cy = f32::from(branch_label.origin.y + branch_label.size.height / 2.0);
+        let value_cy = f32::from(branch_value.origin.y + branch_value.size.height / 2.0);
+        assert!(
+            (label_cy - value_cy).abs() <= 6.0,
+            "Default branch and main wrapped onto different lines at {scale_label}: label={branch_label:?}, value={branch_value:?}"
+        );
+        assert!(
+            branch_value.origin.x >= branch_label.origin.x + branch_label.size.width,
+            "main overlaps Default branch at {scale_label}: label={branch_label:?}, value={branch_value:?}"
+        );
+    }
+    assert!(problems.is_empty(), "{problems:#?}");
+}

@@ -1110,8 +1110,12 @@ fn form(
         .child(project)
         .child(
             div()
-                .child(tr!("Default branch"))
-                .child(shell.sources().branch(index)),
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .flex_none()
+                .child(heading(tr!("Default branch")))
+                .child(pill(&shell.sources().branch(index))),
         )
         .child(div().flex_1())
         .child(heading(tr!("Minutes between runs")))
