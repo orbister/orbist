@@ -299,7 +299,7 @@ pub(super) enum RecoveryCheck {
 pub(super) struct RecoveryUiState {
     pub details_open: bool,
     pub chooser_open: bool,
-    pub selected_backup: Option<String>,
+    pub selected_backup: Option<crate::model::RecoveryBackup>,
     pub status: Option<String>,
     pub update_check: Option<RecoveryCheck>,
     pub copied: bool,
@@ -3467,9 +3467,13 @@ impl Shell {
         cx.notify();
     }
 
-    pub(super) fn restore_recovery_backup(&mut self, backup_path: &str, cx: &mut Context<Self>) {
+    pub(super) fn restore_recovery_backup(
+        &mut self,
+        selected: &crate::model::RecoveryBackup,
+        cx: &mut Context<Self>,
+    ) {
         orbist_trace::event!("desktop.recovery_restore_confirmed");
-        match self.workspace.restore_recovery_backup(backup_path) {
+        match self.workspace.restore_recovery_backup(selected) {
             Ok(preserved) => {
                 self.recovery_ui.chooser_open = false;
                 self.recovery_ui.selected_backup = None;

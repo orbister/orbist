@@ -1169,7 +1169,7 @@ mod tests {
         let bytes = fs::read(&good.path).unwrap();
         let half = sibling(&store_path, "migrating");
         fs::write(&half, &bytes[..bytes.len() / 2]).unwrap();
-        let bad = dir.path().join("backups").join("bad.redb");
+        let bad = dir.path().join("backups").join("orbist-bad.redb");
         fs::write(&bad, b"not a database").unwrap();
 
         let found = discover_backups(&store_path, 1);

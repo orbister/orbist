@@ -456,15 +456,18 @@ impl Workspace for FixtureWorkspace {
         Ok(())
     }
 
-    fn restore_recovery_backup(&self, backup_path: &str) -> Result<String, String> {
+    fn restore_recovery_backup(
+        &self,
+        selected: &crate::model::RecoveryBackup,
+    ) -> Result<String, String> {
         orbist_trace::skip!("Simulates confirmed backup restore in fixture workspace");
         let Some(recovery) = self.store_recovery.as_ref() else {
             return Err("No recovery in progress.".to_owned());
         };
-        if !recovery.backups.iter().any(|b| b.path == backup_path) {
+        if !recovery.backups.contains(selected) {
             return Err("Backup is not valid or compatible.".to_owned());
         }
-        *self.recovery_restored_backup.borrow_mut() = Some(backup_path.to_owned());
+        *self.recovery_restored_backup.borrow_mut() = Some(selected.path.clone());
         Ok(format!("{}.before-restore", recovery.preserved))
     }
 

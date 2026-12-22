@@ -571,7 +571,7 @@ pub trait Workspace {
         Ok(())
     }
 
-    fn restore_recovery_backup(&self, _backup_path: &str) -> Result<String, String> {
+    fn restore_recovery_backup(&self, _selected: &RecoveryBackup) -> Result<String, String> {
         orbist_trace::skip!("Default workspace has no local backups to restore");
         Err("No verified backup is available.".to_owned())
     }

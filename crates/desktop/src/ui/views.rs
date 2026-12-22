@@ -887,10 +887,10 @@ fn recovery_backups(
     cx: &mut Context<Shell>,
 ) -> Option<AnyElement> {
     orbist_trace::skip!("Renders verified backup selection and two-step restore confirmation");
-    if let Some(selected) = shell.recovery_ui.selected_backup.as_deref()
-        && let Some(backup) = recovery.backups.iter().find(|item| item.path == selected)
+    if let Some(backup) = shell.recovery_ui.selected_backup.as_ref()
+        && recovery.backups.contains(backup)
     {
-        let backup_path = backup.path.clone();
+        let selected = backup.clone();
         let selected_line = tr!(
             "Selected backup: {name} ({count} records)",
             name = backup.name,
@@ -952,7 +952,7 @@ fn recovery_backups(
                                 true,
                             )
                             .on_click(cx.listener(move |shell, _, _, cx| {
-                                shell.restore_recovery_backup(&backup_path, cx);
+                                shell.restore_recovery_backup(&selected, cx);
                             })),
                         )
                         .child(
@@ -987,7 +987,7 @@ fn backup_list(recovery: &crate::model::StoreRecovery, cx: &mut Context<Shell>) 
                 size = size_kb
             );
             let date = super::boards::cloud::time(backup.modified_unix_secs);
-            let path = backup.path.clone();
+            let selected = backup.clone();
             button(("store-recovery-backup", index), label.clone())
                 .w_full()
                 .min_w_0()
@@ -1010,7 +1010,7 @@ fn backup_list(recovery: &crate::model::StoreRecovery, cx: &mut Context<Shell>) 
                         .child(date),
                 )
                 .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.recovery_ui.selected_backup = Some(path.clone());
+                    shell.recovery_ui.selected_backup = Some(selected.clone());
                     cx.notify();
                 }))
                 .into_any_element()
