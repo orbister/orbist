@@ -818,7 +818,7 @@ fn account_row(
         .as_deref()
         .is_some_and(|name| name == menu || name == format!("advanced-{id}"));
     let has_windows = !account.windows.is_empty();
-    let show_pace = !has_windows && account.used.is_some();
+    let show_pace = !has_windows && (account.used.is_some() || account.balances.is_empty());
     let stale_claude_off = account.provider == "Claude"
         && !board.offline
         && !board.claude_polling.enabled
@@ -1481,12 +1481,10 @@ fn account_priority_section(board: &IntelligenceBoard, cx: &mut Context<Shell>) 
     let rows = board.accounts.iter().map(|account| {
         let id = account.id();
         let value = account.priority.to_string();
-        lined(
-            "bars",
-            &id,
-            "",
-            tr!("{id}: priority {value}", id = id, value = value),
-            vec![
+        row(tr!("{id}: priority {value}", id = id, value = value))
+            .child(mark(&account.provider, account.active))
+            .child(titled(id.clone(), String::new()))
+            .children([
                 mono(value, 12.0)
                     .text_color(theme::quiet())
                     .into_any_element(),
@@ -1497,8 +1495,8 @@ fn account_priority_section(board: &IntelligenceBoard, cx: &mut Context<Shell>) 
                     cx,
                 )
                 .into_any_element(),
-            ],
-        )
+            ])
+            .into_any_element()
     });
     section(tr!("Account priority"), divided(rows))
 }
@@ -1510,12 +1508,10 @@ fn account_concurrency_section(board: &IntelligenceBoard, cx: &mut Context<Shell
         let value = account
             .cap
             .map_or_else(|| tr!("Unlimited").to_owned(), |cap| cap.to_string());
-        lined(
-            "layers",
-            &id,
-            "",
-            tr!("{id}: concurrency cap {value}", id = id, value = value),
-            vec![
+        row(tr!("{id}: concurrency cap {value}", id = id, value = value))
+            .child(mark(&account.provider, account.active))
+            .child(titled(id.clone(), String::new()))
+            .children([
                 mono(value, 12.0)
                     .text_color(theme::quiet())
                     .into_any_element(),
@@ -1526,8 +1522,8 @@ fn account_concurrency_section(board: &IntelligenceBoard, cx: &mut Context<Shell
                     cx,
                 )
                 .into_any_element(),
-            ],
-        )
+            ])
+            .into_any_element()
     });
     section(tr!("Account concurrency"), divided(rows))
 }

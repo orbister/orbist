@@ -2085,7 +2085,7 @@ _version: 1
 "Winget": "Winget"
 "mise": "mise"
 "npm": "npm"
-"{count} active · protected": "{count} activa(s) · protegida"
+"{count} active · protected": "En uso: {count} · con protección"
 "using quota faster than planned": "consumo más rápido de lo previsto"
 "in {time}": "en {time}"
 "resets {time}": "se reinicia {time}"

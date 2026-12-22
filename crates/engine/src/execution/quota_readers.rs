@@ -1487,11 +1487,13 @@ fn reset_windows_cover_exact_minute_boundaries() {
 }
 
 #[cfg(kani)]
-mod kani_proofs {
+mod proofs {
+    #![allow(non_snake_case)]
     use super::*;
 
     #[kani::proof]
-    fn codex_window_classification_respects_tolerance_and_never_confuses_5h_with_7d() {
+    fn classify_codex_window_kind__codex_window_classification_respects_tolerance_and_never_confuses_5h_with_7d()
+     {
         orbist_trace::skip!("Bounded Kani proof harness");
         let ms: u64 = kani::any();
         let kind = classify_codex_window_kind(Some(ms));
@@ -1503,12 +1505,6 @@ mod kani_proofs {
             assert_eq!(kind, None);
         }
     }
-}
-
-#[cfg(kani)]
-mod proofs {
-    #![allow(non_snake_case)]
-    use super::*;
 
     #[kani::proof]
     fn window_id__reset_minutes() {

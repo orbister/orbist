@@ -1543,10 +1543,11 @@ pub fn probe_host_status(
 
 #[cfg(kani)]
 mod proofs {
-    use super::{CliUpdatePlan, UpdateGate, can_update_cli};
+    #![allow(non_snake_case)]
+    use super::*;
 
     #[kani::proof]
-    fn kani_cli_update_requires_idle_online_and_runnable() {
+    fn can_update_cli__cli_update_requires_idle_online_and_runnable() {
         orbist_trace::skip!("Bounded proof of the CLI update gate");
         let active: usize = kani::any();
         let offline: bool = kani::any();

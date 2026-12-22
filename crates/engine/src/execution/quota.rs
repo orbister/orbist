@@ -1572,11 +1572,12 @@ mod tests {
 }
 
 #[cfg(kani)]
-mod kani_proofs {
+mod proofs {
+    #![allow(non_snake_case)]
     use super::*;
 
     #[kani::proof]
-    fn exhausted_weekly_cannot_be_masked_by_healthy_session() {
+    fn tightest_applicable_window__exhausted_weekly_cannot_be_masked_by_healthy_session() {
         orbist_trace::skip!("Bounded Kani proof harness");
         let session_left: u64 = kani::any();
         kani::assume(session_left <= 100);
@@ -1603,6 +1604,7 @@ mod kani_proofs {
             ..session.clone()
         };
         let arr = [session, weekly];
+        kani::cover!(session_left > 0);
         let chosen = tightest_applicable_window(&arr, None);
         assert!(chosen.is_some());
         if let Some(w) = chosen {
@@ -1611,7 +1613,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    fn merge_window_rejects_older_observation_and_monotonic_same_window() {
+    fn merge_window__merge_window_rejects_older_observation_and_monotonic_same_window() {
         orbist_trace::skip!("Bounded Kani proof harness");
         let prev_obs: u64 = kani::any();
         let next_obs: u64 = kani::any();
@@ -1639,6 +1641,7 @@ mod kani_proofs {
             remaining: next_rem,
             ..prev.clone()
         };
+        kani::cover!(next_obs >= prev_obs && next_rem > prev_rem);
         let merged = merge_window(Some(&prev), incoming);
         if next_obs < prev_obs {
             assert!(merged.is_none());
@@ -1647,12 +1650,6 @@ mod kani_proofs {
             assert!(m.remaining <= next_rem);
         }
     }
-}
-
-#[cfg(kani)]
-mod proofs {
-    #![allow(non_snake_case)]
-    use super::*;
 
     fn reading() -> Reading {
         Reading {

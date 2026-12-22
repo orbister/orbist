@@ -648,11 +648,12 @@ mod tests {
 }
 
 #[cfg(kani)]
-mod kani_proofs {
-    use super::{task_visible_in_workspace, usage_filter_matches};
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
 
     #[kani::proof]
-    fn kani_cross_workspace_privacy_never_exposes_foreign_tasks() {
+    fn task_visible_in_workspace__cross_workspace_privacy_never_exposes_foreign_tasks() {
         orbist_trace::skip!("Bounded proof over synthetic task metadata");
         let workspaces = ["default", "private", "client"];
         let task_idx: usize = kani::any();
@@ -668,6 +669,7 @@ mod kani_proofs {
         let active_ws = workspaces[active_idx];
         let visible = task_visible_in_workspace(task_ws, proj_ws, active_ws);
 
+        kani::cover!(!visible && has_proj);
         if task_idx != active_idx {
             assert!(!visible);
         }
@@ -680,7 +682,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    fn kani_usage_filter_matches_is_conjunctive_and_monotone() {
+    fn usage_filter_matches__usage_filter_matches_is_conjunctive_and_monotone() {
         orbist_trace::skip!("Bounded proof over synthetic task metadata");
         let vals = ["a", "b"];
         let w_on: bool = kani::any();
@@ -713,6 +715,7 @@ mod kani_proofs {
         let matched = usage_filter_matches(
             work, account, model, computer, item_work, vals[iai], vals[imi], vals[ici],
         );
+        kani::cover!(matched && w_on && a_on && m_on && c_on);
         if matched {
             assert!(!w_on || item_work == work);
             assert!(!a_on || Some(vals[iai]) == account);

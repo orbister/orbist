@@ -75,6 +75,7 @@ fn intelligence_pages_preserve_controls(cx: &mut TestAppContext) {
     click(cx, "Codex · Work: More");
     click(cx, "Codex · Work: Advanced");
     click(cx, "Codex · Work: Disconnect");
+    click(cx, "Codex · Work: Confirm disconnect");
     assert!(!seen(cx, "Codex · Work: More"));
     click(cx, "Refresh");
     assert_seen(cx, &["Accounts as of just now"]);
@@ -128,7 +129,7 @@ fn usage_has_the_boards_sections(cx: &mut TestAppContext) {
             "Work: All",
             "Wrapped",
             "Total: 2.3M tokens in 30 days",
-            "Per day: 75k",
+            "Per day: 377k",
             "Per task: 323k",
             "12-14: 1.3M",
             "First mate: 29%",
@@ -784,18 +785,19 @@ fn accounts_show_origins_models_polling_and_shared_routing_limits(cx: &mut TestA
 
     click(cx, "Claude · Personal: More");
     click(cx, "Claude · Personal: Inspect models");
-    assert_seen(
-        cx,
-        &[
-            "Claude · Personal: Available models",
-            "claude-sonnet-5-5",
-            "claude-opus-4-6",
-        ],
-    );
+    assert_seen(cx, &["Claude · Personal: Available models"]);
+    let models = common::laid_out(cx);
+    for model in ["claude-sonnet-5-5", "claude-opus-4-6"] {
+        common::bounds_of(&models, &format!("text:{model}"));
+    }
     click(cx, "Claude · Personal: More");
     click(cx, "Claude · Personal: Hide models");
     assert!(!seen(cx, "Claude · Personal: Available models"));
-    assert!(!seen(cx, "claude-opus-4-6"));
+    assert!(
+        !common::laid_out(cx)
+            .iter()
+            .any(|(label, _)| label == "text:claude-opus-4-6")
+    );
 
     let initial_polling =
         shell.read_with(cx, |shell, _| shell.sources().intelligence().claude_polling);

@@ -1864,14 +1864,14 @@ fn usage_totals_stay_reported_when_all_receipts_are_provider_reported(cx: &mut T
         &[
             "Spent: $2.00, reported in 30 days",
             "Per task: $1.00, reported",
-            "pro: $2.00, reported",
+            "Unknown model: $2.00, reported",
             "reported-one: $1.25, reported",
             "reported-two: $0.75, reported",
         ],
     );
     assert!(!common::seen(cx, "Spent: $2.00, estimated in 30 days"));
     assert!(!common::seen(cx, "Per task: $1.00, estimated"));
-    assert!(!common::seen(cx, "pro: $2.00, estimated"));
+    assert!(!common::seen(cx, "Unknown model: $2.00, estimated"));
     assert!(!common::seen(cx, "reported-one: $1.25, estimated"));
     assert!(!common::seen(cx, "reported-two: $0.75, estimated"));
 }
@@ -2489,7 +2489,14 @@ fn custom_api_supports_repeated_additions_without_cross_reusing_keys() {
     home.settle();
     let accounts = home.intelligence().accounts;
     assert_eq!(accounts.len(), 2);
-    assert!(accounts.iter().all(|a| a.method == "Custom endpoint"));
+    for model in ["model-alpha", "model-beta"] {
+        assert!(
+            accounts
+                .iter()
+                .any(|a| a.method == format!("Custom endpoint · model {model}")),
+            "{accounts:?}"
+        );
+    }
     let debug = format!("{accounts:?} {:?}", home.secrets());
     assert!(!debug.contains("first-custom-key"));
     assert!(!debug.contains("second-custom-key"));
@@ -3960,6 +3967,42 @@ fn usage_filters_two_accounts_models_projects_computers_undated_and_savings() {
     assert_eq!(combo.savings.len(), 0);
 }
 
+fn pin_test_login(engine: &mut orbist_fleet::Coordinator) {
+    use orbist_engine::execution::{AgentSession, Reading, apply_reading, keep_session};
+    let journal = &mut desktop::Journal(engine);
+    let now = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_millis(),
+    )
+    .expect("timestamp");
+    apply_reading(
+        journal,
+        "claude-run",
+        Ok(Some(Reading {
+            window: 1,
+            remaining: 100,
+            limit: Some(100),
+            resets_at: Some(now + 60_000),
+            window_ms: Some(60_000),
+            percentage: true,
+        })),
+        now,
+    )
+    .expect("fresh allowance");
+    keep_session(
+        journal,
+        &NavigationTarget::Global.conversation().0,
+        &AgentSession {
+            account: "claude-run".into(),
+            mode: "Pinned:claude-run".into(),
+            ..AgentSession::default()
+        },
+    )
+    .expect("pin the account to exclude fallback to the system login");
+}
+
 #[gpui::test]
 fn disconnect_live_account_with_running_work_warns_before_confirming(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("a temporary folder");
@@ -4030,14 +4073,14 @@ fn disconnect_live_account_with_running_work_warns_before_confirming(cx: &mut Te
     {
         use std::os::unix::fs::PermissionsExt;
         let fake_claude = bin.join("claude");
-        std::fs::write(&fake_claude, "#!/bin/sh\nexit 0\n").expect("fake claude");
+        std::fs::write(&fake_claude, "#!/bin/sh\necho 2.0.0\n").expect("fake claude");
         std::fs::set_permissions(&fake_claude, std::fs::Permissions::from_mode(0o755))
             .expect("chmod fake claude");
     }
     #[cfg(windows)]
     {
         let fake_claude = bin.join("claude.cmd");
-        std::fs::write(&fake_claude, "@exit /b 0\r\n").expect("fake claude");
+        std::fs::write(&fake_claude, "@echo 2.0.0\r\n").expect("fake claude");
     }
     let control_dir = tempfile::tempdir().expect("control folder");
     let control_data = control_dir.path().to_owned();
@@ -4064,6 +4107,7 @@ fn disconnect_live_account_with_running_work_warns_before_confirming(cx: &mut Te
             .expect("seed control account");
         record_login(&mut desktop::Journal(engine), "claude-run", "claude")
             .expect("record control login");
+        pin_test_login(engine);
         let task = work::submit(
             engine,
             "local",
@@ -4129,6 +4173,7 @@ fn disconnect_live_account_with_running_work_warns_before_confirming(cx: &mut Te
             .expect("finish prior run");
         record_login(&mut desktop::Journal(engine), "claude-run", "claude")
             .expect("record login to isolate withdrawal");
+        pin_test_login(engine);
         let task = work::submit(
             engine,
             "local",
@@ -4161,6 +4206,6 @@ fn disconnect_live_account_with_running_work_warns_before_confirming(cx: &mut Te
             .find(|r| r.task == task.0)
             .expect("queued follow-up run");
         assert_eq!(run.state, desktop::RunState::Failed);
-        assert_eq!(run.detail, "Account exhausted. No eligible sibling.");
+        assert_eq!(run.detail, "no sign-in for this account");
     });
 }

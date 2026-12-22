@@ -1362,32 +1362,34 @@ fn fixture_account_id(provider: &str, name: &str) -> String {
 
 fn fixture_savings_rows() -> Vec<crate::usage_projection::UsageSavingsRow> {
     orbist_trace::skip!("Static fixture System 1 savings rows for shared projection");
-    let now_ms = FIXTURE_NOW_DAY.saturating_mul(crate::usage_projection::DAY_MS);
-    vec![
+    let row = |days_ago: u64, hooks: &[&str], saved: u64, input, output, usd_micros| {
         crate::usage_projection::UsageSavingsRow {
-            hooks: vec![],
+            hooks: owned(hooks),
             work_id: None,
             account_id: None,
             computer: None,
-            at_ms: Some(now_ms),
-            before: 6_600_000,
-            after: 1_000_000,
-            input: Some(730_000),
-            output: Some(10_000),
-            usd_micros: Some(118_000),
-        },
-        crate::usage_projection::UsageSavingsRow {
-            hooks: owned(&["Claude", "Codex", "OpenCode"]),
-            work_id: None,
-            account_id: None,
-            computer: None,
-            at_ms: Some(now_ms),
-            before: 1_200_040,
+            at_ms: Some((FIXTURE_NOW_DAY - days_ago) * crate::usage_projection::DAY_MS),
+            before: saved + 40,
             after: 40,
-            input: Some(149_998),
-            output: Some(2),
-            usd_micros: Some(24_000),
-        },
+            input,
+            output,
+            usd_micros,
+        }
+    };
+    vec![
+        row(0, &[], 1_600_000, Some(180_000), Some(10_000), Some(30_000)),
+        row(0, &["Claude"], 80, Some(10), Some(2), Some(10_000)),
+        row(10, &[], 4_000_000, Some(550_000), Some(0), Some(88_000)),
+        row(
+            10,
+            &["Codex", "OpenCode"],
+            1_199_920,
+            Some(149_988),
+            Some(0),
+            Some(14_000),
+        ),
+        row(45, &[], 12_000_000, Some(160_000), Some(0), Some(25_000)),
+        row(45, &["Claude"], 100, None, None, None),
     ]
 }
 
