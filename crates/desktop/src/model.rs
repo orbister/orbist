@@ -502,6 +502,11 @@ pub trait Workspace {
         Err(tr!("This file is not on this computer").to_owned())
     }
 
+    fn artifact_path(&self, _mate: &str, _name: &str) -> Option<std::path::PathBuf> {
+        orbist_trace::skip!("Default workspace exposes no local artifact paths");
+        None
+    }
+
     fn picture_details(&self, _name: &str) -> Option<String> {
         None
     }

@@ -65,16 +65,29 @@ pub(super) fn stage(home: &mut Coordinator, task: &str) -> Result<(), ReplicaErr
         return Ok(());
     }
     let repo = github::repository(&project.folder).unwrap_or_default();
+    let (target_branch, files) = if project.settings.delivery == 1 {
+        let branch = git(&project.folder, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default();
+        let files = git(
+            &run.directory,
+            &["diff", "--numstat", &format!("{base}...{head}")],
+        )
+        .map(|out| live::summarize_files(&head, live::parse_numstat(&out)));
+        (branch, files)
+    } else {
+        (String::new(), None)
+    };
     let author =
         git(&run.directory, &["show", "-s", "--format=%an <%ae>", &head]).unwrap_or_default();
-    Release::stage(
+    Release::stage_with_diff(
         home,
         &project,
         &run,
         head,
         base,
+        &target_branch,
         repo,
-        desktop::scrubbed(&author),
+        &desktop::scrubbed(&author),
+        files,
     )
 }
 
@@ -94,11 +107,24 @@ pub(super) fn answer(
     match action {
         "Cancel delivery" => r.step = Step::Cancelled,
         "Review before merge" if r.merged.is_empty() => r.manual_merge = true,
-        label if label == r.step.label() => r.approved = true,
+        "Check again"
+            if !r.hold.is_empty() && matches!(r.step, Step::Check | Step::Review | Step::Merge) =>
+        {
+            r.step = Step::Check;
+            r.approved = true;
+        }
+        label if label == r.step.label() => {
+            if r.step == Step::Merge && !r.hold.is_empty() {
+                anyhow::bail!("Merge is held: {}", desktop::scrubbed(&r.hold));
+            }
+            r.approved = true;
+        }
         _ => anyhow::bail!("Invalid delivery action"),
     }
     orbist_trace::event!("delivery.decision","task":task.0,"step":r.step);
-    r.hold.clear();
+    if action != "Review before merge" {
+        r.hold.clear();
+    }
     r.save(home)?;
     if r.step == Step::Cancelled {
         work::mark_delivered(home, &r.task, crate::copies::now_ms())?;
@@ -183,13 +209,21 @@ struct Job {
     reviewer: Option<SignIn>,
 }
 
+#[derive(Default)]
+struct StepEvidence {
+    target_branch: Option<String>,
+    files: Option<orbist_protocol::MergeFilesView>,
+    checks: Option<orbist_protocol::MergeChecksView>,
+    whitespace_ok: Option<bool>,
+}
+
 enum ResultOfStep {
     Open(String),
-    Checked,
+    Checked(StepEvidence),
     Reviewed(String, bool, u64),
-    Merged(String),
+    Merged(String, StepEvidence),
     Deployed,
-    Held(&'static str),
+    Held(&'static str, StepEvidence),
     Uncertain,
 }
 
@@ -225,7 +259,7 @@ impl Job {
             },
         );
         if denied {
-            return Some(ResultOfStep::Held(WAITING));
+            return Some(ResultOfStep::Held(WAITING, StepEvidence::default()));
         }
         let mut process = process.ok()?;
         let prompt = format!(
@@ -245,6 +279,74 @@ impl Job {
         ))
     }
 
+    fn check_or_merge(&self, r: &Release) -> ResultOfStep {
+        use ResultOfStep::{Held, Uncertain};
+        orbist_trace::skip!("Called only from Job::run which records delivery.run");
+        let diff_ok = git(
+            &self.copy,
+            &["diff", "--check", &format!("{}...{}", r.base, r.head)],
+        )
+        .is_some();
+        if r.mode == 1 {
+            let evidence = StepEvidence {
+                target_branch: (!r.target_branch.is_empty()).then(|| r.target_branch.clone()),
+                files: r.files.clone(),
+                checks: None,
+                whitespace_ok: Some(diff_ok),
+            };
+            if !diff_ok {
+                return Held("Local diff check failed", evidence);
+            }
+            if r.step == Step::Check {
+                return ResultOfStep::Checked(evidence);
+            }
+            return self
+                .merge(r)
+                .map_or(Uncertain, |sha| ResultOfStep::Merged(sha, evidence));
+        }
+        let Some(pr) = self.pr_snapshot(r) else {
+            return Held(
+                "Forge unavailable; checks not reported",
+                StepEvidence::default(),
+            );
+        };
+        if !pr.open {
+            return Held("PR is no longer open", StepEvidence::default());
+        }
+        if pr.head_oid != r.head {
+            return Held("PR head changed", StepEvidence::default());
+        }
+        let evidence = StepEvidence {
+            target_branch: pr.base_branch,
+            files: pr.files,
+            checks: Some(pr.checks),
+            whitespace_ok: None,
+        };
+        if !diff_ok {
+            return Held("Local diff check failed", evidence);
+        }
+        let Some(checks) = evidence.checks.as_ref() else {
+            return Held("Checks not reported", evidence);
+        };
+        if checks.total() == 0 {
+            return Held("No checks reported on PR", evidence);
+        }
+        if checks.failed > 0 || checks.cancelled > 0 {
+            return Held("PR checks failed or cancelled", evidence);
+        }
+        if checks.pending > 0 || checks.unknown > 0 {
+            return Held("PR checks pending or unknown", evidence);
+        }
+        if !live::all_checks_clear(checks) {
+            return Held("No passing checks recorded", evidence);
+        }
+        if r.step == Step::Check {
+            return ResultOfStep::Checked(evidence);
+        }
+        self.merge(r)
+            .map_or(Uncertain, |sha| ResultOfStep::Merged(sha, evidence))
+    }
+
     fn run(&self, r: &Release) -> ResultOfStep {
         use ResultOfStep::{Held, Uncertain};
         orbist_trace::event!("delivery.run","task":r.task.0,"step":r.step);
@@ -252,39 +354,35 @@ impl Job {
             && (git(&self.copy, &["rev-parse", "HEAD"]).as_ref() != Some(&r.head)
                 || git(&self.copy, &["status", "--porcelain"]).as_deref() != Some(""))
         {
-            return Held("Commit changes and verify the new revision");
+            return Held(
+                "Commit changes and verify the new revision",
+                StepEvidence::default(),
+            );
         }
         if (r.mode != 1 || r.step == Step::Deploy) && !self.authenticated(r) {
-            return Held("Connect GitHub for this repository");
+            return Held(
+                "Connect GitHub for this repository",
+                StepEvidence::default(),
+            );
         }
         match r.step {
             Step::Open => self.open(r).map_or(Uncertain, ResultOfStep::Open),
-            Step::Check | Step::Merge => {
-                if git(
-                    &self.copy,
-                    &["diff", "--check", &format!("{}...{}", r.base, r.head)],
-                )
-                .is_none()
-                    || (r.mode != 1 && !self.green(r))
-                {
-                    return Held("Checks failed, pending, or PR head changed");
-                }
-                if r.step == Step::Check {
-                    return ResultOfStep::Checked;
-                }
-                self.merge(r).map_or(Uncertain, ResultOfStep::Merged)
-            }
-            Step::Review => self
-                .review(r)
-                .unwrap_or(Held("Independent reviewer unavailable")),
+            Step::Check | Step::Merge => self.check_or_merge(r),
+            Step::Review => self.review(r).unwrap_or(Held(
+                "Independent reviewer unavailable",
+                StepEvidence::default(),
+            )),
             Step::Deploy => {
                 if !self.workflow(r) {
-                    return Held("Configure orbist-deploy.yml at the merged revision");
+                    return Held(
+                        "Configure orbist-deploy.yml at the merged revision",
+                        StepEvidence::default(),
+                    );
                 }
                 self.deploy(r)
                     .map_or(Uncertain, |()| ResultOfStep::Deployed)
             }
-            Step::Complete | Step::Cancelled => Held("Delivery ended"),
+            Step::Complete | Step::Cancelled => Held("Delivery ended", StepEvidence::default()),
         }
     }
 }
@@ -392,6 +490,20 @@ impl Queue {
     }
 }
 
+fn apply_evidence(r: &mut Release, evidence: StepEvidence) {
+    orbist_trace::skip!("Copies verified delivery evidence onto the durable release record");
+    if let Some(branch) = evidence.target_branch {
+        r.target_branch = branch;
+    }
+    if evidence.files.is_some() {
+        r.files = evidence.files;
+    }
+    if evidence.whitespace_ok.is_some() {
+        r.whitespace_ok = evidence.whitespace_ok;
+    }
+    r.checks = evidence.checks;
+}
+
 fn settle(home: &mut Coordinator, mut r: Release, result: ResultOfStep) -> anyhow::Result<()> {
     orbist_trace::skip!("Release::save traces durable settlement");
     if live::release(home, &r.task)?
@@ -401,7 +513,7 @@ fn settle(home: &mut Coordinator, mut r: Release, result: ResultOfStep) -> anyho
     }
     r.pending = false;
     r.reviewing.clear();
-    if !matches!(result, ResultOfStep::Held(WAITING)) {
+    if !matches!(result, ResultOfStep::Held(WAITING, _)) {
         r.approved = false;
     }
     match result {
@@ -409,7 +521,8 @@ fn settle(home: &mut Coordinator, mut r: Release, result: ResultOfStep) -> anyho
             r.pr = pr;
             r.step = Step::Check;
         }
-        ResultOfStep::Checked => {
+        ResultOfStep::Checked(evidence) => {
+            apply_evidence(&mut r, evidence);
             work::record_verification(home, &r.task, &r.head, true)?;
             if r.rigor == 0 && !r.manual_merge {
                 r.step = Step::Merge;
@@ -428,18 +541,37 @@ fn settle(home: &mut Coordinator, mut r: Release, result: ResultOfStep) -> anyho
             work::record_review(home, &r.task, &account, &r.head, approved)?;
             if approved {
                 r.reviewer = account;
+                r.review_revision.clone_from(&r.head);
                 r.step = Step::Merge;
             } else {
                 r.hold = format!("Rejected by {account}");
             }
         }
-        ResultOfStep::Merged(sha) => {
+        ResultOfStep::Merged(sha, evidence) => {
+            apply_evidence(&mut r, evidence);
             r.merged = sha;
             r.step = Step::Deploy;
         }
         ResultOfStep::Deployed => r.step = Step::Complete,
-        ResultOfStep::Held(reason) => r.hold = reason.into(),
+        ResultOfStep::Held(reason, evidence) => {
+            if evidence.checks.is_none() {
+                r.checks = None;
+            }
+            if r.mode == 1 && evidence.whitespace_ok.is_none() {
+                r.whitespace_ok = None;
+            }
+            if evidence.target_branch.is_some()
+                || evidence.files.is_some()
+                || evidence.checks.is_some()
+                || evidence.whitespace_ok.is_some()
+            {
+                apply_evidence(&mut r, evidence);
+            }
+            r.hold = reason.into();
+        }
         ResultOfStep::Uncertain => {
+            r.checks = None;
+            r.whitespace_ok = None;
             r.pending = true;
             r.hold = "Confirm the external outcome before continuing".into();
         }
@@ -449,4 +581,41 @@ fn settle(home: &mut Coordinator, mut r: Release, result: ResultOfStep) -> anyho
         work::mark_delivered(home, &r.task, crate::copies::now_ms())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn held_merge_refuses_and_manual_review_keeps_the_hold() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (mut home, _service) = crate::service::tests::open(dir.path());
+        let mut release: Release = serde_json::from_value(serde_json::json!({
+            "task": "held", "project": 1, "mode": 0, "head": "abc", "base": "def",
+            "author": "", "commit_author": "", "repo": "", "login": "", "pr": "",
+            "reviewer": "", "merged": "", "step": Step::Merge, "pending": false,
+            "approved": false, "hold": "PR head changed", "manual_merge": false,
+            "rigor": 0, "version": 0
+        }))?;
+        release.save(&mut home)?;
+        let task = &release.task;
+        let update = release.card().update;
+        let error = answer(&mut home, task, &update, "Merge").unwrap_err();
+        assert_eq!(error.to_string(), "Merge is held: PR head changed");
+        assert_eq!(
+            serde_json::to_value(live::release(&home, task)?)?,
+            serde_json::to_value(&release)?
+        );
+
+        answer(&mut home, task, &update, "Review before merge")?;
+        let manual = live::release(&home, task)?.unwrap();
+        assert!(manual.manual_merge);
+        assert_eq!(manual.hold, release.hold);
+        answer(&mut home, task, &manual.card().update, "Check again")?;
+        let checking = live::release(&home, task)?.unwrap();
+        assert_eq!(checking.step, Step::Check);
+        assert_eq!(checking.hold, "");
+        Ok(())
+    }
 }

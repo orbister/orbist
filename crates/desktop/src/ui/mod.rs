@@ -1701,6 +1701,12 @@ impl Shell {
     }
 
     #[must_use]
+    pub fn zoom(&self) -> u16 {
+        orbist_trace::skip!("Read-only getter for current viewer zoom level");
+        self.zoom
+    }
+
+    #[must_use]
     pub fn notice(&self) -> Option<&str> {
         self.notice.as_deref()
     }
@@ -3562,6 +3568,28 @@ impl Shell {
         cx.notify();
     }
 
+    fn viewer_key(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Pure viewer zoom/save key dispatch");
+        if self.keymap.matches(Command::Save, &spelled(keystroke)) {
+            self.save_viewed(cx);
+            return;
+        }
+        match keystroke.key.as_str() {
+            "+" | "=" => {
+                let current = if self.zoom == 0 { 100 } else { self.zoom };
+                self.zoom = (current + 25).min(400);
+            }
+            "-" => {
+                let current = if self.zoom == 0 { 100 } else { self.zoom };
+                self.zoom = current.saturating_sub(25).max(25);
+            }
+            "0" => self.zoom = 0,
+            "1" => self.zoom = 100,
+            _ => return,
+        }
+        cx.notify();
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::skip!("Key dispatch leaves scale tracing to run_setting");
         let keystroke = &event.keystroke;
@@ -3585,17 +3613,7 @@ impl Shell {
             }
         }
         if matches!(self.session.stage(), Stage::Viewer(_)) {
-            if self.keymap.matches(Command::Save, &spelled(keystroke)) {
-                self.save_viewed(cx);
-                return;
-            }
-            match keystroke.key.as_str() {
-                "+" | "=" => self.zoom = (self.zoom + 25).min(400),
-                "-" => self.zoom = self.zoom.saturating_sub(25).max(25),
-                "0" | "1" => self.zoom = 100,
-                _ => return,
-            }
-            cx.notify();
+            self.viewer_key(keystroke, cx);
             return;
         }
         let stroke = spelled(keystroke);

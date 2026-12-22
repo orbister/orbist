@@ -191,6 +191,7 @@ fn push_mcp_cards(home: &mut Coordinator, approvals: &[Approval], cards: &mut Ve
             update: approval.id.clone(),
             risk: Some(approval.risk.clone()),
             command: Some(approval.command.clone()),
+            merge: None,
         });
     }
 }
@@ -694,6 +695,7 @@ fn push_question_card(
         update: question,
         risk: None,
         command: None,
+        merge: None,
     });
     Ok(())
 }
@@ -713,6 +715,7 @@ fn push_approval_card(view: &mut LocalView, mate: &str, key: &str, approval: &Ap
         update: approval.id.clone(),
         risk: (!approval.risk.is_empty()).then(|| approval.risk.clone()),
         command: (!approval.command.is_empty()).then(|| approval.command.clone()),
+        merge: None,
     });
 }
 
@@ -739,6 +742,7 @@ fn push_outcome_card(view: &mut LocalView, mate: &str, key: &str, status: CrewSt
         update,
         risk: None,
         command: None,
+        merge: None,
     });
 }
 

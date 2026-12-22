@@ -80,11 +80,14 @@ de: Panels
 fr: Participation
 es: Personal
 *: Pi
+de,es,fr,pt-BR,vi: PR
+fr: Placement
 de,es,fr: Plan
 de,pt-BR: Plugin
 vi,zh-Hant: Pull request
 de: Relay
 de: Review
+de: Revision
 de: Route
 de: Routing
 fr: Secrets
