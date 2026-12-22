@@ -994,18 +994,24 @@ fn recovery_backups(
     if !shell.recovery_ui.chooser_open || recovery.backups.is_empty() {
         return None;
     }
+    Some(backup_list(recovery, cx))
+}
+
+fn backup_list(recovery: &crate::model::StoreRecovery, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Lists verified backup dates and sizes");
     let rows: Vec<AnyElement> = recovery
         .backups
         .iter()
         .enumerate()
         .map(|(index, backup)| {
-            let size_kb = (backup.byte_len.saturating_add(1023)) / 1024;
+            let size_kb = backup.byte_len.div_ceil(1024);
             let label = tr!(
                 "{name} · {count} records · {size} KB",
                 name = backup.name,
                 count = backup.record_count,
                 size = size_kb
             );
+            let date = super::boards::cloud::time(backup.modified_unix_secs);
             let path = backup.path.clone();
             button(("store-recovery-backup", index), label.clone())
                 .w_full()
@@ -1019,7 +1025,15 @@ fn recovery_backups(
                 .text_size(size_of(12.5))
                 .text_color(theme::text())
                 .focus(|style| style.border_2().border_color(theme::accent()))
-                .child(div().w_full().min_w_0().child(label))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .min_w_0()
+                        .child(label)
+                        .child(date),
+                )
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     shell.recovery_ui.selected_backup = Some(path.clone());
                     cx.notify();
@@ -1027,40 +1041,38 @@ fn recovery_backups(
                 .into_any_element()
         })
         .collect();
-    Some(
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .p(px(12.0))
-            .rounded(px(10.0))
-            .border_1()
-            .border_color(theme::hairline())
-            .bg(theme::raised())
-            .min_w_0()
-            .w_full()
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .text_size(size_of(13.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text())
-                    .child(tr!("Verified backups")),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .text_size(size_of(12.0))
-                    .text_color(theme::muted())
-                    .child(tr!(
-                        "Choose a backup to review before restoring. Nothing changes until you confirm."
-                    )),
-            )
-            .children(rows)
-            .into_any_element(),
-    )
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .p(px(12.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(theme::hairline())
+        .bg(theme::raised())
+        .min_w_0()
+        .w_full()
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .text_size(size_of(13.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme::text())
+                .child(tr!("Verified backups")),
+        )
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .text_size(size_of(12.0))
+                .text_color(theme::muted())
+                .child(tr!(
+                    "Choose a backup to review before restoring. Nothing changes until you confirm."
+                )),
+        )
+        .children(rows)
+        .into_any_element()
 }
 
 pub fn store_recovery(
@@ -1080,59 +1092,35 @@ pub fn store_recovery(
         orbist_store::recovery::RecoveryCause::Damaged => tr!("Orbist can't read its saved data"),
     };
     let lead = tr!("Your files are unchanged. No tasks will start until this is fixed.");
-    let note = if recovery.disk_full {
-        Some(tr!("This disk appears to be full. Free space before trying again.").to_owned())
-    } else if !recovery.folder_writable {
-        Some(
+    let note =
+        if recovery.disk_full {
+            Some(tr!("This disk appears to be full. Free space before trying again.").to_owned())
+        } else if !recovery.folder_writable {
+            Some(
             tr!("This data folder is read-only. Make it writable before trying again or restoring.")
                 .to_owned(),
         )
-    } else if let orbist_store::recovery::RecoveryCause::NewerSchema { found, supported } =
-        plan.cause
-    {
-        Some(tr!(
-            "This data uses format {found}. This Orbist supports up to {supported}.",
-            found = found,
-            supported = supported
-        ))
-    } else {
-        None
-    };
+        } else if let orbist_store::recovery::RecoveryCause::NewerSchema { found, supported } =
+            plan.cause
+        {
+            Some(tr!(
+                "This data uses format {found}. This Orbist supports up to {supported}.",
+                found = found,
+                supported = supported
+            ))
+        } else {
+            None
+        };
     let announcement = match &note {
         Some(extra) => format!("{title}. {lead} {extra}"),
         None => format!("{title}. {lead}"),
     };
-    let mut actions = vec![recovery_action_button(plan.main_action, true, cx)];
-    if plan.secondary_action != plan.main_action {
-        actions.push(recovery_action_button(plan.secondary_action, false, cx));
-    }
-    if plan.can_restore
-        && plan.main_action != orbist_store::recovery::RecoveryAction::RestoreBackup
-        && plan.secondary_action != orbist_store::recovery::RecoveryAction::RestoreBackup
-    {
-        actions.push(recovery_action_button(
-            orbist_store::recovery::RecoveryAction::RestoreBackup,
-            false,
-            cx,
-        ));
-    }
-    if plan.can_export_readable {
-        actions.push(recovery_action_button(
-            orbist_store::recovery::RecoveryAction::ExportReadable,
-            false,
-            cx,
-        ));
-    }
-    if shell.recovery_ui.show_releases {
-        actions.push(
-            recovery_button("store-recovery-releases", tr!("Open releases"), false)
-                .on_click(cx.listener(|_, _, _, cx| {
-                    super::open_url("https://github.com/orbister/orbist/releases", cx);
-                }))
-                .into_any_element(),
-        );
-    }
-    let mut card = control("store-recovery-card", Role::Region, title)
+    let actions = recovery_actions(shell, plan, cx);
+    let mut card = div()
+        .id("store-recovery-card")
+        .role(Role::Region)
+        .aria_label(title)
+        .debug_selector(|| "store-recovery-card".to_owned())
         .w(px(560.0))
         .max_w_full()
         .min_w_0()
@@ -1185,7 +1173,11 @@ pub fn store_recovery(
                 .w_full()
                 .children(actions),
         )
-        .children(plan.can_restore.then(|| recovery_backups(shell, recovery, cx)).flatten());
+        .children(
+            plan.can_restore
+                .then(|| recovery_backups(shell, recovery, cx))
+                .flatten(),
+        );
     if let Some(status) = &shell.recovery_ui.status {
         card = card.child(
             control("store-recovery-status", Role::Status, status.clone())
@@ -1210,4 +1202,43 @@ pub fn store_recovery(
         .p(px(32.0))
         .child(card)
         .into_any_element()
+}
+
+fn recovery_actions(
+    shell: &Shell,
+    plan: orbist_store::recovery::RecoveryPlan,
+    cx: &mut Context<Shell>,
+) -> Vec<AnyElement> {
+    orbist_trace::skip!("Builds buttons from the store recovery plan");
+    let mut actions = vec![recovery_action_button(plan.main_action, true, cx)];
+    if plan.secondary_action != plan.main_action {
+        actions.push(recovery_action_button(plan.secondary_action, false, cx));
+    }
+    if plan.can_restore
+        && plan.main_action != orbist_store::recovery::RecoveryAction::RestoreBackup
+        && plan.secondary_action != orbist_store::recovery::RecoveryAction::RestoreBackup
+    {
+        actions.push(recovery_action_button(
+            orbist_store::recovery::RecoveryAction::RestoreBackup,
+            false,
+            cx,
+        ));
+    }
+    if plan.can_export_readable {
+        actions.push(recovery_action_button(
+            orbist_store::recovery::RecoveryAction::ExportReadable,
+            false,
+            cx,
+        ));
+    }
+    if shell.recovery_ui.update_check == Some(super::RecoveryCheck::Finished) {
+        actions.push(
+            recovery_button("store-recovery-releases", tr!("Open releases"), false)
+                .on_click(cx.listener(|_, _, _, cx| {
+                    super::open_url("https://github.com/orbister/orbist/releases", cx);
+                }))
+                .into_any_element(),
+        );
+    }
+    actions
 }

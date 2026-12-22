@@ -303,10 +303,7 @@ fn settings_state(name: &str) -> Option<State> {
     None
 }
 
-fn recovery_fixture(
-    kind: crate::model::StoreRecoveryKind,
-    with_backups: bool,
-) -> FixtureWorkspace {
+fn recovery_fixture(kind: crate::model::StoreRecoveryKind, with_backups: bool) -> FixtureWorkspace {
     orbist_trace::skip!("Builds a static store recovery fixture for offscreen snapshots");
     let (detail, schema_found, readable_records) = match kind {
         crate::model::StoreRecoveryKind::Newer => (

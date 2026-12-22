@@ -18,7 +18,7 @@ const BACKUPS_DIR: &str = "backups";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecoveryCause {
     NewerSchema { found: u64, supported: u64 },
-    UnfinishedUpgrade { from: u64, to: u64, has_staging: bool },
+    UnfinishedUpgrade { from: u64, to: u64 },
     Damaged,
 }
 
@@ -36,9 +36,7 @@ pub struct RecoveryFacts {
     pub schema_found: Option<u64>,
     pub schema_supported: u64,
     pub migration_error: bool,
-    pub has_staging: bool,
-    pub staging_blocked: bool,
-    pub damaged_error: bool,
+
     pub verified_backup_count: usize,
     pub readable_record_count: usize,
     pub folder_writable: bool,
@@ -51,10 +49,9 @@ pub struct RecoveryPlan {
     pub secondary_action: RecoveryAction,
     pub can_restore: bool,
     pub can_export_readable: bool,
-    pub holds_starts: bool,
-    pub preserves_original: bool,
 }
 
+#[must_use]
 pub fn decide_recovery(facts: RecoveryFacts) -> RecoveryPlan {
     orbist_trace::skip!("Pure decision mapping store facts to safe recovery actions");
     if let Some(found) = facts.schema_found
@@ -69,14 +66,11 @@ pub fn decide_recovery(facts: RecoveryFacts) -> RecoveryPlan {
             secondary_action: RecoveryAction::OpenDataFolder,
             can_restore: false,
             can_export_readable: false,
-            holds_starts: true,
-            preserves_original: true,
         };
     }
     let can_restore = facts.verified_backup_count > 0 && facts.folder_writable;
     let can_export_readable = facts.readable_record_count > 0 && facts.folder_writable;
-    if facts.migration_error || facts.staging_blocked || (facts.has_staging && !facts.damaged_error)
-    {
+    if facts.migration_error {
         let from = facts
             .schema_found
             .unwrap_or(facts.schema_supported.saturating_sub(1));
@@ -84,14 +78,11 @@ pub fn decide_recovery(facts: RecoveryFacts) -> RecoveryPlan {
             cause: RecoveryCause::UnfinishedUpgrade {
                 from,
                 to: facts.schema_supported,
-                has_staging: facts.has_staging || facts.staging_blocked,
             },
             main_action: RecoveryAction::TryAgain,
             secondary_action: RecoveryAction::OpenDataFolder,
             can_restore,
             can_export_readable,
-            holds_starts: true,
-            preserves_original: true,
         };
     }
     let main_action = if can_restore {
@@ -105,8 +96,6 @@ pub fn decide_recovery(facts: RecoveryFacts) -> RecoveryPlan {
         secondary_action: RecoveryAction::OpenDataFolder,
         can_restore,
         can_export_readable,
-        holds_starts: true,
-        preserves_original: true,
     }
 }
 
@@ -130,7 +119,7 @@ pub struct RecoveryReport {
     pub readable_records: usize,
     pub folder_writable: bool,
     pub disk_full: bool,
-    pub has_staging: bool,
+
     pub staging_blocked: bool,
 }
 
@@ -195,6 +184,7 @@ struct ReadableExportFile {
     records: Vec<crate::Record>,
 }
 
+#[must_use]
 pub fn is_disk_full_error(error: &io::Error) -> bool {
     orbist_trace::skip!("Pure classification of disk-full and quota I/O errors");
     if matches!(
@@ -211,6 +201,7 @@ pub fn is_disk_full_error(error: &io::Error) -> bool {
     text.contains("no space left") || text.contains("disk quota") || text.contains("file too large")
 }
 
+#[must_use]
 pub fn is_disk_full_text(reason: &str) -> bool {
     orbist_trace::skip!("Pure check for disk-full error text in service logs");
     let text = reason.to_lowercase();
@@ -332,10 +323,13 @@ fn scan_readable(path: &Path) -> (Option<u64>, usize, usize, bool) {
     let Ok(read) = db.begin_read() else {
         return (None, 0, 0, true);
     };
-    let schema = read
-        .open_table(META)
-        .ok()
-        .and_then(|table| table.get(SCHEMA_KEY).ok().flatten().map(|entry| entry.value()));
+    let schema = read.open_table(META).ok().and_then(|table| {
+        table
+            .get(SCHEMA_KEY)
+            .ok()
+            .flatten()
+            .map(|entry| entry.value())
+    });
     let mut readable = 0usize;
     let mut skipped = 0usize;
     let mut failed = schema.is_none();
@@ -403,6 +397,7 @@ pub fn verify_backup(path: &Path, supported: u64) -> Result<BackupInfo, RestoreE
     Ok(info)
 }
 
+#[must_use]
 pub fn discover_backups(store_path: &Path, supported: u64) -> Vec<BackupInfo> {
     orbist_trace::skip!("Discovers and verifies compatible backups without modifying saved data");
     let dir = data_dir(store_path);
@@ -421,7 +416,11 @@ pub fn discover_backups(store_path: &Path, supported: u64) -> Vec<BackupInfo> {
         for entry in entries.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with(&prefix) && name.ends_with(".redb") {
+            if name.starts_with(&prefix)
+                && path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("redb"))
+            {
                 candidates.insert(path);
             }
         }
@@ -510,6 +509,50 @@ pub fn restore_backup(
     restore_backup_with_hook(store_path, backup_path, supported, confirmation, |_| Ok(()))
 }
 
+fn preserve_original(
+    store_path: &Path,
+    backups_dir: &Path,
+    before_step: &mut impl FnMut(RestoreStep) -> io::Result<()>,
+) -> Result<Option<PathBuf>, RestoreError> {
+    orbist_trace::skip!("Restore records preservation after publication");
+    let io_err = |step, source| RestoreError::Io { step, source };
+    if store_path.try_exists().map_err(StoreError::Io)? {
+        let stem = store_stem(store_path);
+        let dest = unique_backup_path(backups_dir, &stem, "before-restore")
+            .map_err(|source| io_err(RestoreStep::CopyOriginal, source))?;
+        let tmp = sibling(&dest, "tmp");
+        let copy_result = (|| -> Result<PathBuf, RestoreError> {
+            before_step(RestoreStep::CopyOriginal)
+                .map_err(|source| io_err(RestoreStep::CopyOriginal, source))?;
+            fs::copy(store_path, &tmp)
+                .map_err(|source| io_err(RestoreStep::CopyOriginal, source))?;
+            before_step(RestoreStep::SyncOriginalCopy)
+                .map_err(|source| io_err(RestoreStep::SyncOriginalCopy, source))?;
+            File::options()
+                .write(true)
+                .open(&tmp)
+                .and_then(|file| file.sync_all())
+                .map_err(|source| io_err(RestoreStep::SyncOriginalCopy, source))?;
+            before_step(RestoreStep::PublishOriginalCopy)
+                .map_err(|source| io_err(RestoreStep::PublishOriginalCopy, source))?;
+            fs::rename(&tmp, &dest)
+                .map_err(|source| io_err(RestoreStep::PublishOriginalCopy, source))?;
+            sync_dir(backups_dir)
+                .map_err(|source| io_err(RestoreStep::PublishOriginalCopy, source))?;
+            Ok(dest)
+        })();
+        match copy_result {
+            Ok(path) => Ok(Some(path)),
+            Err(error) => {
+                drop(fs::remove_file(&tmp));
+                Err(error)
+            }
+        }
+    } else {
+        Ok(None)
+    }
+}
+
 pub fn restore_backup_with_hook(
     store_path: &Path,
     backup_path: &Path,
@@ -540,42 +583,7 @@ pub fn restore_backup_with_hook(
     before_step(RestoreStep::EnsureDir).map_err(|source| io_err(RestoreStep::EnsureDir, source))?;
     fs::create_dir_all(&backups_dir).map_err(|source| io_err(RestoreStep::EnsureDir, source))?;
 
-    let preserved_original = if store_path.try_exists().unwrap_or(false) {
-        let stem = store_stem(store_path);
-        let dest = unique_backup_path(&backups_dir, &stem, "before-restore")
-            .map_err(|source| io_err(RestoreStep::CopyOriginal, source))?;
-        let tmp = sibling(&dest, "tmp");
-        let copy_result = (|| -> Result<PathBuf, RestoreError> {
-            before_step(RestoreStep::CopyOriginal)
-                .map_err(|source| io_err(RestoreStep::CopyOriginal, source))?;
-            fs::copy(store_path, &tmp)
-                .map_err(|source| io_err(RestoreStep::CopyOriginal, source))?;
-            before_step(RestoreStep::SyncOriginalCopy)
-                .map_err(|source| io_err(RestoreStep::SyncOriginalCopy, source))?;
-            File::options()
-                .write(true)
-                .open(&tmp)
-                .and_then(|file| file.sync_all())
-                .map_err(|source| io_err(RestoreStep::SyncOriginalCopy, source))?;
-            before_step(RestoreStep::PublishOriginalCopy)
-                .map_err(|source| io_err(RestoreStep::PublishOriginalCopy, source))?;
-            fs::rename(&tmp, &dest)
-                .map_err(|source| io_err(RestoreStep::PublishOriginalCopy, source))?;
-            sync_dir(&backups_dir)
-                .map_err(|source| io_err(RestoreStep::PublishOriginalCopy, source))?;
-            Ok(dest)
-        })();
-        match copy_result {
-            Ok(path) => Some(path),
-            Err(error) => {
-                drop(fs::remove_file(&tmp));
-                return Err(error);
-            }
-        }
-    } else {
-        None
-    };
-
+    let preserved_original = preserve_original(store_path, &backups_dir, &mut before_step)?;
     let staging = sibling(store_path, "restoring");
     let stage_result = (|| -> Result<(), RestoreError> {
         remove_if_present(&staging).map_err(RestoreError::Store)?;
@@ -636,10 +644,13 @@ pub fn export_readable(
 ) -> Result<ReadableExportReceipt, StoreError> {
     let db = ReadOnlyDatabase::open(store_path).map_err(StoreError::database)?;
     let read = db.begin_read().map_err(StoreError::database)?;
-    let schema = read
-        .open_table(META)
-        .ok()
-        .and_then(|table| table.get(SCHEMA_KEY).ok().flatten().map(|entry| entry.value()));
+    let schema = read.open_table(META).ok().and_then(|table| {
+        table
+            .get(SCHEMA_KEY)
+            .ok()
+            .flatten()
+            .map(|entry| entry.value())
+    });
     let mut all_records = Vec::new();
     let mut skipped = 0usize;
     for scope in Scope::ALL {
@@ -701,6 +712,7 @@ pub fn default_export_path(store_path: &Path) -> io::Result<PathBuf> {
     ))
 }
 
+#[must_use]
 pub fn inspect(store_path: &Path, supported: u64, error_hint: Option<&str>) -> RecoveryReport {
     let dir = data_dir(store_path);
     let staging = sibling(store_path, "migrating");
@@ -726,18 +738,13 @@ pub fn inspect(store_path: &Path, supported: u64, error_hint: Option<&str>) -> R
     let facts = RecoveryFacts {
         schema_found,
         schema_supported: supported,
-        migration_error: hint_migration,
-        has_staging,
-        staging_blocked,
-        damaged_error,
+        migration_error: hint_migration || staging_blocked || (has_staging && !damaged_error),
         verified_backup_count: backups.len(),
         readable_record_count: readable_records,
         folder_writable,
     };
     let plan = decide_recovery(facts);
-    let detail = if !hint.is_empty() {
-        hint.to_owned()
-    } else {
+    let detail = if hint.is_empty() {
         match plan.cause {
             RecoveryCause::NewerSchema { found, supported } => format!(
                 "store schema {found} is newer than the supported schema {supported}. Open with a compatible Orbist version"
@@ -745,10 +752,10 @@ pub fn inspect(store_path: &Path, supported: u64, error_hint: Option<&str>) -> R
             RecoveryCause::UnfinishedUpgrade { from, to, .. } => {
                 format!("migration from schema {from} to {to} did not finish")
             }
-            RecoveryCause::Damaged => {
-                "the store is damaged. Check a known-good backup".to_owned()
-            }
+            RecoveryCause::Damaged => "the store is damaged. Check a known-good backup".to_owned(),
         }
+    } else {
+        hint.to_owned()
     };
     let report = RecoveryReport {
         plan,
@@ -759,7 +766,6 @@ pub fn inspect(store_path: &Path, supported: u64, error_hint: Option<&str>) -> R
         readable_records,
         folder_writable,
         disk_full,
-        has_staging,
         staging_blocked,
     };
     orbist_trace::event!(
@@ -783,13 +789,11 @@ mod kani_proofs {
     use super::*;
 
     fn any_facts() -> RecoveryFacts {
+        orbist_trace::skip!("Constructs symbolic inputs for Kani only");
         RecoveryFacts {
             schema_found: if kani::any() { Some(kani::any()) } else { None },
             schema_supported: kani::any(),
             migration_error: kani::any(),
-            has_staging: kani::any(),
-            staging_blocked: kani::any(),
-            damaged_error: kani::any(),
             verified_backup_count: kani::any(),
             readable_record_count: kani::any(),
             folder_writable: kani::any(),
@@ -797,11 +801,10 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    fn decide_recovery_never_loses_data_or_starts() {
+    fn recovery_refuses_unsafe_restore_and_export() {
+        orbist_trace::skip!("Symbolic recovery inputs exist only during Kani verification");
         let facts = any_facts();
         let plan = decide_recovery(facts);
-        assert!(plan.holds_starts);
-        assert!(plan.preserves_original);
         if facts.verified_backup_count == 0 || !facts.folder_writable {
             assert!(!plan.can_restore);
         }
@@ -819,6 +822,7 @@ mod kani_proofs {
 
     #[kani::proof]
     fn decide_recovery_main_action_is_always_safe_and_consistent() {
+        orbist_trace::skip!("Symbolic recovery inputs exist only during Kani verification");
         let facts = any_facts();
         let plan = decide_recovery(facts);
         match plan.cause {
@@ -873,9 +877,6 @@ mod tests {
             schema_found: Some(2),
             schema_supported: 1,
             migration_error: true,
-            has_staging: true,
-            staging_blocked: true,
-            damaged_error: true,
             verified_backup_count: 3,
             readable_record_count: 10,
             folder_writable: true,
@@ -890,26 +891,18 @@ mod tests {
         assert_eq!(newer.main_action, RecoveryAction::CheckForUpdates);
         assert_eq!(newer.secondary_action, RecoveryAction::OpenDataFolder);
         assert!(!newer.can_restore);
-        assert!(newer.holds_starts && newer.preserves_original);
 
         let upgrade = decide_recovery(RecoveryFacts {
             schema_found: Some(1),
             schema_supported: 2,
             migration_error: true,
-            has_staging: true,
-            staging_blocked: false,
-            damaged_error: false,
             verified_backup_count: 0,
             readable_record_count: 2,
             folder_writable: true,
         });
         assert!(matches!(
             upgrade.cause,
-            RecoveryCause::UnfinishedUpgrade {
-                from: 1,
-                to: 2,
-                has_staging: true
-            }
+            RecoveryCause::UnfinishedUpgrade { from: 1, to: 2 }
         ));
         assert_eq!(upgrade.main_action, RecoveryAction::TryAgain);
         assert!(!upgrade.can_restore);
@@ -919,9 +912,6 @@ mod tests {
             schema_found: None,
             schema_supported: 1,
             migration_error: false,
-            has_staging: false,
-            staging_blocked: false,
-            damaged_error: true,
             verified_backup_count: 1,
             readable_record_count: 0,
             folder_writable: true,
@@ -937,9 +927,6 @@ mod tests {
             schema_found: None,
             schema_supported: 1,
             migration_error: false,
-            has_staging: false,
-            staging_blocked: false,
-            damaged_error: true,
             verified_backup_count: 0,
             readable_record_count: 0,
             folder_writable: true,
@@ -954,9 +941,6 @@ mod tests {
             schema_found: None,
             schema_supported: 1,
             migration_error: false,
-            has_staging: false,
-            staging_blocked: false,
-            damaged_error: true,
             verified_backup_count: 2,
             readable_record_count: 5,
             folder_writable: false,
@@ -1079,8 +1063,7 @@ mod tests {
         let receipt = export_readable(&store_path, &dest).unwrap();
         assert_eq!(receipt.exported, 2);
         assert_eq!(receipt.skipped, 1);
-        let parsed: serde_json::Value =
-            serde_json::from_slice(&fs::read(&dest).unwrap()).unwrap();
+        let parsed: serde_json::Value = serde_json::from_slice(&fs::read(&dest).unwrap()).unwrap();
         assert_eq!(parsed["exported"], 2);
         assert_eq!(parsed["skipped"], 1);
         assert_eq!(parsed["records"].as_array().unwrap().len(), 2);

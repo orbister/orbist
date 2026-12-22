@@ -289,14 +289,19 @@ fn restored(
     (session, resumed)
 }
 
+#[derive(PartialEq)]
+pub(super) enum RecoveryCheck {
+    Checking,
+    Finished,
+}
+
 #[derive(Default)]
 pub(super) struct RecoveryUiState {
     pub details_open: bool,
     pub chooser_open: bool,
     pub selected_backup: Option<String>,
     pub status: Option<String>,
-    pub update_checking: bool,
-    pub show_releases: bool,
+    pub update_check: Option<RecoveryCheck>,
     pub copied: bool,
     pub focused_for: Option<String>,
 }
@@ -1024,11 +1029,18 @@ impl Shell {
         self.show_first_mate(window, cx);
     }
 
+    pub fn recovery_title_is_focused(&self, window: &Window) -> bool {
+        orbist_trace::skip!("Reads keyboard focus without changing it");
+        self.recovery_title_focus.is_focused(window)
+    }
+
     pub fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::skip!(
             "Restores keyboard focus after navigation without changing the session"
         );
-        if self.session.in_first_run() {
+        if self.workspace.store_recovery().is_some() {
+            self.recovery_title_focus.focus(window, cx);
+        } else if self.session.in_first_run() {
             if !self.joining.link.focus_handle(cx).is_focused(window) {
                 self.root_focus.focus(window, cx);
             }
@@ -3385,12 +3397,11 @@ impl Shell {
     }
 
     pub(super) fn check_recovery_updates(&mut self, cx: &mut Context<Self>) {
-        if self.recovery_ui.update_checking {
+        if self.recovery_ui.update_check == Some(RecoveryCheck::Checking) {
             return;
         }
         let prefs = self.updates.prefs.clone();
-        self.recovery_ui.update_checking = true;
-        self.recovery_ui.show_releases = false;
+        self.recovery_ui.update_check = Some(RecoveryCheck::Checking);
         self.recovery_ui.status = Some(tr!("Checking for updates…").to_owned());
         orbist_trace::event!("desktop.recovery_check_updates");
         cx.notify();
@@ -3398,23 +3409,20 @@ impl Shell {
         cx.spawn(async move |shell, cx| {
             let result = task.await;
             let _updated = shell.update(cx, |shell, cx| {
-                shell.recovery_ui.update_checking = false;
+                shell.recovery_ui.update_check = Some(RecoveryCheck::Finished);
                 match result {
                     Ok(Some((crate::updates::Banner::Available(upgrade, _), _))) => {
                         let version = upgrade.version.trim_start_matches('v').to_owned();
-                        shell.recovery_ui.show_releases = true;
                         shell.recovery_ui.status = Some(tr!(
                             "Update available: v{version}. Download and install it, then reopen Orbist.",
                             version = version
                         ));
                     }
                     Ok(_) => {
-                        shell.recovery_ui.show_releases = true;
                         shell.recovery_ui.status =
                             Some(tr!("No newer Orbist version is available yet.").to_owned());
                     }
                     Err(_) => {
-                        shell.recovery_ui.show_releases = true;
                         shell.recovery_ui.status = Some(
                             tr!("Could not check for updates. Open releases or check your connection.")
                                 .to_owned(),
@@ -3430,8 +3438,10 @@ impl Shell {
     pub(super) fn open_recovery_folder(&mut self, cx: &mut Context<Self>) {
         orbist_trace::event!("desktop.recovery_open_folder");
         if let Err(error) = self.workspace.open_recovery_folder() {
-            self.recovery_ui.status =
-                Some(tr!("Could not open the data folder: {error}", error = error));
+            self.recovery_ui.status = Some(tr!(
+                "Could not open the data folder: {error}",
+                error = error
+            ));
         }
         cx.notify();
     }
@@ -3448,8 +3458,10 @@ impl Shell {
                 ));
             }
             Err(error) => {
-                self.recovery_ui.status =
-                    Some(tr!("Could not export readable data: {error}", error = error));
+                self.recovery_ui.status = Some(tr!(
+                    "Could not export readable data: {error}",
+                    error = error
+                ));
             }
         }
         cx.notify();
@@ -3478,7 +3490,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn render_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         orbist_trace::skip!("Selects the active top-level screen for rendering");
         if let Some(recovery) = self.workspace.store_recovery() {
             let key = format!("{:?}:{}", recovery.kind, recovery.preserved);

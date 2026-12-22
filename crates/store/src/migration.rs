@@ -43,6 +43,7 @@ pub(crate) fn prepare(
     staging: &Path,
     migrations: &[Migration],
 ) -> Result<(), StoreError> {
+    orbist_trace::event!("store.prepare");
     if !path.try_exists()? {
         crate::remove_if_present(staging)?;
         create(staging, supported(migrations))?;
