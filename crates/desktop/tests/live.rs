@@ -3299,3 +3299,189 @@ fn check_drift_button_discovers_preserves_and_clears_findings(cx: &mut TestAppCo
     assert!(!common::seen(cx, reason));
     assert_eq!(drift_cards(&first).len(), 0);
 }
+
+#[gpui::test]
+fn remapped_and_removed_open_and_dismiss_persist_across_restart(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("temporary home");
+    let open_cap = orbist_desktop::keys::keycap_for("alt-o");
+    let dismiss_cap = orbist_desktop::keys::keycap_for("alt-d");
+    {
+        let first = home(folder.path());
+        assert!(LiveWorkspace::new(Rc::clone(&first)).ask("global", "review the patch"));
+        first.settle();
+        first.seed(active_steering_run);
+        let (shell, cx) = window(cx, &first);
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell
+                    .record_key(Command::Open, "alt-o", window, cx)
+                    .expect("free key");
+                shell
+                    .record_key(Command::Dismiss, "alt-d", window, cx)
+                    .expect("free key");
+                shell.show_stage(Stage::Record("t1".into()), window, cx);
+            });
+        });
+        assert_seen(
+            cx,
+            &[
+                &format!("Open card, {open_cap}"),
+                &format!("Close, {dismiss_cap}"),
+            ],
+        );
+        cx.simulate_modifiers_change(gpui::Modifiers::alt());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(320));
+        cx.run_until_parked();
+        assert_seen(cx, &["badge:O", "badge:D"]);
+        cx.simulate_modifiers_change(gpui::Modifiers::none());
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.show_stage(Stage::Browser, window, cx);
+            });
+        });
+        assert_seen(cx, &[&format!("Back to the card, {dismiss_cap}")]);
+        first.settle();
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+    cx.run_until_parked();
+    {
+        let second = home(folder.path());
+        second.seed(active_steering_run);
+        let (shell, cx) = window(cx, &second);
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.show_stage(Stage::Record("t1".into()), window, cx);
+            });
+        });
+        assert_seen(
+            cx,
+            &[
+                &format!("Open card, {open_cap}"),
+                &format!("Close, {dismiss_cap}"),
+            ],
+        );
+        cx.simulate_modifiers_change(gpui::Modifiers::alt());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(320));
+        cx.run_until_parked();
+        assert_seen(cx, &["badge:O", "badge:D"]);
+        cx.simulate_modifiers_change(gpui::Modifiers::none());
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                assert_eq!(
+                    shell.keymap().keystroke(Command::Open).as_deref(),
+                    Some("alt-o")
+                );
+                assert_eq!(
+                    shell.keymap().keystroke(Command::Dismiss).as_deref(),
+                    Some("alt-d")
+                );
+                assert_eq!(shell.keymap().keycap(Command::Open), open_cap);
+                shell.remove_key(Command::Open, window, cx);
+                shell.remove_key(Command::Dismiss, window, cx);
+            });
+        });
+        assert_seen(cx, &["Open card, unbound", "Close, unbound"]);
+        cx.simulate_modifiers_change(gpui::Modifiers::alt());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(320));
+        cx.run_until_parked();
+        assert!(!common::seen(cx, "badge:D"));
+        assert!(!common::seen(cx, "badge:O"));
+        cx.simulate_modifiers_change(gpui::Modifiers::none());
+        second.settle();
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+    cx.run_until_parked();
+    let third = home(folder.path());
+    third.seed(active_steering_run);
+    let (shell, cx) = window(cx, &third);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            assert_eq!(shell.keymap().keystroke(Command::Open), None);
+            assert_eq!(shell.keymap().keystroke(Command::Dismiss), None);
+            shell.show_stage(Stage::Record("t1".into()), window, cx);
+        });
+    });
+    assert_seen(cx, &["Open card, unbound", "Close, unbound"]);
+    cx.simulate_modifiers_change(gpui::Modifiers::alt());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(320));
+    cx.run_until_parked();
+    assert!(!common::seen(cx, "badge:D"));
+    assert!(!common::seen(cx, "badge:O"));
+}
+
+#[gpui::test]
+fn one_sided_rail_collapse_survives_restart(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("temporary home");
+    {
+        let first = home(folder.path());
+        let (shell, cx) = window(cx, &first);
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(900.0)));
+        click(cx, "Collapse sidebar");
+        assert_seen(cx, &["Expand sidebar", "Collapse crew"]);
+        first.settle();
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+    cx.run_until_parked();
+    {
+        let second = home(folder.path());
+        let (shell, cx) = window(cx, &second);
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(900.0)));
+        assert_seen(cx, &["Expand sidebar", "Collapse crew"]);
+        click(cx, "Expand sidebar");
+        click(cx, "Collapse crew");
+        assert_seen(cx, &["Collapse sidebar", "Expand crew"]);
+        second.settle();
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+    cx.run_until_parked();
+    let third = home(folder.path());
+    let (_shell, cx) = window(cx, &third);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(900.0)));
+    assert_seen(cx, &["Collapse sidebar", "Expand crew"]);
+}
+
+#[gpui::test]
+fn steering_focus_after_ctrl_tab_cycle(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    assert!(LiveWorkspace::new(Rc::clone(&first)).ask("global", "review the patch"));
+    first.settle();
+    first.seed(active_steering_run);
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_stage(Stage::Record("t1".into()), window, cx);
+        });
+    });
+    click(cx, "Message to crewmate");
+    cx.simulate_modifiers_change(gpui::Modifiers::control());
+    cx.simulate_modifiers_change(gpui::Modifiers::none());
+    type_into(cx, "keep ");
+    assert_eq!(
+        shell.read_with(cx, |s, _| s.session().stage().clone()),
+        Stage::Record("t1".into())
+    );
+    press(cx, "ctrl-tab");
+    cx.simulate_modifiers_change(gpui::Modifiers::control());
+    cx.run_until_parked();
+    cx.simulate_modifiers_change(gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        shell.read_with(cx, |s, _| s.session().stage().clone()),
+        Stage::Orbit
+    );
+    assert!(common::composer_focused(&shell, cx));
+}

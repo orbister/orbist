@@ -986,7 +986,6 @@ _version: 1
 "Route": "Route"
 "Routing": "Routing"
 "Routing mode": "Routing mode"
-"Rows on both rails wear the same marks as the orbit": "Rows on both rails wear the same marks as the orbit"
 "Rule wording": "Rule wording"
 "Run assigned work within its grants.": "Run assigned work within its grants."
 "Run checks": "Run checks"
@@ -2050,3 +2049,7 @@ _version: 1
 
 "{title} · device verification": "{title} · device verification"
 "Ask your first mate…": "Ask your first mate…"
+"Abandon recording": "Abandon recording"
+"Accept recording": "Accept recording"
+"Check Claude again": "Check Claude again"
+"Card selection": "Card selection"

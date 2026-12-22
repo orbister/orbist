@@ -1817,9 +1817,7 @@ impl Shell {
         self.key_test_result = None;
         let outcome = self.keymap.record(command, keystroke);
         self.collision = outcome.err().map(|other| {
-            let reassignable = crate::keys::reserved_command(keystroke)
-                .is_none()
-                .then_some(other);
+            let reassignable = (!crate::keys::is_reserved_stroke(keystroke)).then_some(other);
             (command, keystroke.to_owned(), reassignable)
         });
         if outcome.is_ok() {

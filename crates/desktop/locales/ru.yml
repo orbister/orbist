@@ -973,7 +973,6 @@ _version: 1
 "Route": "Маршрут"
 "Routing": "Маршрутизация"
 "Routing mode": "Режим распределения"
-"Rows on both rails wear the same marks as the orbit": "Строки на обеих боковых панелях отмечены так же, как на орбите"
 "Rule wording": "Формулировка правила"
 "Run assigned work within its grants.": "Выполнять назначенную работу в пределах выданных прав."
 "Run checks": "Запустить проверки"
@@ -1996,3 +1995,7 @@ _version: 1
 
 "{title} · device verification": "{title} · проверка устройства"
 "Ask your first mate…": "Попросите старпома…"
+"Abandon recording": "Отменить запись"
+"Accept recording": "Принять запись"
+"Check Claude again": "Снова проверить Claude"
+"Card selection": "Выбор карточки"

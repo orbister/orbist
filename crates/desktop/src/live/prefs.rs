@@ -86,12 +86,17 @@ impl Default for Prefs {
 
 impl Prefs {
     pub fn upgrade_scale(&mut self) {
-        orbist_trace::skip!("Convert custom 16px zoom once without touching window bounds");
         if !self.scaled_rem {
-            if self.appearance.scale != 100 {
-                self.appearance.scale = self.appearance.scale.clamp(80, 150) * 4 / 5;
+            let from = self.appearance.scale;
+            if from != 100 {
+                self.appearance.scale = from.clamp(80, 150) * 4 / 5;
             }
             self.scaled_rem = true;
+            orbist_trace::event!(
+                "desktop.scale_migrated",
+                "from": from,
+                "to": self.appearance.scale
+            );
         }
     }
 
@@ -111,6 +116,30 @@ impl Prefs {
             self.panel_version = 1;
         }
     }
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn upgrade_scale_is_bounded_and_idempotent() {
+    orbist_trace::skip!("Bounded scale migration proof uses synthetic values");
+    let scale: u16 = kani::any();
+    let scaled_rem: bool = kani::any();
+    let mut prefs = Prefs {
+        scaled_rem,
+        ..Prefs::default()
+    };
+    prefs.appearance.scale = scale;
+    prefs.upgrade_scale();
+    assert!(prefs.scaled_rem);
+    let after_first = prefs.appearance.scale;
+    if scaled_rem || scale == 100 {
+        assert_eq!(after_first, scale);
+    } else {
+        assert!((64..=120).contains(&after_first));
+        assert_eq!(after_first, scale.clamp(80, 150) * 4 / 5);
+    }
+    prefs.upgrade_scale();
+    assert_eq!(prefs.appearance.scale, after_first);
 }
 
 #[cfg(test)]

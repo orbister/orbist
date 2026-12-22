@@ -957,7 +957,6 @@ _version: 1
 "Route": "路線"
 "Routing": "路由"
 "Routing mode": "路由模式"
-"Rows on both rails wear the same marks as the orbit": "兩側欄的各行與軌道使用相同的標記"
 "Rule wording": "規則措辭"
 "Run assigned work within its grants.": "在授權範圍內執行分配的工作。"
 "Run checks": "執行檢查"
@@ -1977,3 +1976,7 @@ _version: 1
 
 "{title} · device verification": "{title} · 裝置驗證"
 "Ask your first mate…": "向大副提問…"
+"Abandon recording": "放棄錄音"
+"Accept recording": "接受錄音"
+"Check Claude again": "重新檢查 Claude"
+"Card selection": "卡片選擇"

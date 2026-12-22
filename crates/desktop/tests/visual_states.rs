@@ -3,7 +3,7 @@ mod common;
 use common::{assert_seen, click, open, open_settings, press, seen};
 use gpui::TestAppContext;
 use orbist_desktop::fixture::FixtureWorkspace;
-use orbist_desktop::keys::Command;
+use orbist_desktop::keys::{Command, Keymap};
 use orbist_desktop::pages::SettingsTab;
 
 #[gpui::test]
@@ -24,10 +24,11 @@ fn sign_in_is_a_standalone_first_run_step(cx: &mut TestAppContext) {
         cx,
         "Find locked workspaces, set up encrypted sync and recover on another computer. Sign-in alone grants no device access. Agent logins stay separate."
     ));
+    let keymap = Keymap::default();
     for chrome in [
-        Command::Search.accessible_label(),
-        Command::Cards.accessible_label(),
-        Command::Settings.accessible_label(),
+        keymap.label(Command::Search),
+        keymap.label(Command::Cards),
+        keymap.label(Command::Settings),
     ] {
         assert!(!seen(cx, &chrome), "workspace chrome {chrome:?} is shown");
     }
@@ -39,7 +40,7 @@ fn skip_row_leaves_first_run_without_signing_in(cx: &mut TestAppContext) {
     let (shell, cx) = open(cx, FixtureWorkspace::first_run());
     click(cx, "Skip and work locally");
     assert!(!shell.read_with(cx, |shell, _| shell.session().in_first_run()));
-    assert!(seen(cx, &Command::Search.accessible_label()));
+    assert!(seen(cx, &Keymap::default().label(Command::Search)));
 }
 
 #[gpui::test]

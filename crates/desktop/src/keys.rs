@@ -105,21 +105,10 @@ impl Command {
             Self::Dismiss => "escape",
         }
     }
-
-    #[must_use]
-    pub fn keycap(self) -> String {
-        keycap_for(self.default_keystroke())
-    }
-
-    #[must_use]
-    pub fn accessible_label(self) -> String {
-        labelled(self.name(), &self.keycap())
-    }
 }
 
 #[must_use]
-pub fn keycap_for(keystroke: &str) -> String {
-    let mac = cfg!(target_os = "macos");
+pub fn keycap_for_platform(keystroke: &str, mac: bool) -> String {
     orbist_trace::skip!("Formatting a keycap for display only");
     let keystroke = keystroke.replace("--", "-−");
     let parts: Vec<String> = keystroke
@@ -141,6 +130,11 @@ pub fn keycap_for(keystroke: &str) -> String {
         })
         .collect();
     parts.join(if mac { "" } else { "+" })
+}
+
+#[must_use]
+pub fn keycap_for(keystroke: &str) -> String {
+    keycap_for_platform(keystroke, cfg!(target_os = "macos"))
 }
 
 #[must_use]
@@ -175,9 +169,14 @@ impl<'de> serde::Deserialize<'de> for Keymap {
                 else {
                     continue;
                 };
+                if matches!(command, Command::Talk | Command::Abandon) {
+                    continue;
+                }
                 match value {
                     serde_json::Value::Null => map.remove(command),
-                    serde_json::Value::String(key) if !key.is_empty() => {
+                    serde_json::Value::String(key)
+                        if !key.is_empty() && !is_reserved_stroke(key) =>
+                    {
                         map.changes.insert(command, Some(key.clone()));
                     }
                     _ => {}
@@ -256,6 +255,9 @@ impl Keymap {
         if let Some(reserved) = reserved_command(keystroke) {
             return Some(reserved);
         }
+        if is_card_pick_key(keystroke) {
+            return Some(Command::Cards);
+        }
         if matches!(command, Command::Talk | Command::Abandon) {
             return Some(command);
         }
@@ -298,11 +300,25 @@ pub(crate) fn reserved_command(stroke: &str) -> Option<Command> {
         .find(|command| command.default_keystroke() == stroke)
 }
 
+pub(crate) fn is_card_pick_key(stroke: &str) -> bool {
+    orbist_trace::skip!("Static reserved card pick chords");
+    matches!(
+        stroke,
+        "alt-1" | "alt-2" | "alt-3" | "alt-4" | "alt-5" | "alt-6" | "alt-7" | "alt-8" | "alt-9"
+    )
+}
+
+pub(crate) fn is_reserved_stroke(stroke: &str) -> bool {
+    orbist_trace::skip!("Static reserved voice and card pick chords");
+    reserved_command(stroke).is_some() || is_card_pick_key(stroke)
+}
+
 pub(crate) fn reserved_action(stroke: &str) -> Option<&'static str> {
-    orbist_trace::skip!("Static voice bindings, no shortcut logging");
-    match reserved_command(stroke)? {
-        Command::Talk => Some("Talk to your first mate"),
-        Command::Abandon => Some("Abandon"),
+    orbist_trace::skip!("Static voice and card bindings, no shortcut logging");
+    match reserved_command(stroke) {
+        Some(Command::Talk) => Some("Talk to your first mate"),
+        Some(Command::Abandon) => Some("Abandon"),
+        _ if is_card_pick_key(stroke) => Some("Card selection"),
         _ => None,
     }
 }
@@ -317,6 +333,116 @@ fn only_voice_shortcuts_are_reserved() {
     stroke[4] = key;
     if let Ok(text) = std::str::from_utf8(&stroke) {
         assert_eq!(reserved_action(text).is_some(), matches!(key, b'm' | b'b'));
+    }
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn key_conflict_blocks_reserved_and_voice_commands() {
+    orbist_trace::skip!("Bounded conflict decision proof does not process user input");
+    let key: u8 = kani::any();
+    kani::assume(key.is_ascii_digit() || matches!(key, b'm' | b'b' | b'y'));
+    let mut stroke = *b"alt-0";
+    stroke[4] = key;
+    let Ok(text) = std::str::from_utf8(&stroke) else {
+        return;
+    };
+    let map = Keymap::default();
+    let expected_reserved = matches!(key, b'm' | b'b') || matches!(key, b'1'..=b'9');
+    assert_eq!(is_reserved_stroke(text), expected_reserved);
+    if expected_reserved {
+        assert!(map.conflict(Command::Search, text).is_some());
+    } else {
+        assert_eq!(map.conflict(Command::Search, text), None);
+    }
+    assert_eq!(
+        map.conflict(Command::Talk, text),
+        match key {
+            b'b' => Some(Command::Abandon),
+            b'1'..=b'9' => Some(Command::Cards),
+            _ => Some(Command::Talk),
+        }
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keycap_and_label_format_both_platforms() {
+        assert_eq!(keycap_for_platform("alt-b", false), "Alt+B");
+        assert_eq!(keycap_for_platform("alt-m", false), "Alt+M");
+        assert_eq!(keycap_for_platform("alt-b", true), "⌥B");
+        assert_eq!(keycap_for_platform("alt-m", true), "⌥M");
+        assert_eq!(
+            labelled("Abandon recording", &keycap_for_platform("alt-b", false)),
+            "Abandon recording, Alt+B"
+        );
+        assert_eq!(
+            labelled("Abandon recording", &keycap_for_platform("alt-b", true)),
+            "Abandon recording, ⌥B"
+        );
+        assert_eq!(
+            labelled("Talk", &keycap_for_platform("alt-m", false)),
+            "Talk, Alt+M"
+        );
+        assert_eq!(
+            labelled("Talk", &keycap_for_platform("alt-m", true)),
+            "Talk, ⌥M"
+        );
+    }
+
+    #[test]
+    fn reserved_keys_are_rejected_and_cleaned_on_load() {
+        let mut map = Keymap::default();
+        assert_eq!(map.record(Command::Search, "alt-m"), Err(Command::Talk));
+        assert_eq!(map.record(Command::Search, "alt-b"), Err(Command::Abandon));
+        for digit in 1..=9 {
+            let stroke = format!("alt-{digit}");
+            assert!(is_reserved_stroke(&stroke), "{stroke}");
+            assert_eq!(map.record(Command::Search, &stroke), Err(Command::Cards));
+        }
+        assert!(!is_reserved_stroke("alt-0"));
+
+        let saved = r#"{
+            "Search": "alt-m",
+            "Board": "alt-b",
+            "Cards": "alt-1",
+            "Settings": "alt-9",
+            "FindTask": "alt-y",
+            "Talk": null,
+            "Abandon": "alt-z"
+        }"#;
+        let loaded: Keymap = serde_json::from_str(saved).expect("valid saved keymap");
+        assert_eq!(
+            loaded.keystroke(Command::Search).as_deref(),
+            Some(Command::Search.default_keystroke())
+        );
+        assert_eq!(
+            loaded.keystroke(Command::Board).as_deref(),
+            Some(Command::Board.default_keystroke())
+        );
+        assert_eq!(
+            loaded.keystroke(Command::Cards).as_deref(),
+            Some(Command::Cards.default_keystroke())
+        );
+        assert_eq!(
+            loaded.keystroke(Command::Settings).as_deref(),
+            Some(Command::Settings.default_keystroke())
+        );
+        assert_eq!(
+            loaded.keystroke(Command::FindTask).as_deref(),
+            Some("alt-y")
+        );
+        assert_eq!(
+            loaded.keystroke(Command::Talk).as_deref(),
+            Some(Command::Talk.default_keystroke())
+        );
+        assert_eq!(
+            loaded.keystroke(Command::Abandon).as_deref(),
+            Some(Command::Abandon.default_keystroke())
+        );
     }
 }
 

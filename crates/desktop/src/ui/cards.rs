@@ -1157,7 +1157,7 @@ fn conversation(shell: &Shell, cards: &[Card], cx: &mut Context<Shell>) -> gpui:
 }
 
 fn put_every(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> {
-    button("put-every", Command::PutAllAside.accessible_label())
+    button("put-every", shell.keymap.label(Command::PutAllAside))
         .h(px(26.0))
         .px(px(10.0))
         .border_1()

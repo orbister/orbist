@@ -973,7 +973,6 @@ _version: 1
 "Route": "Route"
 "Routing": "Routing"
 "Routing mode": "Verteilungsmodus"
-"Rows on both rails wear the same marks as the orbit": "Die Zeilen beider Seitenleisten tragen dieselben Markierungen wie die Umlaufbahn"
 "Rule wording": "Regeltext"
 "Run assigned work within its grants.": "Zugewiesene Arbeit innerhalb der erteilten Rechte ausführen."
 "Run checks": "Prüfungen ausführen"
@@ -2049,3 +2048,7 @@ _version: 1
 
 "{title} · device verification": "{title} · Geräteprüfung"
 "Ask your first mate…": "Frag deinen ersten Offizier…"
+"Abandon recording": "Aufnahme verwerfen"
+"Accept recording": "Aufnahme übernehmen"
+"Check Claude again": "Claude erneut prüfen"
+"Card selection": "Kartenauswahl"

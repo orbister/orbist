@@ -41,8 +41,8 @@ fn task_row(crew: &Crewmate, id: &'static str, cx: &mut Context<Shell>) -> AnyEl
         tr!("Open task {a0} {a1}", a0 = crew.key, a1 = crew.title),
     )
     .justify_start()
-    .h(px(30.0))
-    .px(px(8.0))
+    .min_h(size_of(26.0))
+    .px(size_of(6.0))
     .child(crew_pod(crew.provider, crew.state, 20.0))
     .child(mono(crew.key.clone(), 11.0).text_color(theme::quiet()))
     .child(
@@ -326,12 +326,18 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
         Panel::Tasks => (tr!("Tasks panel"), tr!("Tasks"), "list"),
     };
     let chevron = button("collapse-panel", tr!("Collapse {title}", title = title))
-        .size(px(20.0))
+        .size(size_of(20.0))
         .text_size(size_of(10.0))
         .child("▾")
-        .on_click(cx.listener(move |shell, _, _, cx| shell.toggle_panel(panel, cx)));
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            shell.toggle_panel(panel, cx);
+            if shell.session.panel().is_none() {
+                shell.sync_focus(window, cx);
+            }
+        }));
     let mut header = div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(6.0))
         .child(chevron)
@@ -339,6 +345,7 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
         .child(
             control("panel-title", Role::Heading, label)
                 .flex_1()
+                .min_w_0()
                 .child(heading(title)),
         );
     let mut batches = Vec::new();
@@ -354,7 +361,7 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
         header = header.children(marks(&members)).child(
             button("find-task", tr!("Find a task"))
                 .aria_description(tooltip)
-                .size(px(22.0))
+                .size(size_of(22.0))
                 .child(icon("search", 12.0, theme::quiet()))
                 .on_click(cx.listener(|shell, _, window, cx| {
                     shell.open_overlay(Overlay::Search, window, cx);
@@ -537,7 +544,7 @@ fn event_rail(events: Vec<Event>) -> gpui::Div {
         .flex()
         .items_center()
         .gap(px(8.0))
-        .h(px(26.0))
+        .min_h(size_of(24.0))
         .text_size(size_of(12.5))
         .child(
             div()

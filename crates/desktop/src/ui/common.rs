@@ -182,6 +182,7 @@ pub fn keycap(text: impl Into<SharedString>) -> AnyElement {
 pub fn full_keycap(text: impl Into<SharedString>) -> AnyElement {
     orbist_trace::skip!("Static shortcut typography");
     div()
+        .debug_selector(|| "keycap".to_owned())
         .flex_none()
         .px(px(5.0))
         .py(px(1.0))

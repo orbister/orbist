@@ -338,3 +338,158 @@ fn german_shell_at_150_percent_and_1000px_keeps_composer_and_settings(cx: &mut T
     }
     assert!(failures.is_empty(), "{failures:#?}");
 }
+
+#[gpui::test]
+fn narrow_sidebar_toggle_reflects_shown_state_without_changing_saved_choice(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{px, size};
+    let _locale = LocaleGuard::lock("English");
+    let (_shell, cx) = common::open(cx, FixtureWorkspace::every_state());
+    cx.simulate_resize(size(px(1440.0), px(900.0)));
+    assert!(seen(cx, "rail-name:activity"));
+    assert_seen(cx, &["Collapse sidebar"]);
+
+    cx.simulate_resize(size(px(1000.0), px(700.0)));
+    assert!(!seen(cx, "rail-name:activity"));
+    assert!(seen(cx, "Expand sidebar"));
+    assert!(!seen(cx, "Collapse sidebar"));
+    click(cx, "Expand sidebar");
+    assert!(!seen(cx, "rail-name:activity"));
+    assert!(seen(cx, "Expand sidebar"));
+
+    cx.simulate_resize(size(px(1440.0), px(900.0)));
+    assert!(seen(cx, "rail-name:activity"));
+    assert!(seen(cx, "Collapse sidebar"));
+
+    click(cx, "Collapse sidebar");
+    assert!(!seen(cx, "rail-name:activity"));
+    assert!(seen(cx, "Expand sidebar"));
+    cx.simulate_resize(size(px(1000.0), px(700.0)));
+    assert!(seen(cx, "Expand sidebar"));
+    click(cx, "Expand sidebar");
+    cx.simulate_resize(size(px(1440.0), px(900.0)));
+    assert!(!seen(cx, "rail-name:activity"));
+    assert!(seen(cx, "Expand sidebar"));
+}
+
+#[gpui::test]
+fn german_open_panels_scale_and_contain_text_at_150_percent(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    use orbist_desktop::flows::Scale;
+    let _locale = LocaleGuard::lock("English");
+    let (shell, cx) = common::open(cx, FixtureWorkspace::every_state());
+    orbist_desktop::locale::choose("Deutsch");
+    cx.simulate_resize(size(px(1440.0), px(900.0)));
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.set_scale(Scale::Percent(100), window, cx);
+        });
+    });
+    shell.update(cx, |shell, cx| shell.toggle_panel(Panel::Tasks, cx));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let width_100 = cx
+        .debug_bounds("panel-column")
+        .expect("column 100")
+        .size
+        .width;
+
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.set_scale(Scale::Percent(150), window, cx);
+        });
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let width_150 = cx
+        .debug_bounds("panel-column")
+        .expect("column 150")
+        .size
+        .width;
+    assert!(
+        width_150 > width_100,
+        "panel column must scale with text: 100%={width_100:?}, 150%={width_150:?}"
+    );
+
+    let mut failures = Vec::new();
+    for (win_w, win_h) in [(1440.0, 900.0), (1000.0, 700.0)] {
+        cx.simulate_resize(size(px(win_w), px(win_h)));
+        for (panel, title_label, collapse_label) in [
+            (Panel::Tasks, "Aufgabenbereich", "Aufgaben einklappen"),
+            (Panel::Activity, "Aktivitätsbereich", "Aktivität einklappen"),
+            (Panel::Knowledge, "Projektwissen", "Wissen einklappen"),
+        ] {
+            shell.update(cx, |shell, cx| {
+                if shell.session().panel() != Some(panel) {
+                    shell.toggle_panel(panel, cx);
+                }
+            });
+            cx.run_until_parked();
+            let col = cx.debug_bounds("panel-column").expect("panel column");
+            if col.left() < px(0.0) || col.right() > px(win_w) || col.bottom() > px(win_h) {
+                failures.push(format!("{panel:?}@{win_w}: column outside window {col:?}"));
+            }
+            for label in [title_label, collapse_label] {
+                match cx.debug_bounds(label) {
+                    Some(bounds)
+                        if bounds.left() >= col.left()
+                            && bounds.right() <= col.right()
+                            && bounds.top() >= col.top()
+                            && bounds.bottom() <= col.bottom() => {}
+                    other => failures.push(format!(
+                        "{panel:?}@{win_w}: {label} outside {col:?}: {other:?}"
+                    )),
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[gpui::test]
+fn knowledge_rail_entry_and_panel_link_open_knowledge_stage(cx: &mut TestAppContext) {
+    use orbist_desktop::session::Stage;
+    let _locale = LocaleGuard::lock("English");
+    let (shell, cx) = common::open(cx, FixtureWorkspace::every_state());
+    click(cx, "Knowledge");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.session().panel()),
+        Some(Panel::Knowledge)
+    );
+    let col = cx.debug_bounds("panel-column").expect("panel column");
+    let link = common::laid_out(cx)
+        .into_iter()
+        .find(|(label, bounds)| {
+            label == "Knowledge"
+                && bounds.left() >= col.left()
+                && bounds.right() <= col.right()
+                && bounds.top() >= col.top()
+                && bounds.bottom() <= col.bottom()
+        })
+        .expect("Knowledge link inside panel column")
+        .1;
+    cx.simulate_click(link.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.session().stage().clone()),
+        Stage::Knowledge
+    );
+    assert_seen(cx, &["Project knowledge"]);
+}
+
+#[gpui::test]
+fn composer_regains_focus_after_closing_panel_from_rail(cx: &mut TestAppContext) {
+    let _locale = LocaleGuard::lock("English");
+    let (shell, cx) = common::open(cx, FixtureWorkspace::every_state());
+    assert!(common::composer_focused(&shell, cx));
+    click(cx, "Tasks");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.session().panel()),
+        Some(Panel::Tasks)
+    );
+    click(cx, "Tasks");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.session().panel()),
+        None
+    );
+    assert!(common::composer_focused(&shell, cx));
+}

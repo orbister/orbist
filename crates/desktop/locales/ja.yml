@@ -973,7 +973,6 @@ _version: 1
 "Route": "経路"
 "Routing": "ルーティング"
 "Routing mode": "振り分けモード"
-"Rows on both rails wear the same marks as the orbit": "左右のサイドバーの行に軌道と同じ印が付きます"
 "Rule wording": "ルールの文面"
 "Run assigned work within its grants.": "付与された権限内で割り当てられた作業を実行します。"
 "Run checks": "チェックを実行"
@@ -1996,3 +1995,7 @@ _version: 1
 
 "{title} · device verification": "{title} · デバイス検証"
 "Ask your first mate…": "一等航海士に依頼…"
+"Abandon recording": "録音を破棄"
+"Accept recording": "録音を採用"
+"Check Claude again": "Claude を再確認"
+"Card selection": "カード選択"

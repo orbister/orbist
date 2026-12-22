@@ -682,7 +682,7 @@ fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
                         ),
                 )
                 .child(
-                    button("close-summary", Command::Dismiss.accessible_label())
+                    button("close-summary", shell.keymap.label(Command::Dismiss))
                         .size(px(24.0))
                         .child(icon("close", 12.0, theme::muted()))
                         .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
@@ -699,18 +699,21 @@ fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
                 .child(fact("crew", crew.size.letter())),
         )
         .child(
-            button("summary-action", labelled(action, &Command::Open.keycap()))
-                .h(px(34.0))
-                .rounded(px(10.0))
-                .border_1()
-                .border_color(color)
-                .text_size(size_of(13.0))
-                .child(action)
-                .child(keycap(Command::Open.keycap()))
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.session.open_selected_detail();
-                    shell.sync_focus(window, cx);
-                })),
+            button(
+                "summary-action",
+                labelled(action, &shell.keymap.keycap(Command::Open)),
+            )
+            .h(px(34.0))
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(color)
+            .text_size(size_of(13.0))
+            .child(action)
+            .child(keycap(shell.keymap.keycap(Command::Open)))
+            .on_click(cx.listener(|shell, _, window, cx| {
+                shell.session.open_selected_detail();
+                shell.sync_focus(window, cx);
+            })),
         )
         .into_any_element()
 }

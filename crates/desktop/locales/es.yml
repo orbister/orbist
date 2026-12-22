@@ -1377,7 +1377,6 @@ _version: 1
 "Risk radar: {risk} risk": "Radar de riesgos: riesgo {risk}"
 "Route": "Ruta"
 "Routing mode": "Modo de asignación"
-"Rows on both rails wear the same marks as the orbit": "Las filas de ambas barras laterales usan las mismas marcas que la órbita"
 "Rule wording": "Texto de la regla"
 "Run checks": "Ejecutar comprobaciones"
 "Run in Terminal": "Ejecutar en Terminal"
@@ -1996,3 +1995,7 @@ _version: 1
 
 "{title} · device verification": "{title} · verificación local"
 "Ask your first mate…": "Pídele ayuda a tu primer oficial…"
+"Abandon recording": "Descartar grabación"
+"Accept recording": "Aceptar grabación"
+"Check Claude again": "Volver a comprobar Claude"
+"Card selection": "Selección de tarjeta"

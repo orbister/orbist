@@ -973,7 +973,6 @@ _version: 1
 "Route": "Itinéraire"
 "Routing": "Routage"
 "Routing mode": "Mode de routage"
-"Rows on both rails wear the same marks as the orbit": "Les lignes des deux volets portent les mêmes marques que l’orbite"
 "Rule wording": "Texte de la règle"
 "Run assigned work within its grants.": "Exécuter le travail attribué dans les limites des autorisations."
 "Run checks": "Lancer les vérifications"
@@ -1996,3 +1995,7 @@ _version: 1
 
 "{title} · device verification": "{title} · vérification de l’appareil"
 "Ask your first mate…": "Demandez à votre second…"
+"Abandon recording": "Abandonner l’enregistrement"
+"Accept recording": "Accepter l’enregistrement"
+"Check Claude again": "Revérifier Claude"
+"Card selection": "Sélection de carte"

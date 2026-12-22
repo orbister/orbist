@@ -76,24 +76,33 @@ impl Shell {
         if self.talk.processing {
             return controls.child(tr!("Transcribing…")).into_any_element();
         }
+        let abandon_key = crate::keys::keycap_for("alt-b");
+        let talk_key = crate::keys::keycap_for("alt-m");
         if self.talk.recording.is_some() {
             controls = controls.child(tr!("Recording")).child(
-                button("abandon", tr!("Abandon recording, Alt+B"))
-                    .child(tr!("Abandon"))
-                    .child(keycap(crate::keys::keycap_for("alt-b")))
-                    .on_click(cx.listener(|shell, _, _, cx| shell.abandon(cx))),
+                button(
+                    "abandon",
+                    crate::keys::labelled(tr!("Abandon recording"), &abandon_key),
+                )
+                .child(tr!("Abandon"))
+                .child(keycap(abandon_key))
+                .on_click(cx.listener(|shell, _, _, cx| shell.abandon(cx))),
             );
         }
         let toggle = if self.talk.recording.is_some() {
-            button("talk", tr!("Accept recording, Alt+M")).child(tr!("Accept"))
+            button(
+                "talk",
+                crate::keys::labelled(tr!("Accept recording"), &talk_key),
+            )
+            .child(tr!("Accept"))
         } else {
-            button("talk", tr!("Talk, Alt+M"))
+            button("talk", crate::keys::labelled(tr!("Talk"), &talk_key))
                 .size(px(32.))
                 .rounded_full()
                 .child(icon("mic", 16., theme::muted()))
         };
         controls
-            .child(keycap(crate::keys::keycap_for("alt-m")))
+            .child(keycap(talk_key))
             .child(
                 toggle.on_click(cx.listener(|shell, _, window, cx| shell.toggle_talk(window, cx))),
             )

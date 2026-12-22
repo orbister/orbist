@@ -972,7 +972,6 @@ _version: 1
 "Route": "المسار"
 "Routing": "التوجيه"
 "Routing mode": "وضع التوجيه"
-"Rows on both rails wear the same marks as the orbit": "تحمل الصفوف في الشريطين الجانبيين علامات المدار نفسها"
 "Rule wording": "صياغة القاعدة"
 "Run assigned work within its grants.": "تنفيذ العمل المسند في حدود الصلاحيات الممنوحة."
 "Run checks": "تشغيل الفحوصات"
@@ -2047,3 +2046,7 @@ _version: 1
 
 "{title} · device verification": "{title} · التحقق من الجهاز"
 "Ask your first mate…": "اطلب من مساعدك الأول…"
+"Abandon recording": "تجاهل التسجيل"
+"Accept recording": "قبول التسجيل"
+"Check Claude again": "تحقّق من Claude مجددًا"
+"Card selection": "اختيار البطاقة"

@@ -210,10 +210,12 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
-fn side_toggle(shell: &Shell, right: bool, cx: &mut Context<Shell>) -> AnyElement {
+fn side_toggle(shell: &Shell, right: bool, wide: bool, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Toggle rendering reads only local rail preferences");
     let index = usize::from(right);
-    let collapsed = shell.collapsed_sides[index];
+    let saved = shell.collapsed_sides[index];
+    let collapsed = saved || (!right && !wide);
+    let interactive = right || wide;
     let label = match (right, collapsed) {
         (false, false) => tr!("Collapse sidebar"),
         (false, true) => tr!("Expand sidebar"),
@@ -225,18 +227,30 @@ fn side_toggle(shell: &Shell, right: bool, cx: &mut Context<Shell>) -> AnyElemen
     } else {
         "chevron"
     };
-    button(("toggle-side", index), label)
+    let mut toggle = control(("toggle-side", index), Role::Button, label)
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(8.0))
+        .rounded(px(6.0))
         .size(size_of(28.0))
         .child(icon(glyph, 14.0, theme::muted()))
-        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(label).build(window, cx))
-        .on_click(cx.listener(move |shell, _, window, cx| {
-            shell.collapsed_sides[index] = !collapsed;
-            shell.workspace.save_collapsed_sides(shell.collapsed_sides);
-            orbist_trace::event!("desktop.rail_toggled","right":right,"collapsed":!collapsed);
-            shell.sync_focus(window, cx);
-            cx.notify();
-        }))
-        .into_any_element()
+        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(label).build(window, cx));
+    if interactive {
+        toggle = toggle
+            .cursor_pointer()
+            .hover(|style| style.bg(theme::hover()))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.collapsed_sides[index] = !saved;
+                shell.workspace.save_collapsed_sides(shell.collapsed_sides);
+                orbist_trace::event!("desktop.rail_toggled","right":right,"collapsed":!saved);
+                shell.sync_focus(window, cx);
+                cx.notify();
+            }));
+    } else {
+        toggle = toggle.opacity(0.45);
+    }
+    toggle.into_any_element()
 }
 
 fn show_names(width: f32, rem: f32, collapsed: bool) -> bool {
@@ -244,7 +258,7 @@ fn show_names(width: f32, rem: f32, collapsed: bool) -> bool {
     !collapsed && width >= rem * 57.0
 }
 
-fn left_rail(shell: &Shell, names: bool, cx: &mut Context<Shell>) -> AnyElement {
+fn left_rail(shell: &Shell, names: bool, wide: bool, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Render panel names in saved order");
     let current = shell.session.panel();
     let entries = shell.sources().panel_entries();
@@ -275,7 +289,7 @@ fn left_rail(shell: &Shell, names: bool, cx: &mut Context<Shell>) -> AnyElement 
                 .flex()
                 .justify_end()
                 .pr(size_of(6.0))
-                .child(side_toggle(shell, false, cx)),
+                .child(side_toggle(shell, false, wide, cx)),
         )
         .children(buttons(false, cx))
         .child(div().flex_1())
@@ -320,7 +334,12 @@ fn rail_button(
             },
         ))
         .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(label).build(window, cx))
-        .on_click(cx.listener(move |shell, _, _, cx| shell.toggle_panel(panel, cx)));
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            shell.toggle_panel(panel, cx);
+            if shell.session.panel().is_none() {
+                shell.sync_focus(window, cx);
+            }
+        }));
     if names {
         item = item
             .w(size_of(144.0))
@@ -364,7 +383,7 @@ fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .items_center()
         .gap(px(14.0))
         .pt(px(12.0))
-        .child(side_toggle(shell, true, cx));
+        .child(side_toggle(shell, true, true, cx));
     let offered =
         !shell.collapsed_sides[1] && shell.sources().panel_visibility("Crew") != Visibility::Hidden;
     for (state, label) in groups.into_iter().filter(|_| offered) {
@@ -605,14 +624,16 @@ fn center(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 fn column() -> Div {
     orbist_trace::skip!("Window presentation only, shortcut and layout preferences stay local");
     div()
-        .w(px(300.0))
+        .debug_selector(|| "panel-column".to_owned())
+        .w(size_of(240.0))
+        .max_w(gpui::relative(0.38))
         .flex_none()
         .h_full()
-        .p(px(10.0))
+        .p(size_of(8.0))
         .flex()
         .flex_col()
         .justify_end()
-        .gap(px(10.0))
+        .gap(size_of(8.0))
         .border_color(theme::hairline())
 }
 
@@ -665,11 +686,10 @@ fn create_panel_slot(cx: &mut Context<Shell>) -> AnyElement {
 
 pub fn main_view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("The main view only renders current workspace and release state");
-    let names = show_names(
-        window.viewport_size().width.into(),
-        window.rem_size().into(),
-        shell.collapsed_sides[0],
-    );
+    let width: f32 = window.viewport_size().width.into();
+    let rem: f32 = window.rem_size().into();
+    let wide = width >= rem * 57.0;
+    let names = show_names(width, rem, shell.collapsed_sides[0]);
     div()
         .size_full()
         .flex()
@@ -681,7 +701,7 @@ pub fn main_view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) ->
                 .flex_1()
                 .min_h_0()
                 .flex()
-                .child(left_rail(shell, names, cx))
+                .child(left_rail(shell, names, wide, cx))
                 .children(
                     shell
                         .session
@@ -693,6 +713,23 @@ pub fn main_view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) ->
         )
         .child(status_bar(shell, cx))
         .into_any_element()
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn show_names_matches_57_rem_threshold() {
+    orbist_trace::skip!("Bounded narrow-rail threshold proof");
+    let width: f32 = kani::any();
+    let rem: f32 = kani::any();
+    let collapsed: bool = kani::any();
+    kani::assume(width.is_finite() && width >= 0.0 && width <= 10_000.0);
+    kani::assume(rem.is_finite() && rem > 0.0 && rem <= 100.0);
+    let shown = show_names(width, rem, collapsed);
+    if collapsed || width < rem * 57.0 {
+        assert!(!shown);
+    } else {
+        assert!(shown);
+    }
 }
 
 #[cfg(test)]

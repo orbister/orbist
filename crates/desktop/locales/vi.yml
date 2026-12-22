@@ -973,7 +973,6 @@ _version: 1
 "Route": "Tuyến"
 "Routing": "Định tuyến"
 "Routing mode": "Chế độ định tuyến"
-"Rows on both rails wear the same marks as the orbit": "Các hàng ở hai thanh bên dùng cùng ký hiệu với quỹ đạo"
 "Rule wording": "Nội dung quy tắc"
 "Run assigned work within its grants.": "Thực hiện công việc được giao trong phạm vi quyền đã cấp."
 "Run checks": "Chạy kiểm tra"
@@ -1996,3 +1995,7 @@ _version: 1
 
 "{title} · device verification": "{title} · xác minh trên thiết bị"
 "Ask your first mate…": "Nhờ thuyền phó…"
+"Abandon recording": "Hủy bản ghi"
+"Accept recording": "Chấp nhận bản ghi"
+"Check Claude again": "Kiểm tra lại Claude"
+"Card selection": "Chọn thẻ"

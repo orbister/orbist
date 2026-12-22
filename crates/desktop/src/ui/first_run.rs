@@ -47,55 +47,58 @@ fn choices(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             } else {
                 theme::quiet()
             };
-            button(("choice", index), labelled(title, &Command::Open.keycap()))
-                .role(Role::RadioButton)
-                .aria_selected(chosen)
-                .flex_col()
-                .w(px(240.0))
-                .h(px(244.0))
-                .p(px(20.0))
-                .gap(px(18.0))
-                .rounded(px(16.0))
-                .bg(theme::raised())
-                .when(chosen, |card| {
-                    card.shadow(glow(theme::accent().opacity(0.25), 24.0))
-                })
-                .border_1()
-                .border_color(if chosen {
-                    theme::accent().opacity(0.7)
-                } else {
-                    theme::hairline()
-                })
-                .child(icon(glyph, 56.0, color))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(
-                            div()
-                                .text_size(size_of(16.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(title),
-                        )
-                        .child(
-                            div()
-                                .text_size(size_of(12.5))
-                                .text_center()
-                                .text_color(theme::muted())
-                                .child(text),
-                        ),
-                )
-                .child(
-                    div()
-                        .h(px(17.0))
-                        .children(chosen.then(|| keycap(Command::Open.keycap()))),
-                )
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.session.choose_first_run(index);
-                    cx.notify();
-                }))
+            button(
+                ("choice", index),
+                labelled(title, &shell.keymap.keycap(Command::Open)),
+            )
+            .role(Role::RadioButton)
+            .aria_selected(chosen)
+            .flex_col()
+            .w(px(240.0))
+            .h(px(244.0))
+            .p(px(20.0))
+            .gap(px(18.0))
+            .rounded(px(16.0))
+            .bg(theme::raised())
+            .when(chosen, |card| {
+                card.shadow(glow(theme::accent().opacity(0.25), 24.0))
+            })
+            .border_1()
+            .border_color(if chosen {
+                theme::accent().opacity(0.7)
+            } else {
+                theme::hairline()
+            })
+            .child(icon(glyph, 56.0, color))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_size(size_of(16.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(size_of(12.5))
+                            .text_center()
+                            .text_color(theme::muted())
+                            .child(text),
+                    ),
+            )
+            .child(
+                div()
+                    .h(px(17.0))
+                    .children(chosen.then(|| keycap(shell.keymap.keycap(Command::Open)))),
+            )
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.session.choose_first_run(index);
+                cx.notify();
+            }))
         });
     div()
         .flex()
@@ -104,33 +107,38 @@ fn choices(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
-fn check_again() -> gpui::Stateful<gpui::Div> {
-    control("check-again", Role::Button, tr!("Check Claude again, ⏎"))
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(10.0))
-        .px(px(12.0))
-        .py(px(8.0))
-        .rounded(px(10.0))
-        .border_1()
-        .border_color(theme::ember().opacity(0.5))
-        .bg(theme::ember().opacity(0.08))
-        .text_size(size_of(12.5))
-        .child(dot(theme::ember(), 6.0))
-        .child(tr!("Check Claude again to begin"))
-        .child(
-            div()
-                .flex()
-                .gap(px(6.0))
-                .px(px(10.0))
-                .py(px(4.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(theme::accent().opacity(0.6))
-                .child(tr!("Check again"))
-                .child(keycap(Command::Open.keycap())),
-        )
+fn check_again(shell: &Shell) -> gpui::Stateful<gpui::Div> {
+    let open = shell.keymap.keycap(Command::Open);
+    control(
+        "check-again",
+        Role::Button,
+        labelled(tr!("Check Claude again"), &open),
+    )
+    .flex()
+    .items_center()
+    .justify_center()
+    .gap(px(10.0))
+    .px(px(12.0))
+    .py(px(8.0))
+    .rounded(px(10.0))
+    .border_1()
+    .border_color(theme::ember().opacity(0.5))
+    .bg(theme::ember().opacity(0.08))
+    .text_size(size_of(12.5))
+    .child(dot(theme::ember(), 6.0))
+    .child(tr!("Check Claude again to begin"))
+    .child(
+        div()
+            .flex()
+            .gap(px(6.0))
+            .px(px(10.0))
+            .py(px(4.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(theme::accent().opacity(0.6))
+            .child(tr!("Check again"))
+            .child(keycap(open)),
+    )
 }
 
 fn connect_button(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
@@ -198,7 +206,7 @@ fn connect_card(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> gpui::Div 
         .child(
             connect_button("connect", tr!("Connect"))
                 .border_color(theme::accent().opacity(0.6))
-                .child(keycap(Command::Open.keycap()))
+                .child(keycap(shell.keymap.keycap(Command::Open)))
                 .on_click(cx.listener(|shell, _, window, cx| shell.connect_home(window, cx))),
         )
         .children(status.map(|text| {
@@ -256,7 +264,7 @@ fn aside(title: &'static str, card: AnyElement) -> AnyElement {
         .into_any_element()
 }
 
-fn sign_in() -> AnyElement {
+fn sign_in(shell: &Shell) -> AnyElement {
     let chips = Provider::ALL.map(|provider| {
         control(
             gpui::SharedString::from(format!("agent-{}", provider.name())),
@@ -325,7 +333,7 @@ fn sign_in() -> AnyElement {
                 .gap(px(8.0))
                 .children(chips),
         )
-        .child(check_again())
+        .child(check_again(shell))
         .into_any_element();
     aside(tr!("Next step · sign in"), card)
 }
@@ -409,7 +417,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .child(div().flex_1().min_h_0().flex().child(question).child(
             match shell.workspace.desktop_key() {
                 Some(key) if shell.connects_first_run() => connect(shell, &key, cx),
-                _ => sign_in(),
+                _ => sign_in(shell),
             },
         ))
         .child(chrome::status_bar(shell, cx))

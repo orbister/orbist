@@ -385,7 +385,10 @@ fn keyboard_only_reassign_and_recover(cx: &mut TestAppContext) {
 #[gpui::test]
 fn shortcut_editor_survives_removing_open(cx: &mut TestAppContext) {
     let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Keyboard);
-    common::tab_to(cx, &format!("Open: {}", Command::Open.keycap()));
+    common::tab_to(
+        cx,
+        &format!("Open: {}", Keymap::default().keycap(Command::Open)),
+    );
     press(cx, "enter");
     common::tab_to(cx, "Remove, Open");
     press(cx, "enter");
@@ -861,6 +864,64 @@ fn held_shortcuts_are_delayed_exact_and_follow_remaps(cx: &mut TestAppContext) {
         assert!(composer_focused(&shell, cx));
     }
     assert_eq!(shell.read_with(cx, Shell::composer_text), "");
+}
+
+#[gpui::test]
+fn badges_clear_on_early_release_blur_dispatch_and_reject_ctrl_alt(cx: &mut TestAppContext) {
+    let (_shell, cx) = open(cx, FixtureWorkspace::every_state());
+    let primary = Modifiers {
+        control: !cfg!(target_os = "macos"),
+        platform: cfg!(target_os = "macos"),
+        ..Modifiers::none()
+    };
+    let any_badge = |cx: &mut VisualTestContext| {
+        common::laid_out(cx)
+            .into_iter()
+            .any(|(label, _)| label.starts_with("badge:"))
+    };
+
+    assert!(!any_badge(cx), "no badge at rest");
+    assert!(!seen(cx, "keycap"), "no keycap of any kind at rest");
+
+    cx.simulate_modifiers_change(primary);
+    cx.executor().advance_clock(Duration::from_millis(150));
+    cx.run_until_parked();
+    assert!(!any_badge(cx), "no badge before delay");
+    cx.simulate_modifiers_change(Modifiers::none());
+    cx.executor().advance_clock(Duration::from_millis(300));
+    cx.run_until_parked();
+    assert!(!any_badge(cx), "early release must cancel badge timer");
+
+    cx.simulate_modifiers_change(primary);
+    cx.executor().advance_clock(Duration::from_millis(320));
+    cx.run_until_parked();
+    assert!(seen(cx, "badge:K"), "primary hold reveals K");
+    cx.deactivate_window();
+    cx.run_until_parked();
+    assert!(!any_badge(cx), "window blur clears badges");
+
+    cx.update(|window, _| window.activate_window());
+    cx.simulate_modifiers_change(primary);
+    cx.executor().advance_clock(Duration::from_millis(320));
+    cx.run_until_parked();
+    assert!(seen(cx, "badge:K"), "reactivated hold reveals K");
+    press(cx, &primary_key("k"));
+    assert!(!any_badge(cx), "dispatch clears badges");
+    press(cx, "escape");
+
+    cx.simulate_modifiers_change(Modifiers {
+        control: true,
+        alt: true,
+        ..Modifiers::none()
+    });
+    cx.executor().advance_clock(Duration::from_millis(320));
+    cx.run_until_parked();
+    for key in ["K", "B", "J", "M", ","] {
+        assert!(
+            !seen(cx, &format!("badge:{key}")),
+            "Ctrl+Alt must not match {key}"
+        );
+    }
 }
 
 #[gpui::test]
