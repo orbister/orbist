@@ -271,6 +271,8 @@ orbist-sim = [
 [execution]
 orbist-engine = [
     "context.rs:reconstruct",
+    "desktop/fleet.rs:covers",
+    "desktop/fleet.rs:directs",
     "execution/effects.rs:EffectRecord::awaits_retry",
     "execution/effects.rs:admit_effect",
     "execution/effects.rs:resolve",
@@ -286,6 +288,7 @@ orbist-engine = [
     "execution/limits.rs:Limits::default",
     "execution/limits.rs:Limits::expiry",
     "execution/limits.rs:Limits::tightened",
+    "execution/peers.rs:classify",
     "execution/quota.rs:accept",
     "execution/quota.rs:current_allowance",
     "execution/quota.rs:update_reading",
@@ -311,6 +314,7 @@ orbist-engine = [
     "work/artifacts.rs:invalid_segment",
     "work/evidence.rs:Trail::resume",
     "work/evidence.rs:Trail::verified",
+    "work/evidence.rs:passes",
     "work/heavy.rs:allowlist_matches",
     "work/heavy.rs:parse_load_percent",
     "work/heavy.rs:service_actions",

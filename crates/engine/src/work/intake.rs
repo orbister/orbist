@@ -103,6 +103,41 @@ pub fn submit_at(
     received_at_ms: Option<u64>,
 ) -> Result<Option<Receipt>, SubmitError> {
     orbist_trace::skip!("accept records chat.user or task.rejected for submitted asks");
+    submit_with(home, principal, command, received_at_ms, false)
+}
+
+pub fn submit_by_owner(
+    home: &mut Coordinator,
+    principal: &str,
+    command: &Command,
+    received_at_ms: Option<u64>,
+) -> Result<Option<Receipt>, SubmitError> {
+    orbist_trace::skip!("accept records chat.user with the owner flag for submitted asks");
+    submit_with(home, principal, command, received_at_ms, true)
+}
+
+#[must_use]
+pub fn owner_given_key(task: &TaskId) -> String {
+    orbist_trace::skip!("Pure key helper for owner-given task targets");
+    format!("owner-given/{}", task.0)
+}
+
+pub fn owner_given(
+    home: &Coordinator,
+    task: &TaskId,
+) -> Result<Option<NavigationTarget>, ReplicaError> {
+    orbist_trace::skip!("Read-only lookup of the owner-given task target");
+    journal::get(home, &owner_given_key(task))
+}
+
+fn submit_with(
+    home: &mut Coordinator,
+    principal: &str,
+    command: &Command,
+    received_at_ms: Option<u64>,
+    owner: bool,
+) -> Result<Option<Receipt>, SubmitError> {
+    orbist_trace::skip!("accept records chat.user or task.rejected for submitted asks");
     match command {
         Command::SaveDraft { target, text } => {
             save_draft(home, *target, text)?;
@@ -149,7 +184,7 @@ pub fn submit_at(
                 );
                 return Err(SubmitError::Unusable(problem));
             }
-            accept(home, &ask, kind, text, command, received_at_ms).map(Some)
+            accept(home, &ask, kind, text, command, received_at_ms, owner).map(Some)
         }
     }
 }
@@ -161,6 +196,7 @@ fn accept(
     text: &str,
     command: &Command,
     received_at_ms: Option<u64>,
+    owner: bool,
 ) -> Result<Receipt, SubmitError> {
     let receipt_key = format!("receipt/{}/{}", ask.principal, ask.request.0);
     if let Some(accepted) = journal::get::<Accepted>(home, &receipt_key)? {
@@ -199,22 +235,23 @@ fn accept(
         receipt: receipt.clone(),
     };
     let conversation = ask.target.conversation().0;
-    home.commit_with(
-        None,
-        &[
-            journal::put(SEQUENCE.to_owned(), &number)?,
-            journal::put(format!("task/{number:020}"), &task)?,
-            journal::put(format!("turn/{conversation}/{number:020}"), &turn)?,
-            super::definition(
-                home,
-                &task.id,
-                text.trim().lines().next().unwrap_or_default(),
-                false,
-            )?,
-            journal::put(receipt_key, &accepted)?,
-            journal::delete(draft_key(ask.target)),
-        ],
-    )?;
+    let mut changes = vec![
+        journal::put(SEQUENCE.to_owned(), &number)?,
+        journal::put(format!("task/{number:020}"), &task)?,
+        journal::put(format!("turn/{conversation}/{number:020}"), &turn)?,
+        super::definition(
+            home,
+            &task.id,
+            text.trim().lines().next().unwrap_or_default(),
+            false,
+        )?,
+        journal::put(receipt_key, &accepted)?,
+        journal::delete(draft_key(ask.target)),
+    ];
+    if owner {
+        changes.push(journal::put(owner_given_key(&task.id), &ask.target)?);
+    }
+    home.commit_with(None, &changes)?;
     orbist_trace::event!(
         "chat.user",
         "task": task.id.0,
@@ -224,6 +261,7 @@ fn accept(
             TurnKind::Recorded => "spoken",
         },
         "principal": ask.principal,
+        "owner": owner,
         "revision": number,
         "text": text,
     );
@@ -347,6 +385,59 @@ mod tests {
             folder,
             Coordinator::restore(identity, ([100, 64, 0, 1], 4100).into(), store).unwrap(),
         )
+    }
+
+    #[test]
+    fn agent_evidence_needs_a_designated_command_from_this_run() {
+        use crate::{desktop, work};
+        let (folder, mut home) = test_home();
+        let task = TaskId("a".into());
+        let none: Vec<TaskId> = Vec::new();
+        work::require(&mut home, &task, "echo next").unwrap();
+        let report = |home: &mut Coordinator, text: &str| {
+            work::report_evidence(home, &task, None, Some(text), true).unwrap();
+            work::finish_verified(home, std::slice::from_ref(&task)).unwrap()
+        };
+        assert_eq!(report(&mut home, "passed"), none);
+        assert_eq!(
+            work::evidence(&home, &task).unwrap(),
+            ["echo next", "Reported by agent: passed"]
+        );
+        desktop::allow_task_commands(&mut home, folder.path(), "a", 3).unwrap();
+        let command = |home: &mut Coordinator, cmd: &str| {
+            desktop::run_task_command(home, folder.path(), "a", cmd).unwrap()
+        };
+        let failed = command(&mut home, "echo next && exit 1");
+        assert!(!failed.succeeded);
+        assert_eq!(report(&mut home, "echo next"), none);
+        let other = command(&mut home, "echo next ; true");
+        assert!(other.succeeded);
+        for claim in [other.output.as_str(), "echo next ; true", "echo next"] {
+            assert_eq!(report(&mut home, claim), none, "{claim}");
+        }
+        command(&mut home, "echo next");
+        work::clear_command_success(&mut home, &task).unwrap();
+        assert_eq!(report(&mut home, "echo next"), none);
+        command(&mut home, "echo next");
+        work::switch_model(&mut home, &task).unwrap();
+        assert_eq!(report(&mut home, "echo next"), none);
+        let next = command(&mut home, "echo next");
+        assert_eq!(report(&mut home, &next.output), none);
+        assert_eq!(report(&mut home, "echo next"), std::slice::from_ref(&task));
+    }
+
+    #[test]
+    fn an_owners_confirmed_check_outlasts_agent_reports() {
+        use crate::work;
+        let (_folder, mut home) = test_home();
+        let task = TaskId("owned".into());
+        work::require(&mut home, &task, "release builds").unwrap();
+        work::record_check(&mut home, &task, "passed").unwrap();
+        work::report_evidence(&mut home, &task, None, Some("failed"), true).unwrap();
+        assert_eq!(
+            work::finish_verified(&mut home, std::slice::from_ref(&task)).unwrap(),
+            [task]
+        );
     }
 
     #[test]
