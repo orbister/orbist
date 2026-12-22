@@ -181,7 +181,19 @@ def check_adb(
             "detail": "adb not found in PATH or Android SDK",
             "fix": "Install android-tools-adb (or Android platform-tools), enable Tailscale on phone, and run `adb tcpip 5555` over USB once.",
         }
-    addr = os.environ.get("ORBIST_PHONE_ADDR", hlib.PHONE_ADDR_DEFAULT).strip()
+    if hasattr(hlib, "load_phone_addr"):
+        addr = (hlib.load_phone_addr() or getattr(hlib, "PHONE_ADDR_DEFAULT", "")).strip()
+    else:
+        addr = os.environ.get("ORBIST_PHONE_ADDR", getattr(hlib, "PHONE_ADDR_DEFAULT", "")).strip()
+    if not addr:
+        return {
+            "id": "adb",
+            "label": "Android adb (optional; required for phone / J11)",
+            "ok": True,
+            "required": False,
+            "detail": f"adb at {adb_bin} (ORBIST_PHONE_ADDR not set)",
+            "fix": f"To test phone (J11): set ORBIST_PHONE_ADDR=<host>:5555 (or add it to state/local.env), enable Tailscale on phone and run `{adb_bin} connect $ORBIST_PHONE_ADDR`",
+        }
     res = run_cmd([adb_bin, "devices"], 10)
     connected = addr in res.get("stdout", "") and "device" in res.get("stdout", "")
     return {

@@ -56,7 +56,11 @@ SSH_TARGET_ENV_VARS = {
     "tophost": ("MDT_TOPHOST_SSH", "agent@dat-1"),
 }
 
-PHONE_ADDR_DEFAULT = "100.91.255.106:5555"
+PHONE_ADDR_DEFAULT = ""
+PHONE_ADDR_MISSING_MSG = (
+    "Phone TCP-IP address is not configured. Set ORBIST_PHONE_ADDR=<host>:5555 "
+    "(or add ORBIST_PHONE_ADDR=<host>:5555 to untracked .env or state/local.env)."
+)
 PHONE_OFFLINE_MSG = (
     "Phone is offline or unreachable via adb over Tailscale. "
     "Fix: enable Tailscale on phone; run `adb tcpip 5555` over USB once"
@@ -458,6 +462,11 @@ def load_env_var(name: str, extra_env_paths: Iterable[Path] = ()) -> str | None:
 def load_ts_authkey(extra_env_paths: Iterable[Path] = ()) -> str | None:
     """Read TS_AUTHKEY from process env or untracked .env without logging it."""
     return load_env_var("TS_AUTHKEY", extra_env_paths=extra_env_paths)
+
+
+def load_phone_addr(extra_env_paths: Iterable[Path] = ()) -> str | None:
+    """Read ORBIST_PHONE_ADDR from process env or untracked local config."""
+    return load_env_var("ORBIST_PHONE_ADDR", extra_env_paths=(state_dir() / "local.env", *extra_env_paths))
 
 
 def collect_canaries(extra_canaries: Iterable[str] = ()) -> list[str]:

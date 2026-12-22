@@ -60,6 +60,19 @@ Still outstanding: the [lifecycle tests](../ios/Infinitary/InfinitaryTests/Phone
 
 ### Release and platform evidence
 
+For [N08](product.md#n08), [Clean-machine install](../.github/workflows/clean-machine-install.yml) runs nightly (03:30 UTC) and on manual dispatch (not on every PR) against the latest published nightly release on fresh macOS and Windows runners. It fails if the newest nightly is more than 3 days old (naming its date), pins the Windows `minisign` download by SHA-256 before extraction, exercises the documented one-line installers with `ORBIST_UPDATE_KEY` (positive checksum + minisign verification and wrong-key rejection), checks `orbist --version`, waits for headless loopback coordinator readiness via `orbist --headless status`, and proves `orbist uninstall --yes` leaves no Orbist binary, PATH entries, launchers, services or state while keeping doc-preserved provider homes and Git checkouts. Live clean-machine install runs can only be dispatched after merge to `main` (run links pending post-merge dispatch).
+
+For [I07](product.md#i07), [Android device](../.github/workflows/android-device.yml) is manual-only (`workflow_dispatch`) because no GitHub runner has the `android-phone` label (only `dat-1` and `dat-home` Linux runners exist) and personal workstation phones must not be registered as runners on this public repo. Run the real-device suite manually on a workstation with an unlocked, USB-authorized Android device (the `mobile-test` scripts change only the Orbist packages `dev.orbist.android` / `dev.orbist.android.test` and restore modified device settings and `adb reverse` tunnels on exit; see [docs/mobile.md](mobile.md#dedicated-android-phone-manual-only) for the real-device instrumentation commands too):
+
+```sh
+flock -w 1800 "$XDG_RUNTIME_DIR/orbist-phone.lock" .agents/skills/mobile-test/scripts/doctor
+flock -w 1800 "$XDG_RUNTIME_DIR/orbist-phone.lock" .agents/skills/mobile-test/scripts/run
+```
+
+Separately, [`scripts/android-device-test`](../scripts/android-device-test) checks workflow result parsing offline with a mock `adb` (passed locally). Real-device `M01`–`M06` runs wait for an unlocked, USB-connected Redmi Note 14 (`mDreamingLockscreen=true` observed); the debug APK and isolated `orbist-mobile` companion are prepared locally to start immediately once unlocked.
+
+For [I07](product.md#i07), [Mobile iOS](../.github/workflows/mobile-ios.yml) runs on GitHub-hosted `xcode-27`, selects Xcode 27+ dynamically from the image, and visibly skips signed device/TestFlight steps (#368) while building the unsigned Release device app. Passing runs: [Mobile iOS `50950029373`](https://github.com/orbister/orbist/actions/runs/50950029373) (`host`, `simulator`, `device` and `ios` all passed on `xcode-27`), [Mobile iOS `50927890925`](https://github.com/orbister/orbist/actions/runs/50927890925) (`host` + `device-after-host`), and [CI `50927570780`](https://github.com/orbister/orbist/actions/runs/50927570780).
+
 For [N08](product.md#n08), [installer tests](../scripts/install_test.py) cover staged library failure, headless and WSL exclusions, XDG launchers and interactive or unattended bash, zsh and fish PATH setup. [Uninstall tests](../crates/headless/src/removal.rs) check byte preservation. [Release smoke tests](../.github/workflows/release.yml) require package guidance and an intact prior install on bare Debian.
 
 For [N08](product.md#n08), [Linux release smoke tests](../.github/workflows/release.yml) run [display-free `orbist --version`](../crates/desktop/tests/headless_flag.rs) for desktop and [`orbist --headless --help`](../crates/headless/src/lib.rs) for headless on Debian 11 (glibc 2.31), Debian 12 and Ubuntu 22.04 for x86_64 and arm64.
