@@ -1987,9 +1987,9 @@ fn proc_stat_fields(pid: i32) -> Option<(char, i32, i32)> {
     let rest = text.rsplit_once(')')?.1;
     let mut parts = rest.split_whitespace();
     let state = parts.next()?.chars().next()?;
-    let ppid = parts.next()?.parse::<i32>().ok()?;
+    let parent = parts.next()?.parse::<i32>().ok()?;
     let pgrp = parts.next()?.parse::<i32>().ok()?;
-    Some((state, ppid, pgrp))
+    Some((state, parent, pgrp))
 }
 
 #[cfg(target_os = "linux")]
@@ -2082,11 +2082,11 @@ fn proc_is_alive(pid: i32) -> bool {
 fn signal_pid_and_group(leader_pid: i32, tracked: &[i32], signal: rustix::process::Signal) {
     orbist_trace::skip!("Signal helper for graceful/forced process-tree stop");
     if let Some(pgid) = rustix::process::Pid::from_raw(leader_pid) {
-        let _ = rustix::process::kill_process_group(pgid, signal);
+        drop(rustix::process::kill_process_group(pgid, signal));
     }
     for &pid in tracked {
         if let Some(raw) = rustix::process::Pid::from_raw(pid) {
-            let _ = rustix::process::kill_process(raw, signal);
+            drop(rustix::process::kill_process(raw, signal));
         }
     }
 }
@@ -2172,8 +2172,8 @@ impl Driver {
             }
             self.stopped = true;
             let Ok(leader_pid) = i32::try_from(self.child.id()) else {
-                let _ = self.child.kill();
-                let _ = self.child.wait();
+                drop(self.child.kill());
+                drop(self.child.wait());
                 return Vec::new();
             };
             let mut tracked = collect_descendants(leader_pid);
@@ -2191,9 +2191,9 @@ impl Driver {
                         tracked.push(pid);
                     }
                 }
-                let _ = self.child.try_wait();
+                drop(self.child.try_wait());
                 if surviving_pids(leader_pid, &tracked).is_empty() {
-                    let _ = self.child.try_wait();
+                    drop(self.child.try_wait());
                     return Vec::new();
                 }
                 thread::sleep(Duration::from_millis(25));
@@ -2205,7 +2205,7 @@ impl Driver {
             }
             orbist_trace::event!("driver.stop_force", "pid": leader_pid, "descendants": tracked.len());
             signal_pid_and_group(leader_pid, &tracked, rustix::process::Signal::KILL);
-            let _ = self.child.kill();
+            drop(self.child.kill());
             let reap_deadline = Instant::now() + Duration::from_millis(500);
             while Instant::now() < reap_deadline {
                 if self.child.try_wait().ok().flatten().is_some()
@@ -2241,10 +2241,7 @@ impl Drop for Driver {
         if self.stopped {
             return;
         }
-        drop(start_kill_and_wait_inner(
-            &mut *self.child,
-            WINDOWS_STOP_WAIT_LIMIT,
-        ));
+        let _ = start_kill_and_wait_inner(&mut *self.child, WINDOWS_STOP_WAIT_LIMIT);
     }
 }
 

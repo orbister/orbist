@@ -348,7 +348,7 @@ pub fn delegate(
     if parent_stopping {
         let mut stopped = Run::waiting(task);
         stopped.state = RunState::Failed;
-        stopped.detail = "Stopped with its parent task before it started.".to_owned();
+        "Stopped with its parent task before it started.".clone_into(&mut stopped.detail);
         stopped.ended = host::now();
         stopped.stopped = true;
         changes.push(journal::timed_put(
@@ -367,7 +367,7 @@ pub fn delegate(
         orbist_trace::event!("task.delegated_stopped_with_parent", "parent": parent, "task": task);
     } else if home.emergency_hold() {
         let mut held = Run::waiting(task);
-        held.detail = host::EMERGENCY_HOLD_DETAIL.to_owned();
+        host::EMERGENCY_HOLD_DETAIL.clone_into(&mut held.detail);
         changes.push(journal::timed_put(format!("{}{task}", host::RUNS), &held)?);
         orbist_trace::event!("task.delegated_held_by_emergency_stop", "parent": parent, "task": task);
     }
@@ -716,6 +716,7 @@ fn leased_elsewhere(
         .is_some_and(|holder| *holder != worker.id.0 && *holder != worker.name)
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn place(
     home: &mut Coordinator,
     run: &Run,
@@ -1512,6 +1513,7 @@ fn turn_key(task: &str, id: &AttemptRef) -> String {
     )
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), ReplicaError> {
     moves::activate(home, now_ms)?;
     let ended: Vec<_> = home
@@ -1557,7 +1559,7 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
         );
         if stopped_before_start && execution.events.is_empty() {
             run.state = RunState::Failed;
-            run.detail = Coordinator::STOPPED_BEFORE_START.to_owned();
+            Coordinator::STOPPED_BEFORE_START.clone_into(&mut run.detail);
             run.ended = now_ms / 1000;
             run.stopped = true;
             let updates = [journal::put(format!("{}{task}", host::RUNS), &run)?];

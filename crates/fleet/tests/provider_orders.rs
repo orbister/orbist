@@ -988,8 +988,8 @@ async fn a_repaired_phone_cannot_send_its_old_queued_order() -> TestResult {
 #[tokio::test]
 async fn stopping_an_unoffered_order_finalizes_it_immediately() -> TestResult {
     let network = MemoryNetwork::new();
-    let home = network.bind(identity("home", "home"), addr(0));
-    let worker_net = network.bind(identity("worker", "worker"), addr(0));
+    let home = network.bind(identity("home"), address(1));
+    let worker_net = network.bind(identity("worker"), address(2));
     let path = scratch("unoffered-stop")?;
     let mut coord = Coordinator::restore(
         home.local_identity().clone(),
@@ -1037,8 +1037,8 @@ async fn stopping_an_unoffered_order_finalizes_it_immediately() -> TestResult {
 #[tokio::test]
 async fn emergency_hold_prevents_offering_new_orders_until_resumed() -> TestResult {
     let network = MemoryNetwork::new();
-    let home = network.bind(identity("home", "home"), addr(0));
-    let worker_net = network.bind(identity("worker", "worker"), addr(0));
+    let home = network.bind(identity("home"), address(1));
+    let worker_net = network.bind(identity("worker"), address(2));
     let path = scratch("emergency-hold")?;
     let mut coord = Coordinator::restore(
         home.local_identity().clone(),

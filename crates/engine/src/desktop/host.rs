@@ -472,7 +472,7 @@ fn queue_changes_with_hold(
     };
     let mut waiting = Run::waiting(task);
     if held {
-        waiting.detail = EMERGENCY_HOLD_DETAIL.to_owned();
+        EMERGENCY_HOLD_DETAIL.clone_into(&mut waiting.detail);
     }
     Ok(vec![
         journal::put(format!("{RUNS}{task}"), &waiting)?,
@@ -861,6 +861,7 @@ pub fn scrubbed(text: &str) -> String {
     Scrubber::machine_text(text)
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Order>, ReplicaError> {
     super::fleet::reconcile(home, home.now().0)?;
     if home.emergency_hold() {
