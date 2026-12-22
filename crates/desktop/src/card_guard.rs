@@ -8,6 +8,15 @@ pub use orbist_policy::card_guard::{
 
 use crate::card::{Action, Card, Chip, mask};
 
+pub(crate) fn click_route(event: &gpui::ClickEvent, pointer: ActionRoute) -> ActionRoute {
+    orbist_trace::skip!("Keyboard-generated clicks still require keyboard arming");
+    if matches!(event, gpui::ClickEvent::Keyboard(_)) {
+        ActionRoute::Enter
+    } else {
+        pointer
+    }
+}
+
 fn fnv1a_byte(mut hash: u64, byte: u8) -> u64 {
     orbist_trace::skip!("Pure FNV-1a byte step for card revision fingerprinting");
     hash ^= u64::from(byte);
@@ -577,6 +586,15 @@ mod tests {
         assert!(!is_text_input_context("Orbist"));
         assert!(!is_text_input_context("List"));
         assert!(!is_text_input_context("InputHint"));
+    }
+
+    #[test]
+    fn keyboard_activation_is_not_pointer_consent() {
+        let click = gpui::ClickEvent::Keyboard(gpui::KeyboardClickEvent::default());
+        assert_eq!(
+            click_route(&click, ActionRoute::DetailSheet),
+            ActionRoute::Enter
+        );
     }
 
     #[test]

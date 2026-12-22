@@ -622,6 +622,11 @@ fn approval_200_line_command_scrolls_by_keyboard_with_buttons_visible(cx: &mut T
             && last_line.top() >= gpui::px(0.)
             && allow.bottom() <= gpui::px(700.)
     );
+    press(cx, "enter");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.deck().answer("t1")),
+        Some(orbist_desktop::deck::Answer::Action(0))
+    );
     press(cx, &common::primary_key("shift-]"));
     cx.update(|_, cx| shell.update(cx, |shell, _| shell.advance_card_clock_for_test(501)));
     common::click(cx, "Allow once");
@@ -644,6 +649,11 @@ fn approval_200_line_command_scrolls_by_keyboard_with_buttons_visible(cx: &mut T
             && end.bottom() <= gpui::px(700.)
     );
     cx.update(|_, cx| shell.update(cx, |shell, _| shell.advance_card_clock_for_test(501)));
+    assert!(shell.read_with(cx, |shell, _| {
+        shell
+            .current_card()
+            .is_some_and(|c| !shell.is_card_armed(&c))
+    }));
     common::click(cx, "Allow once");
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.deck().answer("t2")),

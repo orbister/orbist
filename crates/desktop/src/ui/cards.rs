@@ -465,9 +465,12 @@ fn choices(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> Vec<AnyElemen
                 .child(keycap(cap))
                 .child(div().flex_1().child(choice.clone()))
                 .children(card_parts::trait_of(card, index))
-                .on_click(cx.listener(move |shell, _, window, cx| {
+                .on_click(cx.listener(move |shell, event, window, cx| {
                     shell.run_card_choice(
-                        crate::card_guard::ActionRoute::MouseClick,
+                        crate::card_guard::click_route(
+                            event,
+                            crate::card_guard::ActionRoute::MouseClick,
+                        ),
                         index,
                         false,
                         window,
@@ -570,9 +573,9 @@ fn action_button(
         .children(glyph(&name).map(|glyph| icon(glyph, 14.0, theme::text())))
         .child(name)
         .children(cap.map(keycap))
-        .on_click(cx.listener(move |shell, _, window, cx| {
+        .on_click(cx.listener(move |shell, event, window, cx| {
             shell.run_card_action(
-                crate::card_guard::ActionRoute::MouseClick,
+                crate::card_guard::click_route(event, crate::card_guard::ActionRoute::MouseClick),
                 index,
                 false,
                 window,
@@ -1398,9 +1401,12 @@ fn inline_actions(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> gpui::
             .text_size(size_of(12.5))
             .child(label)
             .children(cap.map(keycap))
-            .on_click(cx.listener(move |shell, _, window, cx| {
+            .on_click(cx.listener(move |shell, event, window, cx| {
                 shell.run_card_action(
-                    crate::card_guard::ActionRoute::DetailSheet,
+                    crate::card_guard::click_route(
+                        event,
+                        crate::card_guard::ActionRoute::DetailSheet,
+                    ),
                     index,
                     false,
                     window,

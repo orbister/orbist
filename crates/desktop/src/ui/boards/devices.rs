@@ -1449,9 +1449,12 @@ pub fn view(
                     .gap(px(8.0))
                     .child(label.to_owned())
                     .when(index == 0, |btn| btn.child(keycap(keycap_for(key))))
-                    .on_click(cx.listener(move |shell, _, window, cx| {
+                    .on_click(cx.listener(move |shell, event, window, cx| {
                         shell.decide_desktop_guarded(
-                            crate::card_guard::ActionRoute::MouseClick,
+                            crate::card_guard::click_route(
+                                event,
+                                crate::card_guard::ActionRoute::MouseClick,
+                            ),
                             req.clone(),
                             allow,
                             false,

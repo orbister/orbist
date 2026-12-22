@@ -332,6 +332,7 @@ fn command_box(
             .text_color(theme::accent())
             .child(label)
             .on_click(cx.listener(move |shell, _, _, cx| {
+                cx.stop_propagation();
                 shell.expand_approval_command(&fp, cx);
             }))
     });
@@ -527,9 +528,15 @@ fn actions_row(shell: &Shell, card: &Card, inline: bool, cx: &mut Context<Shell>
                 .text_size(size_of(13.0))
                 .child(label)
                 .children(cap.map(keycap))
-                .on_click(cx.listener(move |shell, _, window, cx| {
+                .on_click(cx.listener(move |shell, event, window, cx| {
                     cx.stop_propagation();
-                    shell.run_card_action(route, index, false, window, cx);
+                    shell.run_card_action(
+                        crate::card_guard::click_route(event, route),
+                        index,
+                        false,
+                        window,
+                        cx,
+                    );
                 }))
         });
     div()
