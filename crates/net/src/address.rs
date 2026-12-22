@@ -5,6 +5,7 @@ use orbist_protocol::{NodeKey, PeerIdentity, nonce};
 use crate::{Connection, NetError, Transport};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum PathKind {
     Lan,
     Ssh,
@@ -63,5 +64,41 @@ impl AddressBook {
             .filter(|((key, kind), _)| key == node && allowed.contains(kind))
             .map(|((_, kind), address)| (*kind, *address))
             .collect()
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+    use super::*;
+
+    #[kani::proof]
+    fn address_book_new__no_implicit_trust() {
+        let timeout = Duration::from_millis(kani::any());
+        let book = AddressBook::new(timeout);
+        assert_eq!(book.timeout, timeout);
+        assert!(book.verified.is_empty());
+        std::mem::forget(book);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn address_book_reachable__only_verified_node_and_allowed_path() {
+        let mut book = AddressBook::new(Duration::from_secs(1));
+        let addr = SocketAddr::from(([10, 0, 0, 1], kani::any()));
+        let kind = kani::any();
+        let allowed = kani::any();
+        let matching = kani::any();
+        let target = NodeKey(if matching { "a" } else { "b" }.into());
+        book.verified.insert((NodeKey("a".into()), kind), addr);
+        let choices = book.reachable(&target, &[allowed]);
+        assert_eq!(choices.len(), usize::from(matching && allowed == kind));
+        if !choices.is_empty() {
+            assert_eq!(choices[0].0, kind);
+            assert_eq!(choices[0].1, addr);
+        }
+        kani::cover!(matching && allowed == kind);
+        kani::cover!(!matching && allowed == kind);
+        std::mem::forget(book);
     }
 }

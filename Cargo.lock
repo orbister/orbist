@@ -6335,6 +6335,7 @@ dependencies = [
 name = "orbist-policy"
 version = "0.1.0"
 dependencies = [
+ "orbist-trace",
  "serde",
 ]
 
@@ -11869,6 +11870,7 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "image",
+ "proc-macro2",
  "quote",
  "ra-ap-rustc_lexer",
  "serde",

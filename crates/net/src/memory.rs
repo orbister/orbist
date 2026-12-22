@@ -9,7 +9,7 @@ use std::{
 use orbist_protocol::{NodeKey, PeerIdentity};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
-use crate::{Connection, MAX_FRAME_BYTES, NetError, Transport};
+use crate::{Connection, NetError, Transport, frame_length};
 
 #[derive(Default)]
 struct Link {
@@ -201,9 +201,8 @@ impl Connection for MemoryConnection {
     }
 
     async fn send(&mut self, frame: Vec<u8>) -> Result<(), NetError> {
-        if frame.len() > MAX_FRAME_BYTES {
-            return Err(NetError::FrameTooLarge(frame.len()));
-        }
+        orbist_trace::skip!("The in-memory transport simulates a single delivery attempt");
+        frame_length(frame.len())?;
         let delay = {
             let mut state = self.network.state();
             if !state.reachable(&self.local, &self.peer.node_key) {

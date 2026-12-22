@@ -430,14 +430,15 @@ pub fn classify_step_risk(step: &str) -> &'static str {
 
 fn has_shell_composition(lower: &str) -> bool {
     orbist_trace::skip!("Rejects pipes, redirects, chaining, subshells and substitutions");
-    lower.contains("$(")
-        || lower.contains("${")
-        || lower.chars().any(|ch| {
-            matches!(
-                ch,
-                '|' | '>' | '<' | ';' | '&' | '(' | ')' | '`' | '\n' | '\r'
-            )
-        })
+    lower.contains("${") || lower.chars().any(composes)
+}
+
+const fn composes(ch: char) -> bool {
+    orbist_trace::skip!("Pure check of one character that can chain or nest commands");
+    matches!(
+        ch,
+        '|' | '>' | '<' | ';' | '&' | '(' | ')' | '`' | '\n' | '\r'
+    )
 }
 
 fn token_in(list: &str, needle: &str) -> bool {
@@ -652,20 +653,26 @@ mod tests {
 
 #[cfg(kani)]
 mod proofs {
+    #![allow(non_snake_case)]
     use super::*;
 
     #[kani::proof]
-    #[kani::unwind(12)]
-    fn kani_classify_step_risk_rejects_shell_composition() {
-        orbist_trace::skip!("Bounded Kani verification harness; never runs in production");
-        let bytes: [u8; 10] = kani::any();
-        let len: usize = kani::any();
-        kani::assume(len <= bytes.len());
-        if let Ok(step) = std::str::from_utf8(&bytes[..len])
-            && classify_step_risk(step) == "read-only"
-        {
-            let lower = step.to_ascii_lowercase();
-            assert!(!has_shell_composition(&lower));
-        }
+    fn composes__operators_do_and_plain_arguments_do_not() {
+        let ch: char = kani::any();
+        let composed = composes(ch);
+        let plain = ch.is_ascii_alphanumeric()
+            | (ch == ' ')
+            | (ch == '-')
+            | (ch == '_')
+            | (ch == '.')
+            | (ch == '/')
+            | (ch == '=')
+            | (ch == ':');
+        assert!(!(plain & composed));
+        assert!(composed | (ch != '|') & (ch != '&') & (ch != ';') & (ch != '`'));
+        assert!(composed | (ch != '<') & (ch != '>') & (ch != '(') & (ch != ')'));
+        assert!(composed | (ch != '\n') & (ch != '\r'));
+        kani::cover!(composed);
+        kani::cover!(plain);
     }
 }

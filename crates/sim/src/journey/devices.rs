@@ -12,7 +12,7 @@ use orbist_engine::{
 use orbist_fleet::{
     Coordinator, Follower, HomeMove, MoveStatus, MoveStep, Reply, Request, StartupPhase,
 };
-use orbist_protocol::{DeviceControl, Role};
+use orbist_protocol::{DeviceControl, PeerIdentity, Role};
 
 use super::{Action, Record, Unsupported, movement};
 use crate::{
@@ -54,6 +54,19 @@ impl Follower for Failing<'_> {
 impl State {
     pub(super) fn worktree(&self, device: &str) -> Option<&Path> {
         self.worktrees.get(device).map(Scratch::path)
+    }
+}
+
+fn install_refusal(
+    claimed: &PeerIdentity,
+    pinned: &PeerIdentity,
+) -> Result<&'static str, Unsupported> {
+    if claimed.tailnet_id != pinned.tailnet_id {
+        Ok("foreign tailnet")
+    } else if claimed.node_key != pinned.node_key {
+        Ok("wrong pin")
+    } else {
+        Err(FAILED)
     }
 }
 
@@ -205,14 +218,7 @@ impl Sim {
     fn refuse_install(&mut self, worker: &str) -> Result<(), Unsupported> {
         let home = self.home.clone();
         let claimed = self.claimed(&home)?;
-        let pinned = self.coordinator.identity();
-        let reason = if claimed.tailnet_id != pinned.tailnet_id {
-            "foreign tailnet"
-        } else if claimed.node_key != pinned.node_key {
-            "wrong pin"
-        } else {
-            return Err(FAILED);
-        };
+        let reason = install_refusal(&claimed, self.coordinator.identity())?;
         self.world
             .refusals
             .entry(worker.to_owned())
@@ -495,4 +501,35 @@ fn steps(moving: &HomeMove) -> Vec<String> {
         .into_iter()
         .map(|step| movement::stage(step).to_owned())
         .collect()
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+    use orbist_protocol::{NodeKey, TailnetId};
+
+    #[kani::proof]
+    #[kani::unwind(17)]
+    fn install_refusal__identity_before_name() {
+        let peer = |node: &str, tailnet: &str, name: &str| PeerIdentity {
+            node_key: NodeKey(node.to_owned()),
+            tailnet_id: TailnetId(tailnet.to_owned()),
+            device_name: name.to_owned(),
+        };
+        let foreign: bool = kani::any();
+        let wrong: bool = kani::any();
+        let claimed = peer(
+            if wrong { "b" } else { "a" },
+            if foreign { "y" } else { "x" },
+            if kani::any() { "n" } else { "m" },
+        );
+        let reason = install_refusal(&claimed, &peer("a", "x", "n"));
+        if foreign {
+            assert_eq!(reason.unwrap(), "foreign tailnet");
+        } else if wrong {
+            assert_eq!(reason.unwrap(), "wrong pin");
+        } else {
+            assert!(reason.is_err());
+        }
+    }
 }

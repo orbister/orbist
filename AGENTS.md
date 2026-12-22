@@ -8,6 +8,7 @@ Follow [the GPUI design](design/gpui-redesign/design.md) for UI changes. Keep th
 Before handing off UI work, open every `cargo xtask snapshot` capture yourself, including a long-locale and 150% scale state. Check for text overflow, clipping, overlap, missing chrome, untranslated strings and ragged wrapping. Cover each fixed layout defect with a containment test.
 Keep changes small and preserve existing product and saved-data behavior.
 Follow [debug trace coverage](docs/development.md#debug-trace-coverage) for runtime Rust changes.
+For [Linux core packages](.config/kani.toml), use the [kani-proofs skill](.agents/skills/kani-proofs/SKILL.md) and `scripts/kani`.
 
 Delegate implementation through SO when available.
 Load `use-so-mcp` before delegating and use `so-cli` for shell status and run inspection.

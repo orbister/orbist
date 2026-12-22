@@ -68,3 +68,24 @@ mod tests {
         assert!(!holds(b"orbist-developer"));
     }
 }
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(24)]
+    fn holds__embedded_developer_marker_and_single_byte_changes() {
+        let mut image = *b"\0orbist-developer-tools\xff";
+        let at = usize::from(kani::any::<u8>() % 24);
+        let byte = kani::any();
+        let before = image[at];
+        image[at] = byte;
+        assert_eq!(super::holds(&image), at == 0 || at == 23 || byte == before);
+        assert!(!super::holds(&image[2..23]));
+        kani::cover!(byte != before && at == 1);
+        kani::cover!(byte != before && at == 23);
+    }
+}

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{HoldReason, Task, Worker};
+use crate::{Candidate, HoldReason, Task, Worker};
 
 #[must_use]
 pub fn busy(running: u32, heavy_slots: u32, pending: u32) -> u32 {
@@ -14,6 +14,7 @@ pub const WINDOW_MS: u64 = 72 * 60 * 60 * 1000;
 pub const OFF_GAP_MS: u64 = 20 * 60 * 1000;
 pub const HEARTBEAT_MS: u64 = 5 * 60 * 1000;
 
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HostAvailability {
     AlwaysOn,
@@ -46,6 +47,7 @@ impl HostAvailability {
     }
 }
 
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AwakeLog {
     pub since_ms: u64,
@@ -118,6 +120,7 @@ impl AwakeLog {
     }
 }
 
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AvailabilityObservation {
     pub availability: HostAvailability,
@@ -167,6 +170,7 @@ impl ObservationFreshness {
     }
 }
 
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PlacementMode {
     #[default]
@@ -207,6 +211,7 @@ impl<'a> ObservedWorker<'a> {
     }
 }
 
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AvailabilityPolicy {
     pub now_ms: u64,
@@ -292,51 +297,55 @@ pub fn select_machine_with_availability<'id>(
     orbist_trace::skip!(
         "select_machine_with_availability is a pure decision or conversion and the caller records the outcome"
     );
+    select_observed(
+        task,
+        workers.iter().map(|(&id, worker)| (id, worker)),
+        policy,
+    )
+}
+
+fn select_observed<'id, 'a>(
+    task: &Task<'_>,
+    workers: impl IntoIterator<Item = (&'id str, &'a ObservedWorker<'a>)>,
+    policy: AvailabilityPolicy,
+) -> Result<&'id str, PlacementHold> {
+    orbist_trace::skip!("Pure ranking of observed workers, placement records the selected route");
     if let Some(pin) = task.pinned_machine {
-        let (&id, observed) = workers
-            .get_key_value(pin)
+        let (id, observed) = workers
+            .into_iter()
+            .find(|(id, _)| *id == pin)
             .ok_or(PlacementHold::Router(HoldReason::UnknownPin))?;
-        let worker = check_observed_worker(task, observed, policy, true)?;
-        let pinned_map = BTreeMap::from([(id, worker)]);
-        return crate::select_machine(task, &pinned_map).map_err(PlacementHold::Router);
+        check_observed_worker(task, observed, policy, true)?;
+        return Ok(id);
     }
-
     let mut hold = PlacementHold::Router(HoldReason::NoWorkers);
-    let mut eligible: Vec<(&'id str, Worker<'_>, u8)> = Vec::new();
-    for (&id, observed) in workers {
-        match check_observed_worker(task, observed, policy, false) {
-            Ok(worker) => {
-                let avail_rank = if policy.prefer_always_on {
-                    observed
-                        .observation
-                        .map_or(0, |obs| obs.availability.preference_rank())
-                } else {
-                    0
-                };
-                eligible.push((id, worker, avail_rank));
-            }
-            Err(reason) => {
-                if reason.rank() >= hold.rank() {
-                    hold = reason;
-                }
-            }
-        }
-    }
-
-    let Some(best_tier) = eligible
-        .iter()
-        .map(|(_, worker, avail_rank)| (worker.quality, *avail_rank))
-        .max()
-    else {
-        return Err(hold);
-    };
-
-    let top_tier: BTreeMap<&'id str, Worker<'_>> = eligible
+    workers
         .into_iter()
-        .filter(|(_, worker, avail_rank)| (worker.quality, *avail_rank) == best_tier)
-        .map(|(id, worker, _)| (id, worker))
-        .collect();
-    crate::select_machine(task, &top_tier).map_err(PlacementHold::Router)
+        .filter_map(
+            |(id, observed)| match check_observed_worker(task, observed, policy, false) {
+                Ok(worker) => Some(Candidate {
+                    id,
+                    quality: worker.quality,
+                    availability: if policy.prefer_always_on {
+                        observed
+                            .observation
+                            .map_or(0, |obs| obs.availability.preference_rank())
+                    } else {
+                        0
+                    },
+                    slots: worker.slots(task.kind),
+                }),
+                Err(reason) => {
+                    if reason.rank() >= hold.rank() {
+                        hold = reason;
+                    }
+                    None
+                }
+            },
+        )
+        .min_by(Candidate::compare)
+        .map(|candidate| candidate.id)
+        .ok_or(hold)
 }
 
 pub fn check_observed_worker<'a>(
@@ -830,5 +839,559 @@ mod tests {
             select_machine_with_availability(&TASK, &workers, AvailabilityPolicy::unrestricted(T0)),
             crate::select_machine(&TASK, &core_workers).map_err(PlacementHold::Router)
         );
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    #![allow(non_snake_case)]
+
+    use super::*;
+    use crate::{Admission, Resources};
+
+    fn task() -> Task<'static> {
+        Task {
+            required_permissions: &[],
+            config: "c",
+            pinned_machine: None,
+            kind: kani::any(),
+            priority: kani::any(),
+            demand: Resources::default(),
+        }
+    }
+
+    fn worker() -> Worker<'static> {
+        Worker {
+            permissions: &[],
+            config: if kani::any() { Some("c") } else { None },
+            trusted: kani::any(),
+            connection: kani::any(),
+            agent_slots: kani::any(),
+            build_slots: kani::any(),
+            admission: Admission {
+                paused: kani::any(),
+                battery_blocked: kani::any(),
+                thermal_blocked: kani::any(),
+                outside_schedule: kani::any(),
+                ..Admission::UNRESTRICTED
+            },
+            quality: kani::any(),
+        }
+    }
+
+    fn observed() -> ObservedWorker<'static> {
+        ObservedWorker {
+            worker: worker(),
+            mode: kani::any(),
+            observation: kani::any::<Option<AvailabilityObservation>>(),
+        }
+    }
+
+    fn policy() -> AvailabilityPolicy {
+        kani::any()
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn busy__counts_the_larger_of_running_and_reserved_plus_pending_without_overflow() {
+        let running: u32 = kani::any();
+        let heavy: u32 = kani::any();
+        let pending: u32 = kani::any();
+        let got = super::busy(running, heavy, pending);
+        let exact = u64::from(running.max(heavy)) + u64::from(pending);
+        assert_eq!(u64::from(got), exact.min(u64::from(u32::MAX)));
+        assert!(got >= running.min(u32::MAX - pending));
+        assert!(got >= pending);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(12)]
+    fn host_availability_as_str__names_are_distinct_and_nonempty() {
+        let a: HostAvailability = kani::any();
+        let b: HostAvailability = kani::any();
+        assert!(!a.as_str().is_empty());
+        assert_eq!(a.as_str().len() == b.as_str().len(), a == b);
+        match a {
+            HostAvailability::AlwaysOn => {
+                assert_eq!(a.as_str(), "always_on");
+            }
+            HostAvailability::Sleeps => {
+                assert_eq!(a.as_str(), "sleeps");
+            }
+            HostAvailability::Learning => {
+                assert_eq!(a.as_str(), "learning");
+            }
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn host_availability_preference_rank__always_on_then_learning_then_sleeps() {
+        let a: HostAvailability = kani::any();
+        let b: HostAvailability = kani::any();
+        assert_eq!(a.preference_rank() == b.preference_rank(), a == b);
+        assert!(
+            HostAvailability::AlwaysOn.preference_rank()
+                > HostAvailability::Learning.preference_rank()
+        );
+        assert!(
+            HostAvailability::Learning.preference_rank()
+                > HostAvailability::Sleeps.preference_rank()
+        );
+        assert!(HostAvailability::Sleeps.preference_rank() > 0);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn awake_log_new__starts_learning_with_no_off_period() {
+        let now: u64 = kani::any();
+        let log = AwakeLog::new(now);
+        assert_eq!(log.since_ms, now);
+        assert_eq!(log.last_ms, now);
+        assert_eq!(log.last_off, None);
+        assert_eq!(log.classify(now), HostAvailability::Learning);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn awake_log_observe__records_an_off_period_only_for_a_long_forward_gap() {
+        let before: AwakeLog = kani::any();
+        let mut log = before.clone();
+        let now: u64 = kani::any();
+        let went_off = log.observe(now);
+        assert_eq!(log.last_ms, now);
+        assert_eq!(log.since_ms, before.since_ms);
+        let forward_gap = now.checked_sub(before.last_ms);
+        assert_eq!(went_off, forward_gap.is_some_and(|gap| gap >= OFF_GAP_MS));
+        if went_off {
+            assert_eq!(log.last_off, Some((before.last_ms, now)));
+        } else {
+            assert_eq!(log.last_off, before.last_off);
+        }
+        kani::cover!(went_off);
+        kani::cover!(!went_off && forward_gap.is_none());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn awake_log_classify__recent_off_period_always_reads_sleeps() {
+        let log: AwakeLog = kani::any();
+        let now: u64 = kani::any();
+        let got = log.classify(now);
+        if let Some((_, end)) = log.last_off {
+            if now.checked_sub(end).is_none_or(|ago| ago < WINDOW_MS) {
+                assert_eq!(got, HostAvailability::Sleeps);
+                kani::cover!(true);
+            }
+        }
+        if got == HostAvailability::Sleeps {
+            assert!(log.last_off.is_some());
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn awake_log_classify__always_on_needs_a_full_quiet_window() {
+        let log: AwakeLog = kani::any();
+        let now: u64 = kani::any();
+        let got = log.classify(now);
+        if got == HostAvailability::AlwaysOn {
+            assert!(now >= log.since_ms);
+            assert!(now - log.since_ms >= WINDOW_MS);
+            if let Some((_, end)) = log.last_off {
+                assert!(now >= end && now - end >= WINDOW_MS);
+            }
+            kani::cover!(true);
+        }
+        if got == HostAvailability::Learning {
+            assert!(
+                now.checked_sub(log.since_ms)
+                    .is_none_or(|covered| covered < WINDOW_MS)
+            );
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn awake_log_class_at__a_machine_that_woke_after_a_gap_reads_sleeps() {
+        let log: AwakeLog = kani::any();
+        let now: u64 = kani::any();
+        kani::assume(now >= log.last_ms && now - log.last_ms >= OFF_GAP_MS);
+        kani::cover!(true);
+        assert_eq!(log.class_at(now), HostAvailability::Sleeps);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn awake_log_class_at__is_observe_then_classify_on_a_copy() {
+        let log: AwakeLog = kani::any();
+        let now: u64 = kani::any();
+        let mut copy = log.clone();
+        copy.observe(now);
+        assert_eq!(log.class_at(now), copy.classify(now));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn awake_log_observation_at__reports_the_class_and_the_last_heartbeat() {
+        let log: AwakeLog = kani::any();
+        let now: u64 = kani::any();
+        let obs = log.observation_at(now);
+        assert_eq!(obs.availability, log.class_at(now));
+        assert_eq!(obs.observed_at_ms, log.last_ms);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn availability_observation_new__keeps_both_fields() {
+        let availability: HostAvailability = kani::any();
+        let at: u64 = kani::any();
+        let obs = AvailabilityObservation::new(availability, at);
+        assert_eq!(obs.availability, availability);
+        assert_eq!(obs.observed_at_ms, at);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn availability_observation_freshness__splits_future_fresh_and_stale_exactly() {
+        let obs: AvailabilityObservation = kani::any();
+        let now: u64 = kani::any();
+        let max_age: u64 = kani::any();
+        match obs.freshness(now, max_age) {
+            ObservationFreshness::Future => {
+                assert!(now < obs.observed_at_ms);
+            }
+            ObservationFreshness::Fresh { age_ms } => {
+                assert_eq!(age_ms, now - obs.observed_at_ms);
+                assert!(age_ms <= max_age);
+            }
+            ObservationFreshness::Stale { age_ms } => {
+                assert_eq!(age_ms, now - obs.observed_at_ms);
+                assert!(age_ms > max_age);
+            }
+            ObservationFreshness::Missing => {
+                assert!(false);
+            }
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn observation_freshness_is_fresh__only_the_fresh_variant() {
+        let age: u64 = kani::any();
+        assert!(ObservationFreshness::Fresh { age_ms: age }.is_fresh());
+        assert!(!ObservationFreshness::Stale { age_ms: age }.is_fresh());
+        assert!(!ObservationFreshness::Future.is_fresh());
+        assert!(!ObservationFreshness::Missing.is_fresh());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn observed_worker_new__starts_automatic_and_unobserved() {
+        let w = worker();
+        let observed = ObservedWorker::new(w);
+        assert_eq!(observed.mode, PlacementMode::Auto);
+        assert!(observed.observation.is_none());
+        assert_eq!(observed.worker.quality, w.quality);
+        assert_eq!(observed.worker.trusted, w.trusted);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn observed_worker_freshness__missing_without_an_observation() {
+        let mut o = observed();
+        let now: u64 = kani::any();
+        let max_age: u64 = kani::any();
+        o.observation = None;
+        assert_eq!(o.freshness(now, max_age), ObservationFreshness::Missing);
+        let obs: AvailabilityObservation = kani::any();
+        o.observation = Some(obs);
+        assert_eq!(o.freshness(now, max_age), obs.freshness(now, max_age));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn availability_policy_new__is_strict_by_default() {
+        let now: u64 = kani::any();
+        let p = AvailabilityPolicy::new(now);
+        assert_eq!(p.now_ms, now);
+        assert_eq!(p.max_observation_age_ms, Some(OFF_GAP_MS));
+        assert!(!p.require_always_on);
+        assert!(p.prefer_always_on);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn availability_policy_unrestricted__adds_no_restriction() {
+        let now: u64 = kani::any();
+        let p = AvailabilityPolicy::unrestricted(now);
+        assert_eq!(p.now_ms, now);
+        assert_eq!(p.max_observation_age_ms, None);
+        assert!(!p.require_always_on);
+        assert!(!p.prefer_always_on);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn placement_hold_rank__is_unique_and_bounded() {
+        let a: PlacementHold = match kani::any::<u8>() % 5 {
+            0 => PlacementHold::Router(kani::any()),
+            1 => PlacementHold::ExplicitOnly,
+            2 => PlacementHold::MissingObservation,
+            3 => PlacementHold::StaleObservation,
+            _ => PlacementHold::NotAlwaysOn,
+        };
+        let b: PlacementHold = match kani::any::<u8>() % 5 {
+            0 => PlacementHold::Router(kani::any()),
+            1 => PlacementHold::ExplicitOnly,
+            2 => PlacementHold::MissingObservation,
+            3 => PlacementHold::StaleObservation,
+            _ => PlacementHold::NotAlwaysOn,
+        };
+        assert!(a.rank() <= 22);
+        assert_eq!(a.rank() == b.rank(), a == b);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn placement_hold_rank__router_failures_before_availability_come_first() {
+        let early: HoldReason = kani::any();
+        let late: HoldReason = kani::any();
+        kani::assume(early <= HoldReason::Paused);
+        kani::assume(late >= HoldReason::BackgroundNotOptedIn);
+        kani::cover!(true);
+        for avail in [
+            PlacementHold::ExplicitOnly,
+            PlacementHold::MissingObservation,
+            PlacementHold::StaleObservation,
+            PlacementHold::NotAlwaysOn,
+        ] {
+            assert!(PlacementHold::Router(early).rank() < avail.rank());
+            assert!(avail.rank() < PlacementHold::Router(late).rank());
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn check_observed_worker__a_paused_mode_machine_is_never_chosen() {
+        let t = task();
+        let mut o = observed();
+        o.mode = PlacementMode::Paused;
+        let pinned: bool = kani::any();
+        assert!(super::check_observed_worker(&t, &o, policy(), pinned).is_err());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn check_observed_worker__explicit_only_is_chosen_only_by_pin() {
+        let t = task();
+        let mut o = observed();
+        o.mode = PlacementMode::ExplicitOnly;
+        let p = policy();
+        assert!(super::check_observed_worker(&t, &o, p, false).is_err());
+        let by_pin = super::check_observed_worker(&t, &o, p, true);
+        kani::cover!(by_pin.is_ok());
+        if by_pin.is_ok() {
+            assert!(crate::check_eligibility(&t, &o.worker).is_ok());
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn check_observed_worker__ok_means_eligible_observed_and_allowed_by_policy() {
+        let t = task();
+        let o = observed();
+        let p = policy();
+        let pinned: bool = kani::any();
+        if let Ok(effective) = super::check_observed_worker(&t, &o, p, pinned) {
+            assert!(crate::check_eligibility(&t, &o.worker).is_ok());
+            assert_eq!(o.mode == PlacementMode::Paused, false);
+            assert!(pinned || o.mode != PlacementMode::ExplicitOnly);
+            if let Some(max_age) = p.max_observation_age_ms {
+                assert!(o.freshness(p.now_ms, max_age).is_fresh());
+            }
+            if p.require_always_on {
+                assert!(matches!(
+                    o.observation,
+                    Some(AvailabilityObservation {
+                        availability: HostAvailability::AlwaysOn,
+                        ..
+                    })
+                ));
+            }
+            assert_eq!(effective.quality, o.worker.quality);
+            assert_eq!(effective.admission.paused, o.worker.admission.paused);
+            kani::cover!(true);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn check_observed_worker__router_refusals_up_to_paused_are_reported_as_they_are() {
+        let t = task();
+        let o = observed();
+        let p = policy();
+        let mut effective = o.worker;
+        if o.mode == PlacementMode::Paused {
+            effective.admission.paused = true;
+        }
+        if let Err(reason) = crate::check_eligibility(&t, &effective) {
+            if reason <= HoldReason::Paused {
+                assert!(matches!(
+                    super::check_observed_worker(&t, &o, p, kani::any()),
+                    Err(PlacementHold::Router(r)) if r == reason
+                ));
+                kani::cover!(true);
+            }
+        }
+    }
+
+    fn competitor() -> ObservedWorker<'static> {
+        let slots = crate::Slots {
+            active: u32::from(kani::any::<u8>() % 4),
+            capacity: 4 + u32::from(kani::any::<u8>() % 4),
+            interactive_reserve: 0,
+        };
+        ObservedWorker {
+            worker: Worker {
+                trusted: true,
+                config: Some("c"),
+                connection: crate::Connection::Local,
+                admission: Admission::UNRESTRICTED,
+                agent_slots: slots,
+                build_slots: slots,
+                ..worker()
+            },
+            mode: PlacementMode::Auto,
+            observation: kani::any(),
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn select_observed__orders_competing_workers() {
+        let t = Task {
+            priority: crate::Priority::Interactive,
+            ..task()
+        };
+        let p = AvailabilityPolicy {
+            prefer_always_on: kani::any(),
+            ..AvailabilityPolicy::unrestricted(0)
+        };
+        let a = competitor();
+        let b = competitor();
+        let got = super::select_observed(&t, [("b", &b), ("a", &a)], p);
+        let rank = |o: ObservedWorker<'_>| {
+            o.observation
+                .map_or(0, |obs| obs.availability.preference_rank())
+        };
+        let x = a.worker.agent_slots;
+        let y = b.worker.agent_slots;
+        let left = x.active * y.capacity;
+        let right = y.active * x.capacity;
+        let a_first = if a.worker.quality != b.worker.quality {
+            kani::cover!(
+                a.worker.quality > b.worker.quality
+                    && p.prefer_always_on
+                    && rank(a) < rank(b)
+                    && left > right
+            );
+            a.worker.quality > b.worker.quality
+        } else if p.prefer_always_on && rank(a) != rank(b) {
+            kani::cover!(rank(a) < rank(b) && left < right);
+            rank(a) > rank(b)
+        } else {
+            kani::cover!(!p.prefer_always_on && rank(a) > rank(b) && left > right);
+            kani::cover!(left == right && x.capacity != y.capacity && x.active != 0);
+            left <= right
+        };
+        assert_eq!(got, Ok(if a_first { "a" } else { "b" }));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn select_observed__admits_only_eligible_workers_or_reports_furthest_hold() {
+        let t = task();
+        let p = policy();
+        let a = observed();
+        let b = observed();
+        let got = super::select_observed(&t, [("a", &a), ("b", &b)], p);
+        let left = check_observed_worker(&t, &a, p, false);
+        let right = check_observed_worker(&t, &b, p, false);
+        match (left, right) {
+            (Err(x), Err(y)) => {
+                assert_eq!(got, Err(if x.rank() > y.rank() { x } else { y }));
+                kani::cover!(x.rank() > y.rank());
+            }
+            (Ok(_), Err(_)) => {
+                assert_eq!(got, Ok("a"));
+                kani::cover!(true);
+            }
+            (Err(_), Ok(_)) => {
+                assert_eq!(got, Ok("b"));
+                kani::cover!(true);
+            }
+            (Ok(_), Ok(_)) => {
+                assert!(got.is_ok());
+            }
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn select_machine_with_availability__empty_and_unknown_pin_holds() {
+        let workers: BTreeMap<&str, ObservedWorker<'_>> = BTreeMap::new();
+        let t = task();
+        let p = policy();
+        assert_eq!(
+            super::select_machine_with_availability(&t, &workers, p),
+            Err(PlacementHold::Router(HoldReason::NoWorkers))
+        );
+        let pinned = Task {
+            pinned_machine: Some("a"),
+            ..t
+        };
+        assert_eq!(
+            super::select_machine_with_availability(&pinned, &workers, p),
+            Err(PlacementHold::Router(HoldReason::UnknownPin))
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn select_observed__only_an_admitted_machine_is_chosen() {
+        let t = task();
+        let o = observed();
+        let p = policy();
+        let workers = [("a", &o)];
+        let got = super::select_observed(&t, workers, p);
+        let gate = super::check_observed_worker(&t, &o, p, false);
+        assert_eq!(got, gate.map(|_| "a"));
+        kani::cover!(got.is_err());
+        if let Ok(id) = got {
+            assert_eq!(id, "a");
+            kani::cover!(true);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn select_observed__a_pin_goes_through_the_same_gate() {
+        let t = Task {
+            pinned_machine: Some("a"),
+            ..task()
+        };
+        let o = observed();
+        let p = policy();
+        let other = competitor();
+        let workers = [("b", &other), ("a", &o)];
+        let got = super::select_observed(&t, workers, p);
+        let gate = super::check_observed_worker(&t, &o, p, true);
+        assert_eq!(got, gate.map(|_| "a"));
+        kani::cover!(got.is_err());
+        kani::cover!(got.is_ok());
+        if o.mode == PlacementMode::Paused {
+            assert!(got.is_err());
+        }
     }
 }
