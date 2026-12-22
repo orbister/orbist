@@ -210,6 +210,8 @@ fn visible(count: usize, expanded: bool) -> usize {
 pub(super) struct Stack {
     previous: Option<FocusHandle>,
     expanded: bool,
+    opened: bool,
+    scroll: gpui::ScrollHandle,
     all: bool,
     feed: Feed,
     focus: FocusHandle,
@@ -234,6 +236,8 @@ impl Stack {
         Self {
             previous: None,
             expanded: false,
+            opened: false,
+            scroll: gpui::ScrollHandle::new(),
             all: false,
             feed: Feed::default(),
             focus,
@@ -718,6 +722,7 @@ impl Shell {
             let stack = &mut self.notifications;
             stack.hovered = false;
             stack.expanded = false;
+            stack.opened = false;
             stack.all = false;
             stack.frozen = None;
             if focused {
@@ -733,6 +738,9 @@ impl Shell {
             return None;
         }
         let expanded = stack.hovered || focused || stack.expanded;
+        if expanded && !stack.opened {
+            stack.scroll.scroll_to_bottom();
+        }
         let limit = visible(count, expanded);
         let (width, height, bottom) = self.notification_room(window);
         let panel = div()
@@ -751,6 +759,7 @@ impl Shell {
             .w(width)
             .max_h(height)
             .overflow_y_scroll()
+            .track_scroll(&stack.scroll)
             .occlude()
             .flex()
             .flex_col()
@@ -773,6 +782,7 @@ impl Shell {
             .children(held_alerts(&stack.feed, frozen))
             .into_any_element();
         announce_visible(&mut self.notifications.feed, frozen, limit);
+        self.notifications.opened = expanded;
         Some(view)
     }
     fn notification_room(&self, window: &Window) -> (gpui::Pixels, gpui::Pixels, f32) {
@@ -1204,7 +1214,8 @@ fn expand_button(expanded: bool, count: usize, cx: &mut Context<Shell>) -> AnyEl
         .focus(|s| s.bg(theme::hover()))
         .bg(theme::raised())
         .flex_shrink_0()
-        .p(px(6.))
+        .p(px(4.))
+        .text_size(size_of(11.5))
         .child(label)
         .child(keycap(keycap_for("alt-t")))
         .on_click(cx.listener(move |shell, _, window, cx| {

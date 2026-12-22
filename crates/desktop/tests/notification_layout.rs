@@ -90,7 +90,7 @@ fn problems(
         .filter(|(l, b)| l.starts_with(close) && stack.intersects(b))
         .collect();
     for (i, (a, one)) in closes.iter().enumerate() {
-        if one.intersects(&composer) {
+        if one.intersect(&stack).intersects(&composer) {
             found.push(format!("{what}: {a:?} covers the composer"));
         }
         for (b, other) in &closes[i + 1..] {
